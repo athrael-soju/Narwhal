@@ -900,6 +900,22 @@ class DeployTests(unittest.TestCase):
         self.assertTrue(any("equals the engine API key" in m for m in messages), messages)
         self.assertFalse(self.run.exists())
 
+    def test_plan_refuses_a_leftover_deployment_revision_by_name(self):
+        os.environ["NARWHAL_DEPLOYMENT_REVISION"] = "b" * 40
+        code, result = self.deploy("plan")
+        self.assertEqual(code, 2, result)
+        messages = [error["message"] for error in result["errors"]]
+        self.assertTrue(
+            any(
+                "unset NARWHAL_DEPLOYMENT_REVISION" in m and "NARWHAL_WHEEL_SHA256" in m
+                for m in messages
+            ),
+            messages,
+        )
+        self.assertFalse(self.run.exists())
+        del os.environ["NARWHAL_DEPLOYMENT_REVISION"]
+        self.assertEqual(self.deploy("plan")[0], 0)
+
     def test_no_run_file_or_log_holds_the_control_token(self):
         self.assertEqual(self.deploy("run")[0], 0)
         token = CONTROL_TOKEN.encode()

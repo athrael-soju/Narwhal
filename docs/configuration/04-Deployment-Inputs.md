@@ -294,7 +294,7 @@ None of these is a run input, so changing one reruns no stage.
 
 ### Variables that are not inputs
 
-Narwhal sets these itself, in the role environments, the units and containers it starts, or the processes it runs. Leave them out of `.env`.
+Narwhal sets these itself, in the role environments, the units and containers it starts, or the processes it runs. Leave them out of `.env`. `plan` refuses a `.env` that sets `NARWHAL_DEPLOYMENT_REVISION`, which `package` sets to `NARWHAL_WHEEL_SHA256` in each role environment.
 
 | Variables | Set by and for |
 | --- | --- |
