@@ -404,19 +404,31 @@ class KubernetesLaunchTests(unittest.TestCase):
         # The group, root's in the pod, keeps write access for the runtime check.
         self.assertEqual(engine.state.stat().st_mode & 0o777, 0o775)
 
-    def test_the_runtime_and_engine_containers_keep_only_ipc_lock(self):
+    def test_the_runtime_and_engine_containers_run_as_root_and_keep_only_ipc_lock(self):
         run, plan = self.prepared()
         engine = self.pod(run)
+        # Root, whatever the engine image's USER says: an image that ran as the sidecar's user
+        # would reach its token and evidence through the shared process namespace, and one in
+        # the controller's group would read what the sidecar shares.
         locked = {
+            "runAsUser": 0,
+            "runAsGroup": 0,
             "allowPrivilegeEscalation": False,
             "capabilities": {"drop": ["ALL"], "add": ["IPC_LOCK"]},
         }
+        sidecar = engine.containers["attestation"]["securityContext"]
+        self.assertNotIn(sidecar["runAsUser"], (0, kubernetes.DEFAULT_RUN_AS))
+        self.assertNotEqual(sidecar["runAsGroup"], 0)
+        spec = json.loads((run / "kubernetes.json").read_text())["podSpec"]
+        self.assertTrue(spec["shareProcessNamespace"])
+        self.assertFalse({"supplementalGroups", "fsGroup"} & set(spec.get("securityContext") or {}))
         # The checkpoint step runs as root with CHOWN and FOWNER alone, to hand the pod's
         # directory to the sidecar.
         self.assertEqual(
             engine.containers["checkpoint"]["securityContext"],
             {
                 "runAsUser": 0,
+                "runAsGroup": 0,
                 "allowPrivilegeEscalation": False,
                 "capabilities": {"drop": ["ALL"], "add": ["CHOWN", "FOWNER"]},
                 "seccompProfile": {"type": "RuntimeDefault"},

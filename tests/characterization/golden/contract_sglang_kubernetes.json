@@ -269,6 +269,8 @@
                   "ALL"
                 ]
               },
+              "runAsGroup": 0,
+              "runAsUser": 0,
               "seccompProfile": {
                 "type": "RuntimeDefault"
               }
@@ -496,6 +498,7 @@
                   "ALL"
                 ]
               },
+              "runAsGroup": 0,
               "runAsUser": 0,
               "seccompProfile": {
                 "type": "RuntimeDefault"
@@ -642,6 +645,8 @@
                   "ALL"
                 ]
               },
+              "runAsGroup": 0,
+              "runAsUser": 0,
               "seccompProfile": {
                 "type": "RuntimeDefault"
               }

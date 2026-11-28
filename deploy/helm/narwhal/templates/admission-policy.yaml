@@ -46,6 +46,12 @@ IPC_LOCK:
   runs the RuntimeDefault or a Localhost seccomp profile; an engine pod may run unconfined, as
   the ROCm launch does.
 - Every image is named by registry digest.
+- An engine pod's containers run as the users the controller gives them, whatever the engine
+  image sets: the attestation sidecar as sidecarUser in controller.runAsGroup, and every other
+  container as root, user and group 0. The pod sets no supplementary group and no fsGroup. An
+  engine image that ran as the sidecar's user would reach its token and evidence through the
+  pod's shared process namespace, and one in a Narwhal group would read what the sidecar
+  shares.
 - The model volume follows the cluster admin's allow-lists, as the controller's
   check_model_volume does, and is mounted read-only. Every other volume is a ConfigMap, Secret,
   emptyDir, projected, downward API or PersistentVolumeClaim volume, so no other pod mounts a
@@ -455,6 +461,19 @@ spec:
                  && !variables.jobLabels.exists(k, k in variables.labels))
                 || (variables.madeByOwner && variables.owner == 'Job'))
       message: only the Job controller makes a pod that names a Job as its controller or carries its job-name labels
+      reason: Forbidden
+    - expression: |-
+        variables.podUpdate || !variables.engine || (
+          !(has(variables.spec.securityContext)
+            && (has(variables.spec.securityContext.supplementalGroups)
+                || has(variables.spec.securityContext.fsGroup)))
+          && variables.allContainers.all(c, has(c.securityContext)
+            && has(c.securityContext.runAsUser) && has(c.securityContext.runAsGroup)
+            && (c.name == 'attestation'
+                ? c.securityContext.runAsUser == {{ int .Values.sidecarUser }}
+                  && c.securityContext.runAsGroup == {{ int .Values.controller.runAsGroup }}
+                : c.securityContext.runAsUser == 0 && c.securityContext.runAsGroup == 0)))
+      message: an engine pod's attestation sidecar runs as sidecarUser in controller.runAsGroup and every other container as user and group 0, with no supplementary group or fsGroup
       reason: Forbidden
 ---
 apiVersion: admissionregistration.k8s.io/v1

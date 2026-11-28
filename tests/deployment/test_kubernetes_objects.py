@@ -439,6 +439,28 @@ class EngineTests(unittest.TestCase):
                 "CHOWN"
             ]
         self.assertEqual(policy_refusals(broken), ["capabilities"])
+        # The engine container runs as root and the sidecar as its own user in the
+        # controller's group, whatever the images set; an engine image's own USER, such as the
+        # sidecar's, is refused.
+        for change, held in (
+            ({"runAsUser": 10002, "runAsGroup": 10001}, "engine"),
+            ({"runAsUser": 0, "runAsGroup": 10001}, "engine"),
+            ({"runAsUser": 10002, "runAsGroup": 10002}, "attestation"),
+        ):
+            moved = copy.deepcopy(engines)
+            for container in template(moved)["containers"]:
+                if container["name"] == held:
+                    container["securityContext"].update(change)
+            with self.subTest(change=change, container=held):
+                self.assertEqual(policy_refusals(moved), ["engine identities"])
+        unpinned = copy.deepcopy(engines)
+        for container in template(unpinned)["containers"]:
+            if container["name"] == "engine":
+                del container["securityContext"]["runAsUser"]
+        self.assertEqual(policy_refusals(unpinned), ["engine identities"])
+        grouped = copy.deepcopy(engines)
+        template(grouped).setdefault("securityContext", {})["supplementalGroups"] = [10001]
+        self.assertEqual(policy_refusals(grouped), ["engine identities"])
 
     def test_the_engine_statefulset_runs_each_plans_pod(self):
         found = by_name(self.documents)
@@ -1049,9 +1071,11 @@ def policy_refusals(
     volumes: fleet_resource.VolumePolicy | None = None,
     runtime_classes: tuple[str, ...] = (),
     state_claim: str = "narwhal-state",
+    sidecar: tuple[int, int] = (10002, 10001),
 ) -> list[str]:
     """The validations of the admission policy that refuse a workload `requester` creates,
-    under the model volume allow-lists `volumes` and the RuntimeClasses `runtime_classes`."""
+    under the model volume allow-lists `volumes` and the RuntimeClasses `runtime_classes`, with
+    `sidecar` the chart's sidecarUser and controller.runAsGroup."""
     allowed = volumes or fleet_resource.VolumePolicy()
     pod = document["spec"]["template"]
     spec = pod["spec"]
@@ -1206,6 +1230,15 @@ def policy_refusals(
         # sends both rules their cases.
         "ephemeral containers": True,
         "Job pods": True,
+        "engine identities": not engine
+        or (
+            not {"supplementalGroups", "fsGroup"} & set(pod_context)
+            and all(
+                (context(c).get("runAsUser"), context(c).get("runAsGroup"))
+                == (sidecar if c["name"] == "attestation" else (0, 0))
+                for c in containers
+            )
+        ),
     }
     return [name for name, holds in rules.items() if not holds]
 
@@ -1233,6 +1266,20 @@ GOLDEN_VOLUMES = fleet_resource.VolumePolicy(
 GOLDEN_RUNTIME_CLASSES = ("nvidia",)
 
 
+def with_launch_identities(document: dict) -> dict:
+    """`document`, with the users the launch gives an engine pod's containers when it is the
+    engine StatefulSet: the golden pod template, from the chart's old engine template, sets
+    none, and the builders keep a template's containers as the launch writes them."""
+    document = copy.deepcopy(document)
+    if document["kind"] == "StatefulSet" and document["metadata"]["name"] == "engine":
+        spec = template(document)
+        for container in [*spec.get("initContainers", []), *spec["containers"]]:
+            ids = (10002, 10001) if container["name"] == "attestation" else (0, 0)
+            context = container.setdefault("securityContext", {})
+            context.update(runAsUser=ids[0], runAsGroup=ids[1])
+    return document
+
+
 def workloads(documents: list[dict]) -> list[dict]:
     """The documents the admission policy checks."""
     return [d for d in documents if d["kind"] in ("Job", "StatefulSet", "Deployment")]
@@ -1243,7 +1290,7 @@ class PolicyTests(unittest.TestCase):
     each one from another requester."""
 
     def test_every_workload_the_controller_builds_passes_the_policy(self):
-        documents = workloads(everything())
+        documents = [with_launch_identities(d) for d in workloads(everything())]
         self.assertEqual(
             {d["kind"] for d in documents}, {"Job", "StatefulSet", "Deployment"}, documents
         )
@@ -1589,7 +1636,7 @@ class RouterTests(unittest.TestCase):
     def test_the_router_pair_passes_the_charts_admission_policy(self):
         validations = POLICY.read_text().split("  validations:\n", 1)[1].split("\n---", 1)[0]
         # The mirror holds every validation of the policy.
-        self.assertEqual(validations.count("\n    - expression:") + 1, 26)
+        self.assertEqual(validations.count("\n    - expression:") + 1, 27)
         statefulset = router_set()
         self.assertEqual(policy_refusals(statefulset), [])
         # The router labels are reserved: only the controller may apply them.

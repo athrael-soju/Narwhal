@@ -143,6 +143,8 @@ FORGER = "chart-live-forger"
 # A workstation's identity that may also create Jobs, whose Jobs must still not run as the
 # controller or the routers or mount the state claim.
 WORKSTATION = "chart-live-workstation"
+# The user and group of every engine pod container but the attestation sidecar.
+ROOT = {"runAsUser": 0, "runAsGroup": 0}
 # What an engine pod's checkpoint step adds, to hand the evidence directory to the sidecar.
 CHECKPOINT_CAPABILITIES = ("CHOWN", "FOWNER")
 # The router pods' component label, which the routers' NetworkPolicy admits.
@@ -403,7 +405,9 @@ def admitted(
             release,
             lambda spec: spec.update(
                 securityContext={"seccompProfile": {"type": "Unconfined"}},
-                containers=[_container(securityContext={"capabilities": {"add": ["IPC_LOCK"]}})],
+                containers=[
+                    _container(securityContext={**ROOT, "capabilities": {"add": ["IPC_LOCK"]}})
+                ],
             ),
         ),
         "StatefulSet",
@@ -412,17 +416,18 @@ def admitted(
     return found
 
 
-def hardened(pod: Mapping[str, Any], sidecar_user: int = 10002) -> dict:
-    """An engine pod whose attestation sidecar runs as `sidecar_user`, whose engine steps keep
-    only IPC_LOCK, and whose checkpoint step keeps only CHOWN and FOWNER, to hand the pod's
-    evidence directory to the sidecar."""
+def hardened(pod: Mapping[str, Any], sidecar_user: int = 10002, group: int = 10001) -> dict:
+    """An engine pod whose attestation sidecar runs as `sidecar_user` in the controller's
+    `group`, whose engine steps run as root and keep only IPC_LOCK, and whose checkpoint step
+    runs as root and keeps only CHOWN and FOWNER, to hand the pod's evidence directory to the
+    sidecar."""
     found = copy.deepcopy(dict(pod))
     spec = found["spec"]
     for container in [*spec["initContainers"], *spec["containers"]]:
         if container["name"] == "attestation":
             container["securityContext"] = {
                 "runAsUser": sidecar_user,
-                "runAsGroup": sidecar_user,
+                "runAsGroup": group,
                 "runAsNonRoot": True,
                 "allowPrivilegeEscalation": False,
                 "capabilities": {"drop": ["ALL"]},
@@ -430,12 +435,14 @@ def hardened(pod: Mapping[str, Any], sidecar_user: int = 10002) -> dict:
             }
         elif container["name"] == "checkpoint":
             container["securityContext"] = {
+                **ROOT,
                 "allowPrivilegeEscalation": False,
                 "capabilities": {"drop": ["ALL"], "add": list(CHECKPOINT_CAPABILITIES)},
                 **RUNTIME_DEFAULT,
             }
         else:
             container["securityContext"] = {
+                **ROOT,
                 "allowPrivilegeEscalation": False,
                 "capabilities": {"drop": ["ALL"], "add": ["IPC_LOCK"]},
                 **RUNTIME_DEFAULT,
@@ -473,6 +480,7 @@ def _workload(kind: str, name: str, labels: Mapping[str, str], spec: Mapping[str
 
 HOST = "use the host network"
 CAPABILITY = "add a capability"
+IDENTITY = "every other container as user and group 0"
 SUBPATH = "only the controller's own pods mount the state claim's root"
 JOB_POD = "only the Job controller makes a pod"
 EPHEMERAL = "no one adds an ephemeral container"
@@ -590,6 +598,31 @@ def refused(release: str, namespace: str = "example") -> dict[str, Case]:
         ),
         "CHOWN, an engine's serving container": engine(
             _set_container(securityContext={"capabilities": {"add": ["CHOWN"]}}), CAPABILITY
+        ),
+        # An engine image's own USER, such as the sidecar's, would reach the sidecar's token
+        # and evidence through the shared process namespace.
+        "an engine container as the sidecar's user": engine(
+            _set_container(securityContext={"runAsUser": 10002, "runAsGroup": 10001}), IDENTITY
+        ),
+        "an engine container with no user": engine(lambda s: None, IDENTITY),
+        "an engine pod with a supplementary group": engine(
+            lambda s: (
+                s.update(securityContext={"supplementalGroups": [10001]}),
+                s["containers"][0].update(securityContext=dict(ROOT)),
+            ),
+            IDENTITY,
+        ),
+        "an engine pod's sidecar outside the controller's group": engine(
+            lambda s: s.update(
+                containers=[
+                    _container(securityContext=dict(ROOT)),
+                    _container(
+                        name="attestation",
+                        securityContext={"runAsUser": 10002, "runAsGroup": 10002},
+                    ),
+                ]
+            ),
+            IDENTITY,
         ),
         "CHOWN, a regular container named checkpoint": engine(
             lambda s: s["containers"].append(

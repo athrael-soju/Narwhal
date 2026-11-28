@@ -15,11 +15,11 @@ user, `NARWHAL_KUBERNETES_SIDECAR_USER`, which differs from the user the control
 gate Jobs run as, `NARWHAL_KUBERNETES_RUN_AS_USER`. Its primary group is theirs,
 `NARWHAL_KUBERNETES_RUN_AS_GROUP`: it shares the attempt it publishes with that group, which
 storage that ignores a client's supplementary groups still honours, and keeps everything else
-private to its user. The engine and runtime-check containers keep only IPC_LOCK, under the
-RuntimeDefault seccomp profile unless the launch runs unconfined, so the engine can neither
-reach the sidecar's files, token or key through /proc nor rewrite the evidence the sidecar
-writes. The checkpoint init container hands the pod's directory of the state volume to the
-sidecar's user.
+private to its user. The engine and runtime-check containers run as root, user and group 0,
+whatever the engine image sets, and keep only IPC_LOCK, under the RuntimeDefault seccomp
+profile unless the launch runs unconfined, so the engine can neither reach the sidecar's
+files, token or key through /proc nor rewrite the evidence the sidecar writes. The checkpoint
+init container hands the pod's directory of the state volume to the sidecar's user.
 
 The engine API key stays in its Secret. The launch names the Secret, and the pod spec gives the
 key to the containers that call the engine, the engine and the sidecar, by `secretKeyRef`, so
@@ -71,6 +71,10 @@ RUN_AS_USER_ENV = "NARWHAL_KUBERNETES_RUN_AS_USER"
 RUN_AS_GROUP_ENV = "NARWHAL_KUBERNETES_RUN_AS_GROUP"
 # The Narwhal image's own user and group.
 DEFAULT_RUN_AS = 10001
+# The user and group of the engine, runtime-check and checkpoint containers: root, as the vLLM,
+# SGLang and TensorRT-LLM images run, without the capabilities that pass file modes or reach
+# another user's processes.
+ENGINE_USER = 0
 # Volume sources that serve a staged checkpoint to the pod.
 MODEL_VOLUME_SOURCES = ("persistentVolumeClaim", "hostPath", "nfs", "csi")
 # The pod steps, by file name in the pod-step ConfigMap; the engine's probe reader joins them.
@@ -405,6 +409,11 @@ def pod_spec(run: Path, plan: dict, probe: list[str], maps: tuple[str, str]) -> 
     profile = "Unconfined" if settings["seccomp_unconfined"] else "RuntimeDefault"
     security = {
         "securityContext": {
+            # Root, whatever user the engine image sets: never the sidecar's user, which would
+            # reach its token and evidence through the shared process namespace, nor a Narwhal
+            # user or group, which reads what the sidecar shares.
+            "runAsUser": ENGINE_USER,
+            "runAsGroup": ENGINE_USER,
             "allowPrivilegeEscalation": False,
             # Docker lifts the engine's locked-memory limit; RDMA memory registration needs it.
             # Without the other capabilities, root in the engine reaches neither the sidecar's
@@ -435,7 +444,8 @@ def pod_spec(run: Path, plan: dict, probe: list[str], maps: tuple[str, str]) -> 
                 "env": env[: len(DOWNWARD_ENV)],
                 "volumeMounts": [*delivered, state(False)],
                 "securityContext": {
-                    "runAsUser": 0,
+                    "runAsUser": ENGINE_USER,
+                    "runAsGroup": ENGINE_USER,
                     "allowPrivilegeEscalation": False,
                     "capabilities": {"drop": ["ALL"], "add": ["CHOWN", "FOWNER"]},
                     "seccompProfile": {"type": "RuntimeDefault"},
