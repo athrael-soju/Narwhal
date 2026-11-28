@@ -326,13 +326,14 @@ FACTS = (
         "The SHA-256 of the `--trial` file",
         (Rerun("trial", note="from a drained router"),),
     ),
-    # A launch directory starts one engine once. Once its engine has stopped, the engine is
-    # prepared and checked again in a fresh one.
+    # A launch directory starts one recorded engine. Once that engine has stopped, the engine
+    # is prepared and checked again in a fresh one. A start the run never recorded, because it
+    # was interrupted, leaves the directory usable: `engine-start` takes it back.
     Fact(
         "launch",
         LIVE,
         ENGINE,
-        "Launch directory whose engine has stopped",
+        "Launch directory whose recorded engine has stopped",
         "The launch directory and the SHA-256 of its `launch.json`",
         _reruns("engine-check", "engine-start"),
     ),

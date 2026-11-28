@@ -14,7 +14,7 @@ narwhal-engine check --run runs/engine-1
 narwhal-engine start --run runs/engine-1
 ```
 
-Each action refuses to overwrite an output it has already written. To start an engine again or repeat a capture, run `prepare` with a fresh `--out` directory and run `check` on it. Actions after `check` refuse a launch directory whose `launch.json` or environment file changed after the check.
+Each action refuses to overwrite an output it has already written. To start an engine again or repeat a capture, run `prepare` with a fresh `--out` directory and run `check` on it. The one exception is a start that nothing recorded, such as one interrupted before its engine answered: `start --replace-unrecorded` removes the container it left and starts again from the same checked directory. Actions after `check` refuse a launch directory whose `launch.json` or environment file changed after the check.
 
 ## Model inputs
 
@@ -65,7 +65,7 @@ A TensorRT-LLM engine gets `NARWHAL_TRTLLM_TRANSFER_HOST`, set to `NARWHAL_NODE_
 | `check` | container, Kubernetes, native | Prepared launch directory, and for Kubernetes the engine pod's records | `checked.json`, and `image-check.log`, `runtime-check.log` or the pod's records under `pods/` |
 | `measure-cache` | container, vLLM | Checked plan with no started container | `cache-layout.json` from a sizing container, removed once it succeeds |
 | `model-dimensions` | container | Checked plan | `model-dimensions.json` |
-| `start` | container | Checked plan | One serving container, `container.id` and `container-start.json`; with `--ready-seconds`, an engine that answers `/health` |
+| `start` | container | Checked plan | One serving container, `container.id` and `container-start.json`; with `--ready-seconds`, an engine that answers `/health`; with `--replace-unrecorded`, the earlier start's records in `released-starts/<container ID>/` |
 | `probe` | container, native | Launch directory of a running engine | The engine's HTTP responses and `probe.json` in `--out` |
 | `capture-cache` | container on vLLM; container and native on TensorRT-LLM | Running container of a checked plan, or the launch directory of a started native TensorRT-LLM engine | `cache-layout.json` with the live cache pages |
 | `start-shared` | container, native | Two to eight checked plans on one GPU | Running engines and one `shared-start.json` per engine |
@@ -99,6 +99,7 @@ With text output, `prepare` exits 2 when it fails and 1 when its `--out` directo
 | `--out` | required | New launch directory for `prepare`. Evidence directory for `inspect-host` and `probe`, created at mode 0700 when absent; the action refuses one that already holds its evidence. |
 | `--run` | required | Launch directory for every action except `inspect-host` and `prepare`, given two to eight times for `start-shared` and one to eight times for `start-native`. |
 | `--ready-seconds` | 180; none for `start` | Positive integer seconds each engine has to answer `/health` during `start-shared` or `start-native`. `start` waits only when you pass it, and fails when the container exits or `/health` does not answer in time. An answer counts only while the container still runs and, on an engine that publishes its process start in `/metrics`, such as vLLM, only when that start is the container's, so an engine left on the port from an earlier start does not pass. |
+| `--replace-unrecorded` | off | For `start`: first remove the container that an unrecorded start of the launch directory left, the one in `container.id` or one with the plan's container name, and move `container.id` and `container-start.json` to `released-starts/<container ID>/`. Refused once the directory holds `cache-layout.json`, `cache-layout.pending.json`, `cache-probe.id`, `attestation/` or `published-attestation.json`, which name its engine. Pass it only when no deployment run recorded that container; `narwhal deploy run` passes it after checking its run record. |
 
 ## Kubernetes plans
 

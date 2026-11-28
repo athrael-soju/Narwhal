@@ -72,6 +72,7 @@ from .hosts import (
 from .launch_engine.backend import cache_capture, launcher, transfer_measurement
 from .launch_engine.evidence import CheckFailed
 from .launch_engine.plan import API_KEY_ENV as ENGINE_KEY_ENV
+from .launch_engine.start import USED_RECORDS
 from .reconcile import reconcile
 from .role_env import read_environment
 from .run_record import PASSED, key
@@ -810,7 +811,9 @@ class Deployment:
         self._spent_launch(context, host, launch)
         self._stop_previous_engine(context, host)
         work = self.remote(context)
-        command = f"narwhal-engine start --run {launch} --ready-seconds {ready}"
+        command = (
+            f"narwhal-engine start --run {launch} --ready-seconds {ready} --replace-unrecorded"
+        )
         cleanup = (
             f"if test -e {launch}/container.id; then cid=$(cat {launch}/container.id); "
             f'docker logs --tail 200 "$cid" > {shlex.quote(work)}/engine.log 2>&1 || true; '
@@ -838,30 +841,41 @@ class Deployment:
         return Outcome({"engine_identity": identity}, ({"name": role, **identity},))
 
     def _spent_launch(self, context: StageContext, host: Host, launch: str) -> None:
-        """Refuse a launch directory that already started an engine, before stopping any.
+        """Refuse a launch directory that already started a recorded engine, before stopping
+        any.
 
-        A launch directory starts one engine once, so `engine-prepare` writes a fresh one
-        first. A container that an unrecorded start left is removed; the recorded engine runs
-        on until the fresh directory's start replaces it.
+        A launch directory starts one recorded engine, so `engine-prepare` writes a fresh one
+        first, and the recorded engine runs on until the fresh directory's start replaces it.
+        A start that this run never recorded, because it was interrupted, spends nothing:
+        `narwhal-engine start --replace-unrecorded` removes its container and starts again from
+        the same checked plan. Only when a later stage holds evidence of that container does
+        the container go and the directory count as spent.
         """
-        cid = self.ssh(context).run(
+        names = " ".join(USED_RECORDS)
+        output = self.ssh(context).run(
             host,
             context.stage,
             "read the launch directory's container",
             f"cd {shlex.quote(self.package_of(context)[1]['remote_dir'])} && "
-            f"cat {launch}/container.id 2> /dev/null || true",
+            f'printf "container %s\\n" "$(cat {launch}/container.id 2> /dev/null)" && '
+            f"for name in {names}; do test -e {launch}/$name && echo used $name; done; true",
         )
-        if not cid:
-            return
+        lines = output.splitlines()
+        cid = lines[0].removeprefix("container").strip() if lines else ""
+        used = [line.split(" ", 1)[1] for line in lines[1:] if line.startswith("used ")]
         previous = (context.previous or {}).get("products", {}).get("engine_identity") or {}
-        if previous.get("container_id") != cid:
+        if cid and previous.get("container_id") == cid:
+            raise Spent("launch", context.instance, f"it already started container {cid}")
+        if not used:
+            return
+        if cid:
             self.ssh(context).run(
                 host,
                 context.stage,
                 "remove the container an unrecorded start left",
                 f"docker rm --force {shlex.quote(cid)} > /dev/null 2>&1 || true",
             )
-        raise Spent("launch", context.instance, f"it already started container {cid}")
+        raise Spent("launch", context.instance, f"it holds {used[0]} from an earlier engine")
 
     def _stop_previous_engine(self, context: StageContext, host: Host) -> None:
         """Remove the engine container an earlier attempt of this stage started, whatever its
@@ -2394,7 +2408,11 @@ class Deployment:
     # supervised process that restarted and passed its check again, and None once gone.
 
     def launch_usable(self, instance: str, recorded: Any) -> Any:
-        """A launch directory holds until the engine it started stops or starts again."""
+        """A launch directory holds until the recorded engine it started stops or starts
+        again. A start that the run never recorded leaves it usable: `engine-start` takes that
+        start back and starts the engine again from the same checked plan."""
+        from . import run_record
+
         launch = shlex.quote(recorded["directory"])
         _, manifest, _ = self.recorded_package()
         script = f"""cd {shlex.quote(manifest["remote_dir"])}
@@ -2402,6 +2420,7 @@ test -f {launch}/launch.json || {{ echo missing; exit 0; }}
 sha256sum {launch}/launch.json | cut -d' ' -f1
 test -e {launch}/container.id || {{ echo unstarted; exit 0; }}
 cid=$(cat {launch}/container.id)
+echo "container $cid"
 docker inspect --format '{{{{.State.Running}}}} {{{{.State.StartedAt}}}}' "$cid" 2> /dev/null ||
   echo gone
 cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
@@ -2420,11 +2439,16 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
             return None
         if output[1:2] == ["unstarted"]:
             return recorded
+        cid = output[1].removeprefix("container").strip() if len(output) > 1 else ""
+        entry = run_record.read(self.directory)["stages"].get(key("engine-start", instance))
+        engine = ((entry or {}).get("products") or {}).get("engine_identity") or {}
+        if cid != engine.get("container_id"):
+            return recorded
         try:
-            start = json.loads("\n".join(output[2:]))
+            start = json.loads("\n".join(output[3:]))
         except ValueError:
             return None
-        return recorded if output[1:2] == [f"true {start.get('started_at')}"] else None
+        return recorded if output[2:3] == [f"true {start.get('started_at')}"] else None
 
     def engine_running(self, instance: str, recorded: Any) -> Any:
         return self._container_state(

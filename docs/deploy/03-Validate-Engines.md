@@ -109,12 +109,14 @@ A rejected check fails the stage's gate. Fix the image or the input it names and
 `engine-start` starts the engine and waits for its health endpoint, within the stage's time limit less 60 seconds:
 
 ```bash
-narwhal-engine start --run <launch> --ready-seconds <seconds>
+narwhal-engine start --run <launch> --ready-seconds <seconds> --replace-unrecorded
 ```
 
 It first removes the container of the engine's previous start, while that container still runs from its recorded start. It returns `container.id` and `container-start.json`, and records the container's ID and start time as the engine's identity, which every later `run` and `status` checks. A container that exits or does not answer is removed once its last 200 log lines are kept in the attempt's `engine.log`. The container has no restart policy, so an engine that stops stays down until the next `run`.
 
-A launch directory starts one engine. When `engine-start` reruns on a directory that already started one, it stops nothing: `engine-prepare` writes a fresh directory and the run continues from there.
+A launch directory starts one recorded engine. When `engine-start` reruns on a directory whose container the run recorded, it stops nothing: `engine-prepare` writes a fresh directory and the run continues from there.
+
+A start that the run never recorded, because the run was interrupted or cancelled during `engine-start`, spends nothing. The next `run` resumes at `engine-start` from the same checked directory, and `--replace-unrecorded` first removes the container that start left: the one in `container.id`, or one that carries the plan's container name when the start stopped before writing `container.id`. It moves `container.id` and `container-start.json` to `released-starts/<container ID>/` in the launch directory. A directory that holds `cache-layout.json`, `cache-layout.pending.json`, `cache-probe.id`, `attestation/` or `published-attestation.json` keeps its start, because those records name its engine: the run removes the unrecorded container and prepares a fresh directory.
 
 When vLLM exits requesting `trust_remote_code=True` or `VLLM_SSM_CONV_STATE_LAYOUT=DS`, keep the failed attempt's evidence, correct the checkpoint or the discovery input, and run again. The changed discovery input repeats every stage from `discover`.
 

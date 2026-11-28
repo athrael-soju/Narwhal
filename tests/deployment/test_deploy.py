@@ -250,6 +250,96 @@ class DeployTests(unittest.TestCase):
         code, result = self.deploy("run")
         self.assertEqual((code, self.ran(result)), (0, set()))
 
+    def resume_an_interrupted_start(self, point: str, *, exited: bool = False) -> None:
+        """Interrupt the start of a freshly prepared engine at `point`, then run again: the
+        next run resumes at that start, from the same checked launch directory. With `exited`,
+        the container the interrupted start left exits before the next run."""
+        self.deploy("run")
+        # The engine stopped, so the next run prepares and checks a fresh launch directory.
+        del self.fleet.containers["engine-1"]
+        self.fleet.interrupt_start["engine-1"] = point
+        code, result = self.deploy("run")
+        self.assertEqual(code, 130, result)
+        stages = run_record.read(self.run)["stages"]
+        self.assertEqual(stages["engine-start[engine-1]"]["status"], "cancelled")
+        checked = {
+            name: (stages[name]["attempt"], self.fleet.calls[name])
+            for name in ("engine-prepare[engine-1]", "engine-check[engine-1]")
+        }
+        self.assertEqual(checked["engine-prepare[engine-1]"], (2, 2))
+        launch = self.fleet.launch_of("engine-1", run_record.read(self.run))
+        left = self.fleet.used.get(launch) or self.fleet.strays.get(launch)
+        self.assertEqual(left is None, point == "before create")
+        if exited:
+            del self.fleet.containers["engine-1"]
+            self.fleet.exited[left] = "engine-1"
+
+        code, result = self.deploy("run")
+        self.assertEqual(code, 0, result)
+        ran = result["data"]["ran"]
+        self.assertEqual(ran[0], "engine-start[engine-1]", ran)
+        self.assertFalse({"engine-prepare[engine-1]", "engine-check[engine-1]"} & set(ran), ran)
+        stages = run_record.read(self.run)["stages"]
+        self.assertEqual(
+            {name: (stages[name]["attempt"], self.fleet.calls[name]) for name in checked},
+            checked,
+        )
+        self.assertEqual(stages["engine-start[engine-1]"]["attempt"], 3)
+        # The interrupted start left nothing behind: one container per engine, started from
+        # the launch directory that was checked.
+        self.assertEqual((self.fleet.strays, self.fleet.exited), ({}, {}))
+        self.assertEqual(set(self.fleet.containers), {"engine-1", "engine-2", "load-balancer"})
+        self.assertEqual(self.fleet.started_from["engine-1"], launch)
+        if left is not None:
+            self.assertIn(left, self.fleet.removed)
+            self.assertNotEqual(self.fleet.containers["engine-1"][0], left)
+        code, result = self.deploy("run")
+        self.assertEqual((code, self.ran(result)), (0, set()))
+
+    def test_a_start_interrupted_before_its_container_resumes_at_engine_start(self):
+        self.resume_an_interrupted_start("before create")
+
+    def test_a_start_interrupted_before_it_records_its_container_resumes_at_engine_start(self):
+        self.resume_an_interrupted_start("created")
+
+    def test_a_start_interrupted_after_it_records_its_container_resumes_at_engine_start(self):
+        self.resume_an_interrupted_start("recorded")
+
+    def test_a_start_whose_unrecorded_container_exited_resumes_at_engine_start(self):
+        self.resume_an_interrupted_start("recorded", exited=True)
+
+    def test_an_interrupted_first_start_resumes_without_preparing_again(self):
+        self.fleet.interrupt_start["engine-1"] = "recorded"
+        code, result = self.deploy("run")
+        self.assertEqual(code, 130, result)
+        [left] = self.fleet.used.values()
+        code, result = self.deploy("run")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(result["data"]["ran"][0], "engine-start[engine-1]")
+        self.assertEqual(self.fleet.calls["engine-prepare[engine-1]"], 1)
+        self.assertEqual(self.fleet.calls["engine-check[engine-1]"], 1)
+        self.assertIn(left, self.fleet.removed)
+        self.assertEqual(set(self.fleet.containers), {"engine-1", "engine-2", "load-balancer"})
+
+    def test_an_unrecorded_start_whose_engine_gave_evidence_spends_its_launch(self):
+        # A capture run by hand from the interrupted start's engine names that engine, so the
+        # run removes it and prepares a fresh launch directory instead of starting again.
+        self.deploy("run")
+        del self.fleet.containers["engine-1"]
+        self.fleet.interrupt_start["engine-1"] = "recorded"
+        self.deploy("run")
+        launch = self.fleet.launch_of("engine-1", run_record.read(self.run))
+        left = self.fleet.used[launch]
+        self.fleet.evidence[launch] = ["cache-layout.json"]
+        code, result = self.deploy("run")
+        self.assertEqual(code, 0, result)
+        self.assertIn("engine-prepare[engine-1]", self.ran(result))
+        self.assertEqual(self.fleet.calls["engine-prepare[engine-1]"], 3)
+        self.assertEqual(self.fleet.calls["removed unrecorded"], 1)
+        self.assertIn(left, self.fleet.removed)
+        self.assertNotEqual(self.fleet.started_from["engine-1"], launch)
+        self.assertEqual(set(self.fleet.containers), {"engine-1", "engine-2", "load-balancer"})
+
     def test_a_discovery_change_frees_the_engine_ports_before_inspecting_again(self):
         self.deploy("run")
         os.environ["NARWHAL_MODEL_DIR"] = "/models/other"

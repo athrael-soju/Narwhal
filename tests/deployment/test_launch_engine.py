@@ -1740,3 +1740,157 @@ class RegularFileDigestTests(unittest.TestCase):
             path = Path(tmp) / "weights.gguf"
             path.write_bytes(b"gguf")
             self.assertEqual(regular_file_digest(path), hashlib.sha256(b"gguf").hexdigest())
+
+
+class HostDocker:
+    """The host's Docker containers, by ID with their name and launch label, behind `docker`."""
+
+    def __init__(self, run: Path, containers: dict[str, str], *, survives: bool = False):
+        self.run = run
+        self.containers = dict(containers)
+        self.survives = survives
+        self.commands: list[list[str]] = []
+
+    def __call__(self, command, run, log, **kwargs):
+        self.commands.append(command)
+        if command[:3] == ["ps", "-aq", "--no-trunc"]:
+            filters = dict(value.split("=", 1) for value in command[4::2])
+            owner = json.loads((self.run / "docker-owner.json").read_text())["label"]
+            wanted = {"name": None, "label": f"io.narwhal.launch={owner}"}
+            return "\n".join(
+                cid
+                for cid, name in self.containers.items()
+                if "name" not in filters or filters == {**wanted, "name": f"^/{name}$"}
+            )
+        if command[:2] == ["rm", "--force"]:
+            if not self.survives:
+                for cid in command[2:]:
+                    self.containers.pop(cid)
+            return ""
+        if command[0] == "create":
+            cid = "c" * 64
+            self.containers[cid] = "narwhal-engine-1-0123456789ab"
+            return cid
+        if command[0] == "inspect":
+            return "2026-01-01T00:00:00Z"
+        return ""
+
+
+class UnrecordedStartTests(unittest.TestCase):
+    """`start --replace-unrecorded` takes back a start that no deployment run recorded."""
+
+    NAME = "narwhal-engine-1-0123456789ab"
+    LEFT = "a" * 64
+
+    def setUp(self):
+        self.run = Path(tempfile.mkdtemp())
+        self.plan = {"role": "engine-1", "name": self.NAME}
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+
+    def started(self) -> None:
+        """The records an interrupted start wrote before it was stopped."""
+        (self.run / "container.id").write_text(self.LEFT + "\n")
+        record = {"container_id": self.LEFT, "started_at": "2026-01-01T00:00:00Z"}
+        (self.run / "container-start.json").write_text(json.dumps(record))
+
+    def release(self, docker: HostDocker) -> None:
+        with patch.object(launch_start, "docker", docker):
+            launch_start.release_unrecorded(self.run, self.plan)
+
+    def test_a_recorded_container_goes_and_its_start_records_are_kept_aside(self):
+        self.started()
+        docker = HostDocker(self.run, {self.LEFT: self.NAME, "b" * 64: "other"})
+        self.release(docker)
+        self.assertEqual(docker.containers, {"b" * 64: "other"})
+        self.assertFalse((self.run / "container.id").exists())
+        self.assertFalse((self.run / "container-start.json").exists())
+        kept = self.run / "released-starts" / self.LEFT
+        self.assertEqual((kept / "container.id").read_text(), self.LEFT + "\n")
+        self.assertTrue((kept / "container-start.json").is_file())
+
+    def test_a_container_created_before_container_id_goes_by_the_plans_name(self):
+        created = "d" * 64
+        docker = HostDocker(self.run, {created: self.NAME, "b" * 64: "other"})
+        self.release(docker)
+        self.assertEqual(docker.containers, {"b" * 64: "other"})
+        self.assertFalse((self.run / "released-starts").exists())
+
+    def test_a_start_that_created_nothing_releases_nothing(self):
+        docker = HostDocker(self.run, {"b" * 64: "other"})
+        self.release(docker)
+        self.assertEqual(docker.containers, {"b" * 64: "other"})
+        self.assertFalse([c for c in docker.commands if c[0] == "rm"])
+
+    def test_evidence_of_the_engine_keeps_its_start(self):
+        for name in launch_start.USED_RECORDS:
+            with self.subTest(record=name):
+                self.run = Path(tempfile.mkdtemp())
+                self.started()
+                (self.run / name).write_text("{}")
+                docker = HostDocker(self.run, {self.LEFT: self.NAME})
+                with self.assertRaisesRegex(ValueError, f"{name} holds evidence"):
+                    self.release(docker)
+                self.assertEqual(docker.commands, [])
+                self.assertEqual((self.run / "container.id").read_text(), self.LEFT + "\n")
+
+    def test_the_used_records_are_the_files_the_captures_write(self):
+        from narwhal.deployment.attestation_contract import capture
+
+        self.assertIn(capture.ATTEMPTS, launch_start.USED_RECORDS)
+        self.assertIn(capture.PUBLISHED, launch_start.USED_RECORDS)
+
+    def test_a_container_that_survives_its_removal_keeps_the_start_records(self):
+        self.started()
+        docker = HostDocker(self.run, {self.LEFT: self.NAME}, survives=True)
+        with self.assertRaisesRegex(ValueError, f"container {self.LEFT} survived"):
+            self.release(docker)
+        self.assertTrue((self.run / "container.id").exists())
+
+    def test_unreadable_start_records_are_left_for_inspection(self):
+        (self.run / "container.id").write_text("not-an-id\n")
+        with self.assertRaisesRegex(ValueError, "does not hold a container ID"):
+            self.release(HostDocker(self.run, {}))
+        (self.run / "container.id").unlink()
+        (self.run / "container-start.json").write_text("{}")
+        with self.assertRaisesRegex(ValueError, "names no container.id"):
+            self.release(HostDocker(self.run, {}))
+
+    def start(self, docker: HostDocker, **options) -> None:
+        def create(run, plan):
+            if (run / "container.id").exists():
+                raise ValueError("launch already has a container")
+            return docker(["create"], run, "launch.log")
+
+        with (
+            patch.object(launch_start, "docker", docker),
+            patch.object(launch_start, "require_checked"),
+            patch.object(launch_start, "_create_container", side_effect=create),
+        ):
+            launch_start.start(self.run, self.plan, **options)
+
+    def test_start_replaces_an_unrecorded_start_only_when_asked(self):
+        self.started()
+        docker = HostDocker(self.run, {self.LEFT: self.NAME})
+        with self.assertRaisesRegex(ValueError, "launch already has a container"):
+            self.start(docker)
+        self.start(docker, replace_unrecorded=True)
+        self.assertEqual(list(docker.containers), ["c" * 64])
+        self.assertEqual((self.run / "container.id").read_text(), "c" * 64 + "\n")
+        record = json.loads((self.run / "container-start.json").read_text())
+        self.assertEqual(record["container_id"], "c" * 64)
+
+    def test_the_command_line_passes_replace_unrecorded_to_start(self):
+        from narwhal.deployment.launch_engine import cli as engine_cli
+
+        (self.run / "launch.json").write_text(json.dumps(self.plan))
+        for argv, replace in (([], False), (["--replace-unrecorded"], True)):
+            with (
+                self.subTest(argv=argv),
+                patch.object(engine_cli, "start") as start,
+                patch.object(engine_cli, "load", return_value=self.plan),
+            ):
+                code = engine_cli.main(["start", "--run", str(self.run), *argv])
+            self.assertEqual(code, 0)
+            self.assertEqual(start.call_args.kwargs, {"replace_unrecorded": replace})

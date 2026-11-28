@@ -175,8 +175,15 @@ class Fleet:
         self.run_directory = root / "run"
         # Each engine role's launch directory its running container started from.
         self.started_from: dict[str, str] = {}
-        # The container each launch directory started.
+        # The container each launch directory started, as its `container.id` names it.
         self.used: dict[str, str] = {}
+        # Containers an interrupted start created before it wrote `container.id`, by launch
+        # directory; and the records later stages wrote into each launch directory.
+        self.strays: dict[str, str] = {}
+        self.evidence: dict[str, list[str]] = {}
+        # Where the next engine start of a role is interrupted: before Docker creates its
+        # container, once created but before `container.id`, or while it waits for health.
+        self.interrupt_start: dict[str, str] = {}
         self.uploads: dict[str, bytes] = {}
         # Whether the standby router's host reads the probe lease the primary's host claimed.
         self.lease_coherent = True
@@ -400,11 +407,25 @@ class Fleet:
             assert role is not None
             cid = uuid.uuid4().hex
             started = f"2026-01-01T00:00:{sum(self.calls.values()):04d}Z"
-            self.containers[role] = (cid, started)
             launch = re.search(r"start --run (\S+) --ready-seconds", step.command)
             assert launch is not None
+            if "--replace-unrecorded" in step.command:
+                self.replace_unrecorded(role, launch.group(1))
+            if launch.group(1) in self.used or launch.group(1) in self.strays:
+                raise remote.StepFailed(
+                    step.host.id, step.operation, 1, "launch already has a container", directory
+                )
+            point = self.interrupt_start.pop(role, None)
+            if point == "before create":
+                raise KeyboardInterrupt
+            if point == "created":
+                self.strays[launch.group(1)] = cid
+                raise KeyboardInterrupt
+            self.containers[role] = (cid, started)
             self.started_from[role] = launch.group(1)
             self.used[launch.group(1)] = cid
+            if point == "recorded":
+                raise KeyboardInterrupt
             files["container.id"] = cid.encode()
             files["container-start.json"] = json.dumps(
                 {"container_id": cid, "started_at": started}
@@ -426,6 +447,8 @@ class Fleet:
             launch = re.search(r"--run (\S+)", step.command)
             plan = hashlib.sha256(launch.group(1).encode() if launch else b"").hexdigest()
             layout = {"plan_sha256": plan, "ranks": [{"kv_cache_layout": self.kv_layout}]}
+            if launch:
+                self.evidence.setdefault(launch.group(1), []).append("cache-layout.json")
             files["cache-layout.json"] = json.dumps(layout).encode()
         elif stage == "attest-capture":
             if "published" in step.operation:
@@ -474,6 +497,26 @@ class Fleet:
             files["host/ring.json"] = b'{"status": "success"}'
         remote.write(directory, files)
         return ""
+
+    def launch_of(self, role: str, record: dict) -> str:
+        """The host path of the launch directory that `role`'s last `engine-prepare` wrote."""
+        return record["stages"][f"engine-prepare[{role}]"]["products"]["launch"]["directory"]
+
+    def replace_unrecorded(self, role: str, launch: str) -> None:
+        """`narwhal-engine start --replace-unrecorded`: remove the containers an unrecorded start
+        of `launch` left, and set its start records aside."""
+        assert not self.evidence.get(launch), f"{launch} holds {self.evidence[launch]}"
+        self.calls[f"replace unrecorded {role}"] += 1
+        stray = self.strays.pop(launch, None)
+        if stray is not None:
+            self.removed.append(stray)
+        cid = self.used.pop(launch, None)
+        if cid is None:
+            return
+        if self.containers.get(role, ("",))[0] == cid:
+            del self.containers[role]
+        self.exited.pop(cid, None)
+        self.removed.append(cid)
 
     def upload(self, ssh: Any, host: Host, stage: str, source: Path, target: str) -> None:
         # As the real SSH does, a remote command of a stage takes that stage's time limit.
@@ -726,13 +769,23 @@ class _SSH:
             data = (fleet.package_dir / host.id / "fleet.local.json").read_bytes()
             return f"{hashlib.sha256(data).hexdigest()}  runs/deployment/fleet.json"
         if operation == "read the launch directory's container":
-            for role, launch in fleet.started_from.items():
-                if f"cat {launch}/container.id" in script:
-                    fleet.calls[f"spent {role}"] += 1
-                    return fleet.used.get(launch, "")
-            return ""
+            match = re.search(r"cat (\S+)/container\.id", script)
+            assert match is not None, script
+            launch = match.group(1)
+            # As the host's shell prints it: the ID, after a label when the script asks for
+            # one, then each record of a later stage that the script names.
+            cid = fleet.used.get(launch, "")
+            labelled = 'printf "container %s' in script
+            used = [
+                f"used {name}" for name in fleet.evidence.get(launch, []) if f" {name}" in script
+            ]
+            return "\n".join([f"container {cid}" if labelled else cid, *used])
         if operation == "remove the container an unrecorded start left":
             fleet.calls["removed unrecorded"] += 1
+            for role, (cid, _) in list(fleet.containers.items()):
+                if cid in script:
+                    del fleet.containers[role]
+                    fleet.removed.append(cid)
             return ""
         if operation.startswith("remove the run's exited "):
             role = operation.split()[4]
@@ -767,10 +820,13 @@ class _SSH:
             assert launch is not None
             local = self._local(launch.group(1)) / "launch.json"
             lines = [hashlib.sha256(local.read_bytes()).hexdigest()]
-            if fleet.started_from.get(role) != launch.group(1):
+            cid = fleet.used.get(launch.group(1))
+            if cid is None:
                 return "\n".join([*lines, "unstarted"])
+            if 'echo "container $cid"' in script:
+                lines.append(f"container {cid}")
             state = fleet.containers.get(role)
-            if state is None:
+            if state is None or state[0] != cid:
                 return "\n".join([*lines, "gone", "{}"])
             return "\n".join([*lines, f"true {state[1]}", json.dumps({"started_at": state[1]})])
         if operation == "readmit restarted engines":
