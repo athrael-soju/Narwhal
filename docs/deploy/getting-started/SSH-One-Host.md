@@ -1,0 +1,71 @@
+---
+description: Deploy a first Narwhal fleet on one SSH GPU host, starting from narwhal deploy init.
+---
+
+# One SSH host
+
+This page deploys two engines on one GPU host, each with its own GPUs and ports, sending KV to each other over TCP, and one router on the same host. One router has no failover. [Deploying a fleet](../../Deploy.md) covers each stage, and the [NarwhalFleet reference](../NarwhalFleet.md) lists every field.
+
+Prepare the host as [Preparing SSH hosts](../Getting-Started.md#preparing-ssh-hosts) lists: Python, systemd lingering, Docker, the GPU driver and runtime, the engine image, the checkpoint and the run directory. The host needs at least two GPUs and must accept a key or the SSH agent, since `init` asks for no password. On the workstation, install the release and write the known-hosts file, as [Preparing the workstation](../Getting-Started.md#preparing-the-workstation) shows:
+
+```bash
+python3 -m venv .venv && . .venv/bin/activate
+python -m pip install 'narwhal-inference==<version>'
+mkdir -p config
+ssh-keyscan -t ed25519 <host-a> >> config/ssh.known_hosts
+ssh-keygen -lf config/ssh.known_hosts
+```
+
+Compare the fingerprint with one from a source you trust before you go on.
+
+## Writing the fleet with init
+
+Point `--model` at the checkpoint's directory on the host, then run `init`:
+
+```bash
+narwhal deploy init --target ssh --hosts deploy@<host-a> --known-hosts config/ssh.known_hosts \
+  --model /srv/models/<model> --engine-key --out config/fleet.yaml
+```
+
+`init` logs in once and runs one read-only command, which lists the host's GPUs, interfaces, default route and HCA ports, and reads `config.json` in the `--model` directory. It changes nothing on the host. With two GPUs it writes two engines on the host, `NARWHAL_NODE_1_GPU_IDS` `0` and `NARWHAL_NODE_2_GPU_IDS` `1`, and the engines take the default ports, 8001 and 8002 for engines 1 and 2. It sets `NARWHAL_TRANSFER_TRANSPORT` to `ucx_tcp`, the context to the model's or 8,192 tokens, whichever is shorter, and the calibration lengths to fit it, `[256, 4096, 8190]` at 8,192. `spec.ssh.router.url` is port 8000 at the address of the host's default route, and `spec.ssh.modelDir` the `--model` directory. It prints each value with its source, and each placeholder it left.
+
+The context stops at 8,192 because over `ucx_tcp` the first token of a long prompt waits for its KV to cross TCP. [One Kubernetes node](Kubernetes-One-Node.md#writing-the-fleet-with-init) shows a fleet that failed preflight's `slo` gate with longer lengths.
+
+`init` also writes `config/fleet-secrets.yaml` at mode 0600, which `spec.ssh.secretsFile` names: `routerToken`, a new control token, and with `--engine-key`, `engineKey`, a new engine API key. It prints neither. Without `--engine-key` the engines run without an API key.
+
+## Setting the placeholders
+
+Each value `init` could not derive holds `CHANGE-ME`, with a `Set:` comment above it. On one host they are:
+
+- `engines.image`: the engine image's ID, which `docker image inspect --format '{{.Id}}' <image>` prints on the host.
+- `engines.model.treeSha256`: the checkpoint's digest, as [Staging and identifying the checkpoint](../01-Discover.md#staging-and-identifying-the-checkpoint) shows.
+- `ssh.package`: the release's wheel and its dependency lock on the workstation, and the SHA-256 of each, as [Building the deployment package](../02-Install.md#building-the-deployment-package) describes.
+- `ssh.runDir`: an existing directory on the host for the engines' runs.
+- `slo.ttftS` and `slo.tpotS`: the SLO targets, as [Setting production SLOs](../../measure/02-Targets-and-Freeze.md#setting-production-slos) describes.
+
+`ssh.modelDir` holds `CHANGE-ME` too when the host had no `config.json` in the `--model` directory. For a host that logs in with a password, add `sshPasswords: {node-1: <password>}` to the secrets file.
+
+## Checking the fleet with plan
+
+```bash
+narwhal deploy plan --fleet config/fleet.yaml --run runs/deploy/first-deploy
+```
+
+`plan` names each field that still holds `CHANGE-ME`, then each missing or malformed field, and exits 2 before it touches the host. It then logs in, checks the systemd user manager, lingering and Docker Compose, and prints each stage and why `run` would run it. With `--model` naming a copy of the model's directory on the workstation, it first [estimates the first-token budget](../06-Profile-and-Preflight.md#estimating-the-budget-before-the-run).
+
+## Running and following the fleet
+
+```bash
+narwhal deploy run --fleet config/fleet.yaml --run runs/deploy/first-deploy
+narwhal deploy status --fleet config/fleet.yaml --run runs/deploy/first-deploy
+```
+
+`run` takes the stages from `access` to `monitoring`, which takes as long as hashing the checkpoint, starting the engines, profiling and calibrating. When a stage fails, fix the cause it prints and run the same command again; it resumes at the failed stage. [Checking the fleet with status and the dashboard](../Getting-Started.md#checking-the-fleet-with-status-and-the-dashboard) shows how to tunnel to the router and Grafana and send a first completion.
+
+## Stopping the fleet
+
+```bash
+narwhal deploy down --fleet config/fleet.yaml --run runs/deploy/first-deploy
+```
+
+`down` stops what the run started and keeps the run directory, so a later `run` starts the fleet again.

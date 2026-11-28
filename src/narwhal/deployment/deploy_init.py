@@ -1,9 +1,11 @@
-"""`narwhal deploy init`: write a commented inputs file for a first fleet.
+"""`narwhal deploy init`: write a commented NarwhalFleet file for a first fleet.
 
 It derives every value it can from read-only discovery of the SSH hosts or the cluster's nodes
 and from the model's `config.json`, writes each documented starting value, and leaves a marked
 placeholder, `placeholders.PLACEHOLDER`, for every value it cannot derive, such as the SLO
-targets, credentials and digests. `plan` refuses each placeholder by name.
+targets, paths on the hosts and digests. `plan` refuses each placeholder by name. It generates
+the credentials and writes them beside the fleet: as Secret manifests for a cluster, and as the
+secrets file `spec.ssh.secretsFile` names on SSH hosts.
 """
 
 from __future__ import annotations
@@ -247,6 +249,8 @@ class Machine:
     hca_source: str = ""
     rdma_resource: str = ""
     gpu_resource: str = ""
+    # The address of the default route's interface, where the routers listen on SSH hosts.
+    route_address: str = ""
 
 
 def _global_addresses(interfaces: Sequence[Mapping[str, Any]], name: str) -> list[str]:
@@ -324,6 +328,11 @@ def _host_machine(host: Host, observed: Mapping[str, Any], rdma: bool) -> Machin
         if len(addresses) == 1:
             machine.interface, machine.address = name, addresses[0]
             machine.interface_source = f"discovery: {why} on {host.id}, {addresses[0]}"
+            break
+    for route in observed.get("routes", []):
+        addresses = _global_addresses(observed["interfaces"], route.get("dev", ""))
+        if len(addresses) == 1:
+            machine.route_address = addresses[0]
             break
     return machine
 
@@ -486,6 +495,10 @@ class Derivation:
     backend: str
     model: Model
     notes: list[str] = field(default_factory=list)
+    # On SSH hosts: each machine's SSH destination, and the model directory when every host
+    # holds the model's config.json there.
+    destinations: list[str] = field(default_factory=list)
+    model_dir: str | None = None
 
     @property
     def calibration(self) -> list[int]:
@@ -508,9 +521,10 @@ def _derive(
     config_source: str,
     backend: str,
     notes: list[str],
+    transport: str | None = None,
 ) -> Derivation:
     engines, why = layout(machines, node_loss=node_loss)
-    transport = RDMA if len(machines) > 1 else TCP
+    transport = transport or (RDMA if len(machines) > 1 else TCP)
     context, source = context_length(config, config_source, transport)
     return Derivation(machines, engines, why, transport, context, source, backend, model, notes)
 
@@ -543,22 +557,23 @@ def derive_kubernetes(
 
 
 def derive_ssh(
-    env: Mapping[str, str], hosts: Sequence[str], model_argument: str | None, logs: Path
-) -> tuple[Derivation, list[str]]:
-    """Derive a fleet from read-only inspection of the SSH hosts, and their destinations.
-
-    The SSH target's fleet file, with its `ssh` section, is written once that section exists.
-    """
+    hosts: Sequence[str],
+    model_argument: str | None,
+    logs: Path,
+    *,
+    known_hosts: str,
+    jump: str | None = None,
+    backend: str = "",
+) -> Derivation:
+    """Derive a fleet from read-only inspection of the SSH hosts, reached through the
+    known-hosts file and the optional jump host, as the stages reach them."""
     destinations = _split(hosts)
     if not destinations:
         raise ValueError("--hosts: name each engine host's SSH destination, such as deploy@host-a")
     model = Model.read(model_argument)
-    probe_env = {
-        name: value
-        for name, value in env.items()
-        if name in ("NARWHAL_SSH_KNOWN_HOSTS", "NARWHAL_SSH_JUMP")
-        or name.startswith("NARWHAL_STAGE_")
-    }
+    probe_env = {"NARWHAL_SSH_KNOWN_HOSTS": known_hosts}
+    if jump:
+        probe_env["NARWHAL_SSH_JUMP"] = jump
     probe_env.update({f"NARWHAL_NODE_{n}_SSH": d for n, d in enumerate(destinations, start=1)})
     inventory = discovery.derive_hosts(probe_env)
     observations = inspect_hosts(probe_env, inventory, model.directory, logs)
@@ -570,22 +585,40 @@ def derive_ssh(
             "the engines need one GPU product; the hosts have "
             + "; ".join(f"{m.label}: {m.product}" for m in machines)
         )
+    notes = [f"Private command logs: {logs}"]
+    transport = None
+    if len(machines) > 1 and (missing := [m.label for m in machines if m.hca is None]):
+        transport = TCP
+        notes.append(
+            f"The engines send KV over ucx_tcp: {', '.join(missing)} has no ACTIVE HCA port "
+            "with a verbs device, which ucx_rdma needs"
+        )
     config, source = model.config, model.source
-    if config is None and model.directory is not None:
-        found = [observations[host.id].get("model") for host in inventory]
-        if all(item is not None for item in found):
-            config = found[0]
-            source = f"{model.directory}/config.json on {inventory[0].id}"
+    found = [observations[host.id].get("model") for host in inventory]
+    held = model.directory is not None and all(item is not None for item in found)
+    if config is None and held:
+        config = found[0]
+        source = f"{model.directory}/config.json on {inventory[0].id}"
     derived = _derive(
         machines,
         node_loss=False,
         model=model,
         config=config,
         config_source=source,
-        backend=env.get("NARWHAL_ENGINE_BACKEND", ""),
-        notes=[f"Private command logs: {logs}"],
+        backend=backend,
+        notes=notes,
+        transport=transport,
     )
-    return derived, destinations
+    derived.destinations = [probe_env[host.ssh_env] for host in inventory]
+    derived.model_dir = model.directory if held else None
+    if model.fetch:
+        derived.notes.append(
+            f"The model stage fetches {model.fetch} on the workstation and copies it to "
+            "spec.ssh.modelDir on each engine host; a private or gated source also needs "
+            "modelToken in the secrets file. init reads no config.json from a source, so the "
+            "context is not the model's own"
+        )
+    return derived
 
 
 def _split(hosts: Sequence[str]) -> list[str]:
@@ -692,14 +725,23 @@ def yaml_lines(
 STARTING = "documented starting value"
 
 
-def fleet_spec(derived: Derivation, *, engine_key: bool) -> _Tree:
-    """The fleet spec of `derived`: every derived value with its source, each starting value
-    Getting started gives, and a placeholder for each value init cannot derive."""
+def fleet_spec(derived: Derivation, *, engine_key: bool, target: str = "kubernetes") -> _Tree:
+    """The fleet spec of `derived` for `target`: every derived value with its source, each
+    starting value Getting started gives, and a placeholder for each value init cannot derive.
+    On SSH hosts the engines take the default ports, HAProxy the default image, and the
+    `ssh` section, which `ssh_section` writes, holds the hosts and credentials."""
+    cluster = target == "kubernetes"
     tree = _Tree(("spec",))
     machines, engines = derived.machines, derived.engines
-    tree.todo(("images", "haproxy"), "the HAProxy image by registry digest")
-    tree.todo(("images", "fabric"), "an image with ib_write_bw and ip, by registry digest")
-    tree.todo(("engines", "image"), "the engine image by registry digest")
+    if cluster:
+        tree.todo(("images", "haproxy"), "the HAProxy image by registry digest")
+        tree.todo(("images", "fabric"), "an image with ib_write_bw and ip, by registry digest")
+        tree.todo(("engines", "image"), "the engine image by registry digest")
+    else:
+        tree.todo(
+            ("engines", "image"),
+            "the engine image's ID, the same on every engine host, or its registry digest",
+        )
     model = derived.model
     if model.name:
         named = "the last segment of the --model source" if model.fetch else None
@@ -722,20 +764,22 @@ def fleet_spec(derived: Derivation, *, engine_key: bool) -> _Tree:
                 ("engines", "model", "fetch", "revision"),
                 "the full 40-character commit hash to fetch; a branch or tag can move",
             )
-        tree.todo(
-            ("engines", "modelVolume", "persistentVolumeClaim", "claimName"),
-            "the PersistentVolumeClaim the model stage fetches the checkpoint into, writable "
-            "by the controller's user",
-        )
+        if cluster:
+            tree.todo(
+                ("engines", "modelVolume", "persistentVolumeClaim", "claimName"),
+                "the PersistentVolumeClaim the model stage fetches the checkpoint into, "
+                "writable by the controller's user",
+            )
     else:
         tree.todo(
             ("engines", "model", "treeSha256"),
             "the checkpoint's model_tree_sha256, which init cannot compute",
         )
-        tree.todo(
-            ("engines", "modelVolume", "persistentVolumeClaim", "claimName"),
-            "the PersistentVolumeClaim that serves the staged checkpoint",
-        )
+        if cluster:
+            tree.todo(
+                ("engines", "modelVolume", "persistentVolumeClaim", "claimName"),
+                "the PersistentVolumeClaim that serves the staged checkpoint",
+            )
     gpu = sorted({machine.gpu_resource for machine in machines if machine.gpu_resource})
     if gpu:
         tree.put(
@@ -745,7 +789,7 @@ def fleet_spec(derived: Derivation, *, engine_key: bool) -> _Tree:
             if len(gpu) == 1
             else f"discovery: the first of the nodes' GPU resources, {', '.join(gpu)}",
         )
-    if derived.rdma:
+    if derived.rdma and cluster:
         offered = {machine.rdma_resource for machine in machines}
         if len(offered) == 1 and "" not in offered:
             tree.put(
@@ -759,8 +803,9 @@ def fleet_spec(derived: Derivation, *, engine_key: bool) -> _Tree:
                 ("engines", "resources", "rdma"),
                 "the RDMA resource that holds the HCA the engines send KV through on each node",
             )
-    for key, value in _ports(0).items():
-        tree.put(("engines", "ports", key), value, STARTING)
+    if cluster:
+        for key, value in _ports(0).items():
+            tree.put(("engines", "ports", key), value, STARTING)
     tree.note(("engines", "nodes"), f"From discovery: {derived.layout}.")
     for index, engine in enumerate(engines):
         machine = machines[engine.machine]
@@ -771,9 +816,12 @@ def fleet_spec(derived: Derivation, *, engine_key: bool) -> _Tree:
         else:
             tree.todo(
                 (*here, "fabricInterface"),
-                f"the interface that carries KV on {machine.label}, which the API does not show",
+                f"the interface that carries KV on {machine.label}, which the API does not show"
+                if cluster
+                else f"the interface that carries KV on {machine.label}; discovery found no "
+                "single global address on its HCA's or default route's interface",
             )
-        if engine.slot:
+        if engine.slot and cluster:
             for key, value in _ports(engine.slot).items():
                 tree.put(
                     (*here, "ports", key),
@@ -790,32 +838,127 @@ def fleet_spec(derived: Derivation, *, engine_key: bool) -> _Tree:
                 link = f"discovery: the {hca['link_layer']} port of {machine.label}"
                 tree.put((*here, "rdma", "gidIndex"), mode[1], link)
                 tree.put((*here, "rdma", "roceMode"), mode[0], link)
-    if engine_key:
+    if engine_key and cluster:
         tree.put(("engines", "apiKeySecret"), dict(API_KEY_SECRET), "the Secret init generated")
     if derived.backend:
         tree.launch("NARWHAL_ENGINE_BACKEND", derived.backend, "NARWHAL_ENGINE_BACKEND")
     tree.launch(
         "NARWHAL_TRANSFER_TRANSPORT",
         derived.transport,
-        "engines on several nodes send KV over RDMA"
+        f"engines on several {'nodes' if cluster else 'hosts'} send KV over RDMA"
         if derived.rdma
-        else "engines on one node send KV over TCP",
+        else f"engines on one {'node' if cluster else 'host'} send KV over TCP"
+        if len(machines) == 1
+        else "a host has no HCA for ucx_rdma, so the engines send KV over TCP",
     )
     if derived.rdma:
         _transfer_devices(tree, derived)
     for engine in engines:
         if engine.gpu_ids is not None:
             machine = machines[engine.machine]
+            picks = (
+                "; on a cluster the device plugin picks which, and the IDs set how many"
+                if cluster
+                else ""
+            )
             tree.launch(
                 f"NARWHAL_NODE_{engine.n}_GPU_IDS",
                 ",".join(engine.gpu_ids),
-                f"discovery: {machine.label} has {len(machine.gpus)} GPUs; on a cluster the "
-                "device plugin picks which, and the IDs set how many",
+                f"discovery: {machine.label} has {len(machine.gpus)} GPUs{picks}",
             )
     tree.launch("NARWHAL_CONTEXT_LENGTH", derived.context, derived.context_source)
     _run_settings(tree, derived)
-    tree.put(("controlTokenSecret",), dict(CONTROL_TOKEN_SECRET), "the Secret init generated")
+    if cluster:
+        tree.put(("controlTokenSecret",), dict(CONTROL_TOKEN_SECRET), "the Secret init generated")
     return tree
+
+
+def ssh_section(
+    tree: _Tree,
+    derived: Derivation,
+    *,
+    known_hosts: str,
+    jump: str | None,
+    secrets_file: Path,
+) -> None:
+    """`spec.ssh`: the hosts and their destinations, the routers in the layout that survives
+    the loss of one host, the package and the host paths, which init cannot derive."""
+    machines = derived.machines
+    here = ("ssh",)
+    tree.put(
+        (*here, "knownHosts"), known_hosts, "--known-hosts, which discovery checked keys against"
+    )
+    if jump:
+        tree.put((*here, "jump"), jump, "--jump, which discovery connected through")
+    tree.put((*here, "secretsFile"), str(secrets_file), "the secrets file init wrote, mode 0600")
+    for index, (machine, destination) in enumerate(
+        zip(machines, derived.destinations, strict=True)
+    ):
+        tree.put((*here, "hosts", index, "name"), machine.name, "discovery's host ID")
+        tree.put((*here, "hosts", index, "destination"), destination, "--hosts")
+
+    def url(machine: Machine, port: int, path: tuple[str, ...], role: str) -> None:
+        if machine.route_address:
+            tree.put(
+                path,
+                f"http://{_url_host(machine.route_address)}:{port}",
+                f"discovery: the default route's address on {machine.label}, port {port}",
+            )
+        else:
+            tree.todo(path, f"the {role}'s URL on {machine.label}, such as http://<address>:{port}")
+
+    router = machines[0]
+    tree.note(
+        (*here, "router"), f"From discovery: the router runs on {router.label}, engine 1's host."
+    )
+    url(router, ROUTER_PORT, (*here, "router", "url"), "router")
+    if len(machines) > 1:
+        # A router pair on two hosts, so the loss of either leaves a router.
+        standby = machines[1]
+        tree.put(
+            (*here, "standby", "host"),
+            standby.name,
+            "the second host, so the loss of either host leaves a router",
+        )
+        url(standby, ROUTER_PORT, (*here, "standby", "url"), "standby router")
+        tree.note((*here, "loadBalancer"), f"HAProxy runs on the router's host, {router.label}.")
+        url(router, BALANCER_PORT, (*here, "loadBalancer", "url"), "load balancer")
+        tree.todo(
+            (*here, "lease", "path"),
+            "the lease file, on storage both router hosts mount at the same path, such as "
+            "/srv/shared/narwhal/router.lease",
+        )
+    for key, what in (
+        (
+            "wheel",
+            "the release's wheel on the workstation, such as "
+            "dist/narwhal_inference-<version>-py3-none-any.whl",
+        ),
+        ("wheelSha256", "the wheel's SHA-256"),
+        ("requirements", "its compiled dependency lock on the workstation"),
+        ("requirementsSha256", "the lock's SHA-256"),
+    ):
+        tree.todo((*here, "package", key), what)
+    if derived.model_dir:
+        tree.put(
+            (*here, "modelDir"),
+            derived.model_dir,
+            "--model: every engine host holds the model's config.json there",
+        )
+    elif derived.model.fetch:
+        tree.todo(
+            (*here, "modelDir"),
+            "the directory the model stage copies the checkpoint to on each engine host, whose "
+            "parent the SSH user can write",
+        )
+    else:
+        tree.todo((*here, "modelDir"), "the checkpoint's directory on each engine host")
+    tree.todo((*here, "runDir"), "an existing directory on each engine host for the engines' runs")
+    tree.put((*here, "monitoring", "fleetName"), FLEET_NAME, STARTING)
+
+
+def _url_host(address: str) -> str:
+    return f"[{address}]" if ":" in address else address
 
 
 def _transfer_devices(tree: _Tree, derived: Derivation) -> None:
@@ -981,4 +1124,76 @@ def kubernetes_init(
             f"kubectl apply --namespace {namespace or '<namespace>'} -f {secrets_file}",
             f"narwhal deploy plan --target kubernetes --run runs/deploy/first-deploy --fleet {out}",
         ],
+    )
+
+
+# The SSH target's secrets file: the keys `fleet_spec.SECRET_KEYS` reads.
+ROUTER_TOKEN_KEY, ENGINE_KEY_KEY = "routerToken", "engineKey"
+
+
+def ssh_secrets_text(secrets: Mapping[str, str]) -> str:
+    """The secrets file `spec.ssh.secretsFile` names, holding each generated secret."""
+    lines = [
+        "# The secrets of the fleet narwhal deploy init wrote. Keep this file at mode 0600.",
+        "# routerToken is the routers' control token; engineKey, when present, the engine API",
+        "# key. Add sshPasswords, a map from a host's name to its SSH password, for a host",
+        "# that logs in with neither a key nor the SSH agent, and modelToken for a private",
+        "# model source.",
+        *yaml_lines(dict(secrets), {}),
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def ssh_init(
+    out: Path,
+    hosts: Sequence[str],
+    model: str | None,
+    *,
+    known_hosts: str,
+    jump: str | None = None,
+    engine_key: bool = False,
+    backend: str = "",
+) -> Written:
+    """Derive a fleet from read-only discovery of the SSH hosts and write it at `out`, with
+    `spec.ssh`, and the secrets file beside it, both at mode 0600."""
+    secrets_file = secrets_path(out)
+    _check_out(out, secrets_file)
+    if not Path(known_hosts).is_file():
+        raise ValueError(
+            f"--known-hosts {known_hosts}: write the hosts' keys to this file first; init "
+            "accepts only the host keys it holds"
+        )
+    logs = Path("runs") / f"init-{uuid.uuid4().hex}"
+    derived = derive_ssh(hosts, model, logs, known_hosts=known_hosts, jump=jump, backend=backend)
+    tree = fleet_spec(derived, engine_key=engine_key, target="ssh")
+    ssh_section(tree, derived, known_hosts=known_hosts, jump=jump, secrets_file=secrets_file)
+    generated = {ROUTER_TOKEN_KEY: token_hex(32)}
+    if engine_key:
+        generated[ENGINE_KEY_KEY] = token_hex(32)
+    else:
+        derived.notes.append(
+            "The engines run without an API key; give --engine-key to generate one in the "
+            "secrets file"
+        )
+    if len(derived.machines) == 1:
+        derived.notes.append(
+            "One host runs one router with no standby, lease or load balancer: the fleet has "
+            "no router failover"
+        )
+    header = [
+        "narwhal deploy init wrote this NarwhalFleet from read-only discovery of the SSH hosts.",
+        f"Set each {PLACEHOLDER}, then check it with narwhal deploy plan --fleet {out} "
+        "--run runs/deploy/first-deploy.",
+        f"Its secrets are in {secrets_file}. Every field: {FLEET_PAGE}",
+    ]
+    write_private(secrets_file, ssh_secrets_text(generated).encode())
+    write_private(out, fleet_text(tree, "", header).encode())
+    return Written(
+        "ssh",
+        out,
+        secrets_file,
+        sorted(generated),
+        tree.values,
+        derived.notes,
+        [f"narwhal deploy plan --fleet {out} --run runs/deploy/first-deploy"],
     )

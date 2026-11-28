@@ -1,5 +1,6 @@
 """`narwhal deploy init`: the derivation from discovery and the model's configuration, the
-NarwhalFleet and Secrets it writes, and `plan` on the result for each getting-started layout."""
+NarwhalFleet and the secrets it writes, and `plan` on the result for each getting-started
+layout, on SSH hosts and on Kubernetes."""
 
 from __future__ import annotations
 
@@ -24,6 +25,7 @@ from narwhal.deployment.deploy_init import Machine, Model, layout
 from narwhal.deployment.hosts import Host
 from narwhal.dev import cli
 from narwhal.serving.control_token import token_problem
+from tests.deployment import fleet_files, test_deploy
 from tests.deployment.kubernetes_cluster import (
     FABRIC_IMAGE,
     GPU,
@@ -172,10 +174,10 @@ class SshDerivationTests(unittest.TestCase):
 
         known = Path(tempfile.mkdtemp()) / "known_hosts"
         known.write_text("h1 ssh-ed25519 AAAA\n")
-        env = {"NARWHAL_SSH_KNOWN_HOSTS": str(known)}
         with patch.object(deploy_init, "inspect_hosts", inspect):
-            derived, _ = deploy_init.derive_ssh(env, list(observations), None, Path("logs"))
-        return derived
+            return deploy_init.derive_ssh(
+                list(observations), None, Path("logs"), known_hosts=str(known)
+            )
 
     def test_two_hosts_send_kv_over_the_active_hca_with_its_interface(self):
         derived = self.derive(
@@ -198,6 +200,14 @@ class SshDerivationTests(unittest.TestCase):
         self.assertEqual(derived.transport, "ucx_tcp")
         self.assertEqual(derived.machines[0].interface, "eth0")
         self.assertEqual([e.gpu_ids for e in derived.engines], [("0",), ("1",)])
+
+    def test_two_hosts_without_an_hca_send_kv_over_tcp(self):
+        derived = self.derive(
+            {"deploy@h1": observation([hca("mlx5_0")]), "deploy@h2": observation()}
+        )
+        self.assertEqual(derived.transport, "ucx_tcp")
+        self.assertEqual(derived.context, 8192)
+        self.assertTrue(any("node-2 has no ACTIVE HCA port" in note for note in derived.notes))
 
     def test_a_host_without_gpus_is_named(self):
         missing = {**observation(), "gpus": [], "gpu_error": "Inspection failed: nvidia-smi"}
@@ -443,6 +453,199 @@ class InitTests(InitRig):
         self.assertIn("spec.slo.ttftS", names)
         self.assertIn("spec.engines.model.name", names)
         self.assertEqual(data["secrets"]["names"], ["router-token-v1"])
+
+
+def host(fabric: str, public: str, hcas: list[dict] | None = None, model: Any = None) -> dict:
+    """What the probe reports for one SSH host: two GPUs, its default route's address `public`
+    and its fabric interface's `fabric`."""
+    found = observation(hcas)
+    found["interfaces"] = [
+        {"ifname": "eth0", "addr_info": [{"local": public, "scope": "global"}]},
+        {"ifname": "fabric0", "addr_info": [{"local": fabric, "scope": "global"}]},
+    ]
+    found["model"] = model
+    return found
+
+
+class SshInitTests(unittest.TestCase):
+    """init on SSH hosts against faked discovery, then plan on the filled fleet against the
+    deployment tests' faked hosts."""
+
+    deploy = test_deploy.DeployTests.deploy
+
+    def setUp(self):
+        test_deploy.DeployTests.setUp(self)
+        self.known = self.env["NARWHAL_SSH_KNOWN_HOSTS"]
+        self.config = json.loads((model_dir(self.root) / "config.json").read_text())
+        self.observations: dict[str, dict] = {}
+        self.workstation = self.root / "workstation"
+        self.workstation.mkdir()
+
+        def inspect(env: dict, hosts: list[Host], model: str | None, logs: Path) -> dict:
+            self.probed = (env, model)
+            return {item.id: self.observations[env[item.ssh_env]] for item in hosts}
+
+        patcher = patch.object(deploy_init, "inspect_hosts", inspect)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def init(self, *args: str) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        argv = ["deploy", "init", "--target", "ssh", "--known-hosts", self.known, *args]
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = fleet_files.main(argv)
+        return code, out.getvalue(), err.getvalue()
+
+    def layout(self, observations: dict[str, dict], *args: str) -> tuple[Path, dict, str]:
+        self.observations = observations
+        out = self.root / "fleet.yaml"
+        hosts = ",".join(observations)
+        code, stdout, err = self.init("--hosts", hosts, "--out", str(out), *args)
+        self.assertEqual(code, 0, err)
+        return out, yaml.safe_load(out.read_text()), stdout
+
+    def settings(self) -> dict[str, Any]:
+        """What an operator sets for the deployment tests' hosts."""
+        return {
+            "spec.engines.image": self.env["NARWHAL_ENGINE_IMAGE"],
+            "spec.engines.model.treeSha256": self.env["NARWHAL_MODEL_TREE_SHA256"],
+            "spec.ssh.package.wheel": self.env["NARWHAL_WHEEL"],
+            "spec.ssh.package.wheelSha256": self.env["NARWHAL_WHEEL_SHA256"],
+            "spec.ssh.package.requirements": self.env["NARWHAL_REQUIREMENTS"],
+            "spec.ssh.package.requirementsSha256": self.env["NARWHAL_REQUIREMENTS_SHA256"],
+            "spec.ssh.modelDir": self.env["NARWHAL_MODEL_DIR"],
+            "spec.ssh.runDir": self.env["NARWHAL_RUN_DIR"],
+            "spec.ssh.lease.path": self.env["NARWHAL_LEASE_PATH"],
+            "spec.slo.ttftS": "4",
+            "spec.slo.tpotS": "0.1",
+        }
+
+    def plan(self, document: dict) -> tuple[int, dict]:
+        path = self.root / "filled.yaml"
+        path.write_text(yaml.safe_dump(fill(document, self.settings())))
+        return self.deploy("plan", "--fleet", str(path))
+
+    def test_one_host_init_then_plan_passes(self):
+        out, document, stdout = self.layout(
+            {"deploy@h1": host("10.0.0.1", "192.0.2.10", model=self.config)},
+            "--model",
+            "/models/checkpoint",
+        )
+        spec = document["spec"]
+        self.assertEqual(self.probed[1], "/models/checkpoint")
+        self.assertEqual(self.probed[0]["NARWHAL_SSH_KNOWN_HOSTS"], self.known)
+        self.assertEqual([n["node"] for n in spec["engines"]["nodes"]], ["node-1", "node-1"])
+        self.assertNotIn("ports", spec["engines"])
+        self.assertNotIn("images", spec)
+        self.assertNotIn("controlTokenSecret", spec)
+        launch = {entry["name"]: entry["value"] for entry in spec["engines"]["launch"]}
+        self.assertEqual(launch["NARWHAL_TRANSFER_TRANSPORT"], "ucx_tcp")
+        self.assertEqual(launch["NARWHAL_CONTEXT_LENGTH"], "8192")
+        self.assertEqual(spec["calibration"]["inputTokens"], [256, 4096, 8190])
+        ssh = spec["ssh"]
+        self.assertEqual(ssh["hosts"], [{"name": "node-1", "destination": "deploy@h1"}])
+        self.assertEqual(ssh["router"], {"url": "http://192.0.2.10:8000"})
+        for role in ("standby", "loadBalancer", "lease"):
+            self.assertNotIn(role, ssh)
+        self.assertEqual(ssh["modelDir"], "/models/checkpoint")
+        self.assertEqual(ssh["knownHosts"], self.known)
+        self.assertEqual(ssh["secretsFile"], str(self.root / "fleet-secrets.yaml"))
+        self.assertIn("no router failover", stdout)
+        code, result = self.deploy("plan", "--fleet", str(out))
+        self.assertEqual(code, 2, result)
+        messages = [error["message"] for error in result["errors"]]
+        self.assertTrue(any("spec.ssh.package.wheelSha256 still holds" in m for m in messages))
+        code, result = self.plan(document)
+        self.assertEqual(code, 0, (result, self.stderr.getvalue()))
+
+    def test_two_hosts_init_a_router_pair_over_rdma_and_plan_passes(self):
+        _, document, stdout = self.layout(
+            {
+                "deploy@h1": host("10.0.0.1", "192.0.2.10", [hca("mlx5_0")]),
+                "deploy@h2": host("10.0.0.2", "192.0.2.11", [hca("mlx5_0")]),
+            },
+            "--model",
+            str(model_dir(self.workstation, name="checkpoint")),
+            "--backend",
+            "sglang",
+        )
+        spec = document["spec"]
+        self.assertEqual([n["node"] for n in spec["engines"]["nodes"]], ["node-1", "node-2"])
+        self.assertEqual(
+            [n["fabricInterface"] for n in spec["engines"]["nodes"]], ["fabric0", "fabric0"]
+        )
+        self.assertEqual(
+            spec["engines"]["nodes"][0]["rdma"], {"gidIndex": 0, "roceMode": "infiniband"}
+        )
+        launch = {entry["name"]: entry["value"] for entry in spec["engines"]["launch"]}
+        self.assertEqual(launch["NARWHAL_TRANSFER_TRANSPORT"], "ucx_rdma")
+        self.assertEqual(launch["NARWHAL_TRANSFER_NET_DEVICES"], "mlx5_0:1")
+        self.assertEqual(launch["NARWHAL_ENGINE_BACKEND"], "sglang")
+        self.assertEqual(spec["calibration"]["inputTokens"], [256, 8192, 16376])
+        ssh = spec["ssh"]
+        self.assertEqual(ssh["router"], {"url": "http://192.0.2.10:8000"})
+        self.assertEqual(ssh["standby"], {"host": "node-2", "url": "http://192.0.2.11:8000"})
+        self.assertEqual(ssh["loadBalancer"], {"url": "http://192.0.2.10:8080"})
+        self.assertEqual(ssh["lease"]["path"], PLACEHOLDER)
+        self.assertEqual(ssh["modelDir"], PLACEHOLDER)
+        self.assertNotIn("no router failover", stdout)
+        code, result = self.plan(document)
+        self.assertEqual(code, 0, (result, self.stderr.getvalue()))
+
+    def test_init_writes_a_private_secrets_file_never_overwrites_and_prints_no_secret(self):
+        out, _, stdout = self.layout(
+            {"deploy@h1": host("10.0.0.1", "192.0.2.10")}, "--engine-key", "--format", "json"
+        )
+        secrets_file = self.root / "fleet-secrets.yaml"
+        for path in (out, secrets_file):
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        secrets = yaml.safe_load(secrets_file.read_text())
+        self.assertEqual(set(secrets), {"routerToken", "engineKey"})
+        for value in secrets.values():
+            self.assertIsNone(token_problem(value))
+            self.assertNotIn(value, stdout)
+            self.assertNotIn(value, out.read_text())
+        data = json.loads(stdout)["data"]
+        self.assertEqual(data["target"], "ssh")
+        self.assertEqual(data["secrets"]["names"], ["engineKey", "routerToken"])
+        self.assertIn("spec.ssh.runDir", {row["name"] for row in data["placeholders"]})
+        before = (out.read_bytes(), secrets_file.read_bytes())
+        code, _, err = self.init("--hosts", "deploy@h1", "--out", str(out))
+        self.assertEqual(code, 2)
+        self.assertIn("never overwrites", err)
+        self.assertEqual((out.read_bytes(), secrets_file.read_bytes()), before)
+
+    def test_without_engine_key_the_secrets_file_holds_only_the_router_token(self):
+        _, _, stdout = self.layout({"deploy@h1": host("10.0.0.1", "192.0.2.10")})
+        secrets = yaml.safe_load((self.root / "fleet-secrets.yaml").read_text())
+        self.assertEqual(set(secrets), {"routerToken"})
+        self.assertIn("--engine-key", stdout)
+
+    def test_a_hub_model_is_fetched_and_copied_to_the_hosts(self):
+        _, document, _ = self.layout(
+            {"deploy@h1": host("10.0.0.1", "192.0.2.10")}, "--model", "hf://owner/served-model"
+        )
+        model = document["spec"]["engines"]["model"]
+        self.assertEqual(model["fetch"]["source"], "hf://owner/served-model")
+        self.assertEqual(model["fetch"]["revision"], PLACEHOLDER)
+        self.assertNotIn("modelVolume", document["spec"]["engines"])
+        self.assertEqual(document["spec"]["ssh"]["modelDir"], PLACEHOLDER)
+
+    def test_init_needs_the_hosts_and_their_keys(self):
+        out = str(self.root / "fleet.yaml")
+        for args, named in (
+            (["--out", out], "--hosts"),
+            (["--hosts", "deploy@h1", "--out", out, "--namespace", "n"], "--namespace"),
+        ):
+            code, _, err = self.init(*args)
+            self.assertEqual(code, 2)
+            self.assertIn(named, err)
+        code, _, err = self.init(
+            "--hosts", "deploy@h1", "--out", out, "--known-hosts", str(self.root / "missing")
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("write the hosts' keys to this file first", err)
+        self.assertFalse(Path(out).exists())
 
 
 class EnvironmentPlaceholderTests(unittest.TestCase):

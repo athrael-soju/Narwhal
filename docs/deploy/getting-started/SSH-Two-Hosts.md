@@ -1,0 +1,77 @@
+---
+description: Deploy a first Narwhal fleet on two or more SSH GPU hosts that send KV over RDMA, with a router pair, starting from narwhal deploy init.
+---
+
+# Two or more SSH hosts
+
+This page deploys one engine on each of two or more GPU hosts, sending KV between hosts over RDMA, and a primary and a standby router on the first two hosts behind HAProxy, so the loss of either host leaves a router. [Deploying a fleet](../../Deploy.md) covers each stage, and the [NarwhalFleet reference](../NarwhalFleet.md) lists every field.
+
+Prepare every host as [Preparing SSH hosts](../Getting-Started.md#preparing-ssh-hosts) lists, including what a router pair needs: the lease directory on shared storage mounted at the same path on both router hosts, and clocks within one second of each other. Each host must accept a key or the SSH agent, since `init` asks for no password. On the workstation, install the release and write the known-hosts file, as [Preparing the workstation](../Getting-Started.md#preparing-the-workstation) shows:
+
+```bash
+python3 -m venv .venv && . .venv/bin/activate
+python -m pip install 'narwhal-inference==<version>'
+mkdir -p config
+ssh-keyscan -t ed25519 <host-a> <host-b> >> config/ssh.known_hosts
+ssh-keygen -lf config/ssh.known_hosts
+```
+
+Compare each fingerprint with one from a source you trust before you go on. Add `--jump <bastion>` to `init` when you reach the hosts through a jump host, whose key the file must hold too.
+
+## Writing the fleet with init
+
+Point `--model` at the checkpoint's directory on the hosts, then run `init`:
+
+```bash
+narwhal deploy init --target ssh --hosts deploy@<host-a>,deploy@<host-b> \
+  --known-hosts config/ssh.known_hosts --model /srv/models/<model> --engine-key --out config/fleet.yaml
+```
+
+`init` logs in to each host once and runs one read-only command, which lists the host's GPUs, interfaces, default route and HCA ports, and reads `config.json` in the `--model` directory. It changes nothing on the hosts, and refuses hosts with different GPU products. It writes one engine on each host, with every GPU of it, and these values:
+
+- `NARWHAL_TRANSFER_TRANSPORT` `ucx_rdma`, and on each host the first ACTIVE HCA port with a verbs device as `NARWHAL_TRANSFER_NET_DEVICES` and `NARWHAL_TRANSFER_DEVICES`, its interface as `fabricInterface`, and its GID index and RoCE mode. When a host has no such port, the engines send KV over `ucx_tcp` instead, and `init` says so.
+- The context, the model's or 16,384 tokens, whichever is shorter, and the calibration lengths to fit it, `[256, 8192, 16382]` at 16,384.
+- `spec.ssh.router.url` and `spec.ssh.standby.url`, port 8000 at the address of the first and second hosts' default routes, and `spec.ssh.loadBalancer.url`, port 8080 on the first host.
+- `spec.ssh.modelDir`, the `--model` directory, when every host holds `config.json` there.
+
+It prints each value with its source, and each placeholder it left. Check the HCA it chose against [Fabric qualification inputs](../../configuration/04-Deployment-Inputs.md#fabric-qualification-inputs) when a host has several.
+
+`init` also writes `config/fleet-secrets.yaml` at mode 0600, which `spec.ssh.secretsFile` names: `routerToken`, a new control token, and with `--engine-key`, `engineKey`, a new engine API key. It prints neither.
+
+## Setting the placeholders
+
+Each value `init` could not derive holds `CHANGE-ME`, with a `Set:` comment above it. On several hosts they are:
+
+- `engines.image`: the engine image's ID, the same on every engine host, which `docker image inspect --format '{{.Id}}' <image>` prints.
+- `engines.model.treeSha256`: the checkpoint's digest, as [Staging and identifying the checkpoint](../01-Discover.md#staging-and-identifying-the-checkpoint) shows.
+- `ssh.package`: the release's wheel and its dependency lock on the workstation, and the SHA-256 of each, as [Building the deployment package](../02-Install.md#building-the-deployment-package) describes.
+- `ssh.runDir`: an existing directory on each host for the engines' runs.
+- `ssh.lease.path`: the lease file in the shared lease directory, such as `/srv/shared/narwhal/router.lease`. [Mount options for the lease](../07-Serve-and-Measure.md#mount-options-for-the-lease) shows how to mount it.
+- `slo.ttftS` and `slo.tpotS`: the SLO targets, as [Setting production SLOs](../../measure/02-Targets-and-Freeze.md#setting-production-slos) describes.
+
+A host whose HCA `init` could not read leaves its `fabricInterface`, `rdma` and transfer devices as placeholders too. For a host that logs in with a password, add it under `sshPasswords` in the secrets file, by the host's name in `spec.ssh.hosts`.
+
+## Checking the fleet with plan
+
+```bash
+narwhal deploy plan --fleet config/fleet.yaml --run runs/deploy/first-deploy
+```
+
+`plan` names each field that still holds `CHANGE-ME`, then each missing or malformed field, and exits 2 before it touches a host. It then logs in to each host, checks its systemd user manager and lingering, and Docker Compose on the primary router's host, and prints each stage and why `run` would run it. With `--model` naming a copy of the model's directory on the workstation, it first [estimates the first-token budget](../06-Profile-and-Preflight.md#estimating-the-budget-before-the-run).
+
+## Running and following the fleet
+
+```bash
+narwhal deploy run --fleet config/fleet.yaml --run runs/deploy/first-deploy
+narwhal deploy status --fleet config/fleet.yaml --run runs/deploy/first-deploy
+```
+
+`run` takes the stages from `access` to `monitoring`, which takes as long as hashing the checkpoint, starting the engines, measuring the fabric, profiling and calibrating. When a stage fails, fix the cause it prints and run the same command again; it resumes at the failed stage. Clients send requests to `spec.ssh.loadBalancer.url`. [Checking the fleet with status and the dashboard](../Getting-Started.md#checking-the-fleet-with-status-and-the-dashboard) shows how to tunnel to the load balancer and Grafana and send a first completion.
+
+## Stopping the fleet
+
+```bash
+narwhal deploy down --fleet config/fleet.yaml --run runs/deploy/first-deploy
+```
+
+`down` stops what the run started and keeps the run directory, so a later `run` starts the fleet again.
