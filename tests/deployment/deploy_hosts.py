@@ -202,6 +202,10 @@ class Fleet:
         # Seconds since the pair's last lease expired, when no router runs and a lease file
         # is left; None for no lease file.
         self.lease_expired_ago: float | None = None
+        # With a witness lease: the router hosts that cannot reach the witness, and the seconds
+        # its start hold has left.
+        self.witness_unreachable: set[str] = set()
+        self.witness_hold = 0.0
         # The overhead measurement scripts, in order.
         self.measured: list[str] = []
         self.monitoring_up = False
@@ -312,6 +316,8 @@ class Fleet:
                 values = {"NARWHAL_ROUTER_URL": env["NARWHAL_ROUTER_URL"]}
                 if role == "load-balancer":
                     values = {}
+                elif role == "witness":
+                    values = {ROUTER_TOKEN_ENV: env[ROUTER_TOKEN_ENV]}
                 elif role.startswith("engine-"):
                     n = role.split("-")[1]
                     values[f"NARWHAL_NODE_{n}_ATTESTATION_URL"] = env[
@@ -866,6 +872,35 @@ class _SSH:
             if host.id in fleet.unmounted:
                 return "missing"
             return f"present\n{fleet.mount(host.id)}"
+        if operation == "read the witness lease":
+            fleet.calls[operation] += 1
+            assert "host_http witness http://10.0.0.1:8470" in script, script
+            assert ". ./runs/deployment/.env." in script, script
+            if host.id in fleet.witness_unreachable:
+                raise RemoteError(host.id, stage, operation, self.log(host), ": HTTP 0")
+            holder = fleet.lease_holder()
+            return json.dumps(
+                {
+                    "holder": f"{holder}:token" if holder else None,
+                    "epoch": 1 if holder else 0,
+                    "expires_at": 1005.0 if holder else 1000.0,
+                    "now": 1000.0,
+                    "hold_s": fleet.witness_hold,
+                }
+            )
+        if operation == "read the pair's lease" and "host_http witness" in script:
+            fleet.calls[operation] += 1
+            hold, fleet.witness_hold = fleet.witness_hold, 0.0
+            holder = fleet.lease_holder()
+            return json.dumps(
+                {
+                    "holder": f"{holder}:token" if holder else None,
+                    "epoch": 1 if holder else 0,
+                    "expires_at": 1005.0 if holder else 1000.0,
+                    "now": 1000.0,
+                    "hold_s": hold,
+                }
+            )
         if operation == "read the pair's lease":
             fleet.calls[operation] += 1
             holder = fleet.lease_holder()

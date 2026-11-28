@@ -447,6 +447,7 @@ class DeployTests(unittest.TestCase):
             result["data"]["notes"],
             [
                 "no first-token budget estimate: give --model with the model's config.json",
+                deploy.survival(self.env),
                 "sidecar_identity[engine-2] restarted; run checks it first and reruns "
                 "sidecar-start[engine-2] if the check fails",
             ],
@@ -1052,6 +1053,165 @@ class DeployTests(unittest.TestCase):
 SLO_RERUN = {"fleet-limits"} | {
     f"{stage}[{host}]" for stage in ("preflight", "router-start") for host in ROUTERS
 }
+
+
+WITNESS_URL = "http://10.0.0.1:8470"
+
+
+def witness_pair(env: dict[str, str]) -> dict[str, str]:
+    """`env` with the pair electing through a witness on the load balancer's host, node-1."""
+    paired = {name: value for name, value in env.items() if name != "NARWHAL_LEASE_PATH"}
+    return {**paired, "NARWHAL_WITNESS_URL": WITNESS_URL}
+
+
+class WitnessPairTests(unittest.TestCase):
+    """A router pair that elects its primary through `narwhal-witness`, with no shared storage."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.fleet = Fleet(self.root)
+        self.fleet.env = witness_pair(self.fleet.env)
+        self.run = self.fleet.run_directory
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(self.fleet.patched())
+        stack.enter_context(patch.dict(os.environ, self.fleet.env, clear=True))
+        cwd = os.getcwd()
+        os.chdir(self.root)
+        self.addCleanup(os.chdir, cwd)
+
+    deploy = DeployTests.deploy
+    ran = DeployTests.ran
+
+    def test_run_starts_the_witness_and_both_routers_on_it_instead_of_a_lease_file(self):
+        code, result = self.deploy("run")
+        self.assertEqual((code, result["status"]), (0, "success"), result)
+        self.assertEqual(self.ran(result), every_stage() - {"lease-check"} | {"witness-start"})
+        argv = self.fleet.argv["witness"]
+        root = argv[0].removesuffix("/.venv/bin/narwhal-witness")
+        self.assertNotEqual(root, argv[0])
+        # The state lives in the deployment directory, outside every run.
+        self.assertEqual(argv[argv.index("--state") + 1], f"{root}/witness/lease.json")
+        self.assertEqual(argv[argv.index("--host") + 1 :], ["10.0.0.1", "--port", "8470"])
+        router = self.fleet.argv["router"]
+        self.assertEqual(router[router.index("--lease-url") + 1], WITNESS_URL)
+        self.assertNotIn("--lease-path", router)
+        self.assertNotIn("--lease-witness", router)
+        # Both router hosts read the lease through the witness before either router starts.
+        self.assertEqual(self.fleet.calls["read the witness lease"], 2)
+        self.assertEqual(self.fleet.calls["claim the probe lease"], 0)
+        self.assertIn(f"--witness-url {WITNESS_URL}", self.fleet.monitoring_command)
+        assert_stack_accepts(self, self.fleet.monitoring_command)
+        code, result = self.deploy("run")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(self.ran(result), set())
+
+    def test_a_router_host_that_cannot_reach_the_witness_stops_the_run(self):
+        self.fleet.witness_unreachable = {"node-2"}
+        code, result = self.deploy("run")
+        self.assertEqual((code, result["status"]), (1, "failed_gate"), result)
+        error = result["errors"][0]
+        self.assertEqual(error["stage"], "witness-start")
+        self.assertIn("node-2 cannot read the lease at http://10.0.0.1:8470", error["message"])
+        self.assertEqual(self.fleet.calls["start router"], 0)
+
+    def test_the_primary_waits_out_a_witness_that_started_without_its_state(self):
+        self.fleet.witness_hold = 30.0
+        waits = []
+        with patch.object(deploy, "_pause", waits.append):
+            code, result = self.deploy("run")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(waits, [30.0])
+
+    def test_a_restarted_witness_reruns_only_its_own_stage(self):
+        self.deploy("run")
+        self.fleet.restart_unit("witness")
+        code, result = self.deploy("run")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(self.ran(result), set())
+        self.fleet.units.pop(next(n for n in self.fleet.units if n.endswith("-witness.service")))
+        code, result = self.deploy("run")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(self.ran(result), {"witness-start"})
+
+    def test_down_stops_the_witness_after_the_routers(self):
+        self.deploy("run")
+        code, result = self.deploy("down")
+        self.assertEqual(code, 0, result)
+        stopped = [(p["name"], p["stopped"]) for p in result["data"]["processes"]]
+        self.assertIn(("witness", True), stopped)
+        names = [name for name, _ in stopped]
+        self.assertLess(names.index("router"), names.index("witness"))
+        self.assertFalse(any(name.endswith("-witness.service") for name in self.fleet.units))
+
+    def test_plan_says_which_host_loss_the_layout_survives(self):
+        code, result = self.deploy("plan")
+        self.assertEqual(code, 0, result)
+        self.assertIn(
+            "The router pair elects its primary through narwhal-witness. It keeps serving "
+            "through the loss of node-2 (standby router), and stops when node-1 (primary "
+            "router, load balancer, witness) is lost. Put spec.ssh.loadBalancer.host on a third "
+            "host to survive the loss of either router host. A witness that starts without its "
+            "state file grants no lease for 30s, so a first start of the pair serves up to 30s "
+            "after witness-start",
+            result["data"]["notes"],
+        )
+
+    def test_witness_inputs_are_checked_before_any_host_is_touched(self):
+        # The fleet spec derives these variables from spec.ssh.lease; the problems name it.
+        for change, problem in (
+            ({"NARWHAL_WITNESS_URL": ""}, "give spec.ssh.lease.witnessHost a destination"),
+            ({"NARWHAL_WITNESS_URL": "http://127.0.0.1:8470"}, "a loopback address"),
+            (
+                {"NARWHAL_LEASE_PATH": "/srv/shared/x.json", "NARWHAL_ROUTER_LEASE": "witness"},
+                "a witness lease takes no path",
+            ),
+            ({"NARWHAL_ROUTER_LEASE": "nfs"}, "set spec.ssh.lease.kind to witness or file"),
+            ({"NARWHAL_ROUTER_LEASE": "file"}, "set NARWHAL_LEASE_PATH"),
+        ):
+            with self.subTest(change=change):
+                with self.assertRaises(deploy.InputError) as raised:
+                    deploy.pair({**self.fleet.env, **change})
+                self.assertTrue(
+                    any(problem in p for p in raised.exception.problems), raised.exception
+                )
+
+
+class LayoutTests(unittest.TestCase):
+    """What `plan` says each router layout survives."""
+
+    def test_each_layout_names_the_host_losses_it_survives(self):
+        env = Fleet(Path(tempfile.mkdtemp())).env
+        third = {"NARWHAL_LOAD_BALANCER_SSH": "deploy@h3"}
+        cases = (
+            (
+                env,
+                "through a lease file, while its shared storage stays up. It keeps serving "
+                "through the loss of node-2 (standby router), and stops when node-1 (primary "
+                "router, load balancer) is lost. Put spec.ssh.loadBalancer.host on a third host",
+            ),
+            (
+                {**env, **third},
+                "It keeps serving through the loss of node-1 (primary router) or node-2 "
+                "(standby router), and stops when load-balancer (load balancer) is lost",
+            ),
+            (
+                {**witness_pair(env), **third},
+                "through narwhal-witness. It keeps serving through the loss of node-1 (primary "
+                "router) or node-2 (standby router), and stops when load-balancer (load "
+                "balancer, witness) is lost. A witness",
+            ),
+            (
+                {**witness_pair(env), **third, "NARWHAL_WITNESS_SSH": "deploy@h2"},
+                "It keeps serving through the loss of node-1 (primary router), and stops when "
+                "node-2 (standby router, witness) or load-balancer (load balancer) is lost. Put "
+                "spec.ssh.lease.witnessHost on a third host",
+            ),
+            (one_host(env), "no router failover"),
+        )
+        for layout, expected in cases:
+            with self.subTest(expected=expected):
+                self.assertIn(expected, deploy.survival(layout))
 
 
 PAIR_INPUTS = (

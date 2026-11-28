@@ -287,11 +287,21 @@ class DiscoveryTests(unittest.TestCase):
         env["NARWHAL_ROUTER_SSH"] = ""
         roles = {host.id: host.roles for host in derive_hosts(env)}
         self.assertIn("router", roles["node-1"])
+        # Without a lease path the pair elects through a witness on the load balancer's host.
         self.assertIn("load-balancer", roles["node-1"])
+        self.assertIn("witness", roles["node-1"])
         self.assertEqual(roles["standby-router"], ("standby-router",))
         env["NARWHAL_LOAD_BALANCER_SSH"] = env["NARWHAL_STANDBY_ROUTER_SSH"]
         roles = {host.id: host.roles for host in derive_hosts(env)}
-        self.assertEqual(roles["standby-router"], ("standby-router", "load-balancer"))
+        self.assertEqual(roles["standby-router"], ("standby-router", "load-balancer", "witness"))
+        env["NARWHAL_WITNESS_SSH"] = "deploy@third"
+        roles = {host.id: host.roles for host in derive_hosts(env)}
+        self.assertEqual(roles["witness"], ("witness",))
+        # A lease file needs no witness.
+        lease = {**env, "NARWHAL_LEASE_PATH": "/srv/shared/lease.json"}
+        del lease["NARWHAL_WITNESS_SSH"]
+        roles = {host.id: host.roles for host in derive_hosts(lease)}
+        self.assertNotIn("witness", {role for found in roles.values() for role in found})
         env["NARWHAL_STANDBY_ROUTER_SSH"] = env["NARWHAL_NODE_1_SSH"]
         with self.assertRaisesRegex(ValueError, "another host than NARWHAL_NODE_1_SSH"):
             derive_hosts(env)

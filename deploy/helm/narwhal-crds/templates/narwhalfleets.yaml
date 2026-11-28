@@ -11,7 +11,7 @@ metadata:
     helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
   annotations:
     "helm.sh/resource-policy": "keep"
-    "narwhal.example.com/schema-sha256": "1899835a03f1ecd42af51a1e09c2939e95f5feb5192d6b5e748b689e81b45e17"
+    "narwhal.example.com/schema-sha256": "158ed0ec45541458f1dcb878b38e859e333778845915b4322e46c799a4d270bd"
 spec:
   group: "narwhal.example.com"
   names:
@@ -1189,6 +1189,11 @@ spec:
                           description: "The trial stage's limit"
                           minimum: 1
                           maximum: 604800
+                        witness-start:
+                          type: "integer"
+                          description: "The witness-start stage's limit"
+                          minimum: 1
+                          maximum: 604800
                 ssh:
                   type: "object"
                   description: "SSH hosts only: the hosts, how the workstation reaches them, the router pair, the release they install and the monitoring stack. The fleet controller ignores it. Relative paths are relative to the directory narwhal deploy runs in"
@@ -1286,15 +1291,32 @@ spec:
                         - "url"
                     lease:
                       type: "object"
-                      description: "The router pair's lease"
+                      description: "How the router pair elects its primary: through narwhal-witness on a third host, or through a lease file on storage both router hosts mount"
                       properties:
+                        kind:
+                          type: "string"
+                          description: "witness or file. It defaults to file when path is set, and to witness otherwise"
+                          maxLength: 7
+                          enum:
+                            - "witness"
+                            - "file"
+                        witnessHost:
+                          type: "string"
+                          description: "The host, from spec.ssh.hosts, that runs the witness on port 8470. It defaults to the load balancer's host. Give a host other than both router hosts, so the pair survives the loss of either"
+                          maxLength: 63
+                          pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
                         path:
                           type: "string"
-                          description: "Absolute path of the lease file, in a directory that both router hosts mount at that path from shared storage"
+                          description: "Absolute path of the lease file, in a directory that both router hosts mount at that path from shared storage. Required with kind file"
                           maxLength: 4096
                           pattern: "^(/[A-Za-z0-9_][A-Za-z0-9._-]*){2,}$"
-                      required:
-                        - "path"
+                      x-kubernetes-validations:
+                        - rule: "!has(self.kind) || self.kind != 'file' || has(self.path)"
+                          message: "a lease of kind file needs a path"
+                        - rule: "!has(self.path) || !has(self.kind) || self.kind == 'file'"
+                          message: "a witness lease takes no path"
+                        - rule: "!has(self.witnessHost) || (has(self.kind) ? self.kind == 'witness' : !has(self.path))"
+                          message: "witnessHost needs a witness lease"
                     package:
                       type: "object"
                       description: "The Narwhal release every host installs"
@@ -1427,8 +1449,8 @@ spec:
                     - "router"
                     - "package"
                   x-kubernetes-validations:
-                    - rule: "!has(self.standby) || (has(self.loadBalancer) && has(self.lease))"
-                      message: "a router pair needs spec.ssh.loadBalancer and spec.ssh.lease"
+                    - rule: "!has(self.standby) || has(self.loadBalancer)"
+                      message: "a router pair needs spec.ssh.loadBalancer"
                 until:
                   type: "string"
                   description: "The last stage to run; every stage by default"

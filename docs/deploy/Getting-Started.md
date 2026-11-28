@@ -9,7 +9,7 @@ This page takes a fleet from hosts with nothing of Narwhal's on them to a servin
 | Layout | Engines | Routers |
 | --- | --- | --- |
 | One SSH host | Two or more engines on one host, each with its own GPUs | One router on the same host, with no failover |
-| Several SSH hosts | Engines on two or more hosts | A primary and a standby router on two hosts, behind HAProxy, with a shared lease. Or one router, with no failover |
+| Several SSH hosts | Engines on two or more hosts | A primary and a standby router on two hosts, behind HAProxy, electing the primary through a witness or a shared lease file. Or one router, with no failover |
 | [One Kubernetes node](getting-started/Kubernetes-One-Node.md) | Two engine pods on one node, each with its own GPUs and ports, sending KV over TCP | A router pair, both on that node |
 | [Two or more Kubernetes nodes](getting-started/Kubernetes-Two-Nodes.md) | Engine pods on two or more nodes, sending KV over RDMA | A router pair on two different nodes |
 
@@ -72,12 +72,15 @@ On each engine host:
 
 On the primary router's host, Docker Compose v2, the `docker-compose-plugin` package, for the monitoring stack. `plan` checks for it.
 
-For a router pair, on both router hosts:
+For a router pair, on both router hosts, a firewall that lets each router and HAProxy reach both routers' ports, and clients reach the load balancer's. With the default witness lease, also:
+
+- Port 8470 on the witness host open to both router hosts, and to nothing else.
+- Clocks within 30 seconds of each other on the router hosts and the witness host, kept by NTP or chrony.
+
+With `spec.ssh.lease.kind: file`, instead, on both router hosts:
 
 - The lease directory, the directory of `spec.ssh.lease.path`, mounted from shared storage at the same path, writable by the SSH user, and mounted again at boot. On NFS, mount it and create the lease directory as [Mount options for the lease](07-Serve-and-Measure.md#mount-options-for-the-lease) shows, with the options that `lease-check` checks.
-
 - Clocks within one second of each other, kept by NTP or chrony. `lease-check` measures the skew.
-- A firewall that lets each router and HAProxy reach both routers' ports, and clients reach the load balancer's.
 
 A router pair also needs Docker on the load balancer's host, which is the primary router's host unless `spec.ssh.loadBalancer.host` names another.
 
@@ -150,7 +153,7 @@ The longest calibration length must leave two output tokens within each engine's
 
 The default router overhead, `spec.slo.routerOverheadS` of 0.05 s, and first-token margin, `spec.firstTokenMarginS` of 0.1 s, are starting values. `router-start` measures the overhead in five rounds and fails when the median round exceeds `spec.slo.routerOverheadS`. Preflight's [`slo` gate](../cli/Check.md#the-slo-gate) fails when the calibrated first-token deadline plus the margin, the slowest prefill of the longest calibrated input and the overhead add up to more than `spec.slo.ttftS`. [When the first-token budget fails](06-Profile-and-Preflight.md#when-the-first-token-budget-fails) says what to change.
 
-For several hosts, give each engine its own host and add the standby router, the load balancer and the lease. Engines on different hosts can keep one set of ports:
+For several hosts, give each engine its own host and add the standby router and the load balancer. Engines on different hosts can keep one set of ports:
 
 ```yaml
 spec:
@@ -179,11 +182,9 @@ spec:
       url: http://<host-b address>:8000
     loadBalancer:
       url: http://<host-a address>:8080
-    lease:
-      path: /srv/shared/narwhal/router.lease
 ```
 
-Without GPU IDs, each engine takes every GPU on its host, with tensor parallelism set to that count. `NARWHAL_GPU_IDS` of `0` gives each engine the host's first GPU. The primary router runs on `spec.ssh.router.host`, which defaults to engine 1's host, and HAProxy on the same host unless `spec.ssh.loadBalancer.host` names another. HAProxy runs `spec.images.haproxy`, which defaults to the image the shipped `haproxy.cfg` is tested with. Leave out `spec.ssh.standby` and the pair's fields for one router on several hosts.
+Without GPU IDs, each engine takes every GPU on its host, with tensor parallelism set to that count. `NARWHAL_GPU_IDS` of `0` gives each engine the host's first GPU. The primary router runs on `spec.ssh.router.host`, which defaults to engine 1's host, and HAProxy on the same host unless `spec.ssh.loadBalancer.host` names another. HAProxy runs `spec.images.haproxy`, which defaults to the image the shipped `haproxy.cfg` is tested with. The routers elect their primary through `narwhal-witness`, which runs on the load balancer's host, so this pair survives the loss of `host-b` but not of `host-a`. Put the load balancer on a third host to survive the loss of either, or set `spec.ssh.lease` to a lease file, as [Router pair](../configuration/04-Deployment-Inputs.md#router-pair) shows. Leave out `spec.ssh.standby` and the pair's fields for one router on several hosts.
 
 For KV over RDMA, also name each engine's HCA port and devices, and the GID index and RoCE mode. For example, with engine 1 on port 1 of `mlx5_0` and engine 2 on port 1 of `mlx5_1`, on an InfiniBand link:
 

@@ -21,16 +21,21 @@ ROUTER = "R"
 # handoffs are measured instead.
 CACHE_CAPTURE = "cache_capture"
 TRANSFER_MEASUREMENT = "transfer_measurement"
-# A fleet capability: a standby router, so the fleet has a shared lease and a load balancer.
+# A fleet capability: a standby router, so the fleet has a lease and a load balancer.
 ROUTER_PAIR = "router_pair"
 # A run capability: a model source, from which the run fetches and stages the checkpoint.
 MODEL_FETCH = "model_fetch"
+# Fleet capabilities of a pair: its lease is a file on shared storage, or held by a witness.
+FILE_LEASE = "file_lease"
+WITNESS_LEASE = "witness_lease"
 # What each capability means where no installed backend names it.
 CAPABILITIES = {
     CACHE_CAPTURE: "backends that capture the live cache layout",
     TRANSFER_MEASUREMENT: "backends whose KV handoffs are measured",
     ROUTER_PAIR: "fleets with a standby router",
     MODEL_FETCH: "runs with a model source",
+    FILE_LEASE: "router pairs on a lease file",
+    WITNESS_LEASE: "router pairs that elect through a witness",
 }
 
 _DISCOVER = "deploy/01-Discover.md"
@@ -180,14 +185,23 @@ STAGES = (
         _SERVE,
         "Checking the shared lease path",
         ("install",),
-        capability=ROUTER_PAIR,
+        capability=FILE_LEASE,
+    ),
+    _stage(
+        "witness-start",
+        WORKSTATION,
+        _SERVE,
+        "Starting the lease witness",
+        ("install",),
+        ("witness_identity",),
+        capability=WITNESS_LEASE,
     ),
     _stage(
         "router-start",
         ROUTER,
         _SERVE,
         "Starting the router pair",
-        ("preflight", "lease-check"),
+        ("preflight", "lease-check", "witness-start"),
         ("router_identity",),
     ),
     _stage(
@@ -342,8 +356,11 @@ FACTS = (
         INPUT,
         WORKSTATION,
         "Router pair settings",
-        "Both routers' origins, the load balancer's origin, the lease path and the HAProxy image",
-        _reruns("lease-check", "router-start", "load-balancer", "monitoring", "trial"),
+        "Both routers' origins, the load balancer's origin, the lease kind, the lease path or "
+        "the witness's origin, and the HAProxy image",
+        _reruns(
+            "lease-check", "witness-start", "router-start", "load-balancer", "monitoring", "trial"
+        ),
     ),
     Fact(
         "monitoring",
@@ -453,6 +470,14 @@ FACTS = (
         "Router restarted",
         "The router's recorded process identity",
         _reruns("router-start"),
+    ),
+    Fact(
+        "witness_identity",
+        LIVE,
+        WORKSTATION,
+        "Lease witness restarted",
+        "The witness's recorded process identity",
+        _reruns("witness-start"),
     ),
     Fact(
         "load_balancer_identity",

@@ -8,8 +8,10 @@ engine's new process, readmitting a held engine with the router's control token 
 `NARWHAL_ROUTER_TOKEN`. `overhead` measures the time the router adds
 before the first token while it serves concurrent completions, over several rounds.
 `fleet` runs one `narwhal fleet` request at the router that controls the fleet and returns its
-result document as `result.json`. Each prints the files it returns as
-`narwhal-file <name> <base64>` lines, and a failure's cause on standard error after
+result document as `result.json`. `witness` reads the lease `narwhal-witness` holds, signing
+the request with the token from `NARWHAL_ROUTER_TOKEN` and checking the answer's signature, and
+prints its holder, epoch and expiry with this host's clock as JSON. Each prints the files it
+returns as `narwhal-file <name> <base64>` lines, and a failure's cause on standard error after
 `narwhal-host: `.
 """
 
@@ -18,6 +20,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import base64
+import hmac
 import json
 import os
 import re
@@ -29,6 +32,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
+from narwhal.runtime.witness import NONCE_HEADER, SIGNATURE_HEADER, answer_signature, signed_headers
 from narwhal.serving.control_token import ROUTER_TOKEN_ENV, headers, read_token, token_problem
 
 CAUSE = "narwhal-host: "
@@ -84,6 +88,43 @@ def status(url: str) -> int:
 
 # What a router answers on this route while it holds the Lease, and HTTP 503 while it does not.
 CONTROLLED = "/narwhal/targets"
+
+
+def witness(base: str) -> int:
+    """Print the witness's lease as `lease_check state` prints a lease file's: the holder, or
+    null for a lease never held, its epoch, and its expiry and `now` on this host's clock, with
+    the seconds the witness still grants nothing after starting without its state."""
+    token = read_token()
+    sent = signed_headers(token, "GET", "/lease", b"")
+    request = urllib.request.Request(base + "/lease", headers=sent)
+    try:
+        with urllib.request.urlopen(request, timeout=5) as response:
+            code, body, signature = response.status, response.read(), response.headers
+    except urllib.error.HTTPError as error:
+        code, body, signature = error.code, error.read(), error.headers
+    expected = answer_signature(token, code, body, sent[NONCE_HEADER])
+    if not hmac.compare_digest(signature.get(SIGNATURE_HEADER) or "", expected):
+        return _fail(
+            f"{base}/lease answered HTTP {code} without the witness's signature under this "
+            "host's NARWHAL_ROUTER_TOKEN; give the witness the routers' token"
+        )
+    if code != 200:
+        return _fail(f"{base}/lease answered HTTP {code}: {body.decode(errors='replace')}")
+    lease = json.loads(body)
+    now = time.time()
+    held = lease["epoch"] > 0
+    print(
+        json.dumps(
+            {
+                "holder": lease["holder"] if held else None,
+                "epoch": lease["epoch"],
+                "expires_at": now + lease["remaining_s"],
+                "now": now,
+                "hold_s": lease["hold_s"],
+            }
+        )
+    )
+    return 0
 
 
 def _answer(url: str) -> int:
@@ -461,6 +502,8 @@ def main(argv: list[str] | None = None) -> int:
     measured.add_argument("--limit", type=float, required=True)
     measured.add_argument("--rounds", type=int, required=True)
     measured.add_argument("--warmup", type=int, required=True)
+    witnessed = commands.add_parser("witness")
+    witnessed.add_argument("base")
     readmitted = commands.add_parser("readmit")
     readmitted.add_argument("base")
     readmitted.add_argument("seconds", type=float)
@@ -486,6 +529,8 @@ def main(argv: list[str] | None = None) -> int:
                 rounds=args.rounds,
                 warmup=args.warmup,
             )
+        if args.command == "witness":
+            return witness(args.base.rstrip("/"))
         if args.command == "responses":
             return responses(args.base.rstrip("/"), args.completion, serving=args.serving)
         if args.command == "fleet":

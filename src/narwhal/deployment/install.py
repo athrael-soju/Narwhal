@@ -12,6 +12,7 @@ from collections.abc import Mapping
 from dataclasses import asdict
 from pathlib import Path
 
+from ..serving.control_token import ROUTER_TOKEN_ENV
 from .engine_launch import expose_colocated_gpus, load_launches
 from .hosts import HOST_CAUSE, ROUTER_ROLES, SSH, Host, write_private
 from .launch_engine.backend import launcher
@@ -178,16 +179,20 @@ def package(hosts: list[Host], env: Mapping[str, str], output: Path) -> None:
     lock, lock_sha256 = requirements(env)
     fleet_path = Path(required(env, "NARWHAL_FLEET", "the fleet file that discovery wrote"))
     fleet = json.loads(fleet_path.read_text())
-    selected = {}
+    selected: dict[str, dict[str, str]] = {}
     for host in hosts:
         for role in host.roles:
             node = int(role.split("-")[1]) if role.startswith("engine-") else None
-            # The load balancer's host runs HAProxy alone, with no Narwhal role settings.
-            selected[role] = (
-                {}
-                if role == "load-balancer"
-                else select_values("engine" if node else "router", node, fleet, env)
-            )
+            # The load balancer's host runs HAProxy alone, with no Narwhal role settings. The
+            # witness needs only the control token the routers authenticate with.
+            if role == "load-balancer":
+                selected[role] = {}
+            elif role == "witness":
+                selected[role] = {
+                    ROUTER_TOKEN_ENV: required(env, ROUTER_TOKEN_ENV, "the control token")
+                }
+            else:
+                selected[role] = select_values("engine" if node else "router", node, fleet, env)
             # Launch plans and attestations record the installed wheel as the revision.
             selected[role]["NARWHAL_DEPLOYMENT_REVISION"] = wheel_sha256
     engine_roles = [role for role in selected if role.startswith("engine-")]

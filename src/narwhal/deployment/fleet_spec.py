@@ -20,10 +20,11 @@ import posixpath
 import re
 import shlex
 import stat
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import yaml
 
@@ -660,6 +661,38 @@ def _where(name: str) -> str:
     return replacement(name) or name
 
 
+# The port `narwhal-witness` listens on, at its host's address.
+WITNESS_PORT = 8470
+
+
+def witness_address(
+    ssh: Mapping[str, Any], nodes: Sequence[Mapping[str, Any]], destinations: Mapping[str, str]
+) -> str:
+    """The address the witness binds and both routers reach, or "" when the spec has none.
+
+    The witness runs on `lease.witnessHost`, else on the load balancer's host, which is the
+    primary router's unless the spec names one, which is engine 1's unless the spec names one.
+    Its address is that of a router or the load balancer on the same host, as their URLs give
+    it, else the host part of the host's SSH destination.
+    """
+    router = str(_block(ssh, "router").get("host") or (nodes[0].get("node") if nodes else ""))
+    balancer = str(_block(ssh, "loadBalancer").get("host") or router)
+    host = str(_block(ssh, "lease").get("witnessHost") or balancer)
+    for key, owner in (
+        ("loadBalancer", balancer),
+        ("router", router),
+        ("standby", str(_block(ssh, "standby").get("host") or "")),
+    ):
+        hostname = urlsplit(str(_block(ssh, key).get("url") or "")).hostname
+        if owner == host and hostname:
+            return f"[{hostname}]" if ":" in hostname else hostname
+    destination = destinations.get(host, "")
+    hostname = urlsplit(destination if "://" in destination else f"ssh://{destination}").hostname
+    if not hostname:
+        return ""
+    return f"[{hostname}]" if ":" in hostname else hostname
+
+
 def ssh_env(fleet: Mapping[str, Any], secrets: Mapping[str, Any]) -> dict[str, str]:
     """The deployment variables the SSH target reads, from a checked fleet document and its
     secrets. Raises `InputError` naming each field that does not fit."""
@@ -693,12 +726,28 @@ def ssh_env(fleet: Mapping[str, Any], secrets: Mapping[str, Any]) -> dict[str, s
         if block.get("host"):
             hosts.role(env, host_name, str(block["host"]), problems)
         _put(env, url_name, block, "url")
+    lease = _block(ssh, "lease")
+    _put(env, "NARWHAL_LEASE_PATH", lease, "path")
+    _put(env, "NARWHAL_ROUTER_LEASE", lease, "kind")
+    kind = str(lease.get("kind") or ("file" if lease.get("path") else "witness"))
+    if "standby" in ssh and kind == "witness":
+        named = str(lease.get("witnessHost") or "")
+        if named and named not in hosts.destinations:
+            problems.append(
+                f"spec.ssh.lease.witnessHost names {named}, which spec.ssh.hosts does not hold"
+            )
+        elif named:
+            hosts.role(env, "NARWHAL_WITNESS_SSH", named, problems)
+        if address := witness_address(ssh, nodes, hosts.destinations):
+            env["NARWHAL_WITNESS_URL"] = f"http://{address}:{WITNESS_PORT}"
+    elif lease.get("witnessHost"):
+        problems.append("spec.ssh.lease.witnessHost needs spec.ssh.lease.kind witness")
     unused = sorted(set(hosts.destinations) - set(hosts.variables))
     if unused:
         problems.append(
-            f"spec.ssh.hosts: no engine, router or load balancer runs on {', '.join(unused)}"
+            "spec.ssh.hosts: no engine, router, load balancer or witness runs on "
+            + ", ".join(unused)
         )
-    _put(env, "NARWHAL_LEASE_PATH", _block(ssh, "lease"), "path")
     _put(env, "NARWHAL_SSH_KNOWN_HOSTS", ssh, "knownHosts")
     _put(env, "NARWHAL_SSH_JUMP", ssh, "jump")
     package = _block(ssh, "package")

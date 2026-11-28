@@ -16,7 +16,7 @@ On SSH hosts, `narwhal deploy` starts and supervises the fleet's processes, and 
 | Prometheus and Grafana | Narwhal | The monitoring stack on the primary router's host, in containers that Docker restarts |
 | Router | Narwhal | Admission, queueing, prefill and decode placement on the running fleet, retry, health ejection, role control, drain, readmission |
 | Hosts | Site | Provisioning, the operating system, drivers, the container runtime, Docker, systemd lingering for the SSH user, SSH access and host keys, firewalls, clocks, and the staged checkpoint and engine image |
-| Lease store | Site | One shared mount both router hosts reach at the lease path, which `lease-check` and `router-start` check |
+| Lease store | Narwhal or site | With a witness, `narwhal-witness` in a systemd user unit that `witness-start` starts and systemd restarts on failure; the site keeps its port open to the router hosts. With a lease file, one shared mount both router hosts reach at the lease path, which `lease-check` and `router-start` check |
 | Recovery | Site | Running `narwhal deploy run` again after a host reboot, a stopped engine or a new release, as [After a host reboot](../Deploy.md#after-a-host-reboot) and [Deploying a new release](../Deploy.md#deploying-a-new-release) describe |
 | Public ingress | Site | TLS, client authentication, rate limits, model routing, streaming proxy settings |
 | Alerting and logs | Site | The Alertmanager and its paging, the dead man's switch for `NarwhalWatchdog`, and retention of the unit logs, container logs and request journals, which Narwhal does not rotate |

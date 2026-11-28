@@ -363,7 +363,7 @@ Target names which target reads a field: SSH hosts, Kubernetes, or both. A field
 | `spec.timeouts.defaultSeconds` | integer | Both |  | Every stage's limit. From 1 to 604800. |
 | `spec.timeouts.stages` | object | Both |  | One stage's limit, by stage name. |
 | `spec.timeouts.stages.<stage>` | integer | Both |  | The stage's limit, for each stage by name. From 1 to 604800. |
-| `spec.ssh` | object | SSH | SSH | SSH hosts only: the hosts, how the workstation reaches them, the router pair, the release they install and the monitoring stack. The fleet controller ignores it. Relative paths are relative to the directory narwhal deploy runs in. API server rule: a router pair needs spec.ssh.loadBalancer and spec.ssh.lease. |
+| `spec.ssh` | object | SSH | SSH | SSH hosts only: the hosts, how the workstation reaches them, the router pair, the release they install and the monitoring stack. The fleet controller ignores it. Relative paths are relative to the directory narwhal deploy runs in. API server rule: a router pair needs spec.ssh.loadBalancer. |
 | `spec.ssh.knownHosts` | string | SSH | Yes | The known-hosts file with the verified key of every host and of the jump host. narwhal deploy checks each key against it and never writes to it. 1 to 4096 characters. |
 | `spec.ssh.jump` | string | SSH |  | The one jump host every connection goes through, an alias or user@host. It authenticates with a key or the SSH agent. At most 253 characters. |
 | `spec.ssh.secretsFile` | string | SSH | Yes | The file that holds the router control token, the engine API key and the SSH passwords. It must be a regular file the user owns, readable by nobody else, mode 0600 or 0400. 1 to 4096 characters. |
@@ -379,8 +379,10 @@ Target names which target reads a field: SSH hosts, Kubernetes, or both. A field
 | `spec.ssh.loadBalancer` | object | SSH |  | The HAProxy load balancer of a router pair. Its host is the primary router's by default. |
 | `spec.ssh.loadBalancer.host` | string | SSH |  | The name of the host in spec.ssh.hosts. At most 63 characters. |
 | `spec.ssh.loadBalancer.url` | string | SSH | Yes | http://HOST:PORT HAProxy binds, the origin clients use. At most 256 characters. |
-| `spec.ssh.lease` | object | SSH |  | The router pair's lease. |
-| `spec.ssh.lease.path` | string | SSH | Yes | Absolute path of the lease file, in a directory that both router hosts mount at that path from shared storage. At most 4096 characters. |
+| `spec.ssh.lease` | object | SSH |  | How the router pair elects its primary: through narwhal-witness on a third host, or through a lease file on storage both router hosts mount. API server rule: a lease of kind file needs a path. API server rule: a witness lease takes no path. API server rule: witnessHost needs a witness lease. |
+| `spec.ssh.lease.kind` | string | SSH |  | witness or file. It defaults to file when path is set, and to witness otherwise. One of `witness`, `file`. |
+| `spec.ssh.lease.witnessHost` | string | SSH |  | The host, from spec.ssh.hosts, that runs the witness on port 8470. It defaults to the load balancer's host. Give a host other than both router hosts, so the pair survives the loss of either. At most 63 characters. |
+| `spec.ssh.lease.path` | string | SSH |  | Absolute path of the lease file, in a directory that both router hosts mount at that path from shared storage. Required with kind file. At most 4096 characters. |
 | `spec.ssh.package` | object | SSH | Yes | The Narwhal release every host installs. |
 | `spec.ssh.package.wheel` | string | SSH | Yes | The release wheel. 1 to 4096 characters. |
 | `spec.ssh.package.wheelSha256` | string | SSH | Yes | The wheel's SHA-256. At most 64 characters. |

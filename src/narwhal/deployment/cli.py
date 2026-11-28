@@ -774,8 +774,8 @@ def _stage_failure(error: StageFailed) -> tuple[str, str, int]:
 
 def _topology_notes(args: argparse.Namespace, env: dict[str, str]) -> list[str]:
     """What the inventory leaves out that an operator should know before a run."""
-    if args.target == "ssh" and not stage_run.paired(env):
-        return [stage_run.SINGLE_ROUTER]
+    if args.target == "ssh":
+        return [stage_run.survival(env)]
     return []
 
 
