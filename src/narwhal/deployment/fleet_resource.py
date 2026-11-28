@@ -67,6 +67,8 @@ SCHEMA_SHA256 = qualified("schema-sha256")
 REQUESTED_AT = qualified("requested-at")
 # A workstation's request for an export Job; see `kubernetes_export`.
 EXPORT_REQUEST = qualified("export-request")
+# A workstation's `narwhal fleet` request; see `kubernetes_fleet`.
+FLEET_REQUEST = qualified("fleet-request")
 # Lease names are DNS subdomains, so the group can follow a label.
 CONTROLLER_LEASE = f"controller.{GROUP}"
 # The field manager of `narwhal deploy`; a fleet whose spec another manager owns is followed,
@@ -1267,6 +1269,28 @@ _STATUS = _object(
                     ),
                     "size": _integer("The size of the pod's log in bytes", 0, 2**31 - 1),
                     "error": _string("Why the export failed", 1024),
+                },
+                required=["nonce"],
+            ),
+            4,
+            map_keys=["nonce"],
+        ),
+        "fleetRequests": _array(
+            f"The controller's answers to the latest {FLEET_REQUEST} values",
+            _object(
+                "One fleet request's answer: the router-check Job that runs it, then the "
+                "outcome and the result document; or why the request failed",
+                {
+                    "nonce": _string("The request's nonce", 32, pattern=r"^[0-9a-f]{32}$"),
+                    "verb": _string(
+                        "The request's verb", 16, enum=["status", "drain", "readmit", "reset"]
+                    ),
+                    "job": _string("The router-check Job's name", 63),
+                    "outcome": _string(
+                        "The result's outcome", 16, enum=["ok", "degraded", "refused", "failed"]
+                    ),
+                    "result": _string("The result document, as JSON", 32 * 1024),
+                    "error": _string("Why the request failed", 1024),
                 },
                 required=["nonce"],
             ),

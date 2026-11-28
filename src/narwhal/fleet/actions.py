@@ -1,0 +1,522 @@
+"""What `narwhal fleet` does at the router that controls a fleet.
+
+`status` reads the fleet's membership, lease holder and router readiness, and lists every
+engine that differs from the fleet file. `drain` and `readmit` send one lifecycle request per
+engine. `reset` returns the fleet to its fleet file: it readmits each engine the router holds
+drained or blocked, joins each fleet-file engine that is not a member, and leaves members the
+file does not name. Each returns a result document, which the command prints and appends to
+the action log.
+
+Every action goes through `RouterClient.act`, so it reaches the router that answered a state
+read just before it, and no other. A router that lost control after that read refuses with
+HTTP 503, and the refusal is reported: the action is never repeated on the other router.
+
+The same functions run on a workstation, which calls the routers of an SSH fleet directly,
+and in the router-check Job the fleet controller runs for a Kubernetes fleet's request.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+import time
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+import httpx
+
+from .routers import STATE_PATH, NoController, RouterClient, refusal
+
+VERBS = ("status", "drain", "readmit", "reset")
+LIFECYCLE_PATH = "/narwhal/lifecycle"
+DRAIN_PATH = "/narwhal/lifecycle/drain"
+READMIT_PATH = "/narwhal/lifecycle/readmit"
+MEMBERSHIP_PATH = "/narwhal/engines"
+READY_PATH = "/ready"
+# Seconds each group of reads may take, within the command's timeout.
+READ_SECONDS = 10.0
+# Seconds between lifecycle reads while a drain is waited for.
+POLL_SECONDS = 1.0
+# The lifecycle states the router readmits on request, and those a drain ends in.
+READMITTABLE = ("drained", "blocked")
+DRAINED = ("drained", "deadline_exceeded")
+# Outcomes, from best to worst: every change made, a difference left, a refusal, a failure.
+OK = "ok"
+DEGRADED = "degraded"
+REFUSED = "refused"
+FAILED = "failed"
+# A whole-value ${VARIABLE} endpoint reference, as the fleet file's reader accepts.
+REFERENCE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+
+
+class FleetError(Exception):
+    """A read that did not return the fleet's state: no router controls the fleet, or the
+    router that does answered something else."""
+
+
+def _document(response: httpx.Response) -> dict[str, Any]:
+    try:
+        document = response.json()
+    except ValueError:
+        return {}
+    return document if isinstance(document, dict) else {}
+
+
+def router_error(response: httpx.Response, iid: str | None = None) -> str:
+    """The router's own reason for refusing a request: its `error`, the engine's error and the
+    checks it passed, or a join's failed checks."""
+    document = _document(response)
+    error = document.get("error")
+    if isinstance(error, dict):
+        return refusal(response)
+    parts = [error] if isinstance(error, str) and error else []
+    engines = document.get("engines")
+    engine = engines.get(iid) if iid and isinstance(engines, dict) else None
+    if isinstance(engine, dict):
+        if engine.get("error"):
+            parts.append(str(engine["error"]))
+        if engine.get("checks"):
+            parts.append("passed checks: " + ", ".join(map(str, engine["checks"])))
+    join = document.get("join")
+    if isinstance(join, dict) and join.get("failures"):
+        parts.append("failed checks: " + ", ".join(map(str, join["failures"])))
+    detail = document.get("detail")
+    if not parts and detail is not None:
+        parts.append(detail if isinstance(detail, str) else json.dumps(detail)[:500])
+    return "; ".join(parts) or f"HTTP {response.status_code}"
+
+
+async def _read(client: RouterClient, path: str, deadline: float) -> dict[str, Any]:
+    """GET `path` from the router that controls the fleet, or raise `FleetError`."""
+    try:
+        response = await client.read(path, deadline)
+    except httpx.HTTPError as error:
+        raise FleetError(f"no router answered {path}: {type(error).__name__}: {error}") from None
+    if response.status_code == 503:
+        raise FleetError(f"no router controls the fleet: {refusal(response)}")
+    if response.status_code != 200:
+        raise FleetError(f"router {client.url} answered {path} with HTTP {response.status_code}")
+    document = _document(response)
+    if not document:
+        raise FleetError(f"router {client.url} answered {path} with no JSON object")
+    return document
+
+
+async def view(client: RouterClient, deadline: float) -> dict[str, Any]:
+    """The fleet as the router that controls it reports it: its state, lifecycle and
+    membership documents, and that router's URL."""
+    state = await _read(client, STATE_PATH, deadline)
+    lifecycle = await _read(client, LIFECYCLE_PATH, deadline)
+    membership = await _read(client, MEMBERSHIP_PATH, deadline)
+    return {"router": client.url, "state": state, "lifecycle": lifecycle, "membership": membership}
+
+
+def engine_rows(found: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Each member engine: its configured and current role, lifecycle state, and whether the
+    router places it, ejects, drains or quarantines it."""
+    state, lifecycle = found["state"], found["lifecycle"]
+    membership = found["membership"]
+    pools = state.get("pools") or {}
+    leaving = set(membership.get("leaving") or [])
+    rows = []
+    for entry in membership.get("engines") or []:
+        iid = str(entry.get("iid"))
+        record = (lifecycle.get("engines") or {}).get(iid) or {}
+        rows.append(
+            {
+                "engine": iid,
+                "role": next(
+                    (role for role in ("prefill", "decode") if iid in pools.get(role, [])), None
+                )
+                or entry.get("role"),
+                "state": record.get("state", "active"),
+                "accepts_new": bool(record.get("accepts_new", iid not in state.get("ejected", []))),
+                "ejected": iid in (state.get("ejected") or []),
+                "draining": iid in (state.get("draining") or []),
+                "quarantined": iid in (state.get("quarantined") or []),
+                "leaving": iid in leaving,
+                "error": record.get("error") or None,
+            }
+        )
+    return rows
+
+
+def differences(
+    found: Mapping[str, Any], fleet_engines: Sequence[Mapping[str, Any]]
+) -> list[dict[str, Any]]:
+    """Each engine that differs from the fleet file: a fleet-file engine that is not a member,
+    one the router holds out of placement or ejects, and a member the file does not name."""
+    rows = {row["engine"]: row for row in engine_rows(found)}
+    configured = [str(entry.get("iid")) for entry in fleet_engines]
+    found_rows = []
+    for iid in configured:
+        row = rows.get(iid)
+        if row is None:
+            found_rows.append({"engine": iid, "difference": "not_a_member"})
+        elif row["state"] != "active":
+            found_rows.append({"engine": iid, "difference": row["state"], "error": row["error"]})
+        elif row["ejected"]:
+            found_rows.append({"engine": iid, "difference": "ejected", "error": row["error"]})
+    found_rows += [
+        {"engine": iid, "difference": "not_in_fleet_file"} for iid in rows if iid not in configured
+    ]
+    return found_rows
+
+
+def _lease(found: Mapping[str, Any]) -> dict[str, Any]:
+    ha = found["state"].get("ha") or {}
+    return {"router": found["router"], "epoch": ha.get("epoch"), "holder": ha.get("holder")}
+
+
+async def status(
+    client: RouterClient,
+    fleet_engines: Sequence[Mapping[str, Any]] | None,
+    *,
+    timeout_s: float,
+) -> dict[str, Any]:
+    """The fleet's membership, the router that holds the lease, each router's readiness and,
+    with the fleet file's engines, every engine that differs from it.
+
+    The outcome is `degraded` when an engine differs or the lease holder is not ready, and
+    `failed` when no router controls the fleet."""
+    deadline = time.monotonic() + min(timeout_s, READ_SECONDS)
+    routers = []
+    for url, response in await client.each(READY_PATH, min(timeout_s, READ_SECONDS)):
+        body = _document(response) if response is not None else {}
+        routers.append(
+            {
+                "url": url,
+                "answered": response is not None,
+                "ready": response is not None and response.status_code == 200,
+                "control_ready": bool(body.get("control_ready")),
+                "reason": body.get("reason") or (None if response is not None else "no answer"),
+            }
+        )
+    document: dict[str, Any] = {"action": "status", "routers": routers}
+    try:
+        found = await view(client, deadline)
+    except FleetError as error:
+        return {**document, "router": None, "outcome": FAILED, "error": str(error)}
+    rows = engine_rows(found)
+    membership = found["membership"]
+    document |= {
+        "router": found["router"],
+        "lease": _lease(found),
+        "membership": {"generation": membership.get("generation"), "engines": rows},
+        "differences": None if fleet_engines is None else differences(found, fleet_engines),
+    }
+    holder = next((row for row in routers if row["url"] == found["router"]), None)
+    problem = None
+    if holder is not None and not holder["ready"]:
+        problem = (
+            f"the lease holder {holder['url']} is not ready: {holder['reason'] or 'no reason'}"
+        )
+    degraded = bool(document["differences"]) or problem is not None
+    return {**document, "outcome": DEGRADED if degraded else OK, "error": problem}
+
+
+def _engine_state(found: Mapping[str, Any] | None, iid: str) -> dict[str, Any] | None:
+    if found is None:
+        return None
+    return next((row for row in engine_rows(found) if row["engine"] == iid), None)
+
+
+async def _try_view(client: RouterClient, deadline: float) -> dict[str, Any] | None:
+    try:
+        return await view(client, deadline)
+    except FleetError:
+        return None
+
+
+async def _send(
+    client: RouterClient,
+    method: str,
+    path: str,
+    body: Mapping[str, Any],
+    *,
+    timeout_s: float,
+    iid: str,
+) -> dict[str, Any]:
+    """Send one action to the router that controls the fleet; return the change's record."""
+    change: dict[str, Any] = {"engine": iid, "path": path, "body": dict(body)}
+    deadline = time.monotonic() + min(timeout_s, READ_SECONDS)
+    try:
+        response = await client.act(method, path, deadline, json=dict(body), timeout=timeout_s)
+    except NoController as error:
+        return {**change, "outcome": FAILED, "router": None, "status": None, "error": str(error)}
+    except httpx.HTTPError as error:
+        message = f"router {client.url} {path} failed: {type(error).__name__}: {error}"
+        return {**change, "outcome": FAILED, "router": client.url, "status": None, "error": message}
+    change |= {"router": client.url, "status": response.status_code}
+    if response.status_code in (200, 202):
+        return {**change, "outcome": OK, "error": None}
+    reason = router_error(response, iid)
+    if response.status_code == 503:
+        reason = (
+            f"router {client.url} no longer controls the fleet ({reason}); the request was "
+            "sent to no other router, so run the command again"
+        )
+    return {**change, "outcome": REFUSED, "error": reason}
+
+
+def _worst(outcomes: Sequence[str]) -> str:
+    order = (OK, DEGRADED, REFUSED, FAILED)
+    return max(outcomes, key=order.index, default=OK)
+
+
+async def drain(
+    client: RouterClient,
+    engines: Sequence[str],
+    *,
+    deadline_s: float | None,
+    wait: bool,
+    timeout_s: float,
+) -> dict[str, Any]:
+    """Drain each engine with one request of its own, stopping at the first that is not
+    done. With `wait`, wait until each drained engine is `drained` or past its deadline."""
+    read = time.monotonic() + min(timeout_s, READ_SECONDS)
+    before = await _try_view(client, read)
+    body: dict[str, Any] = {} if deadline_s is None else {"deadline_s": deadline_s}
+    changes = []
+    for iid in engines:
+        change = await _send(
+            client, "POST", DRAIN_PATH, {"engines": [iid], **body}, timeout_s=timeout_s, iid=iid
+        )
+        change = {"action": "drain", **change, "before": _engine_state(before, iid)}
+        changes.append(change)
+        if change["outcome"] != OK:
+            break
+    changes += [
+        {"action": "drain", "engine": iid, "outcome": "not_sent", "error": None}
+        for iid in engines[len(changes) :]
+    ]
+    drained = [c["engine"] for c in changes if c["outcome"] == OK]
+    if wait and drained:
+        waited = await _wait_drained(client, drained, timeout_s)
+        for change in changes:
+            last = waited.get(change["engine"])
+            if last is None:
+                continue
+            change["waited"] = last
+            if last["state"] == "deadline_exceeded":
+                change["outcome"] = DEGRADED
+                change["error"] = f"{change['engine']} passed its drain deadline: {last['error']}"
+            elif last["state"] != "drained":
+                change["outcome"] = FAILED
+                change["error"] = (
+                    f"{change['engine']} was {last['state'] or 'unread'} after {timeout_s:g} s"
+                    + (f": {last['error']}" if last["error"] else "")
+                )
+    document, _ = await _finish(client, "drain", engines, changes, timeout_s)
+    return document
+
+
+async def _wait_drained(
+    client: RouterClient, engines: Sequence[str], timeout_s: float
+) -> dict[str, dict[str, Any]]:
+    """Read the lifecycle until each engine is drained or past its deadline, or `timeout_s`
+    passes; return each engine's last state, the seconds waited and the router's error."""
+    started = time.monotonic()
+    end = started + timeout_s
+    last: dict[str, dict[str, Any]] = {}
+    while True:
+        reason = ""
+        try:
+            lifecycle = await _read(
+                client, LIFECYCLE_PATH, min(end, time.monotonic() + READ_SECONDS)
+            )
+        except FleetError as error:
+            lifecycle, reason = {}, str(error)
+        for iid in engines:
+            record = (lifecycle.get("engines") or {}).get(iid) or {}
+            last[iid] = {
+                "state": record.get("state"),
+                "waited_s": round(time.monotonic() - started, 3),
+                "error": record.get("error") or reason or None,
+            }
+        if all(last[iid]["state"] in DRAINED for iid in engines) or time.monotonic() >= end:
+            return last
+        await asyncio.sleep(min(POLL_SECONDS, max(end - time.monotonic(), 0.0)))
+
+
+async def readmit(
+    client: RouterClient, engines: Sequence[str], *, timeout_s: float
+) -> dict[str, Any]:
+    """Readmit each engine with one request of its own, stopping at the first refusal. Each
+    request waits up to `timeout_s` for the router's readmission checks."""
+    read = time.monotonic() + min(timeout_s, READ_SECONDS)
+    before = await _try_view(client, read)
+    changes = []
+    for iid in engines:
+        change = await _send(
+            client, "POST", READMIT_PATH, {"engines": [iid]}, timeout_s=timeout_s, iid=iid
+        )
+        changes.append({"action": "readmit", **change, "before": _engine_state(before, iid)})
+        if change["outcome"] != OK:
+            break
+    changes += [
+        {"action": "readmit", "engine": iid, "outcome": "not_sent", "error": None}
+        for iid in engines[len(changes) :]
+    ]
+    document, _ = await _finish(client, "readmit", engines, changes, timeout_s)
+    return document
+
+
+def resolve(entry: Mapping[str, Any], env: Mapping[str, str]) -> dict[str, Any]:
+    """A fleet-file engine entry with its `${VARIABLE}` endpoints resolved from `env`, as the
+    fleet file's reader resolves them; the router refuses a reference sent over HTTP."""
+    resolved = dict(entry)
+    for name in ("url", "attestation_url"):
+        value = resolved.get(name)
+        if not isinstance(value, str) or "${" not in value:
+            continue
+        match = REFERENCE.fullmatch(value)
+        found = env.get(match[1], "") if match else ""
+        if not found.strip() or "${" in found:
+            raise ValueError(f"{name} {value} does not resolve in this environment")
+        resolved[name] = found
+    return resolved
+
+
+async def reset(
+    client: RouterClient,
+    fleet_engines: Sequence[Mapping[str, Any]],
+    *,
+    timeout_s: float,
+    env: Mapping[str, str],
+) -> dict[str, Any]:
+    """Return the fleet to its fleet file, reporting each change.
+
+    Each fleet-file member the router holds `drained` or `blocked` is readmitted, a blocked
+    engine being one whose recovery after an ejection failed, before each fleet-file engine
+    that is not a member joins. A member the file does not name stays. An engine still
+    draining, past its drain deadline, under validation or ejected and awaiting the router's
+    own recovery gets no request, and leaves the outcome `degraded`."""
+    read = time.monotonic() + min(timeout_s, READ_SECONDS)
+    found = await view(client, read)
+    rows = {row["engine"]: row for row in engine_rows(found)}
+    configured = {str(entry.get("iid")): entry for entry in fleet_engines}
+    changes: list[dict[str, Any]] = []
+    for iid, row in rows.items():
+        if iid not in configured:
+            changes.append(
+                {
+                    "action": "none",
+                    "engine": iid,
+                    "outcome": OK,
+                    "error": None,
+                    "reason": "a member the fleet file does not name; reset leaves it",
+                }
+            )
+        elif row["state"] in READMITTABLE:
+            change = await _send(
+                client, "POST", READMIT_PATH, {"engines": [iid]}, timeout_s=timeout_s, iid=iid
+            )
+            changes.append({"action": "readmit", **change, "before": row})
+        elif row["state"] != "active" or row["ejected"]:
+            held = row["state"] if row["state"] != "active" else "ejected"
+            changes.append(
+                {
+                    "action": "none",
+                    "engine": iid,
+                    "outcome": DEGRADED,
+                    "error": row["error"],
+                    "reason": f"{held}: "
+                    + (
+                        "the router's own recovery readmits it, or holds it blocked for reset"
+                        if held in ("ejected", "validating")
+                        else "it is readmittable once drained; run reset again then"
+                    ),
+                    "before": row,
+                }
+            )
+    for iid, entry in configured.items():
+        if iid in rows:
+            continue
+        try:
+            body = resolve(entry, env)
+        except ValueError as error:
+            changes.append(
+                {"action": "join", "engine": iid, "outcome": REFUSED, "error": str(error)}
+            )
+            continue
+        change = await _send(client, "POST", MEMBERSHIP_PATH, body, timeout_s=timeout_s, iid=iid)
+        changes.append({"action": "join", **change})
+    document, after = await _finish(client, "reset", sorted(configured), changes, timeout_s)
+    if after is not None:
+        left = [
+            row
+            for row in differences(after, fleet_engines)
+            if row["difference"] != "not_in_fleet_file"
+        ]
+        document["differences"] = left
+        if left and document["outcome"] == OK:
+            document["outcome"] = DEGRADED
+    return document
+
+
+async def _finish(
+    client: RouterClient,
+    action: str,
+    engines: Sequence[str],
+    changes: list[dict[str, Any]],
+    timeout_s: float,
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """The action's result document, with each engine's state read after it, and that read."""
+    read = time.monotonic() + min(timeout_s, READ_SECONDS)
+    after = await _try_view(client, read)
+    for change in changes:
+        change["after"] = _engine_state(after, change["engine"])
+    outcomes = [c["outcome"] for c in changes if c["outcome"] != "not_sent"]
+    errors = [f"{c['action']} {c['engine']}: {c['error']}" for c in changes if c.get("error")]
+    acted = next((c.get("router") for c in changes if c.get("router")), None)
+    document = {
+        "action": action,
+        "engines": list(engines),
+        "router": acted or (after or {}).get("router"),
+        "outcome": _worst(outcomes),
+        "changes": changes,
+        "error": "; ".join(errors) or None,
+    }
+    return document, after
+
+
+async def perform(
+    verb: str,
+    client: RouterClient,
+    *,
+    engines: Sequence[str] = (),
+    fleet_engines: Sequence[Mapping[str, Any]] | None = None,
+    deadline_s: float | None = None,
+    wait: bool = False,
+    timeout_s: float,
+    env: Mapping[str, str],
+) -> dict[str, Any]:
+    """Run one verb and return its result document. A read the action needs that fails
+    makes the outcome `failed`, with its reason in `error`."""
+    try:
+        if verb == "status":
+            return await status(client, fleet_engines, timeout_s=timeout_s)
+        if verb == "drain":
+            document = await drain(
+                client, engines, deadline_s=deadline_s, wait=wait, timeout_s=timeout_s
+            )
+        elif verb == "readmit":
+            document = await readmit(client, engines, timeout_s=timeout_s)
+        elif verb == "reset":
+            if fleet_engines is None:
+                raise ValueError("reset needs the fleet file")
+            document = await reset(client, fleet_engines, timeout_s=timeout_s, env=env)
+        else:
+            raise ValueError(f"narwhal fleet has no verb {verb!r}")
+    except FleetError as error:
+        return {
+            "action": verb,
+            "engines": list(engines),
+            "router": None,
+            "outcome": FAILED,
+            "changes": [],
+            "error": str(error),
+        }
+    return document

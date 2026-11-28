@@ -1,9 +1,9 @@
-"""Send the service's router requests to the router that controls the fleet.
+"""Send requests to the router that controls a fleet.
 
 A router pair has one router that holds the lease. The other, and a router that lost the
-lease, answers fleet-state reads with HTTP 503, so the service moves to the next router on a
-503 and keeps the one that answers. An action goes to one router only: the one that answered
-a state read just before it.
+lease, answers fleet-state reads with HTTP 503, so a read moves to the next router on a 503
+and keeps the one that answers. An action goes to one router only: the one that answered a
+state read just before it.
 """
 
 from __future__ import annotations
@@ -91,12 +91,23 @@ class RouterClient:
                     return response
                 refused = response
             if refused is None:
-                assert failure is not None
-                raise failure
+                raise failure or httpx.TransportError("no router answered")
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return refused
             await asyncio.sleep(min(self._retry_s, remaining))
+
+    async def each(self, path: str, timeout_s: float) -> list[tuple[str, httpx.Response | None]]:
+        """GET `path` from every router, each within `timeout_s`; None for one that does not
+        answer."""
+
+        async def one(url: str) -> tuple[str, httpx.Response | None]:
+            try:
+                return url, await self._client.get(url + path, timeout=timeout_s)
+            except httpx.HTTPError:
+                return url, None
+
+        return list(await asyncio.gather(*(one(url) for url in self.urls)))
 
     async def act(self, method: str, path: str, deadline: float, **kwargs: Any) -> httpx.Response:
         """Send one action to the router that controls the fleet, and to no other router.
@@ -110,7 +121,7 @@ class RouterClient:
         if len(self.urls) > 1:
             response = await self.read(STATE_PATH, deadline)
             if response.status_code == 503:
-                raise NoController(f"no router controls the fleet: {_reason(response)}")
+                raise NoController(f"no router controls the fleet: {refusal(response)}")
             if response.status_code != 200:
                 raise NoController(
                     f"router {self.url} answered {STATE_PATH} with HTTP {response.status_code}"
@@ -122,7 +133,7 @@ class RouterClient:
         return [(self._current + step) % count for step in range(count)]
 
 
-def _reason(response: httpx.Response) -> str:
+def refusal(response: httpx.Response) -> str:
     """Describe a fleet-state refusal with the message and reason the router gives."""
     try:
         error = response.json()["error"]

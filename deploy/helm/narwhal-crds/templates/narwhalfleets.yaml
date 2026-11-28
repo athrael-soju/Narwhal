@@ -11,7 +11,7 @@ metadata:
     helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
   annotations:
     "helm.sh/resource-policy": "keep"
-    "narwhal.example.com/schema-sha256": "1f29a64875eefae57921594ea60f98ed2b08042ec792c79ac8a5b91ae62b2a73"
+    "narwhal.example.com/schema-sha256": "d64d94a1fee42bbd296b719f5c31bc3261bee15df78f308cfe88c8117e614eb4"
 spec:
   group: "narwhal.example.com"
   names:
@@ -2003,6 +2003,54 @@ spec:
                       error:
                         type: "string"
                         description: "Why the export failed"
+                        maxLength: 1024
+                    required:
+                      - "nonce"
+                  maxItems: 4
+                  x-kubernetes-list-type: "map"
+                  x-kubernetes-list-map-keys:
+                    - "nonce"
+                fleetRequests:
+                  type: "array"
+                  description: "The controller's answers to the latest narwhal.example.com/fleet-request values"
+                  items:
+                    type: "object"
+                    description: "One fleet request's answer: the router-check Job that runs it, then the outcome and the result document; or why the request failed"
+                    properties:
+                      nonce:
+                        type: "string"
+                        description: "The request's nonce"
+                        maxLength: 32
+                        pattern: "^[0-9a-f]{32}$"
+                      verb:
+                        type: "string"
+                        description: "The request's verb"
+                        maxLength: 16
+                        enum:
+                          - "status"
+                          - "drain"
+                          - "readmit"
+                          - "reset"
+                      job:
+                        type: "string"
+                        description: "The router-check Job's name"
+                        maxLength: 63
+                      outcome:
+                        type: "string"
+                        description: "The result's outcome"
+                        maxLength: 16
+                        enum:
+                          - "ok"
+                          - "degraded"
+                          - "refused"
+                          - "failed"
+                      result:
+                        type: "string"
+                        description: "The result document, as JSON"
+                        maxLength: 32768
+                      error:
+                        type: "string"
+                        description: "Why the request failed"
                         maxLength: 1024
                     required:
                       - "nonce"

@@ -20,13 +20,13 @@ from fastapi.responses import JSONResponse
 from narwhal.backends import DEFAULT_BACKEND
 from narwhal.backends import load as load_backend
 from narwhal.engines.dialect import EngineDialect
+from narwhal.fleet.routers import STATE_PATH, RouterClient
 from narwhal.serving.control_token import ROUTER_TOKEN_ENV, headers
 
 from .app import API, action_reply
 from .config import Hook
 from .hooks import HookResult
 from .records import Action, Session
-from .routers import STATE_PATH, RouterClient
 from .service import ActionError, ControlService, Operation, refused
 
 log = logging.getLogger(__name__)

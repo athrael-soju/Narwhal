@@ -58,7 +58,15 @@ from narwhal.runtime.kubernetes_api import (
 )
 
 from ..serving.control_token import ROUTER_TOKEN_ENV
-from . import discovery, fabric, fleet_resource, kubernetes_export, placeholders, run_record
+from . import (
+    discovery,
+    fabric,
+    fleet_resource,
+    kubernetes_export,
+    kubernetes_fleet,
+    placeholders,
+    run_record,
+)
 from . import kubernetes_target as target
 from .deploy import CALIBRATION, MARGIN, PROFILE, SLO, InputError
 from .fleet_resource import (
@@ -165,6 +173,14 @@ class ExportError(ValueError):
 
 class ExportBusy(ExportError):
     """The controller ran another export Job of the fleet, so it started none for the request."""
+
+
+class FleetRequestError(RuntimeError):
+    """The controller answered a fleet request with an error, or not within the timeout."""
+
+    def __init__(self, message: str, *, timeout: bool = False) -> None:
+        super().__init__(message)
+        self.timeout = timeout
 
 
 class FleetConflict(RuntimeError):
@@ -953,6 +969,59 @@ class Session:
             self.export()
         except (ExportError, KubernetesError, OSError) as error:
             self.announce(f"Evidence not copied yet: {error}")
+
+    # `narwhal fleet` requests.
+
+    def fleet_request(
+        self,
+        verb: str,
+        engines: Sequence[str],
+        deadline_s: float | None,
+        timeout_s: float,
+    ) -> tuple[kubernetes_fleet.Request, dict[str, Any]]:
+        """Ask the controller to run one fleet request and return it with its result
+        document. While another request of the fleet runs, ask again under a new nonce, until
+        `timeout_s` passes."""
+        deadline = self.clock() + timeout_s
+        while True:
+            request = kubernetes_fleet.Request(uuid.uuid4().hex, verb, tuple(engines), deadline_s)
+            self.ws.annotate(FLEET, NAME, {kubernetes_fleet.FLEET_REQUEST: request.value()})
+            answer = self._fleet_answer(request.nonce, deadline)
+            if answer.get("error") != kubernetes_fleet.RUNNING:
+                break
+            if self.clock() >= deadline:
+                raise FleetRequestError(
+                    f"another fleet request ran for longer than {timeout_s:g} s; try again later",
+                    timeout=True,
+                )
+            self.sleep(kubernetes_fleet.REQUEST_INTERVAL_SECONDS)
+        if answer.get("error"):
+            raise FleetRequestError(f"the controller ran no request: {answer['error']}")
+        try:
+            document = json.loads(answer["result"])
+        except (KeyError, TypeError, ValueError):
+            raise FleetRequestError("the controller's answer holds no result document") from None
+        if not isinstance(document, dict):
+            raise FleetRequestError("the controller's answer holds no result document")
+        return request, document
+
+    def _fleet_answer(self, nonce: str, deadline: float) -> dict[str, Any]:
+        """The controller's answer to fleet request `nonce` once it holds a result or an
+        error."""
+        while True:
+            live = self.live()
+            if live is None:
+                raise FleetRequestError(f"the {KIND} is gone")
+            for entry in (live.get("status") or {}).get("fleetRequests") or []:
+                if entry.get("nonce") == nonce and not kubernetes_fleet.in_flight(entry):
+                    return dict(entry)
+            if self.clock() >= deadline:
+                raise FleetRequestError(
+                    "the controller did not answer the request in time; it may still run it, "
+                    "and narwhal fleet status reports the fleet",
+                    timeout=True,
+                )
+            self.sleep(JOB_POLL_SECONDS)
 
     # Evidence.
 

@@ -59,6 +59,14 @@ one request per fleet every `kubernetes_export.EXPORT_INTERVAL_SECONDS`, runs on
 per fleet at a time, answering a request that arrives meanwhile with `kubernetes_export.RUNNING`,
 and deletes the Job of each answer `status.exports` drops.
 
+A new `<GROUP>/fleet-request` value asks for one `narwhal fleet` request; see
+`kubernetes_fleet`. A third thread runs it in a router-check Job, as `router-start` reaches the
+routers, and answers in `status.fleetRequests` by the request's nonce: first the Job's name,
+then the outcome and the result document. It takes one request per fleet every
+`kubernetes_fleet.REQUEST_INTERVAL_SECONDS` and runs one at a time, answering a request that
+arrives meanwhile with `kubernetes_fleet.RUNNING`. Each drain, readmit and reset is appended
+to `fleet/actions.jsonl` in the fleet's run directory.
+
 `spec.stopped` cancels a running stage, deletes the routers, HAProxy, the engines and then the
 Jobs, and keeps the volumes and the run directory, so clearing it starts again from the record.
 The fleet has no finalizer: deleting it leaves removal to owner-reference garbage collection.
@@ -109,9 +117,11 @@ from narwhal.runtime.kubernetes_api import (
 )
 from narwhal.runtime.kubernetes_lease import KubernetesLease
 
+from ..fleet import record as fleet_record
 from . import (
     fleet_resource,
     kubernetes_export,
+    kubernetes_fleet,
     kubernetes_objects,
     kubernetes_target,
     run_record,
@@ -133,9 +143,11 @@ from .fleet_resource import (
     stage_condition,
 )
 from .kubernetes_export import EXPORT_REQUEST
+from .kubernetes_fleet import FLEET_REQUEST
 from .kubernetes_graph import KUBERNETES_GRAPH
 from .kubernetes_objects import Owner, controlled
 from .kubernetes_target import FLEET, Cluster, EngineNodes, KubernetesDeployment
+from .remote import StepFailed
 from .run_record import (
     CANCELLED,
     FAILED,
@@ -791,7 +803,17 @@ class Controller:
         self._export_last: dict[str, float] = {}
         # The answers `status.exports` holds, by fleet uid.
         self._exports: dict[str, list[dict[str, Any]]] = {}
-        # One status write at a time: a pass's or an export's.
+        # Fleet requests not yet answered, by fleet key, and the value last taken of each.
+        self._fleet_pending: dict[str, dict[str, Any]] = {}
+        self._fleet_seen: dict[str, str] = {}
+        self._fleet_wake = threading.Event()
+        # When each fleet's last request was taken, by fleet uid, on `monotonic`, and the
+        # nonce of the request running now.
+        self._fleet_last: dict[str, float] = {}
+        self._fleet_running: str | None = None
+        # The answers `status.fleetRequests` holds, by fleet uid.
+        self._fleet_answers: dict[str, list[dict[str, Any]]] = {}
+        # One status write at a time: a pass's, an export's or a fleet request's.
         self._status_lock = threading.RLock()
 
     # Leadership.
@@ -828,6 +850,7 @@ class Controller:
             )
         before = self._seen.get(object_key)
         self._take_export(object_key, fleet, deleted=event.type == "DELETED")
+        self._take_fleet_request(object_key, fleet, deleted=event.type == "DELETED")
         # A fleet gone: deleted, or, as a relist after a 410 finds it, made again under the
         # name with a new uid. Its pass and its state end with it.
         gone = {before[0] if before else "", running.uid if running else ""} - {"", uid}
@@ -840,6 +863,8 @@ class Controller:
             self._nodes.pop(old, None)
             self._exports.pop(old, None)
             self._export_last.pop(old, None)
+            self._fleet_answers.pop(old, None)
+            self._fleet_last.pop(old, None)
         if running is not None and running.uid in gone:
             # The garbage collector removes what the pass made; it starts nothing more.
             running.stop.cancel(*STAGES)
@@ -871,6 +896,33 @@ class Controller:
             self._export_seen[object_key] = value
             self._export_pending[object_key] = dict(fleet)
         self._export_wake.set()
+
+    def _take_fleet_request(
+        self, object_key: str, fleet: Mapping[str, Any], *, deleted: bool
+    ) -> None:
+        """Queue the fleet's `narwhal fleet` request when its value is new. A request that
+        arrives while another runs is answered at once."""
+        with self._lock:
+            if deleted:
+                self._fleet_pending.pop(object_key, None)
+                self._fleet_seen.pop(object_key, None)
+                return
+            annotations = (fleet.get("metadata") or {}).get("annotations") or {}
+            value = annotations.get(FLEET_REQUEST)
+            if not isinstance(value, str) or self._fleet_seen.get(object_key) == value:
+                return
+            self._fleet_seen[object_key] = value
+            running = self._fleet_running
+        if running is not None and self.lease.valid():
+            nonce, verb = _nonce_of(value)
+            if nonce and nonce != running:
+                self._fleet_answer(
+                    fleet, kubernetes_fleet.refused(nonce, verb, kubernetes_fleet.RUNNING)
+                )
+                return
+        with self._lock:
+            self._fleet_pending[object_key] = dict(fleet)
+        self._fleet_wake.set()
 
     def _interrupt(self, running: _Pass, fleet: Mapping[str, Any]) -> None:
         """Stop a pass an edit overtook: cancel the running stage when the edit changes a fact
@@ -956,6 +1008,143 @@ class Controller:
             except Exception:
                 log.exception("export Jobs of %s not followed", kubernetes_api.key(fleet))
         return len(pending)
+
+    def fleet_once(self) -> int:
+        """Run every queued fleet request, one at a time; return how many were taken. A
+        controller that does not hold a valid Lease runs none."""
+        if not self.lease.valid():
+            return 0
+        with self._lock:
+            pending, self._fleet_pending = self._fleet_pending, {}
+            self._fleet_wake.clear()
+        for object_key, fleet in pending.items():
+            uid = _uid(fleet)
+            last = self._fleet_last.get(uid)
+            if (
+                last is not None
+                and self._monotonic() - last < kubernetes_fleet.REQUEST_INTERVAL_SECONDS
+            ):
+                # Its turn comes later; a newer value taken meanwhile replaces it.
+                with self._lock:
+                    self._fleet_pending.setdefault(object_key, fleet)
+                continue
+            try:
+                if self._fleet_request(fleet):
+                    self._fleet_last[uid] = self._monotonic()
+            except Exception:
+                log.exception("fleet request of %s failed", object_key)
+        return len(pending)
+
+    def _fleet_request(self, fleet: Mapping[str, Any]) -> bool:
+        """Run the fleet's request in a router-check Job and answer it; return whether it
+        wrote an answer."""
+        uid = _uid(fleet)
+        value = ((fleet.get("metadata") or {}).get("annotations") or {}).get(FLEET_REQUEST)
+        try:
+            request = kubernetes_fleet.Request.parse(value)
+        except ValueError as exc:
+            log.warning("fleet request refused: %s", exc)
+            nonce, verb = _nonce_of(value)
+            if nonce:
+                self._fleet_answer(fleet, kubernetes_fleet.refused(nonce, verb, _message(str(exc))))
+                return True
+            return False
+        status = fleet.get("status") if isinstance(fleet.get("status"), dict) else {}
+        answered = self._fleet_answers.get(uid, (status or {}).get("fleetRequests") or [])
+        if any(entry.get("nonce") == request.nonce for entry in answered):
+            return False
+        directory = run_directory(self.state, self.namespace, uid)
+        with self._lock:
+            self._fleet_running = request.nonce
+        try:
+            try:
+                if not (directory / run_record.RECORD).is_file():
+                    raise ValueError("the controller has written no run record for the fleet yet")
+                check_directory(directory)
+                deployment = self._deployment(directory, self._env(fleet))
+                self._fleet_answer(fleet, {"nonce": request.nonce, "verb": request.verb})
+                started = datetime.now(UTC).isoformat()
+                document = deployment.fleet_request(
+                    request.nonce, request.verb, request.engines, request.deadline_s
+                )
+            except (
+                InputError,
+                KubernetesError,
+                StepFailed,
+                OSError,
+                ValueError,
+                LookupError,
+            ) as exc:
+                # A failed router-check Job, as when no router controls the fleet, too.
+                message = "; ".join(exc.problems) if isinstance(exc, InputError) else str(exc)
+                self._fleet_answer(
+                    fleet, kubernetes_fleet.refused(request.nonce, request.verb, _message(message))
+                )
+                return True
+            job = kubernetes_objects.job_name("router-check", uid, "fleet", request.nonce, 0, 0)
+            document = {
+                **document,
+                "target": kubernetes_target.TARGET,
+                "namespace": self.namespace,
+                "nonce": request.nonce,
+                "at": started,
+                "finished_at": datetime.now(UTC).isoformat(),
+            }
+            if request.verb in kubernetes_fleet.ACTIONS:
+                try:
+                    fleet_record.append(directory, document)
+                except (OSError, ValueError) as exc:
+                    log.warning("fleet request %s not logged: %s", request.nonce, exc)
+            log.info(
+                "fleet request %s: %s %s", request.nonce, request.verb, document.get("outcome")
+            )
+            self._fleet_answer(fleet, kubernetes_fleet.answer(request, document, job))
+            return True
+        finally:
+            with self._lock:
+                self._fleet_running = None
+
+    def _fleet_answer(self, fleet: Mapping[str, Any], answer: dict[str, Any]) -> None:
+        """Name a fleet request's answer in `status.fleetRequests`, keeping the latest ones."""
+        uid = _uid(fleet)
+        with self._status_lock:
+            status = fleet.get("status") if isinstance(fleet.get("status"), dict) else {}
+            others = [
+                dict(entry)
+                for entry in self._fleet_answers.get(uid, (status or {}).get("fleetRequests") or [])
+                if entry.get("nonce") != answer["nonce"]
+            ]
+            self._fleet_answers[uid] = kubernetes_fleet.kept([*others, answer])
+            operations: list[dict[str, Any]] = [
+                {"op": "test", "path": "/metadata/uid", "value": uid}
+            ]
+            if self._written.get(uid) or status:
+                operations.append(
+                    {
+                        "op": "add",
+                        "path": "/status/fleetRequests",
+                        "value": self._fleet_answers[uid],
+                    }
+                )
+            else:
+                operations.append(
+                    {
+                        "op": "add",
+                        "path": "/status",
+                        "value": {"fleetRequests": self._fleet_answers[uid]},
+                    }
+                )
+            try:
+                written = self.writer.patch(
+                    FLEET, fleet["metadata"]["name"], operations, status=True
+                )
+            except NotFound:
+                return
+            except (KubernetesError, ValueError) as exc:
+                log.warning("fleet request answer not written: %s", exc)
+                self._written[uid] = None
+                return
+            self._written[uid] = dict(written.get("status") or {})
 
     def _follow_exports(self, fleet: Mapping[str, Any]) -> None:
         """Finish each answer whose export Job runs, once its pod has ended."""
@@ -1165,6 +1354,7 @@ class Controller:
         if self._written.get(uid) is None:
             self._written[uid] = dict(live)
             self._exports.setdefault(uid, list(live.get("exports") or []))
+            self._fleet_answers.setdefault(uid, list(live.get("fleetRequests") or []))
             ready = next((c for c in live.get("conditions") or [] if c.get("type") == READY), None)
             if (
                 ready
@@ -1523,6 +1713,8 @@ class Controller:
             desired["stage"] = found.stage
         if self._exports.get(uid):
             desired["exports"] = list(self._exports[uid])
+        if self._fleet_answers.get(uid):
+            desired["fleetRequests"] = list(self._fleet_answers[uid])
         if _same_status(desired, live):
             return
         # A JSON patch whose first operation tests the uid lands only on this fleet, never on
@@ -1557,6 +1749,7 @@ class Controller:
             threading.Thread(target=self._renew, args=(stop,), name="lease"),
             threading.Thread(target=self._work, args=(stop,), name="worker"),
             threading.Thread(target=self._export_work, args=(stop,), name="exports"),
+            threading.Thread(target=self._fleet_work, args=(stop,), name="fleet-requests"),
         ]
         for thread in threads:
             thread.daemon = True
@@ -1581,6 +1774,15 @@ class Controller:
                 log.exception("controller export worker failed")
                 time.sleep(RETRY_SECONDS)
 
+    def _fleet_work(self, stop: threading.Event) -> None:
+        while not stop.is_set():
+            self._fleet_wake.wait(WORK_WAIT_SECONDS)
+            try:
+                self.fleet_once()
+            except Exception:
+                log.exception("controller fleet request worker failed")
+                time.sleep(RETRY_SECONDS)
+
     def _work(self, stop: threading.Event) -> None:
         while not stop.is_set():
             try:
@@ -1588,6 +1790,20 @@ class Controller:
             except Exception:
                 log.exception("controller worker failed")
                 time.sleep(RETRY_SECONDS)
+
+
+def _nonce_of(value: object) -> tuple[str, str]:
+    """The nonce and verb of a fleet request that may be refused, or empty strings."""
+    try:
+        found = json.loads(str(value))
+    except ValueError:
+        return "", ""
+    if not isinstance(found, dict):
+        return "", ""
+    nonce, verb = found.get("nonce"), found.get("verb")
+    if not isinstance(nonce, str) or not kubernetes_fleet.NONCE.fullmatch(nonce):
+        return "", ""
+    return nonce, verb if isinstance(verb, str) else ""
 
 
 def _private_dirs(path: Path) -> None:

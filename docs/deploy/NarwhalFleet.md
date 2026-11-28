@@ -517,6 +517,13 @@ The controller writes the status; nothing else may.
 | `status.exports[].sha256` | string | The SHA-256 of the pod's log. At most 64 characters. |
 | `status.exports[].size` | integer | The size of the pod's log in bytes. From 0 to 2147483647. |
 | `status.exports[].error` | string | Why the export failed. At most 1024 characters. |
+| `status.fleetRequests` | list of objects | The controller's answers to the latest narwhal.example.com/fleet-request values. At most 4 items. Each item's `nonce` is unique. |
+| `status.fleetRequests[].nonce` | string | The request's nonce. At most 32 characters. |
+| `status.fleetRequests[].verb` | string | The request's verb. One of `status`, `drain`, `readmit`, `reset`. |
+| `status.fleetRequests[].job` | string | The router-check Job's name. At most 63 characters. |
+| `status.fleetRequests[].outcome` | string | The result's outcome. One of `ok`, `degraded`, `refused`, `failed`. |
+| `status.fleetRequests[].result` | string | The result document, as JSON. At most 32768 characters. |
+| `status.fleetRequests[].error` | string | Why the request failed. At most 1024 characters. |
 
 `kubectl get narwhalfleet` prints these columns:
 
