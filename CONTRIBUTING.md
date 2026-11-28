@@ -463,6 +463,24 @@ After the release PR merges, the release workflow publishes the reviewed wheel a
 
 The PyPI project description is `README.md` followed by `CHANGELOG.md`, so each version's page on PyPI shows its own release notes at the top of the changelog.
 
+## Image and chart publishing
+
+After the GitHub release exists, the same workflow publishes the controller image and both Helm charts to GitHub's container registry. Its `image`, `charts` and `sign` jobs run only when `inspect` finds a merged release commit:
+
+- `image` builds the `Dockerfile` at the release commit and pushes `ghcr.io/athrael-soju/narwhal:<version>`.
+- `charts` packages both charts at the release version and appVersion, sets the narwhal chart's default `images.narwhal` to the image's digest, checks both packages, and pushes them to `oci://ghcr.io/athrael-soju/charts`.
+- `sign` signs the image and both charts keylessly with cosign, as the workflow's GitHub OIDC identity, attaches the image's SPDX SBOM from syft as a signed attestation, and attests the image's SLSA build provenance. It then runs the `cosign verify` of the [Kubernetes getting-started section](docs/deploy/Getting-Started.md#installing-and-following-the-fleet). Apart from `pypi`, it is the only job that can request an OIDC token.
+
+The jobs use no secret: `GITHUB_TOKEN` with `packages: write` pushes to the owner's packages. GHCR makes a new package private, so after the first publish set `narwhal`, `charts/narwhal` and `charts/narwhal-crds` to public in the package settings, and connect each to this repository if GHCR has not.
+
+Rehearse the publishing before a release that changes it:
+
+```bash
+make release-dry-run
+```
+
+It installs the pinned helm, cosign and syft into `local/bin` (`RELEASE_TOOLS` overrides the directory), builds the image from the working tree, and packages the charts with `tools/maintenance/release_artifacts.py` as the workflow does. It pushes all three to a `registry:2` container on a loopback port, signs them and attaches the SBOM with a cosign key pair generated into a temporary directory, and checks that `cosign verify` accepts each signature with that key and refuses it with another. Last, it pulls the narwhal chart back and checks that `images.narwhal` names the pushed digest. cosign signs without the signing config or the transparency log, and cosign, syft and helm run behind a closed loopback proxy, so nothing reaches a public registry, Fulcio or Rekor. Docker still pulls the base image and `registry:2` when they are not cached. The run needs Docker and removes the registry, the keys and the image tag at the end. `tests/maintenance/test_release_workflow.py` checks the workflow file: the release gate on every publishing job, the jobs that hold `id-token: write`, the action pins, and that the documented certificate identity matches the workflow's path.
+
 ## Documentation publishing
 
 Edit the Markdown under `docs/` through a pull request, adding each public page to `nav` in `mkdocs.yml`. The stage tables in `docs/Deploy.md` come from `src/narwhal/deployment/deploy_graph.py`, those in `docs/deploy/Kubernetes.md` from `kubernetes_graph.py`, and those in `docs/cli/Dev.md` from `dev_graph.py`: after changing a graph, run `.venv/bin/python tools/maintenance/stage_graph_doc.py`. The field tables in `docs/deploy/NarwhalFleet.md` come from `SCHEMA` in `src/narwhal/deployment/fleet_resource.py`: after changing it, run `.venv/bin/python tools/maintenance/crd_schema.py` for the charts and `.venv/bin/python tools/maintenance/fleet_reference_doc.py` for the page. The unit suite fails while a page or chart differs from its source. The docs workflow builds every pull request in strict mode and publishes `main` to GitHub Pages, with `make docs-build` producing the same site under `site/`.

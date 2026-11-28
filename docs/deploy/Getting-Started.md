@@ -261,18 +261,15 @@ The cluster admin provides:
 - A GPU device plugin on every engine node, and on several nodes an RDMA device plugin, which hand each engine pod its GPUs and one HCA under the resource names the fleet gives. On each engine node, the RDMA resource must hold only the HCA the engines send KV through, and the engine pods and the fabric Jobs must be able to hold it at once, as [Cluster requirements](Kubernetes.md#cluster-requirements) describes. [An RDMA resource from the generic device plugin](Kubernetes.md#an-rdma-resource-from-the-generic-device-plugin) gives a plugin configuration that does this.
 - A ReadWriteMany storage class for the state volume that keeps the user and group of each file, and a PersistentVolumeClaim in the namespace for the checkpoint. For the `model` stage to fetch the checkpoint into it, the claim must be writable by the controller's user, `controller.runAsUser`. [Cluster requirements](Kubernetes.md#cluster-requirements) says what the state volume's storage must honour.
 - A network plugin that enforces NetworkPolicy.
-- The engine image, a Narwhal image built from the repository's `Dockerfile`, an HAProxy image, an image with `ib_write_bw` for the fabric Jobs, and Prometheus and Grafana images, in a registry the nodes pull from, each pinned by digest. Narwhal publishes no image. Any image with perftest's `ib_write_bw` and iproute2's `ip` serves for the fabric Jobs, such as one built `FROM ubuntu:24.04` with `apt-get install -y perftest iproute2`. The fabric probe Jobs of `discover` run `ip` from the same image. `make observe` pins Prometheus v3.14.0 and Grafana 13.2.1. The router pair is tested with HAProxy 3.0 (`haproxy:3.0`), pinned by digest in `fleet.images.haproxy`.
+- The engine image, an HAProxy image, an image with `ib_write_bw` for the fabric Jobs, and Prometheus and Grafana images, in a registry the nodes pull from, each pinned by digest. The nodes also pull the Narwhal image from `ghcr.io`, or from your own registry on an [air-gapped cluster](#building-the-image-yourself). Any image with perftest's `ib_write_bw` and iproute2's `ip` serves for the fabric Jobs, such as one built `FROM ubuntu:24.04` with `apt-get install -y perftest iproute2`. The fabric probe Jobs of `discover` run `ip` from the same image. `make observe` pins Prometheus v3.14.0 and Grafana 13.2.1. The router pair is tested with HAProxy 3.0 (`haproxy:3.0`), pinned by digest in `fleet.images.haproxy`.
 
 The model volume can also be a `hostPath`, `nfs` or `csi` volume once the admin allows it in the narwhal chart's values, as the [CRD chart](https://github.com/athrael-soju/Narwhal/blob/main/deploy/helm/narwhal-crds/README.md) describes.
 
 ### Writing the values file
 
-The narwhal chart's values hold the controller's image, the state volume, the monitoring and, under `fleet`, the fleet itself. Keep the file in the ignored `config/helm/` directory, such as `config/helm/fleet.yaml`. For two engines on two nodes:
+The narwhal chart's values hold the state volume, the monitoring and, under `fleet`, the fleet itself. Keep the file with the workstation's other inputs, such as `config/helm/fleet.yaml`. For two engines on two nodes:
 
 ```yaml
-images:
-  narwhal: <registry>/narwhal@sha256:<digest>
-
 runtimeClassNames: ["<GPU RuntimeClass>"]
 
 state:
@@ -364,7 +361,7 @@ fleet:
     key: token
 ```
 
-`images.narwhal` is the Narwhal image the controller runs, and the routers, gate Jobs and sidecars it makes run it too; the fleet names only the engine, HAProxy and fabric images. The routers keep their journal and handoff state on their own nodes, and two engines on two nodes stop serving when either node is lost; [Node loss](Kubernetes.md#node-loss) gives the layout that survives one. Each node's `fabricInterface` is the interface on the node that carries KV, since the engine pods run on the host network. Engines on several nodes transfer KV over `ucx_rdma` unless the fleet sets `NARWHAL_TRANSFER_TRANSPORT` to `ucx_tcp`, and `NARWHAL_TRANSFER_NET_DEVICES` names the HCA and port, the HCA the RDMA resource holds on each node; give an engine whose node names its HCA differently its own `NARWHAL_NODE_<n>_TRANSFER_NET_DEVICES` and `NARWHAL_NODE_<n>_TRANSFER_DEVICES` in `launch`, such as `mlx5_1:1` and `'["/dev/infiniband/uverbs1"]'`. Discovery refuses a `ucx_rdma` engine without `NARWHAL_TRANSFER_DEVICES`, although each pod opens the HCA its RDMA resource hands it. `fabric-budget` needs `rdma.gidIndex` and `rdma.roceMode` for each engine; [Fabric qualification inputs](../configuration/04-Deployment-Inputs.md#fabric-qualification-inputs) shows how to read them.
+The released chart sets `images.narwhal` to the release's Narwhal image by digest. The controller runs it, and so do the routers, gate Jobs and sidecars it makes; the fleet names only the engine, HAProxy and fabric images. The routers keep their journal and handoff state on their own nodes, and two engines on two nodes stop serving when either node is lost; [Node loss](Kubernetes.md#node-loss) gives the layout that survives one. Each node's `fabricInterface` is the interface on the node that carries KV, since the engine pods run on the host network. Engines on several nodes transfer KV over `ucx_rdma` unless the fleet sets `NARWHAL_TRANSFER_TRANSPORT` to `ucx_tcp`, and `NARWHAL_TRANSFER_NET_DEVICES` names the HCA and port, the HCA the RDMA resource holds on each node; give an engine whose node names its HCA differently its own `NARWHAL_NODE_<n>_TRANSFER_NET_DEVICES` and `NARWHAL_NODE_<n>_TRANSFER_DEVICES` in `launch`, such as `mlx5_1:1` and `'["/dev/infiniband/uverbs1"]'`. Discovery refuses a `ucx_rdma` engine without `NARWHAL_TRANSFER_DEVICES`, although each pod opens the HCA its RDMA resource hands it. `fabric-budget` needs `rdma.gidIndex` and `rdma.roceMode` for each engine; [Fabric qualification inputs](../configuration/04-Deployment-Inputs.md#fabric-qualification-inputs) shows how to read them.
 
 On nodes whose default container runtime exposes no GPUs, name the GPU RuntimeClass in both places: the chart's `runtimeClassNames` allows it, and `engines.resources.runtimeClassName` uses it. Leave both out where the default runtime exposes the GPUs.
 
@@ -372,12 +369,24 @@ On nodes whose default container runtime exposes no GPUs, name the GPU RuntimeCl
 
 ### Installing and following the fleet
 
-The charts are not in the wheel. Check out the repository at the release you installed, and run the commands below from its root:
+Each release publishes both charts and the Narwhal image to GitHub's container registry, and the released narwhal chart names that image by digest. Install the charts at the version of the `narwhal-inference` package you installed; you need no checkout and no image build.
+
+Check first that Narwhal's release workflow signed all three. Read the image's digest from the chart:
 
 ```bash
-git clone --branch v<version> https://github.com/athrael-soju/Narwhal
-cd Narwhal
+helm show values oci://ghcr.io/athrael-soju/charts/narwhal --version <version> | grep -A3 '^images:'
 ```
+
+Then verify the signatures with cosign v3:
+
+```bash
+cosign verify ghcr.io/athrael-soju/narwhal@sha256:<digest> \
+  ghcr.io/athrael-soju/charts/narwhal:<version> ghcr.io/athrael-soju/charts/narwhal-crds:<version> \
+  --certificate-identity-regexp '^https://github\.com/athrael-soju/Narwhal/\.github/workflows/release\.yml@refs/heads/main$' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+cosign fails unless each signature's certificate names the release workflow running on `main` and the signature is in Sigstore's transparency log. The same flags with `cosign verify-attestation --type spdxjson` check the image's SBOM, and `gh attestation verify oci://ghcr.io/athrael-soju/narwhal@sha256:<digest> --repo athrael-soju/Narwhal` checks its SLSA build provenance.
 
 Create the namespace and the Secrets the values name, render the dashboard, then install both charts:
 
@@ -391,8 +400,10 @@ kubectl create secret generic engine-key-v1 --namespace narwhal \
 kubectl create secret generic grafana-admin --namespace narwhal --from-literal=user=admin \
   --from-literal=password="$(python -c 'import secrets; print(secrets.token_urlsafe(24))')"
 python -m narwhal.observability.stack.chart_dashboard config/helm/dashboard.json
-helm install narwhal-crds deploy/helm/narwhal-crds --namespace narwhal-system --create-namespace
-helm install narwhal deploy/helm/narwhal --namespace narwhal --values config/helm/fleet.yaml \
+helm install narwhal-crds oci://ghcr.io/athrael-soju/charts/narwhal-crds --version <version> \
+  --namespace narwhal-system --create-namespace
+helm install narwhal oci://ghcr.io/athrael-soju/charts/narwhal --version <version> \
+  --namespace narwhal --values config/helm/fleet.yaml \
   --set-file monitoring.grafana.dashboard=config/helm/dashboard.json
 ```
 
@@ -416,13 +427,35 @@ If a local port is taken, `kubectl port-forward` without `--address 127.0.0.1` m
 
 Open `http://127.0.0.1:13000/d/narwhal-router/narwhal-orchestrator`, sign in with the login in `grafana-admin`, and send completions to `http://127.0.0.1:18000/v1/completions`.
 
-To stop the fleet and keep its volumes, set `fleet.stopped: true` in the values and run `helm upgrade` with the flags of the install. Set it back to `false` to start the fleet again. `helm uninstall narwhal --namespace narwhal` deletes the fleet, and the garbage collector deletes the engines, the routers, HAProxy and the Jobs. The state claim, the router claims, the Leases, the admission policy and the CRD stay, as [Recovery](Kubernetes.md#recovery) lists. Once the namespace runs no fleet, delete the namespace, which takes the claims, the Leases and the Secrets with it, then the admission policy and its binding:
+To stop the fleet and keep its volumes, set `fleet.stopped: true` in the values and run `helm upgrade` with the chart and flags of the install. Set it back to `false` to start the fleet again. `helm uninstall narwhal --namespace narwhal` deletes the fleet, and the garbage collector deletes the engines, the routers, HAProxy and the Jobs. The state claim, the router claims, the Leases, the admission policy and the CRD stay, as [Recovery](Kubernetes.md#recovery) lists. Once the namespace runs no fleet, delete the namespace, which takes the claims, the Leases and the Secrets with it, then the admission policy and its binding:
 
 ```bash
 kubectl delete namespace narwhal
 kubectl delete validatingadmissionpolicybinding narwhal-narwhal
 kubectl delete validatingadmissionpolicy narwhal-narwhal
 ```
+
+### Building the image yourself
+
+A cluster that cannot reach `ghcr.io` runs a Narwhal image from your own registry. Build it from a checkout at the release tag, push it, and note the digest the push prints:
+
+```bash
+git clone --branch v<version> https://github.com/athrael-soju/Narwhal
+cd Narwhal
+docker build -t <registry>/narwhal:<version> .
+docker push <registry>/narwhal:<version>
+```
+
+Install both charts from the checkout, with the image by digest:
+
+```bash
+helm install narwhal-crds deploy/helm/narwhal-crds --namespace narwhal-system --create-namespace
+helm install narwhal deploy/helm/narwhal --namespace narwhal --values config/helm/fleet.yaml \
+  --set images.narwhal=<registry>/narwhal@sha256:<digest> \
+  --set-file monitoring.grafana.dashboard=config/helm/dashboard.json
+```
+
+The chart in the checkout has no default image, so the install fails without `images.narwhal`. You can instead copy the published image and charts into your registry, with a tool such as `crane copy` and `helm pull`, once they verify as above. The copy keeps the image's digest, so set `images.narwhal` to `<registry>/narwhal@sha256:<digest>` with the published digest.
 
 ### One node and several nodes
 

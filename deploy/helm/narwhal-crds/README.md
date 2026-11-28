@@ -1,10 +1,13 @@
 # Narwhal CRD chart
 
-The chart installs the `NarwhalFleet` CustomResourceDefinition, `narwhalfleets.narwhal.example.com`, version `v1alpha1`. Install it before the `narwhal` chart, from a checkout of the repository at the release tag, since the charts are not in the wheel:
+The chart installs the `NarwhalFleet` CustomResourceDefinition, `narwhalfleets.narwhal.example.com`, version `v1alpha1`. Install it before the `narwhal` chart. Each release publishes it to `oci://ghcr.io/athrael-soju/charts/narwhal-crds` at the release's version, signed by the release workflow:
 
 ```bash
-helm install narwhal-crds deploy/helm/narwhal-crds --namespace <admin namespace> --create-namespace
+helm install narwhal-crds oci://ghcr.io/athrael-soju/charts/narwhal-crds --version <version> \
+  --namespace <admin namespace> --create-namespace
 ```
+
+On a cluster that cannot reach `ghcr.io`, install `deploy/helm/narwhal-crds` from a checkout at the release tag instead.
 
 The CRD is cluster-wide, but Helm keeps the release's record in the namespace `--namespace` names, or the kubeconfig's namespace without it. Give it a namespace of its own rather than a fleet's, so the record outlives every fleet's namespace.
 

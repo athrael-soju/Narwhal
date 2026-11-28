@@ -19,17 +19,10 @@ The cluster admin provides:
 - A ReadWriteMany storage class for the state volume, which the controller, the engine pods, the gate Jobs and the routers on every node mount. The storage must keep the numeric user and group each client gives a file, and check a file's mode against the client's user and primary group. Each attestation sidecar shares its evidence with the gate Jobs that read it through the Jobs' primary group, `controller.runAsGroup`, and nothing reads through a supplementary group, so an NFS server started with `rpc.mountd --manage-gids` serves it. On storage that maps the IDs to others, `cache-capture` fails with `permission denied` on `published-attestation.json`. The routers keep their journal and handoff state on their own node unless `spec.routers.storageClassName` names a storage class for a ReadWriteOnce claim each, as [Router volumes](#router-volumes) describes.
 - A volume that serves the checkpoint, a PersistentVolumeClaim in the namespace by default. When `spec.engines.model.fetch` names a source, the controller's user, `controller.runAsUser`, must be able to write the volume, and a volume shared by several engine nodes must be ReadWriteMany.
 - A network plugin that enforces NetworkPolicy. The chart's policy is what keeps the routers' control routes away from everything but HAProxy, the gate Jobs, the other router and monitoring.
-- Images in a registry the nodes pull from, each pinned by digest: the engine image, a Narwhal image built from the repository's `Dockerfile`, HAProxy, and an image with `ib_write_bw` for the fabric Jobs, plus Prometheus and Grafana when the chart runs them. Narwhal publishes no image. Any image with perftest's `ib_write_bw` and iproute2's `ip` serves as `images.fabric`, such as one built `FROM ubuntu:24.04` with `apt-get install -y perftest iproute2`, and with `iperf3` too for `ucx_tcp` engines on several nodes. The fabric probe Jobs of `discover` run `ip` from the same image, and fail naming the image when it has none. `make observe` pins Prometheus v3.14.0 and Grafana 13.2.1, and the chart's own monitoring runs the same configuration files. The router pair is tested with HAProxy 3.0 (`haproxy:3.0`). The chart has no default HAProxy image: `images.haproxy` names one by digest.
+- Images in a registry the nodes pull from, each pinned by digest: the engine image, HAProxy, and an image with `ib_write_bw` for the fabric Jobs, plus Prometheus and Grafana when the chart runs them. The released narwhal chart names the Narwhal image on `ghcr.io` by digest; a cluster that cannot pull from `ghcr.io` runs one [built from the repository's `Dockerfile`](Getting-Started.md#building-the-image-yourself). Any image with perftest's `ib_write_bw` and iproute2's `ip` serves as `images.fabric`, such as one built `FROM ubuntu:24.04` with `apt-get install -y perftest iproute2`, and with `iperf3` too for `ucx_tcp` engines on several nodes. The fabric probe Jobs of `discover` run `ip` from the same image, and fail naming the image when it has none. `make observe` pins Prometheus v3.14.0 and Grafana 13.2.1, and the chart's own monitoring runs the same configuration files. The router pair is tested with HAProxy 3.0 (`haproxy:3.0`). The chart has no default HAProxy image: `images.haproxy` names one by digest.
 - A namespace for each fleet, labelled `pod-security.kubernetes.io/enforce=privileged` when the cluster enforces the Pod Security `baseline` level by default. The engine pods need the host network and `IPC_LOCK`, which `baseline` refuses, and the chart's admission policy applies the baseline's other rules instead.
 
-The workstation needs `helm` and `kubectl`, and a checkout of the repository at the release it installs, because the charts are not in the wheel:
-
-```bash
-git clone --branch v<version> https://github.com/athrael-soju/Narwhal
-cd Narwhal
-```
-
-Run the `helm` commands on this page from the checkout's root.
+The workstation needs `helm` and `kubectl`, and cosign v3 to check the release's signatures. It installs the charts from `ghcr.io` and needs no checkout of the repository.
 
 ### An RDMA resource from the generic device plugin
 
@@ -60,11 +53,13 @@ kubectl get node <node> -o jsonpath='{.status.allocatable}'
 
 ## Installing the charts
 
-Install the CRD chart once for the cluster, then the narwhal chart in the fleet's namespace:
+Each release publishes both charts as OCI artifacts at `oci://ghcr.io/athrael-soju/charts`, at the release's version, and the Narwhal image at `ghcr.io/athrael-soju/narwhal`. The narwhal chart's default `images.narwhal` names that image by digest. The release workflow signs the image and both charts keylessly, and [Getting started](Getting-Started.md#installing-and-following-the-fleet) shows how to verify them. Install the CRD chart once for the cluster, then the narwhal chart in the fleet's namespace:
 
 ```bash
-helm install narwhal-crds deploy/helm/narwhal-crds --namespace <admin namespace> --create-namespace
-helm install narwhal deploy/helm/narwhal --namespace <namespace> --values config/helm/<fleet>.yaml
+helm install narwhal-crds oci://ghcr.io/athrael-soju/charts/narwhal-crds --version <version> \
+  --namespace <admin namespace> --create-namespace
+helm install narwhal oci://ghcr.io/athrael-soju/charts/narwhal --version <version> \
+  --namespace <namespace> --values config/helm/<fleet>.yaml
 ```
 
 The CRD is cluster-wide, but Helm keeps each release's record in the namespace `--namespace` names. Give the CRD chart a namespace of its own, so its record outlives every fleet's namespace. The CRD chart keeps the CRD on `helm uninstall`, and `helm upgrade` updates it. Upgrade it to the narwhal chart's version first: a controller whose schema differs from the installed CRD's stalls with reason `SchemaStale` and starts nothing. The [narwhal chart's README](https://github.com/athrael-soju/Narwhal/blob/main/deploy/helm/narwhal/README.md) lists its values, and [Getting started](Getting-Started.md#deploying-on-kubernetes) gives a complete values file.
@@ -257,7 +252,8 @@ Both modes need the dashboard rendered for the installed engine backends:
 
 ```bash
 python -m narwhal.observability.stack.chart_dashboard config/helm/dashboard.json
-helm upgrade narwhal deploy/helm/narwhal --namespace <namespace> --values config/helm/<fleet>.yaml \
+helm upgrade narwhal oci://ghcr.io/athrael-soju/charts/narwhal --version <version> \
+  --namespace <namespace> --values config/helm/<fleet>.yaml \
   --set-file monitoring.grafana.dashboard=config/helm/dashboard.json
 ```
 

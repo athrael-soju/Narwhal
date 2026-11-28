@@ -19,7 +19,7 @@ from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 
 from narwhal.observability.stack.start import services
-from tools.maintenance import chart_e2e
+from tools.maintenance import chart_e2e, release_dry_run
 from tools.measurement import takeover_check
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -86,6 +86,7 @@ class ImagePinTests(unittest.TestCase):
             "chart_e2e.NODE_IMAGE": chart_e2e.NODE_IMAGE,
             "chart_e2e.ENGINE_IMAGE": chart_e2e.ENGINE_IMAGE,
             "chart_e2e.HAPROXY_IMAGE": chart_e2e.HAPROXY_IMAGE,
+            "release_dry_run.REGISTRY_IMAGE": release_dry_run.REGISTRY_IMAGE,
             "devcontainer": json.loads((ROOT / ".devcontainer/devcontainer.json").read_text())[
                 "image"
             ],

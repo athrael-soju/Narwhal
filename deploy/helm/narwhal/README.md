@@ -13,6 +13,8 @@ The chart runs the fleet controller for one namespace, and what the controller d
 
 [Deploying on Kubernetes](https://athrael-soju.github.io/Narwhal/deploy/Kubernetes/) takes a fleet through the controller from install to recovery, and [Getting started](https://athrael-soju.github.io/Narwhal/deploy/Getting-Started/#deploying-on-kubernetes) gives a complete values file. Install the [CRD chart](../narwhal-crds/README.md) first. The controller builds the engines, the gate Jobs, the router pair and HAProxy from the namespace's `NarwhalFleet` and owns them through owner references, so the chart renders none of them. The cluster needs Kubernetes 1.30 or later, the GPU and RDMA device plugins the fleet names, and a ReadWriteMany storage class for the state claim. Install each release in a namespace of its own, which runs nothing else: see [Who may write the fleet](#who-may-write-the-fleet).
 
+Each release publishes the chart to `oci://ghcr.io/athrael-soju/charts/narwhal` at the release's version, and the Narwhal image to `ghcr.io/athrael-soju/narwhal`. The published chart's default `images.narwhal` names that image by digest, so it installs without one in the values. The release workflow signs the image and the chart keylessly, and [Getting started](https://athrael-soju.github.io/Narwhal/deploy/Getting-Started/#installing-and-following-the-fleet) shows how to verify them. In the repository's `deploy/helm/narwhal`, `images.narwhal` is empty and the chart refuses to render until you set it, as you do for an image you [build yourself](https://athrael-soju.github.io/Narwhal/deploy/Getting-Started/#building-the-image-yourself).
+
 ## Controller
 
 The controller runs as one pod with `strategy: Recreate`, as the non-root user `controller.runAsUser` (10001 by default) with a read-only root filesystem, no capabilities and the `RuntimeDefault` seccomp profile. The pod mounts no ServiceAccount token; the controller container alone mounts a projected token that lasts an hour, with the cluster's CA, at the usual ServiceAccount path. It mounts the state claim at `/narwhal-state` and reads the chart's settings from `/etc/narwhal/controller.json`: the state claim's name, the engines' ServiceAccount `<release>-engine`, the model volume and RuntimeClass allow-lists below, and the admission policy's name.
@@ -153,7 +155,8 @@ helm install kps prometheus-community/kube-prometheus-stack --version 94.2.0 \
 Its defaults select monitors labelled `release: kps` in every namespace, and its dashboard sidecar searches every namespace. Install the narwhal chart with labels that match, and admit the `monitoring` namespace to the routers in `networkPolicy.monitoring`:
 
 ```bash
-helm upgrade --install narwhal deploy/helm/narwhal --namespace <namespace> \
+helm upgrade --install narwhal oci://ghcr.io/athrael-soju/charts/narwhal --version <version> \
+  --namespace <namespace> \
   --values config/helm/<fleet>.yaml \
   --set monitoring.enabled=true \
   --set monitoring.serviceMonitors.enabled=true \

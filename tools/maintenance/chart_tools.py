@@ -3,7 +3,8 @@
 `python tools/maintenance/chart_tools.py <directory>` downloads each tool's release archive for
 this machine, checks it against the SHA-256 pinned here, and writes the binary into the
 directory. A binary already there is kept only while its own SHA-256 equals the pinned one.
-With `--e2e` it also installs the kind and kubectl that `make chart-e2e` runs.
+With `--e2e` it also installs the kind and kubectl that `make chart-e2e` runs, and with
+`--release` the cosign and syft that `make release-dry-run` and the release workflow run.
 """
 
 from __future__ import annotations
@@ -72,6 +73,33 @@ E2E_TOOLS = {
         },
     },
 }
+# The signing and SBOM tools of the release workflow and `make release-dry-run`. cosign is
+# released as a plain binary, syft as an archive.
+RELEASE_TOOLS = {
+    "cosign": {
+        "version": "v3.1.4",
+        "url": "https://github.com/sigstore/cosign/releases/download/{version}/cosign-linux-{arch}",
+        "member": None,
+        "binary_sha256": {
+            "amd64": "424e2c97d0b45fd7a6b608a87f090f35633f4c23ece5f092d48bba11aaf4bbfa",
+            "arm64": "ade83b7aac62e131cacfe96d958948b2150cc9efec46a570a2649b8e27dedad2",
+        },
+    },
+    "syft": {
+        "version": "v1.57.0",
+        "url": "https://github.com/anchore/syft/releases/download/{version}/"
+        "syft_1.57.0_linux_{arch}.tar.gz",
+        "member": "syft",
+        "sha256": {
+            "amd64": "9c077a7d43029b3b13e98a8db720661e700c4d58db6352153a06395ae4a2a704",
+            "arm64": "410cbfa0ae0f63246bc0057843760b1de2833cd23919e025e368fd7681308cdb",
+        },
+        "binary_sha256": {
+            "amd64": "103469021520fc36c94fe5d2139bb45506f520a8043c61b8dcb161053933ba9e",
+            "arm64": "16681d296eb9d4c89ffb9556609a8e4b31e370b3b7b4027829338c4190b254e5",
+        },
+    },
+}
 ARCHES = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}
 
 
@@ -84,7 +112,7 @@ def installed(path: Path, pinned: str) -> bool:
     return path.is_file() and not path.is_symlink() and sha256(path.read_bytes()) == pinned
 
 
-def install(directory: Path, e2e: bool = False) -> None:
+def install(directory: Path, e2e: bool = False, release: bool = False) -> None:
     if sys.platform != "linux":
         raise SystemExit(
             "chart_tools installs Linux binaries; install helm and kubeconform yourself"
@@ -93,7 +121,11 @@ def install(directory: Path, e2e: bool = False) -> None:
     if arch is None:
         raise SystemExit(f"no pinned chart tools for {platform.machine()}")
     directory.mkdir(parents=True, exist_ok=True)
-    tools: dict[str, dict] = {**TOOLS, **(E2E_TOOLS if e2e else {})}
+    tools: dict[str, dict] = {
+        **TOOLS,
+        **(E2E_TOOLS if e2e else {}),
+        **(RELEASE_TOOLS if release else {}),
+    }
     for name, tool in tools.items():
         target = directory / name
         if installed(target, tool["binary_sha256"][arch]):
@@ -130,8 +162,13 @@ def main() -> None:
     parser.add_argument(
         "--e2e", action="store_true", help="also install the kind and kubectl of make chart-e2e"
     )
+    parser.add_argument(
+        "--release",
+        action="store_true",
+        help="also install the cosign and syft of the release workflow and make release-dry-run",
+    )
     args = parser.parse_args()
-    install(args.directory, args.e2e)
+    install(args.directory, args.e2e, args.release)
 
 
 if __name__ == "__main__":
