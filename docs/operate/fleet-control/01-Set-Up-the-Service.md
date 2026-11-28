@@ -67,7 +67,7 @@ In the router shell, run:
 
 The service runs in the foreground. To change the log level, add `--log-level` with `critical`, `error`, `warning`, `info` (default) or `debug`.
 
-If the configuration or token is invalid, or the listener address is unavailable, the service exits with status `2` and lists every problem after `fleet control failed:`.
+If the configuration or token is invalid, a hook's command cannot start, or the listener address is unavailable, the service exits with status `2` and lists every problem after `fleet control failed:`. [Hook execution](09-Configuration-Reference.md#hook-execution) lists the hook checks.
 
 ## Check the service
 
@@ -84,6 +84,17 @@ An idle service returns:
 ```
 
 Next, [open the console](02-Open-the-Console.md).
+
+## Upgrading from 0.13
+
+The reference engine hook moved from the tools checkout into the wheel, from `tools.fleet_control.engine_hook` to `narwhal.fleet_control.engine_hook`. In each engine hook's `argv`, replace the module:
+
+```json
+"argv": [".venv/bin/python", "-m", "narwhal.fleet_control.engine_hook",
+         "--launch-dirs", "config/fleet-control.launch-dirs.json", "pause"]
+```
+
+A configuration that still names a `tools.fleet_control` module stops the service at startup with `module tools.fleet_control.engine_hook moved to narwhal.fleet_control.engine_hook`.
 
 ## Stop the service
 

@@ -1140,7 +1140,7 @@ class CliWiringTests(unittest.TestCase):
         load = json.loads((ROOT / "config/fleet-control.example.json").read_text())["load"]
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "control.json"
-            document = {"fleet": str(FLEET), "hooks": {"restore": {"argv": ["x"]}}, "load": load}
+            document = {"fleet": str(FLEET), "hooks": {"restore": {"argv": ["true"]}}, "load": load}
             path.write_text(json.dumps(document))
             with (
                 mock.patch.dict(control_cli.os.environ, {"NARWHAL_CONTROL_TOKEN": TOKEN}),

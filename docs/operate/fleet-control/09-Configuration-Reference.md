@@ -63,6 +63,12 @@ Each hook inherits the service's environment, minus the bearer token variable, p
 
 Hooks run in the service's working directory, so relative paths in `argv` resolve against it.
 
+At startup the service checks each hook's command and refuses to start, with exit status `2`, when:
+
+- the executable does not exist: a path with `/` is resolved from the working directory, and a bare name from `PATH`
+- a `python -m <module>` hook names a module that the hook's interpreter, run from the working directory, cannot find with `importlib.util.find_spec`
+- a hook names a module of `tools.fleet_control`, which moved to `narwhal.fleet_control`, as [Upgrading from 0.13](01-Set-Up-the-Service.md#upgrading-from-013) describes
+
 ### Reference engine hook
 
 `src/narwhal/fleet_control/engine_hook.py` controls the engine containers that `narwhal-engine` launches, for every engine backend that runs in a container, and refuses native launches. Use it for all four engine hooks, and pass the hook name without `engine_` as the action:

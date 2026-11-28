@@ -5,7 +5,10 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
+import re
+import shutil
 import signal
+import subprocess
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -17,6 +20,21 @@ from .records import owner_only
 
 TAIL_BYTES = 4096
 KILL_GRACE_S = 5.0
+# The package that held the reference engine hook before it moved into the wheel.
+MOVED_PACKAGE = "tools.fleet_control"
+NEW_PACKAGE = "narwhal.fleet_control"
+# Bound on each interpreter that `check_hooks` asks whether a hook's module imports, in seconds.
+FIND_SPEC_TIMEOUT_S = 30.0
+_PYTHON = re.compile(r"python[0-9.]*")
+# Ask the hook's interpreter, from the hook's working directory, whether the module imports.
+_FIND_SPEC = (
+    "import importlib.util, sys\n"
+    "try:\n"
+    "    found = importlib.util.find_spec(sys.argv[1]) is not None\n"
+    "except (ImportError, ValueError):\n"
+    "    found = False\n"
+    "sys.exit(0 if found else 1)\n"
+)
 
 
 @dataclass(frozen=True)
@@ -47,6 +65,76 @@ class HookResult:
             "log": str(self.log.relative_to(base)),
             "tail": self.tail,
         }
+
+
+def check_hooks(
+    hooks: Mapping[str, Hook], env: Mapping[str, str], cwd: Path | None = None
+) -> list[str]:
+    """Return the problem with each hook whose command cannot start as configured.
+
+    The executable must exist, as the hook resolves it from `cwd` and `env`'s PATH. A
+    `python -m <module>` hook's module must import in the hook's interpreter, run from `cwd`. A
+    hook that names a module of `tools.fleet_control` is refused with the module's new path.
+    """
+    cwd = Path.cwd() if cwd is None else cwd
+    problems = []
+    for name, hook in sorted(hooks.items()):
+        problem = _hook_problem(hook, env, cwd)
+        if problem:
+            problems.append(f"hooks.{name}: {problem}")
+    return problems
+
+
+def _hook_problem(hook: Hook, env: Mapping[str, str], cwd: Path) -> str:
+    executable = hook.argv[0]
+    module = _module(hook.argv)
+    if module is not None and (module == MOVED_PACKAGE or module.startswith(MOVED_PACKAGE + ".")):
+        moved = NEW_PACKAGE + module.removeprefix(MOVED_PACKAGE)
+        return f"module {module} moved to {moved}; run -m {moved}"
+    if os.sep in executable:
+        path = cwd / executable
+        if not (path.is_file() and os.access(path, os.X_OK)):
+            return f"executable {executable} does not exist or is not executable"
+        found = str(path)
+    else:
+        located = shutil.which(executable, path=env.get("PATH", os.defpath))
+        if located is None:
+            return f"executable {executable} is not on PATH"
+        found = located
+    if module is None:
+        return ""
+    try:
+        result = subprocess.run(
+            [found, "-c", _FIND_SPEC, module],
+            cwd=cwd,
+            env=dict(env),
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=FIND_SPEC_TIMEOUT_S,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return f"could not ask {executable} whether module {module} imports: {exc}"
+    if result.returncode != 0:
+        return f"module {module} is not importable by {executable}"
+    return ""
+
+
+def _module(argv: tuple[str, ...]) -> str | None:
+    """Return the module of a `python [options] -m <module>` command, or None."""
+    if not _PYTHON.fullmatch(os.path.basename(argv[0])):
+        return None
+    words = iter(enumerate(argv[1:], start=1))
+    for index, word in words:
+        if word == "-m":
+            return argv[index + 1] if index + 1 < len(argv) else None
+        if word.startswith("-m") and len(word) > 2:
+            return word[2:]
+        if word in ("-X", "-W"):
+            next(words, None)
+        elif not word.startswith("-") or word == "-":
+            return None
+    return None
 
 
 async def run_hook(hook: Hook, env: Mapping[str, str], log: Path) -> HookResult:
