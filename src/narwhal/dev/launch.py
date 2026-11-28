@@ -104,13 +104,16 @@ ROUTER_TOKEN_FILE = "router-token"  # noqa: S105 - a file name
 
 
 def router_token(root: Path) -> str:
-    """The router's control token: `NARWHAL_ROUTER_TOKEN`, or else the instance's own.
+    """The router's control token: a set `NARWHAL_ROUTER_TOKEN`, or else the instance's own.
 
     The instance's token is drawn once and kept at mode 0600 in `root/router-token`, so a
-    restarted router takes the token the operator already exported from it.
+    restarted router takes the token the operator already exported from it. A set
+    `NARWHAL_ROUTER_TOKEN` that is no valid token is refused rather than replaced.
     """
-    if not token_problem(os.environ.get(ROUTER_TOKEN_ENV, "")):
-        return os.environ[ROUTER_TOKEN_ENV]
+    if exported := os.environ.get(ROUTER_TOKEN_ENV, ""):
+        if problem := token_problem(exported):
+            raise ValueError(problem)
+        return exported
     path = root / ROUTER_TOKEN_FILE
     if not path.is_file():
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)

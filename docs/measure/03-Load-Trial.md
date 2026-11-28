@@ -78,6 +78,8 @@ The client limits concurrent requests with `--max-inflight` (default 64) and sch
 
 `--unix-socket <path>` sends every request through a Unix socket, such as an SSH forward's. `--base` then sets only the scheme, the `Host` header and the path, for example `--base http://localhost`. `--state-socket <path>` sends the drain reads of `/narwhal/state` through another socket, such as the forward of the router that controls the fleet, when `--unix-socket` reaches a load balancer that forwards only the serving routes.
 
+`run` reads `/narwhal/state` before and after each rate, and only the router that holds the lease answers it: a standby answers 503 and the load balancer of a router pair 404, and the run stops with `Router drain state error`. When `--base` is the load balancer, or a router that may lose the lease during the trial, pass `--state-base` with the lease holder's own address, the router whose `/narwhal/lifecycle` reports `router.controls_fleet: true`, such as `--base http://127.0.0.1:18080 --state-base http://127.0.0.1:18000` through the [router tunnel](../deploy/07-Serve-and-Measure.md#tunnelling-router-prometheus-and-grafana-to-the-workstation). Pass `--state-base` or `--state-socket`, not both.
+
 An offer over either limit becomes a terminal `client_schedule_miss` record with `client_schedule_valid: false` in the summary.
 
 Check client CPU and scheduling lag before raising either limit.

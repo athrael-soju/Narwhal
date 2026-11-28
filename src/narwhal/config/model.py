@@ -242,6 +242,10 @@ class FleetConfig:
     hardware: HardwareSpec | None = None
     # Decode error limits applied by preflight.
     profile_validation: ProfileValidationPolicy = field(default_factory=ProfileValidationPolicy)
+    # SHA-256 of the fleet file's bytes, set by `load`, so a reader can tell which file a
+    # running router loaded. Empty for a configuration built in code. Two configurations with
+    # the same settings are equal whatever file each came from.
+    source_sha256: str = field(default="", compare=False, repr=False)
 
     def __post_init__(self) -> None:
         problems = [

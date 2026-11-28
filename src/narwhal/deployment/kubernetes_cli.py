@@ -530,6 +530,9 @@ def build(env: Mapping[str, str], *, until: str | None = None) -> Built:
     launch, dropped = [], []
     consumed = set(_FIELDS) | set(_WORKSTATION) | {stage_timeout_env(stage) for stage in STAGES}
     for name, value in sorted(env.items()):
+        if name in target.SSH_ONLY:
+            dropped.append(name)
+            continue
         if name in consumed or _PER_ENGINE.fullmatch(name) or target.fact_of(name) is None:
             continue
         if name in target.RETIRED or name in (API_KEY_ENV, ROUTER_TOKEN_ENV):

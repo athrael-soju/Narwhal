@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import hashlib
 import json
 import sys
 import tempfile
@@ -97,6 +98,10 @@ class FakeRouter:
             return httpx.Response(
                 200, json=self.state() if self.state_body is None else self.state_body
             )
+        if request.method == "GET" and request.url.path == "/narwhal/lifecycle":
+            document = self.lifecycle()
+            document["router"] = {**document["router"], "fleet_sha256": self.loaded()}
+            return httpx.Response(200, json=document)
         if request.method == "POST" and request.url.path.startswith("/narwhal/lifecycle/"):
             if self.refuse is not None:
                 status, error = self.refuse
@@ -108,6 +113,13 @@ class FakeRouter:
                 self.records[iid] = "active"
             return httpx.Response(200, json=self.lifecycle())
         return httpx.Response(404, json={"detail": "Not Found"})
+
+    def loaded(self) -> str:
+        """The SHA-256 of the fleet file a router_restart hook named in `router-fleet` under
+        `stopped`, or of the baseline file before any restart."""
+        named = self.stopped / "router-fleet"
+        fleet = Path(named.read_text()) if named.exists() else FLEET
+        return hashlib.sha256(fleet.read_bytes()).hexdigest()
 
     def out(self, iid: str) -> bool:
         return self.records[iid] != "active" or (self.stopped / iid).exists()
@@ -1150,8 +1162,11 @@ class RouterConfigTests(unittest.TestCase):
 
     def test_the_example_names_every_engine_hook(self) -> None:
         config = load_config(ROOT / "config/fleet-control.example.json", {})
-        for name in ("engine_pause", "engine_resume", "engine_stop", "engine_start"):
+        for name in ("engine_pause", "engine_resume"):
             self.assertIn(name, config.hooks)
+        # The reference hook no longer stops or starts an engine; narwhal deploy run does.
+        for name in ("engine_stop", "engine_start"):
+            self.assertNotIn(name, config.hooks)
         self.assertEqual(config.router.url, DEFAULT_ROUTER_URL)
 
 

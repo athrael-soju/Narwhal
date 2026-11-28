@@ -12,7 +12,7 @@ Print an annotated example fleet file:
 .venv/bin/narwhal-check --print-example-config
 ```
 
-`narwhal-serve`, `narwhal-profile` and `narwhal-check` read the fleet file named by `--fleet`. `create_app()` reads the path from the `NARWHAL_FLEET` environment variable.
+`narwhal-serve`, `narwhal-profile` and `narwhal-check` read the fleet file named by `--fleet`. `create_app()` reads the path from the `NARWHAL_FLEET` environment variable and the router's [control token](HTTP-API.md#control-token) from `NARWHAL_ROUTER_TOKEN`, and refuses to start without the token.
 
 Every fleet file declares this header:
 

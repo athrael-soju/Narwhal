@@ -423,10 +423,13 @@ async def run_trial(
     base: str,
     args: argparse.Namespace,
     state: httpx.AsyncClient | None = None,
+    state_base: str | None = None,
 ) -> int:
     """Offer the workload through `client`; read the router's drain state through `state`,
-    the controlling router's own client, or through `client` when it reaches the router."""
+    the controlling router's own client, or through `client` when it reaches the router.
+    `state_base` is the origin of the drain reads, by default `base`."""
     state = state or client
+    state_base = state_base or base
     run_id = getattr(args, "run_id", uuid.uuid4().hex)
     workload = load_workload(args.workload)
     if args.run_seed and workload["kind"] != SHARED_PREFIX:
@@ -434,7 +437,7 @@ async def run_trial(
     if getattr(args, "expected_model", None) and workload["model"] != args.expected_model:
         raise ValueError("Workload model differs from --expected-model")
     private_json(args.out / "workload.json", workload)
-    private_json(args.out / "state-before.json", await drain(state, base, args.timeout))
+    private_json(args.out / "state-before.json", await drain(state, state_base, args.timeout))
     warmup = await request_one(
         client,
         base,
@@ -446,7 +449,7 @@ async def run_trial(
     private_json(args.out / "warmup.json", warmup)
     if warmup["outcome"] != "completed":
         raise ValueError("Warmup failed; inspect warmup.json before offering trial traffic")
-    private_json(args.out / "state-after-warmup.json", await drain(state, base, args.timeout))
+    private_json(args.out / "state-after-warmup.json", await drain(state, state_base, args.timeout))
     private_json(
         args.out / "network-before.json", {"proc_net_dev": Path("/proc/net/dev").read_text()}
     )
@@ -502,7 +505,7 @@ async def run_trial(
             task.add_done_callback(pending.discard)
         await asyncio.gather(*tasks)
         await asyncio.sleep(max(0.0, start + args.requests / args.rate - time.monotonic()))
-    private_json(args.out / "state-after.json", await drain(state, base, args.timeout))
+    private_json(args.out / "state-after.json", await drain(state, state_base, args.timeout))
     private_json(
         args.out / "network-after.json", {"proc_net_dev": Path("/proc/net/dev").read_text()}
     )
@@ -530,6 +533,12 @@ def main(argv: list[str] | None = None) -> int:
         help="read the router's /narwhal/state drain state through this Unix socket, such as "
         "the controlling router's forward, when --unix-socket reaches a load balancer that "
         "forwards only the serving routes",
+    )
+    parser.add_argument(
+        "--state-base",
+        help="read the router's /narwhal/state drain state at this HTTP origin, the lease "
+        "holder's own address, when --base is a load balancer that forwards only the serving "
+        "routes",
     )
     parser.add_argument("--out", required=True, type=Path, help="fresh private output directory")
     parser.add_argument(
@@ -588,18 +597,22 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--prefix-tokens and --families prepare a shared-prefix workload together")
     if (args.families is not None and args.families < 0) or args.run_seed < 0:
         parser.error("--families and --run-seed must be nonnegative")
-    parsed = urlsplit(args.base)
-    if (
-        parsed.scheme not in ("http", "https")
-        or not parsed.netloc
-        or parsed.username
-        or parsed.password
-        or parsed.query
-        or parsed.fragment
-    ):
-        parser.error(
-            "--base requires an HTTP origin/path with credentials supplied through --api-key-env"
-        )
+    for option, value in (("--base", args.base), ("--state-base", args.state_base)):
+        parsed = urlsplit(value or "http://unset")
+        if (
+            parsed.scheme not in ("http", "https")
+            or not parsed.netloc
+            or parsed.username
+            or parsed.password
+            or parsed.query
+            or parsed.fragment
+        ):
+            parser.error(
+                f"{option} requires an HTTP origin/path with credentials supplied through "
+                "--api-key-env"
+            )
+    if args.state_base and args.state_socket:
+        parser.error("--state-base and --state-socket each name where the drain state is read")
     headers = {}
     if args.api_key_env:
         if not os.environ.get(args.api_key_env):
@@ -629,16 +642,19 @@ def main(argv: list[str] | None = None) -> int:
                 await prepare(client, args.base.rstrip("/"), args)
                 return 0
             state = None
-            if args.state_socket:
+            if args.state_socket or args.state_base:
                 state = await stack.enter_async_context(
                     httpx.AsyncClient(
                         headers=headers,
                         timeout=args.timeout,
                         trust_env=False,
-                        transport=httpx.AsyncHTTPTransport(uds=str(args.state_socket)),
+                        transport=httpx.AsyncHTTPTransport(uds=str(args.state_socket))
+                        if args.state_socket
+                        else None,
                     )
                 )
-            return await run_trial(client, args.base.rstrip("/"), args, state)
+            state_base = args.state_base.rstrip("/") if args.state_base else None
+            return await run_trial(client, args.base.rstrip("/"), args, state, state_base)
 
     try:
         args.out.mkdir(mode=0o700, parents=True, exist_ok=False)

@@ -51,6 +51,8 @@ export NARWHAL_CONTROL_TOKEN=<control-token>
 
 Replace `<control-token>` with the service's bearer token. The address needs an explicit port. If the address is set without the token, `make observe` stops with an error.
 
+On a fleet that `narwhal deploy` runs, set both in the workstation's `.env` instead, as [Dashboard annotations](../operate/fleet-control/03-Grafana-Dashboard.md#dashboard-annotations) describes. The router role file then holds the token, and the `monitoring` stage starts the stack with the scrape.
+
 ### Scraping Narwhal tools
 
 The [engine table](05-Dashboard.md#engine-states) shows which tool keeps an engine busy when Prometheus scrapes `narwhal-check` and `narwhal-profile`. Set the address they serve [tool metrics](../telemetry/03-Metrics-and-Control.md#tool-metrics) on, in the shell that runs `make observe` and in each shell that runs a tool:
@@ -133,10 +135,12 @@ Prometheus `/targets` shows the discovery state and scrape errors for each endpo
 | `src/narwhal/observability/stack/prometheus.yml` and `NARWHAL_TARGETS_URL`, or `NARWHAL_ROUTER_URL`       | `prometheus/prometheus.yml`                                                       |
 | `src/narwhal/observability/stack/prometheus-alerts.yml`                                                   | `prometheus/prometheus-alerts.yml`                                                |
 | `NARWHAL_ROUTER_URL`                                                                          | `prometheus/targets/router.json`                                                  |
+| `--sidecar-url`, or `NARWHAL_SIDECAR_URLS`                                                    | `prometheus/targets/sidecars.json`, empty if unset                                |
 | `src/narwhal/observability/stack/grafana/provisioning/`                                                   | `grafana-provisioning/`                                                           |
 | `src/narwhal/observability/stack/grafana-narwhal.json` and `NARWHAL_CONTROL_CONSOLE_URL`                  | `grafana-dashboards/narwhal.json`                                                 |
 | `NARWHAL_CONTROL_METRICS_URL`                                                                 | `prometheus/targets/fleet-control.json`, empty if unset                           |
-| `NARWHAL_CONTROL_TOKEN`                                                                       | `prometheus/fleet-control-token`, empty if `NARWHAL_CONTROL_METRICS_URL` is unset |
+| `NARWHAL_CONTROL_TOKEN`                                                                       | `prometheus/fleet-control-token`, the scrape token derived from it, empty if `NARWHAL_CONTROL_METRICS_URL` is unset |
+| `runs/observability/grafana-admin-password`, a random password made on the first start       | `grafana-secrets/grafana-admin-password`                                          |
 | `NARWHAL_TOOL_METRICS_URL`                                                                    | `prometheus/targets/tools.json`, empty if unset                                   |
 
 The staged files and the renderer token have these modes:
@@ -147,8 +151,9 @@ The staged files and the renderer token have these modes:
 | Mounted subdirectories                                    | `0755` |
 | Mounted files, including `prometheus/fleet-control-token` | `0644` |
 | `runs/observability/renderer-token`                       | `0600` |
+| `runs/observability/grafana-admin-password`               | `0600` |
 
-Compose bind-mounts the `prometheus`, `grafana-provisioning`, and `grafana-dashboards` subdirectories read-only.
+Compose bind-mounts the `prometheus`, `grafana-provisioning`, `grafana-dashboards` and `grafana-secrets` subdirectories read-only.
 
 `make observe` writes the Grafana-to-renderer token to `runs/observability/renderer-token` on its first run and reuses that file on later runs.
 

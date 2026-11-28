@@ -113,7 +113,7 @@ narwhal = ["py.typed", "fleet.example.json"]
   "grafana/provisioning/dashboards/narwhal.yml",
   "grafana/provisioning/datasources/prometheus.yml",
 ]
-"narwhal.fleet_control" = ["console.html"]
+"narwhal.fleet_control" = ["console.html", "fleet-control.example.json"]
 "narwhal.deployment" = ["haproxy.cfg"]
 "narwhal.backends.vllm" = ["icon.png"]
 "narwhal.backends.sglang" = ["icon.png"]

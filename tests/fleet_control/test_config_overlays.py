@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import stat
 import sys
@@ -68,15 +69,35 @@ def capture_hooks() -> dict[str, Hook]:
     return {name: hook(name) for name in ("restore", ROUTER_RESTART_HOOK, COLD_RESTART_HOOK)}
 
 
-class FakeRouter:
-    """Answer `GET /ready` with 503 for the first `not_ready` probes, then 200."""
+def loaded(capture: Path) -> str:
+    """The SHA-256 of the fleet file the last captured hook was given, as a router reports
+    the file it started from."""
+    if not capture.exists():
+        return hashlib.sha256(FLEET.read_bytes()).hexdigest()
+    last = json.loads(capture.read_text().splitlines()[-1])
+    return hashlib.sha256(Path(last["fleet"]).read_bytes()).hexdigest()
 
-    def __init__(self, not_ready: int | None) -> None:
+
+def lifecycle(digest: str) -> httpx.Response:
+    return httpx.Response(
+        200, json={"router": {"controls_fleet": True, "ready": True, "fleet_sha256": digest}}
+    )
+
+
+class FakeRouter:
+    """Answer `GET /ready` with 503 for the first `not_ready` probes, then 200, and name the
+    fleet file the last hook restarted the router with in `GET /narwhal/lifecycle`."""
+
+    def __init__(self, not_ready: int | None, capture: Path) -> None:
         self.not_ready = not_ready
+        self.capture = capture
         self.probes = 0
         self.unreachable = False
 
     def handle(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/narwhal/lifecycle":
+            assert request.headers["x-narwhal-diagnostic"] == "true"
+            return lifecycle(loaded(self.capture))
         assert request.url.path == "/ready", request.url
         self.probes += 1
         if self.unreachable:
@@ -181,6 +202,8 @@ class OverlayCase(unittest.IsolatedAsyncioTestCase):
 
     not_ready: int | None = 0
     router_timeout_s = 0.3
+    # The routers of a pair, in place of the single default router.
+    router_urls: tuple[str, ...] = ()
 
     def hooks(self) -> dict[str, Hook]:
         return capture_hooks()
@@ -195,7 +218,7 @@ class OverlayCase(unittest.IsolatedAsyncioTestCase):
             FLEET,
             self.hooks(),
             runs_dir=self.runs,
-            router=RouterEndpoint(timeout_s=self.router_timeout_s),
+            router=RouterEndpoint(timeout_s=self.router_timeout_s, urls=self.router_urls),
         )
         env = {
             "PATH": "/usr/bin:/bin",
@@ -205,7 +228,7 @@ class OverlayCase(unittest.IsolatedAsyncioTestCase):
         }
         self.runner = FakeRunner()
         self.service = ControlService(config, runner=self.runner, env=env, now=lambda: NOW)
-        self.router = FakeRouter(self.not_ready)
+        self.router = FakeRouter(self.not_ready, self.capture)
         overlays = Overlays(
             self.service, transport=httpx.MockTransport(self.router.handle), poll_s=0.01
         )
@@ -524,6 +547,99 @@ class UnreadyRouterTests(OverlayCase):
         self.assertEqual(self.sources(), ["baseline", "overlay", "baseline"])
 
 
+class PairRouter:
+    """Answer `GET /ready` for each router of a pair, by host, with its (status, reason), and
+    the fleet file each one loaded: the hook's last file unless `stale` names the host."""
+
+    def __init__(self, capture: Path) -> None:
+        self.capture = capture
+        self.answers: dict[str, tuple[int, str] | None] = {}
+        self.stale: set[str] = set()
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        answer = self.answers[request.url.host]
+        if answer is None:
+            raise httpx.ConnectError("connection refused", request=request)
+        if request.url.path == "/narwhal/lifecycle":
+            if request.url.host in self.stale:
+                return lifecycle(hashlib.sha256(FLEET.read_bytes()).hexdigest())
+            return lifecycle(loaded(self.capture))
+        status, reason = answer
+        body = {
+            "status": "ready" if status == 200 else "not_ready",
+            "control_ready": status == 200,
+            "reason": reason,
+        }
+        return httpx.Response(status, json=body)
+
+
+class PairOverlayTests(OverlayCase):
+    """On a pair, the hook restarts both routers, so the overlay waits for both."""
+
+    router_urls = ("http://a.invalid:8000", "http://b.invalid:8000")
+    router_timeout_s = 0.2
+
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        self.pair = PairRouter(self.capture)
+        overlays = Overlays(
+            self.service, transport=httpx.MockTransport(self.pair.handle), poll_s=0.01
+        )
+        self.client._transport = httpx.ASGITransport(
+            app=create_app(self.service, TOKEN, [overlay_routes(overlays)])
+        )
+
+    async def test_a_router_of_the_pair_that_does_not_come_back_fails_the_overlay(self) -> None:
+        await self.start_session()
+        # The standby took over while the restarted router never answered again.
+        self.pair.answers = {"a.invalid": None, "b.invalid": (200, "")}
+        response = await self.client.post(
+            "/api/config/overlay", json={"serving": {"max_connections": 64}}
+        )
+        self.assertEqual(response.status_code, 504, response.text)
+        self.assertEqual(
+            response.json()["detail"], "router http://a.invalid:8000 did not answer after 0.2s"
+        )
+        readiness = response.json()["action"]["result"]["readiness"]
+        self.assertFalse(readiness["ready"])
+        self.assertEqual(
+            [(r["url"], r["status_code"]) for r in readiness["routers"]],
+            [("http://a.invalid:8000", None), ("http://b.invalid:8000", 200)],
+        )
+        self.assertEqual(self.actions()[-1], ("config.overlay", "failed"))
+
+    async def test_a_router_the_hook_did_not_restart_fails_the_overlay(self) -> None:
+        await self.start_session()
+        # The hook restarted only router a, and router b, which kept the old file, holds the
+        # lease after the takeover.
+        self.pair.answers = {"a.invalid": (503, "shadowing"), "b.invalid": (200, "")}
+        self.pair.stale = {"b.invalid"}
+        response = await self.client.post(
+            "/api/config/overlay", json={"serving": {"max_connections": 64}}
+        )
+        self.assertEqual(response.status_code, 504, response.text)
+        self.assertEqual(
+            response.json()["detail"],
+            "router http://b.invalid:8000 did not load 001-fleet.json after 0.2s; the "
+            "router_restart hook must restart every router with that file",
+        )
+        readiness = response.json()["action"]["result"]["readiness"]
+        self.assertEqual(
+            [r["fleet_sha256"] == readiness["fleet_sha256"] for r in readiness["routers"]],
+            [True, False],
+        )
+        self.assertEqual(self.actions()[-1], ("config.overlay", "failed"))
+
+    async def test_a_ready_router_and_a_shadowing_standby_apply_the_overlay(self) -> None:
+        await self.start_session()
+        self.pair.answers = {"a.invalid": (503, "shadowing"), "b.invalid": (200, "")}
+        response = await self.client.post(
+            "/api/config/overlay", json={"serving": {"max_connections": 64}}
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(response.json()["result"]["readiness"]["ready"])
+
+
 class FailedRouterRestartTests(OverlayCase):
     def hooks(self) -> dict[str, Hook]:
         hooks = capture_hooks()
@@ -570,7 +686,8 @@ class MissingRestartHookTests(OverlayCase):
 class ExclusiveOverlayTests(OverlayCase):
     def hooks(self) -> dict[str, Hook]:
         hooks = capture_hooks()
-        hooks[ROUTER_RESTART_HOOK] = hook(ROUTER_RESTART_HOOK, WAIT_SCRIPT)
+        # The hook restarts the router, from the file it captures, once the marker exists.
+        hooks[ROUTER_RESTART_HOOK] = hook(ROUTER_RESTART_HOOK, WAIT_SCRIPT + CAPTURE_SCRIPT)
         return hooks
 
     async def test_other_actions_are_refused_while_the_router_restarts(self) -> None:

@@ -10,14 +10,19 @@ An open [deployment tunnel](../deploy/07-Serve-and-Measure.md#tunnelling-router-
 
 To open a monitoring tunnel:
 
-1. Open a terminal in the management checkout with the workstation `.env` and `config/deployment.env` loaded.
-2. Open the tunnel:
+1. Open a terminal in the management checkout with the workstation `.env` loaded.
+2. Open the tunnel, with `--hosts` naming the inventory of the run's last passed `discover`, as in [Opening installed role shells](../deploy/02-Install.md#opening-installed-role-shells):
 
     ```bash
-    narwhal deploy tunnel --forward 13000:3000 --forward 19090:9090
+    H=runs/deploy/<run-id>/stages/discover/attempt-<n>/config/hosts.local.json
+    narwhal deploy tunnel --hosts "$H" --forward 13000:3000 --forward 19090:9090
     ```
 
+    Without `--hosts`, the command reads `NARWHAL_HOSTS`, else `config/hosts.local.json`.
+
 3. Keep the tunnel terminal open.
+
+On Kubernetes, reach Grafana and Prometheus with `kubectl port-forward`, as [Kubernetes monitoring](../deploy/Kubernetes.md#monitoring) describes.
 
 The dashboard opens at `http://127.0.0.1:13000/d/narwhal-router/narwhal-orchestrator`, and Prometheus opens at `http://127.0.0.1:19090`. Grafana grants anonymous Viewer access through the local tunnel. To edit dashboards or settings, sign in as `admin` with the password in `runs/observability/grafana-admin-password`, a random password that the stack writes at mode 0600 on its first start, beside the stack's other state on the host that runs it. Each start resets Grafana's admin password to that file, so a stack from an earlier release no longer keeps the default `admin` password. Grafana reads a copy under the stack's private `runs/observability/mounts/` directory.
 
@@ -44,7 +49,7 @@ The Grafana `Prometheus` datasource and the readiness probes use the Prometheus 
 Tunnel to the `127.0.0.2` listeners:
 
 ```bash
-narwhal deploy tunnel --remote-address 127.0.0.2 \
+narwhal deploy tunnel --hosts "$H" --remote-address 127.0.0.2 \
   --forward 13000:3000 --forward 19090:19090
 ```
 

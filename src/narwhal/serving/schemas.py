@@ -475,6 +475,8 @@ class LifecycleRouterOut(BaseModel):
 
     controls_fleet: bool
     ready: bool
+    # SHA-256 of the fleet file the router loaded, empty when it was built in code.
+    fleet_sha256: str = ""
 
 
 class LifecycleEngineOut(BaseModel):

@@ -10,17 +10,17 @@ import httpx
 from fastapi import APIRouter
 from fastapi.responses import PlainTextResponse
 
+from ..observability.stack.make_targets import DEFAULT_FLEET, FLEET_ENV, FLEET_NAME
 from .app import API
 from .engines import Availability, EngineActions
 from .overlays import READY_PATH, READY_PROBE_TIMEOUT_S, probe
 from .records import Action
 from .service import ControlService
 
-ALERTS_QUERY = 'ALERTS{alertname=~"Narwhal.+",alertstate="firing",severity!="info"}'
 PROMETHEUS_TIMEOUT_S = 5.0
 METRICS_PATH = "/metrics"
 METRICS_TYPE = "text/plain; version=0.0.4; charset=utf-8"
-_ALERT_LABELS = frozenset({"__name__", "alertname", "alertstate", "job", "instance"})
+_ALERT_LABELS = frozenset({"__name__", "alertname", "alertstate", "job", "instance", "fleet"})
 _UNMARKED = frozenset({"job.start", "job.stop", "job.complete", "session.start", "session.end"})
 _SHORT_NAMES = {
     "config.overlay": "overlay",
@@ -29,6 +29,18 @@ _SHORT_NAMES = {
     "session.start": "session start",
     "session.end": "session end",
 }
+
+
+def alerts_query(fleet: str) -> str:
+    """The firing Narwhal alerts of `fleet` that need attention: pages and warnings, not the
+    always-firing `NarwhalWatchdog`, as the dashboard's Router panel counts them."""
+    if not FLEET_NAME.fullmatch(fleet):
+        raise ValueError(
+            f"{FLEET_ENV} {fleet!r} must be lowercase letters, digits, '.', '_' or '-', "
+            "starting with a letter or digit"
+        )
+    matchers = f'alertname=~"Narwhal.+",alertstate="firing",severity=~"page|warn",fleet="{fleet}"'
+    return f"ALERTS{{{matchers}}}"
 
 
 # Actions that record other actions as their steps.
@@ -170,9 +182,12 @@ class FleetSignals:
         service: ControlService,
         transport: httpx.AsyncBaseTransport | None = None,
         engines: EngineActions | None = None,
+        fleet: str = DEFAULT_FLEET,
     ) -> None:
         self.service = service
         self._transport = transport
+        # The alerts query, for the fleet label the monitoring stack gives this fleet's series.
+        self._alerts_query = alerts_query(fleet)
         # Reads the baseline engines outside the membership for the metrics.
         self.engines = engines
 
@@ -195,7 +210,9 @@ class FleetSignals:
                 base_url=url, transport=self._transport, trust_env=False
             ) as client:
                 response = await client.get(
-                    "/api/v1/query", params={"query": ALERTS_QUERY}, timeout=PROMETHEUS_TIMEOUT_S
+                    "/api/v1/query",
+                    params={"query": self._alerts_query},
+                    timeout=PROMETHEUS_TIMEOUT_S,
                 )
             response.raise_for_status()
             series = response.json()["data"]["result"]

@@ -16,10 +16,13 @@ Prerequisites:
 - the same Narwhal release on both routers, so the standby can [adopt the membership](../http-api/07-Handoff-and-Lifecycle.md#membership-in-the-handoff) after a join or removal
 - a shell on the router host, in the environment and working directory of the router's launch, with `curl` and Python 3. That environment holds the router's [control token](../HTTP-API.md#control-token) in `NARWHAL_ROUTER_TOKEN`, which every join, removal, drain and readmission sends
 
-The commands below use the fleet file `runs/deployment/fleet.json`, the profile store `runs/profiles.json` at its `profiles.path`, the calibration artifact `runs/deployment/first-token-calibration.json` at its `engine.first_token_calibration_path`, and the limits file `runs/deployment/profiling-limits.json`. Replace them with your paths. Before each join or removal, set `ROUTER_URL` to the active router and `IID` to the engine ID, and create a private run directory:
+The commands below use the fleet file `runs/deployment/fleet.json`, the profile store `runs/profiles.json` at its `profiles.path`, the calibration artifact `runs/deployment/first-token-calibration.json` at its `engine.first_token_calibration_path`, and the limits file `runs/deployment/profiling-limits.json`. Replace them with your paths. Before each join or removal, set `ROUTER_URL` to the router that holds the lease, at its own address and not the load balancer's, as in [Engine restart and process replacement](03-Restart-Engines.md). The load balancer answers the membership and lifecycle routes with HTTP 404, and the standby answers them with HTTP 503. Set `IID` to the engine ID, and create a private run directory:
 
 ```bash
-ROUTER_URL='http://router:8000'
+for url in http://router-a:8000 http://router-b:8000; do
+  curl -fsS -o /dev/null "$url/narwhal/lifecycle" && ROUTER_URL=$url
+done
+echo "lease holder: ${ROUTER_URL:?no router holds the lease}"
 IID='e4'
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 RUN_DIR="runs/membership-$STAMP"
@@ -28,6 +31,12 @@ mkdir -p "$RUN_DIR"
 ```
 
 The router reads the profile store when an engine joins, at startup, and when a resumed restart or a standby takeover applies the state handoff. The steps below write each new store in `runs/` under a name that carries `$STAMP`, such as `runs/profiles-before-$STAMP.json`, and copy it over `runs/profiles.json`. Keep every store and sidecar they write, because the installed store's sidecar refers to each source store by its path and SHA-256 hash, as [Selection, refitting, and output](../cli/Profile.md#selection-refitting-and-output) describes.
+
+## On a fleet that `narwhal deploy` runs
+
+On a `narwhal deploy` fleet, the inventory decides the engines. Each router unit reads the fleet file and profile store that the run's `fleet-limits` stage wrote, `runs/deploy/<run-id>/stages/fleet-limits/attempt-<n>/fleet.json` and the files beside it, not `runs/deployment/fleet.json`, and runs without resume. A join or removal made with the steps below lasts only while the routers pass it on in their handoff: a router that starts without a handoff that carries the membership, as after both routers stopped or on a fleet with one router, serves the inventory's engines again. The next run that reruns `fleet-limits` writes the file from the inventory, and a removed engine that is still in the inventory starts again.
+
+To add or remove an engine for good, add or remove its host's `NARWHAL_NODE_<n>_*` inputs, then run `narwhal deploy run --run <run>`. A change to the hosts or their roles reruns `access`, `package` and every stage after it, so the run restarts every engine and the fleet serves nothing until `router-start` passes, as [Rerunning after a change](../Deploy.md#rerunning-after-a-change) lists. Keep the steps below for an engine you add to a running pair for a while, or for a fleet whose routers you run yourself.
 
 ## Join an engine
 
@@ -253,7 +262,7 @@ Without the pre-join store, a router that starts with resume off, or resumes a h
 
 ### Keep the engine across restarts
 
-Once the join succeeds, install `$RUN_DIR/fleet-with-$IID.json` as `runs/deployment/fleet.json` on both router hosts, so that every restart keeps the engine. After an engine rejoins under the same ID with a different entry, install the new fleet file on each router host before the next restart or failover.
+Once the join succeeds, install `$RUN_DIR/fleet-with-$IID.json` as the fleet file of both routers' launch commands, so that every restart keeps the engine. On a `narwhal deploy` fleet, no file you install keeps it, as [On a fleet that `narwhal deploy` runs](#on-a-fleet-that-narwhal-deploy-runs) describes. After an engine rejoins under the same ID with a different entry, install the new fleet file on each router host before the next restart or failover.
 
 ## Remove an engine
 

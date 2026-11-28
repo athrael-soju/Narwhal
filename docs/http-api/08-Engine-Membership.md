@@ -8,7 +8,7 @@ The router serves the engines in its [membership snapshot](../concepts/01-Reques
 
 ## Membership document
 
-Every route on this page returns the `narwhal.membership` schema version `1` document, except the HTTP `422` for a `deadline_s` that is not a number, which carries FastAPI's validation body with `detail`, and the HTTP `503` of `GET /narwhal/engines` on a router that does not control the fleet.
+Every route on this page returns the `narwhal.membership` schema version `1` document, except the HTTP `422` for a `deadline_s` that is not a number, which carries FastAPI's validation body with `detail`, the HTTP `503` of `GET /narwhal/engines` on a router that does not control the fleet, the HTTP `401` of a join or removal without the [control token](../HTTP-API.md#control-token), which carries the `router_token_required` error body, and the empty HTTP `413` of a request body over 64 KiB.
 
 | Field            | Meaning                                                                                                   |
 | ---------------- | --------------------------------------------------------------------------------------------------------- |

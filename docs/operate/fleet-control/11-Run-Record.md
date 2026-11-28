@@ -86,7 +86,7 @@ The `result` depends on the action:
 
 A hook run holds `hook`, `argv`, `exit_code`, `timed_out`, `duration_s`, `log`, and `tail`, the last 4096 bytes of output.
 
-`readiness` holds `path`, `ready`, `attempts`, `waited_s`, `status_code` and `reason`.
+`readiness` holds `path`, `ready`, `attempts`, `waited_s`, `status_code` and `reason`, `fleet_sha256`, the SHA-256 of the file the hook was given, and `routers`, with each router's `url`, `status_code`, `reason` and the `fleet_sha256` it reported.
 
 ## Journal extracts
 

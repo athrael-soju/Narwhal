@@ -184,6 +184,20 @@ class RouterInstanceQueryTests(unittest.TestCase):
             ],
         )
 
+    def test_the_router_stat_counts_no_watchdog_among_the_firing_alerts(self):
+        firing = 'ALERTS{{alertname="{}",alertstate="firing",severity="{}"}}'
+        times = dict.fromkeys(scrapes(0), "1")
+        # NarwhalWatchdog always fires, so a healthy fleet counts no alert.
+        healthy = {firing.format("NarwhalWatchdog", "watchdog"): times}
+        alerts = panel_query("panel-1", "C")
+        self.check(healthy, [(alerts, 60, {"{}": 0})])
+        paged = {
+            **healthy,
+            firing.format("NarwhalEngineDown", "page"): times,
+            firing.format("NarwhalErrorBurst", "warn"): times,
+        }
+        self.check(paged, [(alerts, 60, {"{}": 2})])
+
     def test_a_ready_router_outranks_a_standby_that_lists_other_roles(self):
         pair = {
             **router("r1:8000", 0, LENGTH, {"n1": "prefill", "n2": "decode"}),

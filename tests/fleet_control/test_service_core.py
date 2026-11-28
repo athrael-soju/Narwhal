@@ -189,6 +189,15 @@ class HookCheckTests(unittest.TestCase):
             stderr.getvalue(),
         )
 
+    def test_the_reference_hook_is_refused_for_stop_and_start(self) -> None:
+        hook = [sys.executable, "-m", "narwhal.fleet_control.engine_hook", "--launch-dirs", "x"]
+        for action in ("stop", "start"):
+            with self.subTest(action=action):
+                (problem,) = self.check(*hook, action, "--", "/path/to/restart-sidecar")
+                self.assertIn("no longer stops or starts an engine", problem)
+                self.assertIn("narwhal deploy run", problem)
+        self.assertEqual(self.check(*hook, "pause"), [])
+
     def test_a_hook_whose_module_imports_passes(self) -> None:
         self.assertEqual(self.check(sys.executable, "-m", "narwhal.fleet_control.engine_hook"), [])
         self.assertEqual(
@@ -217,6 +226,22 @@ class HookCheckTests(unittest.TestCase):
             if name.startswith("engine_"):
                 with self.subTest(hook=name):
                     self.assertEqual(self.check(sys.executable, *spec["argv"][1:]), [])
+
+    def test_the_wheel_holds_the_example_configuration_the_setup_copies(self) -> None:
+        # A router host has the wheel and no checkout, so the setup prints the example.
+        import tomllib
+        from importlib import resources
+
+        canonical = (ROOT / "config/fleet-control.example.json").read_bytes()
+        name = control_cli.EXAMPLE_CONFIG
+        packaged = resources.files("narwhal.fleet_control").joinpath(name)
+        self.assertEqual(packaged.read_bytes(), canonical)
+        data = tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["setuptools"]
+        self.assertIn(name, data["package-data"]["narwhal.fleet_control"])
+        out = io.StringIO()
+        with mock.patch.object(sys, "stdout", out):
+            self.assertEqual(control_cli.main(["--print-example-config"]), 0)
+        self.assertEqual(out.getvalue().encode(), canonical)
 
 
 class ServiceCase(unittest.IsolatedAsyncioTestCase):

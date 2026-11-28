@@ -377,6 +377,40 @@ class AccountingTests(unittest.TestCase):
                 )
         self.assertEqual(manifest["settings"]["state_socket"], str(router))
 
+    def test_cli_offers_through_the_load_balancer_and_drains_at_the_holder_over_tcp(self):
+        # The load balancer answers /narwhal/state with 404; the lease holder answers it.
+        with local_router() as (holder, _):
+            manifest = self.prepare_and_run(serving_only=True, state_base=holder)
+        self.assertEqual(manifest["settings"]["state_base"], holder)
+
+    def test_state_base_is_an_origin_and_excludes_state_socket(self):
+        for drains, message in (
+            (["--state-base", "holder:8000"], "--state-base requires an HTTP origin"),
+            (
+                ["--state-base", "http://127.0.0.1:2", "--state-socket", "/tmp/router.sock"],
+                "--state-base and --state-socket",
+            ),
+        ):
+            errors = io.StringIO()
+            with (
+                tempfile.TemporaryDirectory() as folder,
+                redirect_stderr(errors),
+                self.assertRaises(SystemExit),
+            ):
+                trial.main(
+                    [
+                        "run",
+                        "--base",
+                        "http://127.0.0.1:1",
+                        *drains,
+                        "--workload",
+                        str(Path(folder) / "workload.json"),
+                        "--out",
+                        str(Path(folder) / "run"),
+                    ]
+                )
+            self.assertIn(message, errors.getvalue())
+
     def test_drain_reads_through_the_load_balancer_are_refused(self):
         with (
             tempfile.TemporaryDirectory(dir="/tmp") as folder,
@@ -385,10 +419,11 @@ class AccountingTests(unittest.TestCase):
             self.prepare_and_run(Path(folder) / "balancer.sock", serving_only=True)
 
     def prepare_and_run(
-        self, unix_socket: Path | None = None, *, serving_only=False, state=None
+        self, unix_socket: Path | None = None, *, serving_only=False, state=None, state_base=None
     ) -> dict:
         through = ["--unix-socket", str(unix_socket)] if unix_socket else []
         drains = ["--state-socket", str(state)] if state else []
+        drains += ["--state-base", state_base] if state_base else []
         errors = io.StringIO()
         with (
             local_router(unix_socket, serving_only=serving_only) as (base, _),

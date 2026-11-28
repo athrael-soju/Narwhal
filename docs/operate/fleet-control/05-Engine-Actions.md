@@ -90,10 +90,10 @@ A disabled action shows the reason in its tooltip or under the menu item.
 
 </div>
 
-- **Pause**, **Resume**, **Stop** and **Start** require their hooks. **Resume** requires a paused engine, and **Start** a stopped or ejected engine.
+- **Pause**, **Resume**, **Stop** and **Start** require their hooks. **Resume** requires a paused engine, and **Start** a stopped or ejected engine. The [reference engine hook](09-Configuration-Reference.md#reference-engine-hook) pauses and resumes but does not stop or start an engine, so with it the console offers no **Stop** or **Start**. On a `narwhal deploy` fleet, bring a stopped engine back with `narwhal deploy run`.
 - **Drain** requires an engine in service. The router runs one drain or readmit at a time.
 - The router readmits an ejected engine itself once its checks pass, so **Readmit** stays disabled for it. The tooltip shows the router's latest lifecycle event for the engine. When that event is `profile_recovery_blocked`, the engine's state reads `needs profiles`.
-- **Readmit** requires a drained or blocked engine. When this session drained the engine and the router needs it restarted, **Readmit** stays disabled until **Start** succeeds for that engine. In every other case **Readmit** stays enabled, and the router refuses it until the engine restarts. To restart and readmit the engine, follow [Readmit stays disabled after a drain](08-Troubleshooting.md#readmit-stays-disabled-after-a-drain).
+- **Readmit** requires a drained or blocked engine. When this session drained the engine, the router needs it restarted and an `engine_start` hook is configured, **Readmit** stays disabled until **Start** succeeds for that engine. In every other case **Readmit** stays enabled, and the router refuses it until the engine restarts. To restart and readmit the engine, follow [Readmit stays disabled after a drain](08-Troubleshooting.md#readmit-stays-disabled-after-a-drain).
 - An available engine's **Join** requires that the router's membership can be read and that the engine and its sidecar respond. While the engine reads **starting**, the tooltip reads `The engine is starting.`
 - All engine actions require an active session and are disabled during an [exclusive action](04-Sessions.md#exclusive-actions).
 

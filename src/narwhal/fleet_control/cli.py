@@ -6,10 +6,12 @@ import argparse
 import os
 import sys
 from collections.abc import Sequence
+from importlib import resources
 from pathlib import Path
 
 import uvicorn
 
+from narwhal.observability.stack.make_targets import DEFAULT_FLEET, FLEET_ENV
 from narwhal.runtime.listeners import check_http_bind
 from narwhal.serving.control_token import read_token as read_router_token
 
@@ -22,7 +24,10 @@ from .hooks import check_hooks
 from .live import live_routes
 from .overlays import Overlays, overlay_routes
 from .service import ControlService
-from .signals import FleetSignals, signal_routes
+from .signals import FleetSignals, alerts_query, signal_routes
+
+# The example configuration the wheel holds, for a router host without a checkout.
+EXAMPLE_CONFIG = "fleet-control.example.json"
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -40,7 +45,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         choices=["critical", "error", "warning", "info", "debug"],
         help="uvicorn logging threshold (default: %(default)s)",
     )
+    parser.add_argument(
+        "--print-example-config",
+        action="store_true",
+        help="print the example configuration and exit (default: false)",
+    )
     args = parser.parse_args(argv)
+    if args.print_example_config:
+        print(resources.files("narwhal.fleet_control").joinpath(EXAMPLE_CONFIG).read_text(), end="")
+        return 0
     try:
         config = load_config(args.config, os.environ)
         hook_env = {key: value for key, value in os.environ.items() if key != config.token_env}
@@ -55,6 +68,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "the service's token reaches browsers and Prometheus"
             )
         check_http_bind(config.host, config.port)
+        # The fleet label the monitoring stack gives this fleet's series and alerts.
+        fleet = os.environ.get(FLEET_ENV) or DEFAULT_FLEET
+        alerts_query(fleet)
     except (ConfigError, OSError, ValueError) as exc:
         print(f"fleet control failed: {exc}", file=sys.stderr)
         return 2
@@ -64,7 +80,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         console_routes(config, token),
         engine_routes(engines),
         overlay_routes(Overlays(service, engines=engines)),
-        signal_routes(FleetSignals(service, engines=engines)),
+        signal_routes(FleetSignals(service, engines=engines, fleet=fleet)),
     ]
     if config.load is not None:
         routers.append(workload_routes(config.load))

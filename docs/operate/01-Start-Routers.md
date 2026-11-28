@@ -42,6 +42,7 @@ On Kubernetes, the [fleet controller](../deploy/Kubernetes.md) runs the stages f
 `narwhal deploy run` installs one release on every host, and its `fleet-limits` stage copies one fleet, profile store and calibration to both router hosts. A pair you start yourself needs the same on both router hosts, with the same release identifier:
 
 - the Narwhal release
+- the router control token in `NARWHAL_ROUTER_TOKEN`
 - the fleet configuration
 - the profile store
 - the first-token calibration artifact, when `engine.first_token_calibration_path` is set, readable from each router's working directory
@@ -97,27 +98,34 @@ The lease holder stays in rotation while it is not ready for another reason. HAP
 
 When a router answers HTTP 503 while both routers are in rotation, HAProxy retries the request, alternating between them up to 10 times. Both are in rotation only during a takeover, after the new holder passes its checks and before HAProxy's next check of the old router. One client request can reach one router up to 6 times. Each router journals every attempt that it answers. It records a `standby` or `not_ready` refusal as `rejected` with reason `not_ready`. It records a `no_schedulable_engines` failure, or a `backend_unavailable` failure after prefill, as `failed` with reason `no_engine`. A request that a router fails after prefill can therefore appear in up to 6 journal rows on that router. Each row's `attempts` field lists up to `serving.max_attempts` attempts. The 503 retry applies to requests up to about 127 KiB, headers included.
 
-A router that does not hold the lease answers the fleet-state reads, such as `GET /narwhal/engines` and `GET /narwhal/state`, with an HTTP 503 [fleet-state refusal](../http-api/04-Inspection.md#fleet-state-reads-on-a-router-without-the-lease). Through HAProxy, a read during a takeover waits with other requests for the new holder, for up to 10 seconds. A read that reaches the old router before HAProxy's next check of it gets that 503, which names the reason.
+A router that does not hold the lease answers the fleet-state reads, such as `GET /narwhal/engines` and `GET /narwhal/state`, with an HTTP 503 [fleet-state refusal](../http-api/04-Inspection.md#fleet-state-reads-on-a-router-without-the-lease). Read them at each router's own address. A load balancer that `narwhal deploy` or the controller runs answers them with HTTP 404. Through HAProxy run from the shipped file as is, which forwards every path, a read during a takeover waits with other requests for the new holder, for up to 10 seconds, and a read that reaches the old router before HAProxy's next check of it gets that 503, which names the reason.
 
 ## Starting a router pair
 
 `narwhal deploy run` starts the pair in its [`router-start` stage](../deploy/07-Serve-and-Measure.md#starting-the-router-pair), with the options below. To run a pair under your own supervisor instead, run the final [preflight](../deploy/06-Profile-and-Preflight.md#running-preflight) against the deployment set first.
 
-The shared lease path must support POSIX `flock`, coherent reads, and atomic rename. The host clock offset must stay below `--lease-safety-margin`. `--lease-ttl` must exceed the sum of `--lease-renew-interval` and `--lease-safety-margin`.
+The shared lease path must support POSIX `flock`, coherent reads, and atomic rename. The router does not create the lease directory, so create it on the shared mount first. The host clock offset must stay below `--lease-safety-margin`. `--lease-ttl` must exceed the sum of `--lease-renew-interval` and `--lease-safety-margin`.
 
-Start the first router, with its private listen address as `--host`:
+Export the same [control token](../HTTP-API.md#control-token) in `NARWHAL_ROUTER_TOKEN` on both router hosts. A router without one exits 2. The primary signs its handoff with the token and the standby checks the signature with its own, so a standby with another token never takes over. Generate one with `python -c 'import secrets; print(secrets.token_hex(32))'` and keep it in a mode 0600 file.
+
+Start the first router, with its private listen address as `--host`. `--first-start-primary` lets it claim the lease on the pair's first start and after both routers stopped:
 
 ```bash
+export NARWHAL_ROUTER_TOKEN="$(cat <token-file>)"
+mkdir -p /shared/narwhal
 narwhal-serve \
   --fleet config/fleet.production.json \
   --host <private-listen-address> --port 8000 \
   --router-id router-a \
-  --lease-path /shared/narwhal/router.lease
+  --lease-path /shared/narwhal/router.lease \
+  --standby-of http://router-b:8000 \
+  --first-start-primary
 ```
 
 Start the standby on the second host:
 
 ```bash
+export NARWHAL_ROUTER_TOKEN="$(cat <token-file>)"
 narwhal-serve \
   --fleet config/fleet.production.json \
   --host <private-listen-address> --port 8000 \
@@ -126,7 +134,7 @@ narwhal-serve \
   --standby-of http://router-a:8000
 ```
 
-Configure the supervisor to restart each router with `--standby-of` set to the other router's URL.
+Configure the supervisor to restart each router with the same command. A restarted router-a whose peer holds the lease rejoins as its standby. These are the options `narwhal deploy` gives the pair, as [Starting the router pair](../deploy/07-Serve-and-Measure.md#starting-the-router-pair) shows.
 
 ### Electing the primary on Kubernetes
 

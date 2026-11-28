@@ -136,7 +136,18 @@ MONITORING = (
     "NARWHAL_ALERTMANAGER_URL",
     "NARWHAL_GRAFANA_BIND_ADDRESS",
     "NARWHAL_PROMETHEUS_LISTEN_ADDRESS",
+    # The fleet control metrics the stack scrapes, with the token the router role file holds,
+    # and the console the dashboard links to.
+    "NARWHAL_CONTROL_METRICS_URL",
+    "NARWHAL_CONTROL_CONSOLE_URL",
 )
+# Retired inputs `plan` refuses by name, with what replaces each one.
+RETIRED = {
+    "NARWHAL_DEPLOYMENT_REVISION": (
+        "package writes the wheel's SHA-256, NARWHAL_WHEEL_SHA256, into each role environment "
+        "as the revision"
+    ),
+}
 # Written by `run` for each stage, about how the workstation reaches hosts, or read only by
 # `make observe`, not inputs.
 _NOT_INPUTS = re.compile(
@@ -373,6 +384,9 @@ def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> di
             f"{ROUTER_TOKEN_ENV} equals the engine API key in {ENGINE_KEY_ENV}; the engines hold "
             "that key, so generate a separate control token"
         )
+    problems.extend(
+        f"unset {name}; {replacement}" for name, replacement in RETIRED.items() if name in env
+    )
     known = Path(env.get("NARWHAL_SSH_KNOWN_HOSTS", ""))
     if not env.get("NARWHAL_SSH_KNOWN_HOSTS") or not known.is_file():
         problems.append("set NARWHAL_SSH_KNOWN_HOSTS to the known-hosts file with every host key")
@@ -433,6 +447,7 @@ def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> di
         for name, value in env.items()
         if name.startswith("NARWHAL_")
         and name not in claimed
+        and name not in RETIRED
         and not _NOT_INPUTS.fullmatch(name)
         and not _FABRIC_TEST.fullmatch(name)
     }

@@ -75,6 +75,33 @@ class MonitoringArtifactTests(unittest.TestCase):
             finally:
                 os.umask(previous_umask)
 
+    def test_the_staged_files_table_lists_every_staged_file(self):
+        page = Path(__file__).resolve().parents[2] / "docs/observability/01-Start-and-Verify.md"
+        section = page.read_text().split("## Staged monitoring files", 1)[1]
+        table = section[section.index("\n| ") :].split("\n\n", 1)[0]
+        rows = [line.split("|")[1:3] for line in table.splitlines() if line.startswith("| ")]
+        # The header and the separator come first.
+        documented = {re.findall(r"`([^`]+)`", staged)[0]: staged for _, staged in rows[2:]}
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "mounts"
+            artifacts.stage_artifacts(
+                TargetContract(("127.0.0.1:8000",), "127.0.0.1:8000"), root=root
+            )
+            staged = {str(p.relative_to(root)) for p in root.rglob("*") if p.is_file()}
+        # The stack start stages Grafana's admin password beside the files above.
+        staged.add("grafana-secrets/grafana-admin-password")
+        for path in sorted(staged):
+            with self.subTest(path=path):
+                self.assertTrue(
+                    any(
+                        path == name or (name.endswith("/") and path.startswith(name))
+                        for name in documented
+                    ),
+                    path,
+                )
+        # Prometheus holds the derived scrape token, never the control token itself.
+        self.assertIn("scrape token", documented[artifacts.CONTROL_TOKEN_FILE])
+
     def test_rejects_symlinked_mount_before_changing_external_permissions(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / "mounts"
@@ -118,8 +145,12 @@ class OrchestratorDashboardTests(unittest.TestCase):
         collect(marked["spec"]["variables"][2:])
         self.assertTrue(expressions)
         for expression in expressions:
-            for selector in re.findall(r"\b(?:narwhal_\w+|up|ALERTS)\{[^}]*\}", expression):
-                self.assertIn(artifacts.FLEET_MATCHER, selector)
+            # Every selector, the engines' own series and `{__name__=~...}` among them: two
+            # fleets in one Prometheus can share an engine ID.
+            for selector in re.findall(r"\{[^{}]*\}", expression):
+                self.assertIn(artifacts.FLEET_MATCHER, selector, expression)
+            # A bare metric name selects every fleet's series.
+            self.assertNotRegex(expression, r"\bnarwhal_\w+\b(?![{\w])")
         fleet = next(v for v in marked["spec"]["variables"] if v["spec"]["name"] == "fleet")
         self.assertNotIn("$fleet", fleet["spec"]["query"]["spec"]["query"])
         # One fleet at a time, so a count-once query never spans two fleets' routers.
@@ -135,10 +166,11 @@ class OrchestratorDashboardTests(unittest.TestCase):
         self.assertEqual(marked["spec"]["elements"], scoped["spec"]["elements"])
         names = {a["spec"]["name"]: a["spec"] for a in annotations}
         actions = names["Fleet control actions"]["query"]["spec"]
-        self.assertEqual(actions["expr"], "narwhal_control_action_started_ms")
+        # The markers follow the selected fleet, as the panels do.
+        self.assertEqual(actions["expr"], 'narwhal_control_action_started_ms{fleet=~"$fleet"}')
         self.assertTrue(actions["useValueForTime"])
         jobs = names["Load jobs"]["query"]["spec"]
-        self.assertIn("narwhal_control_load_job_running", jobs["expr"])
+        self.assertIn('narwhal_control_load_job_running{fleet=~"$fleet"}', jobs["expr"])
         self.assertFalse(jobs["useValueForTime"])
         for name in ("Fleet control actions", "Load jobs"):
             self.assertEqual((names[name]["enable"], names[name]["hide"]), (True, True))

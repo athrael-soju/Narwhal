@@ -19,13 +19,15 @@ Fleet control runs on SSH deployments only. On Kubernetes, the `NarwhalFleet` an
 
 ## Write the private configuration
 
-In the router shell, copy the example configuration:
+In the router shell, write the example configuration from the installed wheel:
 
 ```bash
-cp config/fleet-control.example.json config/fleet-control.local.json
+.venv/bin/python -m narwhal.fleet_control.cli --print-example-config > config/fleet-control.local.json
 ```
 
-Edit the copy for your deployment with the keys in [Configuration reference](09-Configuration-Reference.md). Each hook, and the `load` and `console` sections, enables one feature. Give the deployment's files by absolute path. The service refuses a relative `fleet`, and the router environment's `NARWHAL_FLEET` is relative, so set `fleet` to the absolute path of the deployment's `runs/deployment/fleet.json`.
+In a repository checkout, the same file is `config/fleet-control.example.json`.
+
+Edit the copy for your deployment with the keys in [Configuration reference](09-Configuration-Reference.md). Each hook, and the `load` and `console` sections, enables one feature. Give the deployment's files by absolute path. The service refuses a relative `fleet`, and the router environment's `NARWHAL_FLEET` is relative, so set `fleet` to the absolute path of the fleet file the router runs. On a fleet that `narwhal deploy` runs, that is the `fleet.json` in the run's `fleet-limits` attempt directory, `runs/deploy/<run-id>/stages/fleet-limits/attempt-<n>/fleet.json` under the deployment directory. The router unit's `--fleet`, which `systemctl --user show -p ExecStart <unit>` prints, names it. The installed `runs/deployment/fleet.json` lacks the engine contract and the limits that `finalize-fleet` and `fleet-limits` add.
 
 The service reads `config/fleet-control.local.json` by default. To use another file, pass `--config` or set `NARWHAL_CONTROL_CONFIG`.
 
@@ -47,11 +49,13 @@ On the router host, a router's attempt directory is under `runs/deploy/<run-id>/
 
 ## Set the bearer token
 
-In the router shell, generate a token:
+Generate a token:
 
 ```bash
-export NARWHAL_CONTROL_TOKEN="$(openssl rand -hex 32)"
+openssl rand -hex 32
 ```
+
+On a fleet that `narwhal deploy` runs, set it as `NARWHAL_CONTROL_TOKEN` in the workstation's `.env` before the run that deploys the fleet. The router role file then holds it, so the router shell exports it, and the `monitoring` stage gives Prometheus its scrape token, as [Dashboard annotations](03-Grafana-Dashboard.md#dashboard-annotations) describes. Otherwise, export it in the router shell as `NARWHAL_CONTROL_TOKEN`.
 
 Keep the token in your secret store. The console and every API request need it. It is an operator credential: with it a caller can join an engine, so never give it to monitoring or any other service. Prometheus scrapes `GET /metrics` with a read-only token derived from it, as [Dashboard annotations](03-Grafana-Dashboard.md#dashboard-annotations) describes.
 
@@ -94,7 +98,9 @@ The reference engine hook moved from the tools checkout into the wheel, from `to
          "--launch-dirs", "config/fleet-control.launch-dirs.json", "pause"]
 ```
 
-A configuration that still names a `tools.fleet_control` module stops the service at startup with `module tools.fleet_control.engine_hook moved to narwhal.fleet_control.engine_hook`.
+A configuration that still names a `tools.fleet_control` module stops the service at startup with `module tools.fleet_control.engine_hook moved to narwhal.fleet_control.engine_hook`. The reference engine hook no longer stops or starts an engine, so remove the `engine_stop` and `engine_start` hooks that run it; the service refuses them at startup. Bring a stopped engine back with `narwhal deploy run`.
+
+A relative `fleet` is refused. 0.13 resolved it against the directory the service started in, and the 0.13 example used `config/fleet.production.json`. Give `fleet` as an absolute path, as [Write the private configuration](#write-the-private-configuration) describes, or the service stops at startup with `fleet must be an absolute path`.
 
 ## Stop the service
 

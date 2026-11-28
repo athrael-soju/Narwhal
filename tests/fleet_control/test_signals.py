@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import tempfile
 import unittest
 from collections.abc import Mapping
@@ -25,7 +26,7 @@ from narwhal.fleet_control.config import (
 from narwhal.fleet_control.engines import EngineActions, engine_routes
 from narwhal.fleet_control.jobs import Job
 from narwhal.fleet_control.service import ControlService
-from narwhal.fleet_control.signals import ALERTS_QUERY, FleetSignals, metrics, signal_routes
+from narwhal.fleet_control.signals import FleetSignals, alerts_query, metrics, signal_routes
 
 ROOT = Path(__file__).resolve().parents[2]
 FLEET = ROOT / "tests/data/fleet.json"
@@ -48,6 +49,17 @@ class Waiting:
         return {}
 
 
+def selects(query: str, labels: Mapping[str, str]) -> bool:
+    """Whether the label matchers of the selector `query` select a series with `labels`."""
+    selector = query[query.index("{") + 1 : query.rindex("}")]
+    for name, op, value in re.findall(r'(\w+)(=~|!~|!=|=)"([^"]*)"', selector):
+        found = labels.get(name, "")
+        matched = re.fullmatch(value, found) is not None if "~" in op else found == value
+        if matched != (op in ("=", "=~")):
+            return False
+    return True
+
+
 class FakeBackends:
     """Answer the router's readiness route and Prometheus's instant query route."""
 
@@ -64,7 +76,15 @@ class FakeBackends:
             self.queries.append(request.url.params["query"])
             if isinstance(self.alerts, int):
                 return httpx.Response(self.alerts, text="unavailable")
-            return httpx.Response(200, json=self.alerts)
+            answer = json.loads(json.dumps(self.alerts))
+            # Prometheus answers with the series the query's matchers select.
+            if "result" in answer.get("data", {}):
+                answer["data"]["result"] = [
+                    item
+                    for item in answer["data"]["result"]
+                    if selects(request.url.params["query"], item["metric"])
+                ]
+            return httpx.Response(200, json=answer)
         return httpx.Response(404)
 
 
@@ -205,6 +225,7 @@ class AlertSignalTests(SignalCase):
                     "__name__": "ALERTS",
                     "alertname": "NarwhalUnservedRising",
                     "alertstate": "firing",
+                    "fleet": "default",
                     "severity": "warn",
                 },
                 "value": [1767323045, "1"],
@@ -214,6 +235,7 @@ class AlertSignalTests(SignalCase):
                     "__name__": "ALERTS",
                     "alertname": "NarwhalEngineDown",
                     "alertstate": "firing",
+                    "fleet": "default",
                     "iid": "e1",
                     "instance": "10.0.0.1:8001",
                     "job": "engines",
@@ -223,7 +245,7 @@ class AlertSignalTests(SignalCase):
             },
         ]
         alerts = (await self.fleet())["alerts"]
-        self.assertEqual(self.backends.queries, [ALERTS_QUERY])
+        self.assertEqual(self.backends.queries, [alerts_query("default")])
         self.assertEqual(
             alerts,
             {
@@ -233,6 +255,24 @@ class AlertSignalTests(SignalCase):
                 ],
                 "error": None,
             },
+        )
+
+    async def test_the_watchdog_and_other_fleets_alerts_are_left_out(self) -> None:
+        def alert(name: str, severity: str, fleet: str) -> dict[str, Any]:
+            labels = {"alertname": name, "alertstate": "firing", "severity": severity}
+            return {"metric": {"__name__": "ALERTS", **labels, "fleet": fleet}, "value": [0, "1"]}
+
+        # NarwhalWatchdog always fires, so a healthy fleet has no alert to show.
+        self.backends.alerts["data"]["result"] = [
+            alert("NarwhalWatchdog", "watchdog", "default"),
+            alert("NarwhalEngineDown", "page", "other"),
+            alert("NarwhalWatchdog", "watchdog", "other"),
+        ]
+        self.assertEqual((await self.fleet())["alerts"], {"firing": [], "error": None})
+        self.backends.alerts["data"]["result"].append(alert("NarwhalErrorBurst", "warn", "default"))
+        firing = (await self.fleet())["alerts"]["firing"]
+        self.assertEqual(
+            firing, [{"alertname": "NarwhalErrorBurst", "labels": {"severity": "warn"}}]
         )
 
     async def test_an_unavailable_prometheus_is_reported_and_not_counted(self) -> None:
