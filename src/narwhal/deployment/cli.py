@@ -4,6 +4,7 @@ follow a Kubernetes cluster's `NarwhalFleet`."""
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import ipaddress
 import json
 import os
@@ -22,6 +23,7 @@ from . import (
     deploy_init,
     discovery,
     fabric,
+    feasibility,
     fleet_resource,
     install,
     kubernetes_cli,
@@ -177,6 +179,13 @@ def add_commands(commands: Any) -> None:
                     help="with --target kubernetes, delete the NarwhalFleet once it stopped",
                 )
             if name == "plan":
+                action.add_argument(
+                    "--model",
+                    metavar="PATH",
+                    help="the model directory, or its config.json, on the workstation: estimate "
+                    "from it whether the first-token budget can fit slo.ttft_s before any GPU "
+                    "work",
+                )
                 action.add_argument(
                     "--fleet",
                     type=Path,
@@ -574,11 +583,57 @@ def _decisions(decisions: Any) -> list[dict[str, Any]]:
     return rows
 
 
+# The fleet field of each variable the first-token estimate names, on Kubernetes.
+_ESTIMATE_FIELDS = {
+    "NARWHAL_TTFT_S": "spec.slo.ttftS",
+    "NARWHAL_CALIBRATION_INPUT_TOKENS": "spec.calibration.inputTokens",
+}
+
+
+@dataclasses.dataclass
+class _Estimated:
+    """The first-token estimate's result data, notes, and exit code when it failed."""
+
+    data: dict[str, Any] | None
+    notes: list[str]
+    code: int | None = None
+
+
+def _estimate(
+    args: argparse.Namespace, env: Mapping[str, str], name: Any = lambda n: n
+) -> _Estimated:
+    """Estimate the first-token budget from `--model` and the checked variables `env`; report a
+    budget that cannot fit as a failed gate and a close one as a warning."""
+    if args.model is None:
+        return _Estimated(
+            None, ["no first-token budget estimate: give --model with the model's config.json"]
+        )
+    model = deploy_init.Model.read(args.model)
+    if model.config is None:
+        raise ValueError(f"--model {args.model}: no config.json there")
+    shape = feasibility.ModelShape.of(model.config)
+    found = feasibility.estimate(shape, feasibility.settings(env), name)
+    if found.verdict == "exceeds":
+        results.record_error("gate_failed", found.message, stage="plan", context=found.data())
+        results.set_status("failed_gate")
+        results.set_data({"run": str(args.run.resolve()), "estimate": found.data()})
+        print(f"narwhal: deploy plan: {found.message}", file=sys.stderr)
+        return _Estimated(found.data(), [], 1)
+    if found.verdict == "close":
+        print(f"narwhal: deploy plan: warning: {found.message}", file=sys.stderr)
+        return _Estimated(found.data(), [f"warning: {found.message}"])
+    return _Estimated(found.data(), [found.message])
+
+
 def _plan(args: argparse.Namespace, env: dict[str, str]) -> int:
     _check_trial(args)
     inputs = _inputs(args, env)
     if inputs is None:
         return 2
+    # Before any host: the estimate needs only the inputs and the model's configuration.
+    estimated = _estimate(args, env)
+    if estimated.code is not None:
+        return estimated.code
     problems = {}
     # A cluster runs no systemd units; access checks the cluster when `run` starts.
     if args.target == "ssh":
@@ -595,10 +650,18 @@ def _plan(args: argparse.Namespace, env: dict[str, str]) -> int:
     deployment = _deployment(args, env, dry=True)
     result = deployment.runner().plan(inputs, until=_until(args))
     rows = _decisions(result.decisions)
-    notes = [*_topology_notes(args, env), *result.notes]
+    notes = [*estimated.notes, *_topology_notes(args, env), *result.notes]
     for note in notes:
         print(f"Note: {note}")
-    results.set_data({"run": str(directory), "stages": rows, "hosts": problems, "notes": notes})
+    results.set_data(
+        {
+            "run": str(directory),
+            "stages": rows,
+            "hosts": problems,
+            "notes": notes,
+            "estimate": estimated.data,
+        }
+    )
     if problems:
         for name, found in problems.items():
             for problem in found:
@@ -904,6 +967,11 @@ def _cluster_plan(args: argparse.Namespace, env: dict[str, str]) -> int:
     built = _cluster_fleet(args, env)
     if built is None:
         return 2
+    # Before the cluster: the variables the controller would read from the fleet.
+    fleet_env = kubernetes_cli.fleet_env(built.fleet, env, kubernetes_cli.permissive([built.fleet]))
+    estimated = _estimate(args, fleet_env, lambda n: _ESTIMATE_FIELDS.get(n, n))
+    if estimated.code is not None:
+        return estimated.code
     directory = args.run.resolve()
     if directory.exists():
         # The run directory's owner and mode checks hold before plan logs into it.
@@ -937,7 +1005,7 @@ def _cluster_plan(args: argparse.Namespace, env: dict[str, str]) -> int:
             raise
     decisions, more = session.plan(fleet, live, until=_until(args))
     rows = _decisions(decisions)
-    notes += more
+    notes = [*estimated.notes, *notes, *more]
     for note in notes:
         print(f"Note: {note}")
     results.set_data(
@@ -948,6 +1016,7 @@ def _cluster_plan(args: argparse.Namespace, env: dict[str, str]) -> int:
             "notes": notes,
             "fleet": kubernetes_cli.summary(live) if live else None,
             "managers": managers,
+            "estimate": estimated.data,
         }
     )
     if conflict is not None:

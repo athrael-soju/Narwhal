@@ -194,8 +194,10 @@ Load the inputs and run `plan` with a new run directory:
 
 ```bash
 set +x; set -a; . ./.env; set +a
-narwhal deploy plan --run runs/deploy/first-deploy
+narwhal deploy plan --run runs/deploy/first-deploy --model models/<model>
 ```
+
+`--model` names a copy of the model's directory, or its `config.json`, on the workstation. With it, `plan` first [estimates the first-token budget](06-Profile-and-Preflight.md#estimating-the-budget-before-the-run) and exits 1 when it cannot fit `NARWHAL_TTFT_S`.
 
 `plan` names every missing or malformed input and exits 2 before it touches a host. It then logs in to each host and checks its systemd user manager, lingering and `systemd-run`, and Docker Compose on the primary router's host. It prints each stage and why `run` would run it, and exits 1 naming each host that failed a check. On a fleet with one router it also prints `Note: NARWHAL_STANDBY_ROUTER_SSH is unset, so the fleet runs one router with no standby, lease or load balancer: it has no router failover`.
 

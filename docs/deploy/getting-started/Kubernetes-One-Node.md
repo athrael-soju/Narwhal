@@ -88,10 +88,11 @@ The namespace label is needed only where the cluster enforces the Pod Security `
 ## Checking the fleet with plan
 
 ```bash
-narwhal deploy plan --target kubernetes --run runs/deploy/first-deploy --fleet config/helm/fleet.yaml
+narwhal deploy plan --target kubernetes --run runs/deploy/first-deploy --fleet config/helm/fleet.yaml \
+  --model models/<model>
 ```
 
-`plan` names each field that still holds `CHANGE-ME`, then each field the controller would refuse, and exits 2. Otherwise it dry-runs the apply on the API server and prints each stage and why it would run. It needs a kubeconfig that may apply the fleet, such as the workstation identity of [`narwhal deploy`](../../cli/Deploy.md#on-a-kubernetes-cluster).
+`plan` names each field that still holds `CHANGE-ME`, then each field the controller would refuse, and exits 2. It then estimates from the model's configuration whether the first-token budget can fit `slo.ttftS`, and exits 1 naming the longest calibration length that would when it cannot, as [Estimating the budget before the run](../06-Profile-and-Preflight.md#estimating-the-budget-before-the-run) describes. Otherwise it dry-runs the apply on the API server and prints each stage and why it would run. It needs a kubeconfig that may apply the fleet, such as the workstation identity of [`narwhal deploy`](../../cli/Deploy.md#on-a-kubernetes-cluster).
 
 ## Applying and following the fleet
 

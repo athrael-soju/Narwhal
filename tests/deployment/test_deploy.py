@@ -442,8 +442,9 @@ class DeployTests(unittest.TestCase):
         self.assertEqual(
             result["data"]["notes"],
             [
+                "no first-token budget estimate: give --model with the model's config.json",
                 "sidecar_identity[engine-2] restarted; run checks it first and reruns "
-                "sidecar-start[engine-2] if the check fails"
+                "sidecar-start[engine-2] if the check fails",
             ],
         )
         planned = {row["stage"] for row in result["data"]["stages"] if row["runs"]}

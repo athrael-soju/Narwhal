@@ -1,0 +1,268 @@
+"""Estimate, before any GPU work, whether preflight's first-token budget can fit `slo.ttft_s`.
+
+Preflight's `slo` gate adds three terms: the calibrated first-token deadline, the prefill of the
+longest calibrated input on the slowest profiled engine, and the router overhead budget. `plan`
+prices each term before any engine runs, from the model's configuration, the calibration
+lengths, the KV transport and the router overhead:
+
+- The first-token deadline follows calibration's own rule, `P99_FACTOR` times a decode leg's
+  first token plus `CANDIDATE_PAD_S`, plus `firstTokenMarginS`. A decode leg's first token
+  waits for the input's KV to arrive, priced as the transport's fixed latency plus the KV's
+  bytes over its rate, `TRANSFER`. The KV counts every layer of the model.
+- The prefill is the input's floating-point operations over `PREFILL_FLOPS_PER_GPU` on each
+  of the engine's GPUs: two for each active weight per token, and the causal attention's
+  quadratic term.
+- The router overhead is the budget, `slo.routerOverheadS`.
+
+The constants lean slow, so the estimate leans high: preflight's measured budget is expected
+between the estimate divided by `1 + MARGIN` and the estimate. `plan` fails when even the low
+end exceeds `slo.ttft_s`, and warns when the estimate does.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from typing import Any
+
+from ..profiling.calibration import CANDIDATE_PAD_S, MIN_OUTPUT_TOKENS, P99_FACTOR
+from .launch_engine.plan import MAX_DISCOVERED_CONTEXT, model_context_length
+
+# Seconds before the first KV byte arrives, and bytes per second after, for each transport.
+# Over ucx_tcp, a KV transfer between engine pods on one node ran at about 0.8 GB/s, counting
+# every layer's KV, after about 0.16 s; over ucx_rdma between two nodes, at about 24 GB/s.
+TRANSFER: dict[str, tuple[float, float]] = {
+    "ucx_tcp": (0.2, 0.75e9),
+    "ucx_rdma": (0.05, 10e9),
+}
+# Floating-point operations per second of prefill on each GPU: well below the dense 16-bit
+# rate of a current data-centre GPU.
+PREFILL_FLOPS_PER_GPU = 100e12
+# The measured budget is expected between estimate / (1 + MARGIN) and the estimate.
+MARGIN = 0.25
+_DTYPE_BYTES = {"float32": 4, "float": 4, "bfloat16": 2, "float16": 2, "half": 2}
+
+
+@dataclass(frozen=True)
+class ModelShape:
+    """The parts of a model's configuration the estimate prices."""
+
+    layers: int
+    heads: int
+    head_dim: int
+    kv_bytes_per_token: int
+    active_parameters: int
+    context: int
+
+    @classmethod
+    def of(cls, config: Mapping[str, Any]) -> ModelShape:
+        """Read a Hugging Face `config.json`; raises ValueError naming a missing field."""
+        text = config.get("text_config", config)
+
+        def number(*names: str, default: int | None = None) -> int:
+            for name in names:
+                value = text.get(name)
+                if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+                    return value
+            if default is None:
+                raise ValueError(f"the model's config.json has no {names[0]}")
+            return default
+
+        layers = number("num_hidden_layers", "n_layer", "num_layers")
+        hidden = number("hidden_size", "n_embd", "d_model")
+        heads = number("num_attention_heads", "n_head")
+        kv_heads = number("num_key_value_heads", default=heads)
+        head_dim = number("head_dim", default=hidden // heads)
+        dtype = str(text.get("dtype") or text.get("torch_dtype") or config.get("torch_dtype"))
+        width = 1 if "8" in dtype else _DTYPE_BYTES.get(dtype, 2)
+        if lora := number("kv_lora_rank", default=0):
+            kv = layers * (lora + number("qk_rope_head_dim", default=0)) * width
+        else:
+            kv = 2 * layers * kv_heads * head_dim * width
+        attention = 2 * hidden * heads * head_dim + 2 * hidden * kv_heads * head_dim
+        experts = number("num_experts_per_tok", default=0)
+        expert_width = number("moe_intermediate_size", default=0)
+        if experts and expert_width:
+            shared = number("shared_expert_intermediate_size", default=0)
+            mlp = 3 * hidden * (experts * expert_width + shared)
+        else:
+            mlp = 3 * hidden * number("intermediate_size", "n_inner", default=4 * hidden)
+        return cls(
+            layers,
+            heads,
+            head_dim,
+            kv,
+            layers * (attention + mlp),
+            min(model_context_length(dict(config)), MAX_DISCOVERED_CONTEXT),
+        )
+
+    def prefill_s(self, tokens: int, gpus: int) -> float:
+        per_token = (
+            2 * self.active_parameters + 2 * self.layers * self.heads * self.head_dim * tokens
+        )
+        return tokens * per_token / (PREFILL_FLOPS_PER_GPU * gpus)
+
+
+@dataclass(frozen=True)
+class Terms:
+    """The three terms of the first-token budget at one input length."""
+
+    tokens: int
+    deadline_s: float
+    prefill_s: float
+    overhead_s: float
+
+    @property
+    def total_s(self) -> float:
+        return self.deadline_s + self.prefill_s + self.overhead_s
+
+    def text(self) -> str:
+        return (
+            f"first-token deadline {self.deadline_s:.3f}s + prefill of {self.tokens} tokens "
+            f"{self.prefill_s:.3f}s + router overhead {self.overhead_s:.3f}s = "
+            f"{self.total_s:.3f}s"
+        )
+
+
+@dataclass(frozen=True)
+class Settings:
+    """What the estimate reads from the deployment's inputs."""
+
+    ttft_s: float
+    overhead_s: float
+    margin_s: float
+    lengths: tuple[int, ...]
+    transport: str
+    gpus: int
+    context: int | None
+
+
+@dataclass(frozen=True)
+class Estimate:
+    """The estimate at the longest calibration length, and its verdict: `fits`, `close` or
+    `exceeds`."""
+
+    terms: Terms
+    settings: Settings
+    verdict: str
+    longest_fit: int | None
+    message: str
+
+    def data(self) -> dict[str, Any]:
+        return {
+            "verdict": self.verdict,
+            "tokens": self.terms.tokens,
+            "transport": self.settings.transport,
+            "deadline_s": round(self.terms.deadline_s, 6),
+            "prefill_s": round(self.terms.prefill_s, 6),
+            "overhead_s": round(self.terms.overhead_s, 6),
+            "total_s": round(self.terms.total_s, 6),
+            "ttft_s": self.settings.ttft_s,
+            "margin": MARGIN,
+            "longest_fit": self.longest_fit,
+        }
+
+
+def terms(shape: ModelShape, settings: Settings, tokens: int) -> Terms:
+    fixed, rate = TRANSFER[settings.transport]
+    first_token = fixed + tokens * shape.kv_bytes_per_token / rate
+    deadline = P99_FACTOR * first_token + CANDIDATE_PAD_S + settings.margin_s
+    return Terms(tokens, deadline, shape.prefill_s(tokens, settings.gpus), settings.overhead_s)
+
+
+def longest_fit(shape: ModelShape, settings: Settings) -> int | None:
+    """The longest calibration input whose estimate fits `ttft_s` within the live context, or
+    None when no input does."""
+    context = min(settings.context or shape.context, shape.context)
+    high = context - MIN_OUTPUT_TOKENS
+
+    def fits(tokens: int) -> bool:
+        return terms(shape, settings, tokens).total_s <= settings.ttft_s
+
+    if high < 1 or not fits(1):
+        return None
+    low = 1
+    while low < high:
+        middle = (low + high + 1) // 2
+        if fits(middle):
+            low = middle
+        else:
+            high = middle - 1
+    return low
+
+
+def estimate(
+    shape: ModelShape, settings: Settings, name: Callable[[str], str] = lambda n: n
+) -> Estimate:
+    """The estimate at the longest calibration length, with a message that names the inputs
+    as `name` gives them, such as their fleet fields."""
+    found = terms(shape, settings, max(settings.lengths))
+    fit = longest_fit(shape, settings)
+    ttft, lengths = name("NARWHAL_TTFT_S"), name("NARWHAL_CALIBRATION_INPUT_TOKENS")
+    advice = (
+        f"The longest calibration length the estimate fits is {fit}; end {lengths} there, or "
+        f"raise {ttft}"
+        if fit
+        else f"No calibration length fits; raise {ttft}"
+    )
+    low = found.total_s / (1 + MARGIN)
+    if low > settings.ttft_s:
+        if found.deadline_s - settings.margin_s - CANDIDATE_PAD_S >= found.prefill_s:
+            term = (
+                f"The first-token deadline does not fit: the KV of {found.tokens} tokens "
+                f"crosses {settings.transport} before the first token"
+            )
+        else:
+            term = f"The prefill of {found.tokens} tokens does not fit"
+        message = (
+            f"the first-token budget cannot fit slo.ttft_s {settings.ttft_s:.3f}s: the estimate "
+            f"{found.text()} is above it by more than its {MARGIN:.0%} margin. {term}. {advice}"
+        )
+        return Estimate(found, settings, "exceeds", fit, message)
+    if found.total_s > settings.ttft_s:
+        message = (
+            f"the first-token budget may not fit slo.ttft_s {settings.ttft_s:.3f}s: the estimate "
+            f"{found.text()} is within its {MARGIN:.0%} margin of it. {advice}"
+        )
+        return Estimate(found, settings, "close", fit, message)
+    message = (
+        f"the first-token budget estimate {found.text()} fits slo.ttft_s {settings.ttft_s:.3f}s"
+    )
+    return Estimate(found, settings, "fits", fit, message)
+
+
+def _engines(env: Mapping[str, str]) -> list[int]:
+    engine = re.compile(r"NARWHAL_NODE_([1-9][0-9]*)_(SSH|KUBERNETES_NODE)")
+    return sorted({int(match[1]) for name in env if (match := engine.fullmatch(name))})
+
+
+def settings(env: Mapping[str, str]) -> Settings:
+    """The estimate's inputs from deployment variables that `plan` has already checked: the
+    slowest transport any engine uses, and the fewest GPUs any engine has, one when unknown."""
+    engines = _engines(env)
+
+    def value(node: int, field: str) -> str:
+        return env.get(f"NARWHAL_NODE_{node}_{field}", env.get(f"NARWHAL_{field}", ""))
+
+    hosts = {value(n, "SSH") or value(n, "KUBERNETES_NODE") for n in engines}
+    default = "ucx_rdma" if len(hosts) > 1 else "ucx_tcp"
+    transports = {value(n, "TRANSFER_TRANSPORT") or default for n in engines} or {default}
+    transport = (
+        "ucx_tcp" if "ucx_tcp" in transports or not transports <= set(TRANSFER) else ("ucx_rdma")
+    )
+    counts = []
+    for n in engines:
+        ids = value(n, "GPU_IDS")
+        tp = value(n, "TENSOR_PARALLEL_SIZE")
+        counts.append(int(tp) if tp.isdigit() else len(ids.split(",")) if ids else 1)
+    context = env.get("NARWHAL_CONTEXT_LENGTH", "")
+    return Settings(
+        float(env["NARWHAL_TTFT_S"]),
+        float(env.get("NARWHAL_ROUTER_OVERHEAD_S") or 0),
+        float(env.get("NARWHAL_FIRST_TOKEN_MARGIN_S") or 0),
+        tuple(int(part) for part in env["NARWHAL_CALIBRATION_INPUT_TOKENS"].split(",")),
+        transport,
+        max(1, min(counts, default=1)),
+        int(context) if context.isdigit() else None,
+    )

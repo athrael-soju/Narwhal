@@ -90,10 +90,11 @@ helm install narwhal oci://ghcr.io/athrael-soju/charts/narwhal --version <versio
 ## Checking the fleet with plan
 
 ```bash
-narwhal deploy plan --target kubernetes --run runs/deploy/first-deploy --fleet config/helm/fleet.yaml
+narwhal deploy plan --target kubernetes --run runs/deploy/first-deploy --fleet config/helm/fleet.yaml \
+  --model models/<model>
 ```
 
-`plan` names each field that still holds `CHANGE-ME`, then each field the controller would refuse, and exits 2. Otherwise it dry-runs the apply on the API server, prints each stage and why it would run, and prints a note for each node whose loss would leave fewer than two engines.
+`plan` names each field that still holds `CHANGE-ME`, then each field the controller would refuse, and exits 2. It then estimates from the model's configuration whether the first-token budget can fit `slo.ttftS`, and exits 1 when it cannot, as [Estimating the budget before the run](../06-Profile-and-Preflight.md#estimating-the-budget-before-the-run) describes. Otherwise it dry-runs the apply on the API server, prints each stage and why it would run, and prints a note for each node whose loss would leave fewer than two engines.
 
 ## Applying and following the fleet
 

@@ -67,13 +67,19 @@ def _finite(value: Any) -> TypeGuard[float]:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
+# A group's candidate deadline: the larger of its slowest first token and this multiple of its
+# p99, plus this many seconds.
+P99_FACTOR = 1.2
+CANDIDATE_PAD_S = 0.5
+
+
 def candidate_deadline(samples: list[float]) -> tuple[float, float, float]:
     if not samples or any(not math.isfinite(value) or value < 0 for value in samples):
         raise ValueError("candidate deadline requires finite completed timings")
     ordered = sorted(samples)
     p99 = ordered[math.ceil(0.99 * len(ordered)) - 1]
     maximum = ordered[-1]
-    return p99, maximum, max(maximum, 1.2 * p99) + 0.5
+    return p99, maximum, max(maximum, P99_FACTOR * p99) + CANDIDATE_PAD_S
 
 
 def calibration_rounds(pairs: list[Pair], slots: Mapping[str, str]) -> list[list[Pair]]:

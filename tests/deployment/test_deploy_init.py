@@ -236,7 +236,7 @@ SETTINGS = {
 }
 
 
-class InitTests(WorkstationTest):
+class InitRig(WorkstationTest):
     """init against faked Node objects, then plan against the stub API server."""
 
     def setUp(self):
@@ -276,6 +276,8 @@ class InitTests(WorkstationTest):
         path.write_text(yaml.safe_dump(fill(document, SETTINGS)))
         return path
 
+
+class InitTests(InitRig):
     def test_one_node_init_then_plan_passes(self):
         _, document, stdout = self.layout([node(NODES["engine-1"], 2), node("cpu-only", 0)])
         spec = document["spec"]
