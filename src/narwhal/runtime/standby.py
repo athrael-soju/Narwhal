@@ -204,11 +204,18 @@ async def _shadow(
     token: str,
 ) -> None:
     """Probe the primary and take over once it misses `takeover_after` probes in a row."""
-    doc = handoff_state.load(router.cfg.state_path)
+    try:
+        doc = handoff_state.load(router.cfg.state_path)
+    except ValueError as exc:
+        # A handoff an earlier release saved here is no takeover state, and must not end the loop.
+        log.warning("ignoring the saved handoff at %s: %s", router.cfg.state_path, exc)
+        doc = None
     # The time of the newest handoff this loop accepted; an older one is a replay.
     accepted_at = float("-inf")
     # The reason the last handoff was refused, logged once per change.
     refused = ""
+    # The reason, when the last refusal found the primary on an incompatible release.
+    incompatible = ""
     misses = 0
     # The block a failed takeover attempt set while the loop keeps shadowing, or "".
     transient = ""
@@ -247,14 +254,21 @@ async def _shadow(
             except handoff_state.HandoffRefused as exc:
                 misses += 1
                 router.primary_seen = False
+                incompatible = (
+                    str(exc) if isinstance(exc, handoff_state.HandoffIncompatible) else ""
+                )
                 if str(exc) != refused:
                     refused = str(exc)
-                    log.warning("refused the primary's handoff: %s", exc)
+                    log.log(
+                        logging.ERROR if incompatible else logging.WARNING,
+                        "refused the primary's handoff: %s",
+                        exc,
+                    )
             except (httpx.HTTPError, LeaseError, ValueError):
                 misses += 1
                 router.primary_seen = False
             else:
-                doc, misses, refused = fresh, 0, ""
+                doc, misses, refused, incompatible = fresh, 0, "", ""
                 accepted_at = float(fresh["at"])
                 router.primary_seen = True
                 last_good = time.monotonic()
@@ -271,7 +285,13 @@ async def _shadow(
                         _cold, lease, max_handoff_age_s
                     )
                     if not (fresh_handoff or cold):
-                        router.failover_blocked = transient = "no fresh handoff"
+                        # Name a primary on an incompatible release. Behind one, a standby on a
+                        # lease file never serves: it never starts the pair cold (see `_cold`).
+                        router.failover_blocked = transient = (
+                            f"no fresh handoff: {incompatible}"
+                            if incompatible
+                            else "no fresh handoff"
+                        )
                         claimed = False
                     else:
                         claimed = await asyncio.to_thread(lease.claim)

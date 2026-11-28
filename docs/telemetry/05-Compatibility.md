@@ -30,7 +30,7 @@ Interface versions in this release:
 | Effective fleet configuration | `narwhal.effective-config` | 2 | `effective_config` |
 | Engine profile store | `narwhal.profiles` | 1 | `profiles` |
 | Engine attestation | `narwhal.attestation` | 1 | `attestation` |
-| Router state handoff | `narwhal.handoff` | 1 | `handoff` |
+| Router state handoff | `narwhal.handoff` | 2 | `handoff` |
 | Router lease | `narwhal.router-lease` | 1 | `lease` |
 | Engine lifecycle | `narwhal.lifecycle` | 1 | `lifecycle` |
 | Engine membership | `narwhal.membership` | 1 | `membership` |
@@ -68,7 +68,9 @@ When the manifests are identical, installed-release documents pass validation on
 
 ## Schema version changes
 
-The schema version of each interface, including the [command result](../Command-Results.md) envelope, changes when a field is renamed, removed, or retyped. A metrics version also changes when an existing series gains a label or changes what it counts.
+The schema version of each interface, including the [command result](../Command-Results.md) envelope, changes when a field is renamed, removed, or retyped. A metrics version also changes when an existing series gains a label or changes what it counts. The handoff version also changes when a standby starts to require something of the handoff, as version `2` requires its signature.
+
+Router state handoff version `2` is the handoff a primary signs under the router control token. Its fields are those of version `1`, which 0.13.0 writes unsigned. A version `2` standby refuses a version `1` primary's handoff as `incompatible handoff version` and never takes over from it, and a router started with `--resume` refuses a version `1` handoff at its state path. Upgrade both routers of a pair together, as [Upgrading from 0.13.0](../operate/04-Upgrade-and-Validate.md#upgrading-from-0130) describes.
 
 Deployment run record version `3` keeps the digests of inputs and output files as HMAC-SHA256 under the run directory's `run.salt`, and names an output's digest `hmac_sha256` in place of `sha256`. A version `3` runner reads a version `2` record and keys its digests in place the next time it writes the record, so no stage reruns for the upgrade. A release that writes version `2` refuses a version `3` record with `deployment_run schema version 3 is newer than this build`, so to roll back, restore the run directory from before the upgrade. See [Deployment run record](06-Deployment-Runs.md).
 

@@ -6,12 +6,12 @@ import asyncio
 from typing import TYPE_CHECKING
 
 from fastapi import Request
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.requests import ClientDisconnect
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from .control_token import authorized
+from .control_token import UNAUTHENTICATED_ERROR, authorized
 from .lifecycle import RequestLifecycle
 from .outcomes import INFLIGHT_LIMIT_MESSAGE
 from .records import deadline_response, overloaded_response
@@ -129,9 +129,9 @@ class ServingIngress:
         header = Headers(scope=scope).get("authorization")
         if not self.control_token or not authorized(header, self.control_token):
             # The answer says nothing of the route or the token, as the routes' own refusal.
-            await Response(status_code=401, headers={"WWW-Authenticate": "Bearer"})(
-                scope, receive, send
-            )
+            await JSONResponse(
+                UNAUTHENTICATED_ERROR, status_code=401, headers={"WWW-Authenticate": "Bearer"}
+            )(scope, receive, send)
             return
         try:
             body = await bounded_body(Request(scope, receive), CONTROL_BODY_LIMIT)

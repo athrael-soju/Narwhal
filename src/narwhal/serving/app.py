@@ -46,7 +46,7 @@ from ..runtime.standby import (
 )
 from ..runtime.transfer_refresh import refresh_idle_consumers
 from .completion import completion_body_error
-from .control_token import authorized, read_token, token_problem
+from .control_token import UNAUTHENTICATED_ERROR, authorized, read_token, token_problem
 from .engines_api import add_engine_routes
 from .ingress import LIFECYCLE, BodyTooLarge, ServingIngress, bounded_body, serve_connected
 from .lifecycle import RequestLifecycle
@@ -78,8 +78,10 @@ class Unauthenticated(Exception):
 
 
 async def _unauthenticated(request: HTTPRequest, exc: Exception) -> Response:
-    # The answer says nothing of the route or the token.
-    return Response(status_code=401, headers={"WWW-Authenticate": "Bearer"})
+    # The answer names the token's setting and says nothing of the route or the token.
+    return JSONResponse(
+        UNAUTHENTICATED_ERROR, status_code=401, headers={"WWW-Authenticate": "Bearer"}
+    )
 
 
 def create_app(

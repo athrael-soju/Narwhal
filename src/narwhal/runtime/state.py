@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 from ..config.loading import read_engine_spec
 from ..config.serialization import engine_row
-from ..contracts import HANDOFF, validate_document, versioned
+from ..contracts import CONTRACTS, HANDOFF, current, validate_document, versioned
 from ..profiling.membership import engine_set_problem
 from ..profiling.store import ProfileStore
 from ..types import Role
@@ -104,6 +104,29 @@ class HandoffRefused(ValueError):
     """A handoff that did not come from a router holding the control token, or not now."""
 
 
+class HandoffIncompatible(HandoffRefused):
+    """A handoff of a version this build does not read: the primary runs another release."""
+
+
+def incompatibility(doc: dict[str, Any]) -> str:
+    """Why the handoff `doc` comes from a release whose handoff this build cannot read, or ""."""
+    spec = CONTRACTS[HANDOFF]
+    version = doc.get("schema_version")
+    if (
+        doc.get("schema") != spec.schema
+        or not isinstance(version, int)
+        or isinstance(version, bool)
+        or version in spec.reads()
+    ):
+        return ""
+    release = "an earlier" if version < current(HANDOFF) else "a later"
+    return (
+        f"incompatible handoff version: the primary writes version {version} and this router "
+        f"reads version {current(HANDOFF)}, so the primary runs {release} release; upgrade both "
+        "routers together by stopping both and starting both on the same release"
+    )
+
+
 def _signed(doc: dict[str, Any], body: bytes) -> bytes:
     # The epoch, holder and time are also in the body; naming them first binds the signature to
     # the lease term and moment a standby checks, whatever the body's encoding.
@@ -122,8 +145,10 @@ def sign(doc: dict[str, Any], body: bytes, token: str) -> str:
 def verified(body: bytes, signature: str | None, token: str) -> dict[str, Any]:
     """Return the handoff `body` once its `signature` proves the router control token signed it.
 
-    The signature is checked before the document is validated, so an unsigned document cannot
-    end a standby's shadowing with a contract version it made up.
+    A handoff of a version this build does not read is refused first, with `HandoffIncompatible`,
+    since a primary of an earlier release signs none. Like a bad signature, that refusal only
+    counts as a failed poll, so an unsigned document cannot end a standby's shadowing with a
+    version it made up. The signature is checked before the rest of the document is validated.
     """
     try:
         doc = json.loads(body)
@@ -131,6 +156,8 @@ def verified(body: bytes, signature: str | None, token: str) -> dict[str, Any]:
         raise HandoffRefused(f"handoff is not JSON: {exc}") from exc
     if not isinstance(doc, dict):
         raise HandoffRefused("handoff is not an object")
+    if problem := incompatibility(doc):
+        raise HandoffIncompatible(problem)
     if not signature or not hmac.compare_digest(signature, sign(doc, body, token)):
         raise HandoffRefused("handoff signature does not match the control token")
     return validate(doc)

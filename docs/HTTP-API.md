@@ -33,7 +33,19 @@ The routes that change membership, trust or lifecycle need the router's control 
 - `POST /narwhal/engines` and `DELETE /narwhal/engines/{iid}`
 - `POST /narwhal/lifecycle/drain` and `POST /narwhal/lifecycle/readmit`
 
-A request without the token, or with another one, gets HTTP `401` with an empty body and `WWW-Authenticate: Bearer`, before the router checks whether it controls the fleet or reads the body. The router compares the token in constant time. Every request other than a `GET`, `HEAD` or `OPTIONS` outside the completion routes is a control request and needs the token, so an unknown control path without it also gets `401`. With the token, a control request's body may hold at most 64 KiB; a longer one gets HTTP `413` once the router has read past that limit. Reads, completions, `/health`, `/ready` and `/metrics` need no token.
+A request without the token, or with another one, gets HTTP `401` with `WWW-Authenticate: Bearer`, before the router checks whether it controls the fleet or reads the body. Every control route answers with the same body, which names the token's setting and holds nothing of the request or the token:
+
+```json
+{
+  "error": {
+    "message": "this control route needs the router control token: send it as 'Authorization: Bearer <token>', the value of NARWHAL_ROUTER_TOKEN on the router",
+    "type": "unauthenticated",
+    "code": "router_token_required"
+  }
+}
+```
+
+The router compares the token in constant time. Every request other than a `GET`, `HEAD` or `OPTIONS` outside the completion routes is a control request and needs the token, so an unknown control path without it also gets `401`. With the token, a control request's body may hold at most 64 KiB; a longer one gets HTTP `413` once the router has read past that limit. Reads, completions, `/health`, `/ready` and `/metrics` need no token.
 
 The router reads the token from `NARWHAL_ROUTER_TOKEN` and refuses to start without one that holds at least 32 random bytes: 64 hex digits or 43 base64url characters. It also refuses a token equal to the engine API key, which every engine holds. Generate one with:
 

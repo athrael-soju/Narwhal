@@ -193,6 +193,8 @@ While an engine host is down, `NarwhalHostDown` fires, and while the standby rou
 
 `narwhal deploy` has no rolling upgrade. A new release is a new `NARWHAL_WHEEL` and `NARWHAL_WHEEL_SHA256`, and its lock, and the next `run` repeats `package` and every stage after it: it installs the new wheel on every host, then inspects, prepares, starts and attests every engine again, profiles, calibrates and restarts the routers. `engine-inspect` stops the running engines and sidecars first, so the fleet serves nothing until `router-start` passes. [Upgrade and rollback](operate/04-Upgrade-and-Validate.md) covers the router pair.
 
+To move a fleet that 0.13.0 deployed by hand onto `narwhal deploy`, follow [Upgrading from 0.13.0](operate/04-Upgrade-and-Validate.md#upgrading-from-0130).
+
 ## Where each process logs
 
 | Process | Log |

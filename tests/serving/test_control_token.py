@@ -83,9 +83,24 @@ class TokenTests(unittest.TestCase):
                 create_app(cfg)
 
 
+def assert_unauthenticated(case, response, sent):
+    """`response` is the 401 of a control route: one JSON body for every route, which names the
+    control token's setting and holds no token, key or header value."""
+    case.assertEqual(response.status_code, 401, response.text)
+    case.assertEqual(response.headers["www-authenticate"], "Bearer")
+    case.assertEqual(response.headers["content-type"], "application/json")
+    error = response.json()["error"]
+    case.assertEqual((error["type"], error["code"]), ("unauthenticated", "router_token_required"))
+    case.assertIn("router control token", error["message"])
+    case.assertIn(ROUTER_TOKEN_ENV, error["message"])
+    given = [value.partition(" ")[2] for value in sent.values()]
+    for secret in (CONTROL_TOKEN, KEY, *filter(None, given)):
+        case.assertNotIn(secret, response.text)
+
+
 class ControlRouteTests(unittest.IsolatedAsyncioTestCase):
     """A primary and a standby both refuse a control request without the token before acting,
-    and say nothing about why."""
+    and name only the token's setting."""
 
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -120,9 +135,7 @@ class ControlRouteTests(unittest.IsolatedAsyncioTestCase):
             for name, headers in FORGED.items():
                 for path, response in await self.requests(headers):
                     with self.subTest(name, path=path):
-                        self.assertEqual(response.status_code, 401, response.text)
-                        self.assertEqual(response.content, b"")
-                        self.assertEqual(response.headers["www-authenticate"], "Bearer")
+                        assert_unauthenticated(self, response, headers)
         join.assert_not_awaited()
         capture.assert_not_awaited()
         readmit.assert_not_awaited()
@@ -197,6 +210,14 @@ class ControlRouteTests(unittest.IsolatedAsyncioTestCase):
             for path in ("/health", "/narwhal/engines", "/narwhal/lifecycle", "/narwhal/state"):
                 with self.subTest(path=path):
                     self.assertEqual((await client.get(path)).status_code, 200)
+
+    async def test_a_route_refuses_with_the_same_body_as_the_router(self):
+        # The router's own check answers first; a route's token dependency answers alike.
+        response = await serving_app._unauthenticated(None, serving_app.Unauthenticated())
+        self.assertEqual(response.status_code, 401)
+        middleware = (await self.requests(FORGED["another token"]))[0][1]
+        self.assertEqual(response.body, middleware.content)
+        self.assertEqual(response.headers["www-authenticate"], "Bearer")
 
     async def test_openapi_lists_the_refusal_of_each_control_route(self):
         transport = httpx.ASGITransport(app=self.app)
