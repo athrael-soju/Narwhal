@@ -465,6 +465,116 @@ stages.run([sys.executable, "-c", helper], stage="orphan", log=folder / "orphan.
             self.assertFalse((folder / "helper").exists(), "the helper started unrecorded")
 
 
+class StageWorkerTests(unittest.TestCase):
+    """A stage worker stops within its budgets, and never waits for a release forever."""
+
+    # The helper records itself and a detached descendant that ignores SIGTERM, then sleeps
+    # for argv[2] seconds. The controller runs it under `stages.run` and prints the result.
+    CONTROLLER = """
+import sys
+from pathlib import Path
+from narwhal.deployment import stages
+folder, seconds = Path(sys.argv[1]), sys.argv[2]
+descendant = (
+    "import os, signal, sys, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+    "open(sys.argv[1], 'w').write(str(os.getpid())); time.sleep(60)"
+)
+helper = (
+    "import os, subprocess, sys, time; "
+    "subprocess.Popen([sys.executable, '-c', sys.argv[1], sys.argv[2]], start_new_session=True); "
+    "open(sys.argv[3], 'w').write(str(os.getpid())); time.sleep(float(sys.argv[4]))"
+)
+command = [sys.executable, "-c", helper, descendant, str(folder / "descendant")]
+command += [str(folder / "helper"), seconds]
+result = stages.run(command, stage="worker", log=folder / "stage" / "worker.log")
+print(result.returncode, flush=True)
+"""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.folder = Path(temporary.name)
+        (self.folder / "stage").mkdir()
+        self.pids = {}
+        self.addCleanup(self.stop)
+
+    def stop(self):
+        for pid in self.pids.values():
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)
+
+    def start(self, seconds):
+        """Start the controller and return it once the worker, helper and descendant run."""
+        environment = {
+            **os.environ,
+            "NARWHAL_STAGE_CLEANUP_GRACE_SECONDS": "0.5",
+            "NARWHAL_STAGE_KILL_GRACE_SECONDS": "0.5",
+        }
+        controller = subprocess.Popen(
+            [sys.executable, "-c", self.CONTROLLER, str(self.folder), str(seconds)],
+            env=environment,
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        self.addCleanup(controller.stdout.close)
+        self.addCleanup(controller.wait, timeout=10)
+        self.addCleanup(controller.kill)
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            evidence = list((self.folder / "stage").glob("*.stage.json"))
+            recorded = {name: self.recorded(name) for name in ("helper", "descendant")}
+            if evidence and all(recorded.values()):
+                self.pids.update(recorded, worker=json.loads(evidence[0].read_text())["pid"])
+                return controller
+            self.assertIsNone(controller.poll(), "the controller exited before its helper ran")
+            time.sleep(0.02)
+        self.fail("the helper did not start")
+
+    def recorded(self, name):
+        with contextlib.suppress(FileNotFoundError, ValueError):
+            return int((self.folder / name).read_text())
+        return None
+
+    def gone(self, names, within):
+        deadline = time.monotonic() + within
+        while time.monotonic() < deadline:
+            if not any(alive(self.pids[name]) for name in names):
+                return True
+            time.sleep(0.02)
+        return False
+
+    def test_sigterm_stops_the_worker_and_its_descendants_within_the_budgets(self):
+        controller = self.start(30)
+        started = time.monotonic()
+        os.kill(self.pids["worker"], signal.SIGTERM)
+        everything = ("worker", "helper", "descendant")
+        self.assertTrue(self.gone(everything, 5), "the worker or its helper outlived SIGTERM")
+        self.assertLess(time.monotonic() - started, 5)
+        output, _ = controller.communicate(timeout=10)
+        self.assertEqual(output.split(), [str(-signal.SIGTERM)])
+
+    def test_a_removed_stage_directory_stops_the_worker_and_its_helper(self):
+        controller = self.start(30)
+        controller.kill()
+        controller.wait(timeout=5)
+        for path in (self.folder / "stage").iterdir():
+            path.unlink()
+        (self.folder / "stage").rmdir()
+        everything = ("worker", "helper", "descendant")
+        self.assertTrue(self.gone(everything, 5), "the worker outlived its stage directory")
+
+    def test_a_worker_whose_controller_died_exits_once_its_helper_ends(self):
+        controller = self.start(1.5)
+        controller.kill()
+        controller.wait(timeout=5)
+        # The interrupted helper keeps running, so status, down or the next runner finds it.
+        self.assertTrue(alive(self.pids["helper"]))
+        self.assertTrue(self.gone(("helper",), 10), "the helper did not finish")
+        self.assertTrue(
+            self.gone(("worker", "descendant"), 5), "the worker waited for a release forever"
+        )
+
+
 class StageCancelTests(unittest.TestCase):
     def test_cancel_stops_the_child_and_its_descendants_and_records_them(self):
         with tempfile.TemporaryDirectory() as root:

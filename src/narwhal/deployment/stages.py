@@ -354,6 +354,8 @@ def run(
                         str(release_path),
                         str(start_path),
                         str(os.getpid()),
+                        str(grace),
+                        str(kill),
                         *command,
                     ],
                     cwd=cwd,

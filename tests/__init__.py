@@ -12,6 +12,10 @@ from narwhal.engines import host_process as _host_process
 from narwhal.observability.tools import METRICS_URL_ENV
 from narwhal.runtime.state import SIGNATURE_HEADER, sign
 from narwhal.serving.control_token import ROUTER_TOKEN_ENV, headers
+from tests import process_guard
+
+# A test fails when it leaves a process it started running.
+process_guard.install()
 
 # Per-run cache-event socket root for test launch plans.
 _KV_EVENTS_ROOT = Path(tempfile.mkdtemp(prefix="narwhal-test-"))

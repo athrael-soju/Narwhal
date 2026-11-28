@@ -94,7 +94,7 @@ class InterruptionTests(unittest.TestCase):
         controller.wait(timeout=3)
         deadline = time.monotonic() + 3
         while time.monotonic() < deadline:
-            # A stage worker waits for its release forever once its controller is gone.
+            # A stage worker outlives its dead controller while its helper runs.
             survivors = {**self.live(root), **self.stage_workers(root)}
             stages._signal(survivors, signal.SIGKILL)
             for path in (root / "registry").glob("pid-*.json"):
