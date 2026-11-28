@@ -174,7 +174,7 @@ class BuildContextTests(unittest.TestCase):
 
         docker = rules(".dockerignore")
         private = {rule for rule in rules(".gitignore") if rule.lstrip("!").startswith("config/")}
-        private |= {".claude", "local", "runs", "profiles", ".env", ".env.*", "!.env.example"}
+        private |= {".claude", "local", "runs", "profiles", ".env", ".env.*"}
         self.assertEqual(private - docker, set())
 
 

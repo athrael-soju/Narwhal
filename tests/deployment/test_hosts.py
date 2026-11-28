@@ -31,6 +31,8 @@ from narwhal.deployment.hosts import (
     stage_limit,
 )
 from narwhal.deployment.launch_engine import checkpoint
+from tests.deployment import fleet_files
+from tests.deployment.deploy_hosts import environment
 
 PASSWORD = "synthetic-management-secret"
 
@@ -371,7 +373,7 @@ class SshTests(unittest.TestCase):
             self.assertRaisesRegex(
                 RemoteError,
                 "^node-2: blocked at management access: the host key differs from "
-                "NARWHAL_SSH_KNOWN_HOSTS or is missing from it; inspect ",
+                "the spec.ssh.knownHosts file or is missing from it; inspect ",
             ),
         ):
             ssh.run(self.hosts[1], "access", "management access", "hostname")
@@ -965,7 +967,9 @@ class SshTests(unittest.TestCase):
         router = {"id": "node-1", "ssh_env": "NODE_2_SSH", "roles": ["router", "engine-1"]}
         inventory.write_text(json.dumps({"hosts": [router]}))
         program = "import sys; from narwhal.dev.cli import main; sys.exit(main())"
+        fleet, _ = fleet_files.write(environment(self.root), self.root / "fleet-file")
         tunnel = [sys.executable, "-c", program, "deploy", "tunnel", "--hosts", str(inventory)]
+        tunnel += ["--fleet", str(fleet)]
         for stop, code in ((signal.SIGINT, 130), (signal.SIGTERM, 143), (signal.SIGHUP, 129)):
             with self.subTest(signal=stop.name):
                 record = self.root / f"ssh-{stop.name}.pid"

@@ -758,36 +758,37 @@
       "properties": {
         "images": {
           "type": "object",
-          "description": "The third-party images the fleet runs besides the engine's, each by registry digest. The routers, gate Jobs and attestation sidecars run the controller's own image, which the narwhal chart's images.narwhal pins",
+          "description": "The third-party images the fleet runs besides the engine's. The routers, gate Jobs and attestation sidecars run the controller's own image on Kubernetes, which the narwhal chart's images.narwhal pins",
           "properties": {
             "haproxy": {
               "type": "string",
-              "description": "The HAProxy image",
+              "description": "The HAProxy image of a router pair, by registry digest, or on SSH hosts by image ID",
               "maxLength": 512,
-              "pattern": "^[^\\s@\\x00-\\x1f\\x7f-\\x9f]+@sha256:[0-9a-f]{64}$"
+              "pattern": "^(sha256:[0-9a-f]{64}|[^\\s@\\x00-\\x1f\\x7f-\\x9f]+@sha256:[0-9a-f]{64})$",
+              "default": "haproxy:3.2-alpine@sha256:7816a9801a6846b912bc37e48529808e2fa87c3c47992441940f68e393ebcfeb"
             },
             "fabric": {
               "type": "string",
-              "description": "The image the fabric Jobs run ib_write_bw from",
+              "description": "The image the fabric Jobs run iperf3 and ib_write_bw from, by registry digest",
               "maxLength": 512,
               "pattern": "^[^\\s@\\x00-\\x1f\\x7f-\\x9f]+@sha256:[0-9a-f]{64}$"
             }
           },
+          "default": {},
+          "additionalProperties": false,
           "required": [
-            "haproxy",
             "fabric"
-          ],
-          "additionalProperties": false
+          ]
         },
         "engines": {
           "type": "object",
-          "description": "The engine pods",
+          "description": "The engines",
           "properties": {
             "image": {
               "type": "string",
-              "description": "The engine image by registry digest",
+              "description": "The engine image: on SSH hosts its image ID, sha256:<hex>, or a registry digest; on Kubernetes a registry digest, <repository>@sha256:<hex>",
               "maxLength": 512,
-              "pattern": "^[^\\s@\\x00-\\x1f\\x7f-\\x9f]+@sha256:[0-9a-f]{64}$"
+              "pattern": "^(sha256:[0-9a-f]{64}|[^\\s@\\x00-\\x1f\\x7f-\\x9f]+@sha256:[0-9a-f]{64})$"
             },
             "model": {
               "type": "object",
@@ -808,7 +809,7 @@
                 },
                 "file": {
                   "type": "string",
-                  "description": "For an engine that serves one model file, its path in the model volume",
+                  "description": "For an engine that serves one model file, its path below spec.ssh.modelDir on SSH hosts, or in the model volume on Kubernetes",
                   "maxLength": 1024,
                   "pattern": "^[^/\\x00-\\x1f\\x7f-\\x9f]+(/[^/\\x00-\\x1f\\x7f-\\x9f]+)*$"
                 },
@@ -1003,7 +1004,8 @@
                   "type": "string",
                   "description": "The GPU device plugin's extended resource name, <domain>/<name>",
                   "maxLength": 316,
-                  "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?/[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$"
+                  "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?/[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$",
+                  "default": "nvidia.com/gpu"
                 },
                 "rdma": {
                   "type": "string",
@@ -1018,14 +1020,41 @@
                   "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
                 }
               },
-              "required": [
-                "gpu"
-              ],
+              "default": {},
+              "additionalProperties": false
+            },
+            "fabricInterface": {
+              "type": "string",
+              "description": "The network interface that carries every engine's KV transfers, unless its entry of nodes sets its own",
+              "maxLength": 15,
+              "pattern": "^[^\\s/:\\x00-\\x1f\\x7f-\\x9f]+$"
+            },
+            "rdma": {
+              "type": "object",
+              "description": "The RDMA port settings of every ucx_rdma engine, unless its entry of nodes sets its own",
+              "properties": {
+                "gidIndex": {
+                  "type": "integer",
+                  "description": "The GID index of the HCA port",
+                  "minimum": 0,
+                  "maximum": 255
+                },
+                "roceMode": {
+                  "type": "string",
+                  "description": "v2 or v1 for RoCE, or infiniband for a native InfiniBand port",
+                  "maxLength": 16,
+                  "enum": [
+                    "v2",
+                    "v1",
+                    "infiniband"
+                  ]
+                }
+              },
               "additionalProperties": false
             },
             "ports": {
               "type": "object",
-              "description": "The ports each engine pod serves on, unless its entry of nodes sets its own",
+              "description": "The ports every engine serves on, unless its entry of nodes sets its own. Engine n, the first being 1, takes by default engine port 8000+n, attestation port 9000+n, side channel port 5600+n and the UCX TCP ports from 20000+100(n-1) for 100 ports, so engines that share a host never share a port",
               "properties": {
                 "engine": {
                   "type": "integer",
@@ -1052,12 +1081,6 @@
                   "pattern": "^[0-9]{1,5}-[0-9]{1,5}$"
                 }
               },
-              "required": [
-                "engine",
-                "attestation",
-                "sideChannel",
-                "ucxTcpPortRange"
-              ],
               "additionalProperties": false
             },
             "nodes": {
@@ -1065,23 +1088,23 @@
               "description": "The engines, one entry each",
               "items": {
                 "type": "object",
-                "description": "One engine: the node its pod runs on, in role order, so the first entry is engine-1. Two engines may share a node, each with its own ports.",
+                "description": "One engine, in role order, so the first entry is engine-1: the host or node it runs on. Two engines may share a host or node, each with its own ports.",
                 "properties": {
                   "node": {
                     "type": "string",
-                    "description": "The Kubernetes node's name",
+                    "description": "On SSH hosts, the name of the engine's host in spec.ssh.hosts; on Kubernetes, the node its pod runs on",
                     "maxLength": 253,
                     "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
                   },
                   "fabricInterface": {
                     "type": "string",
-                    "description": "The network interface that carries the engine's KV transfers",
+                    "description": "The network interface that carries this engine's KV transfers, in place of engines.fabricInterface",
                     "maxLength": 15,
                     "pattern": "^[^\\s/:\\x00-\\x1f\\x7f-\\x9f]+$"
                   },
                   "rdma": {
                     "type": "object",
-                    "description": "The RDMA port settings of a ucx_rdma engine",
+                    "description": "This engine's RDMA port settings, in place of engines.rdma",
                     "properties": {
                       "gidIndex": {
                         "type": "integer",
@@ -1104,7 +1127,7 @@
                   },
                   "ports": {
                     "type": "object",
-                    "description": "This engine's ports in place of engines.ports. Engine pods run on the node's host network, so engines that share a node need ports no other engine there uses, which the controller checks.",
+                    "description": "This engine's ports in place of engines.ports. Engines that share a host or node need ports no other engine there uses: engine pods run on the node's host network, and the controller checks them",
                     "properties": {
                       "engine": {
                         "type": "integer",
@@ -1135,8 +1158,7 @@
                   }
                 },
                 "required": [
-                  "node",
-                  "fabricInterface"
+                  "node"
                 ],
                 "additionalProperties": false
               },
@@ -1199,8 +1221,6 @@
             "image",
             "model",
             "modelVolume",
-            "resources",
-            "ports",
             "nodes"
           ],
           "additionalProperties": false
@@ -1223,15 +1243,15 @@
             },
             "routerOverheadS": {
               "type": "string",
-              "description": "The router's own share of each request",
+              "description": "The router's own share of each request, which router-start measures",
               "maxLength": 16,
-              "pattern": "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+              "pattern": "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$",
+              "default": "0.05"
             }
           },
           "required": [
             "ttftS",
-            "tpotS",
-            "routerOverheadS"
+            "tpotS"
           ],
           "additionalProperties": false
         },
@@ -1239,11 +1259,412 @@
           "type": "string",
           "description": "Seconds the first-token deadline adds to the calibrated candidate",
           "maxLength": 16,
-          "pattern": "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+          "pattern": "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$",
+          "default": "0.1"
+        },
+        "controller": {
+          "type": "object",
+          "description": "The role controller of the routers. A field left out keeps the router's default",
+          "properties": {
+            "advisory": {
+              "type": "boolean",
+              "description": "Advise role changes without applying them. Default false"
+            },
+            "minPrefill": {
+              "type": "integer",
+              "description": "Engines the prefill role keeps at least. Default 1",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "minDecode": {
+              "type": "integer",
+              "description": "Engines the decode role keeps at least. Default 1",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "monitorIntervalS": {
+              "type": "string",
+              "description": "Seconds between controller ticks. Default \"1.0\"",
+              "maxLength": 16,
+              "pattern": "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+            },
+            "monitorFailureLimit": {
+              "type": "integer",
+              "description": "Failed ticks in a row before the controller reports itself unhealthy. Default 5",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "flipHistory": {
+              "type": "integer",
+              "description": "Role changes the controller keeps in history. Default 1000",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "thresholds": {
+              "type": "object",
+              "description": "The thresholds settings",
+              "properties": {
+                "expand": {
+                  "type": "string",
+                  "description": "Pressure that grows a role. Default \"1.0\"",
+                  "maxLength": 16,
+                  "pattern": "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                },
+                "shrink": {
+                  "type": "string",
+                  "description": "Pressure that shrinks a role. Default \"0.5\"",
+                  "maxLength": 16,
+                  "pattern": "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                },
+                "cooldownS": {
+                  "type": "string",
+                  "description": "Seconds between role changes. Default \"10.0\"",
+                  "maxLength": 16,
+                  "pattern": "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                },
+                "sustainedIntervals": {
+                  "type": "integer",
+                  "description": "Ticks a pressure must last before a role changes. Default 3",
+                  "minimum": 0,
+                  "maximum": 2147483647
+                },
+                "dwellS": {
+                  "type": "string",
+                  "description": "Seconds an engine stays in a role. Default \"0.0\"",
+                  "maxLength": 16,
+                  "pattern": "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                },
+                "panicRatio": {
+                  "type": "string",
+                  "description": "Pressure that skips the cooldown. Default \"0.0\"",
+                  "maxLength": 16,
+                  "pattern": "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                },
+                "flipResidentGuard": {
+                  "type": "integer",
+                  "description": "Resident requests above which an engine keeps its role. Default 0",
+                  "minimum": 0,
+                  "maximum": 2147483647
+                }
+              },
+              "additionalProperties": false
+            },
+            "reactive": {
+              "type": "object",
+              "description": "The reactive settings",
+              "properties": {
+                "windowS": {
+                  "type": "string",
+                  "description": "Seconds of demand evidence kept. Default \"120.0\"",
+                  "maxLength": 16,
+                  "pattern": "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                },
+                "evidenceSpanS": {
+                  "type": "string",
+                  "description": "Seconds of evidence a decision needs. Default \"60.0\"",
+                  "maxLength": 16,
+                  "pattern": "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                },
+                "evidenceMaxSpanS": {
+                  "type": "string",
+                  "description": "Seconds of evidence a decision reads at most. Default \"120.0\"",
+                  "maxLength": 16,
+                  "pattern": "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                },
+                "evidenceMinArrivals": {
+                  "type": "integer",
+                  "description": "Arrivals the evidence needs. Default 10",
+                  "minimum": 0,
+                  "maximum": 2147483647
+                },
+                "demandRiseTolerance": {
+                  "type": "string",
+                  "description": "Rise in demand a decision tolerates. Default \"0.25\"",
+                  "maxLength": 16,
+                  "pattern": "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                },
+                "confirmations": {
+                  "type": "integer",
+                  "description": "Decisions in a row before acting. Default 2",
+                  "minimum": 0,
+                  "maximum": 2147483647
+                },
+                "utilization": {
+                  "type": "string",
+                  "description": "Target utilization of each role. Default \"0.8\"",
+                  "maxLength": 16,
+                  "pattern": "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                },
+                "minArrivals": {
+                  "type": "integer",
+                  "description": "Arrivals a window needs. Default 10",
+                  "minimum": 0,
+                  "maximum": 2147483647
+                },
+                "demandFloor": {
+                  "type": "string",
+                  "description": "Requests a second below which to wait. Default \"0.5\"",
+                  "maxLength": 16,
+                  "pattern": "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                },
+                "movementMargin": {
+                  "type": "string",
+                  "description": "Gain a role change must bring. Default \"0.05\"",
+                  "maxLength": 16,
+                  "pattern": "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                },
+                "stepS": {
+                  "type": "string",
+                  "description": "Seconds between reactive decisions. Default \"5.0\"",
+                  "maxLength": 16,
+                  "pattern": "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                },
+                "decodeCorrectionMin": {
+                  "type": "string",
+                  "description": "Lowest decode profile correction. Default \"0.5\"",
+                  "maxLength": 16,
+                  "pattern": "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                },
+                "decodeCorrectionMax": {
+                  "type": "string",
+                  "description": "Highest decode profile correction. Default \"2.0\"",
+                  "maxLength": 16,
+                  "pattern": "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                },
+                "decodeCorrectionAlpha": {
+                  "type": "string",
+                  "description": "Smoothing of the decode profile correction. Default \"0.2\"",
+                  "maxLength": 16,
+                  "pattern": "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                },
+                "decodeCorrectionMinSamples": {
+                  "type": "integer",
+                  "description": "Samples before the decode correction applies. Default 8",
+                  "minimum": 0,
+                  "maximum": 2147483647
+                },
+                "decodeRecovery": {
+                  "type": "boolean",
+                  "description": "Move engines back to decode when decode recovers. Default false"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        },
+        "serving": {
+          "type": "object",
+          "description": "Admission, the queue, retries and request limits of the routers. A field left out keeps the router's default",
+          "properties": {
+            "admission": {
+              "type": "string",
+              "description": "predictive refuses a request that would miss the TTFT target; open admits every one. Default \"predictive\"",
+              "maxLength": 32,
+              "enum": [
+                "predictive",
+                "open"
+              ]
+            },
+            "admissionMargin": {
+              "type": "string",
+              "description": "Fraction of the TTFT target added to the admission budget. Default \"0.0\"",
+              "maxLength": 16,
+              "pattern": "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+            },
+            "maxConnections": {
+              "type": "integer",
+              "description": "Requests in flight at once, the in-flight limit. Default 768",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "queueCapacity": {
+              "type": "integer",
+              "description": "Requests that wait for a seat; 0 answers 429 at once. Default 0",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "queueTimeoutS": {
+              "type": "string",
+              "description": "Seconds a queued request waits for prefill; positive with a queue. Default \"0.0\"",
+              "maxLength": 16,
+              "pattern": "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+            },
+            "maxAttempts": {
+              "type": "integer",
+              "description": "Complete prefill and decode attempts per request, 1 to 3. Default 2",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "retryBaseS": {
+              "type": "string",
+              "description": "Seconds before the first retry. Default \"0.1\"",
+              "maxLength": 16,
+              "pattern": "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+            },
+            "retryCapS": {
+              "type": "string",
+              "description": "Longest delay before a retry. Default \"1.0\"",
+              "maxLength": 16,
+              "pattern": "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+            },
+            "retryBudget": {
+              "type": "integer",
+              "description": "Retry credits in the pool. Default 10",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "retryReplenish": {
+              "type": "string",
+              "description": "Credits each successful original request adds, at most 1. Default \"0.1\"",
+              "maxLength": 16,
+              "pattern": "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+            },
+            "maxRequestBytes": {
+              "type": "integer",
+              "description": "Largest request body. Default 4194304",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "maxResponseBytes": {
+              "type": "integer",
+              "description": "Largest response body retained. Default 16777216",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "prefillOnDecode": {
+              "type": "boolean",
+              "description": "Let a prefill leg run on a decode engine inside its profiled envelope. Default false"
+            },
+            "requestTimeoutS": {
+              "type": "string",
+              "description": "Seconds a request may take. Default \"600.0\"",
+              "maxLength": 16,
+              "pattern": "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+            },
+            "prefillTimeoutS": {
+              "type": "string",
+              "description": "Seconds a prefill leg may take. Default \"120.0\"",
+              "maxLength": 16,
+              "pattern": "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+            },
+            "gracefulTimeoutS": {
+              "type": "string",
+              "description": "Seconds a stopping router lets requests finish. Default \"30.0\"",
+              "maxLength": 16,
+              "pattern": "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+            }
+          },
+          "additionalProperties": false
+        },
+        "recovery": {
+          "type": "object",
+          "description": "How the routers take a failing engine out of placement and back. A field left out keeps the router's default",
+          "properties": {
+            "ejectAfter": {
+              "type": "integer",
+              "description": "Failed checks before an engine leaves placement. Default 3",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "readmitEvery": {
+              "type": "integer",
+              "description": "Ticks between readmission checks. Default 10",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "livenessEvery": {
+              "type": "integer",
+              "description": "Ticks between liveness checks; 0 turns them off. Default 10",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "livenessMisses": {
+              "type": "integer",
+              "description": "Missed liveness checks before an engine leaves. Default 2",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "engineRestartPolicy": {
+              "type": "string",
+              "description": "Restart engines one at a time, or as a whole wave. Default \"individual\"",
+              "maxLength": 32,
+              "enum": [
+                "individual",
+                "whole_wave"
+              ]
+            },
+            "failureQuarantineS": {
+              "type": "string",
+              "description": "Seconds an engine that failed a request leg stays out of placement; 0 turns it off. Default \"0.0\"",
+              "maxLength": 16,
+              "pattern": "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+            },
+            "resume": {
+              "type": "boolean",
+              "description": "Resume from the router's saved state on start. Default false"
+            },
+            "health": {
+              "type": "object",
+              "description": "The health settings",
+              "properties": {
+                "windowS": {
+                  "type": "string",
+                  "description": "Seconds of latency evidence per window. Default \"30.0\"",
+                  "maxLength": 16,
+                  "pattern": "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                },
+                "driftBand": {
+                  "type": "string",
+                  "description": "Latency ratio to the profile that drifts. Default \"2.0\"",
+                  "maxLength": 16,
+                  "pattern": "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                },
+                "minSamples": {
+                  "type": "integer",
+                  "description": "Samples a window needs. Default 3",
+                  "minimum": 0,
+                  "maximum": 2147483647
+                },
+                "probationWindows": {
+                  "type": "integer",
+                  "description": "Drifting windows before probation. Default 3",
+                  "minimum": 0,
+                  "maximum": 2147483647
+                },
+                "evictWindows": {
+                  "type": "integer",
+                  "description": "Drifting windows before eviction. Default 5",
+                  "minimum": 0,
+                  "maximum": 2147483647
+                },
+                "recoveryWindows": {
+                  "type": "integer",
+                  "description": "Healthy windows before recovery. Default 3",
+                  "minimum": 0,
+                  "maximum": 2147483647
+                },
+                "probationPenaltyS": {
+                  "type": "string",
+                  "description": "Seconds added to the price of an engine on probation. Default \"1.5\"",
+                  "maxLength": 16,
+                  "pattern": "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                },
+                "relativeBand": {
+                  "type": "string",
+                  "description": "Latency ratio to the other engines that drifts. Default \"1.5\"",
+                  "maxLength": 16,
+                  "pattern": "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
         },
         "profiling": {
           "type": "object",
-          "description": "The profiling sweep",
+          "description": "The profiling sweep. The sweep drops the lengths that do not fit an engine's live context",
           "properties": {
             "prefillLens": {
               "type": "array",
@@ -1255,7 +1676,17 @@
                 "maximum": 10000000
               },
               "minItems": 1,
-              "maxItems": 64
+              "maxItems": 64,
+              "default": [
+                1024,
+                1300,
+                2300,
+                4096,
+                4300,
+                8192,
+                8300,
+                12300
+              ]
             },
             "decodeInputLens": {
               "type": "array",
@@ -1267,11 +1698,16 @@
                 "maximum": 10000000
               },
               "minItems": 1,
-              "maxItems": 64
+              "maxItems": 64,
+              "default": [
+                512,
+                4096,
+                8192
+              ]
             },
             "decodeConcurrency": {
               "type": "array",
-              "description": "The concurrency levels of the decode sweep",
+              "description": "The concurrency levels of the decode sweep; narwhal-profile's own by default",
               "items": {
                 "type": "integer",
                 "description": "A token count",
@@ -1285,14 +1721,11 @@
               "type": "integer",
               "description": "Requests sent before measuring",
               "minimum": 0,
-              "maximum": 100000
+              "maximum": 100000,
+              "default": 2
             }
           },
-          "required": [
-            "prefillLens",
-            "decodeInputLens",
-            "warmupRequests"
-          ],
+          "default": {},
           "additionalProperties": false
         },
         "calibration": {
@@ -1301,7 +1734,7 @@
           "properties": {
             "inputTokens": {
               "type": "array",
-              "description": "The input lengths calibration measures",
+              "description": "The input lengths calibration measures. The longest must leave two output tokens within every engine's live context",
               "items": {
                 "type": "integer",
                 "description": "A token count",
@@ -1309,31 +1742,34 @@
                 "maximum": 10000000
               },
               "minItems": 1,
-              "maxItems": 64
+              "maxItems": 64,
+              "default": [
+                256,
+                1024,
+                4096
+              ]
             },
             "samples": {
               "type": "integer",
               "description": "Samples per group, at least the 100 that preflight accepts",
               "minimum": 100,
-              "maximum": 100000
+              "maximum": 100000,
+              "default": 100
             },
             "observationTimeoutS": {
               "type": "string",
               "description": "Seconds calibration waits for one observation",
               "maxLength": 16,
-              "pattern": "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+              "pattern": "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$",
+              "default": "20"
             }
           },
-          "required": [
-            "inputTokens",
-            "samples",
-            "observationTimeoutS"
-          ],
+          "default": {},
           "additionalProperties": false
         },
         "fabric": {
           "type": "object",
-          "description": "Fabric qualification",
+          "description": "Fabric qualification. The default workload sizes each edge for one handoff of 1024 prompt tokens a second; set the workload you serve",
           "properties": {
             "workload": {
               "type": "object",
@@ -1343,58 +1779,55 @@
                   "type": "integer",
                   "description": "Prompt tokens per KV handoff",
                   "minimum": 1,
-                  "maximum": 10000000
+                  "maximum": 10000000,
+                  "default": 1024
                 },
                 "handoffsPerS": {
                   "type": "string",
                   "description": "Peak remote KV handoffs per second on each directed edge, for each source cache group",
                   "maxLength": 16,
-                  "pattern": "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                  "pattern": "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$",
+                  "default": "1"
                 },
                 "burst": {
                   "type": "integer",
                   "description": "Handoffs in a burst",
                   "minimum": 1,
-                  "maximum": 1000000
+                  "maximum": 1000000,
+                  "default": 1
                 },
                 "transferBudgetS": {
                   "type": "string",
                   "description": "Seconds in which one burst must transfer",
                   "maxLength": 16,
-                  "pattern": "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                  "pattern": "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$",
+                  "default": "1"
                 },
                 "headroom": {
                   "type": "string",
                   "description": "Multiplier on the required rate",
                   "maxLength": 16,
-                  "pattern": "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
+                  "pattern": "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$",
+                  "default": "1.25"
                 }
               },
-              "required": [
-                "promptTokens",
-                "handoffsPerS",
-                "burst",
-                "transferBudgetS",
-                "headroom"
-              ],
+              "default": {},
               "additionalProperties": false
             },
             "testPort": {
               "type": "integer",
-              "description": "The TCP port the fabric test listens on",
+              "description": "The TCP port the fabric test listens on at each destination. The firewall between the fabric addresses must allow it",
               "minimum": 1,
-              "maximum": 65535
+              "maximum": 65535,
+              "default": 5201
             }
           },
-          "required": [
-            "workload",
-            "testPort"
-          ],
+          "default": {},
           "additionalProperties": false
         },
         "routers": {
           "type": "object",
-          "description": "The router pair",
+          "description": "The router pair on Kubernetes",
           "properties": {
             "storageClassName": {
               "type": "string",
@@ -1447,7 +1880,7 @@
         },
         "haproxy": {
           "type": "object",
-          "description": "The HAProxy load balancer in front of the routers",
+          "description": "The HAProxy load balancer in front of the routers on Kubernetes",
           "properties": {
             "replicas": {
               "type": "integer",
@@ -1604,11 +2037,369 @@
                   "description": "The router-start stage's limit",
                   "minimum": 1,
                   "maximum": 604800
+                },
+                "deployment-status": {
+                  "type": "integer",
+                  "description": "The deployment-status stage's limit",
+                  "minimum": 1,
+                  "maximum": 604800
+                },
+                "down": {
+                  "type": "integer",
+                  "description": "The down stage's limit",
+                  "minimum": 1,
+                  "maximum": 604800
+                },
+                "engine-inspect": {
+                  "type": "integer",
+                  "description": "The engine-inspect stage's limit",
+                  "minimum": 1,
+                  "maximum": 604800
+                },
+                "engine-probe": {
+                  "type": "integer",
+                  "description": "The engine-probe stage's limit",
+                  "minimum": 1,
+                  "maximum": 604800
+                },
+                "fleet-inventory": {
+                  "type": "integer",
+                  "description": "The fleet-inventory stage's limit",
+                  "minimum": 1,
+                  "maximum": 604800
+                },
+                "lease-check": {
+                  "type": "integer",
+                  "description": "The lease-check stage's limit",
+                  "minimum": 1,
+                  "maximum": 604800
+                },
+                "load-balancer": {
+                  "type": "integer",
+                  "description": "The load-balancer stage's limit",
+                  "minimum": 1,
+                  "maximum": 604800
+                },
+                "monitoring": {
+                  "type": "integer",
+                  "description": "The monitoring stage's limit",
+                  "minimum": 1,
+                  "maximum": 604800
+                },
+                "package": {
+                  "type": "integer",
+                  "description": "The package stage's limit",
+                  "minimum": 1,
+                  "maximum": 604800
+                },
+                "trial": {
+                  "type": "integer",
+                  "description": "The trial stage's limit",
+                  "minimum": 1,
+                  "maximum": 604800
                 }
               },
               "additionalProperties": false
             }
           },
+          "additionalProperties": false
+        },
+        "ssh": {
+          "type": "object",
+          "description": "SSH hosts only: the hosts, how the workstation reaches them, the router pair, the release they install and the monitoring stack. The fleet controller ignores it. Relative paths are relative to the directory narwhal deploy runs in",
+          "properties": {
+            "knownHosts": {
+              "type": "string",
+              "description": "The known-hosts file with the verified key of every host and of the jump host. narwhal deploy checks each key against it and never writes to it",
+              "maxLength": 4096,
+              "minLength": 1,
+              "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$"
+            },
+            "jump": {
+              "type": "string",
+              "description": "The one jump host every connection goes through, an alias or user@host. It authenticates with a key or the SSH agent",
+              "maxLength": 253,
+              "pattern": "^[^-\\s\\x00-\\x1f\\x7f-\\x9f][^\\s\\x00-\\x1f\\x7f-\\x9f]*$"
+            },
+            "secretsFile": {
+              "type": "string",
+              "description": "The file that holds the router control token, the engine API key, the fleet control token and the SSH passwords. It must be a regular file the user owns, readable by nobody else, mode 0600 or 0400",
+              "maxLength": 4096,
+              "minLength": 1,
+              "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$"
+            },
+            "hosts": {
+              "type": "array",
+              "description": "The hosts. Engines, routers and the load balancer that name one host share it",
+              "items": {
+                "type": "object",
+                "description": "One host",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "description": "The host's name, which engines.nodes[].node and the router fields use",
+                    "maxLength": 63,
+                    "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+                  },
+                  "destination": {
+                    "type": "string",
+                    "description": "The SSH destination: an alias of your SSH config, user@host, or ssh://user@host:port",
+                    "maxLength": 253,
+                    "pattern": "^[^-\\s\\x00-\\x1f\\x7f-\\x9f][^\\s\\x00-\\x1f\\x7f-\\x9f]*$"
+                  }
+                },
+                "required": [
+                  "name",
+                  "destination"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 1,
+              "maxItems": 67
+            },
+            "router": {
+              "type": "object",
+              "description": "The primary router. Its host is the host of engine-1 by default",
+              "properties": {
+                "host": {
+                  "type": "string",
+                  "description": "The name of the host in spec.ssh.hosts",
+                  "maxLength": 63,
+                  "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+                },
+                "url": {
+                  "type": "string",
+                  "description": "http://HOST:PORT the router binds. With a standby, the standby and the load balancer reach it there, so HOST is not a loopback address",
+                  "maxLength": 256,
+                  "pattern": "^http://[^\\s/\\x00-\\x1f\\x7f-\\x9f]+/?$"
+                }
+              },
+              "required": [
+                "url"
+              ],
+              "additionalProperties": false
+            },
+            "standby": {
+              "type": "object",
+              "description": "The standby router of a router pair, on another host than the primary's. Without it, the fleet runs one router with no failover",
+              "properties": {
+                "host": {
+                  "type": "string",
+                  "description": "The name of the host in spec.ssh.hosts",
+                  "maxLength": 63,
+                  "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+                },
+                "url": {
+                  "type": "string",
+                  "description": "http://HOST:PORT the standby router binds",
+                  "maxLength": 256,
+                  "pattern": "^http://[^\\s/\\x00-\\x1f\\x7f-\\x9f]+/?$"
+                }
+              },
+              "required": [
+                "host",
+                "url"
+              ],
+              "additionalProperties": false
+            },
+            "loadBalancer": {
+              "type": "object",
+              "description": "The HAProxy load balancer of a router pair. Its host is the primary router's by default",
+              "properties": {
+                "host": {
+                  "type": "string",
+                  "description": "The name of the host in spec.ssh.hosts",
+                  "maxLength": 63,
+                  "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+                },
+                "url": {
+                  "type": "string",
+                  "description": "http://HOST:PORT HAProxy binds, the origin clients use",
+                  "maxLength": 256,
+                  "pattern": "^http://[^\\s/\\x00-\\x1f\\x7f-\\x9f]+/?$"
+                }
+              },
+              "required": [
+                "url"
+              ],
+              "additionalProperties": false
+            },
+            "lease": {
+              "type": "object",
+              "description": "The router pair's lease",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "description": "Absolute path of the lease file, in a directory that both router hosts mount at that path from shared storage",
+                  "maxLength": 4096,
+                  "pattern": "^(/[A-Za-z0-9_][A-Za-z0-9._-]*){2,}$"
+                }
+              },
+              "required": [
+                "path"
+              ],
+              "additionalProperties": false
+            },
+            "package": {
+              "type": "object",
+              "description": "The Narwhal release every host installs",
+              "properties": {
+                "wheel": {
+                  "type": "string",
+                  "description": "The release wheel",
+                  "maxLength": 4096,
+                  "minLength": 1,
+                  "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$"
+                },
+                "wheelSha256": {
+                  "type": "string",
+                  "description": "The wheel's SHA-256",
+                  "maxLength": 64,
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "requirements": {
+                  "type": "string",
+                  "description": "The hash-checking lock of the wheel's dependencies",
+                  "maxLength": 4096,
+                  "minLength": 1,
+                  "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$"
+                },
+                "requirementsSha256": {
+                  "type": "string",
+                  "description": "The lock's SHA-256",
+                  "maxLength": 64,
+                  "pattern": "^[0-9a-f]{64}$"
+                }
+              },
+              "required": [
+                "wheel",
+                "wheelSha256",
+                "requirements",
+                "requirementsSha256"
+              ],
+              "additionalProperties": false
+            },
+            "modelDir": {
+              "type": "string",
+              "description": "The checkpoint directory on each engine host, which the engine mounts read-only. Required unless every engine sets its own in spec.ssh.engines",
+              "maxLength": 4096,
+              "minLength": 1,
+              "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$"
+            },
+            "runDir": {
+              "type": "string",
+              "description": "An existing directory on each engine host. Required unless every engine sets its own in spec.ssh.engines",
+              "maxLength": 4096,
+              "minLength": 1,
+              "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$"
+            },
+            "modelCache": {
+              "type": "string",
+              "description": "The workstation directory the model stage fetches spec.engines.model.fetch into before it streams the tree to each engine host. Defaults to runs/models",
+              "maxLength": 4096,
+              "minLength": 1,
+              "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$"
+            },
+            "engines": {
+              "type": "array",
+              "description": "Settings of single engines on their hosts",
+              "items": {
+                "type": "object",
+                "description": "One engine's own settings on its host, by engine number",
+                "properties": {
+                  "engine": {
+                    "type": "integer",
+                    "description": "The engine's number: 1 for the first entry of engines.nodes",
+                    "minimum": 1,
+                    "maximum": 64
+                  },
+                  "modelDir": {
+                    "type": "string",
+                    "description": "The checkpoint directory on this engine's host",
+                    "maxLength": 4096,
+                    "minLength": 1,
+                    "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$"
+                  },
+                  "runDir": {
+                    "type": "string",
+                    "description": "An existing directory on this engine's host",
+                    "maxLength": 4096,
+                    "minLength": 1,
+                    "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$"
+                  },
+                  "address": {
+                    "type": "string",
+                    "description": "The fabric address, when the interface has several global addresses",
+                    "maxLength": 45,
+                    "pattern": "^[0-9A-Fa-f:.]+$"
+                  },
+                  "url": {
+                    "type": "string",
+                    "description": "The engine's URL, when it is reachable at another address or port",
+                    "maxLength": 256,
+                    "pattern": "^http://[^\\s/\\x00-\\x1f\\x7f-\\x9f]+/?$"
+                  },
+                  "attestationUrl": {
+                    "type": "string",
+                    "description": "The attestation sidecar's URL, http://HOST:PORT/v1/attestation, when it is reachable at another address or port",
+                    "maxLength": 256,
+                    "pattern": "^http://[^\\s/\\x00-\\x1f\\x7f-\\x9f]+/v1/attestation$"
+                  }
+                },
+                "required": [
+                  "engine"
+                ],
+                "additionalProperties": false
+              },
+              "maxItems": 64
+            },
+            "monitoring": {
+              "type": "object",
+              "description": "The monitoring stack on the primary router's host",
+              "properties": {
+                "fleetName": {
+                  "type": "string",
+                  "description": "The fleet label of every series",
+                  "maxLength": 63,
+                  "pattern": "^[a-z0-9][a-z0-9_.-]{0,62}$",
+                  "default": "default"
+                },
+                "alertmanagerUrl": {
+                  "type": "string",
+                  "description": "The Alertmanager Prometheus sends alerts to, http(s)://HOST:PORT with an optional path. Without one, alerts show only on the Prometheus alerts page",
+                  "maxLength": 512,
+                  "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$"
+                },
+                "grafanaBindAddress": {
+                  "type": "string",
+                  "description": "The address Grafana listens on",
+                  "maxLength": 64,
+                  "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$"
+                },
+                "prometheusListenAddress": {
+                  "type": "string",
+                  "description": "The address Prometheus listens on, which the capacity trial queries",
+                  "maxLength": 64,
+                  "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$"
+                },
+                "targetsUrl": {
+                  "type": "string",
+                  "description": "The router whose targets make observe scrapes",
+                  "maxLength": 256,
+                  "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$"
+                }
+              },
+              "default": {},
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "knownHosts",
+            "secretsFile",
+            "hosts",
+            "router",
+            "package"
+          ],
           "additionalProperties": false
         },
         "until": {
@@ -1653,14 +2444,10 @@
         }
       },
       "required": [
-        "images",
+        "controlTokenSecret",
         "engines",
-        "slo",
-        "firstTokenMarginS",
-        "profiling",
-        "calibration",
-        "fabric",
-        "controlTokenSecret"
+        "images",
+        "slo"
       ],
       "additionalProperties": false
     },

@@ -185,8 +185,15 @@ def values_schema() -> dict:
     """The JSON schema of a chart's `fleet` value: a fleet's `spec`, which Helm checks before
     it renders. Helm cannot run CEL, so the API server checks those rules when it stores the
     fleet, and every object refuses fields the schema does not name, as `kubectl --validate`
-    does."""
-    return dict(_json_schema(copy.deepcopy(fleet_resource.SCHEMA["properties"]["spec"])))
+    does. The chart installs a fleet on Kubernetes, so the fields the API server's rules
+    require there are required here too."""
+    schema = dict(_json_schema(copy.deepcopy(fleet_resource.SCHEMA["properties"]["spec"])))
+    for field in fleet_resource.KUBERNETES_REQUIRED_FIELDS:
+        node = schema
+        for name in field.removeprefix("spec.").split("."):
+            node["required"] = sorted({*node.get("required", ()), name})
+            node = node["properties"][name]
+    return schema
 
 
 def chart_values_schema() -> str:

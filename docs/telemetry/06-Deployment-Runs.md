@@ -85,7 +85,7 @@ After each `narwhal deploy run`, whether it passed, failed or was interrupted, t
 | Field | Content |
 | --- | --- |
 | `schema`, `schema_version` | `narwhal.deployment-status` and `1` |
-| `fleet`, `target`, `run_id` | `NARWHAL_FLEET_NAME`, or on Kubernetes the chart's `monitoring.fleet`, which defaults to the release name; the deployment target such as `ssh`; and the run's ID |
+| `fleet`, `target`, `run_id` | `spec.ssh.monitoring.fleetName`, or on Kubernetes the chart's `monitoring.fleet`, which defaults to the release name; the deployment target such as `ssh`; and the run's ID |
 | `updated_at` | When a stage of the run last ended, Unix seconds |
 | `last_passed_at` | When the last run that passed every stage up to `monitoring`, or up to `trial` for a run with `--trial`, ended. A failed run keeps the previous value |
 | `qualified_at`, `profiled_at`, `calibrated_at` | When `preflight`, `profile` and `calibrate` last passed, or `null` |

@@ -17,7 +17,7 @@ def git(*args: str) -> bytes:
 def private_path(name: str) -> bool:
     path = PurePosixPath(name)
     return (
-        (path.name.startswith(".env") and path.name != ".env.example")
+        path.name.startswith(".env")
         or path.name == "engine.env"
         or name == "config/fleet.json"
         or name == "config/ssh.known_hosts"
@@ -40,8 +40,13 @@ def private_path(name: str) -> bool:
         )
         or (
             name.startswith("config/fleet.")
-            and name.endswith(".json")
-            and name != "config/fleet.example.json"
+            and name.endswith((".json", ".yaml"))
+            and name not in ("config/fleet.example.json", "config/fleet.example.yaml")
+        )
+        or (
+            name.startswith("config/")
+            and name.endswith(".secrets")
+            and name != "config/fleet.secrets.example"
         )
     )
 

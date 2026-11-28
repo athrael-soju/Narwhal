@@ -10,12 +10,12 @@ An open [deployment tunnel](../deploy/07-Serve-and-Measure.md#tunnelling-router-
 
 To open a monitoring tunnel:
 
-1. Open a terminal in the management checkout with the workstation `.env` loaded.
+1. Open a terminal in the management checkout, the directory that holds `config/`.
 2. Open the tunnel, with `--hosts` naming the inventory of the run's last passed `discover`, as in [Opening installed role shells](../deploy/02-Install.md#opening-installed-role-shells):
 
     ```bash
     H=runs/deploy/<run-id>/stages/discover/attempt-<n>/config/hosts.local.json
-    narwhal deploy tunnel --hosts "$H" --forward 13000:3000 --forward 19090:9090
+    narwhal deploy tunnel --fleet config/fleet.yaml --hosts "$H" --forward 13000:3000 --forward 19090:9090
     ```
 
     Without `--hosts`, the command reads `NARWHAL_HOSTS`, else `config/hosts.local.json`.
@@ -49,7 +49,7 @@ The Grafana `Prometheus` datasource and the readiness probes use the Prometheus 
 Tunnel to the `127.0.0.2` listeners:
 
 ```bash
-narwhal deploy tunnel --hosts "$H" --remote-address 127.0.0.2 \
+narwhal deploy tunnel --fleet config/fleet.yaml --hosts "$H" --remote-address 127.0.0.2 \
   --forward 13000:3000 --forward 19090:19090
 ```
 

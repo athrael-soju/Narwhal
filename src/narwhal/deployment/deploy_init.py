@@ -939,6 +939,7 @@ def kubernetes_init(
     model: str | None,
     *,
     engine_key: bool = False,
+    namespace: str | None = None,
 ) -> Written:
     """Derive a fleet from the cluster's nodes and write it at `out`, and its generated
     credentials as Secrets beside it, both at mode 0600."""
@@ -947,7 +948,6 @@ def kubernetes_init(
     logs = Path("runs") / f"init-{uuid.uuid4().hex}"
     derived = derive_kubernetes(env, hosts, model, logs)
     tree = fleet_spec(derived, engine_key=engine_key)
-    namespace = env.get(kubernetes_target.NAMESPACE, "")
     generated = {CONTROL_TOKEN_SECRET["name"]: (CONTROL_TOKEN_SECRET["key"], token_hex(32))}
     if engine_key:
         generated[API_KEY_SECRET["name"]] = (API_KEY_SECRET["key"], token_hex(32))
@@ -956,14 +956,20 @@ def kubernetes_init(
             "The engines run without an API key; give --engine-key to generate one and name "
             "its Secret in spec.engines.apiKeySecret"
         )
+    if not namespace:
+        derived.notes.append(
+            f"metadata.namespace holds {PLACEHOLDER}: set it to the fleet's namespace, or run "
+            "init again with --namespace"
+        )
     header = [
         "narwhal deploy init wrote this NarwhalFleet from the cluster's Node objects.",
         f"Set each {PLACEHOLDER}, then check it with narwhal deploy plan --target kubernetes "
         f"--fleet {out}.",
         f"Its Secrets are in {secrets_file}. Every field: {FLEET_PAGE}",
     ]
-    write_private(secrets_file, secret_text(namespace, generated).encode())
-    write_private(out, fleet_text(tree, namespace, header).encode())
+    write_private(secrets_file, secret_text(namespace or "", generated).encode())
+    # The fleet file names its namespace; without --namespace that is a placeholder too.
+    write_private(out, fleet_text(tree, namespace or PLACEHOLDER, header).encode())
     return Written(
         "kubernetes",
         out,
@@ -972,7 +978,7 @@ def kubernetes_init(
         tree.values,
         derived.notes,
         [
-            f"kubectl apply --namespace <namespace> -f {secrets_file}",
+            f"kubectl apply --namespace {namespace or '<namespace>'} -f {secrets_file}",
             f"narwhal deploy plan --target kubernetes --run runs/deploy/first-deploy --fleet {out}",
         ],
     )

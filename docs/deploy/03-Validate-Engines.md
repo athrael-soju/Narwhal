@@ -39,7 +39,7 @@ narwhal-engine: inspect-host: ports: the engine port 8000 at 0.0.0.0 is unavaila
 
 Free an unavailable port, restore a missing device or its permissions, or correct the input that set the launch record, then run again.
 
-When `NARWHAL_UCX_TCP_PORT_RANGE` lies inside the host's `net.ipv4.ip_local_port_range`, outgoing connections take ports of the range as their source ports. After an engine stops, those ports stay in TIME-WAIT for about a minute and cannot be bound. Reserve the range for listeners with `net.ipv4.ip_local_reserved_ports`, which needs root, or choose a range outside `ip_local_port_range`. `narwhal deploy package` has already checked the fleet's `hardware` fields against the launch records, as [Building the deployment package](02-Install.md#building-the-deployment-package) describes, so an inspection that passes on every host ties them to the hosts.
+When an engine's UCX TCP port range, `ucxTcpPortRange` in `spec.engines.ports` or its own `ports`, lies inside the host's `net.ipv4.ip_local_port_range`, outgoing connections take ports of the range as their source ports. After an engine stops, those ports stay in TIME-WAIT for about a minute and cannot be bound. Reserve the range for listeners with `net.ipv4.ip_local_reserved_ports`, which needs root, or choose a range outside `ip_local_port_range`. `narwhal deploy package` has already checked the fleet's `hardware` fields against the launch records, as [Building the deployment package](02-Install.md#building-the-deployment-package) describes, so an inspection that passes on every host ties them to the hosts.
 
 ## Preparing, checking, and starting each engine
 
@@ -65,13 +65,13 @@ The launcher builds one launch plan per engine with these properties:
 | Cache events                  | Published by the engine over private IPC sockets under `/tmp/narwhal-<uid>/` while prefix caching and `runtime.kv_events` are on                                                                                                            |
 | Cache event opt-out           | [Prefix caching and cache events documentation](../configuration/05-Engine-Launch.md#prefix-caching-and-cache-events)                                                                                                                       |
 
-For the [capacity trial](07-Serve-and-Measure.md#running-the-initial-capacity-trial), turn prefix caching off by setting `NARWHAL_PREFIX_CACHING=false` in `.env`. `narwhal deploy run --trial` refuses to run the trial otherwise. The variable is a discovery input, so changing it on a running fleet repeats discovery and every stage after it.
+For the [capacity trial](07-Serve-and-Measure.md#running-the-initial-capacity-trial), turn prefix caching off with a `NARWHAL_PREFIX_CACHING` entry of `"false"` in `spec.engines.launch`. `narwhal deploy run --trial` refuses to run the trial otherwise. The entry is a discovery input, so changing it on a running fleet repeats discovery and every stage after it.
 
-For a separate tokenizer at `PATH`, set `NARWHAL_TOKENIZER=PATH` in `.env`.
+For a separate tokenizer at `PATH`, add a `NARWHAL_TOKENIZER` entry with value `PATH` to `spec.engines.launch`.
 
 `launch.json` holds the immutable image, the complete serving command, the mounts and device mappings, the endpoint, the application revision and the source hashes.
 
-For a GGUF model, `prepare` checks the file against `NARWHAL_MODEL_SHA256` and records its SHA-256 as `model_sha256` in `launch.json`. `check` and `start` refuse the file if it changes, becomes a symbolic link, or leaves `NARWHAL_MODEL_DIR`.
+For a GGUF model, `prepare` checks the file against `spec.engines.model.fileSha256`, or the SHA-256 discovery recorded, and records its SHA-256 as `model_sha256` in `launch.json`. `check` and `start` refuse the file if it changes, becomes a symbolic link, or leaves the model directory.
 
 `engine-check` checks the image and the plan, and returns `checked.json` and `image-check.log`:
 
@@ -174,7 +174,7 @@ The group's representative is its lowest-numbered role.
 
 `cache-groups` runs once on the workstation after every `cache-capture` or `transfer-measure`. It reads the launch records that discovery wrote, each role's discovery record from its `sources.runtime`, each role's packaged launch record, and each engine's `cache-layout.json` or `transfer.json` from its attempt, and writes `cache-groups.json` to its attempt.
 
-To run it alone, copy each engine's `cache-layout.json` to the workstation and, with `config/deployment.env` loaded, pass one file for every engine role and the package directory:
+To run it alone, copy each engine's `cache-layout.json` to the workstation and pass one file for every engine role and the package directory. It reads the launch records from the `--config` directory:
 
 ```bash
 narwhal deploy cache-groups --run runs/deployment-env/first-deploy --out runs/cache-groups/first-deploy \
@@ -182,7 +182,7 @@ narwhal deploy cache-groups --run runs/deployment-env/first-deploy --out runs/ca
   --cache-layout engine-2=runs/cache-layouts/engine-2.json
 ```
 
-On SGLang, pass `--transfer-record engine-<n>=<path>` instead, with the `transfer.json` that [`narwhal deploy transfer-measure`](04-Qualify-Fabric.md#measuring-kv-handoffs) wrote for the role, such as `runs/transfer-measure/first-deploy/engine-1/transfer.json`. Alone, the command reads the launch records from `NARWHAL_LAUNCH_CONFIG`. Every cache layout and transfer record names the SHA-256 of the packaged launch record its engine was prepared from, and the command refuses one that names another. It also refuses a role without the file its engine needs, a file for a role that has none, a packaged record that differs from the launch records, a cache layout that lacks a TP rank or was captured from another image or model configuration, and an `--out` directory that already holds `cache-groups.json`.
+On SGLang, pass `--transfer-record engine-<n>=<path>` instead, with the `transfer.json` that [`narwhal deploy transfer-measure`](04-Qualify-Fabric.md#measuring-kv-handoffs) wrote for the role, such as `runs/transfer-measure/first-deploy/engine-1/transfer.json`. Alone, the command reads the launch records from `engine-launch.local.json` in the `--config` directory. Every cache layout and transfer record names the SHA-256 of the packaged launch record its engine was prepared from, and the command refuses one that names another. It also refuses a role without the file its engine needs, a file for a role that has none, a packaged record that differs from the launch records, a cache layout that lacks a TP rank or was captured from another image or model configuration, and an `--out` directory that already holds `cache-groups.json`.
 
 It prints one line per group, such as:
 

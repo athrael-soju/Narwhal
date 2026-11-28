@@ -25,8 +25,12 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..contracts import API_GROUP as GROUP
-from . import fabric, model_fetch
+from ..observability.stack.make_targets import DEFAULT_FLEET
+from ..profiling.calibration import MIN_SAMPLES_PER_GROUP
+from . import fabric, model_fetch, router_settings
 from .deploy import CALIBRATION, MARGIN, PROFILE, SLO
+from .deploy_graph import DEPLOY_GRAPH
+from .hosts import STAGE_LIMITS
 from .kubernetes_graph import KUBERNETES_GRAPH
 from .launch_engine.kubernetes import (
     API_KEY_SECRET_ENV,
@@ -81,6 +85,12 @@ ENGINE_NODES_READY = "EngineNodesReady"
 CONDITIONS = (READY, RECONCILING, STALLED, STOPPED, ENGINE_NODES_READY)
 STAGE_CONDITION = f"stage.{GROUP}/"
 STAGES = KUBERNETES_GRAPH.order()
+# The stages spec.timeouts.stages may limit: those of both targets, and the SSH target's
+# status and down commands.
+TIMEOUT_STAGES = (
+    *STAGES,
+    *sorted((set(DEPLOY_GRAPH.order()) | set(STAGE_LIMITS)) - set(STAGES)),
+)
 
 
 def stage_condition(stage: str) -> str:
@@ -139,7 +149,7 @@ LAUNCH_REFUSED = (
     r"|KV_SIDE_CHANNEL_PORT|UCX_TCP_PORT_RANGE"
     r"|MODEL_(TREE_SHA256|PATH|SHA256|DIR|SOURCE(_.*)?)|URL|ATTESTATION_URL|IP|FABRIC_.*|RDMA_.*"
     r"|RUN_DIR|ROUTER_.*|TTFT_S|TPOT_S|FIRST_TOKEN_MARGIN_S|PROFILE_.*|CALIBRATION_.*"
-    r"|STAGE_.*|TRIAL_.*|SSH.*|HOSTS|FLEET|LAUNCH_CONFIG|WHEEL.*|REQUIREMENTS.*|TOOLS_COMMIT"
+    r"|STAGE_.*|TRIAL_.*|SSH.*|HOSTS|FLEET(_.*)?|LAUNCH_CONFIG|WHEEL.*|REQUIREMENTS.*|TOOLS_COMMIT"
     r"|DEPLOYMENT_.*|ROLE|POD_.*|NODE_NAME"
     # A credential: a word that only credentials use, anywhere in the name, or a word that
     # names one as a whole segment, with any prefix and any suffix such as _FILE.
@@ -247,6 +257,7 @@ def _object(
     *,
     required: Sequence[str] = (),
     rules: Sequence[dict] = (),
+    default: Mapping[str, Any] | None = None,
 ) -> dict:
     node: dict[str, Any] = {
         "type": "object",
@@ -255,6 +266,9 @@ def _object(
     }
     if required:
         node["required"] = list(required)
+    if default is not None:
+        # An empty object, so the API server and the SSH target fill in its fields' defaults.
+        node["default"] = dict(default)
     if rules:
         node["x-kubernetes-validations"] = list(rules)
     return node
@@ -283,17 +297,26 @@ def _array(
     return node
 
 
-def _decimal(description: str, *, positive: bool = True, at_least_one: bool = False) -> dict:
+def _decimal(
+    description: str,
+    *,
+    positive: bool = True,
+    at_least_one: bool = False,
+    default: str | None = None,
+) -> dict:
     rules = []
     if at_least_one:
         rules.append(_rule("double(self) >= 1.0", "must be at least 1"))
     elif positive:
         rules.append(_rule("double(self) > 0.0", "must be greater than 0"))
-    return _string(description, 16, pattern=_DECIMAL, rules=rules)
+    return _string(description, 16, pattern=_DECIMAL, rules=rules, default=default)
 
 
-def _lengths(description: str) -> dict:
-    return _array(description, _integer("A token count", 1, 10_000_000), 64, min_items=1)
+def _lengths(description: str, *, default: Sequence[int] | None = None) -> dict:
+    node = _array(description, _integer("A token count", 1, 10_000_000), 64, min_items=1)
+    if default is not None:
+        node["default"] = list(default)
+    return node
 
 
 # Kubernetes reserves the kubernetes.io and k8s.io domains.
@@ -447,7 +470,30 @@ PORTS_IN_RANGE = (
 )
 
 
-def _ports(description: str, *, required: bool) -> dict:
+# The default ports of engine n, the first engine being 1, where neither engines.ports nor the
+# engine's own entry sets one: engines that share a host or node never take each other's.
+DEFAULT_PORT_BASES = {"engine": 8000, "attestation": 9000, "sideChannel": 5600}
+DEFAULT_UCX_BASE = 20000
+DEFAULT_UCX_SPAN = 100
+
+
+def default_ports(engine: int) -> dict[str, Any]:
+    """The ports engine `engine` (from 1) takes where no field sets them."""
+    low = DEFAULT_UCX_BASE + DEFAULT_UCX_SPAN * (engine - 1)
+    return {
+        **{name: base + engine for name, base in DEFAULT_PORT_BASES.items()},
+        "ucxTcpPortRange": f"{low}-{low + DEFAULT_UCX_SPAN - 1}",
+    }
+
+
+_PORT_DEFAULTS = (
+    "Engine n, the first being 1, takes by default engine port 8000+n, attestation port "
+    "9000+n, side channel port 5600+n and the UCX TCP ports from 20000+100(n-1) for 100 ports, "
+    "so engines that share a host never share a port"
+)
+
+
+def _ports(description: str) -> dict:
     fields = {
         "engine": _integer("The engine's HTTP port", 1, 65535),
         "attestation": _integer("The attestation sidecar's HTTP port", 1, 65535),
@@ -460,27 +506,20 @@ def _ports(description: str, *, required: bool) -> dict:
             "LOW-HIGH, the ports UCX TCP listeners take", 11, pattern=_PORT_RANGE
         ),
     }
-    if not required:
-        # An engine's own ports may override some of engines.ports, so the controller checks
-        # the ports it resolves; the rule checks those this entry sets.
-        held = ", ".join(f"has(self.{name}) ? self.{name} : -1" for name in _SINGLE_PORTS)
-        return _object(
-            description,
-            fields,
-            rules=[_rule(f"!has(self.ucxTcpPortRange) || [{held}].{_OUTSIDE}", PORTS_IN_RANGE)],
-        )
-    ports = ", ".join(f"self.{name}" for name in _SINGLE_PORTS)
+    # Either level may set some of the ports and leave the others to the engine's own entry or
+    # the defaults, so the controller and the SSH target check the ports they resolve; the
+    # rules check those this object sets.
+    held = ", ".join(f"has(self.{name}) ? self.{name} : -1" for name in _SINGLE_PORTS)
+    pairs = [("engine", "attestation"), ("engine", "sideChannel"), ("attestation", "sideChannel")]
+    distinct = " && ".join(
+        f"(!has(self.{a}) || !has(self.{b}) || self.{a} != self.{b})" for a, b in pairs
+    )
     return _object(
         description,
         fields,
-        required=list(fields),
         rules=[
-            _rule(
-                "self.engine != self.attestation && self.engine != self.sideChannel "
-                "&& self.attestation != self.sideChannel",
-                "the engine, attestation and side channel ports must differ",
-            ),
-            _rule(f"[{ports}].{_OUTSIDE}", PORTS_IN_RANGE),
+            _rule(distinct, "the engine, attestation and side channel ports must differ"),
+            _rule(f"!has(self.ucxTcpPortRange) || [{held}].{_OUTSIDE}", PORTS_IN_RANGE),
         ],
     )
 
@@ -545,48 +584,75 @@ _FETCH = _object(
     ],
 )
 
+_FABRIC_INTERFACE = r"^[^\s/:\x00-\x1f\x7f-\x9f]+$"
+
+
+def _rdma(description: str) -> dict:
+    return _object(
+        description,
+        {
+            "gidIndex": _integer("The GID index of the HCA port", 0, 255),
+            "roceMode": _string(
+                "v2 or v1 for RoCE, or infiniband for a native InfiniBand port",
+                16,
+                enum=["v2", "v1", "infiniband"],
+            ),
+        },
+    )
+
+
 _NODE = _object(
-    "One engine: the node its pod runs on, in role order, so the first entry is engine-1. "
-    "Two engines may share a node, each with its own ports.",
+    "One engine, in role order, so the first entry is engine-1: the host or node it runs on. "
+    "Two engines may share a host or node, each with its own ports.",
     {
-        "node": _string("The Kubernetes node's name", 253, pattern=_DNS_SUBDOMAIN),
+        "node": _string(
+            "On SSH hosts, the name of the engine's host in spec.ssh.hosts; on Kubernetes, the "
+            "node its pod runs on",
+            253,
+            pattern=_DNS_SUBDOMAIN,
+        ),
         "fabricInterface": _string(
-            "The network interface that carries the engine's KV transfers",
+            "The network interface that carries this engine's KV transfers, in place of "
+            "engines.fabricInterface",
             15,
-            pattern=r"^[^\s/:\x00-\x1f\x7f-\x9f]+$",
+            pattern=_FABRIC_INTERFACE,
         ),
-        "rdma": _object(
-            "The RDMA port settings of a ucx_rdma engine",
-            {
-                "gidIndex": _integer("The GID index of the HCA port", 0, 255),
-                "roceMode": _string(
-                    "v2 or v1 for RoCE, or infiniband for a native InfiniBand port",
-                    16,
-                    enum=["v2", "v1", "infiniband"],
-                ),
-            },
-        ),
+        "rdma": _rdma("This engine's RDMA port settings, in place of engines.rdma"),
         "ports": _ports(
-            "This engine's ports in place of engines.ports. Engine pods run on the node's host "
-            "network, so engines that share a node need ports no other engine there uses, which "
-            "the controller checks.",
-            required=False,
+            "This engine's ports in place of engines.ports. Engines that share a host or node "
+            "need ports no other engine there uses: engine pods run on the node's host network, "
+            "and the controller checks them"
         ),
     },
-    required=["node", "fabricInterface"],
+    required=["node"],
 )
 
+# The digest forms an SSH host's engine image may take: an image ID, or a registry digest. A
+# cluster pulls the image, so it needs a registry digest.
+_ENGINE_IMAGE = r"^(sha256:[0-9a-f]{64}|[^\s@\x00-\x1f\x7f-\x9f]+@sha256:[0-9a-f]{64})$"
+# The HAProxy image the shipped configuration is checked with, by takeover_check.
+HAPROXY_IMAGE = (
+    "haproxy:3.2-alpine@sha256:7816a9801a6846b912bc37e48529808e2fa87c3c47992441940f68e393ebcfeb"
+)
+GPU_RESOURCE = "nvidia.com/gpu"
+
 _ENGINES = _object(
-    "The engine pods",
+    "The engines",
     {
-        "image": _string("The engine image by registry digest", 512, pattern=_DIGEST),
+        "image": _string(
+            "The engine image: on SSH hosts its image ID, sha256:<hex>, or a registry digest; on "
+            "Kubernetes a registry digest, <repository>@sha256:<hex>",
+            512,
+            pattern=_ENGINE_IMAGE,
+        ),
         "model": _object(
             "The checkpoint the engines serve",
             {
                 "name": _string("The served model name", 256, min_length=1, pattern=_PRINTABLE),
                 "treeSha256": _string("The checkpoint's model_tree_sha256", 64, pattern=_SHA256),
                 "file": _string(
-                    "For an engine that serves one model file, its path in the model volume",
+                    "For an engine that serves one model file, its path below spec.ssh.modelDir "
+                    "on SSH hosts, or in the model volume on Kubernetes",
                     1024,
                     # Relative and normalised: no leading, doubled or trailing slash.
                     pattern=r"^[^/\x00-\x1f\x7f-\x9f]+(/[^/\x00-\x1f\x7f-\x9f]+)*$",
@@ -608,6 +674,7 @@ _ENGINES = _object(
                     "The GPU device plugin's extended resource name, <domain>/<name>",
                     316,
                     pattern=_RESOURCE,
+                    default=GPU_RESOURCE,
                     rules=[_UNRESERVED],
                 ),
                 "rdma": _string(
@@ -625,7 +692,7 @@ _ENGINES = _object(
                     pattern=_DNS_SUBDOMAIN,
                 ),
             },
-            required=["gpu"],
+            default={},
             rules=[
                 _rule(
                     "!has(self.rdma) || self.gpu != self.rdma",
@@ -633,9 +700,19 @@ _ENGINES = _object(
                 )
             ],
         ),
+        "fabricInterface": _string(
+            "The network interface that carries every engine's KV transfers, unless its entry "
+            "of nodes sets its own",
+            15,
+            pattern=_FABRIC_INTERFACE,
+        ),
+        "rdma": _rdma(
+            "The RDMA port settings of every ucx_rdma engine, unless its entry of nodes sets its "
+            "own"
+        ),
         "ports": _ports(
-            "The ports each engine pod serves on, unless its entry of nodes sets its own",
-            required=True,
+            "The ports every engine serves on, unless its entry of nodes sets its own. "
+            + _PORT_DEFAULTS
         ),
         "nodes": _array("The engines, one entry each", _NODE, MAX_ENGINES, min_items=2),
         "apiKeySecret": _object(
@@ -648,18 +725,33 @@ _ENGINES = _object(
         ),
         "launch": _LAUNCH,
     },
-    required=["image", "model", "modelVolume", "resources", "ports", "nodes"],
+    required=["image", "model", "nodes"],
+    rules=[
+        _rule(
+            "has(self.fabricInterface) || self.nodes.all(n, has(n.fabricInterface))",
+            "set engines.fabricInterface, or fabricInterface in every entry of engines.nodes",
+        )
+    ],
 )
 
 _IMAGES = _object(
-    "The third-party images the fleet runs besides the engine's, each by registry digest. The "
-    "routers, gate Jobs and attestation sidecars run the controller's own image, which the "
-    "narwhal chart's images.narwhal pins",
+    "The third-party images the fleet runs besides the engine's. The routers, gate Jobs and "
+    "attestation sidecars run the controller's own image on Kubernetes, which the narwhal "
+    "chart's images.narwhal pins",
     {
-        "haproxy": _string("The HAProxy image", 512, pattern=_DIGEST),
-        "fabric": _string("The image the fabric Jobs run ib_write_bw from", 512, pattern=_DIGEST),
+        "haproxy": _string(
+            "The HAProxy image of a router pair, by registry digest, or on SSH hosts by image ID",
+            512,
+            pattern=_ENGINE_IMAGE,
+            default=HAPROXY_IMAGE,
+        ),
+        "fabric": _string(
+            "The image the fabric Jobs run iperf3 and ib_write_bw from, by registry digest",
+            512,
+            pattern=_DIGEST,
+        ),
     },
-    required=["haproxy", "fabric"],
+    default={},
 )
 
 _SLO = _object(
@@ -667,58 +759,92 @@ _SLO = _object(
     {
         "ttftS": _decimal("The time-to-first-token target"),
         "tpotS": _decimal("The time-per-output-token target"),
-        "routerOverheadS": _decimal("The router's own share of each request", positive=False),
+        "routerOverheadS": _decimal(
+            "The router's own share of each request, which router-start measures",
+            positive=False,
+            default="0.05",
+        ),
     },
-    required=["ttftS", "tpotS", "routerOverheadS"],
+    required=["ttftS", "tpotS"],
 )
 
 _PROFILING = _object(
-    "The profiling sweep",
+    "The profiling sweep. The sweep drops the lengths that do not fit an engine's live context",
     {
-        "prefillLens": _lengths("The prompt lengths of the prefill sweep"),
-        "decodeInputLens": _lengths("The input lengths of the decode sweep"),
-        "decodeConcurrency": _lengths("The concurrency levels of the decode sweep"),
-        "warmupRequests": _integer("Requests sent before measuring", 0, 100_000),
+        "prefillLens": _lengths(
+            "The prompt lengths of the prefill sweep",
+            default=(1024, 1300, 2300, 4096, 4300, 8192, 8300, 12300),
+        ),
+        "decodeInputLens": _lengths(
+            "The input lengths of the decode sweep", default=(512, 4096, 8192)
+        ),
+        "decodeConcurrency": _lengths(
+            "The concurrency levels of the decode sweep; narwhal-profile's own by default"
+        ),
+        "warmupRequests": _integer("Requests sent before measuring", 0, 100_000, default=2),
     },
-    required=["prefillLens", "decodeInputLens", "warmupRequests"],
+    default={},
 )
 
 _CALIBRATION = _object(
     "The first-token calibration",
     {
-        "inputTokens": _lengths("The input lengths calibration measures"),
-        "samples": _integer(
-            "Samples per group, at least the 100 that preflight accepts", 100, 100_000
+        "inputTokens": _lengths(
+            "The input lengths calibration measures. The longest must leave two output tokens "
+            "within every engine's live context",
+            default=(256, 1024, 4096),
         ),
-        "observationTimeoutS": _decimal("Seconds calibration waits for one observation"),
+        "samples": _integer(
+            "Samples per group, at least the 100 that preflight accepts",
+            MIN_SAMPLES_PER_GROUP,
+            100_000,
+            default=MIN_SAMPLES_PER_GROUP,
+        ),
+        "observationTimeoutS": _decimal(
+            "Seconds calibration waits for one observation", default="20"
+        ),
     },
-    required=["inputTokens", "samples", "observationTimeoutS"],
+    default={},
 )
 
 _FABRIC = _object(
-    "Fabric qualification",
+    "Fabric qualification. The default workload sizes each edge for one handoff of 1024 prompt "
+    "tokens a second; set the workload you serve",
     {
         "workload": _object(
             "The workload the fabric budget sizes each edge for",
             {
-                "promptTokens": _integer("Prompt tokens per KV handoff", 1, 10_000_000),
+                "promptTokens": _integer(
+                    "Prompt tokens per KV handoff", 1, 10_000_000, default=1024
+                ),
                 "handoffsPerS": _decimal(
                     "Peak remote KV handoffs per second on each directed edge, for each source "
-                    "cache group"
+                    "cache group",
+                    default="1",
                 ),
-                "burst": _integer("Handoffs in a burst", 1, 1_000_000),
-                "transferBudgetS": _decimal("Seconds in which one burst must transfer"),
-                "headroom": _decimal("Multiplier on the required rate", at_least_one=True),
+                "burst": _integer("Handoffs in a burst", 1, 1_000_000, default=1),
+                "transferBudgetS": _decimal(
+                    "Seconds in which one burst must transfer", default="1"
+                ),
+                "headroom": _decimal(
+                    "Multiplier on the required rate", at_least_one=True, default="1.25"
+                ),
             },
-            required=["promptTokens", "handoffsPerS", "burst", "transferBudgetS", "headroom"],
+            default={},
         ),
-        "testPort": _integer("The TCP port the fabric test listens on", 1, 65535),
+        "testPort": _integer(
+            "The TCP port the fabric test listens on at each destination. The firewall between "
+            "the fabric addresses must allow it",
+            1,
+            65535,
+            default=5201,
+        ),
     },
-    required=["workload", "testPort"],
+    default={},
 )
 
 _ROUTERS = _object(
-    "The router pair",
+    "The router pair on Kubernetes",
     {
         "storageClassName": _string(
             "The storage class of a PersistentVolumeClaim for each router's journal and "
@@ -742,7 +868,7 @@ _ROUTERS = _object(
 )
 
 _HAPROXY = _object(
-    "The HAProxy load balancer in front of the routers",
+    "The HAProxy load balancer in front of the routers on Kubernetes",
     {
         "replicas": _integer(
             "HAProxy pods. By default, one for each node the engines run on, at most "
@@ -762,10 +888,237 @@ _TIMEOUTS = _object(
         "defaultSeconds": _integer("Every stage's limit", 1, WEEK_SECONDS),
         "stages": _object(
             "One stage's limit, by stage name",
-            {stage: _integer(f"The {stage} stage's limit", 1, WEEK_SECONDS) for stage in STAGES},
+            {
+                stage: _integer(f"The {stage} stage's limit", 1, WEEK_SECONDS)
+                for stage in TIMEOUT_STAGES
+            },
         ),
     },
 )
+
+# SSH hosts.
+
+_DESTINATION = r"^[^-\s\x00-\x1f\x7f-\x9f][^\s\x00-\x1f\x7f-\x9f]*$"
+_HOST_NAME = rf"^{_DNS_LABEL}$"
+_ORIGIN = r"^http://[^\s/\x00-\x1f\x7f-\x9f]+/?$"
+_PATH = r"^[^\x00-\x1f\x7f-\x9f]+$"
+
+
+def _path(description: str) -> dict:
+    return _string(description, 4096, min_length=1, pattern=_PATH)
+
+
+def _origin(description: str) -> dict:
+    return _string(description, 256, pattern=_ORIGIN)
+
+
+def _role_host(description: str, *, url: str, required: Sequence[str] = ("url",)) -> dict:
+    return _object(
+        description,
+        {
+            "host": _string("The name of the host in spec.ssh.hosts", 63, pattern=_HOST_NAME),
+            "url": _origin(url),
+        },
+        required=required,
+    )
+
+
+_SSH_ENGINE = _object(
+    "One engine's own settings on its host, by engine number",
+    {
+        "engine": _integer("The engine's number: 1 for the first entry of engines.nodes", 1, 64),
+        "modelDir": _path("The checkpoint directory on this engine's host"),
+        "runDir": _path("An existing directory on this engine's host"),
+        "address": _string(
+            "The fabric address, when the interface has several global addresses",
+            45,
+            pattern=r"^[0-9A-Fa-f:.]+$",
+        ),
+        "url": _origin("The engine's URL, when it is reachable at another address or port"),
+        "attestationUrl": _string(
+            "The attestation sidecar's URL, http://HOST:PORT/v1/attestation, when it is "
+            "reachable at another address or port",
+            256,
+            pattern=r"^http://[^\s/\x00-\x1f\x7f-\x9f]+/v1/attestation$",
+        ),
+    },
+    required=["engine"],
+)
+
+_SSH = _object(
+    "SSH hosts only: the hosts, how the workstation reaches them, the router pair, the "
+    "release they install and the monitoring stack. The fleet controller ignores it. Relative "
+    "paths are relative to the directory narwhal deploy runs in",
+    {
+        "knownHosts": _path(
+            "The known-hosts file with the verified key of every host and of the jump host. "
+            "narwhal deploy checks each key against it and never writes to it"
+        ),
+        "jump": _string(
+            "The one jump host every connection goes through, an alias or user@host. It "
+            "authenticates with a key or the SSH agent",
+            253,
+            pattern=_DESTINATION,
+        ),
+        "secretsFile": _path(
+            "The file that holds the router control token, the engine API key, the fleet "
+            "control token and the SSH passwords. It must be a regular file the user owns, "
+            "readable by nobody else, mode 0600 or 0400"
+        ),
+        "hosts": _array(
+            "The hosts. Engines, routers and the load balancer that name one host share it",
+            _object(
+                "One host",
+                {
+                    "name": _string(
+                        "The host's name, which engines.nodes[].node and the router fields use",
+                        63,
+                        pattern=_HOST_NAME,
+                    ),
+                    "destination": _string(
+                        "The SSH destination: an alias of your SSH config, user@host, or "
+                        "ssh://user@host:port",
+                        253,
+                        pattern=_DESTINATION,
+                    ),
+                },
+                required=["name", "destination"],
+            ),
+            MAX_ENGINES + 3,
+            min_items=1,
+            map_keys=["name"],
+        ),
+        "router": _role_host(
+            "The primary router. Its host is the host of engine-1 by default",
+            url="http://HOST:PORT the router binds. With a standby, the standby and the load "
+            "balancer reach it there, so HOST is not a loopback address",
+        ),
+        "standby": _role_host(
+            "The standby router of a router pair, on another host than the primary's. Without "
+            "it, the fleet runs one router with no failover",
+            url="http://HOST:PORT the standby router binds",
+            required=("host", "url"),
+        ),
+        "loadBalancer": _role_host(
+            "The HAProxy load balancer of a router pair. Its host is the primary router's by "
+            "default",
+            url="http://HOST:PORT HAProxy binds, the origin clients use",
+        ),
+        "lease": _object(
+            "The router pair's lease",
+            {
+                "path": _string(
+                    "Absolute path of the lease file, in a directory that both router hosts "
+                    "mount at that path from shared storage",
+                    4096,
+                    pattern=r"^(/[A-Za-z0-9_][A-Za-z0-9._-]*){2,}$",
+                ),
+            },
+            required=["path"],
+        ),
+        "package": _object(
+            "The Narwhal release every host installs",
+            {
+                "wheel": _path("The release wheel"),
+                "wheelSha256": _string("The wheel's SHA-256", 64, pattern=_SHA256),
+                "requirements": _path("The hash-checking lock of the wheel's dependencies"),
+                "requirementsSha256": _string("The lock's SHA-256", 64, pattern=_SHA256),
+            },
+            required=["wheel", "wheelSha256", "requirements", "requirementsSha256"],
+        ),
+        "modelDir": _path(
+            "The checkpoint directory on each engine host, which the engine mounts read-only. "
+            "Required unless every engine sets its own in spec.ssh.engines"
+        ),
+        "runDir": _path(
+            "An existing directory on each engine host. Required unless every engine sets its "
+            "own in spec.ssh.engines"
+        ),
+        "modelCache": _path(
+            "The workstation directory the model stage fetches spec.engines.model.fetch into "
+            f"before it streams the tree to each engine host. Defaults to "
+            f"{model_fetch.DEFAULT_CACHE}"
+        ),
+        "engines": _array(
+            "Settings of single engines on their hosts", _SSH_ENGINE, 64, map_keys=["engine"]
+        ),
+        "monitoring": _object(
+            "The monitoring stack on the primary router's host",
+            {
+                "fleetName": _string(
+                    "The fleet label of every series",
+                    63,
+                    pattern=r"^[a-z0-9][a-z0-9_.-]{0,62}$",
+                    default=DEFAULT_FLEET,
+                ),
+                "alertmanagerUrl": _string(
+                    "The Alertmanager Prometheus sends alerts to, http(s)://HOST:PORT with an "
+                    "optional path. Without one, alerts show only on the Prometheus alerts page",
+                    512,
+                    pattern=_PRINTABLE,
+                ),
+                "grafanaBindAddress": _string(
+                    "The address Grafana listens on", 64, pattern=_PRINTABLE
+                ),
+                "prometheusListenAddress": _string(
+                    "The address Prometheus listens on, which the capacity trial queries",
+                    64,
+                    pattern=_PRINTABLE,
+                ),
+                "targetsUrl": _string(
+                    "The router whose targets make observe scrapes", 256, pattern=_PRINTABLE
+                ),
+            },
+            default={},
+        ),
+    },
+    required=["knownHosts", "secretsFile", "hosts", "router", "package"],
+    rules=[
+        _rule(
+            "!has(self.standby) || (has(self.loadBalancer) && has(self.lease))",
+            "a router pair needs spec.ssh.loadBalancer and spec.ssh.lease",
+        )
+    ],
+)
+
+# The fields a fleet needs on Kubernetes besides those the schema requires everywhere. The API
+# server checks them, as CEL rules of spec; the SSH target does not read them.
+KUBERNETES_REQUIRED = (
+    ("has(self.engines.modelVolume)", "spec.engines.modelVolume is required on Kubernetes"),
+    ("has(self.controlTokenSecret)", "spec.controlTokenSecret is required on Kubernetes"),
+    ("has(self.images.fabric)", "spec.images.fabric is required on Kubernetes"),
+    (
+        "!self.engines.image.startsWith('sha256:')",
+        "a cluster pulls spec.engines.image, so name it by registry digest, not image ID",
+    ),
+    (
+        "!self.images.haproxy.startsWith('sha256:')",
+        "a cluster pulls spec.images.haproxy, so name it by registry digest, not image ID",
+    ),
+)
+# The fields the rules above require on Kubernetes, and every engine's interface unless
+# engines.fabricInterface gives it.
+KUBERNETES_REQUIRED_FIELDS = (
+    "spec.images.fabric",
+    "spec.engines.modelVolume",
+    "spec.controlTokenSecret",
+)
+# The fields only one target reads, by path. The reference page names the target of each; every
+# other field holds on both.
+TARGET_ONLY = {
+    "spec.ssh": "SSH",
+    "spec.engines.modelVolume": "Kubernetes",
+    "spec.engines.resources": "Kubernetes",
+    "spec.engines.apiKeySecret": "Kubernetes",
+    "spec.engines.model.fetch.tokenSecret": "Kubernetes",
+    "spec.images.fabric": "Kubernetes",
+    "spec.routers": "Kubernetes",
+    "spec.controlTokenSecret": "Kubernetes",
+    "spec.haproxy": "Kubernetes",
+    "spec.until": "Kubernetes",
+    "spec.stopped": "Kubernetes",
+    "spec.retainRuns": "Kubernetes",
+}
 
 _SPEC = _object(
     "The deployment inputs of the fleet",
@@ -774,7 +1127,21 @@ _SPEC = _object(
         "engines": _ENGINES,
         "slo": _SLO,
         "firstTokenMarginS": _decimal(
-            "Seconds the first-token deadline adds to the calibrated candidate"
+            "Seconds the first-token deadline adds to the calibrated candidate", default="0.1"
+        ),
+        "controller": router_settings.schema(
+            "controller",
+            "The role controller of the routers. A field left out keeps the router's default",
+        ),
+        "serving": router_settings.schema(
+            "serving",
+            "Admission, the queue, retries and request limits of the routers. A field left out "
+            "keeps the router's default",
+        ),
+        "recovery": router_settings.schema(
+            "recovery",
+            "How the routers take a failing engine out of placement and back. A field left out "
+            "keeps the router's default",
         ),
         "profiling": _PROFILING,
         "calibration": _CALIBRATION,
@@ -792,6 +1159,7 @@ _SPEC = _object(
         ),
         "haproxy": _HAPROXY,
         "timeouts": _TIMEOUTS,
+        "ssh": _SSH,
         "until": _string("The last stage to run; every stage by default", 63, enum=STAGES),
         "stopped": _boolean(
             "Stop the routers, HAProxy, engines and Jobs, keeping the volumes", default=False
@@ -800,23 +1168,15 @@ _SPEC = _object(
             "Run directories kept, the current one included", 1, MAX_RETAINED_RUNS, default=3
         ),
     },
-    required=[
-        "images",
-        "engines",
-        "slo",
-        "firstTokenMarginS",
-        "profiling",
-        "calibration",
-        "fabric",
-        "controlTokenSecret",
-    ],
+    required=["engines", "slo"],
     rules=[
+        *(_rule(rule, message) for rule, message in KUBERNETES_REQUIRED),
         _rule(
-            "!has(self.engines.apiKeySecret) || "
+            "!has(self.engines.apiKeySecret) || !has(self.controlTokenSecret) || "
             "self.engines.apiKeySecret.name != self.controlTokenSecret.name || "
             "self.engines.apiKeySecret.key != self.controlTokenSecret.key",
             SHARED_SECRET,
-        )
+        ),
     ],
 )
 
@@ -1015,6 +1375,99 @@ def crd() -> dict:
     }
 
 
+# The schema outside an API server: the SSH target reads a fleet file no API server checked.
+
+
+def with_defaults(value: Any, schema: Mapping[str, Any] = SCHEMA) -> Any:
+    """`value` with the schema's defaults filled in, as the API server fills them in: a field
+    that is absent takes its default, and an object the default creates takes its fields'.
+    """
+    if isinstance(value, Mapping) and schema.get("type", "object") == "object":
+        filled = dict(value)
+        for name, child in (schema.get("properties") or {}).items():
+            if name not in filled and "default" in child:
+                filled[name] = json.loads(json.dumps(child["default"]))
+            if name in filled:
+                filled[name] = with_defaults(filled[name], child)
+        return filled
+    if isinstance(value, list) and schema.get("type") == "array":
+        return [with_defaults(item, schema["items"]) for item in value]
+    return value
+
+
+_TYPES: dict[str, tuple[type, ...]] = {
+    "string": (str,),
+    "integer": (int,),
+    "boolean": (bool,),
+    "object": (dict,),
+    "array": (list,),
+}
+
+
+def structural_problems(
+    value: Any, schema: Mapping[str, Any] = SCHEMA, path: str = ""
+) -> list[str]:
+    """What the schema's structure refuses in `value`, by field: unknown fields, missing
+    required fields, types, bounds, patterns and choices. The CEL rules are the API server's;
+    the SSH target checks what they check from the variables `ssh_env` gives.
+    """
+    where = path or "the fleet"
+    kind = schema.get("type")
+    if kind is not None:
+        valid = isinstance(value, _TYPES[kind]) and not (
+            kind == "integer" and isinstance(value, bool)
+        )
+        if not valid:
+            return [f"{where} must be {'an' if kind[0] in 'aeiou' else 'a'} {kind}"]
+    problems: list[str] = []
+    if isinstance(value, dict):
+        properties = schema.get("properties")
+        extra = schema.get("additionalProperties")
+        if "maxProperties" in schema and len(value) > schema["maxProperties"]:
+            problems.append(f"{where} holds at most {schema['maxProperties']} entries")
+        problems.extend(
+            f"set {path + '.' if path else ''}{name}"
+            for name in schema.get("required") or []
+            if name not in value
+        )
+        for name, item in value.items():
+            child_path = f"{path}.{name}" if path else str(name)
+            if properties is not None and name in properties:
+                problems.extend(structural_problems(item, properties[name], child_path))
+            elif isinstance(extra, Mapping):
+                problems.extend(structural_problems(item, extra, child_path))
+            elif properties is not None:
+                problems.append(f"{child_path} is no field of a {KIND}")
+    elif isinstance(value, list):
+        if len(value) < schema.get("minItems", 0):
+            problems.append(f"{where} needs at least {schema['minItems']} items")
+        if "maxItems" in schema and len(value) > schema["maxItems"]:
+            problems.append(f"{where} holds at most {schema['maxItems']} items")
+        keys = schema.get("x-kubernetes-list-map-keys") or []
+        seen: set[tuple] = set()
+        for index, item in enumerate(value):
+            problems.extend(structural_problems(item, schema["items"], f"{path}[{index}]"))
+            if keys and isinstance(item, dict):
+                found = tuple(json.dumps(item.get(key)) for key in keys)
+                if found in seen:
+                    problems.append(f"{path}[{index}] repeats {', '.join(keys)} of an earlier item")
+                seen.add(found)
+    elif isinstance(value, str):
+        if len(value) > schema.get("maxLength", len(value)):
+            problems.append(f"{where} holds at most {schema['maxLength']} characters")
+        if len(value) < schema.get("minLength", 0):
+            problems.append(f"{where} holds at least {schema['minLength']} characters")
+        if "pattern" in schema and not re.search(schema["pattern"], value):
+            problems.append(f"{where}: {value!r} is not of the form the field takes")
+        if "enum" in schema and value not in schema["enum"]:
+            problems.append(f"{where} must be one of {', '.join(schema['enum'])}")
+    elif isinstance(value, int) and not isinstance(value, bool):
+        low, high = schema.get("minimum"), schema.get("maximum")
+        if (low is not None and value < low) or (high is not None and value > high):
+            problems.append(f"{where} must lie from {low} to {high}")
+    return problems
+
+
 # Spec to variables.
 
 
@@ -1150,6 +1603,13 @@ def model_volume(spec: Mapping[str, Any]) -> dict:
     return {kind: settings}
 
 
+def node_ports(engines: Mapping[str, Any], engine: int) -> dict[str, Any]:
+    """The ports engine `engine` (from 1) takes: its own, else the fleet's, else the defaults."""
+    nodes = engines.get("nodes") or []
+    own = _block(nodes[engine - 1], "ports") if engine <= len(nodes) else {}
+    return {**default_ports(engine), **_block(engines, "ports"), **own}
+
+
 def spec_env(fleet: Mapping[str, Any], *, state_claim: str, policy: VolumePolicy) -> dict[str, str]:
     """The variables `kubernetes_target.inputs()` reads, from a `NarwhalFleet` object.
 
@@ -1168,6 +1628,8 @@ def spec_env(fleet: Mapping[str, Any], *, state_claim: str, policy: VolumePolicy
     metadata = _block(fleet, "metadata")
     if metadata.get("name") != NAME:
         raise ValueError(f"a namespace holds one {KIND}, and it is named {NAME}")
+    # The API server filled the defaults in already; a fleet read from a file has them too.
+    fleet = with_defaults(fleet)
     spec = _block(fleet, "spec")
     engines = _block(spec, "engines")
     refused = sorted(
@@ -1213,6 +1675,10 @@ def spec_env(fleet: Mapping[str, Any], *, state_claim: str, policy: VolumePolicy
     ports = _block(engines, "ports")
     for field, name in PORT_FIELDS:
         _set(env, f"NARWHAL_{name}", ports, field)
+    _set(env, "NARWHAL_FABRIC_INTERFACE", engines, "fabricInterface")
+    shared_rdma = _block(engines, "rdma")
+    _set(env, "NARWHAL_RDMA_GID_INDEX", shared_rdma, "gidIndex")
+    _set(env, "NARWHAL_RDMA_ROCE_MODE", shared_rdma, "roceMode")
     secret = _block(engines, "apiKeySecret")
     if secret:
         env[API_KEY_SECRET_ENV] = f"{secret.get('name', '')}/{secret.get('key', '')}"
@@ -1227,7 +1693,10 @@ def spec_env(fleet: Mapping[str, Any], *, state_claim: str, policy: VolumePolicy
         own = _block(node, "ports")
         for field, name in PORT_FIELDS:
             _set(env, prefix + name, own, field)
-        resolved = {**ports, **{k: v for k, v in own.items() if v is not None}}
+        resolved = node_ports(engines, n)
+        for field, name in PORT_FIELDS:
+            if field not in own and field not in ports:
+                env[prefix + name] = _text(resolved[field])
         host = f"{role}.{ENGINE_SERVICE}.{namespace}.svc"
         if resolved.get("engine") is not None:
             env[prefix + "URL"] = f"http://{host}:{resolved['engine']}"
@@ -1240,6 +1709,7 @@ def spec_env(fleet: Mapping[str, Any], *, state_claim: str, policy: VolumePolicy
     for name, field in zip(SLO, ("ttftS", "tpotS", "routerOverheadS"), strict=True):
         _set(env, name, slo, field)
     _set(env, MARGIN, spec, "firstTokenMarginS")
+    env.update(router_settings.env(spec))
     profiling = _block(spec, "profiling")
     for name, field in zip(
         PROFILE[:3], ("prefillLens", "decodeInputLens", "decodeConcurrency"), strict=True
@@ -1293,10 +1763,11 @@ VARIABLE_FACTS: tuple[tuple[str, str | None], ...] = (
     (ROUTERS_ENV, "router"),
     (HAPROXY_ENV, "router"),
     (fabric.TEST_PORT, "fabric_test"),
-    (r"NARWHAL_NODE_[1-9][0-9]*_RDMA_(GID_INDEX|ROCE_MODE)", "fabric_test"),
+    (r"NARWHAL_(NODE_[1-9][0-9]*_)?RDMA_(GID_INDEX|ROCE_MODE)", "fabric_test"),
     *((name, "fabric_workload") for _, name, _ in fabric.WORKLOAD),
     *((name, "slo") for name in SLO),
     (MARGIN, "deadline_margin"),
+    (router_settings.ENV, "slo"),
     *((name, "profiling") for name in PROFILE),
     *((name, "calibration") for name in CALIBRATION),
     (r"NARWHAL_STAGE_([A-Z0-9_]+_)?TIMEOUT_SECONDS", None),
@@ -1329,6 +1800,9 @@ SHARED_FIELDS = {
     "ENGINE_IMAGE": "spec.engines.image",
     "ENGINE_MODEL_NAME": "spec.engines.model.name",
     "MODEL_TREE_SHA256": "spec.engines.model.treeSha256",
+    "FABRIC_INTERFACE": "spec.engines.fabricInterface",
+    "RDMA_GID_INDEX": "spec.engines.rdma.gidIndex",
+    "RDMA_ROCE_MODE": "spec.engines.rdma.roceMode",
     **{name: f"spec.engines.ports.{field}" for field, name in PORT_FIELDS},
 }
 _VARIABLE = re.compile(r"\bNARWHAL_(?:NODE_([1-9][0-9]*)_)?([A-Z][A-Z0-9_]*[A-Z0-9])\b")

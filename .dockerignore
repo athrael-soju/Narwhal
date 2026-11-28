@@ -14,12 +14,15 @@ AGENTS.md
 **/engine.env
 config/fleet.*.json
 config/fleet.json
+config/fleet.yaml
+config/fleet.*.yaml
 !config/fleet.example.json
+!config/fleet.example.yaml
+config/*.secrets
 !config/fleet.stub.json
 **/__pycache__
 .env
 .env.*
-!.env.example
 # Private configuration and working files, as .gitignore keeps them out of the repository.
 config/deployment.env
 config/hosts.*.json

@@ -17,7 +17,7 @@ Before draining, record:
 - their process or container identities
 - the immutable build
 
-Set `ROUTER_URL` to the router that holds the lease, at its own address and not the load balancer's. The load balancer answers the lifecycle and state routes with HTTP 404, and the standby answers them with HTTP 503, so the loop below keeps the router whose `GET /narwhal/lifecycle` succeeds. On a `narwhal deploy` fleet the routers are at `NARWHAL_ROUTER_URL` and `NARWHAL_STANDBY_ROUTER_URL`; a fleet with one router has only the first. After a takeover, set it again. Replace `e0` with the engine ID. Create a private run directory:
+Set `ROUTER_URL` to the router that holds the lease, at its own address and not the load balancer's. The load balancer answers the lifecycle and state routes with HTTP 404, and the standby answers them with HTTP 503, so the loop below keeps the router whose `GET /narwhal/lifecycle` succeeds. On a `narwhal deploy` fleet the routers are at `spec.ssh.router.url` and `spec.ssh.standby.url`; a fleet with one router has only the first. After a takeover, set it again. Replace `e0` with the engine ID. Create a private run directory:
 
 ```bash
 for url in http://router-a:8000 http://router-b:8000; do

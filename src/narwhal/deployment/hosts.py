@@ -603,7 +603,7 @@ class SSH:
             ]
             if any(failure in line for line in lines for failure in HOST_KEY_FAILURES):
                 causes.append(
-                    "the host key differs from NARWHAL_SSH_KNOWN_HOSTS or is missing from it"
+                    "the host key differs from the spec.ssh.knownHosts file or is missing from it"
                 )
             cause = f": {causes[-1]}" if causes else ""
             raise RemoteError(host.id, stage, operation, log_path, cause)

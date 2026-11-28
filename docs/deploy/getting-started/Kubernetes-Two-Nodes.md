@@ -19,9 +19,8 @@ Copy the model's `config.json` to the workstation, or point `--model` at a direc
 
 ```bash
 mkdir -p config/helm
-export NARWHAL_KUBERNETES_NAMESPACE=narwhal
 narwhal deploy init --target kubernetes --model models/<model> --engine-key \
-  --out config/helm/fleet.yaml
+  --namespace narwhal --out config/helm/fleet.yaml
 ```
 
 `init` reads the cluster's Node objects with `kubectl get nodes`, and changes nothing in the cluster. It takes every Ready, schedulable node that offers a GPU resource, or the nodes `--hosts` names, and chooses the layout from them:

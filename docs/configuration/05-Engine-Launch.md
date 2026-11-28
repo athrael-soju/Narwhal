@@ -8,24 +8,18 @@ description: Engine endpoints, engine launch records and runtime image verificat
 
 An engine URL is the base URL of the engine's HTTP server, such as `http://10.0.0.11:8000`. The attestation sidecar URL ends in `/v1/attestation`, such as `http://10.0.0.11:8010/v1/attestation`. The router must reach both.
 
-Discovery builds both URLs from these `.env` values:
-
-```text
-NARWHAL_FABRIC_INTERFACE
-NARWHAL_ENGINE_PORT
-NARWHAL_ATTEST_PORT
-```
+Discovery builds both URLs from each engine's fabric interface, engine port and attestation port, which the fleet file's `spec.engines.fabricInterface` and `spec.engines.ports`, or the engine's own entry of `spec.engines.nodes`, give.
 
 For each engine `<n>`, discovery writes `NARWHAL_NODE_<n>_IP` to `config/deployment.env` with the global address of the selected interface, leaving out loopback, link-local and multicast addresses. It writes `NARWHAL_NODE_<n>_URL` and `NARWHAL_NODE_<n>_ATTESTATION_URL` as HTTP URLs on that address, with brackets around an IPv6 host.
 
-Set a per-node override in `.env` for each of these conditions:
+Set an override for one engine in the fleet file for each of these conditions:
 
 | Condition                                              | Set                                                                                                   |
 | ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
-| The interface has multiple global addresses            | `NARWHAL_NODE_<n>_IP` to a global address on the selected fabric interface                            |
-| The engine service uses another reachable address      | `NARWHAL_NODE_<n>_URL` to `http://<host>:<port>`                                                      |
-| The attestation service uses another reachable address | `NARWHAL_NODE_<n>_ATTESTATION_URL` to `http://<host>:<port>/v1/attestation`                           |
-| A service port changes                                 | The matching per-node port override, `NARWHAL_NODE_<n>_ENGINE_PORT` or `NARWHAL_NODE_<n>_ATTEST_PORT` |
+| The interface has multiple global addresses            | `address` in the engine's entry of `spec.ssh.engines`, a global address on the selected fabric interface |
+| The engine service uses another reachable address      | `url` in that entry, `http://<host>:<port>`                                                            |
+| The attestation service uses another reachable address | `attestationUrl` in that entry, `http://<host>:<port>/v1/attestation`                                  |
+| A service port changes                                 | `ports.engine` or `ports.attestation` in the engine's entry of `spec.engines.nodes`                    |
 
 The generated fleet references the derived variables:
 
@@ -87,7 +81,7 @@ With `ucx_rdma`, the launcher sets `UCX_SHM_DEVICES=none` and the GPU transport 
 
 On vLLM, an engine has CUDA IPC peers when `transfer.gpu_tls` is `cuda` and the engine shares a GPU or can see another engine's GPUs. [Peer memory release](../concepts/03-Failure-and-State.md#peer-memory-release) depends on `UCX_CUDA_IPC_CACHE` in `runtime.environment`.
 
-When preparation reports an error in an `.env` input or a remote prerequisite:
+When preparation reports an error in a fleet file input or a remote prerequisite:
 
 1. Fix the input or prerequisite.
 2. Prepare a new run.

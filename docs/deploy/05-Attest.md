@@ -113,7 +113,7 @@ The document fails when an SGLang engine's startup log reports a `max_running_re
 
 ### The document
 
-For a GGUF model, the document's `launch` records the file's `model_sha256` from `launch.json`. The document fails when the file no longer matches it, has become a symbolic link, or has left `NARWHAL_MODEL_DIR`.
+For a GGUF model, the document's `launch` records the file's `model_sha256` from `launch.json`. The document fails when the file no longer matches it, has become a symbolic link, or has left the model directory.
 
 ## Serving the attestation
 

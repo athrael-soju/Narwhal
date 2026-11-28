@@ -14,7 +14,7 @@ import subprocess
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
-from narwhal.deployment import fleet_resource
+from narwhal.deployment import fleet_resource, router_settings
 from tests.deployment.kubernetes_cluster import (
     CONTROL_SECRET_KEY,
     CONTROL_SECRET_NAME,
@@ -119,6 +119,14 @@ def full_fleet() -> dict:
     spec["routers"]["args"] = ["--lease-ttl", "6"]
     spec["timeouts"] = {"defaultSeconds": 600, "stages": {"profile": 7200}}
     spec["until"] = "router-start"
+    engines["fabricInterface"] = "fabric0"
+    engines["rdma"] = {"gidIndex": 1, "roceMode": "infiniband"}
+    for setting in router_settings.SETTINGS:
+        node = spec
+        for part in setting.path[:-1]:
+            node = node.setdefault(router_settings.camel(part), {})
+        node[router_settings.camel(setting.path[-1])] = setting.default
+    spec["ssh"] = ssh_section(full=True)
     return document
 
 
@@ -136,6 +144,53 @@ FETCHES = (
         "region": "eu-west-1",
     },
 )
+
+
+def ssh_section(*, full: bool = False) -> dict:
+    """The `spec.ssh` of a router pair on two hosts; with `full`, every optional field too."""
+    section: dict = {
+        "knownHosts": "config/ssh.known_hosts",
+        "secretsFile": "config/fleet.secrets",
+        "hosts": [
+            {"name": "node-1", "destination": "deploy@h1"},
+            {"name": "node-2", "destination": "deploy@h2"},
+        ],
+        "router": {"url": "http://10.0.0.1:8000"},
+        "standby": {"host": "node-2", "url": "http://10.0.0.2:8000"},
+        "loadBalancer": {"url": "http://10.0.0.1:8080"},
+        "lease": {"path": "/srv/shared/narwhal-lease.json"},
+        "package": {
+            "wheel": "dist/narwhal_inference-1.2.3-py3-none-any.whl",
+            "wheelSha256": "b" * 64,
+            "requirements": "requirements.lock",
+            "requirementsSha256": "c" * 64,
+        },
+        "modelDir": "/models/checkpoint",
+        "runDir": "/srv/runs",
+        "modelCache": "runs/models",
+    }
+    if full:
+        section["jump"] = "bastion"
+        section["router"]["host"] = "node-1"
+        section["loadBalancer"]["host"] = "node-1"
+        section["engines"] = [
+            {
+                "engine": 2,
+                "modelDir": "/models/other",
+                "runDir": "/srv/other",
+                "address": "10.0.0.2",
+                "url": "http://10.0.0.2:8101",
+                "attestationUrl": "http://10.0.0.2:8201/v1/attestation",
+            }
+        ]
+        section["monitoring"] = {
+            "fleetName": "fleet-a",
+            "alertmanagerUrl": "http://10.0.0.9:9093",
+            "grafanaBindAddress": "127.0.0.1:3000",
+            "prometheusListenAddress": "127.0.0.1:9090",
+            "targetsUrl": "http://10.0.0.1:8000",
+        }
+    return section
 
 
 def changed(change: Callable[[dict], object]) -> dict:

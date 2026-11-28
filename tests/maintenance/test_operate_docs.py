@@ -107,8 +107,10 @@ def fenced(text):
 class ControlTokenDocsTests(unittest.TestCase):
     """Every documented way to start a router gives it the control token."""
 
-    def test_the_env_example_assigns_every_input_plan_requires(self):
-        from narwhal.deployment import deploy
+    def test_the_fleet_example_gives_every_input_plan_requires(self):
+        import yaml
+
+        from narwhal.deployment import deploy, fleet_spec
 
         with self.assertRaises(deploy.InputError) as raised:
             deploy.inputs({})
@@ -120,9 +122,12 @@ class ControlTokenDocsTests(unittest.TestCase):
             if not name.endswith("<")
         }
         self.assertIn(ROUTER_TOKEN_ENV, required)
-        example = (ROOT / ".env.example").read_text()
-        assigned = set(re.findall(r"^(NARWHAL_[A-Z0-9_]+)=", example, flags=re.M))
-        self.assertEqual(required - assigned, set())
+        example = yaml.safe_load((ROOT / "config/fleet.example.yaml").read_text())
+        self.assertEqual(fleet_spec.check_document(example, target="ssh"), [])
+        secrets = yaml.safe_load((ROOT / "config/fleet.secrets.example").read_text())
+        self.assertEqual(set(secrets), {"routerToken"})
+        env = fleet_spec.ssh_env(example, {"routerToken": "0" * 64})
+        self.assertEqual(required - set(env), set())
 
     def test_the_router_role_file_rows_name_every_variable_the_role_holds(self):
         env = {f"NARWHAL_{field}": "synthetic" for field in role_env.ROUTER_OPTIONAL}

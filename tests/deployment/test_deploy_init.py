@@ -258,6 +258,7 @@ class InitRig(WorkstationTest):
     def init(self, *args: str) -> tuple[int, str, str]:
         out, err = io.StringIO(), io.StringIO()
         argv = ["deploy", "init", "--target", "kubernetes", "--model", str(self.model), *args]
+        argv += ["--namespace", NAMESPACE]
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = cli.main(argv)
         return code, out.getvalue(), err.getvalue()
@@ -379,8 +380,7 @@ class InitTests(InitRig):
     def test_an_sglang_fleet_names_its_backend_and_calibrates_below_its_live_context(self):
         self.nodes = [node(NODES["engine-1"], 2)]
         out = self.work / "sglang.yaml"
-        with patch.dict(os.environ, {"NARWHAL_ENGINE_BACKEND": "sglang"}):
-            code, _, err = self.init("--out", str(out))
+        code, _, err = self.init("--out", str(out), "--backend", "sglang")
         self.assertEqual(code, 0, err)
         spec = yaml.safe_load(out.read_text())["spec"]
         launch = {entry["name"]: entry["value"] for entry in spec["engines"]["launch"]}

@@ -9,10 +9,10 @@ description: Deploy a Narwhal fleet of vLLM, SGLang or TensorRT-LLM engines on S
 With the inputs in the environment, from the directory that holds the run directories:
 
 ```bash
-narwhal deploy plan --run runs/deploy/first-deploy
-narwhal deploy run --run runs/deploy/first-deploy
-narwhal deploy status --run runs/deploy/first-deploy
-narwhal deploy down --run runs/deploy/first-deploy
+narwhal deploy plan --fleet config/fleet.yaml --run runs/deploy/first-deploy
+narwhal deploy run --fleet config/fleet.yaml --run runs/deploy/first-deploy
+narwhal deploy status --fleet config/fleet.yaml --run runs/deploy/first-deploy
+narwhal deploy down --fleet config/fleet.yaml --run runs/deploy/first-deploy
 ```
 
 `plan` checks every input before it touches a host, then checks each host's systemd user manager and lingering, and Docker Compose on the primary router's host. It prints each stage with whether `run` would run it and why. `run` runs every stage of the [stage table](#rerunning-after-a-change) in order, records each attempt in the run directory, and stops at the first stage that fails, printing its cause, its recovery section and its evidence directory. Fix the cause and run `run` again: it resumes at that stage and skips every stage whose inputs, outputs and live processes still verify. `status` reports each stage and checks every process the run started, and `down` stops only those processes. [`narwhal deploy`](cli/Deploy.md) lists every option and exit code.
@@ -20,7 +20,7 @@ narwhal deploy down --run runs/deploy/first-deploy
 With `--trial`, `run` continues past the monitoring stack with the [capacity trial](deploy/07-Serve-and-Measure.md#running-the-initial-capacity-trial) of the workload and thresholds in the trial file:
 
 ```bash
-narwhal deploy run --run runs/deploy/first-deploy --trial config/capacity-trial.json
+narwhal deploy run --fleet config/fleet.yaml --run runs/deploy/first-deploy --trial config/capacity-trial.json
 ```
 
 On Kubernetes, a `NarwhalFleet` resource holds the inputs and a fleet controller in the cluster runs the stages, as [Deploying on Kubernetes](deploy/Kubernetes.md) describes. `narwhal deploy --target kubernetes` applies that resource server-side from the workstation, unless another field manager owns its spec, follows its status, and copies the evidence back through export Jobs the controller makes on the workstation's request.
@@ -31,7 +31,7 @@ Deploy one model per fleet. Its engines need a compatible KV layout, KV transfer
 
 | Host | What `narwhal deploy` runs there | What the host needs |
 | --- | --- | --- |
-| Management workstation | `narwhal deploy` itself, the run directory, and the capacity trial's load client | Python 3.11 or later with Narwhal installed, OpenSSH 8.5 or later, and `uv` to compile the dependency lock. The private `.env`, the known-hosts file, the release wheel and its lock |
+| Management workstation | `narwhal deploy` itself, the run directory, and the capacity trial's load client | Python 3.11 or later with Narwhal installed, OpenSSH 8.5 or later, and `uv` to compile the dependency lock. The fleet file, its secrets file, the known-hosts file, the release wheel and its lock |
 | Router host | The router as a systemd user unit. On the primary router's host, Prometheus and Grafana, and HAProxy unless the load balancer has a host of its own | Python 3.11 or later with `venv` and access to a Python package index, coreutils, systemd 240 or later with a user manager and lingering for the SSH user, and Docker Engine with Compose v2 on the primary router's host. For a router pair, Docker on the load balancer's host and the lease directory mounted on both router hosts |
 | Engine host | The engine containers, and their attestation sidecars as systemd user units | Python 3.11 or later with `venv` and access to a Python package index, coreutils, systemd 240 or later with a user manager and lingering for the SSH user, Docker usable by the SSH user, the accelerator driver and container runtime, `ip`, `rocminfo` or `nvidia-smi`, `iperf3` or `perftest`, `util-linux`, and the transfer devices. The pinned engine image and the staged checkpoint |
 
@@ -39,7 +39,7 @@ One host can hold every role. Preparing a host needs root, which `narwhal deploy
 
 ### Deployment record
 
-The run directory is the deployment record. `run.json` records each stage instance's latest attempt with its inputs as digests, the SHA-256 of every file it wrote and the identity of every process it started. Earlier attempts' directories stay under `stages/`, and each attempt's directory holds its evidence and the log of every command it ran on a host. Archive the run directory with the private `.env` and the known-hosts file. Replace private addresses, paths, and credentials with stable aliases before exporting evidence.
+The run directory is the deployment record. `run.json` records each stage instance's latest attempt with its inputs as digests, the SHA-256 of every file it wrote and the identity of every process it started. Earlier attempts' directories stay under `stages/`, and each attempt's directory holds its evidence and the log of every command it ran on a host. Archive the run directory with the fleet file, its secrets file and the known-hosts file. Replace private addresses, paths, and credentials with stable aliases before exporting evidence.
 
 ## Deployment sequence
 
@@ -143,13 +143,13 @@ An engine whose container stopped or restarted also spends its launch directory,
 
 | Change | Recorded as | Reruns |
 | --- | --- | --- |
-| SSH credentials, jump host or expected host keys | The password variable names, `NARWHAL_SSH_JUMP` and the SHA-256 of `NARWHAL_SSH_KNOWN_HOSTS` | `access` |
+| SSH credentials, jump host or expected host keys | The hosts that have a password, `spec.ssh.jump` and the SHA-256 of the `spec.ssh.knownHosts` file | `access` |
 | SSH destination or roles of a host | Every host's SSH destination and roles | `access`, `package` and every stage after it |
-| Hardware, model, image, checkpoint, launch policy, route or transport | The discovery fields of `.env`, the live image ID and the checkpoint tree digest | `discover` and every stage after it |
-| Model source, revision or endpoint, or the checkpoint's digest or directory | `NARWHAL_MODEL_SOURCE` and its `_REVISION`, `_ENDPOINT` and `_REGION` variables, and each engine's `NARWHAL_MODEL_TREE_SHA256` and `NARWHAL_MODEL_DIR` | `model` on runs with a model source |
+| Hardware, model, image, checkpoint, launch policy, route or transport | The engine, model, port, fabric interface and launch fields of the fleet file, the live image ID and the checkpoint tree digest | `discover` and every stage after it |
+| Model source, revision or endpoint, or the checkpoint's digest or directory | `spec.engines.model.fetch` without its token, `spec.engines.model.treeSha256`, and each engine's model directory | `model` on runs with a model source |
 | Staged checkpoint changed or removed on an engine host | The file status fingerprint of each engine host's model directory, checked live on every run | `model` on runs with a model source, `discover` and every stage after it |
-| Approved release | `NARWHAL_WHEEL_SHA256`, which each role environment records as `NARWHAL_DEPLOYMENT_REVISION`, and the SHA-256 of the lock, `NARWHAL_REQUIREMENTS_SHA256` | `package` and every stage after it |
-| SLO targets or router overhead | `slo.ttft_s`, `slo.tpot_s` and `slo.router_overhead_s` | `fleet-limits`, `preflight`, `router-start`, `trial` |
+| Approved release | `spec.ssh.package.wheelSha256`, which each role environment records as `NARWHAL_DEPLOYMENT_REVISION`, and the SHA-256 of the lock, `spec.ssh.package.requirementsSha256` | `package` and every stage after it |
+| SLO targets, router overhead, or the router's controller, serving and recovery settings | `slo.ttft_s`, `slo.tpot_s`, `slo.router_overhead_s`, and the `controller`, `serving` and `recovery` sections the fleet file sets | `fleet-limits`, `preflight`, `router-start`, `trial` |
 | First-token deadline margin | The margin above the calibrated first-token candidate | `fleet-limits`, `preflight`, `router-start`, `trial` |
 | Profiling sweep or warmup | The prefill and decode sweep lengths, the decode concurrency and the warmup requests | `profile`, `fleet-limits`, `preflight`, `router-start`, `trial` |
 | First-token calibration inputs | The input tokens, samples and observation timeout | `calibrate`, `fleet-limits`, `preflight`, `router-start`, `trial` |
@@ -196,7 +196,7 @@ While an engine host is down, `NarwhalHostDown` fires, and while the standby rou
 
 ## Deploying a new release
 
-`narwhal deploy` has no rolling upgrade. A new release is a new `NARWHAL_WHEEL` and `NARWHAL_WHEEL_SHA256`, and its lock, and the next `run` repeats `package` and every stage after it: it installs the new wheel on every host, then inspects, prepares, starts and attests every engine again, profiles, calibrates and restarts the routers. `engine-inspect` stops the running engines and sidecars first, so the fleet serves nothing until `router-start` passes. [Upgrade and rollback](operate/04-Upgrade-and-Validate.md) covers the router pair.
+`narwhal deploy` has no rolling upgrade. A new release is a new `spec.ssh.package`: the wheel, its lock and their SHA-256 values, and the next `run` repeats `package` and every stage after it: it installs the new wheel on every host, then inspects, prepares, starts and attests every engine again, profiles, calibrates and restarts the routers. `engine-inspect` stops the running engines and sidecars first, so the fleet serves nothing until `router-start` passes. [Upgrade and rollback](operate/04-Upgrade-and-Validate.md) covers the router pair.
 
 To move a fleet that 0.13.0 deployed by hand onto `narwhal deploy`, follow [Upgrading from 0.13.0](operate/04-Upgrade-and-Validate.md#upgrading-from-0130).
 

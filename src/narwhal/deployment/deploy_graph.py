@@ -234,8 +234,8 @@ FACTS = (
         INPUT,
         WORKSTATION,
         "SSH credentials, jump host or expected host keys",
-        "The password variable names, `NARWHAL_SSH_JUMP` and the SHA-256 of "
-        "`NARWHAL_SSH_KNOWN_HOSTS`",
+        "The hosts that have a password, `spec.ssh.jump` and the SHA-256 of the "
+        "`spec.ssh.knownHosts` file",
         _reruns("access"),
     ),
     Fact(
@@ -251,7 +251,8 @@ FACTS = (
         INPUT,
         WORKSTATION,
         "Hardware, model, image, checkpoint, launch policy, route or transport",
-        "The discovery fields of `.env`, the live image ID and the checkpoint tree digest",
+        "The engine, model, port, fabric interface and launch fields of the fleet file, the "
+        "live image ID and the checkpoint tree digest",
         (_onward("discover"),),
     ),
     Fact(
@@ -259,8 +260,8 @@ FACTS = (
         INPUT,
         WORKSTATION,
         "Model source, revision or endpoint, or the checkpoint's digest or directory",
-        "`NARWHAL_MODEL_SOURCE` and its `_REVISION`, `_ENDPOINT` and `_REGION` variables, "
-        "and each engine's `NARWHAL_MODEL_TREE_SHA256` and `NARWHAL_MODEL_DIR`",
+        "`spec.engines.model.fetch` without its token, `spec.engines.model.treeSha256`, and "
+        "each engine's model directory",
         _reruns("model"),
     ),
     # The tree a host holds can change with no stage running, so its file status is read again
@@ -278,16 +279,18 @@ FACTS = (
         INPUT,
         WORKSTATION,
         "Approved release",
-        "`NARWHAL_WHEEL_SHA256`, which each role environment records as "
-        "`NARWHAL_DEPLOYMENT_REVISION`, and the SHA-256 of the lock, `NARWHAL_REQUIREMENTS_SHA256`",
+        "`spec.ssh.package.wheelSha256`, which each role environment records as "
+        "`NARWHAL_DEPLOYMENT_REVISION`, and the SHA-256 of the lock, "
+        "`spec.ssh.package.requirementsSha256`",
         (_onward("package"),),
     ),
     Fact(
         "slo",
         INPUT,
         WORKSTATION,
-        "SLO targets or router overhead",
-        "`slo.ttft_s`, `slo.tpot_s` and `slo.router_overhead_s`",
+        "SLO targets, router overhead, or the router's controller, serving and recovery settings",
+        "`slo.ttft_s`, `slo.tpot_s`, `slo.router_overhead_s`, and the `controller`, `serving` "
+        "and `recovery` sections the fleet file sets",
         _reruns("fleet-limits", *_SERVING),
     ),
     Fact(

@@ -18,31 +18,31 @@ Their inputs are the [fabric qualification inputs](../configuration/04-Deploymen
 
 ## Measuring KV handoffs
 
-An SGLang engine reports no cache layout, so its budget comes from the KV it moves in real handoffs. `transfer-measure` runs once for each SGLang engine after its probe, and before `cache-groups`, because engines of one group must match in their measured handoffs. Its input is `NARWHAL_FABRIC_PROMPT_TOKENS`. To run it for every engine alone:
+An SGLang engine reports no cache layout, so its budget comes from the KV it moves in real handoffs. `transfer-measure` runs once for each SGLang engine after its probe, and before `cache-groups`, because engines of one group must match in their measured handoffs. Its input is `spec.fabric.workload.promptTokens`. To run it for every engine alone:
 
 ```bash
-narwhal deploy transfer-measure --run runs/deployment-env/first-deploy \
+narwhal deploy transfer-measure --fleet config/fleet.yaml --run runs/deployment-env/first-deploy \
   --out runs/transfer-measure/first-deploy
 ```
 
-Each engine measures eight handoffs of `NARWHAL_FABRIC_PROMPT_TOKENS` tokens as the prefill engine. Its decode peer is the next engine role, in role order and wrapping around to the first, with the same image, model configuration, accelerator, TP size, GPU visibility variable, runtime settings and transport. With `engine-1` to `engine-3` alike, `engine-1` sends to `engine-2`, `engine-2` to `engine-3` and `engine-3` to `engine-1`. The peer accepts the handoffs and resizes for decode as the engine itself would. The tool switches the peer to the decode role and back to the role it found, so every engine must be running and idle.
+Each engine measures eight handoffs of `spec.fabric.workload.promptTokens` tokens as the prefill engine. Its decode peer is the next engine role, in role order and wrapping around to the first, with the same image, model configuration, accelerator, TP size, GPU visibility variable, runtime settings and transport. With `engine-1` to `engine-3` alike, `engine-1` sends to `engine-2`, `engine-2` to `engine-3` and `engine-3` to `engine-1`. The peer accepts the handoffs and resizes for decode as the engine itself would. The tool switches the peer to the decode role and back to the role it found, so every engine must be running and idle.
 
 An engine with no such peer would also be alone in its cache group, and nothing could decode its handoffs, so the stage stops before it reaches a host and names that engine. Add an engine with the same launch inputs, or change the engine's inputs to match another. The runtime settings include the engine arguments, so a per-engine SGLang `--disaggregation-ib-device` leaves each engine without a peer, as [SGLang runtime fields](../configuration/05-Engine-Launch.md#sglang-runtime-fields) describes.
 
-Alone, the command writes `before.prom`, `after.prom` and `transfer.json` for each engine to `<out>/<role>/`, and `transfer-measure.json` with each engine's peer, record SHA-256 and payload per handoff. [Deriving the groups](03-Validate-Engines.md#deriving-cache-equivalence-groups) reads each engine's `transfer.json` as its measured handoffs. A changed `NARWHAL_FABRIC_PROMPT_TOKENS` repeats the measurement, since the budget refuses a record of another prompt length.
+Alone, the command writes `before.prom`, `after.prom` and `transfer.json` for each engine to `<out>/<role>/`, and `transfer-measure.json` with each engine's peer, record SHA-256 and payload per handoff. [Deriving the groups](03-Validate-Engines.md#deriving-cache-equivalence-groups) reads each engine's `transfer.json` as its measured handoffs. A changed `spec.fabric.workload.promptTokens` repeats the measurement, since the budget refuses a record of another prompt length.
 
 ## Running the qualification
 
 Before the first run:
 
-- Set the [fabric qualification inputs](../configuration/04-Deployment-Inputs.md#fabric-qualification-inputs) in `.env`.
+- Set the [fabric qualification inputs](../configuration/04-Deployment-Inputs.md#fabric-qualification-inputs) in the fleet file, or keep their defaults.
 - Install `iperf3` for `ucx_tcp`, or `perftest` for `ucx_rdma`, and `iproute2` and `util-linux`, on every engine host.
-- Open `NARWHAL_FABRIC_TEST_PORT` between the fabric addresses. Opening a firewall needs root, so Narwhal never does it.
+- Open `spec.fabric.testPort`, 5201 by default, between the fabric addresses. Opening a firewall needs root, so Narwhal never does it.
 
 `fabric-budget` and `fabric-edge` run after `cache-groups`, with the engines from [Validate the engines](03-Validate-Engines.md) running and idle. To run both alone, pass the `cache-groups.json` that [Deriving cache-equivalence groups](03-Validate-Engines.md#deriving-cache-equivalence-groups) wrote from the same package, and keep the cache layouts or transfer records it read where they are:
 
 ```bash
-narwhal deploy fabric --run runs/deployment-env/first-deploy \
+narwhal deploy fabric --fleet config/fleet.yaml --run runs/deployment-env/first-deploy \
   --groups runs/cache-groups/first-deploy/cache-groups.json --out runs/fabric/first-deploy
 ```
 
@@ -62,15 +62,15 @@ max(handoffs_per_second, burst_handoffs / transfer_budget_seconds) *
 headroom / 1e9
 ```
 
-These initial trial values suit a first qualification:
+The defaults suit a first qualification:
 
-| Input                              | Value |
-| ---------------------------------- | :---: |
-| `NARWHAL_FABRIC_HANDOFFS_PER_S`    | 1     |
-| `NARWHAL_FABRIC_PROMPT_TOKENS`     | 1024  |
-| `NARWHAL_FABRIC_BURST`             | 1     |
-| `NARWHAL_FABRIC_TRANSFER_BUDGET_S` | 1     |
-| `NARWHAL_FABRIC_HEADROOM`          | 1.25  |
+| Field                                  | Default |
+| -------------------------------------- | :-----: |
+| `spec.fabric.workload.handoffsPerS`    | 1       |
+| `spec.fabric.workload.promptTokens`    | 1024    |
+| `spec.fabric.workload.burst`           | 1       |
+| `spec.fabric.workload.transferBudgetS` | 1       |
+| `spec.fabric.workload.headroom`        | 1.25    |
 
 `payload_bytes` comes from the representative. On vLLM and TensorRT-LLM, it is the padded cache pages of a prompt in the captured `cache-layout.json`, summed over every TP rank. On SGLang, it is the mean of the representative's [measured handoffs](#measuring-kv-handoffs). Every directed edge leaving a group's hosts carries the full handoff rate.
 
@@ -81,9 +81,9 @@ Engine roles that share a host, a fabric address and, on `ucx_rdma`, an HCA port
 For each sample, the command checks both hosts before it measures:
 
 - `ip`, `ss` and `setsid`, and `iperf3` or `ib_write_bw`, are installed. A missing tool names the package.
-- The route to the other host, from `ip -json route get`, leaves through `NARWHAL_FABRIC_INTERFACE` from the engine's fabric address, and that address belongs to the interface.
-- On `ucx_tcp`, the engine's `transfer.net_devices` is `NARWHAL_FABRIC_INTERFACE`.
-- On `ucx_rdma`, the HCA port from `transfer.net_devices` is active and its GID table entry at the configured index matches the RoCE mode: `RoCE v2` or `IB/RoCE v1` on an Ethernet link layer, bound to `NARWHAL_FABRIC_INTERFACE` and the engine's fabric address, or a set `IB/RoCE v1` GID on an InfiniBand link layer.
+- The route to the other host, from `ip -json route get`, leaves through the engine's fabric interface from its fabric address, and that address belongs to the interface.
+- On `ucx_tcp`, the engine's `transfer.net_devices` is its fabric interface.
+- On `ucx_rdma`, the HCA port from `transfer.net_devices` is active and its GID table entry at the configured index matches the RoCE mode: `RoCE v2` or `IB/RoCE v1` on an Ethernet link layer, bound to the engine's fabric interface and address, or a set `IB/RoCE v1` GID on an InfiniBand link layer.
 - Both ends of the sample use one transport.
 - No process listens on the test port on either host.
 
