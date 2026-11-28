@@ -1,0 +1,132 @@
+"""Send the service's router requests to the router that controls the fleet.
+
+A router pair has one router that holds the lease. The other, and a router that lost the
+lease, answers fleet-state reads with HTTP 503, so the service moves to the next router on a
+503 and keeps the one that answers. An action goes to one router only: the one that answered
+a state read just before it.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from collections.abc import Sequence
+from types import TracebackType
+from typing import Any
+
+import httpx
+
+# The fleet-state read that names the router controlling the fleet before an action.
+STATE_PATH = "/narwhal/state"
+
+
+class NoController(httpx.HTTPError):
+    """No router of the pair answered a fleet-state read before an action's read deadline."""
+
+
+class RouterClient:
+    """An HTTP client for the router, or the routers of a pair, of one fleet.
+
+    `urls` lists each router's base URL. `read` and `act` take a path, not a URL. Use it as an
+    async context manager.
+    """
+
+    def __init__(
+        self,
+        urls: Sequence[str],
+        *,
+        timeout_s: float,
+        transport: httpx.AsyncBaseTransport | None = None,
+        headers: dict[str, str] | None = None,
+        retry_s: float = 0.5,
+    ) -> None:
+        if not urls:
+            raise ValueError("a router client needs at least one router URL")
+        self.urls = tuple(url.rstrip("/") for url in urls)
+        self._retry_s = retry_s
+        # The index of the router that last answered a read with anything but HTTP 503.
+        self._current = 0
+        self._client = httpx.AsyncClient(
+            timeout=timeout_s, transport=transport, headers=headers or {}
+        )
+
+    async def __aenter__(self) -> RouterClient:
+        await self._client.__aenter__()
+        return self
+
+    async def __aexit__(
+        self,
+        kind: type[BaseException] | None,
+        error: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        await self._client.__aexit__(kind, error, traceback)
+
+    @property
+    def url(self) -> str:
+        """Return the router that answered the last read, or the first router before any."""
+        return self.urls[self._current]
+
+    async def read(self, path: str, deadline: float) -> httpx.Response:
+        """GET `path` from the router that controls the fleet, until `deadline` passes.
+
+        Ask the last router that answered first, then each other router. A router that answers
+        anything but HTTP 503 becomes the current router. While at least one router answers
+        503, as a standby does and as both do during a takeover, repeat the round every
+        `retry_s`. Return the last 503 at the deadline, and raise the last error when every
+        router failed to answer.
+        """
+        while True:
+            refused: httpx.Response | None = None
+            failure: httpx.HTTPError | None = None
+            for index in self._order():
+                timeout = max(deadline - time.monotonic(), 0.05)
+                try:
+                    response = await self._client.get(self.urls[index] + path, timeout=timeout)
+                except httpx.HTTPError as exc:
+                    failure = exc
+                    continue
+                if response.status_code != 503:
+                    self._current = index
+                    return response
+                refused = response
+            if refused is None:
+                assert failure is not None
+                raise failure
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return refused
+            await asyncio.sleep(min(self._retry_s, remaining))
+
+    async def act(self, method: str, path: str, deadline: float, **kwargs: Any) -> httpx.Response:
+        """Send one action to the router that controls the fleet, and to no other router.
+
+        With a pair, a state read first finds that router, since a takeover can have moved
+        control since the action's earlier reads. A router that loses control after that read
+        refuses the action with HTTP 503, and the caller reports the refusal: the action is
+        never repeated on the other router. Raise `NoController` when no router answers the
+        read by `deadline`.
+        """
+        if len(self.urls) > 1:
+            response = await self.read(STATE_PATH, deadline)
+            if response.status_code == 503:
+                raise NoController(f"no router controls the fleet: {_reason(response)}")
+            if response.status_code != 200:
+                raise NoController(
+                    f"router {self.url} answered {STATE_PATH} with HTTP {response.status_code}"
+                )
+        return await self._client.request(method, self.url + path, **kwargs)
+
+    def _order(self) -> list[int]:
+        count = len(self.urls)
+        return [(self._current + step) % count for step in range(count)]
+
+
+def _reason(response: httpx.Response) -> str:
+    """Describe a fleet-state refusal with the message and reason the router gives."""
+    try:
+        error = response.json()["error"]
+        message, reason = error["message"], error.get("reason")
+    except (ValueError, LookupError, TypeError):
+        return f"HTTP {response.status_code}"
+    return f"HTTP {response.status_code}: {message}" + (f" ({reason})" if reason else "")

@@ -47,7 +47,7 @@ _KEYS = {
     "console",
 }
 _HOOK_KEYS = {"argv", "timeout_s"}
-_ROUTER_KEYS = {"url", "timeout_s", "journal", "journals", "journal_max_bytes"}
+_ROUTER_KEYS = {"url", "urls", "load_url", "timeout_s", "journal", "journals", "journal_max_bytes"}
 _CONSOLE_KEYS = {
     "grafana_url",
     "dashboard_uid",
@@ -79,19 +79,34 @@ class Hook:
 
 @dataclass(frozen=True)
 class RouterEndpoint:
-    """The Narwhal router the service calls."""
+    """The Narwhal router, or each router of a pair, that the service calls."""
 
+    # The single router, when `urls` is empty.
     url: str = DEFAULT_ROUTER_URL
     timeout_s: float = DEFAULT_ROUTER_TIMEOUT_S
     journal: Path | None = None
     journal_max_bytes: int = DEFAULT_JOURNAL_MAX_BYTES
     # The journal of each router of a pair, in place of `journal`.
     journals: tuple[Path, ...] = ()
+    # The address of each router of a pair, in place of `url`.
+    urls: tuple[str, ...] = ()
+    # Where load jobs send their requests, such as the load balancer in front of a pair.
+    load_url: str | None = None
 
     @property
     def journal_paths(self) -> tuple[Path, ...]:
         """Return every router journal the service copies extracts from."""
         return self.journals or (() if self.journal is None else (self.journal,))
+
+    @property
+    def routers(self) -> tuple[str, ...]:
+        """Return the address of each router the service may call."""
+        return self.urls or (self.url,)
+
+    @property
+    def load_target(self) -> str:
+        """Return the base URL that load jobs send their requests to."""
+        return self.load_url or self.routers[0]
 
 
 @dataclass(frozen=True)
@@ -174,6 +189,9 @@ def load_config(path: Path, env: Mapping[str, str]) -> ControlConfig:
     if prometheus is not None and (not isinstance(prometheus, str) or not _is_http_url(prometheus)):
         problems.append(f"prometheus_url must be an http or https URL, got {prometheus!r}")
     load = read_load(problems, raw["load"]) if "load" in raw else None
+    if "load" in raw and len(router.routers) > 1 and router.load_url is None:
+        # A load job against one router of a pair would fail at the first takeover.
+        problems.append("router.load_url must name the load balancer of the router pair")
     console = read_console(problems, raw["console"]) if "console" in raw else None
     if problems:
         raise ConfigError(f"{path}: " + "; ".join(problems))
@@ -231,6 +249,21 @@ def _read_router(problems: list[str], raw: object) -> RouterEndpoint:
     url = raw.get("url", DEFAULT_ROUTER_URL)
     if not isinstance(url, str) or not _is_http_url(url):
         problems.append(f"router.url must be an http or https URL, got {url!r}")
+    urls = raw.get("urls", [])
+    if "urls" in raw and (
+        not isinstance(urls, list)
+        or not urls
+        or not all(isinstance(each, str) and _is_http_url(each) for each in urls)
+        or len({each.rstrip("/") for each in urls}) != len(urls)
+    ):
+        problems.append("router.urls must list the distinct http or https URL of each router")
+        urls = []
+    elif urls and "url" in raw:
+        problems.append("set router.url or router.urls, not both")
+    load_url = raw.get("load_url")
+    if load_url is not None and (not isinstance(load_url, str) or not _is_http_url(load_url)):
+        problems.append(f"router.load_url must be an http or https URL, got {load_url!r}")
+        load_url = None
     timeout = raw.get("timeout_s", DEFAULT_ROUTER_TIMEOUT_S)
     if (
         isinstance(timeout, bool)
@@ -268,6 +301,8 @@ def _read_router(problems: list[str], raw: object) -> RouterEndpoint:
         None if journal is None else Path(journal),
         max_bytes,
         tuple(Path(os.path.normpath(path)) for path in journals),
+        tuple(each.rstrip("/") for each in urls),
+        None if load_url is None else load_url.rstrip("/"),
     )
 
 

@@ -27,6 +27,8 @@ from narwhal.fleet_control.config import (
     load_config,
 )
 from narwhal.fleet_control.engines import (
+    MEMBERSHIP_PATH,
+    STATE_PATH,
     EngineActions,
     baseline_engines,
     engine_routes,
@@ -775,8 +777,8 @@ class NarwhalRouterTests(unittest.IsolatedAsyncioTestCase):
 class Balancer(httpx.AsyncBaseTransport):
     """Route the first `standby_answers` requests to a standby router, the rest to the active one.
 
-    This is the router pair behind a load balancer during a takeover, while the balancer still
-    routes to a router that was restarted as a standby.
+    This is one `router.url` that answers as a standby until it controls the fleet, as a router
+    does while it takes over.
     """
 
     def __init__(
@@ -937,6 +939,145 @@ class StandbyRouterTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("(shadowing)", str(caught.exception))
 
 
+ROUTER_A = "http://router-a.invalid:8000"
+ROUTER_B = "http://router-b.invalid:8000"
+
+
+class Pair(httpx.AsyncBaseTransport):
+    """Serve two real routers at their own addresses, and move control between them.
+
+    `takeover_after`, a method and path, hands control from router A to router B once router
+    A has answered that request, as a takeover between two of the service's requests does.
+    """
+
+    def __init__(self, a: Any, b: Any, takeover_after: tuple[str, str] | None = None) -> None:
+        self.apps = {"router-a.invalid": a, "router-b.invalid": b}
+        self.transports = {host: httpx.ASGITransport(app=app) for host, app in self.apps.items()}
+        self.takeover_after = takeover_after
+        self.calls: list[tuple[str, str, str]] = []
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        host = request.url.host
+        self.calls.append((host.removesuffix(".invalid"), request.method, request.url.path))
+        response = await self.transports[host].handle_async_request(request)
+        if host == "router-a.invalid" and self.takeover_after == (
+            request.method,
+            request.url.path,
+        ):
+            self.takeover_after = None
+            self.apps["router-a.invalid"].state.router.standby = True
+            self.apps["router-b.invalid"].state.router.standby = False
+        return response
+
+    def actions(self, method: str) -> list[str]:
+        """Return the router of each `method` request, in order."""
+        return [name for name, each, _ in self.calls if each == method]
+
+
+class RouterPairTests(unittest.IsolatedAsyncioTestCase):
+    """`router.urls` names both routers of a pair; each call goes to the one in control."""
+
+    async def asyncSetUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.apps = []
+        for name in ("a", "b"):
+            cfg = fleet(self.root / name, engines=("e0", "e1", "e3"))
+            cfg.state_path = self.root / name / "handoff.json"
+            app = serving_app.create_app(cfg)
+            self.addAsyncCleanup(app.state.router.engines.aclose)
+            self.apps.append(app)
+        self.a, self.b = (app.state.router for app in self.apps)
+
+    async def actions(self, transport: Pair, timeout_s: float = 5.0) -> EngineActions:
+        config = ControlConfig(
+            FLEET,
+            {"restore": hook("restore", "print('restored')")},
+            runs_dir=self.root / "runs",
+            router=RouterEndpoint(timeout_s=timeout_s, urls=(ROUTER_A, ROUTER_B)),
+        )
+        service = ControlService(config, env={"PATH": "/usr/bin:/bin"}, now=lambda: NOW)
+        actions = EngineActions(service, transport, read_retry_s=0.01)
+        await service.start_session()
+        return actions
+
+    def drain(self) -> Any:
+        return patch.object(
+            serving_app,
+            "capture_process_identities",
+            new=AsyncMock(return_value=({"e0": 100}, {})),
+        )
+
+    async def test_an_action_reaches_the_router_that_controls_the_fleet(self) -> None:
+        # Router A, listed first, is the standby.
+        self.a.standby = True
+        pair = Pair(*self.apps)
+        actions = await self.actions(pair)
+        with self.drain():
+            drained = await actions.act("e0", "drain", {"deadline_s": 60})
+        assert drained.result is not None
+        self.assertEqual(drained.result["router"]["status"], 200)
+        self.assertEqual(drained.result["after"]["lifecycle"]["state"], "drained")
+        self.assertEqual(self.b.lifecycle.records["e0"].state, "drained")
+        self.assertEqual(self.a.lifecycle.records, {})
+        self.assertEqual(pair.actions("POST"), ["router-b"])
+
+    async def test_a_takeover_before_the_action_moves_it_to_the_new_controller(self) -> None:
+        self.b.standby = True
+        # Router A answers the state read before the drain, then router B takes over.
+        pair = Pair(*self.apps, takeover_after=("GET", STATE_PATH))
+        actions = await self.actions(pair)
+        with self.drain():
+            drained = await actions.act("e0", "drain", {"deadline_s": 60})
+        assert drained.result is not None
+        self.assertEqual(drained.result["before"]["router"]["controls_fleet"], True)
+        self.assertEqual(drained.result["after"]["lifecycle"]["state"], "drained")
+        # The drain landed once, on router B.
+        self.assertEqual(pair.actions("POST"), ["router-b"])
+        self.assertEqual(self.b.lifecycle.records["e0"].state, "drained")
+        self.assertEqual(self.a.lifecycle.records, {})
+        reads = [(name, path) for name, method, path in pair.calls if method == "GET"]
+        self.assertEqual(reads[:2], [("router-a", MEMBERSHIP_PATH), ("router-a", STATE_PATH)])
+        self.assertIn(("router-b", STATE_PATH), reads[2:])
+
+    async def test_a_leave_goes_to_one_router_and_its_wait_follows_a_takeover(self) -> None:
+        self.b.standby = True
+        pair = Pair(*self.apps, takeover_after=("DELETE", "/narwhal/engines/e3"))
+        actions = await self.actions(pair, timeout_s=0.5)
+        capture = AsyncMock(
+            side_effect=lambda cfg, engines, **kwargs: (dict.fromkeys(engines, 100.0), {})
+        )
+        with (
+            patch.object(leave_module, "capture_process_identities", capture),
+            self.assertRaises(ActionError),
+        ):
+            await actions.leave("e3", {"deadline_s": 0.1})
+        self.assertEqual(pair.actions("DELETE"), ["router-a"])
+        after = pair.calls.index(("router-a", "DELETE", "/narwhal/engines/e3"))
+        polled = {name for name, _, _ in pair.calls[after + 1 :]}
+        # The removal wait reads from router B once router A answers as a standby.
+        self.assertIn("router-b", polled)
+
+    async def test_an_action_without_a_controller_is_sent_to_no_router(self) -> None:
+        self.a.standby = self.b.standby = True
+        pair = Pair(*self.apps)
+        config = ControlConfig(
+            FLEET,
+            {},
+            runs_dir=self.root / "runs",
+            router=RouterEndpoint(timeout_s=0.2, urls=(ROUTER_A, ROUTER_B)),
+        )
+        service = ControlService(config, env={"PATH": "/usr/bin:/bin"}, now=lambda: NOW)
+        await service.start_session()
+        actions = EngineActions(service, pair, read_retry_s=0.01)
+        with self.assertRaises(ActionError) as caught:
+            await actions.act("e0", "drain", {})
+        self.assertIn("(shadowing)", str(caught.exception))
+        self.assertEqual(pair.actions("POST"), [])
+        self.assertEqual({name for name, _, _ in pair.calls}, {"router-a", "router-b"})
+
+
 class RouterConfigTests(unittest.TestCase):
     def load(self, document: dict[str, Any]) -> ControlConfig:
         with tempfile.TemporaryDirectory() as folder:
@@ -970,6 +1111,42 @@ class RouterConfigTests(unittest.TestCase):
         for router_value in invalid:
             with self.subTest(router=router_value), self.assertRaises(ConfigError):
                 self.load({"router": router_value})
+
+    def test_a_single_router_url_serves_control_and_load(self) -> None:
+        config = self.load({"router": {"url": "http://127.0.0.1:18000/"}})
+        self.assertEqual(config.router.routers, ("http://127.0.0.1:18000",))
+        self.assertEqual(config.router.load_target, "http://127.0.0.1:18000")
+        config = self.load({"router": {"urls": ["http://127.0.0.1:18000/"]}})
+        self.assertEqual(config.router.routers, ("http://127.0.0.1:18000",))
+        self.assertEqual(config.router.load_target, "http://127.0.0.1:18000")
+
+    def test_a_router_pair_lists_each_router_and_keeps_its_journals(self) -> None:
+        journals = ["/srv/a/journal.jsonl", "/srv/b/journal.jsonl"]
+        router = {
+            "urls": ["http://router-a.invalid:8000", "http://router-b.invalid:8000/"],
+            "load_url": "http://balancer.invalid:8080/",
+            "journals": journals,
+        }
+        config = self.load({"router": router})
+        self.assertEqual(
+            config.router.routers, ("http://router-a.invalid:8000", "http://router-b.invalid:8000")
+        )
+        self.assertEqual(config.router.load_target, "http://balancer.invalid:8080")
+        self.assertEqual(config.router.journal_paths, tuple(Path(path) for path in journals))
+
+    def test_an_invalid_router_list_is_reported(self) -> None:
+        cases: tuple[tuple[dict[str, Any], str], ...] = (
+            ({"urls": []}, "router.urls must list"),
+            ({"urls": ["http://a:8000", "http://a:8000/"]}, "router.urls must list"),
+            ({"urls": ["ftp://a"]}, "router.urls must list"),
+            ({"urls": "http://a:8000"}, "router.urls must list"),
+            ({"url": "http://a:8000", "urls": ["http://b:8000"]}, "not both"),
+            ({"load_url": "ftp://lb"}, "router.load_url must be an http or https URL"),
+        )
+        for router, problem in cases:
+            with self.subTest(router=router), self.assertRaises(ConfigError) as caught:
+                self.load({"router": router})
+            self.assertIn(problem, str(caught.exception))
 
     def test_the_example_names_every_engine_hook(self) -> None:
         config = load_config(ROOT / "config/fleet-control.example.json", {})

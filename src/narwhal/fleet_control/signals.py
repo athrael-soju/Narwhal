@@ -181,10 +181,9 @@ class FleetSignals:
         return {"router": await self.router(), "alerts": await self.alerts()}
 
     async def router(self) -> dict[str, Any]:
-        async with httpx.AsyncClient(
-            base_url=self.service.config.router.url, transport=self._transport, trust_env=False
-        ) as client:
-            status, reason = await probe(client, READY_PROBE_TIMEOUT_S)
+        routers = self.service.config.router.routers
+        async with httpx.AsyncClient(transport=self._transport, trust_env=False) as client:
+            status, reason = await probe(client, routers, READY_PROBE_TIMEOUT_S)
         return {"path": READY_PATH, "ready": status == 200, "status_code": status, "reason": reason}
 
     async def alerts(self) -> dict[str, Any] | None:

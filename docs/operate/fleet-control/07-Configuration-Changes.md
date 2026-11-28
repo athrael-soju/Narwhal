@@ -57,6 +57,6 @@ The run record holds each step as it completes. When a step fails, the run recor
 
 ## Router readiness
 
-After an overlay, a cold restart or a configuration restore, the service polls the router's `GET /ready` every second until it returns HTTP 200. When `router.timeout_s` passes first, the action fails with HTTP 504.
+After an overlay, a cold restart or a configuration restore, the service polls `GET /ready` every second until it returns HTTP 200. With `router.urls`, it asks every router of the pair each time, and the wait ends when one of them returns HTTP 200. When `router.timeout_s` passes first, the action fails with HTTP 504.
 
 If the `router_restart` hook succeeds but the router misses that deadline, the overlay still applies to the session.

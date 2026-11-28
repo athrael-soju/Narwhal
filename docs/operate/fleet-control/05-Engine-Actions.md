@@ -50,6 +50,8 @@ Click an engine ID to open its details beside the list: its state, role, residen
 
 Each action first reads the engine's entry from the router's `GET /narwhal/engines`, so it fails while the router does not answer. With a router that lacks this route, **Leave** fails, and the console reads the entry for the other actions from the baseline fleet configuration.
 
+With a [router pair](09-Configuration-Reference.md#router), the service reads from and calls the router that controls the fleet. A drain, readmission, join or leave goes to that router alone. When control moves between the service's last read and the call, the call fails with HTTP 503 from the router that lost control, and you run the action again.
+
 Each row has a main button for the engine's current state and a **…** menu with the other actions:
 
 | Engine state                | Main button                                                                         |

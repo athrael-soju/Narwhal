@@ -6,6 +6,8 @@ description: Write the fleet control service's private configuration, set its be
 
 The fleet control service runs on the router host. Write its configuration and bearer token, start it, and check that it answers.
 
+Fleet control runs on SSH deployments only. On Kubernetes, the `NarwhalFleet` and the fleet controller handle drain, readmission and restarts: see [Engine restarts](../../deploy/Kubernetes.md#engine-restarts), [Recovery](../../deploy/Kubernetes.md#recovery) and [Rerunning after a change](../../deploy/Kubernetes.md#rerunning-after-a-change).
+
 ## Prerequisites
 
 - A deployed fleet with its router serving on the router host, as in [Starting and locally verifying the router](../../deploy/07-Serve-and-Measure.md#starting-the-router-pair).
@@ -26,6 +28,22 @@ cp config/fleet-control.example.json config/fleet-control.local.json
 Edit the copy for your deployment with the keys in [Configuration reference](09-Configuration-Reference.md). Each hook, and the `load` and `console` sections, enables one feature. Give the deployment's files by absolute path. The service refuses a relative `fleet`, and the router environment's `NARWHAL_FLEET` is relative, so set `fleet` to the absolute path of the deployment's `runs/deployment/fleet.json`.
 
 The service reads `config/fleet-control.local.json` by default. To use another file, pass `--config` or set `NARWHAL_CONTROL_CONFIG`.
+
+## Router pair values
+
+`narwhal deploy` does not write the service's configuration. For a pair it started, take the `router` values from the deployment inputs in the workstation's `.env`:
+
+| Key               | Value                                                                                                     |
+| ----------------- | --------------------------------------------------------------------------------------------------------- |
+| `router.urls`     | `NARWHAL_ROUTER_URL`, then `NARWHAL_STANDBY_ROUTER_URL`                                                   |
+| `router.load_url` | `NARWHAL_LOAD_BALANCER_URL`, where clients enter                                                          |
+| `router.journals` | `journal.jsonl` in each router's `router-start` attempt directory, at the path this host reads it from |
+
+Do not set `router.url` to `NARWHAL_LOAD_BALANCER_URL`: the load balancer answers HTTP 404 for every state, membership and lifecycle route. The service finds the router that controls the fleet from `router.urls`, as [Router](09-Configuration-Reference.md#router) describes.
+
+A fleet without `NARWHAL_STANDBY_ROUTER_SSH` runs one router and no load balancer. Set `router.url` to `NARWHAL_ROUTER_URL` and `router.journal` to that router's journal.
+
+On the router host, a router's attempt directory is under `runs/deploy/<run-id>/` in the deployment directory, and `narwhal deploy status` prints it. Each router writes its journal on its own host, so `router.journals` can list the standby's journal only where this host mounts it. Otherwise set `router.journal` to the primary's journal, and the extracts miss the standby's rows after a takeover.
 
 ## Set the bearer token
 

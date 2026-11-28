@@ -54,7 +54,7 @@ def _value(number: float) -> str:
 def command(
     load: LoadConfig, url: str, workload: Workload, params: Mapping[str, Any], artifacts: Path
 ) -> list[str]:
-    """Return the `aiperf profile` argument vector for one job against the router at `url`."""
+    """Return the `aiperf profile` argument vector for one job that sends its load to `url`."""
     argv = [
         load.aiperf,
         "profile",
@@ -369,7 +369,7 @@ def runner_for(config: ControlConfig, env: Mapping[str, str]) -> AIPerfRunner | 
         return None
     env = {key: value for key, value in env.items() if key != config.token_env}
     env.setdefault(RECORD_BATCH_ENV, RECORD_BATCH)
-    return AIPerfRunner(config.load, config.router.url, env)
+    return AIPerfRunner(config.load, config.router.load_target, env)
 
 
 def workload_routes(load: LoadConfig) -> APIRouter:
