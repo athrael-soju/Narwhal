@@ -85,6 +85,7 @@ from . import (
     model_fetch,
     placeholders,
     remote,
+    router_settings,
     run_record,
 )
 from .deploy import InputError, settings
@@ -1473,6 +1474,7 @@ def inputs(env: Mapping[str, str], *, policy: VolumePolicy | None = None) -> dic
         and len({discovery.value(env, _node(r), "MODEL_TREE_SHA256") for r in nodes}) > 1
     ):
         problems.append("the model stage stages one tree; set one treeSha256 for every engine")
+    problems.extend(router_settings.problems(env))
     problems = placeholders.refuse(env, problems)
     if problems:
         raise InputError(list(dict.fromkeys(problems)))
@@ -3573,6 +3575,7 @@ fi
         fleet["profiles"]["path"] = f"{work}/profiles.json"
         # Each router keeps its recovery state on its own volume, an emptyDir unless the
         # fleet names a storage class.
+        router_settings.merge(fleet, router_settings.read(self.env))
         fleet.setdefault("recovery", {})["state_path"] = f"{ROUTER_HOME}/router-state.json"
         _private(context.directory / "fleet.json", fleet)
         files = {"fleet.json": (context.directory / "fleet.json").read_bytes()}

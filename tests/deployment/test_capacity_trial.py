@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from narwhal.deployment import deploy, run_record
-from narwhal.dev import cli
+from tests.deployment import fleet_files
 from tests.deployment.deploy_hosts import Fleet
 
 TRIAL = {
@@ -50,7 +50,9 @@ class CapacityTrialTests(unittest.TestCase):
         out = io.StringIO()
         self.stderr = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(self.stderr):
-            code = cli.main(["deploy", action, "--run", str(self.run), *args, "--format", "json"])
+            code = fleet_files.main(
+                ["deploy", action, "--run", str(self.run), *args, "--format", "json"]
+            )
         return code, json.loads(out.getvalue())
 
     def attempt(self, number: int = 1) -> Path:
@@ -200,8 +202,9 @@ class CapacityTrialTests(unittest.TestCase):
                     self.assertEqual((code, result["status"]), (2, "invalid_input"), result)
                     messages = [error["message"] for error in result["errors"]]
                     self.assertIn(
-                        "engine-2: the capacity trial needs prefix caching off; set "
-                        "NARWHAL_PREFIX_CACHING or NARWHAL_NODE_2_PREFIX_CACHING to false",
+                        "engine-2: the capacity trial needs prefix caching off; set the "
+                        "spec.engines.launch entry NARWHAL_PREFIX_CACHING or the "
+                        "spec.engines.launch entry NARWHAL_NODE_2_PREFIX_CACHING to false",
                         messages,
                     )
                     self.assertEqual(any("engine-1" in m for m in messages), value is None)
@@ -234,7 +237,9 @@ class CapacityTrialTests(unittest.TestCase):
         code, result = self.deploy("plan", "--until", "trial")
         self.assertEqual(code, 2, result)
         self.assertIn("--until trial needs --trial", result["errors"][0]["message"])
-        code, result = self.deploy("run", "--trial", str(self.trial), "--target", "kubernetes")
+        code, result = self.deploy(
+            "run", "--trial", str(self.trial), "--target", "kubernetes", "--fleet", os.devnull
+        )
         self.assertEqual(code, 2, result)
         self.assertIn("SSH hosts only", result["errors"][0]["message"])
 

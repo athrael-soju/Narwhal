@@ -56,6 +56,9 @@ NEW_VARIABLES = {
     "NARWHAL_NODE_2_FABRIC_INTERFACE": "discovery",
     "NARWHAL_NODE_2_RDMA_GID_INDEX": "fabric_test",
     "NARWHAL_NODE_2_RDMA_ROCE_MODE": "fabric_test",
+    "NARWHAL_RDMA_GID_INDEX": "fabric_test",
+    "NARWHAL_RDMA_ROCE_MODE": "fabric_test",
+    "NARWHAL_FLEET_SETTINGS": "slo",
     "NARWHAL_PROFILE_DECODE_CONCURRENCY": "profiling",
     "NARWHAL_STAGE_TIMEOUT_SECONDS": None,
     "NARWHAL_STAGE_PROFILE_TIMEOUT_SECONDS": None,
@@ -211,7 +214,9 @@ class Names(unittest.TestCase):
 
     def test_stage_names_follow_the_graph(self):
         self.assertEqual(at("spec.until")["enum"], list(STAGES))
-        self.assertEqual(list(at("spec.timeouts.stages")["properties"]), list(STAGES))
+        timed = list(at("spec.timeouts.stages")["properties"])
+        self.assertEqual(timed, list(fleet_resource.TIMEOUT_STAGES))
+        self.assertEqual(timed[: len(STAGES)], list(STAGES))
         self.assertEqual(list(at("status.stages")["properties"]), list(STAGES))
         self.assertEqual(
             fleet_resource.stage_timeout_env("engine-prepare"),
@@ -257,8 +262,15 @@ class Bounds(unittest.TestCase):
                     if node.get("type") == "string":
                         self.assertIn("maxLength", node)
                     if ".all(" in rule or ".filter(" in rule:
+                        iterated = [
+                            node["properties"][name]
+                            for name in re.findall(r"self\.(\w+)\.all\(", rule)
+                        ]
                         self.assertTrue(
-                            "maxProperties" in node or "maxItems" in node or "[" in rule
+                            "maxProperties" in node
+                            or "maxItems" in node
+                            or "[" in rule
+                            or (iterated and all("maxItems" in item for item in iterated))
                         )
 
 
@@ -537,8 +549,7 @@ class Variables(unittest.TestCase):
         for name in sorted(set(today) & set(env)):
             with self.subTest(name):
                 self.assertEqual(env[name], today[name])
-        # The spec names each engine's fabric interface.
-        self.assertEqual(set(today) - set(env), {"NARWHAL_FABRIC_INTERFACE"})
+        self.assertEqual(set(today) - set(env), set())
         self.assertEqual(
             {name: fleet_resource.variable_fact(name) for name in set(env) - set(today)},
             NEW_VARIABLES,
@@ -694,7 +705,7 @@ class Variables(unittest.TestCase):
                     policy=POLICY,
                 )
 
-    def test_a_missing_field_gives_no_variable(self):
+    def test_a_missing_field_gives_no_variable_unless_it_has_a_default(self):
         env = spec_env(
             {
                 "metadata": {"name": "fleet", "namespace": "n", "uid": fleet_fixtures.UID},
@@ -703,12 +714,29 @@ class Variables(unittest.TestCase):
             state_claim=CLAIM,
             policy=POLICY,
         )
+        defaults = {
+            fleet_resource.HAPROXY_IMAGE_ENV: fleet_resource.HAPROXY_IMAGE,
+            "NARWHAL_FIRST_TOKEN_MARGIN_S": "0.1",
+            "NARWHAL_PROFILE_PREFILL_LENS": "1024,1300,2300,4096,4300,8192,8300,12300",
+            "NARWHAL_PROFILE_DECODE_INPUT_LENS": "512,4096,8192",
+            "NARWHAL_PROFILE_WARMUP_REQUESTS": "2",
+            "NARWHAL_CALIBRATION_INPUT_TOKENS": "256,1024,4096",
+            "NARWHAL_CALIBRATION_SAMPLES": "100",
+            "NARWHAL_CALIBRATION_OBSERVATION_TIMEOUT_S": "20",
+            "NARWHAL_FABRIC_PROMPT_TOKENS": "1024",
+            "NARWHAL_FABRIC_HANDOFFS_PER_S": "1",
+            "NARWHAL_FABRIC_BURST": "1",
+            "NARWHAL_FABRIC_TRANSFER_BUDGET_S": "1",
+            "NARWHAL_FABRIC_HEADROOM": "1.25",
+            "NARWHAL_FABRIC_TEST_PORT": "5201",
+        }
         self.assertEqual(
             env,
             {
                 "NARWHAL_KUBERNETES_NAMESPACE": "n",
                 fleet_resource.FLEET_UID_ENV: fleet_fixtures.UID,
                 "NARWHAL_KUBERNETES_STATE_CLAIM": CLAIM,
+                **defaults,
             },
         )
 
@@ -741,7 +769,12 @@ def optional_fields(node, path, document):
         if name not in document:
             continue
         here = f"{path}.{name}"
-        if name not in required and path not in ONE_OF:
+        # A field a CEL rule of the spec requires on Kubernetes, or that holds one.
+        ruled = any(
+            field == here or field.startswith(here + ".")
+            for field in fleet_resource.KUBERNETES_REQUIRED_FIELDS
+        ) or (re.fullmatch(r"spec\.engines\.nodes\[[0-9]+\]\.fabricInterface", here) is not None)
+        if name not in required and path not in ONE_OF and not ruled:
             yield here, child
         yield from optional_fields(child, here, document[name])
 
@@ -808,25 +841,34 @@ class SchemaAgreesWithController(unittest.TestCase):
                 self.assertEqual(refusals(without(document, field)), [])
 
     def test_a_field_the_controller_needs_is_required_or_defaulted(self):
-        # Each was optional in the CRD while the controller refused a fleet without it.
-        for field in (
-            "spec.profiling.warmupRequests",
-            "spec.calibration.samples",
-            "spec.engines.ports.sideChannel",
-            "spec.engines.ports.ucxTcpPortRange",
-        ):
+        # Each was optional in the CRD while the controller refused a fleet without it. The
+        # schema now defaults the first two, and the controller the ports, by engine.
+        for field in ("spec.profiling.warmupRequests", "spec.calibration.samples"):
             with self.subTest(field):
-                *parent, name = schema_path(field).split(".")
-                self.assertIn(name, at(".".join(parent)).get("required", []))
-                self.assertNotEqual(refusals(without(fleet_fixtures.fleet(), field)), [])
+                self.assertIn("default", at(schema_path(field)))
+        for field in ("spec.engines.ports.sideChannel", "spec.engines.ports.ucxTcpPortRange"):
+            with self.subTest(field):
+                self.assertEqual(refusals(without(fleet_fixtures.fleet(), field)), [])
+        env = fleet_resource.spec_env(
+            without(fleet_fixtures.fleet(), "spec.engines.ports.sideChannel"),
+            state_claim="state",
+            policy=POLICY,
+        )
+        self.assertEqual(
+            (
+                env["NARWHAL_NODE_1_KV_SIDE_CHANNEL_PORT"],
+                env["NARWHAL_NODE_2_KV_SIDE_CHANNEL_PORT"],
+            ),
+            ("5601", "5602"),
+        )
 
     def test_the_walk_finds_a_field_the_schema_leaves_optional(self):
         schema = copy.deepcopy(SCHEMA["properties"]["spec"])
-        schema["properties"]["profiling"]["required"].remove("warmupRequests")
+        schema["properties"]["engines"]["properties"]["model"]["required"].remove("treeSha256")
         document = fleet_fixtures.fleet()
         walked = dict(optional_fields(schema, "spec", document["spec"]))
-        self.assertIn("spec.profiling.warmupRequests", walked)
-        self.assertNotEqual(refusals(without(document, "spec.profiling.warmupRequests")), [])
+        self.assertIn("spec.engines.model.treeSha256", walked)
+        self.assertNotEqual(refusals(without(document, "spec.engines.model.treeSha256")), [])
 
 
 def volume(source):

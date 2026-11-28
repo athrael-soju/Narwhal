@@ -13,24 +13,24 @@ The sixth gate measures the idle engines, calibrates the first-token deadline, w
 | `fleet-limits` | Once per run on the workstation, after `calibrate` | `fleet.json`, the routers' fleet, with copies of the profiles and the calibration |
 | `preflight` | Once for each router host, after `fleet-limits` | `host/preflight-evidence.json` and the `narwhal-check` output in `logs/` |
 
-Their inputs are the profiling, calibration, SLO and margin variables of [Deployment run inputs](../configuration/04-Deployment-Inputs.md#deployment-run-inputs). The engines must be otherwise idle: no router serves them until `router-start`.
+Their inputs are the profiling, calibration, SLO and margin fields of [Deployment run inputs](../configuration/04-Deployment-Inputs.md#deployment-run-inputs). The engines must be otherwise idle: no router serves them until `router-start`.
 
 ## Profiling idle engines
 
-`profile` runs on the primary router's host, in its role environment, with the fleet that `finalize-fleet` wrote and the profile store in its attempt directory:
+`profile` runs on the primary router's host, in its role environment, with the fleet that `finalize-fleet` wrote and the profile store in its attempt directory. Each list comes from `spec.profiling`, comma-separated:
 
 ```bash
 narwhal-profile --fleet <attempt>/fleet.json --limits runs/deployment/profiling-limits.json \
-  --prefill-lens "$NARWHAL_PROFILE_PREFILL_LENS" \
-  --decode-input-lens "$NARWHAL_PROFILE_DECODE_INPUT_LENS" \
-  --warmup-requests "$NARWHAL_PROFILE_WARMUP_REQUESTS"
+  --prefill-lens <prefillLens> \
+  --decode-input-lens <decodeInputLens> \
+  --warmup-requests <warmupRequests>
 ```
 
-It adds `--decode-concurrency "$NARWHAL_PROFILE_DECODE_CONCURRENCY"` when that is set, and `--no-router` on SGLang, whose sweep switches each engine's peer while no router serves them. Choose the sweep from your production traffic:
+It adds `--decode-concurrency <decodeConcurrency>` when that is set, and `--no-router` on SGLang, whose sweep switches each engine's peer while no router serves them. Choose the sweep from your production traffic:
 
-- `NARWHAL_PROFILE_PREFILL_LENS` values that meet the [`ttft_split` length rules](../measure/01-Profile.md#prefill-sweep).
-- `NARWHAL_PROFILE_DECODE_INPUT_LENS` values near the input lengths you serve.
-- `NARWHAL_PROFILE_DECODE_CONCURRENCY` values near the concurrency you serve, when it differs from the default `1,4,16,48`.
+- `spec.profiling.prefillLens` values that meet the [`ttft_split` length rules](../measure/01-Profile.md#prefill-sweep).
+- `spec.profiling.decodeInputLens` values near the input lengths you serve.
+- `spec.profiling.decodeConcurrency` values near the concurrency you serve, when it differs from the default `1,4,16,48`.
 
 For each engine the profiler prints `<iid>: max_model_len <n>; prefill up to <x>, decode input up to <y>, decode concurrency up to <z>`, which shows how far the sweep reached within that engine's checked serving plan.
 
@@ -42,7 +42,7 @@ Prefix caching can stay on during profiling. On an SGLang fleet, `narwhal-profil
 
 When an engine refuses a decode measurement request, reports an error in its stream, or times out or drops the stream (for example after a lost KV transfer), the profiler discards that cohort's measurement and runs it again, up to twice. The log shows each rerun as `rerun after engine error`. A third consecutive error stops the profile.
 
-If the live context leaves fewer than three prefill lengths or two decode input lengths, the stage fails: set shorter `NARWHAL_PROFILE_PREFILL_LENS` and `NARWHAL_PROFILE_DECODE_INPUT_LENS` and run again. If the sequence limit leaves fewer than two decode concurrency points, change the engine launch policy.
+If the live context leaves fewer than three prefill lengths or two decode input lengths, the stage fails: set shorter `spec.profiling.prefillLens` and `spec.profiling.decodeInputLens` and run again. If the sequence limit leaves fewer than two decode concurrency points, change the engine launch policy.
 
 The stage also fails when the engine never ran a decode cohort's streams together long enough to measure it:
 
@@ -50,7 +50,7 @@ The stage also fails when the engine never ran a decode cohort's streams togethe
 narwhal-profile: ... decode probe has insufficient complete-cohort intervals: got 0, need 96, isl=8192, c=48, tokens=64
 ```
 
-Here the engine never decoded 48 streams of 8,192 input tokens at once within the 64 decode tokens. The sweep always ends at the engine's sequence limit, so a lower `NARWHAL_PROFILE_DECODE_CONCURRENCY` does not remove a cohort at that limit. Replace the `isl` length in `NARWHAL_PROFILE_DECODE_INPUT_LENS` with a shorter one and run again. Keep at least three decode lengths: with two, the decode cross-validation has little to fit and can exceed its limit.
+Here the engine never decoded 48 streams of 8,192 input tokens at once within the 64 decode tokens. The sweep always ends at the engine's sequence limit, so a lower `spec.profiling.decodeConcurrency` does not remove a cohort at that limit. Replace the `isl` length in `spec.profiling.decodeInputLens` with a shorter one and run again. Keep at least three decode lengths: with two, the decode cross-validation has little to fit and can exceed its limit.
 
 The stage also fails when the prefill curve does not fit the per-length medians within 20% mean error or 50% worst-point error, as [Prefill fit](../measure/01-Profile.md#prefill-fit) defines:
 
@@ -58,10 +58,12 @@ The stage also fails when the prefill curve does not fit the per-length medians 
 narwhal-profile: ... n1: prefill median fit error 12.9%, worst point 55.6%; inspect the retained per-length measurements before using this profile
 ```
 
-The medians are in `host/profiles.samples.json` in the stage's attempt directory. A small model on a fast GPU can give a flat curve with a step at short prompts, such as 17.8 ms at 256 tokens, 33.8 ms at 700 and 64.1 ms at 12,300, and the fit misses the shortest length. Drop the lengths below the step from `NARWHAL_PROFILE_PREFILL_LENS` and run again. Keep at least three lengths, and keep two on cache-block boundaries, such as 1024, 4096 and 8192, so the profiler can still set `ttft_split`, as [Prefill sweep](../measure/01-Profile.md#prefill-sweep) describes:
+The medians are in `host/profiles.samples.json` in the stage's attempt directory. A small model on a fast GPU can give a flat curve with a step at short prompts, such as 17.8 ms at 256 tokens, 33.8 ms at 700 and 64.1 ms at 12,300, and the fit misses the shortest length. Drop the lengths below the step from `spec.profiling.prefillLens` and run again. Keep at least three lengths, and keep two on cache-block boundaries, such as 1024, 4096 and 8192, so the profiler can still set `ttft_split`, as [Prefill sweep](../measure/01-Profile.md#prefill-sweep) describes. The default starts above such a step:
 
-```bash
-NARWHAL_PROFILE_PREFILL_LENS=1024,1300,2300,4096,4300,8192,8300,12300
+```yaml
+spec:
+  profiling:
+    prefillLens: [1024, 1300, 2300, 4096, 4300, 8192, 8300, 12300]
 ```
 
 The profiler's `.samples.json` sidecar stays beside the `profiles.path` store, and `fleet-limits` copies both.
@@ -73,7 +75,7 @@ Preflight warns when an engine's profile measures decode below its sequence limi
 
 Preflight fails and router startup stops when the profile engine IDs differ from the configured fleet. A standby router also starts when its store has profiles for engines outside the fleet. When a live engine's process generation differs from its saved profile, preflight and router startup require a [new profile](#reusing-or-repeating-profiles). The role controller holds a role change whose projected decode point falls outside the measured profile range.
 
-Set `NARWHAL_TTFT_S` and `NARWHAL_TPOT_S`, which `fleet-limits` writes as `slo.ttft_s` and `slo.tpot_s`, from the service requirement and the measured engine curves, as [Setting production SLOs](../measure/02-Targets-and-Freeze.md#setting-production-slos) describes. Keep the time per output token (TPOT) target above the measured per-token floor.
+Set `spec.slo.ttftS` and `spec.slo.tpotS`, which `fleet-limits` writes as `slo.ttft_s` and `slo.tpot_s`, from the service requirement and the measured engine curves, as [Setting production SLOs](../measure/02-Targets-and-Freeze.md#setting-production-slos) describes. Keep the time per output token (TPOT) target above the measured per-token floor.
 
 ### Reusing or repeating profiles
 
@@ -99,25 +101,25 @@ Set `profiles.path` to the merged store and run preflight. To load it into a run
 
 ## Calibrating the first-token deadline
 
-`calibrate` runs on the primary router's host after `profile`, with the fleet and profiles `profile` wrote and the engines idle:
+`calibrate` runs on the primary router's host after `profile`, with the fleet and profiles `profile` wrote and the engines idle. Each value comes from `spec.calibration`:
 
 ```bash
 narwhal-check --fleet <attempt>/fleet.json --calibrate-first-token \
-  --input-tokens "$NARWHAL_CALIBRATION_INPUT_TOKENS" \
-  --samples "$NARWHAL_CALIBRATION_SAMPLES" \
-  --observation-timeout-s "$NARWHAL_CALIBRATION_OBSERVATION_TIMEOUT_S" \
+  --input-tokens <inputTokens> \
+  --samples <samples> \
+  --observation-timeout-s <observationTimeoutS> \
   --calibration-out <attempt>/first-token-calibration.json
 ```
 
 Choose the inputs:
 
-| Input | Value |
+| Field | Value |
 | --- | --- |
-| `NARWHAL_CALIBRATION_INPUT_TOKENS` | Lengths spanning the served range, up to the longest input that leaves room for two output tokens on both engines. For engines whose live context limit is 16,384 tokens, `256,8192,16382` |
-| `NARWHAL_CALIBRATION_OBSERVATION_TIMEOUT_S` | Above the fleet's `engine.first_token_timeout_s` and at most `serving.request_timeout_s`, which the command requires |
-| `NARWHAL_CALIBRATION_SAMPLES` | At least 100, the minimum for qualifying evidence |
+| `spec.calibration.inputTokens` | Lengths spanning the served range, up to the longest input that leaves room for two output tokens on both engines. For engines whose live context limit is 16,384 tokens, `[256, 8192, 16382]`. The default, `[256, 1024, 4096]`, suits only a short context |
+| `spec.calibration.observationTimeoutS` | Above the fleet's `engine.first_token_timeout_s` and at most `serving.request_timeout_s`, which the command requires. Default `"20"` |
+| `spec.calibration.samples` | At least 100, the minimum for qualifying evidence. Default `100` |
 
-On SGLang the live context limit is the smaller of `context_length` and `max_req_input_len`, which is below the launch's context length: six tokens below it while the KV pool does not set a lower limit. For a context length of 16,384 the live limit is 16,378, so the longest calibration length is 16,376 and the inputs are `256,8192,16376`.
+On SGLang the live context limit is the smaller of `context_length` and `max_req_input_len`, which is below the launch's context length: six tokens below it while the KV pool does not set a lower limit. For a context length of 16,384 the live limit is 16,378, so the longest calibration length is 16,376 and the inputs are `[256, 8192, 16376]`.
 
 The command exits 0 when the artifact is [`complete`](../cli/Check.md#calibration-artifact) and every engine returns to its starting role. Otherwise it exits 1 and the stage fails.
 
@@ -169,11 +171,11 @@ When the estimate exceeds the target but its lower end does not, `plan` warns an
 
 ### When the first-token budget fails
 
-The failure line shows which term is too large. The deadline is the calibrated candidate plus `NARWHAL_FIRST_TOKEN_MARGIN_S`, and it grows with the longest calibration length, most over `ucx_tcp`, where the KV of a long prompt crosses TCP before decode starts. Change one thing at a time, in this order:
+The failure line shows which term is too large. The deadline is the calibrated candidate plus `spec.firstTokenMarginS`, and it grows with the longest calibration length, most over `ucx_tcp`, where the KV of a long prompt crosses TCP before decode starts. Change one thing at a time, in this order:
 
-1. If the prompts you serve are shorter than the longest calibration length, shorten the engines' context and the calibration lengths together: `NARWHAL_CONTEXT_LENGTH` and the longest `NARWHAL_CALIBRATION_INPUT_TOKENS`, which must still leave two output tokens. A shorter longest input also shortens the prefill term. On Kubernetes these are the `spec.engines.launch` entry `NARWHAL_CONTEXT_LENGTH` and `spec.calibration.inputTokens`.
+1. If the prompts you serve are shorter than the longest calibration length, shorten the engines' context and the calibration lengths together: the `spec.engines.launch` entry `NARWHAL_CONTEXT_LENGTH` and the longest of `spec.calibration.inputTokens`, which must still leave two output tokens. A shorter longest input also shortens the prefill term.
 2. If the engines send KV over `ucx_tcp` between hosts that have HCAs, send it over `ucx_rdma`.
-3. Otherwise raise `NARWHAL_TTFT_S`, `spec.slo.ttftS` on Kubernetes, to a target the fleet can hold.
+3. Otherwise raise `spec.slo.ttftS` to a target the fleet can hold.
 
 A new context length reruns `discover` and every stage after it, new calibration lengths rerun `calibrate`, and a new TTFT target reruns `fleet-limits`, `preflight` and the stages after them.
 
@@ -181,8 +183,9 @@ A new context length reruns `discover` and every stage after it, new calibration
 
 `fleet-limits` runs on the workstation after `calibrate`. It writes into the primary router's fleet:
 
-- `slo.ttft_s`, `slo.tpot_s` and `slo.router_overhead_s` from `NARWHAL_TTFT_S`, `NARWHAL_TPOT_S` and `NARWHAL_ROUTER_OVERHEAD_S`
-- `engine.first_token_timeout_s`, the calibrated candidate plus `NARWHAL_FIRST_TOKEN_MARGIN_S`
+- `slo.ttft_s`, `slo.tpot_s` and `slo.router_overhead_s` from `spec.slo.ttftS`, `tpotS` and `routerOverheadS`
+- `engine.first_token_timeout_s`, the calibrated candidate plus `spec.firstTokenMarginS`
+- the `controller`, `serving` and `recovery` keys that `spec.controller`, `spec.serving` and `spec.recovery` set
 - `engine.first_token_calibration_path`, `profiles.path` and `recovery.state_path`, in its attempt directory
 
 It then copies that fleet, the calibration and the profiles to the same path on every router host, and prints the deadline it chose. A calibration without a candidate deadline fails the stage. The stage has no command of its own: `narwhal deploy run --until fleet-limits` runs it once the stages before it hold. A changed SLO or margin repeats `fleet-limits` and what follows, without profiling or calibrating again.

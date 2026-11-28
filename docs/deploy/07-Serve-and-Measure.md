@@ -16,11 +16,11 @@ The last gate starts the routers, the load balancer and the monitoring stack, an
 
 The pair's inputs are in [Deployment inputs](../configuration/04-Deployment-Inputs.md#router-pair). None of these stages has a command of its own besides the monitoring stack's: `narwhal deploy run --until <stage>` runs one once the stages before it hold.
 
-A fleet without `NARWHAL_STANDBY_ROUTER_SSH` runs one router instead, with no router failover. `lease-check` and `load-balancer` do not run. `router-start` starts the router at `NARWHAL_ROUTER_URL` without `--standby-of`, `--lease-path` or `--first-start-primary`, waits for it to control the fleet and measures its overhead as below. Monitoring scrapes that router and reads its targets from it.
+A fleet without `spec.ssh.standby` runs one router instead, with no router failover. `lease-check` and `load-balancer` do not run. `router-start` starts the router at `spec.ssh.router.url` without `--standby-of`, `--lease-path` or `--first-start-primary`, waits for it to control the fleet and measures its overhead as below. Monitoring scrapes that router and reads its targets from it.
 
 ## Checking the shared lease path
 
-Both routers hold one lease at `NARWHAL_LEASE_PATH`, so both router hosts must mount that file's directory at the same path, with POSIX `flock`, coherent reads and atomic rename. The `lease-check` stage proves this with the router's own lease code before either router starts. On a probe lease beside the pair's lease:
+Both routers hold one lease at `spec.ssh.lease.path`, so both router hosts must mount that file's directory at the same path, with POSIX `flock`, coherent reads and atomic rename. The `lease-check` stage proves this with the router's own lease code before either router starts. On a probe lease beside the pair's lease:
 
 1. The primary router's host claims the lease.
 2. The standby router's host reads that claim, and its own claim is refused.
@@ -53,7 +53,7 @@ mkdir -p /srv/shared
 mount /srv/shared
 ```
 
-Create the lease directory once, on the shared storage, owned by the SSH user. For `NARWHAL_LEASE_PATH=/srv/shared/narwhal/router.lease`, as that user on one router host:
+Create the lease directory once, on the shared storage, owned by the SSH user. For a `spec.ssh.lease.path` of `/srv/shared/narwhal/router.lease`, as that user on one router host:
 
 ```bash
 mkdir -p /srv/shared/narwhal
@@ -65,8 +65,8 @@ The stage names each offending option and its fix. Other file systems pass this 
 
 `router-start` runs for the primary first, then for the standby. Before either starts, the stage checks on that router's host that the lease directory holds the witness and has the file system type that `lease-check` recorded, so a host that rebooted without the shared mount starts no router. It also checks the mount's options again, since a remount may have changed them. Each router runs as a systemd user unit that restarts it on failure:
 
-- The primary serves `NARWHAL_ROUTER_URL` with `--standby-of` the standby and [`--first-start-primary`](../cli/Serve.md#standby-takeover-and-lease-fencing). It claims the lease when no lease file exists, or when the lease expired more than 30 seconds ago, the standby's `--standby-max-handoff-age`, so no standby can still take it over. Otherwise it starts as the standby of its peer. When the lease expired more recently, as when the pair stopped moments before, the stage waits until no standby can take it over before it starts the primary. When the lease's holder is this host's router from an earlier attempt of the stage, such as one that claimed the lease and then failed its overhead check, the stage stops that router first and waits the same way, from the lease's expiry. Otherwise the new primary would start as the standby of a router it then replaces, and no router would hold the lease.
-- The standby serves `NARWHAL_STANDBY_ROUTER_URL` with `--standby-of` the primary.
+- The primary serves `spec.ssh.router.url` with `--standby-of` the standby and [`--first-start-primary`](../cli/Serve.md#standby-takeover-and-lease-fencing). It claims the lease when no lease file exists, or when the lease expired more than 30 seconds ago, the standby's `--standby-max-handoff-age`, so no standby can still take it over. Otherwise it starts as the standby of its peer. When the lease expired more recently, as when the pair stopped moments before, the stage waits until no standby can take it over before it starts the primary. When the lease's holder is this host's router from an earlier attempt of the stage, such as one that claimed the lease and then failed its overhead check, the stage stops that router first and waits the same way, from the lease's expiry. Otherwise the new primary would start as the standby of a router it then replaces, and no router would hold the lease.
+- The standby serves `spec.ssh.standby.url` with `--standby-of` the primary.
 
 The stage never removes the lease. It reads the lease's holder and expiry on the router's host before the start and keeps them in `router.json`. The unit `narwhal-<run-id>-router.service` runs, from the deployment directory with the router's role environment:
 
@@ -89,13 +89,13 @@ overhead = (Δ narwhal_ttft_seconds_sum
            / Δ narwhal_ttft_seconds_count
 ```
 
-The stage judges the median of the five rounds, so one noisy round does not fail the deploy, while an overhead above the budget in three rounds does. A round in which a counter went back, or in which the router counted fewer first tokens than the completions that succeeded, measured a restarted router, so the stage discards it and measures again. The stage fails after three discarded rounds, when a completion fails, or when the median exceeds `NARWHAL_ROUTER_OVERHEAD_S`, the `slo.router_overhead_s` that preflight's [`slo` gate](../cli/Check.md#the-slo-gate) budgets. Its message and `router-start` line name each round's overhead, and `overhead.json` keeps the warm-up statuses, the terms of every round and the median.
+The stage judges the median of the five rounds, so one noisy round does not fail the deploy, while an overhead above the budget in three rounds does. A round in which a counter went back, or in which the router counted fewer first tokens than the completions that succeeded, measured a restarted router, so the stage discards it and measures again. The stage fails after three discarded rounds, when a completion fails, or when the median exceeds `spec.slo.routerOverheadS`, the `slo.router_overhead_s` that preflight's [`slo` gate](../cli/Check.md#the-slo-gate) budgets. Its message and `router-start` line name each round's overhead, and `overhead.json` keeps the warm-up statuses, the terms of every round and the median.
 
 When an engine restarts and the routers still run on an unchanged fleet, the router that holds the lease readmits the engine, and its standby follows through state handoffs.
 
 ## Starting the load balancer
 
-The `load-balancer` stage renders [`deploy/ha/haproxy.cfg`](https://github.com/athrael-soju/Narwhal/blob/main/deploy/ha/haproxy.cfg), which the wheel carries, with `bind` set to the `NARWHAL_LOAD_BALANCER_URL` address and the two `server` lines set to the routers' origins. On the load balancer's host, it checks the file with `haproxy -c`, then starts `NARWHAL_HAPROXY_IMAGE` as the container `narwhal-<run-id>-load-balancer`, with host networking and Docker's `on-failure` restart policy. HAProxy reads the file from the attempt directory as the deployment user.
+The `load-balancer` stage renders [`deploy/ha/haproxy.cfg`](https://github.com/athrael-soju/Narwhal/blob/main/deploy/ha/haproxy.cfg), which the wheel carries, with `bind` set to the `spec.ssh.loadBalancer.url` address and the two `server` lines set to the routers' origins. On the load balancer's host, it checks the file with `haproxy -c`, then starts `spec.images.haproxy` as the container `narwhal-<run-id>-load-balancer`, with host networking and Docker's `on-failure` restart policy. HAProxy reads the file from the attempt directory as the deployment user.
 
 The stage passes when `/ready` answers HTTP 200 through HAProxy within 180 seconds. It keeps `haproxy.cfg` and the health, readiness and completion responses through HAProxy under `router/`, the routes HAProxy forwards. A container that fails to start keeps its last 200 log lines in `haproxy.log` in the attempt directory on its host, and a running container's logs are in `docker logs narwhal-<run-id>-load-balancer`. A container that starts but does not answer `/ready` within 180 seconds is removed without keeping its logs. Clients and the capacity trial use `NARWHAL_LOAD_BALANCER_URL`.
 
@@ -110,18 +110,18 @@ The `monitoring` stage starts the [monitoring stack](../observability/01-Start-a
   --sidecar-url http://<engine-1 sidecar host>:<port> --sidecar-url http://<engine-2 sidecar host>:<port>
 ```
 
-On a fleet with one router, leave out the standby's `--router-url` and `--targets-url`. The stage runs it with `NARWHAL_FLEET_NAME`, `NARWHAL_ALERTMANAGER_URL`, the listen addresses, and the fleet control inputs `NARWHAL_CONTROL_METRICS_URL`, `NARWHAL_CONTROL_CONSOLE_URL` and `NARWHAL_CONTROL_TOKEN` from the deployment inputs in its environment. With `NARWHAL_CONTROL_METRICS_URL` set, Prometheus scrapes the fleet control service and the dashboard shows its markers. Prometheus scrapes each router and each engine's attestation sidecar, and reads the engine targets through the load balancer, or from the router on a fleet with one router. Every series carries the `fleet` label. Prometheus sends alerts to the Alertmanager when `NARWHAL_ALERTMANAGER_URL` is set; without one, they show only on the Prometheus alerts page. Prometheus runs on the primary router's host, so route `NarwhalWatchdog` to a dead man's switch that pages while that host is down, as in [Monitor](../operate/02-Monitor.md). After every run, the command uploads the [deployment status](../telemetry/06-Deployment-Runs.md#deployment-status) to both router hosts, and the dashboard's [Deployment row](../observability/05-Dashboard.md#deployment) shows it. The stage prints the command's `<service> ready at <URL> (<container ID>, <image>)` lines and records each service's container. Docker Compose runs each container with the `always` restart policy. When a container stops or is replaced, the next run starts the stack again. The stack's state is `runs/observability/` in the deployment directory, which also holds Grafana's admin password in `grafana-admin-password`, as [Access](../observability/02-Access.md) describes. Each service's output is in `docker logs` of its container.
+On a fleet with one router, leave out the standby's `--router-url` and `--targets-url`. The stage runs it with the fleet name, the Alertmanager and the listen addresses of `spec.ssh.monitoring` in its environment. Prometheus scrapes each router and each engine's attestation sidecar, and reads the engine targets through the load balancer, or from the router on a fleet with one router. Every series carries the `fleet` label. Prometheus sends alerts to the Alertmanager when `spec.ssh.monitoring.alertmanagerUrl` is set; without one, they show only on the Prometheus alerts page. Prometheus runs on the primary router's host, so route `NarwhalWatchdog` to a dead man's switch that pages while that host is down, as in [Monitor](../operate/02-Monitor.md). After every run, the command uploads the [deployment status](../telemetry/06-Deployment-Runs.md#deployment-status) to both router hosts, and the dashboard's [Deployment row](../observability/05-Dashboard.md#deployment) shows it. The stage prints the command's `<service> ready at <URL> (<container ID>, <image>)` lines and records each service's container. Docker Compose runs each container with the `always` restart policy. When a container stops or is replaced, the next run starts the stack again. The stack's state is `runs/observability/` in the deployment directory, which also holds Grafana's admin password in `grafana-admin-password`, as [Access](../observability/02-Access.md) describes. Each service's output is in `docker logs` of its container.
 
 A stack you start by hand is not in the run record, so `down` leaves it running. Stop it on its host with `docker compose -p observability stop`, and remove its containers with `docker compose -p observability rm -f`. Both keep the volumes, as `down` does.
 
 ## Tunnelling router, Prometheus, and Grafana to the workstation
 
-The router and HAProxy listen on the addresses in `NARWHAL_ROUTER_URL` and `NARWHAL_LOAD_BALANCER_URL`, and Prometheus and Grafana on `127.0.0.1` of the primary router's host. A tunnel forwards to one remote address, so open one for each, with `.env` loaded, each in its own terminal:
+The router and HAProxy listen on the addresses in `spec.ssh.router.url` and `spec.ssh.loadBalancer.url`, and Prometheus and Grafana on `127.0.0.1` of the primary router's host. A tunnel forwards to one remote address, so open one for each, each in its own terminal:
 
 ```bash
 H=runs/deploy/first-deploy/stages/discover/attempt-1/config/hosts.local.json
-narwhal deploy tunnel --hosts "$H" --forward 19090:9090 --forward 13000:3000
-narwhal deploy tunnel --hosts "$H" --remote-address <router host address> \
+narwhal deploy tunnel --fleet config/fleet.yaml --hosts "$H" --forward 19090:9090 --forward 13000:3000
+narwhal deploy tunnel --fleet config/fleet.yaml --hosts "$H" --remote-address <router host address> \
   --forward 18000:8000 --forward 18080:8080
 ```
 
@@ -136,7 +136,7 @@ curl -fsSG http://127.0.0.1:19090/api/v1/query \
 
 Open Grafana at `http://127.0.0.1:13000/d/narwhal-router/narwhal-orchestrator`. To run a load client by hand, as the [measurement pages](../Measure.md) do, point it at `http://127.0.0.1:18000`. That is the primary router's own address, and its drain reads of `/narwhal/state` work only while it holds the lease. To offer the load through the load balancer at `http://127.0.0.1:18080` instead, give the client `--state-base` with the address of the router that holds the lease.
 
-The tunnel listens on workstation loopback ports and forwards them to `--remote-address` on the router's host, `127.0.0.1` by default. It verifies the router against its key in `NARWHAL_SSH_KNOWN_HOSTS`, authenticates with the router role's configured password, key, or agent, and logs to `runs/access-<id>/`. Latency through the tunnel includes SSH network and encryption overhead.
+The tunnel listens on workstation loopback ports and forwards them to `--remote-address` on the router's host, `127.0.0.1` by default. It verifies the router against its key in the `spec.ssh.knownHosts` file, authenticates with the router role's configured password, key, or agent, and logs to `runs/access-<id>/`. Latency through the tunnel includes SSH network and encryption overhead.
 
 ### Troubleshooting the tunnel
 
@@ -149,7 +149,7 @@ If a forwarded request fails after SSH connects, check that the tunnel's `--remo
 `narwhal deploy run --trial <workload>` runs the capacity trial after the monitoring stack, as the `trial` stage. `<workload>` is a trial file that holds the [synthetic load trial](../measure/03-Load-Trial.md)'s workload, its offered rates and the thresholds each rate must meet:
 
 ```bash
-narwhal deploy run --run runs/deploy/first-deploy --trial config/capacity-trial.json
+narwhal deploy run --fleet config/fleet.yaml --run runs/deploy/first-deploy --trial config/capacity-trial.json
 ```
 
 ```json
@@ -185,7 +185,7 @@ The load client runs on the workstation from the installed wheel. For the length
 1. Refuses to run when an engine's `checked.json` shows `prefix_caching` other than `false`, and when the workload leaves an engine's profiled domain: a prompt outside the profile's `prefill_min_tokens` to `prefill_max_tokens`, an output outside `decode_min_output_tokens` to `decode_max_output_tokens`, or one request's tokens above `decode_max_kv_tokens`.
 2. Prepares the workload from the router's served model with `load_trial prepare`.
 3. Offers each rate in order with `load_trial run`, which waits for a drained router first, against the file's thresholds. The load balancer forwards only the serving routes, so on a pair the client reads the drain state from `/narwhal/state` of the router that controls the fleet, through that router's forward, and offers the load through the load balancer. It reads each router's `/narwhal/state`, as a diagnostic read that a standby answers too, and `/metrics` before and after the rate and [reconciles](../measure/04-Reconcile-and-Accept.md) every offer with the routers' journals and counters. A rate fails when the client missed its schedule, when fewer offers than `attainment` met both limits, or when an offer, a journal row or a counter disagrees. The state reads also give the router that controls the fleet, with its lease epoch and holder. A rate fails as well when no single router reported control before or after it, or when control moved or the lease epoch changed during it, as in a failover.
-4. Checks these series in Prometheus, each scoped to `NARWHAL_FLEET_NAME` over a window from 15 seconds before the workload was prepared to the query. The window never starts before Prometheus has scraped every target once, 10 seconds after Prometheus started, as read from its runtime information: when `monitoring` started Prometheus moments before, the stage waits for those first scrapes before it prepares the workload, and a Prometheus that started again during the trial fails the stage. A series must hold a sample for every 5-second scrape of the window, less one, so a series that stopped partway fails. The `role` and `pool-load` checks read only the controlling router, the one whose `narwhal_router_role{role="active"}` was 1 at every scrape of the window:
+4. Checks these series in Prometheus, each scoped to `spec.ssh.monitoring.fleetName` over a window from 15 seconds before the workload was prepared to the query. The window never starts before Prometheus has scraped every target once, 10 seconds after Prometheus started, as read from its runtime information: when `monitoring` started Prometheus moments before, the stage waits for those first scrapes before it prepares the workload, and a Prometheus that started again during the trial fails the stage. A series must hold a sample for every 5-second scrape of the window, less one, so a series that stopped partway fails. The `role` and `pool-load` checks read only the controlling router, the one whose `narwhal_router_role{role="active"}` was 1 at every scrape of the window:
 
     | Series | Passes when |
     | --- | --- |

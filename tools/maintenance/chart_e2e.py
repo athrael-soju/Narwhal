@@ -72,7 +72,7 @@ sys.path.insert(2, str(ROOT / "tools" / "maintenance"))
 import operator_schemas
 
 from narwhal.config.loading import load as load_fleet
-from narwhal.deployment import fleet_resource, kubernetes_cli, kubernetes_target
+from narwhal.deployment import fleet_resource, kubernetes_cli
 from narwhal.deployment import kubernetes_objects as objects
 from narwhal.deployment.direct_engine_set import direct_values, fleet_engines
 from narwhal.observability.stack.chart_dashboard import chart_dashboard
@@ -1160,28 +1160,36 @@ def workstation_cli(cluster: Cluster, fleet: Fleet, summary: Summary) -> None:
     )
     if created.returncode == 0 or "forbidden" not in created.stderr.lower():
         raise Failure(f"the workstation's role created a Job: {created.stdout}{created.stderr}")
-    env = fleet_resource.spec_env(
-        fleet.get(), state_claim="narwhal-state", policy=fleet_resource.VolumePolicy()
+    # The workstation's fleet file is the fleet kubectl applied, as an operator keeps it.
+    live = fleet.get()
+    fleet_file = cluster.work / "fleet.yaml"
+    fleet_file.write_text(
+        json.dumps(
+            {
+                "apiVersion": live["apiVersion"],
+                "kind": live["kind"],
+                "metadata": {
+                    "name": live["metadata"]["name"],
+                    "namespace": live["metadata"]["namespace"],
+                },
+                "spec": live["spec"],
+            }
+        )
     )
-    # What only the controller sets.
-    for name in (
-        kubernetes_target.FLEET_UID,
-        kubernetes_target.ENGINE_ACCOUNT,
-        kubernetes_target.SIDECAR_USER,
-    ):
-        env.pop(name, None)
-    env.update(
-        PATH=os.environ.get("PATH", "/usr/bin:/bin"),
-        HOME=str(cluster.work),
-        KUBECONFIG=str(kubeconfig),
-        NARWHAL_KUBECTL=str(cluster.tools / "kubectl"),
-        NARWHAL_KUBERNETES_CONTEXT=WORKSTATION,
-    )
+    env = {
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        "HOME": str(cluster.work),
+        "KUBECONFIG": str(kubeconfig),
+        "NARWHAL_KUBECTL": str(cluster.tools / "kubectl"),
+        "NARWHAL_KUBERNETES_CONTEXT": WORKSTATION,
+        "NARWHAL_KUBERNETES_STATE_CLAIM": "narwhal-state",
+    }
     directory = cluster.work / "workstation-run"
     narwhal = Path(sys.executable).with_name("narwhal")
     results: dict[str, dict[str, Any]] = {}
     for action, wanted in (("plan", {0}), ("run", {0}), ("status", {0, 3}), ("down", {2})):
         argv = [str(narwhal), "deploy", action, "--target", "kubernetes", "--run", str(directory)]
+        argv += ["--fleet", str(fleet_file)]
         if action == "run":
             argv += ["--timeout", "300"]
         done = subprocess.run(

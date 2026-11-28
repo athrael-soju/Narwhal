@@ -51,7 +51,7 @@ export NARWHAL_CONTROL_TOKEN=<control-token>
 
 Replace `<control-token>` with the service's bearer token. The address needs an explicit port. If the address is set without the token, `make observe` stops with an error.
 
-On a fleet that `narwhal deploy` runs, set both in the workstation's `.env` instead, as [Dashboard annotations](../operate/fleet-control/03-Grafana-Dashboard.md#dashboard-annotations) describes. The router role file then holds the token, and the `monitoring` stage starts the stack with the scrape.
+A fleet that `narwhal deploy` runs sets up no fleet control, so its fleet file has no field for this scrape.
 
 ### Scraping Narwhal tools
 

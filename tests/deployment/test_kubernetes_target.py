@@ -30,8 +30,8 @@ from narwhal.deployment.hosts import Host
 from narwhal.deployment.kubernetes_graph import KUBERNETES_GRAPH
 from narwhal.deployment.launch_engine import kubernetes as launch_kubernetes
 from narwhal.deployment.runner import Stop
-from narwhal.dev import cli
 from narwhal.serving.control_token import ROUTER_TOKEN_ENV
+from tests.deployment import fleet_files
 from tests.deployment.kubernetes_cluster import (
     CONFIG_MAP,
     CONTROL_SECRET,
@@ -162,7 +162,7 @@ class KubernetesTest(unittest.TestCase):
         out = io.StringIO()
         argv = ["deploy", action, "--run", str(self.run), "--target", "kubernetes", *args]
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-            code = cli.main([*argv, "--format", "json"])
+            code = fleet_files.controller_main([*argv, "--format", "json"])
         return code, json.loads(out.getvalue())
 
     def record(self) -> dict:
@@ -600,7 +600,9 @@ class KubernetesDeployTests(KubernetesTest):
         self.rig.routes["gpu-a-to-gpu-b"] = "route-2"
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-            code = cli.main(["deploy", "plan", "--run", str(self.run), "--target", "kubernetes"])
+            code = fleet_files.controller_main(
+                ["deploy", "plan", "--run", str(self.run), "--target", "kubernetes"]
+            )
         self.assertEqual(code, 0)
         self.assertEqual(len(self.rig.jobs), jobs)
         self.assertEqual(self.rig.calls["observe[gpu-a-to-gpu-b]"], 0)
@@ -712,7 +714,7 @@ class KubernetesDeployTests(KubernetesTest):
             out = io.StringIO()
             argv = ["deploy", action, "--run", str(self.run), "--target", "ssh"]
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-                code = cli.main([*argv, "--format", "json"])
+                code = fleet_files.controller_main([*argv, "--format", "json"])
             result = json.loads(out.getvalue())
             self.assertEqual(code, 2, result)
             self.assertIn("lets other users in", result["errors"][0]["message"])

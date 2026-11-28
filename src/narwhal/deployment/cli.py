@@ -11,7 +11,7 @@ import os
 import re
 import sys
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -24,7 +24,9 @@ from . import (
     discovery,
     fabric,
     feasibility,
+    fleet_convert,
     fleet_resource,
+    fleet_spec,
     install,
     kubernetes_cli,
     kubernetes_target,
@@ -35,9 +37,10 @@ from . import (
 from . import deploy as stage_run
 from . import trial as capacity
 from .deploy_graph import DEPLOY_GRAPH
-from .hosts import SSH, Host, RemoteError, RemoteTimeout, SignalStop, load_hosts
+from .hosts import SSH, Host, RemoteError, RemoteTimeout, SignalStop, load_hosts, write_private
 from .kubernetes_graph import KUBERNETES_GRAPH
 from .launch_engine.evidence import CheckFailed
+from .role_env import read_environment
 from .runner import (
     HelpersSurvived,
     RunCancelled,
@@ -92,7 +95,19 @@ DESCRIPTIONS = {
     "shell": "Open an interactive shell on a role's host, in its deployment directory with the "
     "role environment loaded when --run names a package.",
     "tunnel": "Forward workstation loopback ports to a role's host until interrupted.",
+    "convert-env": "Print the fleet file an .env describes, with every variable in its field, "
+    "and write its secrets to a separate file, so a fleet moves off the .env without rerunning "
+    "a stage.",
 }
+# The subcommands that read the fleet file.
+FILE_ACTIONS = tuple(
+    name for name in DESCRIPTIONS if name not in ("init", "cache-groups", "convert-env")
+)
+# The subcommands run alone after discover, which read the variables it derived.
+# The stage commands that, on Kubernetes, attach to the fleet the cluster already holds, which
+# Helm, kubectl or a GitOps tool may have applied, so they need no fleet file there.
+ATTACH_ACTIONS = ("status", "down")
+DERIVED_ACTIONS = ("package", "install", "transfer-measure", "fabric", "shell", "tunnel")
 
 
 def forward_ports(value: str) -> tuple[int, int]:
@@ -143,11 +158,59 @@ def add_commands(commands: Any) -> None:
     actions = deploy.add_subparsers(dest="action", required=True)
     for name, description in DESCRIPTIONS.items():
         action = actions.add_parser(name, help=description, description=description)
-        if name not in ("shell", "tunnel"):
+        if name not in ("shell", "tunnel", "convert-env"):
             results.add_format(action)
         if name == "init":
             _init_options(action)
             continue
+        if name in FILE_ACTIONS:
+            attaches = name in ATTACH_ACTIONS
+            action.add_argument(
+                "--fleet",
+                type=Path,
+                required=not attaches,
+                metavar="FILE",
+                help=f"the fleet file: a {fleet_resource.KIND} manifest in YAML, such as "
+                "init or convert-env writes"
+                + (
+                    "; with --target kubernetes, optional, since the cluster holds the fleet"
+                    if attaches
+                    else ""
+                ),
+            )
+        if name in ATTACH_ACTIONS:
+            action.add_argument(
+                "--namespace",
+                metavar="NAME",
+                help="with --target kubernetes and no --fleet, the namespace whose fleet to "
+                "follow (default: the one the run directory follows)",
+            )
+        if name == "convert-env":
+            action.add_argument("env_file", type=Path, metavar="ENV", help="the .env to convert")
+            action.add_argument(
+                "--target",
+                choices=("ssh", "kubernetes"),
+                default="ssh",
+                help="the target whose fleet to write (default: %(default)s)",
+            )
+            action.add_argument(
+                "--secrets",
+                type=Path,
+                metavar="PATH",
+                help="write the .env's secrets to this new file at mode 0600, and name it in "
+                f"spec.ssh.secretsFile (default: name {fleet_convert.DEFAULT_SECRETS} and write "
+                "nothing)",
+            )
+            continue
+        if name not in ("plan", "run", "status", "down"):
+            action.add_argument(
+                "--config",
+                type=Path,
+                default=Path("config"),
+                metavar="DIR",
+                help="directory of the files discover generates: hosts.local.json, fleet.json, "
+                "engine-launch.local.json and deployment.env (default: %(default)s)",
+            )
         if name in ("plan", "run", "status", "down"):
             action.add_argument(
                 "--run",
@@ -186,13 +249,6 @@ def add_commands(commands: Any) -> None:
                     "from it whether the first-token budget can fit slo.ttft_s before any GPU "
                     "work",
                 )
-                action.add_argument(
-                    "--fleet",
-                    type=Path,
-                    metavar="FILE",
-                    help="with --target kubernetes, check the NarwhalFleet in this YAML file, "
-                    "such as init writes, instead of building one from the environment",
-                )
             if name in ("plan", "run"):
                 action.add_argument(
                     "--until",
@@ -214,7 +270,7 @@ def add_commands(commands: Any) -> None:
             action.add_argument(
                 "--hosts",
                 type=Path,
-                help="host inventory (default: NARWHAL_HOSTS, else config/hosts.local.json)",
+                help="host inventory (default: hosts.local.json in --config)",
             )
         if name in ("discover", "package", "transfer-measure", "fabric"):
             action.add_argument(
@@ -338,11 +394,30 @@ def _init_options(action: argparse.ArgumentParser) -> None:
         action="store_true",
         help="also generate an engine API key, as a Secret the fleet names",
     )
+    action.add_argument(
+        "--backend",
+        metavar="NAME",
+        help="the engine backend, which init writes as the launch entry "
+        "NARWHAL_ENGINE_BACKEND (default: the launch policy's own)",
+    )
+    action.add_argument(
+        "--namespace",
+        metavar="NAME",
+        help=f"the namespace the fleet runs in, which the file's metadata.namespace and its "
+        f"Secrets name (default: a {deploy_init.PLACEHOLDER} placeholder to set)",
+    )
 
 
 def _init(args: argparse.Namespace, env: dict[str, str]) -> int:
+    # init reads no fleet file; the backend it derives for comes from --backend.
+    init_env = {**env, **({"NARWHAL_ENGINE_BACKEND": args.backend} if args.backend else {})}
     written = deploy_init.kubernetes_init(
-        env, args.out, args.hosts, args.model, engine_key=args.engine_key
+        init_env,
+        args.out,
+        args.hosts,
+        args.model,
+        engine_key=args.engine_key,
+        namespace=args.namespace,
     )
     results.add_artifact("fleet", written.out)
     results.add_artifact("secrets", written.secrets)
@@ -365,8 +440,7 @@ def _init(args: argparse.Namespace, env: dict[str, str]) -> int:
 
 
 def _hosts(args: argparse.Namespace, env: dict[str, str]) -> list[Host]:
-    path = args.hosts or Path(env.get("NARWHAL_HOSTS", "config/hosts.local.json"))
-    return load_hosts(path, env)
+    return load_hosts(args.hosts or Path(env["NARWHAL_HOSTS"]), env)
 
 
 def _role_host(hosts: list[Host], role: str) -> Host:
@@ -387,16 +461,19 @@ def _access_logs() -> Path:
 
 
 def _discover(args: argparse.Namespace, env: dict[str, str]) -> int:
-    fleet = Path(env.get("NARWHAL_FLEET", "config/fleet.json"))
+    fleet = Path(env["NARWHAL_FLEET"])
     results.add_artifact("deployment_env", fleet.with_name("deployment.env"))
     derived = discovery.discover(env, args.out)
     results.set_data({"out": str(args.out), "deployment_env": str(derived)})
-    print(f"Generated private configuration. Load {derived} before packaging.")
+    print(
+        f"Generated private configuration in {fleet.parent}; the subcommands read {derived} from "
+        "there"
+    )
     return 0
 
 
 def _cache_groups(args: argparse.Namespace, env: dict[str, str]) -> int:
-    launch_config = Path(env.get("NARWHAL_LAUNCH_CONFIG", "config/engine-launch.local.json"))
+    launch_config = Path(env["NARWHAL_LAUNCH_CONFIG"])
     evidence: dict[str, dict[str, Path]] = {}
     for option, pairs in (
         ("--cache-layout", args.cache_layout),
@@ -559,11 +636,17 @@ def _inputs(args: argparse.Namespace, env: dict[str, str]) -> dict[str, Any] | N
             inputs = TARGETS[args.target].inputs(env)
         return inputs
     except stage_run.InputError as error:
-        for problem in error.problems:
-            results.record_error("invalid_input", problem, stage="inputs")
-            print(f"narwhal: deploy: {problem}", file=sys.stderr)
-        results.set_status("invalid_input")
+        terms = fleet_spec.terms if args.target == "ssh" else fleet_resource.fleet_terms
+        _invalid([terms(problem) for problem in error.problems])
         return None
+
+
+def _invalid(problems: Sequence[str]) -> None:
+    """Report each problem of the inputs as invalid input."""
+    for problem in problems:
+        results.record_error("invalid_input", problem, stage="inputs")
+        print(f"narwhal: deploy: {problem}", file=sys.stderr)
+    results.set_status("invalid_input")
 
 
 def _decisions(decisions: Any) -> list[dict[str, Any]]:
@@ -902,21 +985,12 @@ def _down(args: argparse.Namespace, env: dict[str, str]) -> int:
 def _cluster_fleet(args: argparse.Namespace, env: dict[str, str]) -> Any:
     """The fleet the workstation's inputs describe, or None after reporting each problem."""
     try:
-        if getattr(args, "fleet", None) is not None:
-            built = kubernetes_cli.read_fleet(args.fleet, env)
-        else:
-            built = kubernetes_cli.build(env, until=args.until)
+        built = kubernetes_cli.prepare(args.fleet_document, env, until=args.until)
     except stage_run.InputError as error:
-        for problem in error.problems:
-            results.record_error("invalid_input", problem, stage="inputs")
-            print(f"narwhal: deploy: {problem}", file=sys.stderr)
-        results.set_status("invalid_input")
+        _invalid([fleet_resource.fleet_terms(problem) for problem in error.problems])
         return None
     if built.dropped:
-        print(
-            f"Note: a {fleet_resource.KIND} holds no {', '.join(built.dropped)}; the controller "
-            "runs without them"
-        )
+        print(f"Note: the controller ignores {', '.join(built.dropped)}, which SSH hosts read")
     return built
 
 
@@ -1396,7 +1470,7 @@ def _check_options(args: argparse.Namespace) -> None:
     if args.action in ("plan", "run"):
         _check_trial(args)
     if args.target != "kubernetes":
-        for option in ("timeout", "delete", "fleet"):
+        for option in ("timeout", "delete", "namespace"):
             if getattr(args, option, None):
                 raise ValueError(
                     f"--{option} follows a Kubernetes cluster's {fleet_resource.KIND}; use it "
@@ -1404,9 +1478,115 @@ def _check_options(args: argparse.Namespace) -> None:
                 )
 
 
-def _dispatch(args: argparse.Namespace, env: dict[str, str]) -> int:
+def _followed_namespace(run: Path) -> str | None:
+    """The namespace of the fleet a Kubernetes run directory follows, or None."""
+    path = run / kubernetes_cli.FLEET_FILE
+    try:
+        found = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    namespace = found.get("namespace") if isinstance(found, dict) else None
+    return namespace if isinstance(namespace, str) else None
+
+
+def _environment(args: argparse.Namespace, environ: Mapping[str, str]) -> dict[str, str] | None:
+    """The variables the action reads: the workstation's own, and those the fleet file gives.
+    None after reporting every problem of the file, or each deployment variable the
+    environment still sets for `plan` or `run`."""
+    env = fleet_spec.workstation(environ)
+    if args.action in ("plan", "run") and (problems := fleet_spec.retired(environ)):
+        _invalid(
+            [
+                "the environment sets deployment variables, which narwhal deploy no longer "
+                "reads; unset them and set their fields in the fleet file",
+                *problems,
+            ]
+        )
+        return None
+    target = getattr(args, "target", "ssh")
+    if args.action in ATTACH_ACTIONS and args.fleet is None:
+        if target != "kubernetes":
+            _invalid([f"--fleet: on SSH hosts, {args.action} reads the hosts from the fleet file"])
+            return None
+        namespace = args.namespace or _followed_namespace(args.run)
+        if not namespace:
+            _invalid(
+                [
+                    f"--namespace: name the namespace whose fleet {args.action} follows, or "
+                    "give --fleet, since the run directory follows no fleet yet"
+                ]
+            )
+            return None
+        env[kubernetes_target.NAMESPACE] = namespace
+        return env
+    if args.action in FILE_ACTIONS:
+        try:
+            loaded = fleet_spec.load(args.fleet, target=target, environ=environ)
+            args.fleet_document = loaded.document
+            env.update(loaded.env)
+        except fleet_spec.EnvFileRefused as error:
+            _invalid(error.problems)
+            return None
+        except (stage_run.InputError, ValueError) as error:
+            problems = getattr(error, "problems", None) or [str(error)]
+            _invalid([fleet_spec.terms(problem) for problem in problems])
+            return None
+    attached = args.action in ATTACH_ACTIONS and args.namespace
+    if attached and args.namespace != env.get(kubernetes_target.NAMESPACE):
+        _invalid(
+            [
+                f"--namespace {args.namespace} differs from the fleet file's "
+                f"metadata.namespace; give one of them"
+            ]
+        )
+        return None
+    if args.action not in (*STAGE_COMMANDS, "convert-env", "init"):
+        env.update(fleet_spec.generated(args.config))
+        derived = args.config / "deployment.env"
+        if args.action in DERIVED_ACTIONS and derived.is_file():
+            env.update(read_environment(derived))
+    return env
+
+
+def _convert(args: argparse.Namespace) -> int:
+    """`convert-env`: the fleet file on stdout, the notes on stderr."""
+    secrets_file = str(args.secrets) if args.secrets else None
+    try:
+        env = fleet_spec.parse_env(args.env_file.read_text(), str(args.env_file))
+        converted = fleet_convert.convert(env, target=args.target, secrets_file=secrets_file)
+    except stage_run.InputError as error:
+        for problem in error.problems:
+            print(f"narwhal: deploy convert-env: {problem}", file=sys.stderr)
+        return 2
+    except (OSError, UnicodeDecodeError, ValueError) as error:
+        print(f"narwhal: deploy convert-env: {error}", file=sys.stderr)
+        return 2
+    notes = list(converted.notes)
+    if converted.secrets and args.secrets:
+        write_private(args.secrets, fleet_convert.dump(converted.secrets).encode())
+        notes.append(f"wrote the secrets to {args.secrets} at mode 0600")
+    elif converted.secrets:
+        named = ", ".join(converted.secrets)
+        notes.append(
+            f"the .env holds secrets ({named}); write them to "
+            f"{fleet_convert.DEFAULT_SECRETS} at mode 0600, or run again with --secrets PATH"
+        )
+    sys.stdout.write(fleet_convert.dump(converted.fleet))
+    for note in notes:
+        print(f"narwhal: deploy convert-env: note: {note}", file=sys.stderr)
+    return 0
+
+
+def _dispatch(args: argparse.Namespace, environ: Mapping[str, str]) -> int:
+    if args.action == "convert-env":
+        return _convert(args)
     if args.action in STAGE_COMMANDS:
         _check_options(args)
+    found = _environment(args, environ)
+    if found is None:
+        return 2
+    env = found
+    if args.action in STAGE_COMMANDS:
         commands = CLUSTER_COMMANDS if args.target == "kubernetes" else STAGE_COMMANDS
         try:
             return commands[args.action](args, env)
@@ -1447,7 +1627,7 @@ def run(args: argparse.Namespace) -> int:
     results.set_operation("deploy " + args.action)
     context = f"deploy {args.action}"
     try:
-        return _dispatch(args, dict(os.environ))
+        return _dispatch(args, os.environ)
     except (
         RemoteError,
         RemoteTimeout,

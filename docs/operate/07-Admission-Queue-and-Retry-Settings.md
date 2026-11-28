@@ -4,7 +4,21 @@ description: Choose Narwhal's admission, queue, retry, quarantine, in-flight, an
 
 # Choosing admission, queue and retry settings
 
-Restart the router after changing a fleet setting. On a router pair, install the changed fleet file on both router hosts, then restart the standby first and the primary second, so that the router that takes the lease runs the new value. No `narwhal deploy` input or `NarwhalFleet` field sets the `serving.*` and `recovery.*` settings on this page, so a deployed fleet keeps their defaults. An edit to the fleet file that the run's `fleet-limits` stage wrote is a changed stage output, which the next run writes again. Defaults and bounds are in [Serving and role control](../configuration/02-Serving-and-Role-Control.md). Client responses are in [Admission and refusal semantics](../http-api/02-Admission-and-Responses.md#admission-and-refusal-semantics) and [engine failure handling](../http-api/03-Backend-and-Failures.md#engine-failure-handling).
+On a fleet that `narwhal deploy` runs, set these settings in the [NarwhalFleet](../deploy/NarwhalFleet.md) file, under `spec.serving`, `spec.recovery` and `spec.controller`, with the router fleet file's keys in camelCase. `fleet-limits` writes them into the router's fleet file on SSH hosts and on Kubernetes, and a change reruns `fleet-limits`, `preflight`, `router-start` and `trial`, as an SLO change does. A field you leave out keeps the router's default. For example:
+
+```yaml
+spec:
+  serving:
+    queueCapacity: 64
+    queueTimeoutS: "2.0"
+    maxAttempts: 1
+  recovery:
+    failureQuarantineS: "30"
+```
+
+Decimal fields are strings, as elsewhere in the spec. `plan` checks each value as the router does and names the field it refuses, such as `spec.serving.maxAttempts must be an integer between 1 and 3`. Do not edit the fleet file that `fleet-limits` wrote: that is a changed stage output, which the next run writes again.
+
+On routers you start yourself, restart the router after changing a fleet setting. On a router pair, install the changed fleet file on both router hosts, then restart the standby first and the primary second, so that the router that takes the lease runs the new value. Defaults and bounds are in [Serving and role control](../configuration/02-Serving-and-Role-Control.md). Client responses are in [Admission and refusal semantics](../http-api/02-Admission-and-Responses.md#admission-and-refusal-semantics) and [engine failure handling](../http-api/03-Backend-and-Failures.md#engine-failure-handling).
 
 ## Admission mode
 
@@ -50,7 +64,7 @@ To choose the in-flight limit, run an open-admission sweep, read `narwhal_admiss
 
 Compare the candidate value with the current one under the same request mix and offered load:
 
-1. On a test fleet, apply the value with a [configuration overlay](fleet-control/07-Configuration-Changes.md#configuration-overlays), or edit the fleet file and restart the router.
+1. On a test fleet, set the field in the fleet file and run `narwhal deploy run`, or, on routers you start yourself, apply the value with a [configuration overlay](fleet-control/07-Configuration-Changes.md#configuration-overlays) or edit the router fleet file and restart the router.
 2. Run load at and above fleet capacity with a [load job](fleet-control/06-Load-Jobs.md).
 3. Classify the outcomes as in [Fleet overload with healthy engines](../Troubleshoot.md#classify-outcomes-by-reason).
 4. Compare completed requests and requests meeting the SLO (`narwhal_served_total` and `narwhal_slo_met_total`) with the run at the current value.

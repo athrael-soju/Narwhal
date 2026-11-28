@@ -33,17 +33,17 @@ The service reads `config/fleet-control.local.json` by default. To use another f
 
 ## Router pair values
 
-`narwhal deploy` does not write the service's configuration. For a pair it started, take the `router` values from the deployment inputs in the workstation's `.env`:
+`narwhal deploy` does not write the service's configuration. For a pair it started, take the `router` values from the fleet file:
 
 | Key               | Value                                                                                                     |
 | ----------------- | --------------------------------------------------------------------------------------------------------- |
-| `router.urls`     | `NARWHAL_ROUTER_URL`, then `NARWHAL_STANDBY_ROUTER_URL`                                                   |
-| `router.load_url` | `NARWHAL_LOAD_BALANCER_URL`, where clients enter                                                          |
+| `router.urls`     | `spec.ssh.router.url`, then `spec.ssh.standby.url`                                                        |
+| `router.load_url` | `spec.ssh.loadBalancer.url`, where clients enter                                                          |
 | `router.journals` | `journal.jsonl` in each router's `router-start` attempt directory, at the path this host reads it from |
 
-Do not set `router.url` to `NARWHAL_LOAD_BALANCER_URL`: the load balancer answers HTTP 404 for every state, membership and lifecycle route. The service finds the router that controls the fleet from `router.urls`, as [Router](09-Configuration-Reference.md#router) describes.
+Do not set `router.url` to `spec.ssh.loadBalancer.url`: the load balancer answers HTTP 404 for every state, membership and lifecycle route. The service finds the router that controls the fleet from `router.urls`, as [Router](09-Configuration-Reference.md#router) describes.
 
-A fleet without `NARWHAL_STANDBY_ROUTER_SSH` runs one router and no load balancer. Set `router.url` to `NARWHAL_ROUTER_URL` and `router.journal` to that router's journal.
+A fleet without `spec.ssh.standby` runs one router and no load balancer. Set `router.url` to `spec.ssh.router.url` and `router.journal` to that router's journal.
 
 On the router host, a router's attempt directory is under `runs/deploy/<run-id>/` in the deployment directory, and `narwhal deploy status` prints it. Each router writes its journal on its own host, so `router.journals` can list the standby's journal only where this host mounts it. Otherwise set `router.journal` to the primary's journal, and the extracts miss the standby's rows after a takeover.
 
@@ -55,7 +55,7 @@ Generate a token:
 openssl rand -hex 32
 ```
 
-On a fleet that `narwhal deploy` runs, set it as `NARWHAL_CONTROL_TOKEN` in the workstation's `.env` before the run that deploys the fleet. The router role file then holds it, so the router shell exports it, and the `monitoring` stage gives Prometheus its scrape token, as [Dashboard annotations](03-Grafana-Dashboard.md#dashboard-annotations) describes. Otherwise, export it in the router shell as `NARWHAL_CONTROL_TOKEN`.
+Export it in the router shell as `NARWHAL_CONTROL_TOKEN`. A fleet that `narwhal deploy` runs does not set it up.
 
 Keep the token in your secret store. The console and every API request need it. It is an operator credential: with it a caller can join an engine, so never give it to monitoring or any other service. Prometheus scrapes `GET /metrics` with a read-only token derived from it, as [Dashboard annotations](03-Grafana-Dashboard.md#dashboard-annotations) describes.
 

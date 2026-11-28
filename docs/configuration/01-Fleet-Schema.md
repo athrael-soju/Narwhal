@@ -33,14 +33,14 @@ A command that loads the fleet, such as `narwhal-serve`, resolves a relative `pr
 
 ### Environment loading
 
-Set these variables in the process environment, or in the workstation `.env` that the [deployment workflow](../deploy/01-Discover.md#loading-the-private-environment) loads.
+Set these variables in the process environment of the router or `make observe`. On a fleet that `narwhal deploy` runs, the router role files set them from the fleet file and its secrets file, as [Generated host-side files](04-Deployment-Inputs.md#generated-host-side-files) lists.
 
 | Variable                            | Use                                                                                                                             | Default                          |
 | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | -------------------------------- |
 | `NARWHAL_FLEET`                     | Fleet file for `create_app()` and CLI commands through `--fleet "$NARWHAL_FLEET"`                                               |                                  |
 | `NARWHAL_ENGINE_KEY`                | Example Bearer credential variable, named in `engine.engine_api_key_env`                                                        |                                  |
 | `NARWHAL_ROUTER_TOKEN`              | Router [control token](../HTTP-API.md#control-token) for `create_app()` and `narwhal-serve`, at least 32 random bytes. Both routers of a pair need the same token |                                  |
-| `NARWHAL_ROUTER_URL`                | Router origin that `make observe` scrapes, or the origins of a router pair separated by a comma. `narwhal deploy` reads it as the one `http://HOST:PORT` the primary router binds, as [Router pair](04-Deployment-Inputs.md#router-pair) describes, and runs the monitoring stack itself |                                  |
+| `NARWHAL_ROUTER_URL`                | Router origin that `make observe` scrapes, or the origins of a router pair separated by a comma. On a `narwhal deploy` fleet, `spec.ssh.router.url` gives the one `http://HOST:PORT` the primary router binds, as [Router pair](04-Deployment-Inputs.md#router-pair) describes, and `narwhal deploy` runs the monitoring stack itself |                                  |
 | `NARWHAL_TARGETS_URL`               | Load balancer origin that Prometheus reads the engine targets from, required for a router pair                                 | The router origin                |
 | `NARWHAL_GRAFANA_BIND_ADDRESS`      | Grafana listener host, on port 3000                                                                                             | `127.0.0.1`                      |
 | `NARWHAL_PROMETHEUS_LISTEN_ADDRESS` | Prometheus listener host and port                                                                                               | `127.0.0.1:9090`                 |

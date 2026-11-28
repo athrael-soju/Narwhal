@@ -44,6 +44,7 @@ from . import (
     model_fetch,
     placeholders,
     remote,
+    router_settings,
     stages,
     supervision,
 )
@@ -145,13 +146,6 @@ MONITORING = (
     "NARWHAL_CONTROL_METRICS_URL",
     "NARWHAL_CONTROL_CONSOLE_URL",
 )
-# Retired inputs `plan` refuses by name, with what replaces each one.
-RETIRED = {
-    "NARWHAL_DEPLOYMENT_REVISION": (
-        "package writes the wheel's SHA-256, NARWHAL_WHEEL_SHA256, into each role environment "
-        "as the revision"
-    ),
-}
 # Written by `run` for each stage, about how the workstation reaches hosts, or read only by
 # `make observe`, not inputs.
 _NOT_INPUTS = re.compile(
@@ -314,8 +308,8 @@ def paired(env: Mapping[str, str]) -> bool:
 
 
 SINGLE_ROUTER = (
-    "NARWHAL_STANDBY_ROUTER_SSH is unset, so the fleet runs one router with no standby, lease "
-    "or load balancer: it has no router failover"
+    "spec.ssh.standby is unset, so the fleet runs one router with no standby, lease or load "
+    "balancer: it has no router failover"
 )
 
 
@@ -390,9 +384,6 @@ def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> di
             f"{ROUTER_TOKEN_ENV} equals the engine API key in {ENGINE_KEY_ENV}; the engines hold "
             "that key, so generate a separate control token"
         )
-    problems.extend(
-        f"unset {name}; {replacement}" for name, replacement in RETIRED.items() if name in env
-    )
     known = Path(env.get("NARWHAL_SSH_KNOWN_HOSTS", ""))
     if not env.get("NARWHAL_SSH_KNOWN_HOSTS") or not known.is_file():
         problems.append("set NARWHAL_SSH_KNOWN_HOSTS to the known-hosts file with every host key")
@@ -442,6 +433,7 @@ def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> di
             alertmanager_origin(env["NARWHAL_ALERTMANAGER_URL"])
         except ValueError as error:
             problems.append(str(error))
+    problems.extend(router_settings.problems(env))
     problems = placeholders.refuse(env, problems)
     if problems:
         raise InputError(list(dict.fromkeys(problems)))
@@ -454,13 +446,13 @@ def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> di
     destinations = {h.id: {"ssh": env[h.ssh_env], "roles": list(h.roles)} for h in hosts}
     claimed = {*SLO, MARGIN, *PROFILE, *CALIBRATION, *REVISION, *ROUTER_INPUTS, *MONITORING}
     claimed |= set(model_fetch.INPUTS)
+    claimed.add(router_settings.ENV)
     claimed |= {name for _, name, _ in fabric.WORKLOAD}
     discovered = {
         name: value
         for name, value in env.items()
         if name.startswith("NARWHAL_")
         and name not in claimed
-        and name not in RETIRED
         and not _NOT_INPUTS.fullmatch(name)
         and not _FABRIC_TEST.fullmatch(name)
     }
@@ -471,7 +463,9 @@ def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> di
         "discovery": Input.value(discovered, source),
         "model": Input.value(model, source if model else "no NARWHAL_MODEL_SOURCE"),
         "revision": Input.value(_values(env, REVISION), "the wheel and lock"),
-        "slo": Input.value(_values(env, SLO), source),
+        # The router settings fleet-limits writes beside the targets; a fleet that sets none
+        # adds nothing, so its digest stays the one the targets alone give.
+        "slo": Input.value(_values(env, (*SLO, router_settings.ENV)), source),
         "deadline_margin": Input.value(_values(env, (MARGIN,)), source),
         "profiling": Input.value(_values(env, PROFILE), source),
         "calibration": Input.value(_values(env, CALIBRATION), source),
@@ -1495,6 +1489,7 @@ class Deployment:
         engine["first_token_timeout_s"] = round(candidate + values.margin_s, 6)
         engine["first_token_calibration_path"] = f"{work}/first-token-calibration.json"
         fleet["profiles"]["path"] = f"{work}/profiles.json"
+        router_settings.merge(fleet, router_settings.read(self.env))
         fleet.setdefault("recovery", {})["state_path"] = f"{work}/router-state.json"
         _private(context.directory / "fleet.json", fleet)
         copies = {

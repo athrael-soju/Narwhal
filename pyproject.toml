@@ -44,6 +44,8 @@ dependencies = [
   "lightkube>=0.22,<1",
   "msgpack>=1.2.2",
   "pydantic>=2.13.5",
+  # Fleet files are YAML.
+  "pyyaml>=6.0.3",
   "pyzmq>=27.2.0",
   "rich>=14.0.0",
   "uvicorn>=0.52.4",
@@ -150,3 +152,8 @@ check_untyped_defs = true
 disallow_untyped_defs = true
 warn_unused_ignores = true
 warn_redundant_casts = true
+
+# PyYAML ships no type hints; the fleet file readers check every value they take from it.
+[[tool.mypy.overrides]]
+module = ["yaml"]
+ignore_missing_imports = true

@@ -3,12 +3,13 @@
 # The package modules and the package data in pyproject.toml join the sdist without a line here.
 # tests/maintenance/test_supply_chain.py fails when a tracked file under deploy/ is missing.
 include LICENSE NOTICE CITATION.cff CHANGELOG.md CONTRIBUTING.md
-include Makefile .gitignore .pre-commit-config.yaml .env.example
+include Makefile .gitignore .pre-commit-config.yaml
 include .release-please-manifest.json release-please-config.json
 include constraints-dev.txt
 include mkdocs.yml
 include config/engine-attestation.example.json config/engine-launch.example.json
 include config/fleet.example.json config/hosts.example.json config/fleet-control.example.json
+include config/fleet.example.yaml config/fleet.secrets.example
 recursive-include .github *.yml
 recursive-include docs *.md *.svg *.png *.css
 recursive-include docs/assets *.html *.js

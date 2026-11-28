@@ -14,6 +14,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import yaml
+
 from narwhal.deployment import deploy, discovery, run_record
 from narwhal.deployment.launch_engine.runtime import digest
 from narwhal.dev import cli
@@ -21,6 +23,7 @@ from narwhal.observability.stack.start import cli as stack_cli
 from narwhal.profiling.calibration import MIN_SAMPLES_PER_GROUP
 from narwhal.serving.control_token import ROUTER_TOKEN_ENV
 from tests import CONTROL_TOKEN
+from tests.deployment import fleet_files
 from tests.deployment.deploy_hosts import Fleet
 
 ENGINES = ("engine-1", "engine-2")
@@ -92,13 +95,16 @@ class DeployTests(unittest.TestCase):
         out = io.StringIO()
         self.stderr = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(self.stderr):
-            code = cli.main(["deploy", action, "--run", str(self.run), *args, "--format", "json"])
+            code = fleet_files.main(
+                ["deploy", action, "--run", str(self.run), *args, "--format", "json"]
+            )
         return code, json.loads(out.getvalue())
 
     def ran(self, result: dict) -> set[str]:
         return set(result["data"]["ran"])
 
-    def test_the_monitoring_stack_scrapes_fleet_control_with_the_router_role_token(self):
+    def test_a_fleet_file_sets_up_no_fleet_control(self):
+        # The fleet control service is retired; a converted .env leaves its inputs out.
         control = {
             "NARWHAL_CONTROL_METRICS_URL": "http://127.0.0.1:8020",
             "NARWHAL_CONTROL_TOKEN": "synthetic-fleet-control-token",
@@ -107,9 +113,7 @@ class DeployTests(unittest.TestCase):
             code, result = self.deploy("run")
         self.assertEqual((code, result["status"]), (0, "success"), result)
         command = self.fleet.monitoring_command
-        self.assertIn("NARWHAL_CONTROL_METRICS_URL=http://127.0.0.1:8020", command)
-        # The token reaches the host in the router role file the step loads, never the command.
-        self.assertNotIn(control["NARWHAL_CONTROL_TOKEN"], command)
+        self.assertNotIn("NARWHAL_CONTROL_METRICS_URL", command)
         assert_stack_accepts(self, command)
 
     def test_run_reaches_a_ready_router_and_a_rerun_repeats_nothing(self):
@@ -734,17 +738,25 @@ class DeployTests(unittest.TestCase):
         self.assertEqual(result["data"]["failed_stage"], "engine-inspect[engine-1]")
 
     def test_plan_names_every_missing_input_before_any_host(self):
-        del os.environ["NARWHAL_TTFT_S"]
-        os.environ["NARWHAL_PROFILE_PREFILL_LENS"] = "256,x"
+        path, _ = fleet_files.write(os.environ, self.root / "fleet-file")
+        document = yaml.safe_load(path.read_text())
+        del document["spec"]["slo"]["ttftS"]
+        document["spec"]["profiling"]["prefillLens"] = [256, "x"]
+        path.write_text(yaml.safe_dump(document))
+        code, result = self.deploy("plan", "--fleet", str(path))
+        self.assertEqual((code, result["status"]), (2, "invalid_input"))
+        messages = [error["message"] for error in result["errors"]]
+        self.assertIn("set spec.slo.ttftS", messages)
+        self.assertIn("spec.profiling.prefillLens[1] must be an integer", messages)
+        self.assertEqual(sum(self.fleet.calls.values()), 0)
+        self.assertFalse(self.run.exists())
+
+    def test_plan_names_the_field_of_each_input_the_stages_refuse(self):
+        os.environ["NARWHAL_TTFT_S"] = "0"
         code, result = self.deploy("plan")
         self.assertEqual((code, result["status"]), (2, "invalid_input"))
         messages = [error["message"] for error in result["errors"]]
-        self.assertIn("set NARWHAL_TTFT_S to a finite number of at least 0", messages)
-        self.assertIn(
-            "set NARWHAL_PROFILE_PREFILL_LENS to comma-separated positive integers", messages
-        )
-        self.assertEqual(sum(self.fleet.calls.values()), 0)
-        self.assertFalse(self.run.exists())
+        self.assertIn("set spec.slo.ttftS to a positive number", messages)
 
     def test_plan_decides_each_stage_without_running_one(self):
         code, result = self.deploy("plan")
@@ -875,8 +887,8 @@ class DeployTests(unittest.TestCase):
 
     def test_plan_refuses_a_missing_or_short_control_token(self):
         for token, problem in (
-            (None, "set NARWHAL_ROUTER_TOKEN to the router control token"),
-            ("", "set NARWHAL_ROUTER_TOKEN to the router control token"),
+            (None, "set routerToken in the secrets file to the router control token"),
+            ("", "set routerToken in the secrets file to the router control token"),
             ("a" * 63, "must hold at least 32 random bytes"),
             ("A" * 42, "must hold at least 32 random bytes"),
             ("a b" * 30, "must hold at least 32 random bytes"),
@@ -901,21 +913,45 @@ class DeployTests(unittest.TestCase):
         self.assertTrue(any("equals the engine API key" in m for m in messages), messages)
         self.assertFalse(self.run.exists())
 
-    def test_plan_refuses_a_leftover_deployment_revision_by_name(self):
+    def test_plan_refuses_an_environment_that_still_sets_deployment_variables(self):
+        path, _ = fleet_files.write(os.environ, self.root / "fleet-file")
         os.environ["NARWHAL_DEPLOYMENT_REVISION"] = "b" * 40
-        code, result = self.deploy("plan")
-        self.assertEqual(code, 2, result)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            code = cli.main(
+                ["deploy", "plan", "--run", str(self.run), "--fleet", str(path), "--format", "json"]
+            )
+        result = json.loads(out.getvalue())
+        self.assertEqual((code, result["status"]), (2, "invalid_input"))
         messages = [error["message"] for error in result["errors"]]
+        self.assertIn("NARWHAL_TTFT_S is retired: set spec.slo.ttftS", messages)
         self.assertTrue(
             any(
-                "unset NARWHAL_DEPLOYMENT_REVISION" in m and "NARWHAL_WHEEL_SHA256" in m
+                m.startswith("NARWHAL_DEPLOYMENT_REVISION is retired")
+                and "spec.ssh.package.wheelSha256" in m
                 for m in messages
             ),
             messages,
         )
         self.assertFalse(self.run.exists())
-        del os.environ["NARWHAL_DEPLOYMENT_REVISION"]
-        self.assertEqual(self.deploy("plan")[0], 0)
+
+    def test_plan_refuses_an_env_file_and_names_each_replacement(self):
+        env_file = self.root / ".env"
+        env_file.write_text("".join(f"{k}='{v}'\n" for k, v in sorted(self.env.items())))
+        code, result = self.deploy("plan", "--fleet", str(env_file))
+        self.assertEqual((code, result["status"]), (2, "invalid_input"))
+        messages = [error["message"] for error in result["errors"]]
+        self.assertIn("is an .env file", messages[0])
+        self.assertIn(
+            "NARWHAL_NODE_2_SSH is retired: set spec.ssh.hosts[].destination, of the host "
+            "spec.engines.nodes[1].node names",
+            messages,
+        )
+        self.assertIn(
+            "NARWHAL_STANDBY_ROUTER_URL is retired: set spec.ssh.standby.url",
+            messages,
+        )
+        self.assertFalse(self.run.exists())
 
     def test_no_run_file_or_log_holds_the_control_token(self):
         self.assertEqual(self.deploy("run")[0], 0)
@@ -1053,7 +1089,7 @@ class SingleRouterTests(unittest.TestCase):
     def deploy(self, action: str, *args: str) -> tuple[int, dict, str]:
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = cli.main(["deploy", action, "--run", str(self.run), *args])
+            code = fleet_files.main(["deploy", action, "--run", str(self.run), *args])
         return code, out.getvalue(), err.getvalue()
 
     def test_the_inventory_puts_the_engines_and_the_router_on_one_host(self):

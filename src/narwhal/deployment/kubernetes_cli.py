@@ -1,12 +1,14 @@
 """The workstation side of `narwhal deploy --target kubernetes`: it applies the namespace's
-`NarwhalFleet` from the workstation's inputs, follows the fleet controller's status and copies
-the controller's evidence into the workstation's run directory.
+`NarwhalFleet` the operator's fleet file holds, follows the fleet controller's status and
+copies the controller's evidence into the workstation's run directory.
 
-The fleet is the only thing the workstation writes. `build` turns the deployment variables
-into the fleet's spec, the inverse of `fleet_resource.spec_env`, and `Session.apply` applies it
-server-side as the field manager `narwhal-cli`, never forcing a conflict. A fleet whose `spec`
-another manager owns, such as Helm, Argo CD or Flux, is followed and never written, so the
-workstation never takes a field from a GitOps tool.
+The fleet is the only thing the workstation writes. `prepare` sets the file's `spec.until` and
+keeps the rest as written, `spec.ssh` included, which the controller ignores. `build` turns
+the variables of an `.env` into a spec, the inverse of `fleet_resource.spec_env`, for
+`narwhal deploy convert-env`.
+`Session.apply` applies the fleet server-side as the field manager `narwhal-cli`, never
+forcing a conflict. A fleet whose `spec` another manager owns, such as Helm, Argo CD or Flux,
+is followed and never written, so the workstation never takes a field from a GitOps tool.
 
 The run directory stays the workstation's, with the owner and mode checks of an SSH run's. It
 names the fleet it follows in `kubernetes-fleet.json` and mirrors the controller's run
@@ -46,8 +48,6 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol
-
-import yaml  # type: ignore[import-untyped]
 
 from narwhal.runtime.kubernetes_api import (
     POD,
@@ -391,8 +391,8 @@ _SHARED = re.compile(
 
 
 def build(env: Mapping[str, str], *, until: str | None = None) -> Built:
-    """The `NarwhalFleet` the workstation's deployment variables describe, the inverse of
-    `fleet_resource.spec_env`.
+    """The `NarwhalFleet` an `.env`'s deployment variables describe, the inverse of
+    `fleet_resource.spec_env`, which `narwhal deploy convert-env --target kubernetes` writes.
 
     Every variable a field of the fleet holds becomes that field. Any other `NARWHAL_`
     variable the Kubernetes target reads as an input becomes an `engines.launch` entry unless
@@ -579,54 +579,26 @@ def build(env: Mapping[str, str], *, until: str | None = None) -> Built:
     return Built(fleet, tuple(dropped))
 
 
-def read_fleet(path: Path, env: Mapping[str, str]) -> Built:
-    """The `NarwhalFleet` in the YAML file at `path`, such as `narwhal deploy init` writes, in
-    the namespace the workstation names.
-
-    Raises `InputError` naming each field that still holds init's placeholder, then each one
-    the controller would refuse, as `build` does for the variables.
-    """
-    try:
-        document = yaml.safe_load(path.read_text())
-    except yaml.YAMLError as error:
-        raise InputError([f"--fleet {path} is not YAML: {error}"]) from None
-    spec = document.get("spec") if isinstance(document, dict) else None
-    if not isinstance(document, dict) or document.get("kind") != KIND or not isinstance(spec, dict):
-        raise InputError([f"--fleet {path} holds no {KIND} with a spec"])
-    marked = [
-        f"--fleet {path}: {where} still holds {placeholders.PLACEHOLDER}, the placeholder "
-        "narwhal deploy init wrote; set it"
-        for where in placeholders.paths(document)
-    ]
-    if marked:
-        raise InputError(marked)
-    problems = []
-    if document.get("apiVersion") != API_VERSION:
-        problems.append(f"--fleet {path}: set apiVersion to {API_VERSION}")
-    metadata = document.get("metadata") or {}
-    namespace = env.get(target.NAMESPACE, "")
-    if metadata.get("name", NAME) != NAME:
-        problems.append(f"--fleet {path}: name the fleet {NAME}, one per namespace")
-    if metadata.get("namespace", namespace) != namespace:
-        problems.append(
-            f"--fleet {path}: the fleet's namespace {metadata['namespace']} differs from "
-            f"{target.NAMESPACE} {namespace or '(unset)'}"
-        )
-    if not target.DNS_LABEL.fullmatch(namespace):
-        problems.append(f"set {target.NAMESPACE} to the namespace the fleet runs in")
+def prepare(
+    document: Mapping[str, Any], env: Mapping[str, str], *, until: str | None = None
+) -> Built:
+    """The fleet `run` applies: the fleet file's document as written, with `spec.until` from
+    `--until` and `spec.stopped` false, as `run` starts the fleet. Raises `InputError` naming
+    each problem `kubernetes_target.inputs()` finds in what the controller would read."""
+    problems: list[str] = []
+    if until is not None and until not in STAGES:
+        problems.append(f"--until {until}: the Kubernetes stage graph has no stage {until}")
+    fleet = json.loads(json.dumps(document))
+    spec = fleet.setdefault("spec", {})
+    if until is not None:
+        spec["until"] = until
+    # The controller stops a fleet only while `down` asks it to.
+    spec["stopped"] = False
+    if not problems:
+        problems.extend(_derived_problems(fleet, env))
     if problems:
-        raise InputError(problems)
-    fleet = {
-        "apiVersion": API_VERSION,
-        "kind": KIND,
-        "metadata": {"name": NAME, "namespace": namespace},
-        "spec": {**spec, "stopped": bool(spec.get("stopped", False))},
-    }
-    # The file holds the fleet's inputs; of the environment only the workstation's own count.
-    workstation = {name: env[name] for name in _WORKSTATION if name in env}
-    if found := _derived_problems(fleet, workstation):
-        raise InputError(list(dict.fromkeys(found)))
-    return Built(fleet)
+        raise InputError(list(dict.fromkeys(problems)))
+    return Built(fleet, ("spec.ssh",) if "ssh" in spec else ())
 
 
 def permissive(fleets: Sequence[Mapping[str, Any]]) -> VolumePolicy:

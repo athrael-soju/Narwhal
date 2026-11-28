@@ -1,11 +1,13 @@
 # Secrets
 .env
 .env.*
-!.env.example
+config/*.secrets
 
 # Site-specific: a fleet config names real hosts, an engine.env real paths.
 config/fleet.*.json
 config/fleet.json
+config/fleet.yaml
+config/fleet.*.yaml
 config/*.known_hosts
 config/engine-launch.*.json
 !config/engine-launch.example.json
@@ -16,6 +18,7 @@ config/helm/
 !config/hosts.example.json
 !config/fleet-control.example.json
 !config/fleet.example.json
+!config/fleet.example.yaml
 !config/fleet.stub.json
 engine.env
 

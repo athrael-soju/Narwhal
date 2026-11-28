@@ -25,10 +25,10 @@ from narwhal.deployment.install import (
 )
 from narwhal.deployment.launch_engine.backend import launcher
 from narwhal.deployment.role_env import ENGINE_FIELDS, helpers
-from narwhal.dev.cli import main
 from narwhal.serving.control_token import ROUTER_TOKEN_ENV
 from tests import CONTROL_TOKEN
 from tests.deployment.fixtures import cuda_engine, launch_document, package_inputs, runtime
+from tests.deployment.fleet_files import main
 from tools.maintenance.check_publication import private_path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -553,6 +553,10 @@ test "$(sha256sum "$NARWHAL_CACHE_CAPTURE_HOOK" | cut -d' ' -f1)" = \\
         self.assertTrue(private_path("config/ssh.known_hosts"))
         self.assertTrue(private_path("config/deployment.env"))
         self.assertTrue(private_path("config/hosts.local.json"))
+        self.assertTrue(private_path("config/fleet.yaml"))
+        self.assertTrue(private_path("config/fleet.secrets"))
+        self.assertFalse(private_path("config/fleet.example.yaml"))
+        self.assertFalse(private_path("config/fleet.secrets.example"))
         self.assertFalse(private_path("config/hosts.example.json"))
         self.assertTrue(private_path("config/engine-launch.local.json"))
         self.assertFalse(private_path("config/engine-launch.example.json"))

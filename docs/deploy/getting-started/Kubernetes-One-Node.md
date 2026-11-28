@@ -19,9 +19,8 @@ Copy the model's `config.json` to the workstation, or point `--model` at a direc
 
 ```bash
 mkdir -p config/helm
-export NARWHAL_KUBERNETES_NAMESPACE=narwhal
 narwhal deploy init --target kubernetes --model models/<model> --engine-key \
-  --out config/helm/fleet.yaml
+  --namespace narwhal --out config/helm/fleet.yaml
 ```
 
 `init` reads the cluster's Node objects with `kubectl get nodes`, and changes nothing in the cluster. On a node with two GPUs it writes two engines on that node, `NARWHAL_NODE_1_GPU_IDS` `0` and `NARWHAL_NODE_2_GPU_IDS` `1`, and gives the second engine its own ports, since engine pods run on the node's host network. It sets `NARWHAL_TRANSFER_TRANSPORT` to `ucx_tcp`, the context to the model's or 8,192 tokens, whichever is shorter, and the calibration lengths to fit it, `[256, 4096, 8190]` at 8,192. It prints each value with its source, and each placeholder it left.

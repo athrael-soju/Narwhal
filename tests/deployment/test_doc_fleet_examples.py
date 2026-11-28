@@ -10,6 +10,7 @@ checked.
 
 from __future__ import annotations
 
+import copy
 import json
 import re
 import unittest
@@ -96,6 +97,11 @@ class DocFleetExampleTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.spec = crd_schema.values_schema()
+        # A fleet file for SSH hosts, which holds spec.ssh, needs none of the fields the API
+        # server requires on Kubernetes.
+        cls.ssh_spec = dict(
+            crd_schema._json_schema(copy.deepcopy(fleet_resource.SCHEMA["properties"]["spec"]))
+        )
         cls.values = json.loads(crd_schema.chart_values_schema())
         # The pages install the released chart, whose default images.narwhal the release stamps.
         released = release_artifacts.stamp_values(
@@ -114,7 +120,11 @@ class DocFleetExampleTests(unittest.TestCase):
                     continue
                 name = f"{where}:{line}"
                 if document.get("kind") == fleet_resource.KIND:
-                    cls.found.append((name, "manifest", document, cls.spec))
+                    spec = document.get("spec")
+                    ssh = isinstance(spec, dict) and "ssh" in spec
+                    cls.found.append(
+                        (name, "manifest", document, cls.ssh_spec if ssh else cls.spec)
+                    )
                 elif "fleet" in document and set(document) <= set(cls.values["properties"]):
                     cls.found.append((name, "values", document, cls.values))
                 elif document and set(document) <= set(engines["properties"]):

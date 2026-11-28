@@ -240,12 +240,15 @@ class CacheGroupTests(unittest.TestCase):
     def test_deploy_command_prints_each_group_and_returns_a_result(self):
         launches = self.launch_config()
         layouts = self.layouts(**{"engine-2": layout(page_bytes=8192)})
+        config = self.root / "config"
+        config.mkdir()
+        (config / "engine-launch.local.json").write_bytes(launches.read_bytes())
         arguments = ["deploy", "cache-groups", "--out", str(self.root / "groups")]
-        arguments += ["--run", str(self.package)]
+        arguments += ["--run", str(self.package), "--config", str(config)]
         for role, path in layouts.items():
             arguments += ["--cache-layout", f"{role}={path}"]
         with (
-            patch.dict("os.environ", {"NARWHAL_LAUNCH_CONFIG": str(launches)}),
+            patch.dict("os.environ", {}),
             contextlib.redirect_stdout(io.StringIO()) as stdout,
         ):
             self.assertEqual(main([*arguments, "--format", "json"]), 0)
@@ -256,7 +259,7 @@ class CacheGroupTests(unittest.TestCase):
             [["engine-1", "engine-3", "engine-10"], ["engine-2"]],
         )
         with (
-            patch.dict("os.environ", {"NARWHAL_LAUNCH_CONFIG": str(launches)}),
+            patch.dict("os.environ", {}),
             contextlib.redirect_stdout(io.StringIO()) as stdout,
         ):
             self.assertEqual(main([*arguments[:3], str(self.root / "again"), *arguments[4:]]), 0)
@@ -265,7 +268,7 @@ class CacheGroupTests(unittest.TestCase):
             lines[0], r"^[0-9a-f]{16}: representative=engine-1; roles=engine-1,engine-3,engine-10$"
         )
         with (
-            patch.dict("os.environ", {"NARWHAL_LAUNCH_CONFIG": str(launches)}),
+            patch.dict("os.environ", {}),
             contextlib.redirect_stderr(io.StringIO()) as stderr,
         ):
             duplicate = [*arguments, "--cache-layout", f"engine-1={layouts['engine-1']}"]

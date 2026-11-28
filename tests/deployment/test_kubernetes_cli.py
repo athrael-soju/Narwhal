@@ -25,6 +25,7 @@ import yaml
 
 from narwhal.deployment import (
     fleet_resource,
+    fleet_spec,
     kubernetes_cli,
     kubernetes_export,
     kubernetes_gate,
@@ -37,7 +38,7 @@ from narwhal.deployment.fleet_resource import CLI_MANAGER, VolumePolicy
 from narwhal.deployment.kubernetes_target import FLEET, ApiCluster
 from narwhal.dev import cli
 from narwhal.runtime.kubernetes_api import ApiClient, Connection, Kind, Listing
-from tests.deployment import chart_fixtures, fleet_fixtures
+from tests.deployment import chart_fixtures, fleet_files, fleet_fixtures
 from tests.deployment.kubernetes_cluster import (
     JOB,
     NAMESPACE,
@@ -202,7 +203,8 @@ class BuildTests(unittest.TestCase):
         with self.assertRaises(InputError) as caught:
             kubernetes_cli.build(env)
         problems = "\n".join(caught.exception.problems)
-        self.assertIn(f"set {fleet_resource.HAPROXY_IMAGE_ENV}", problems)
+        # The HAProxy image has a default, so only the engine address is refused.
+        self.assertNotIn(fleet_resource.HAPROXY_IMAGE_ENV, problems)
         self.assertIn("NARWHAL_NODE_1_URL: the fleet serves this engine at", problems)
 
     def test_spec_managers_name_every_writer_of_the_spec_but_the_cli_and_the_controller(self):
@@ -339,7 +341,7 @@ class WorkstationTest(ControllerTest):
         out, err = io.StringIO(), io.StringIO()
         argv = ["deploy", action, "--run", str(self.run_dir), "--target", "kubernetes", *args]
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = cli.main([*argv, "--format", "json"])
+            code = fleet_files.main([*argv, "--format", "json"])
         return code, json.loads(out.getvalue()), err.getvalue()
 
     def live(self) -> dict | None:
@@ -542,8 +544,18 @@ class RunTests(WorkstationTest):
     def test_options_of_the_cluster_are_refused_on_ssh_hosts(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-            code = cli.main(
-                ["deploy", "down", "--run", str(self.run_dir), "--delete", "--format", "json"]
+            code = fleet_files.main(
+                [
+                    "deploy",
+                    "down",
+                    "--run",
+                    str(self.run_dir),
+                    "--delete",
+                    "--fleet",
+                    os.devnull,
+                    "--format",
+                    "json",
+                ]
             )
         self.assertEqual(code, 2)
         self.assertIn(
@@ -1163,6 +1175,27 @@ class StatusTests(WorkstationTest):
         self.assertEqual(
             set(self.requests[before:]), {("get", "narwhal.example.com", "narwhalfleets")}
         )
+        self.assertFalse(self.run_dir.exists())
+
+    def test_status_attaches_to_a_helm_fleet_with_only_a_namespace(self):
+        self.helm_fleet()
+        out, err = io.StringIO(), io.StringIO()
+        argv = ["deploy", "status", "--run", str(self.run_dir), "--target", "kubernetes"]
+        with (
+            patch.dict(os.environ, fleet_spec.workstation(os.environ), clear=True),
+            contextlib.redirect_stdout(out),
+            contextlib.redirect_stderr(err),
+        ):
+            code = cli.main([*argv, "--namespace", NAMESPACE, "--format", "json"])
+            missing = cli.main([*argv, "--format", "json"])
+            ssh = cli.main(["deploy", "status", "--run", str(self.run_dir), "--format", "json"])
+        self.assertEqual(code, 0, err.getvalue())
+        results = [json.loads(line) for line in out.getvalue().splitlines() if line.strip()]
+        self.assertEqual(results[0]["data"]["fleet"]["conditions"][0]["status"], "True")
+        self.assertEqual(missing, 2)
+        self.assertIn("--namespace", results[1]["errors"][0]["message"])
+        self.assertEqual(ssh, 2)
+        self.assertIn("on SSH hosts", results[2]["errors"][0]["message"])
         self.assertFalse(self.run_dir.exists())
 
     def test_status_without_a_run_directory_reports_a_stalled_fleet_with_its_recovery(self):

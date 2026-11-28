@@ -14,8 +14,8 @@ from unittest.mock import patch
 
 from narwhal.deployment import fabric
 from narwhal.deployment.hosts import RemoteError
-from narwhal.dev.cli import main
 from tests.deployment.fabric_hosts import REMOTE_DIR, Fleet, address
+from tests.deployment.fleet_files import main
 
 
 class FabricTestCase(unittest.TestCase):
