@@ -64,7 +64,7 @@ Helm creates the policy after the controller, and `helm uninstall` keeps the pol
 
 ## The fleet
 
-`fleet` holds a `NarwhalFleet`'s `spec`, which `values.schema.json` checks against the CRD's schema; the API server checks the CRD's CEL rules when Helm applies it. [NarwhalFleet reference](https://athrael-soju.github.io/Narwhal/deploy/NarwhalFleet/) lists every field. The chart names the fleet `fleet` and marks it `argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true`, so one Argo CD Application can hold both charts. Leave `fleet` out to apply the fleet with `narwhal deploy --target kubernetes` or another tool.
+`fleet` holds a `NarwhalFleet`'s `spec`, which `values.schema.json` checks against the CRD's schema; the API server checks the CRD's CEL rules when Helm applies it. [NarwhalFleet reference](https://athrael-soju.github.io/Narwhal/deploy/NarwhalFleet/) lists every field. The chart names the fleet `fleet` and gives it two Argo CD annotations, so one Argo CD Application can hold both charts: `argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true` lets the sync's dry run pass before the CRD exists, and `argocd.argoproj.io/sync-wave: "1"` holds the fleet back until every other object, the CRD among them, is applied and healthy. Leave `fleet` out to apply the fleet with `narwhal deploy --target kubernetes` or another tool.
 
 ## Direct engines
 
