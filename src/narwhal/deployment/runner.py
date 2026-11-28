@@ -1488,7 +1488,7 @@ class _Run:
             elif name not in theirs:
                 mismatches.append(f"{name} is not in run {source.run_id}")
             elif canonical_digest(ours[name]) != canonical_digest(theirs[name]):
-                mismatches.append(f"{name} differs")
+                mismatches.append(f"{name} differs{_fields(ours[name], theirs[name])}")
             else:
                 matched[name] = self._keyed(canonical_digest(ours[name]))
 
@@ -1729,3 +1729,15 @@ def _held() -> Iterator[None]:
             signal.raise_signal(signum)
         if late is not None:
             raise late
+
+
+def _fields(ours: Any, theirs: Any) -> str:
+    """The fields two fingerprints differ in, as a suffix of their mismatch."""
+    if not isinstance(ours, Mapping) or not isinstance(theirs, Mapping):
+        return ""
+    fields = [
+        name
+        for name in sorted(set(ours) | set(theirs))
+        if canonical_digest(ours.get(name)) != canonical_digest(theirs.get(name))
+    ]
+    return f" in {', '.join(fields)}" if fields else ""

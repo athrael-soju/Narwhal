@@ -33,15 +33,20 @@ def host_fingerprint(observed: Mapping[str, Any]) -> dict[str, Any]:
     """The fingerprint of an engine host from its discovery record.
 
     It is what the record holds of the host: its hostname, GPU runtime, GPUs and device nodes,
-    and its fabric interface's name, link type, hardware address, MTU and addresses. An
-    address's lifetimes are left out, since they count down. The record holds no driver
-    version.
+    the GPU and compute driver versions and HCA firmware that `driver_identity` reads, and its
+    fabric interface's name, link type, hardware address, MTU and addresses. An address's
+    lifetimes are left out, since they count down. A record written before discovery read the
+    drivers holds none, which differs from any version a newer record holds.
     """
+    drivers = observed.get("drivers") or {}
     return {
         "hostname": observed.get("hostname"),
         "runtime": observed.get("runtime"),
         "gpus": observed.get("gpus"),
         "devices": observed.get("common_devices"),
+        "gpu_driver": drivers.get("gpu_driver"),
+        "compute_driver": drivers.get("compute_driver"),
+        "hca_firmware": drivers.get("hca_firmware"),
         "interfaces": [
             {
                 "name": interface.get("ifname"),

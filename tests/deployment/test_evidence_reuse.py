@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import stat
 import tempfile
 import unittest
@@ -83,6 +84,14 @@ class Rig:
         if per_run:
             self.values["cluster"] = "uid-1"
         self.gpus = {role: [{"id": "0", "name": "GPU", "uuid": f"GPU-{role}"}] for role in ENGINES}
+        self.drivers: dict[str, dict[str, Any] | None] = {
+            role: {
+                "gpu_driver": "100.1",
+                "compute_driver": "cuda 1.0",
+                "hca_firmware": {"hca0": "1.0.0"},
+            }
+            for role in ENGINES
+        }
         self.binding = {role: f"launch-{role}" for role in ENGINES}
         self.contract = {"engine": "contract"}
         self.links = {edge: {"transport": "rdma", "route": edge} for edge in EDGES}
@@ -116,6 +125,8 @@ class Rig:
                 "common_devices": ["/dev/nvidiactl"],
                 "interfaces": [interface],
             }
+            if self.drivers[role] is not None:
+                observed["drivers"] = self.drivers[role]
             (folder / f"{role}.json").write_text(json.dumps(observed))
         return Outcome()
 
@@ -280,6 +291,34 @@ class ReuseTests(unittest.TestCase):
         self.rig.gpus["engine-2"] = [{"id": "0", "name": "GPU", "uuid": "GPU-replaced"}]
         self.assert_reruns({"profile", "calibrate"}, "host_fingerprint[engine-2] differs")
 
+    def test_a_driver_or_firmware_upgrade_reruns_both_and_names_the_field(self):
+        changes = {
+            "gpu_driver": "100.2",
+            "compute_driver": "cuda 1.1",
+            "hca_firmware": {"hca0": "1.0.1"},
+        }
+        for field, value in changes.items():
+            with self.subTest(field=field):
+                drivers = self.rig.drivers["engine-2"]
+                assert drivers is not None
+                self.rig.drivers["engine-2"] = {**drivers, field: value}
+                self.assert_reruns({"profile", "calibrate"}, f"engine-2] differs in {field}")
+                self.rig.drivers["engine-2"] = drivers
+                shutil.rmtree(self.root / "second")
+                self.rig.calls.clear()
+
+    def test_a_record_that_holds_no_driver_versions_blocks_reuse(self):
+        # A run whose discovery read no drivers cannot show that they are unchanged.
+        shutil.rmtree(self.root / "first")
+        self.rig.drivers["engine-1"] = None
+        self.rig.run("first")
+        self.rig.drivers["engine-1"] = Rig(self.root).drivers["engine-1"]
+        self.rig.calls.clear()
+        self.assert_reruns(
+            {"profile", "calibrate"},
+            "host_fingerprint[engine-1] differs in compute_driver, gpu_driver, hca_firmware",
+        )
+
     def test_a_changed_model_tree_reruns_both(self):
         self.rig.values["discovery"]["NARWHAL_MODEL_TREE_SHA256"] = "2" * 64
         self.assert_reruns({"profile", "calibrate"}, "discovery differs")
@@ -372,6 +411,22 @@ class ReuseTests(unittest.TestCase):
         self.assertEqual(check.mismatches, ("profiling differs",))
         self.assertTrue(found["profile"].ran)
         self.assertIsNone(found["calibrate"].reuse)
+
+    def test_plan_names_the_driver_that_blocks_reuse(self):
+        self.rig.drivers["engine-1"] = {
+            "gpu_driver": "100.2",
+            "compute_driver": "cuda 1.0",
+            "hca_firmware": {"hca0": "1.0.0"},
+        }
+        self.rig.run("second", reuse_from="first")
+        record = run_record.read(self.root / "second")
+        record["stages"]["profile"].update(status=run_record.INVALIDATED, invalidation="test")
+        run_record.write(self.root / "second", record)
+        found = decisions(self.rig.plan("second", reuse_from="first"))
+        check = found["profile"].reuse
+        assert check is not None
+        self.assertEqual(check.mismatches, ("host_fingerprint[engine-1] differs in gpu_driver",))
+        self.assertTrue(found["profile"].ran)
 
     def test_plan_reuses_once_every_fact_is_decided(self):
         self.rig.run("second", reuse_from="first")

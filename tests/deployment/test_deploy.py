@@ -215,7 +215,7 @@ class DeployTests(unittest.TestCase):
         self.assertEqual(code, 0, result)
         self.assertTrue({"profile", "calibrate"} <= self.ran(result))
         row = result["data"]["reuse"]["profile"]
-        self.assertEqual(row["mismatches"], ["host_fingerprint[engine-2] differs"])
+        self.assertEqual(row["mismatches"], ["host_fingerprint[engine-2] differs in gpus"])
         self.assertIsNone(run_record.read(self.run)["stages"]["profile"]["reused"])
 
     def test_plan_says_which_evidence_it_would_reuse_and_from_which_run(self):

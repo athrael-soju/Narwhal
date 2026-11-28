@@ -111,7 +111,7 @@ from .kubernetes_graph import KUBERNETES_GRAPH
 from .kubernetes_objects import GateJob, Owner, controlled
 from .launch_engine import checkpoint as checkpoint_manifest
 from .launch_engine import engine_set
-from .launch_engine.accelerators import gpu_inventory
+from .launch_engine.accelerators import driver_identity, gpu_inventory
 from .launch_engine.backend import (
     CacheRegistration,
     ModelFormats,
@@ -932,6 +932,7 @@ def unschedulable(pod: Mapping[str, Any]) -> str | None:
 POD_PROBE = (
     inspect.getsource(conv_state_layers)
     + inspect.getsource(gpu_inventory)
+    + inspect.getsource(driver_identity)
     + r"""
 import hashlib, json, os, re, subprocess, sys
 from importlib.metadata import distributions
@@ -997,6 +998,7 @@ print(
             "runtime": runtime,
             "gpus": gpus,
             "common_devices": common_devices,
+            "drivers": driver_identity(command),
             "image_environment": environment,
         }
     )

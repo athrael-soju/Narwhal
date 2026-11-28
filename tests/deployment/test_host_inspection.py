@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from narwhal.deployment.launch_engine import inspection
-from narwhal.deployment.launch_engine.accelerators import gpu_inventory
+from narwhal.deployment.launch_engine.accelerators import driver_identity, gpu_inventory
 from narwhal.deployment.launch_engine.cli import main
 from narwhal.deployment.launch_engine.evidence import CheckFailed, evidence_directory
 from narwhal.deployment.launch_engine.inspection import (
@@ -537,6 +537,49 @@ class GpuInventoryTests(unittest.TestCase):
             self.assertRaisesRegex(RuntimeError, "A detected GPU device is unavailable"),
         ):
             gpu_inventory(lambda args: "0, synthetic-gpu, GPU-zero, 00000000:0A:00.0\n")
+
+
+class DriverIdentityTests(unittest.TestCase):
+    def test_cuda_reports_the_driver_its_cuda_version_and_hca_firmware(self):
+        def command(args):
+            if args == ["nvidia-smi"]:
+                return "| NVIDIA-SMI 100.1   Driver Version: 100.1   CUDA Version: 1.2 |\n"
+            return "100.1\n100.1\n"
+
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "hca0").mkdir()
+            (Path(folder) / "hca0" / "fw_ver").write_text("1.0.0\n")
+            with patch.object(Path, "exists", lambda p: str(p) != "/dev/kfd"):
+                found = driver_identity(command, folder)
+                # A host without RDMA HCAs, or a driver that reports no CUDA version, gives
+                # none.
+                bare = driver_identity(lambda args: "100.1\n", str(Path(folder) / "none"))
+        self.assertEqual(
+            found,
+            {
+                "gpu_driver": "100.1",
+                "compute_driver": "cuda 1.2",
+                "hca_firmware": {"hca0": "1.0.0"},
+            },
+        )
+        self.assertEqual((bare["compute_driver"], bare["hca_firmware"]), ("", {}))
+
+    def test_rocm_reports_the_amdgpu_driver_and_runtime_version(self):
+        rocminfo = "ROCk module version 1.0 is loaded\nRuntime Version:         1.4\n"
+        real = Path.read_text
+
+        def read_text(path, *args, **kwargs):
+            if str(path) == "/sys/module/amdgpu/version":
+                return "6.0.0\n"
+            return real(path, *args, **kwargs)
+
+        with (
+            patch.object(Path, "exists", lambda p: str(p) == "/dev/kfd"),
+            patch.object(Path, "read_text", read_text),
+        ):
+            found = driver_identity(lambda args: rocminfo, "/nonexistent")
+        self.assertEqual(found["gpu_driver"], "6.0.0")
+        self.assertEqual(found["compute_driver"], "rocm 1.4")
 
 
 if __name__ == "__main__":
