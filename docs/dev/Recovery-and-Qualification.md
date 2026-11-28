@@ -62,7 +62,7 @@ A few cases need more from you:
 
 Stage documents record each observed descendant's boot ID and process start ticks.
 
-When the `narwhal dev` process dies abruptly, `status` lists matching interrupted helpers in `stage_processes`, and `down` terminates the helper supervisor process tree. Both commands retain stdout, stderr, and command evidence.
+When the `narwhal dev` process dies abruptly, `status` lists matching interrupted helpers in `stage_processes`, and `down` terminates the helper supervisor process tree. Both commands retain stdout, stderr, and command evidence. A helper that exits before `down` runs takes its supervisor with it, and the supervisor stops whatever the helper left running. On SIGTERM, or when the stage's directory is deleted, the supervisor stops the helper's processes in the [two cleanup steps](../Dev-Runtime.md#stage-deadlines-and-recovery) and exits.
 
 The stage record reads `recovered` when the processes stop, and `recovery_required` with the surviving PIDs when processes survive.
 
