@@ -277,7 +277,8 @@ class KubernetesLaunchTests(unittest.TestCase):
         env = kubernetes_env(env)
         runtime = self.fixtures.launch_runtime
         record = launch_record(copy.deepcopy(runtime), None)
-        with self.assertRaisesRegex(ValueError, "transfers KV over ucx_rdma"):
+        # A ucx_tcp pod may not take GPU IPC, which needs the host's IPC namespace.
+        with self.assertRaisesRegex(ValueError, "transfer.gpu_tls is incompatible"):
             build(record, env, self.root / "tcp", backend="kubernetes")
         shared = {
             "group": "node:GPU-0",
@@ -453,6 +454,54 @@ class KubernetesLaunchTests(unittest.TestCase):
             self.assertEqual(
                 container["securityContext"],
                 {**locked, "seccompProfile": {"type": "Unconfined"}},
+            )
+
+    def test_a_ucx_tcp_engine_pod_holds_no_hca_and_sends_kv_over_its_network(self):
+        # As on one SSH host: the engines of one node move KV over TCP, so they need no HCA
+        # and no HCA port counters, which a node in a container may not expose.
+        # The target gives a ucx_tcp engine pod the copy transport, as it writes its launch.
+        tcp = {
+            "transport": "ucx_tcp",
+            "net_devices": "fabric0",
+            "devices": [],
+            "gpu_tls": "cuda_copy",
+        }
+        root = self.root / "tcp"
+        root.mkdir()
+        launcher = load_backend("vllm").launcher()
+        run, plan, _ = prepared(root, launcher, self.fixtures, backend="kubernetes", transfer=tcp)
+        settings = plan["kubernetes"]
+        self.assertEqual(
+            (settings["rdma_resource"], settings["hca"], settings["hca_port"]), (None, None, None)
+        )
+        self.assertEqual(settings["net_devices"], "fabric0")
+        spec = json.loads((run / "kubernetes.json").read_text())["podSpec"]
+        for container in [*spec["initContainers"], *spec["containers"]]:
+            if "resources" in container:
+                self.assertEqual(
+                    container["resources"]["limits"],
+                    {settings["gpu_resource"]: str(settings["gpus"])},
+                )
+        values = (run / "container.env").read_text().splitlines()
+        # GPU IPC between pods needs the host's IPC namespace, which the policy refuses.
+        self.assertIn("UCX_TLS=tcp,sm,self,cuda_copy", values)
+        self.assertIn("UCX_SHM_DEVICES=none", values)
+        engine = self.pod(run, "tcp-pod", hcas=())
+        engine.start(self.fixtures.check_output(plan))
+        # The engine sends KV through its node's interface, and the check passes.
+        self.assertEqual(engine.executed[0][2], "fabric0")
+        self.check(run, plan, engine)
+        self.assertEqual(read_checked(run)["transfer_device"], pod.network_device(plan))
+        # A launch record that asks for GPU IPC is refused.
+        cuda = self.root / "tcp-cuda"
+        cuda.mkdir()
+        with self.assertRaisesRegex(ValueError, "transfer.gpu_tls is incompatible"):
+            prepared(
+                cuda,
+                launcher,
+                self.fixtures,
+                backend="kubernetes",
+                transfer={**tcp, "gpu_tls": "cuda"},
             )
 
     def test_the_pod_uses_its_allocated_hca_at_the_planned_port(self):

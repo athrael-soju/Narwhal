@@ -259,7 +259,10 @@ def hca_device(record: dict) -> tuple[str, int]:
 
 def pod_settings(env: dict[str, str], record: dict, plan: dict) -> dict:
     """Return the plan's pod section from the deployment inputs, the launch record and the plan."""
-    gpu, rdma = resource_name(env, GPU_RESOURCE_ENV), resource_name(env, RDMA_RESOURCE_ENV)
+    # A ucx_tcp engine sends KV over the node's network, and so holds no HCA.
+    tcp = record["transfer"]["transport"] == "ucx_tcp"
+    gpu = resource_name(env, GPU_RESOURCE_ENV)
+    rdma = None if tcp else resource_name(env, RDMA_RESOURCE_ENV)
     if gpu == rdma:
         raise ValueError(f"{GPU_RESOURCE_ENV} and {RDMA_RESOURCE_ENV} must name two resources")
     claim = env.get(STATE_CLAIM_ENV, "")
@@ -277,7 +280,7 @@ def pod_settings(env: dict[str, str], record: dict, plan: dict) -> dict:
     if runtime_class and not re.fullmatch(DNS_SUBDOMAIN, runtime_class):
         raise ValueError(f"set {RUNTIME_CLASS_ENV} to a RuntimeClass name, or leave it unset")
     secret = api_key_secret(env)
-    hca, port = hca_device(record)
+    hca, port = (None, None) if tcp else hca_device(record)
     budget = stages.seconds(
         "NARWHAL_STAGE_" + RUNTIME_CHECK_STAGE.upper().replace("-", "_") + "_TIMEOUT_SECONDS",
         stages.seconds("NARWHAL_STAGE_TIMEOUT_SECONDS", 300),
@@ -288,6 +291,8 @@ def pod_settings(env: dict[str, str], record: dict, plan: dict) -> dict:
         "rdma_resource": rdma,
         "hca": hca,
         "hca_port": port,
+        # The UCX devices a ucx_tcp engine sends KV through: its node's fabric interface.
+        **({"net_devices": record["transfer"]["net_devices"]} if tcp else {}),
         "model_volume": model_volume(env),
         "state_claim": claim,
         "service_account": account,
@@ -403,9 +408,10 @@ def pod_spec(run: Path, plan: dict, probe: list[str], maps: tuple[str, str]) -> 
         *events,
     ]
     env = pod_env(run, plan)
-    resources = {
-        "limits": {settings["gpu_resource"]: str(settings["gpus"]), settings["rdma_resource"]: "1"}
-    }
+    limits = {settings["gpu_resource"]: str(settings["gpus"])}
+    if settings["rdma_resource"] is not None:
+        limits[settings["rdma_resource"]] = "1"
+    resources = {"limits": limits}
     profile = "Unconfined" if settings["seccomp_unconfined"] else "RuntimeDefault"
     security = {
         "securityContext": {
@@ -705,13 +711,20 @@ def check(run: Path, plan: dict, evidence: Path) -> None:
             f"{detail[-1] if detail else 'empty stderr'}; inspect {run / log}"
         )
     device = runtime.get("transfer_device")
-    if (
+    if plan["kubernetes"]["hca"] is None:
+        # A ucx_tcp pod holds no HCA, and sends KV through the interface its plan names.
+        if device != pod.network_device(plan):
+            raise ValueError(
+                f"the runtime record's transfer devices differ from the plan's "
+                f"{plan['kubernetes']['net_devices']}; inspect {run / log}"
+            )
+    elif (
         not isinstance(device, dict)
         or set(device) != {"verbs_device", "hca", "port", "ucx_net_devices"}
         or device["ucx_net_devices"] != f"{device['hca']}:{device['port']}"
     ):
         raise ValueError(f"the runtime record names no allocated HCA; inspect {run / log}")
-    if (device["hca"], device["port"]) != (
+    elif (device["hca"], device["port"]) != (
         plan["kubernetes"]["hca"],
         plan["kubernetes"]["hca_port"],
     ):

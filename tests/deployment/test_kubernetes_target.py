@@ -1639,6 +1639,87 @@ class ControlTokenTests(KubernetesTest):
             self.assertTrue(any(message in e["message"] for e in result["errors"]), result)
 
 
+class TransportTests(unittest.TestCase):
+    """Which KV transport a Kubernetes fleet's engines take, and what each needs."""
+
+    def env(self, nodes: tuple[str, ...], **values: str) -> dict[str, str]:
+        found = {f"NARWHAL_NODE_{n}_KUBERNETES_NODE": node for n, node in enumerate(nodes, 1)}
+        return {**found, **values}
+
+    def problems(self, env: dict[str, str]) -> list[str]:
+        env = kubernetes_target.target_env(env)
+        return kubernetes_target.transport_problems(env, kubernetes_target.engine_nodes(env))
+
+    def test_engines_on_one_node_take_ucx_tcp_and_need_no_rdma_resource(self):
+        # As on one SSH host: KV between the node's engine pods needs no HCA and no counters.
+        env = kubernetes_target.target_env(self.env(("gpu-a", "gpu-a")))
+        self.assertNotIn("NARWHAL_TRANSFER_TRANSPORT", env)
+        self.assertEqual(self.problems(self.env(("gpu-a", "gpu-a"))), [])
+
+    def test_engines_on_several_nodes_take_ucx_rdma_unless_the_fleet_names_ucx_tcp(self):
+        several = self.env(("gpu-a", "gpu-b"))
+        env = kubernetes_target.target_env(several)
+        self.assertEqual(env["NARWHAL_TRANSFER_TRANSPORT"], "ucx_rdma")
+        self.assertEqual(
+            self.problems(several),
+            [f"set {kubernetes_target.RDMA_RESOURCE}; the ucx_rdma engine pods request its HCA"],
+        )
+        rdma = {kubernetes_target.RDMA_RESOURCE: "rdma.example.com/hca"}
+        self.assertEqual(self.problems({**several, **rdma}), [])
+        tcp = {**several, "NARWHAL_TRANSFER_TRANSPORT": "ucx_tcp"}
+        self.assertEqual(kubernetes_target.target_env(tcp)["NARWHAL_TRANSFER_TRANSPORT"], "ucx_tcp")
+        self.assertEqual(self.problems(tcp), [])
+
+    def test_every_engine_takes_one_transport_the_pods_can_run(self):
+        mixed = self.env(
+            ("gpu-a", "gpu-a"),
+            NARWHAL_NODE_1_TRANSFER_TRANSPORT="ucx_rdma",
+            NARWHAL_KUBERNETES_RDMA_RESOURCE="rdma.example.com/hca",
+        )
+        self.assertEqual(
+            self.problems(mixed),
+            [
+                "give every engine one NARWHAL_TRANSFER_TRANSPORT: the engine pods share one "
+                "pod template"
+            ],
+        )
+        unknown = self.env(("gpu-a", "gpu-a"), NARWHAL_TRANSFER_TRANSPORT="ucx_ib")
+        self.assertIn(
+            "engine-1: NARWHAL_TRANSFER_TRANSPORT is ucx_ib, not ucx_rdma or ucx_tcp",
+            self.problems(unknown),
+        )
+
+    def test_a_ucx_tcp_fabric_sample_opens_no_rdma_device(self):
+        target = objects.Fleet(
+            owner=objects.Owner("fleet", "0" * 8, "ns"),
+            narwhal_image="registry.example/narwhal@sha256:" + "a" * 64,
+            state_claim="narwhal-state",
+            fabric_image="registry.example/perftest@sha256:" + "c" * 64,
+        )
+        sample = objects.GateJob(
+            name="fabric-client-1",
+            kind="fabric-client",
+            command=["true"],
+            deadline_seconds=60,
+            keep="deploy/run/jobs/fabric-client",
+            node="node-a",
+            host_network=True,
+            tcp=True,
+        )
+        container = objects.job(target, sample)["spec"]["template"]["spec"]["containers"][0]
+        self.assertNotIn("resources", container)
+        self.assertEqual(container["securityContext"]["capabilities"], {"drop": ["ALL"]})
+        with self.assertRaisesRegex(ValueError, "only a fabric sample runs over TCP"):
+            objects.GateJob(
+                name="preflight-1",
+                kind="preflight",
+                command=["true"],
+                deadline_seconds=60,
+                keep="deploy/run/jobs/preflight",
+                tcp=True,
+            )
+
+
 class InputTests(KubernetesTest):
     def test_each_input_edit_reruns_the_stages_its_fact_names(self):
         self.assertEqual(self.deploy("run")[0], 0)
@@ -1725,6 +1806,8 @@ def edit(name: str, value: str) -> str:
         return value.rsplit(":", 1)[0] + ":" + "9" * 64
     if re.fullmatch(r"[0-9a-f]{64}", value):
         return "9" * 64
+    if name.endswith("TRANSFER_TRANSPORT"):
+        return "ucx_rdma" if value == "ucx_tcp" else "ucx_tcp"
     if name in (kubernetes_target.RUN_AS_USER, kubernetes_target.RUN_AS_GROUP):
         # One more would be the sidecar's own user, which the gates may not run as.
         return str(int(value) + 1000)

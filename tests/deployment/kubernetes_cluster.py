@@ -3234,6 +3234,7 @@ def environment() -> dict[str, str]:
         "NARWHAL_ENGINE_MODEL_NAME": "served-model",
         "NARWHAL_MODEL_TREE_SHA256": TREE,
         "NARWHAL_FABRIC_INTERFACE": "fabric0",
+        "NARWHAL_TRANSFER_TRANSPORT": "ucx_tcp",
         "NARWHAL_FABRIC_PROMPT_TOKENS": "4096",
         "NARWHAL_FABRIC_HANDOFFS_PER_S": "4",
         "NARWHAL_FABRIC_BURST": "2",
@@ -3411,7 +3412,10 @@ class Rig:
         self.store.define_crd(fleet_resource.crd())
         fleet = fleet_fixtures.fleet()
         fleet["metadata"].pop("uid")
-        fleet["spec"]["engines"].pop("launch")
+        # The stub's engines on two nodes send KV over the transport they name.
+        fleet["spec"]["engines"]["launch"] = [
+            {"name": "NARWHAL_TRANSFER_TRANSPORT", "value": "ucx_tcp"}
+        ]
         fleet["spec"]["engines"]["apiKeySecret"] = {"name": SECRET_NAME, "key": SECRET_KEY}
         self.fleet = self.store.create(fleet, field_manager="helm")
         for name, key, value in (
@@ -3821,11 +3825,14 @@ class Rig:
                         "image": None,
                         "resources": None,
                         "env": [{"name": "VLLM_API_KEY", "valueFrom": key}],
+                        # The users the launch gives them, which the admission policy holds.
+                        "securityContext": {"runAsUser": 0, "runAsGroup": 0},
                     },
                     {
                         "name": kubernetes_target.SIDECAR_CONTAINER,
                         "image": NARWHAL_IMAGE,
                         "env": [{"name": "NARWHAL_ENGINE_KEY", "valueFrom": key}],
+                        "securityContext": {"runAsUser": SIDECAR_USER, "runAsGroup": 10001},
                     },
                 ],
                 "volumes": [{"name": "model"}],

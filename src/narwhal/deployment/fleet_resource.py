@@ -530,9 +530,10 @@ _ENGINES = _object(
                     rules=[_UNRESERVED],
                 ),
                 "rdma": _string(
-                    "The RDMA device plugin's extended resource name. On each engine node it "
-                    "holds only the HCA the engine's NARWHAL_TRANSFER_NET_DEVICES names, shared "
-                    "by the engine pods and the fabric Jobs",
+                    "The RDMA device plugin's extended resource name, which ucx_rdma engines "
+                    "need. On each engine node it holds only the HCA the engine's "
+                    "NARWHAL_TRANSFER_NET_DEVICES names, shared by the engine pods and the "
+                    "fabric Jobs",
                     316,
                     pattern=_RESOURCE,
                     rules=[_UNRESERVED],
@@ -543,8 +544,13 @@ _ENGINES = _object(
                     pattern=_DNS_SUBDOMAIN,
                 ),
             },
-            required=["gpu", "rdma"],
-            rules=[_rule("self.gpu != self.rdma", "gpu and rdma must name two resources")],
+            required=["gpu"],
+            rules=[
+                _rule(
+                    "!has(self.rdma) || self.gpu != self.rdma",
+                    "gpu and rdma must name two resources",
+                )
+            ],
         ),
         "ports": _ports(
             "The ports each engine pod serves on, unless its entry of nodes sets its own",

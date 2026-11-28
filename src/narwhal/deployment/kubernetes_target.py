@@ -129,7 +129,7 @@ from .launch_engine.kubernetes import (
     run_as,
     sidecar_user,
 )
-from .launch_engine.plan import API_KEY_ENV, conv_state_layers
+from .launch_engine.plan import API_KEY_ENV, conv_state_layers, gpu_transport
 from .role_env import HELPER_DIRECTORY, helpers, read_environment, select_values, write_environment
 from .run_record import PASSED, key
 from .runner import (
@@ -716,6 +716,8 @@ class Gate:
     plain: bool = False
     # The directories of the state volume the gate mounts, by path, and whether it writes each.
     state: Mapping[str, bool] = field(default_factory=dict)
+    # A fabric sample over TCP, which holds no RDMA device.
+    tcp: bool = False
 
 
 @dataclass(frozen=True)
@@ -1005,15 +1007,25 @@ def engine_nodes(env: Mapping[str, str]) -> dict[str, str]:
     return dict(sorted(found.items(), key=lambda item: _node(item[0])))
 
 
+# The engines' KV transport, as NARWHAL_TRANSFER_TRANSPORT or NARWHAL_NODE_<n>_TRANSFER_TRANSPORT.
+TRANSPORT = "TRANSFER_TRANSPORT"
+
+
 def target_env(env: Mapping[str, str]) -> dict[str, str]:
-    """The environment as the cluster's containers see it: the model at /model, and the first
-    router pod's address unless the router URL is set."""
-    return {
+    """The environment as the cluster's containers see it: the model at /model, the first
+    router pod's address unless the router URL is set, and `ucx_rdma` for engines on several
+    nodes unless the fleet names their transport."""
+    found = {
         **env,
         "NARWHAL_MODEL_DIR": MODEL,
         "NARWHAL_RUN_DIR": env.get("NARWHAL_RUN_DIR") or STATE,
         "NARWHAL_ROUTER_URL": env.get("NARWHAL_ROUTER_URL") or ROUTER_URL,
     }
+    nodes = engine_nodes(env)
+    named = any(discovery.value(env, _node(role), TRANSPORT) for role in nodes)
+    if len(set(nodes.values())) > 1 and not named:
+        found[f"NARWHAL_{TRANSPORT}"] = "ucx_rdma"
+    return found
 
 
 def _object(env: Mapping[str, str], name: str) -> dict[str, Any]:
@@ -1158,6 +1170,34 @@ def port_problems(env: Mapping[str, str], nodes: Mapping[str, str]) -> list[str]
     return problems
 
 
+def transport_problems(env: Mapping[str, str], nodes: Mapping[str, str]) -> list[str]:
+    """What keeps the engines' KV transport from serving on Kubernetes, in `env` as
+    `target_env` gives it.
+
+    Engines send KV over `ucx_rdma` through the HCA the RDMA resource holds, or over `ucx_tcp`
+    through their node's network, which needs no HCA and no HCA port counters. Engines on one
+    node take `ucx_tcp` unless the fleet names another, as on one SSH host; engines on several
+    nodes take `ucx_rdma` unless the fleet names `ucx_tcp`. The engine pods share one pod
+    template, so every engine takes the same transport.
+    """
+    problems: list[str] = []
+    named = {role: discovery.value(env, _node(role), TRANSPORT) for role in nodes}
+    problems.extend(
+        f"{role}: NARWHAL_TRANSFER_TRANSPORT is {value}, not ucx_rdma or ucx_tcp"
+        for role, value in named.items()
+        if value not in ("", "ucx_rdma", "ucx_tcp")
+    )
+    transports = {value or "ucx_tcp" for value in named.values()}
+    if len(transports) > 1:
+        problems.append(
+            "give every engine one NARWHAL_TRANSFER_TRANSPORT: the engine pods share one pod "
+            "template"
+        )
+    if "ucx_rdma" in transports and not env.get(RDMA_RESOURCE):
+        problems.append(f"set {RDMA_RESOURCE}; the ucx_rdma engine pods request its HCA")
+    return problems
+
+
 def inputs(env: Mapping[str, str], *, policy: VolumePolicy | None = None) -> dict[str, Input]:
     """The digest of every input fact of the Kubernetes graph, after checking each input.
 
@@ -1234,9 +1274,10 @@ def inputs(env: Mapping[str, str], *, policy: VolumePolicy | None = None) -> dic
                 f"{role}: set NARWHAL_FABRIC_INTERFACE or NARWHAL_NODE_{n}_FABRIC_INTERFACE"
             )
     problems.extend(port_problems(env, nodes))
+    problems.extend(transport_problems(env, nodes))
     problems.extend(
         f"set {name}; the engine pods read it"
-        for name in (GPU_RESOURCE, RDMA_RESOURCE, MODEL_VOLUME, STATE_CLAIM)
+        for name in (GPU_RESOURCE, MODEL_VOLUME, STATE_CLAIM)
         if not env.get(name)
     )
     if env.get(MODEL_VOLUME):
@@ -1941,6 +1982,7 @@ class KubernetesDeployment:
             service_account=gate.service_account,
             run=run,
             state=dict(gate.state),
+            tcp=gate.tcp,
         )
 
     def start_gates(
@@ -2558,6 +2600,13 @@ class KubernetesDeployment:
                 "engine", _node(role), fleet, stage_env, by_reference=True
             )
             selected[role]["NARWHAL_DEPLOYMENT_REVISION"] = revision
+        for role, entry in launches["engines"].items():
+            # Engine pods share no IPC namespace, so KV between ucx_tcp pods takes the GPU
+            # runtime's copy transport, never the GPU IPC an SSH host's ucx_tcp engines use.
+            if entry["transfer"]["transport"] == "ucx_tcp":
+                entry["transfer"]["gpu_tls"] = gpu_transport(
+                    role, entry["transfer"], entry["gpu_visibility_env"], pod=True
+                )
         _private(config / "engine-launch.json", launches)
         records = load_launches(config / "engine-launch.json", list(selected), selected)
         install.check_hardware(fleet, records)
@@ -3760,6 +3809,7 @@ test "$status" -eq 0 ||
             node=sample.destination.host.id,
             host_network=True,
             plain=True,
+            tcp=sample.source.rdma is None,
         )
         client_gate = Gate(
             "fabric-client",
@@ -3768,6 +3818,7 @@ test "$status" -eq 0 ||
             node=sample.source.host.id,
             host_network=True,
             plain=True,
+            tcp=sample.source.rdma is None,
         )
         [server_name] = deployment.start_gates(context, [server_gate])
         cluster = deployment.cluster(context)

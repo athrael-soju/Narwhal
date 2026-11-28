@@ -116,12 +116,26 @@ def write_record(name: str, record: dict) -> None:
     os.replace(pending, local(STATE) / name)
 
 
+def network_device(plan: dict) -> dict:
+    """Return the devices a ucx_tcp engine sends KV through: its node's network interface, as
+    the plan names it, and no HCA."""
+    return {
+        "verbs_device": None,
+        "hca": None,
+        "port": None,
+        "ucx_net_devices": plan["kubernetes"]["net_devices"],
+    }
+
+
 def transfer_device(plan: dict) -> dict:
-    """Return the HCA the RDMA device plugin allocated to this container, at the plan's port.
+    """Return the HCA the RDMA device plugin allocated to this container, at the plan's port,
+    or for a ucx_tcp plan, which holds no HCA, its network interface.
 
     The fabric stages measured the HCA the plan names, so the container sends KV through no
     other: the fleet's RDMA resource must hold that HCA alone on the node.
     """
+    if plan["kubernetes"]["hca"] is None:
+        return network_device(plan)
     names = sorted(path.name for path in local(VERBS_DEVICES).glob("uverbs*"))
     if len(names) != 1:
         raise StepFailure(

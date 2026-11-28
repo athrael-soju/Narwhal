@@ -146,15 +146,17 @@ def discovered_launch_settings(setting: Callable[[str, str], str]) -> dict:
     return fields
 
 
-def gpu_transport(role: str, transfer: Mapping, visibility: str) -> str:
+def gpu_transport(role: str, transfer: Mapping, visibility: str, *, pod: bool = False) -> str:
     """Return the UCX GPU transport of a launch record, or its default when it names none.
 
     `ucx_rdma` takes the GPU runtime's copy transport, `cuda_copy` or `rocm_copy`: without GPU
     IPC, and with the shared-memory devices off, engines on one host move KV over their HCAs.
+    A Kubernetes engine pod takes the copy transport on `ucx_tcp` too: GPU IPC between pods
+    needs the host's IPC namespace, which the chart's admission policy refuses.
     """
     rocm = visibility == "ROCR_VISIBLE_DEVICES"
     allowed: tuple[str, ...]
-    if transfer.get("transport") == "ucx_rdma":
+    if transfer.get("transport") == "ucx_rdma" or pod:
         allowed = ("rocm_copy",) if rocm else ("cuda_copy",)
     else:
         allowed = ("rocm",) if rocm else ("cuda", "cuda_copy")
@@ -391,8 +393,8 @@ def build(
         raise ValueError("select an engine role")
     node = role.split("-")[1]
     transfer = record["transfer"]
-    if pod and transfer["transport"] != "ucx_rdma":
-        raise ValueError(f"{role}: a Kubernetes engine transfers KV over ucx_rdma")
+    if pod and transfer["transport"] not in ("ucx_rdma", "ucx_tcp"):
+        raise ValueError(f"{role}: a Kubernetes engine transfers KV over ucx_rdma or ucx_tcp")
     if pod and record.get("shared_device") is not None:
         raise ValueError(f"{role}: a Kubernetes engine takes its GPUs whole, without shared_device")
     image = env["NARWHAL_ENGINE_IMAGE"] if in_image else ""
@@ -425,13 +427,14 @@ def build(
     if not pod:
         values.update(record["environment"])
     visibility = record["gpu_visibility_env"]
-    gpu_tls = gpu_transport(role, transfer, visibility)
+    gpu_tls = gpu_transport(role, transfer, visibility, pod=pod)
     rdma = transfer["transport"] == "ucx_rdma"
     values.update(
         {
             "UCX_TLS": f"{'rc' if rdma else 'tcp'},sm,self,{gpu_tls}",
-            # Engines on one host then reach each other only through their HCAs.
-            **({"UCX_SHM_DEVICES": "none"} if rdma else {}),
+            # Engines on one host then reach each other only through their HCAs, and engine
+            # pods, which share no memory, only through the network.
+            **({"UCX_SHM_DEVICES": "none"} if rdma or pod else {}),
             "UCX_TCP_PORT_RANGE": env["NARWHAL_UCX_TCP_PORT_RANGE"],
             **engine.engine_env(
                 source, side_port, env.get("NARWHAL_ENGINE_API_KEY", ""), bind_host

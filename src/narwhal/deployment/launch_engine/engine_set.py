@@ -313,7 +313,11 @@ def statefulset_values(runs: Sequence[Path]) -> dict:
     plan = loaded[0][1]
     gpu_resource = plan["kubernetes"]["gpu_resource"]
     rdma_resource = plan["kubernetes"]["rdma_resource"]
-    if resources != {gpu_resource: str(plan["kubernetes"]["gpus"]), rdma_resource: "1"}:
+    # A ucx_tcp engine holds no HCA, and so no RDMA resource.
+    limits = {gpu_resource: str(plan["kubernetes"]["gpus"])}
+    if rdma_resource is not None:
+        limits[rdma_resource] = "1"
+    if resources != limits:
         raise ValueError("the engine pod's resource limits differ from its plan")
     command = [
         "python3",
