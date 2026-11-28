@@ -29,12 +29,13 @@ Run an engine action to confirm the fix. Its marker appears on the Narwhal Orche
 
 **Readmit** shows `<engine> must restart before readmission: stop and start it, or restart the engine wave.`
 
-The router readmits this engine only after its process restarts.
+The router readmits this engine only after its process restarts. The console shows this only with `engine_stop` and `engine_start` hooks of your own: select **Stop**, then **Start**, then **Readmit**. Without them, **Readmit** stays enabled and the router refuses it until the engine restarts.
 
-1. Select **Stop**, then **Start**. The console enables **Readmit** once **Start** succeeds.
-2. Select **Readmit**. The engine returns to `in service`.
+Fleet control cannot restart an engine whose sidecar serves the attestation contract, as every engine `narwhal deploy` runs does: a container that Docker starts again fails its attestation, so the reference engine hook does not stop or start an engine.
 
-Without the stop and start hooks, restart the engine through its process manager, as in [Replacing the process](../03-Restart-Engines.md#replace-the-process). Under the `whole_wave` restart policy, restart the engine wave, as in [Restarting an engine wave](../03-Restart-Engines.md#restart-an-engine-wave). Then select **Readmit**.
+On a `narwhal deploy` fleet, stop the engine's container and run `narwhal deploy run`, as [On a fleet that `narwhal deploy` runs](../03-Restart-Engines.md#on-a-fleet-that-narwhal-deploy-runs) describes. The run relaunches the engine from a fresh, attested launch and readmits it, so the engine returns to `in service` without **Readmit**.
+
+On a fleet you supervise yourself, restart the engine through its process manager, as in [Replacing the process](../03-Restart-Engines.md#replace-the-process), then select **Readmit**. Under the `whole_wave` restart policy, restart the engine wave, as in [Restarting an engine wave](../03-Restart-Engines.md#restart-an-engine-wave), then select **Readmit**.
 
 ## Start fails and the engine stays ejected
 

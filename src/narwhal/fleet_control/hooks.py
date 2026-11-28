@@ -23,6 +23,10 @@ KILL_GRACE_S = 5.0
 # The package that held the reference engine hook before it moved into the wheel.
 MOVED_PACKAGE = "tools.fleet_control"
 NEW_PACKAGE = "narwhal.fleet_control"
+# The reference engine hook pauses and resumes; its stop and start are retired, because a
+# container started again fails its attestation.
+REFERENCE_HOOK = NEW_PACKAGE + ".engine_hook"
+RETIRED_ACTIONS = ("stop", "start")
 # Bound on each interpreter that `check_hooks` asks whether a hook's module imports, in seconds.
 FIND_SPEC_TIMEOUT_S = 30.0
 _PYTHON = re.compile(r"python[0-9.]*")
@@ -91,6 +95,14 @@ def _hook_problem(hook: Hook, env: Mapping[str, str], cwd: Path) -> str:
     if module is not None and (module == MOVED_PACKAGE or module.startswith(MOVED_PACKAGE + ".")):
         moved = NEW_PACKAGE + module.removeprefix(MOVED_PACKAGE)
         return f"module {module} moved to {moved}; run -m {moved}"
+    if module == REFERENCE_HOOK:
+        words = hook.argv[hook.argv.index(module) + 1 :] if module in hook.argv else ()
+        if set(words[: words.index("--")] if "--" in words else words) & set(RETIRED_ACTIONS):
+            return (
+                f"{REFERENCE_HOOK} no longer stops or starts an engine: a container started "
+                "again fails its attestation; bring a stopped engine back with narwhal deploy "
+                "run, and remove this hook"
+            )
     if os.sep in executable:
         path = cwd / executable
         if not (path.is_file() and os.access(path, os.X_OK)):

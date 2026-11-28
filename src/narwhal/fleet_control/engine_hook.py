@@ -1,4 +1,9 @@
-"""Pause, resume, stop or start the engine container that narwhal-engine launched."""
+"""Pause or resume the engine container that narwhal-engine launched.
+
+The hook no longer stops or starts an engine. A container that Docker starts again has a new
+start time, so its attestation sidecar refuses it and `narwhal-engine` will not attest it
+again; `narwhal deploy run` relaunches a stopped engine from a fresh, attested launch.
+"""
 
 from __future__ import annotations
 
@@ -8,16 +13,16 @@ import os
 import re
 import subprocess
 import sys
-import time
 from collections.abc import Sequence
 from pathlib import Path
-from urllib.request import urlopen
 
-from narwhal.deployment.launch_engine.backend import engine_backend
-
-RUNTIME_COMMANDS = {"pause": "pause", "resume": "unpause", "stop": "stop", "start": "start"}
-DEFAULT_HEALTH_TIMEOUT_S = 600.0
-HEALTH_POLL_S = 2.0
+RUNTIME_COMMANDS = {"pause": "pause", "resume": "unpause"}
+# The actions this hook ran before it was retired for them, and what replaces them.
+RETIRED_ACTIONS = ("stop", "start")
+RETIRED = (
+    "the reference engine hook no longer stops or starts an engine: a container started "
+    "again fails its attestation; bring a stopped engine back with narwhal deploy run"
+)
 CONTAINER_ID = re.compile(r"[0-9a-f]{64}")
 
 
@@ -44,7 +49,7 @@ def launch_dir(dirs_path: Path, engine: str) -> Path:
     return run
 
 
-def recorded_container(run: Path) -> tuple[str, str]:
+def recorded_container(run: Path) -> str:
     try:
         plan = json.loads((run / "launch.json").read_text())
     except (OSError, ValueError) as exc:
@@ -57,12 +62,7 @@ def recorded_container(run: Path) -> tuple[str, str]:
         raise Refused(f"{run} records no container: {exc}") from exc
     if not CONTAINER_ID.fullmatch(cid):
         raise Refused(f"{run / 'container.id'} does not hold a container ID")
-    try:
-        health = engine_backend(plan.get("engine")).dialect.health_path
-        url = plan["endpoint"].rstrip("/") + health
-    except (KeyError, AttributeError, ValueError) as exc:
-        raise Refused(f"the launch plan in {run} names no usable engine endpoint: {exc}") from exc
-    return cid, url
+    return cid
 
 
 def runtime(*args: str) -> str:
@@ -75,50 +75,10 @@ def runtime(*args: str) -> str:
     return result.stdout.strip()
 
 
-def healthy(url: str) -> bool:
-    try:
-        with urlopen(url, timeout=HEALTH_POLL_S) as response:
-            return bool(response.status == 200)
-    except (OSError, ValueError):
-        return False
-
-
-def wait_healthy(cid: str, url: str, timeout_s: float) -> float:
-    started = time.monotonic()
-    while True:
-        state = runtime("inspect", "--format", "{{json .State}}", cid)
-        try:
-            running = json.loads(state)["Running"]
-        except (ValueError, KeyError, TypeError) as exc:
-            raise Failed(f"docker inspect returned no container state: {state[:200]}") from exc
-        if not running:
-            raise Failed(f"container {cid[:12]} stopped running while starting")
-        if healthy(url):
-            return time.monotonic() - started
-        if time.monotonic() - started >= timeout_s:
-            raise Failed(f"{url} did not answer within {timeout_s:g}s")
-        time.sleep(HEALTH_POLL_S)
-
-
-def act(
-    action: str, engine: str, run: Path, health_timeout_s: float, after_start: Sequence[str]
-) -> None:
-    cid, url = recorded_container(run)
+def act(action: str, engine: str, run: Path) -> None:
+    cid = recorded_container(run)
     runtime(RUNTIME_COMMANDS[action], cid)
     print(f"{action} {engine}: docker {RUNTIME_COMMANDS[action]} {cid[:12]}", flush=True)
-    if action != "start":
-        return
-    waited = wait_healthy(cid, url, health_timeout_s)
-    print(f"start {engine}: {url} answered after {waited:.1f}s", flush=True)
-    if after_start:
-        env = {**os.environ, "NARWHAL_CONTROL_LAUNCH_DIR": str(run)}
-        try:
-            code = subprocess.run(list(after_start), env=env).returncode
-        except OSError as exc:
-            raise Failed(f"post-start command could not run: {exc}") from exc
-        if code:
-            raise Failed(f"post-start command exited {code}")
-        print(f"start {engine}: post-start command exited 0", flush=True)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -129,21 +89,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         required=True,
         help="JSON file mapping each engine ID to its narwhal-engine launch directory",
     )
-    parser.add_argument(
-        "--health-timeout",
-        type=float,
-        default=DEFAULT_HEALTH_TIMEOUT_S,
-        help="seconds a start waits for the engine's health route (default: %(default)g)",
-    )
-    parser.add_argument("action", choices=sorted(RUNTIME_COMMANDS))
-    parser.add_argument(
-        "after_start",
-        nargs="*",
-        metavar="-- COMMAND",
-        help="command to run after a start, once the engine answers its health route",
-    )
+    parser.add_argument("action", choices=sorted((*RUNTIME_COMMANDS, *RETIRED_ACTIONS)))
     args = parser.parse_args(argv)
     try:
+        if args.action in RETIRED_ACTIONS:
+            raise Refused(RETIRED)
         engine = os.environ.get("NARWHAL_CONTROL_ENGINE", "")
         if not engine:
             raise Refused("NARWHAL_CONTROL_ENGINE is not set")
@@ -152,10 +102,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             raise Refused(
                 f"the service requested {requested!r}, but this hook runs {args.action!r}"
             )
-        if args.after_start and args.action != "start":
-            raise Refused("a post-start command applies only to start")
-        run = launch_dir(args.launch_dirs, engine)
-        act(args.action, engine, run, args.health_timeout, args.after_start)
+        act(args.action, engine, launch_dir(args.launch_dirs, engine))
     except Refused as exc:
         print(f"engine hook refused: {exc}", file=sys.stderr)
         return 2

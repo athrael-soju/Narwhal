@@ -1162,8 +1162,11 @@ class RouterConfigTests(unittest.TestCase):
 
     def test_the_example_names_every_engine_hook(self) -> None:
         config = load_config(ROOT / "config/fleet-control.example.json", {})
-        for name in ("engine_pause", "engine_resume", "engine_stop", "engine_start"):
+        for name in ("engine_pause", "engine_resume"):
             self.assertIn(name, config.hooks)
+        # The reference hook no longer stops or starts an engine; narwhal deploy run does.
+        for name in ("engine_stop", "engine_start"):
+            self.assertNotIn(name, config.hooks)
         self.assertEqual(config.router.url, DEFAULT_ROUTER_URL)
 
 

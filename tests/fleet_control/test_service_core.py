@@ -189,6 +189,15 @@ class HookCheckTests(unittest.TestCase):
             stderr.getvalue(),
         )
 
+    def test_the_reference_hook_is_refused_for_stop_and_start(self) -> None:
+        hook = [sys.executable, "-m", "narwhal.fleet_control.engine_hook", "--launch-dirs", "x"]
+        for action in ("stop", "start"):
+            with self.subTest(action=action):
+                (problem,) = self.check(*hook, action, "--", "/path/to/restart-sidecar")
+                self.assertIn("no longer stops or starts an engine", problem)
+                self.assertIn("narwhal deploy run", problem)
+        self.assertEqual(self.check(*hook, "pause"), [])
+
     def test_a_hook_whose_module_imports_passes(self) -> None:
         self.assertEqual(self.check(sys.executable, "-m", "narwhal.fleet_control.engine_hook"), [])
         self.assertEqual(

@@ -40,8 +40,8 @@ The service runs these hooks:
 | ---------------- | ------------------------------------- | ------------------------------------------------------------------------------------------- |
 | `engine_pause`   | Engine pause                          | Pause the engine named by `NARWHAL_CONTROL_ENGINE`                                          |
 | `engine_resume`  | Engine resume, restoring the baseline | Resume that engine                                                                          |
-| `engine_stop`    | Engine stop                           | Stop that engine                                                                            |
-| `engine_start`   | Engine start, restoring the baseline  | Start that engine                                                                           |
+| `engine_stop`    | Engine stop                           | Stop that engine. The reference engine hook does not, so this needs a hook of your own, for engines whose sidecars do not serve the attestation contract |
+| `engine_start`   | Engine start, restoring the baseline  | Start that engine. As for `engine_stop`, the reference engine hook does not                 |
 | `router_restart` | Overlay, restoring the baseline       | Restart the router with the fleet configuration at `NARWHAL_CONTROL_FLEET`. On a pair, restart both routers, the standby first, each with a copy of that file on its host |
 | `cold_restart`   | Cold restart                          | Restart every engine and the router with the fleet configuration at `NARWHAL_CONTROL_FLEET`. On a pair, restart both routers |
 
@@ -71,15 +71,17 @@ At startup the service checks each hook's command and refuses to start, with exi
 
 ### Reference engine hook
 
-`src/narwhal/fleet_control/engine_hook.py` controls the engine containers that `narwhal-engine` launches, for every engine backend that runs in a container, and refuses native launches. Use it for all four engine hooks, and pass the hook name without `engine_` as the action:
+`src/narwhal/fleet_control/engine_hook.py` pauses and resumes the engine containers that `narwhal-engine` launches, for every engine backend that runs in a container, and refuses native launches. Use it for `engine_pause` and `engine_resume`, and pass the hook name without `engine_` as the action:
 
 ```json
-"engine_start": {
+"engine_pause": {
   "argv": [".venv/bin/python", "-m", "narwhal.fleet_control.engine_hook",
-           "--launch-dirs", "config/fleet-control.launch-dirs.json", "start"],
-  "timeout_s": 900
+           "--launch-dirs", "config/fleet-control.launch-dirs.json", "pause"],
+  "timeout_s": 60
 }
 ```
+
+The hook does not stop or start an engine. A container that Docker starts again has a new start time, so its attestation sidecar answers HTTP 503 `engine process changed` and `narwhal-engine` will not attest it again. Bring a stopped engine back with `narwhal deploy run`, which relaunches it from a fresh, attested launch and readmits it, as [On a fleet that `narwhal deploy` runs](../03-Restart-Engines.md#on-a-fleet-that-narwhal-deploy-runs) describes. The hook refuses `stop` and `start` with exit status `2`, and the service refuses at startup an `engine_stop` or `engine_start` hook that runs it with either action.
 
 `--launch-dirs` names a JSON file that maps each engine ID to the absolute path of its launch directory:
 
@@ -90,11 +92,7 @@ At startup the service checks each hook's command and refuses to start, with exi
 }
 ```
 
-The hook reads the container ID that `narwhal-engine start` writes to `container.id` in the launch directory, then runs `docker pause`, `docker unpause`, `docker stop` or `docker start` on that container. Keep each engine's launch directory in place while the engine runs.
-
-After `docker start`, the hook polls the health route of the endpoint in `launch.json` every 2 seconds. The start succeeds when the route returns `200`, and fails if the container stops or the route does not return `200` within `--health-timeout` seconds (600 by default).
-
-To run a command after the engine answers its health route, such as an attestation sidecar restart, add `--` and the command after `start`. The hook runs the command with `NARWHAL_CONTROL_LAUNCH_DIR` set to the engine's launch directory. The start fails if the command exits non-zero. Set `timeout_s` on `engine_start` to more than `--health-timeout` plus the command's run time.
+The hook reads the container ID that `narwhal-engine start` writes to `container.id` in the launch directory, then runs `docker pause` or `docker unpause` on that container. Keep each engine's launch directory in place while the engine runs.
 
 The hook exits `2` before it runs Docker when it refuses the request, for example when the engine has no entry in the map or the launch is native. Any later failure exits `1`. The hook prints the reason to stderr.
 

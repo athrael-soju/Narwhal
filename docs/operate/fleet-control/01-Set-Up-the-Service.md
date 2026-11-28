@@ -98,7 +98,7 @@ The reference engine hook moved from the tools checkout into the wheel, from `to
          "--launch-dirs", "config/fleet-control.launch-dirs.json", "pause"]
 ```
 
-A configuration that still names a `tools.fleet_control` module stops the service at startup with `module tools.fleet_control.engine_hook moved to narwhal.fleet_control.engine_hook`.
+A configuration that still names a `tools.fleet_control` module stops the service at startup with `module tools.fleet_control.engine_hook moved to narwhal.fleet_control.engine_hook`. The reference engine hook no longer stops or starts an engine, so remove the `engine_stop` and `engine_start` hooks that run it; the service refuses them at startup. Bring a stopped engine back with `narwhal deploy run`.
 
 A relative `fleet` is refused. 0.13 resolved it against the directory the service started in, and the 0.13 example used `config/fleet.production.json`. Give `fleet` as an absolute path, as [Write the private configuration](#write-the-private-configuration) describes, or the service stops at startup with `fleet must be an absolute path`.
 
