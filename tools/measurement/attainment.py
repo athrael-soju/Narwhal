@@ -9,7 +9,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-from tools.measurement.benchmark_evidence import client_row
+from tools.measurement.rows import client_row
 from tools.measurement.trace_convert import mean_rate, read_arrivals
 
 DEFAULT_SHARE = 0.9

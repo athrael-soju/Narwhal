@@ -1,4 +1,4 @@
-"""Client result rows shared by load jobs and the measurement tools."""
+"""Client result rows of the load jobs."""
 
 from __future__ import annotations
 

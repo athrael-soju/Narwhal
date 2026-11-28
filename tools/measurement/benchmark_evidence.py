@@ -13,7 +13,7 @@ from pathlib import Path
 import httpx
 
 from narwhal.deployment.reconcile import reconcile
-from narwhal.fleet_control.rows import client_row
+from tools.measurement.rows import client_row
 
 
 def stamp() -> str:
