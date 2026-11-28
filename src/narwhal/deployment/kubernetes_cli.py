@@ -47,6 +47,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol
 
+import yaml  # type: ignore[import-untyped]
+
 from narwhal.runtime.kubernetes_api import (
     POD,
     Conflict,
@@ -56,7 +58,7 @@ from narwhal.runtime.kubernetes_api import (
 )
 
 from ..serving.control_token import ROUTER_TOKEN_ENV
-from . import discovery, fabric, fleet_resource, kubernetes_export, run_record
+from . import discovery, fabric, fleet_resource, kubernetes_export, placeholders, run_record
 from . import kubernetes_target as target
 from .deploy import CALIBRATION, MARGIN, PROFILE, SLO, InputError
 from .fleet_resource import (
@@ -571,9 +573,60 @@ def build(env: Mapping[str, str], *, until: str | None = None) -> Built:
     }
     if not problems:
         problems.extend(_derived_problems(fleet, env))
+    problems = placeholders.refuse(env, problems)
     if problems:
         raise InputError(list(dict.fromkeys(problems)))
     return Built(fleet, tuple(dropped))
+
+
+def read_fleet(path: Path, env: Mapping[str, str]) -> Built:
+    """The `NarwhalFleet` in the YAML file at `path`, such as `narwhal deploy init` writes, in
+    the namespace the workstation names.
+
+    Raises `InputError` naming each field that still holds init's placeholder, then each one
+    the controller would refuse, as `build` does for the variables.
+    """
+    try:
+        document = yaml.safe_load(path.read_text())
+    except yaml.YAMLError as error:
+        raise InputError([f"--fleet {path} is not YAML: {error}"]) from None
+    spec = document.get("spec") if isinstance(document, dict) else None
+    if not isinstance(document, dict) or document.get("kind") != KIND or not isinstance(spec, dict):
+        raise InputError([f"--fleet {path} holds no {KIND} with a spec"])
+    marked = [
+        f"--fleet {path}: {where} still holds {placeholders.PLACEHOLDER}, the placeholder "
+        "narwhal deploy init wrote; set it"
+        for where in placeholders.paths(document)
+    ]
+    if marked:
+        raise InputError(marked)
+    problems = []
+    if document.get("apiVersion") != API_VERSION:
+        problems.append(f"--fleet {path}: set apiVersion to {API_VERSION}")
+    metadata = document.get("metadata") or {}
+    namespace = env.get(target.NAMESPACE, "")
+    if metadata.get("name", NAME) != NAME:
+        problems.append(f"--fleet {path}: name the fleet {NAME}, one per namespace")
+    if metadata.get("namespace", namespace) != namespace:
+        problems.append(
+            f"--fleet {path}: the fleet's namespace {metadata['namespace']} differs from "
+            f"{target.NAMESPACE} {namespace or '(unset)'}"
+        )
+    if not target.DNS_LABEL.fullmatch(namespace):
+        problems.append(f"set {target.NAMESPACE} to the namespace the fleet runs in")
+    if problems:
+        raise InputError(problems)
+    fleet = {
+        "apiVersion": API_VERSION,
+        "kind": KIND,
+        "metadata": {"name": NAME, "namespace": namespace},
+        "spec": {**spec, "stopped": bool(spec.get("stopped", False))},
+    }
+    # The file holds the fleet's inputs; of the environment only the workstation's own count.
+    workstation = {name: env[name] for name in _WORKSTATION if name in env}
+    if found := _derived_problems(fleet, workstation):
+        raise InputError(list(dict.fromkeys(found)))
+    return Built(fleet)
 
 
 def permissive(fleets: Sequence[Mapping[str, Any]]) -> VolumePolicy:

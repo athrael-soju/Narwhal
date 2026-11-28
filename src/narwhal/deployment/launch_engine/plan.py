@@ -267,6 +267,13 @@ def conv_state_layers(model: dict) -> bool:
     )
 
 
+def model_context_length(model: dict) -> int:
+    # The context a model's configuration declares, before MAX_DISCOVERED_CONTEXT caps it.
+    # Discovery runs this function's source in the remote probe, so it stays self-contained.
+    text_model = model.get("text_config", model)
+    return int(text_model.get("max_position_embeddings", 16384))
+
+
 def model_conv_state_layers(model_dir: Path) -> bool:
     return conv_state_layers(json.loads((model_dir / "config.json").read_text()))
 

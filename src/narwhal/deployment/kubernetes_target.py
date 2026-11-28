@@ -83,6 +83,7 @@ from . import (
     kubernetes_gate,
     kubernetes_objects,
     model_fetch,
+    placeholders,
     remote,
     run_record,
 )
@@ -1472,6 +1473,7 @@ def inputs(env: Mapping[str, str], *, policy: VolumePolicy | None = None) -> dic
         and len({discovery.value(env, _node(r), "MODEL_TREE_SHA256") for r in nodes}) > 1
     ):
         problems.append("the model stage stages one tree; set one treeSha256 for every engine")
+    problems = placeholders.refuse(env, problems)
     if problems:
         raise InputError(list(dict.fromkeys(problems)))
     facts: dict[str, dict[str, str]] = {

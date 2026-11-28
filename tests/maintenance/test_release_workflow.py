@@ -1,5 +1,5 @@
 """The release workflow publishes only on a release, signs only in one job, pins every action,
-and signs as the identity the Kubernetes getting-started page verifies."""
+and signs as the identity the Kubernetes deployment page verifies."""
 
 import copy
 import re
@@ -12,7 +12,9 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
 RELEASE = WORKFLOWS / "release.yml"
-GETTING_STARTED = ROOT / "docs" / "deploy" / "Getting-Started.md"
+KUBERNETES = ROOT / "docs" / "deploy" / "Kubernetes.md"
+# The getting-started pages, one per Kubernetes layout, each installing the released charts.
+LAYOUTS = sorted((ROOT / "docs" / "deploy" / "getting-started").glob("Kubernetes-*.md"))
 RELEASE_GATE = "needs.inspect.outputs.release == 'true'"
 # A step that writes to a registry, a package index or a release, or that signs.
 PUBLISHING_RUN = re.compile(
@@ -75,17 +77,17 @@ def id_token_jobs(workflow: dict) -> set[str]:
 
 
 def documented_cosign_verify() -> list[str]:
-    """The `cosign verify` command of the getting-started page, as arguments."""
-    text = GETTING_STARTED.read_text()
+    """The `cosign verify` command of the Kubernetes page, as arguments."""
+    text = KUBERNETES.read_text()
     commands = re.findall(r"(?m)^cosign verify (?:[^\n]*\\\n)*[^\n]*$", text)
     if len(commands) != 1:
         raise AssertionError(f"expected one cosign verify command, found {len(commands)}")
     return shlex.split(commands[0].replace("\\\n", " "))
 
 
-def section(text: str, heading: str) -> str:
-    """The body of the `### heading` section, up to the next heading of any level."""
-    found = re.search(rf"(?ms)^### {re.escape(heading)}\n(.*?)(?=^#{{1,3}} )", text)
+def section(text: str, heading: str, level: int = 3) -> str:
+    """The body of the `heading` section at `level`, up to the next heading of any level."""
+    found = re.search(rf"(?ms)^{'#' * level} {re.escape(heading)}\n(.*?)(?=^#{{1,3}} )", text)
     if found is None:
         raise AssertionError(f"no section {heading!r}")
     return found[1]
@@ -264,8 +266,7 @@ class KeylessIdentityTests(unittest.TestCase):
         self.assertIn('--certificate-identity-regexp "$CERTIFICATE_IDENTITY_REGEXP"', steps)
         self.assertIn('--certificate-oidc-issuer "$CERTIFICATE_OIDC_ISSUER"', steps)
 
-    def test_the_page_installs_and_verifies_what_the_workflow_publishes(self) -> None:
-        install = section(GETTING_STARTED.read_text(), "Installing and following the fleet")
+    def test_the_pages_install_and_verify_what_the_workflow_publishes(self) -> None:
         image = self.sign["env"]["IMAGE"]
         charts = self.sign["env"]["CHARTS"]
         verified = [
@@ -277,19 +278,24 @@ class KeylessIdentityTests(unittest.TestCase):
             sorted(reference.rsplit(":", 1)[0] for reference in verified[1:]),
             [f"{charts}/narwhal", f"{charts}/narwhal-crds"],
         )
-        for chart in ("narwhal", "narwhal-crds"):
-            self.assertRegex(
-                install, rf"helm install {chart} oci://{re.escape(charts)}/{chart} --version"
-            )
-        self.assertNotIn("deploy/helm/", install)
-        self.assertNotIn("docker build", install)
-        self.assertNotIn(
-            "images.narwhal",
-            section(GETTING_STARTED.read_text(), "Writing the values file").split("```")[1],
-        )
+        self.assertEqual(len(LAYOUTS), 2, LAYOUTS)
+        for page in LAYOUTS:
+            install = section(page.read_text(), "Installing the charts", level=2)
+            with self.subTest(page=page.name):
+                for chart in ("narwhal", "narwhal-crds"):
+                    self.assertRegex(
+                        install,
+                        rf"helm install {chart} oci://{re.escape(charts)}/{chart} --version",
+                    )
+                self.assertIn("#verifying-a-release", install)
+                self.assertNotIn("deploy/helm/", install)
+                self.assertNotIn("docker build", install)
+                # The chart's values, the section's first block, leave the image to the chart.
+                self.assertNotIn("images.narwhal", install.split("```")[1])
+                self.assertNotIn("narwhal:", install.split("```")[1])
 
     def test_the_build_it_yourself_path_stays_for_air_gapped_clusters(self) -> None:
-        build = section(GETTING_STARTED.read_text(), "Building the image yourself")
+        build = section(KUBERNETES.read_text(), "Building the image yourself")
         self.assertIn("docker build", build)
         self.assertIn("helm install narwhal deploy/helm/narwhal ", build)
         self.assertIn("--set images.narwhal=<registry>/narwhal@sha256:<digest>", build)

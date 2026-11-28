@@ -151,6 +151,22 @@ The client time to first token (TTFT) target must hold the deadline, the slowest
 first-token deadline 2.100s + n3 prefill of 4096 tokens 0.412s + router overhead 0.050s = 2.562s exceeds slo.ttft_s 2.500s
 ```
 
+### Estimating the budget before the run
+
+`narwhal deploy plan --model PATH` estimates the three terms of the `slo` gate before any engine runs, from the model's `config.json` at `PATH`, the calibration lengths, the KV transport and the router overhead, and prices them at the longest calibration length:
+
+- The deadline follows calibration's rule: 1.2 times a decode leg's first token, plus 0.5 s, plus `NARWHAL_FIRST_TOKEN_MARGIN_S`. The first token waits for the input's KV, at two bytes for each key and value element of every layer, priced at 0.2 s plus 0.75 GB/s over `ucx_tcp` and 0.05 s plus 10 GB/s over `ucx_rdma`. The slowest transport of any engine counts.
+- The prefill is the input's floating-point operations, two for each active weight per token plus the causal attention, at 100 TFLOP/s on each GPU of the engine with the fewest.
+- The router overhead is `NARWHAL_ROUTER_OVERHEAD_S`.
+
+Each rate leans slow, so the estimate leans high, and preflight's measured budget is expected to fall between the estimate divided by 1.25 and the estimate. `plan` exits 1 when even that lower end exceeds `NARWHAL_TTFT_S`. The message names the term that does not fit, the deadline or the prefill, and the longest calibration length the estimate fits:
+
+```text
+narwhal: deploy plan: the first-token budget cannot fit slo.ttft_s 2.000s: the estimate first-token deadline 2.128s + prefill of 16382 tokens 0.618s + router overhead 0.050s = 2.797s is above it by more than its 25% margin. The first-token deadline does not fit: the KV of 16382 tokens crosses ucx_tcp before the first token. The longest calibration length the estimate fits is 10073; end NARWHAL_CALIBRATION_INPUT_TOKENS there, or raise NARWHAL_TTFT_S
+```
+
+When the estimate exceeds the target but its lower end does not, `plan` warns and goes on. Without `--model`, `plan` prints a note that it made no estimate. On Kubernetes the message names the fleet's fields, such as `spec.calibration.inputTokens`. [Needs verification: task 30, the 25% margin against the measured preflight budget of each getting-started layout. A fast GPU prefills well above 100 TFLOP/s, so its estimate can lie more than 25% above the measured budget.]
+
 ### When the first-token budget fails
 
 The failure line shows which term is too large. The deadline is the calibrated candidate plus `NARWHAL_FIRST_TOKEN_MARGIN_S`, and it grows with the longest calibration length, most over `ucx_tcp`, where the KV of a long prompt crosses TCP before decode starts. Change one thing at a time, in this order:

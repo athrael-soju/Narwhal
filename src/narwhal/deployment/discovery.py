@@ -21,12 +21,13 @@ from .hosts import SSH, Host, load_hosts, parallel, write_private
 from .launch_engine import checkpoint as checkpoint_manifest
 from .launch_engine.accelerators import gpu_inventory
 from .launch_engine.backend import ModelFormats, engine_backend
-from .launch_engine.plan import conv_state_layers
+from .launch_engine.plan import conv_state_layers, model_context_length
 from .role_env import select_values, write_environment
 
 # The remote probe applies the launcher's own convolutional-state rule and GPU inventory.
 PROBE = (
     inspect.getsource(conv_state_layers)
+    + inspect.getsource(model_context_length)
     + inspect.getsource(gpu_inventory)
     + r'''
 import hashlib, json, re, subprocess, sys
@@ -114,7 +115,7 @@ print(
             "model_dtype": text_model.get(
                 "dtype", text_model.get("torch_dtype", model.get("torch_dtype"))
             ),
-            "max_model_len": text_model.get("max_position_embeddings", 16384),
+            "max_model_len": model_context_length(model),
             "packages": packages,
             "runtime": runtime,
             "gpus": gpus,

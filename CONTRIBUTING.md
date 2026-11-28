@@ -469,7 +469,7 @@ After the GitHub release exists, the same workflow publishes the controller imag
 
 - `image` builds the `Dockerfile` at the release commit and pushes `ghcr.io/athrael-soju/narwhal:<version>`.
 - `charts` packages both charts at the release version and appVersion, sets the narwhal chart's default `images.narwhal` to the image's digest, checks both packages, and pushes them to `oci://ghcr.io/athrael-soju/charts`.
-- `sign` signs the image and both charts keylessly with cosign, as the workflow's GitHub OIDC identity, attaches the image's SPDX SBOM from syft as a signed attestation, and attests the image's SLSA build provenance. It then runs the `cosign verify` of the [Kubernetes getting-started section](docs/deploy/Getting-Started.md#installing-and-following-the-fleet). Apart from `pypi`, it is the only job that can request an OIDC token.
+- `sign` signs the image and both charts keylessly with cosign, as the workflow's GitHub OIDC identity, attaches the image's SPDX SBOM from syft as a signed attestation, and attests the image's SLSA build provenance. It then runs the `cosign verify` of the [Verifying a release](docs/deploy/Kubernetes.md#verifying-a-release). Apart from `pypi`, it is the only job that can request an OIDC token.
 
 The jobs use no secret: `GITHUB_TOKEN` with `packages: write` pushes to the owner's packages. GHCR makes a new package private, so after the first publish set `narwhal`, `charts/narwhal` and `charts/narwhal-crds` to public in the package settings, and connect each to this repository if GHCR has not.
 

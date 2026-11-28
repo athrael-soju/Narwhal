@@ -14,6 +14,13 @@ narwhal deploy status --run runs/deploy/first-deploy
 narwhal deploy down --run runs/deploy/first-deploy
 ```
 
+`init` writes a first fleet for a Kubernetes cluster from its nodes and the model's configuration, as [Writing a first fleet with init](#writing-a-first-fleet-with-init) describes:
+
+```bash
+narwhal deploy init --target kubernetes --model models/<model> --engine-key --out config/helm/fleet.yaml
+narwhal deploy plan --target kubernetes --run runs/deploy/first-deploy --fleet config/helm/fleet.yaml
+```
+
 With `--target kubernetes`, `plan`, `run`, `status` and `down` work on the namespace's `NarwhalFleet` instead: the fleet controller in the cluster runs the graph, and the workstation applies the fleet, follows its status and copies the evidence back, as [On a Kubernetes cluster](#on-a-kubernetes-cluster) describes and [Applying the fleet](../deploy/Kubernetes.md#applying-the-fleet) walks through. The other subcommands work on SSH hosts only.
 
 The other subcommands run one stage, or one gate's stages, alone: discovery, the access check, packaging, installation, SGLang handoff measurement, the cache-equivalence groups and fabric qualification. They also open role shells and port tunnels:
@@ -35,6 +42,7 @@ narwhal deploy tunnel --forward 18000:8000
 
 | Subcommand | Operation | Procedure |
 | --- | --- | --- |
+| `init` | Reads the cluster's Node objects, and the model's `config.json` with `--model`, and writes a commented `NarwhalFleet` with each value they give and its source, a `CHANGE-ME` placeholder for each value they do not, and Secrets with a new router token, and engine key with `--engine-key`, in a file beside it. Prints each value and placeholder, and no secret. | [Writing a first fleet with init](#writing-a-first-fleet-with-init) |
 | `plan` | Checks every input and the `--trial` file, each host's systemd user manager and Docker Compose on the primary router's host, then prints each stage instance up to `--until` with whether `run` would run it, and why. Reaches each host once, and runs no stage. | [Running the stage graph](#running-the-stage-graph) |
 | `run` | Runs every stage up to `--until`, skipping each stage whose recorded result still holds, and stops at the first stage that fails. | [Running the stage graph](#running-the-stage-graph) |
 | `status` | Prints each stage's state, attempt and evidence directory from the run record, with the recovery section of a failed stage, then checks each engine, sidecar, router and fabric route the run recorded. | [Running the stage graph](#running-the-stage-graph) |
@@ -55,7 +63,7 @@ narwhal deploy tunnel --forward 18000:8000
 
 `run` keeps a [run record](../telemetry/06-Deployment-Runs.md), `run.json`, in the directory `--run` names, and writes each stage attempt to `stages/<stage>/<instance>/attempt-<n>/` beside it. On a host, the attempt works in `runs/deploy/<run-id>/stages/<stage>/<instance>/attempt-<n>/` under the deployment directory, and its files come back to the workstation attempt. The [stage table](../Deploy.md#rerunning-after-a-change) lists what reruns each stage.
 
-`plan` and `run` check every input before they reach a host, and exit with code `2` naming each one that is missing or malformed: the discovery, fabric and package inputs and the [deployment run inputs](../configuration/04-Deployment-Inputs.md#deployment-run-inputs). `plan` then checks that each host's systemd user manager can run the sidecar and router units, and that `docker compose version` answers on the primary router's host, which runs the monitoring stack. It exits with code `1` naming each host that fails a check. It reads the run record without writing it and checks the recorded processes and routes read-only. A stage after one that would rerun shows `runs after <stage>, whose output changed` when that stage's files would change, and `runs after <stage> if <fact> changes` when that stage's new result decides, as a new engine or unit identity does. A unit that systemd restarted is planned as if its check passes, since that check writes evidence on the host, and `plan` prints a `Note:` line naming the stage that reruns if it fails.
+`plan` and `run` check every input before they reach a host, and exit with code `2` naming each one that is missing or malformed: the discovery, fabric and package inputs and the [deployment run inputs](../configuration/04-Deployment-Inputs.md#deployment-run-inputs). With `--model`, `plan` then estimates from the model's `config.json` whether preflight's first-token budget can fit `NARWHAL_TTFT_S`, as [Estimating the budget before the run](../deploy/06-Profile-and-Preflight.md#estimating-the-budget-before-the-run) describes. It exits with code `1` and status `failed_gate` when it cannot, naming the term that does not fit and the longest calibration length that would, and the error's `context` holds the terms. A close estimate prints a warning, and every estimate is in the result's `data.estimate`. `plan` then checks that each host's systemd user manager can run the sidecar and router units, and that `docker compose version` answers on the primary router's host, which runs the monitoring stack. It exits with code `1` naming each host that fails a check. It reads the run record without writing it and checks the recorded processes and routes read-only. A stage after one that would rerun shows `runs after <stage>, whose output changed` when that stage's files would change, and `runs after <stage> if <fact> changes` when that stage's new result decides, as a new engine or unit identity does. A unit that systemd restarted is planned as if its check passes, since that check writes evidence on the host, and `plan` prints a `Note:` line naming the stage that reruns if it fails.
 
 Each stage runs on its hosts:
 
@@ -95,6 +103,29 @@ Fix the cause and run `run` again. It resumes at the failed stage. `down` stops 
 Only container engines run on SSH hosts. `down` keeps the monitoring volumes, the deployment directories on the hosts and the run directory.
 
 `run --trial` takes the stages to `trial`, and `plan --trial` decides them. Without `--trial`, `run` stops at `monitoring` and leaves a recorded trial as it is. `--trial` needs the default SSH target, and `--until trial` needs `--trial`; both refusals exit with code `2`.
+
+## Writing a first fleet with init
+
+`init --target kubernetes` reads the cluster's Node objects with `kubectl get nodes`, through `NARWHAL_KUBECTL` and `NARWHAL_KUBERNETES_CONTEXT` as the other subcommands do, and writes nothing to the cluster. It takes every node that is Ready, schedulable and offers a GPU resource, an extended resource whose name ends in `/gpu`, or the nodes `--hosts` names, and refuses a named node that is not. From them it derives:
+
+| Value | From |
+| --- | --- |
+| `engines.nodes[].node` and the engine count | Two engines on one node; four, two on each, on two nodes that each have two GPUs; otherwise one on each node |
+| `NARWHAL_NODE_<n>_GPU_IDS` in `engines.launch` | Each engine's share of its node's GPUs, where engines share a node or the nodes' GPU counts differ |
+| `engines.nodes[].ports` | Its own ports for the second engine on a node |
+| `engines.resources.gpu`, `engines.resources.rdma` | The GPU resource the nodes offer, and on several nodes the resource whose name holds `rdma` or `hca` that every node offers |
+| `NARWHAL_TRANSFER_TRANSPORT` in `engines.launch` | `ucx_tcp` on one node, `ucx_rdma` on several |
+| `NARWHAL_CONTEXT_LENGTH` in `engines.launch` | The model's `max_position_embeddings`, at most 16,384, the longest context the launch discovers, and at most 8,192 over `ucx_tcp`. Without `--model`, 16,384 or 8,192 |
+| `calibration.inputTokens` | 256, half the context, and the longest input that leaves two output tokens within the live context, which SGLang reports six tokens short |
+| `profiling.prefillLens`, `profiling.decodeInputLens` | The starting lengths of Getting started below the context |
+| `engines.model.name` | The `--model` directory's name, or the last segment of its source |
+| `engines.model.fetch.source` | A `--model` of `hf://<owner>/<name>` or `s3://<bucket>/<prefix>`, which the [`model` stage](../deploy/Kubernetes.md#fetching-the-checkpoint-into-the-model-volume) fetches into the model volume. A `hf://` source also gets a `revision` placeholder for the commit hash |
+
+The other values are the starting values of Getting started, and the Secret names `router-token-v1` and `engine-key-v1`. Each value `init` cannot derive, such as the images, the checkpoint digest, the model volume, each node's fabric interface and RDMA GID, and the SLO targets, holds `CHANGE-ME`. A comment above each field says where its value came from, or what to set it to.
+
+`init` writes the fleet at `--out` and the Secrets beside it, named after it with `-secrets` added, such as `fleet-secrets.yaml`, both at mode 0600. It refuses with code `2` when either file exists, or when `--out`'s directory does not, and writes neither. The metadata of the fleet and the Secrets name the namespace in `NARWHAL_KUBERNETES_NAMESPACE` when it is set. It prints each value with its source and each placeholder with what to set, and never a secret. With `--format json`, `data.values` and `data.placeholders` list them, and `data.secrets` names the file and the Secrets.
+
+`plan --target kubernetes --fleet FILE` checks the fleet in `FILE` instead of building one from the environment. It refuses with code `2` naming each field that still holds `CHANGE-ME`, such as `spec.slo.ttftS` or the `spec.engines.launch` entry `NARWHAL_TRANSFER_DEVICES`, then each field the controller would refuse. Of the environment it reads only `NARWHAL_KUBERNETES_NAMESPACE`, `NARWHAL_KUBERNETES_CONTEXT`, `NARWHAL_KUBECTL` and `NARWHAL_KUBERNETES_STATE_CLAIM`, and it refuses a fleet whose metadata names another namespace or another name than `fleet`. `plan` and `run` also refuse any deployment variable that still holds `CHANGE-ME`, naming it.
 
 ## On a Kubernetes cluster
 
@@ -154,7 +185,7 @@ export KUBECONFIG=$PWD/ws.kubeconfig
 
 The API server may give the token a shorter life than `--duration` asks for. Create a new one when it expires.
 
-This identity cannot run `kubectl port-forward`, which the [Kubernetes walkthrough](../deploy/Getting-Started.md#installing-and-following-the-fleet) uses to reach Grafana, Prometheus and HAProxy: it fails with `cannot get resource "services"`. Open the forwards with another kubeconfig, or bind a Role such as this one to whoever opens them, as above:
+This identity cannot run `kubectl port-forward`, which the [Kubernetes walkthrough](../deploy/getting-started/Kubernetes-One-Node.md#applying-and-following-the-fleet) uses to reach Grafana, Prometheus and HAProxy: it fails with `cannot get resource "services"`. Open the forwards with another kubeconfig, or bind a Role such as this one to whoever opens them, as above:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -236,7 +267,7 @@ In text mode, stdout carries progress lines, and a failure writes one stderr lin
 | Outcome | Exit code |
 | --- | :--: |
 | Success | `0` |
-| A remote command fails or exceeds its time limit, a fabric check fails, a fabric sample is below a role's budget, a stage's check rejects it, a host cannot run units for `plan`, `status` finds the last run stopped at a failed or timed-out stage, or another operating-system error | `1` |
+| `plan`'s first-token estimate cannot fit `NARWHAL_TTFT_S`, a remote command fails or exceeds its time limit, a fabric check fails, a fabric sample is below a role's budget, a stage's check rejects it, a host cannot run units for `plan`, `status` finds the last run stopped at a failed or timed-out stage, or another operating-system error | `1` |
 | Invalid arguments, inventory, environment, package or discovery inputs, an output that already exists, or a fleet the API server or the controller refuses | `2` |
 | `status` finds a recorded process gone or changed, or a route changed | `3` |
 | A stage of `run` fails without a verdict or exceeds its time limit, another runner holds the run for `run` or `down`, an apply or `plan`'s dry run meets another field manager's field, or `run` or `down` follows a cluster's fleet past `--timeout` | `4` |
@@ -247,17 +278,20 @@ With `--format json`, `plan`, `run`, `status`, `down`, `discover`, `access`, `pa
 
 ## Options
 
-`--format` applies to every subcommand except `shell` and `tunnel`, `--target` to `plan`, `run`, `status` and `down`, `--timeout` to `run` and `down` with `--target kubernetes`, `--delete` to `down` with `--target kubernetes`, and `--hosts` to every subcommand except `plan`, `run`, `status`, `down`, `discover` and `cache-groups`. `--out` applies to `discover`, `package`, `transfer-measure`, `cache-groups` and `fabric`, `--run` to `plan`, `run`, `status`, `down`, `install`, `transfer-measure`, `cache-groups`, `fabric` and `shell`, `--until` and `--trial` to `plan` and `run`, `--cache-layout` and `--transfer-record` to `cache-groups`, `--groups` and `--retained` to `fabric`, `--host` to `install`, `--role` to `install`, `shell` and `tunnel`, and `--forward` and `--remote-address` to `tunnel`.
+`--format` applies to every subcommand except `shell` and `tunnel`, `--target` to `init`, `plan`, `run`, `status` and `down`, `--model` to `init` and `plan`, `--engine-key` to `init`, `--fleet` to `plan` with `--target kubernetes`, `--timeout` to `run` and `down` with `--target kubernetes`, `--delete` to `down` with `--target kubernetes`, and `--hosts` to every subcommand except `plan`, `run`, `status`, `down`, `discover` and `cache-groups`. `--out` applies to `init`, `discover`, `package`, `transfer-measure`, `cache-groups` and `fabric`, `--run` to `plan`, `run`, `status`, `down`, `install`, `transfer-measure`, `cache-groups`, `fabric` and `shell`, `--until` and `--trial` to `plan` and `run`, `--cache-layout` and `--transfer-record` to `cache-groups`, `--groups` and `--retained` to `fabric`, `--host` to `install`, `--role` to `install`, `shell` and `tunnel`, and `--forward` and `--remote-address` to `tunnel`.
 
 | Option | Default | Description | Valid values |
 | --- | --- | --- | --- |
 | `--format` | `text` | Output format, either `text` or `json` for [versioned command results](../Command-Results.md). | |
-| `--hosts` | `NARWHAL_HOSTS`, else `config/hosts.local.json` | Host inventory. | |
-| `--out` | Required | For `discover`, `package`, `transfer-measure` and `fabric`, a new directory for the discovery output, the package, the handoff measurements or the fabric evidence, created at mode 0700. For `cache-groups`, the directory for `cache-groups.json`, created at mode 0700 when absent. | For `cache-groups`, a directory without `cache-groups.json`; otherwise a path that does not exist |
+| `--hosts` | `NARWHAL_HOSTS`, else `config/hosts.local.json`; for `init`, every Ready, schedulable node with a GPU resource | Host inventory. For `init`, the nodes to run engines on, comma-separated. Repeatable. | For `init`, nodes of the cluster |
+| `--model` | None | The model directory, or its `config.json`, on the workstation. `init` reads the context from it and names the served model after the directory. For `init`, also a `hf://` or `s3://` source, which it writes as `spec.engines.model.fetch.source` and checks as the `model` stage does, reading no configuration from it. `plan` estimates the first-token budget from it; without it, `plan` makes no estimate and says so. | A directory with `config.json`, or a JSON file |
+| `--engine-key` | Off | For `init`, also generate an engine API key as the Secret `engine-key-v1`, which `spec.engines.apiKeySecret` names. | |
+| `--fleet` | None | For `plan --target kubernetes`, the `NarwhalFleet` file to check instead of the one the environment describes. | A YAML file with one `NarwhalFleet` |
+| `--out` | Required | For `init`, the fleet file to write, with its Secrets file beside it. For `discover`, `package`, `transfer-measure` and `fabric`, a new directory for the discovery output, the package, the handoff measurements or the fabric evidence, created at mode 0700. For `cache-groups`, the directory for `cache-groups.json`, created at mode 0700 when absent. | For `cache-groups`, a directory without `cache-groups.json`; otherwise a path that does not exist |
 | `--cache-layout` | None | `ROLE=PATH`: the `cache-layout.json` that `narwhal-engine capture-cache` wrote for the role. Repeatable, once for each engine that captures its cache layout. | An `engine-<n>` role of the launch records |
 | `--transfer-record` | None | `ROLE=PATH`: the `transfer.json` that `transfer-measure` wrote for the role, with `before.prom` and `after.prom` beside it. Repeatable, once for each engine whose handoffs are measured. | An `engine-<n>` role of the launch records |
 | `--run` | Required for every subcommand that takes it except `shell`, none for `shell` | For `plan`, `run`, `status` and `down`, the run directory that holds the run record; `run` creates it at mode 0700, and `run`, `status` and `down` refuse one another user owns or may enter. For the others, the package directory that `package` wrote. `transfer-measure`, `cache-groups` and `fabric` read the engines' packaged launch records from it, and `transfer-measure` and `fabric` their role files. | |
-| `--target` | `ssh` | Where `plan`, `run`, `status` and `down` run the fleet: on SSH hosts, or on a Kubernetes cluster, whose `NarwhalFleet` they apply and follow. A run directory keeps the target it started with. | `ssh` or `kubernetes` |
+| `--target` | `ssh`; required for `init` | For `init`, `kubernetes`, the cluster whose nodes it reads. Where `plan`, `run`, `status` and `down` run the fleet: on SSH hosts, or on a Kubernetes cluster, whose `NarwhalFleet` they apply and follow. A run directory keeps the target it started with. | `ssh` or `kubernetes` |
 | `--timeout` | `86400` for `run`, `900` for `down` | Seconds `run` follows the fleet until it is ready or stalled, or `down` waits for it to stop. The controller keeps working once it passes. | A positive number |
 | `--delete` | Off | `down` deletes the `NarwhalFleet` once it has stopped. | |
 | `--until` | `monitoring`, `trial` with `--trial`, or `router-start` with `--target kubernetes` | The last stage `plan` decides or `run` runs. | A stage of the [stage table](../Deploy.md#rerunning-after-a-change) up to `trial`, which needs `--trial` |

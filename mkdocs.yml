@@ -76,7 +76,10 @@ nav:
       - Recovery and qualification: dev/Recovery-and-Qualification.md
   - Deploying a fleet:
       - Overview: Deploy.md
-      - Getting started: deploy/Getting-Started.md
+      - Getting started:
+          - Overview and SSH hosts: deploy/Getting-Started.md
+          - One Kubernetes node: deploy/getting-started/Kubernetes-One-Node.md
+          - Two or more Kubernetes nodes: deploy/getting-started/Kubernetes-Two-Nodes.md
       - Command reference: cli/Deploy.md
       - Discovering the deployment: deploy/01-Discover.md
       - Installing Narwhal on the hosts: deploy/02-Install.md

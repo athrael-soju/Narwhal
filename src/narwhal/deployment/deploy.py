@@ -42,6 +42,7 @@ from . import (
     install,
     lease_check,
     model_fetch,
+    placeholders,
     remote,
     stages,
     supervision,
@@ -441,6 +442,7 @@ def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> di
             alertmanager_origin(env["NARWHAL_ALERTMANAGER_URL"])
         except ValueError as error:
             problems.append(str(error))
+    problems = placeholders.refuse(env, problems)
     if problems:
         raise InputError(list(dict.fromkeys(problems)))
     access = {
