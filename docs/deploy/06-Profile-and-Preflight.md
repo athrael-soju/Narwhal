@@ -83,7 +83,7 @@ A run profiles every engine again when the profiling inputs or an engine's attes
 .venv/bin/narwhal-profile \
   --fleet runs/deployment/fleet.json \
   --limits runs/deployment/profiling-limits.json \
-  --prefill-lens 256,700,1300,2300,4096,4300,8300,12300 \
+  --prefill-lens 1024,1300,2300,4096,4300,8192,8300,12300 \
   --decode-input-lens 512,4096,8192 \
   --only <iid> --out runs/profiles-<iid>.json
 .venv/bin/narwhal-profile --fleet runs/deployment/fleet.json \

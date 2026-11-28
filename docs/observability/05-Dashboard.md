@@ -89,7 +89,7 @@ The charts and the headline row colour request outcomes, alerts, status values a
 
 ## Headline row
 
-The **Requests** and **Latency** tables summarise the displayed interval. **Router** shows whether the active router admits traffic, named by its instance, and how many Narwhal alerts are firing now. When no selected router answered its scrape in the last 15 seconds, **Router** shows each one as Offline.
+The **Requests** and **Latency** tables summarise the displayed interval. **Router** shows whether the active router admits traffic, named by its instance, and how many Narwhal alerts are firing now. The count includes `NarwhalWatchdog`, which always fires, as [Monitor](../operate/02-Monitor.md) describes, so a healthy fleet shows 1, in red. When no selected router answered its scrape in the last 15 seconds, **Router** shows each one as Offline.
 
 | Requests column                    | Shows                                                                          |
 | ---------------------------------- | ------------------------------------------------------------------------------ |

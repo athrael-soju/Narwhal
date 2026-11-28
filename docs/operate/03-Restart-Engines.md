@@ -378,7 +378,7 @@ On an SGLang fleet, the sweep also switches a peer of each replaced engine, chos
     ```bash
     .venv/bin/narwhal-profile --fleet "$RUN_DIR/profile-fleet.json" \
       --limits "$RUN_DIR/profiling-limits.json" \
-      --prefill-lens 256,700,1300,2300,4096,4300,8300,12300 \
+      --prefill-lens 1024,1300,2300,4096,4300,8192,8300,12300 \
       --decode-input-lens 512,4096,8192 \
       --only e0 --router-url "$ROUTER_URL" --out "$RUN_DIR/profiles-e0.json"
     ```

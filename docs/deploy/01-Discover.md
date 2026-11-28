@@ -55,14 +55,17 @@ For an empty directory with a Hugging Face source:
     ```
 
 4. Record the repository ID and commit SHA in the private record.
-5. Compute the checkpoint's tree digest on one engine host. The digest module uses only the Python standard library, so the host runs it from the release wheel before anything is installed. With `.env` loaded on the workstation:
+5. Compute the checkpoint's tree digest on one engine host. The digest module uses only the Python standard library, so the host runs it from the release wheel before anything is installed. With `.env` loaded on the workstation, and `<port>` the host's SSH port:
 
     ```bash
-    scp "$NARWHAL_WHEEL" <host-a>:/tmp/narwhal.whl
-    ssh <host-a> "echo '{\"model_dir\": \"$NARWHAL_MODEL_DIR\"}' |
+    K=(-o UserKnownHostsFile="$NARWHAL_SSH_KNOWN_HOSTS" -o StrictHostKeyChecking=yes)
+    scp "${K[@]}" -P <port> "$NARWHAL_WHEEL" deploy@<host-a>:/tmp/narwhal.whl
+    ssh "${K[@]}" -p <port> deploy@<host-a> "echo '{\"model_dir\": \"$NARWHAL_MODEL_DIR\"}' |
       PYTHONPATH=/tmp/narwhal.whl python3 -m narwhal.deployment.launch_engine.checkpoint"
-    ssh <host-a> rm /tmp/narwhal.whl
+    ssh "${K[@]}" -p <port> deploy@<host-a> rm /tmp/narwhal.whl
     ```
+
+    The options check the host's key against the known-hosts file that `narwhal deploy` uses, and refuse a host that is not in it. Leave out `-P` and `-p` for port 22, or when the destination is an SSH config alias that sets `Port`.
 
 6. Set `NARWHAL_MODEL_TREE_SHA256` in `.env` to the output's `model_tree_sha256`.
 
