@@ -4,9 +4,9 @@ description: Freeze the deployment inputs and discover the hosts of a Narwhal fl
 
 # Discover the deployment
 
-The first gate runs two stages. `access` logs in to every host. `discover` inspects each engine host's GPUs, engine image and checkpoint, and writes the host inventory, the launch records, the fleet and the derived variables that every later stage reads. Neither installs anything on a host.
+The first gate runs up to three stages. `access` logs in to every host. `model` runs when `.env` names a model source: it fetches the checkpoint and stages it on every engine host. `discover` inspects each engine host's GPUs, engine image and checkpoint, and writes the host inventory, the launch records, the fleet and the derived variables that every later stage reads. None of them installs Narwhal on a host.
 
-Before the first `narwhal deploy run`, write the inputs file and the known-hosts file, and stage the checkpoint and the engine image on every engine host. Narwhal checks the checkpoint and the image but never copies them.
+Before the first `narwhal deploy run`, write the inputs file and the known-hosts file, and load the engine image on every engine host. Get the checkpoint there in one of two ways: name its source and let `model` fetch it, as in [Fetching the checkpoint](#fetching-the-checkpoint), or stage it by hand, as in [Staging and identifying the checkpoint](#staging-and-identifying-the-checkpoint). Narwhal checks the image but never copies it.
 
 ## Loading the private environment
 
@@ -39,6 +39,45 @@ Per-node overrides:
 | `NARWHAL_NODE_<n>_URL`                                         | The engine service is reachable through another address      |
 | `NARWHAL_NODE_<n>_ATTESTATION_URL`                             | The attestation service is reachable through another address |
 | `NARWHAL_NODE_<n>_ENGINE_PORT`, `NARWHAL_NODE_<n>_ATTEST_PORT` | The service is bound to a different port                     |
+
+## Fetching the checkpoint
+
+Set `NARWHAL_MODEL_SOURCE`, and the `model` stage fetches the checkpoint once, on the workstation, then copies it into `NARWHAL_MODEL_DIR` on every engine host. It runs after `access` and before `discover`. The source is one of:
+
+| `NARWHAL_MODEL_SOURCE` | Fetches |
+| --- | --- |
+| `hf://<owner>/<name>` | A Hugging Face Hub model repository at the commit `NARWHAL_MODEL_SOURCE_REVISION` names, by its full 40-character hash. A branch or tag is refused, because it can move |
+| `s3://<bucket>/<prefix>` | Every object under the prefix of an S3-compatible bucket. `NARWHAL_MODEL_SOURCE_REGION` sets the bucket's region, `us-east-1` by default |
+| An absolute path, or `file://<path>` | A directory on the workstation |
+| `host:<path>` | A directory on each engine host, such as a shared mount, which each host copies into `NARWHAL_MODEL_DIR` |
+
+`NARWHAL_MODEL_SOURCE_ENDPOINT` points a `hf://` source at a Hub mirror, or an `s3://` source at a store other than AWS, such as `https://minio.example.com`. It must use `https`.
+
+For a private repository or bucket, put the token in a variable outside `NARWHAL_`, such as `HF_TOKEN`, and set `NARWHAL_MODEL_SOURCE_TOKEN_ENV` to that variable's name. An object storage token is `<access key ID>:<secret access key>`, with `:<session token>` after them for temporary credentials. The token stays in the workstation's `narwhal deploy` process and goes only into request headers, to the host it was issued for: a redirect to another host, as from the Hub to its download servers, goes without it. It never reaches an engine host, a command line, a log or the run record.
+
+```bash
+NARWHAL_MODEL_SOURCE=hf://<owner>/<name>
+NARWHAL_MODEL_SOURCE_REVISION=<full commit hash>
+NARWHAL_MODEL_SOURCE_TOKEN_ENV=HF_TOKEN
+NARWHAL_MODEL_DIR=/srv/models/<model>
+NARWHAL_MODEL_TREE_SHA256=<model_tree_sha256>
+```
+
+The stage fetches on the workstation, not on each host, so the token stays on the workstation, the source serves the checkpoint once, and the tree's digest is checked before any host receives it. The price is that every byte crosses the workstation's link to each host. For a large checkpoint behind a slow workstation link, use a `host:` source on shared storage, or stage the checkpoint by hand.
+
+The fetch writes to `NARWHAL_MODEL_SOURCE_CACHE`, `runs/models` by default, one directory per source and revision. Each file downloads beside its place as `<name>.narwhal-part`, and is renamed into place once it is whole and matches the size and the SHA-256 or Git blob ID the Hub lists. A fetch that stops part way resumes each part with a range request on the next run. The tree counts as fetched only once its digest equals `NARWHAL_MODEL_TREE_SHA256`; a cache that still holds that tree, unchanged since, is used without fetching again.
+
+On each engine host, the stage streams the tree over the SSH session into a hidden directory beside `NARWHAL_MODEL_DIR`, hashes it there with the same code discovery uses, and renames it into place only when the digest matches. `NARWHAL_MODEL_DIR` therefore holds the old tree or the whole new one, never part of one. A stage that stops part way leaves the hidden directory, and the next stage of that directory removes it. A host whose directory already holds the tree keeps it and receives nothing, so a directory staged by hand is hashed once and then reused. Engines that share a host and a model directory share one copy; hosts that share the directory through a network mount take turns under a lock beside it.
+
+`NARWHAL_MODEL_DIR` must be an absolute path whose parent the SSH user can write, and it must not be a symbolic link. Every engine needs the same `NARWHAL_MODEL_TREE_SHA256`, since the stage stages one tree.
+
+To learn a new checkpoint's digest, set `NARWHAL_MODEL_TREE_SHA256` to 64 zeros and run `narwhal deploy run --until model`. The stage fetches the tree, checks each file against the source's listing, and fails with the tree's digest. Record the source and revision in the private record, set the digest in `.env`, and run again: the cache keeps the files, so the second run only hashes them.
+
+The stage's inputs are the source, the revision, the endpoint, the region, and each engine's `NARWHAL_MODEL_TREE_SHA256` and `NARWHAL_MODEL_DIR`. A change to any of them runs it again; the token's variable and the cache do not. Every run also reads the file status of each staged directory, without reading a file, and runs the stage again for a directory whose files changed or went, followed by `discover` and every stage after it.
+
+The record of each host's staged directory is `staged.json`, in `stages/model/attempt-<n>/`. The host commands log to `logs/<host-id>.log` there.
+
+With no `NARWHAL_MODEL_SOURCE`, the stage does not run, and the checkpoint is yours to stage.
 
 ## Staging and identifying the checkpoint
 
@@ -245,7 +284,7 @@ Discovery writes the maximum context to `runtime.context_length` and `NARWHAL_EN
 
 ## Access failure handling
 
-A failed remote command prints `<host-id>: blocked at <operation>; inspect <log>`. When discovery cannot hash a model directory, the message names the reason after the operation, as in `<host-id>: blocked at hash checkpoint files: checkpoint entry resolves outside the model directory: <file>; inspect <log>`. A command that exceeds its stage's time limit prints `<host-id>: <operation> exceeded the <limit> <stage> time limit; inspect <log>`; [Host keys and time limits](../cli/Deploy.md#host-keys-and-time-limits) lists the limits and how to raise one.
+A failed remote command prints `<host-id>: blocked at <operation>; inspect <log>`. When the `model` stage cannot fetch or stage the checkpoint, the message names the reason in the same place, as in `<host-id>: blocked at stage the checkpoint: the tree's digest <digest> differs from NARWHAL_MODEL_TREE_SHA256 <digest>; inspect <log>`; a fetch on the workstation names the file or the source. When discovery cannot hash a model directory, the message names the reason after the operation, as in `<host-id>: blocked at hash checkpoint files: checkpoint entry resolves outside the model directory: <file>; inspect <log>`. A command that exceeds its stage's time limit prints `<host-id>: <operation> exceeded the <limit> <stage> time limit; inspect <log>`; [Host keys and time limits](../cli/Deploy.md#host-keys-and-time-limits) lists the limits and how to raise one.
 
 If an input is missing, set the variable the message names.
 

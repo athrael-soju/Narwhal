@@ -817,6 +817,64 @@
                   "description": "The model file's SHA-256",
                   "maxLength": 64,
                   "pattern": "^[0-9a-f]{64}$"
+                },
+                "fetch": {
+                  "type": "object",
+                  "description": "Where the model stage fetches the checkpoint from, before discovery. The stage writes the tree into the model volume, and runs again when a field here or treeSha256 changes. Leave it out to stage the checkpoint by hand.",
+                  "properties": {
+                    "source": {
+                      "type": "string",
+                      "description": "hf://<owner>/<name> for a Hugging Face Hub model repository, or s3://<bucket>/<prefix> for the objects under a prefix of an S3-compatible bucket. On SSH hosts, an absolute workstation path or host:<path> on every engine host too",
+                      "maxLength": 1024,
+                      "minLength": 1,
+                      "pattern": "^(hf://[A-Za-z0-9][A-Za-z0-9._/-]*|s3://[a-z0-9][a-z0-9.-]*[a-z0-9](/[^\\x00-\\x1f\\x7f-\\x9f]*)?|(host:|file://)?/[^\\x00-\\x1f\\x7f-\\x9f]+)$"
+                    },
+                    "revision": {
+                      "type": "string",
+                      "description": "For an hf:// source, the full 40-character commit hash to fetch. A branch or tag can move, so neither is accepted",
+                      "maxLength": 40,
+                      "pattern": "^[0-9a-f]{40}$"
+                    },
+                    "endpoint": {
+                      "type": "string",
+                      "description": "The service's https URL, for a Hub mirror or an S3-compatible store other than AWS. Defaults to https://huggingface.co, or the AWS endpoint of region",
+                      "maxLength": 512,
+                      "pattern": "^https://[^\\s/?#\\x00-\\x1f\\x7f-\\x9f]+(/[^\\s?#\\x00-\\x1f\\x7f-\\x9f]*)?$"
+                    },
+                    "region": {
+                      "type": "string",
+                      "description": "For an s3:// source, the bucket's region, which signs each request. Defaults to us-east-1",
+                      "maxLength": 32,
+                      "pattern": "^[a-z0-9-]+$"
+                    },
+                    "tokenSecret": {
+                      "type": "object",
+                      "description": "The Secret that holds the access token: a Hub token, or <access key ID>:<secret access key>[:<session token>] for object storage. Only the model Job reads it",
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "description": "The Secret's name",
+                          "maxLength": 253,
+                          "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
+                        },
+                        "key": {
+                          "type": "string",
+                          "description": "The key in the Secret",
+                          "maxLength": 253,
+                          "pattern": "^[-._A-Za-z0-9]+$"
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "key"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "source"
+                  ],
+                  "additionalProperties": false
                 }
               },
               "required": [
@@ -1427,6 +1485,12 @@
                   "minimum": 1,
                   "maximum": 604800
                 },
+                "model": {
+                  "type": "integer",
+                  "description": "The model stage's limit",
+                  "minimum": 1,
+                  "maximum": 604800
+                },
                 "discover": {
                   "type": "integer",
                   "description": "The discover stage's limit",
@@ -1553,6 +1617,7 @@
           "maxLength": 63,
           "enum": [
             "access",
+            "model",
             "discover",
             "engine-prepare",
             "install",

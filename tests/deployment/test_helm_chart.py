@@ -759,6 +759,10 @@ class ChartTests(Rendering, unittest.TestCase):
             self.assertIn(f"matches(r'{pattern}')", validations)
         self.assertIn(json.dumps(list(objects.HOST_NETWORK_KINDS)), variables["hostNetworkGate"])
         self.assertIn(f"'{fleet_resource.GATE_LABEL}'", variables["hostNetworkGate"])
+        # Only the controller's model-fetch gate writes the model volume.
+        self.assertIn(json.dumps(list(objects.MODEL_WRITE_KINDS)), variables["modelWriter"])
+        self.assertIn("variables.controlled", variables["modelWriter"])
+        self.assertIn("variables.modelWriter || variables.containers.all(", validations)
         self.assertIn(f"v.name != '{objects.MODEL_VOLUME}'", validations)
         self.assertEqual(json.loads(variables["runtimeClasses"]), [])
         values["runtimeClassNames"] = ["nvidia"]

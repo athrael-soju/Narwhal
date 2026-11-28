@@ -95,6 +95,7 @@ GATE_KINDS = (
     "preflight",
     "router-check",
     "key-check",
+    "model-fetch",
 )
 # The gates that call engines get the key. Preparing a launch names the key's Secret and calls
 # no engine, so no launch file holds the key.
@@ -119,6 +120,9 @@ NODE_KINDS = ("discovery", "fabric-probe", "fabric-server", "fabric-client", "tr
 HOST_NETWORK_KINDS = ("fabric-probe", "fabric-server", "fabric-client", "transfer-measure")
 # The one gate that reads the engine pods through the API, as their sidecars do.
 ACCOUNT_KIND = "sidecar-verify"
+# The gates that write the model volume, and read the model token: the model stage's Job. The
+# chart's admission policy lets these alone mount the model volume read-write.
+MODEL_WRITE_KINDS = ("model-fetch",)
 KEEP_ENV = "NARWHAL_GATE_KEEP"
 KEEP_MOUNT = "/narwhal-keep"
 STATE_MOUNT = "/narwhal-state"
@@ -367,6 +371,8 @@ class Fleet:
     engine_account: str | None = None
     rdma_resource: str | None = None
     model_volume: Mapping[str, Any] | None = None
+    # The token the model Job fetches with, from the Secret spec.engines.model.fetch names.
+    model_token: ApiKey | None = None
     cluster_domain: str = "cluster.local"
     haproxy_replicas: int = 1
     run_as_user: int = 10001
@@ -578,6 +584,8 @@ class GateJob:
     state: Mapping[str, bool] = field(default_factory=dict)
     # A fabric sample over TCP, as between ucx_tcp engines: it opens no RDMA device.
     tcp: bool = False
+    # A model Job mounts its model volume read-write.
+    model_writes: bool = False
 
     def __post_init__(self) -> None:
         _name(self.name, "a Job's name", DNS_LABEL)
@@ -637,6 +645,13 @@ class GateJob:
             )
         if self.tcp and self.kind not in ("fabric-server", "fabric-client"):
             raise ValueError(f"{self.name}: only a fabric sample runs over TCP")
+        if self.model_writes and (self.kind not in MODEL_WRITE_KINDS or self.model_volume is None):
+            raise ValueError(
+                f"{self.name}: only a {', '.join(MODEL_WRITE_KINDS)} Job writes a model volume, "
+                "which it names"
+            )
+        if self.model_writes and self.image is not None:
+            raise ValueError(f"{self.name}: a gate that writes the model runs the Narwhal image")
 
 
 def _gate_labels(gate: GateJob) -> dict[str, str]:
@@ -674,6 +689,8 @@ def job(fleet: Fleet, gate: GateJob) -> dict[str, Any]:
         env.append(fleet.api_key.variable())
     if fleet.control_token and gate.kind in CONTROL_KINDS:
         env.append(fleet.control_token.variable())
+    if fleet.model_token and gate.kind in MODEL_WRITE_KINDS:
+        env.append(fleet.model_token.variable())
     container: dict[str, Any] = {
         "name": GATE,
         "image": gate.image or (fleet.fabric_image if fabric else fleet.narwhal_image),
@@ -704,7 +721,14 @@ def job(fleet: Fleet, gate: GateJob) -> dict[str, Any]:
         mounts.append(mount if gate.state[path] else {**mount, "readOnly": True})
     if gate.inputs:
         mounts.append({"name": INPUT_VOLUME, "mountPath": INPUT_MOUNT, "readOnly": True})
-    if model:
+    if model and gate.model_writes:
+        mounts.append({"name": MODEL_VOLUME, "mountPath": MODEL_MOUNT})
+        # The fleet's source is read-only for the engines; this Job alone writes it.
+        model = {
+            kind: {name: value for name, value in settings.items() if name != "readOnly"}
+            for kind, settings in model.items()
+        }
+    elif model:
         mounts.append({"name": MODEL_VOLUME, "mountPath": MODEL_MOUNT, "readOnly": True})
     container["volumeMounts"] = mounts
     volumes: list[dict[str, Any]] = [

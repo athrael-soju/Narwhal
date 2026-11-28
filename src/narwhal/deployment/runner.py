@@ -898,8 +898,8 @@ class _Run:
         return self.stage_instances[spec.name]
 
     def _fact_instances(self, fact: Fact) -> tuple[str, ...]:
-        if self.graph.scopes[fact.scope].single:
-            return ("",)
+        # A product of a stage that runs for no instance, as one without its capability, has
+        # no instance either, so it reruns nothing.
         return self._stage_instances(self.graph.stages[self.graph.producer(fact.name)])
 
     def _sweep(self, spec: Stage) -> None:

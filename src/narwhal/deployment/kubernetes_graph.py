@@ -17,7 +17,15 @@ from __future__ import annotations
 from dataclasses import replace
 
 from . import deploy_graph
-from .deploy_graph import CACHE_CAPTURE, EDGE, ENGINE, GROUP, TRANSFER_MEASUREMENT, WORKSTATION
+from .deploy_graph import (
+    CACHE_CAPTURE,
+    EDGE,
+    ENGINE,
+    GROUP,
+    MODEL_FETCH,
+    TRANSFER_MEASUREMENT,
+    WORKSTATION,
+)
 from .graph import INPUT, LIVE, PRODUCT, Fact, Relation, Rerun, Scope, Stage, StageGraph
 
 PAGE = "deploy/Kubernetes.md"
@@ -58,7 +66,12 @@ def _shared(
 
 STAGES = (
     _own("access", WORKSTATION, "Checking cluster access"),
-    _own("discover", WORKSTATION, "Discovering the engine nodes", ("access",)),
+    # A Job writes the checkpoint into the model volume, when the fleet names a source.
+    replace(
+        _own("model", WORKSTATION, "Fetching the checkpoint into the model volume", ("access",)),
+        capability=MODEL_FETCH,
+    ),
+    _own("discover", WORKSTATION, "Discovering the engine nodes", ("access", "model")),
     _own("engine-prepare", ENGINE, "Preparing the engine pods", ("discover",), ("launch",)),
     _own("install", WORKSTATION, "Applying the engines", ("engine-prepare",)),
     _own("engine-start", ENGINE, "Starting the engine pods", ("install",), ("engine_identity",)),
@@ -140,6 +153,16 @@ FACTS = (
         "The fleet's `images`, and its `engines` fields other than `apiKeySecret` and each node's "
         "`rdma`",
         (Rerun("discover", onward=True),),
+    ),
+    # The tree in the volume is the fleet's treeSha256; the Job keeps one that still matches.
+    Fact(
+        "model",
+        INPUT,
+        WORKSTATION,
+        "Model source, revision or endpoint, or the checkpoint's digest",
+        "The fleet's `engines.model.fetch` fields other than `tokenSecret`, and "
+        "`engines.model.treeSha256`",
+        (Rerun("model", onward=True),),
     ),
     Fact(
         "revision",

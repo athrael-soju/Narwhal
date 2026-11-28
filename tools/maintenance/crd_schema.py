@@ -151,6 +151,7 @@ def fleet_template() -> str:
         # JSON lists, which are CEL list literals too.
         "narwhal.fleet.modelVolumeSources": json.dumps(list(MODEL_VOLUME_SOURCES)),
         "narwhal.fleet.hostNetworkGates": json.dumps(list(kubernetes_objects.HOST_NETWORK_KINDS)),
+        "narwhal.fleet.modelWriteGates": json.dumps(list(kubernetes_objects.MODEL_WRITE_KINDS)),
         **patterns,
     }
     lines = [

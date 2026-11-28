@@ -30,6 +30,8 @@ ROUTER_ROLES = ("router", "standby-router")
 # one stage's limit and NARWHAL_STAGE_TIMEOUT_SECONDS every stage's, as for local stages.
 STAGE_LIMITS = {
     "access": 60.0,
+    # Each engine host's copy of the checkpoint, which streams the whole tree.
+    "model": 21600.0,
     "discover": 3600.0,
     "install": 1800.0,
     "engine-inspect": 300.0,
@@ -386,6 +388,30 @@ def _end(process: subprocess.Popen[bytes]) -> None:
             process.wait()
 
 
+@contextmanager
+def _input(
+    payload: Path | None, feed: Callable[[IO[bytes]], None] | None
+) -> Iterator[tuple[IO[bytes], IO[bytes] | None]]:
+    """The standard input of a host command, and the pipe end `feed` writes, if any."""
+    if feed is None:
+        with payload.open("rb") if payload else open(os.devnull, "rb") as stream:
+            yield stream, None
+        return
+    read, write = os.pipe()
+    with os.fdopen(read, "rb") as stream, os.fdopen(write, "wb") as sink:
+        yield stream, sink
+
+
+def _feed(feed: Callable[[IO[bytes]], None], sink: IO[bytes], errors: list[BaseException]) -> None:
+    try:
+        feed(sink)
+        sink.close()
+    except BaseException as error:  # the command's own result decides; this is kept for it
+        errors.append(error)
+        with suppress(OSError):
+            sink.close()
+
+
 class SSH:
     """OpenSSH access that accepts only host keys from the supplied known-hosts file."""
 
@@ -492,6 +518,7 @@ class SSH:
         *,
         payload: Path | None = None,
         reason: str | None = None,
+        feed: Callable[[IO[bytes]], None] | None = None,
     ) -> str:
         """Run `script` on `host` within its stage's time limit and return its output.
 
@@ -499,6 +526,10 @@ class SSH:
         kills `ssh` when the host has not answered `HOST_GRACE_S` later. The host's log retains
         the script, exit status and output. A failure quotes the last error line that starts
         with `HOST_CAUSE` or with `reason`.
+
+        `feed`, in place of `payload`, writes the script's standard input from a thread, for
+        input too large to hold, such as a tree of files. The script may stop reading early;
+        an error of `feed` fails the command only when the script succeeded.
         """
         limit = stage_limit(self.env, stage)
         log_path = self.log(host)
@@ -511,7 +542,9 @@ class SSH:
             log.write(script + "\n")
             log.flush()
             args = [*self._arguments(host, ["-T", "-o", "ClearAllForwardings=yes"]), command]
-            with payload.open("rb") if payload else open(os.devnull, "rb") as stream:
+            fed: list[BaseException] = []
+            writer: threading.Thread | None = None
+            with _input(payload, feed) as (stream, sink):
                 started = time.monotonic()
                 process = subprocess.Popen(
                     args,
@@ -521,6 +554,10 @@ class SSH:
                     env=client,
                     start_new_session=True,
                 )
+                stream.close()
+                if feed is not None and sink is not None:
+                    writer = threading.Thread(target=_feed, args=(feed, sink, fed), daemon=True)
+                    writer.start()
                 with self._lock:
                     self._running[token] = (host, stage, operation, process)
                 unanswered = False
@@ -540,6 +577,8 @@ class SSH:
                 finally:
                     with self._lock:
                         self._running.pop(token, None)
+                    if writer is not None:
+                        writer.join()
             expired = unanswered or (
                 process.returncode in TIMEOUT_STATUSES and time.monotonic() - started >= limit
             )
@@ -568,6 +607,9 @@ class SSH:
                 )
             cause = f": {causes[-1]}" if causes else ""
             raise RemoteError(host.id, stage, operation, log_path, cause)
+        failures = [error for error in fed if not isinstance(error, BrokenPipeError)]
+        if failures:
+            raise RemoteError(host.id, stage, operation, log_path, f": {failures[0]}")
         return stdout.decode(errors="replace").strip()
 
     def stop(self, host: Host, stage: str, operation: str, token: str) -> None:

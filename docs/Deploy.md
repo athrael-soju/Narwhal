@@ -112,7 +112,8 @@ An engine whose container stopped or restarted also spends its launch directory,
 | Stage | Runs | After | Gate section |
 | --- | --- | --- | --- |
 | `access` | Once for each host in the inventory |  | [Running discovery and access checks](deploy/01-Discover.md#running-discovery-and-access-checks) |
-| `discover` | Once per run, on the management workstation | `access` | [Running discovery and access checks](deploy/01-Discover.md#running-discovery-and-access-checks) |
+| `model` | Once per run, on the management workstation, on runs with a model source | `access` | [Fetching the checkpoint](deploy/01-Discover.md#fetching-the-checkpoint) |
+| `discover` | Once per run, on the management workstation | `access`, `model` | [Running discovery and access checks](deploy/01-Discover.md#running-discovery-and-access-checks) |
 | `package` | Once per run, on the management workstation | `discover` | [Building the deployment package](deploy/02-Install.md#building-the-deployment-package) |
 | `install` | Once for each host in the inventory | `package` | [Installing Narwhal on each host](deploy/02-Install.md#installing-narwhal-on-each-host) |
 | `engine-inspect` | Once for each engine role, on its engine host | `install` | [Inspecting every engine host](deploy/03-Validate-Engines.md#inspecting-every-engine-host) |
@@ -145,6 +146,8 @@ An engine whose container stopped or restarted also spends its launch directory,
 | SSH credentials, jump host or expected host keys | The password variable names, `NARWHAL_SSH_JUMP` and the SHA-256 of `NARWHAL_SSH_KNOWN_HOSTS` | `access` |
 | SSH destination or roles of a host | Every host's SSH destination and roles | `access`, `package` and every stage after it |
 | Hardware, model, image, checkpoint, launch policy, route or transport | The discovery fields of `.env`, the live image ID and the checkpoint tree digest | `discover` and every stage after it |
+| Model source, revision or endpoint, or the checkpoint's digest or directory | `NARWHAL_MODEL_SOURCE` and its `_REVISION`, `_ENDPOINT` and `_REGION` variables, and each engine's `NARWHAL_MODEL_TREE_SHA256` and `NARWHAL_MODEL_DIR` | `model` on runs with a model source |
+| Staged checkpoint changed or removed on an engine host | The file status fingerprint of each engine host's model directory, checked live on every run | `model` on runs with a model source, `discover` and every stage after it |
 | Approved release | `NARWHAL_WHEEL_SHA256`, which each role environment records as `NARWHAL_DEPLOYMENT_REVISION`, and the SHA-256 of the lock, `NARWHAL_REQUIREMENTS_SHA256` | `package` and every stage after it |
 | SLO targets or router overhead | `slo.ttft_s`, `slo.tpot_s` and `slo.router_overhead_s` | `fleet-limits`, `preflight`, `router-start`, `trial` |
 | First-token deadline margin | The margin above the calibrated first-token candidate | `fleet-limits`, `preflight`, `router-start`, `trial` |

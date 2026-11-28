@@ -17,7 +17,7 @@ The cluster admin provides:
 - An RDMA resource, `spec.engines.resources.rdma`, that holds only one HCA on each engine node, the one `NARWHAL_TRANSFER_NET_DEVICES` or the node's `NARWHAL_NODE_<n>_TRANSFER_NET_DEVICES` names, and that several pods may hold at once. The engine pod and the fabric Jobs of `fabric-edge` both request it, so the fabric stages measure the HCA the engine sends KV through. A shared RDMA device plugin does this with a resource whose per-node selector picks that HCA, and room on it for the node's engine pods plus one fabric server and one fabric client Job, as [An RDMA resource from the generic device plugin](#an-rdma-resource-from-the-generic-device-plugin) shows. A pool that hands each pod any one of several HCAs does not work: the engine pod's runtime check and each fabric Job compare the HCA they hold with the one the fleet names, and fail with a message that names both. Engines that share a node also share its HCA, because the one engine StatefulSet requests one set of resources.
 - For `ucx_rdma` engines that share a node, HCA port counters on that node: `cat /sys/class/infiniband/<hca>/ports/<port>/counters/port_xmit_data` must print a number there. Preflight's `hca` gate reads the counter to check that KV between those engines crossed the HCA, and fails without it. A node in a network namespace other than its kernel's initial one, such as a node that runs as a container, shows its RDMA devices without counters; send KV over `ucx_tcp` there. Engine pods run on the node's host network, so the sidecar reads the node's own counters and needs no extra mount. Preflight tells hosts apart by the node each sidecar reports, so engines on different nodes need no counters, even where nodes share a kernel and its boot ID, as kind nodes do.
 - A ReadWriteMany storage class for the state volume, which the controller, the engine pods, the gate Jobs and the routers on every node mount. The storage must keep the numeric user and group each client gives a file, and check a file's mode against the client's user and primary group. Each attestation sidecar shares its evidence with the gate Jobs that read it through the Jobs' primary group, `controller.runAsGroup`, and nothing reads through a supplementary group, so an NFS server started with `rpc.mountd --manage-gids` serves it. On storage that maps the IDs to others, `cache-capture` fails with `permission denied` on `published-attestation.json`. The routers keep their journal and handoff state on their own node unless `spec.routers.storageClassName` names a storage class for a ReadWriteOnce claim each, as [Router volumes](#router-volumes) describes.
-- A volume that serves the staged checkpoint, a PersistentVolumeClaim in the namespace by default.
+- A volume that serves the checkpoint, a PersistentVolumeClaim in the namespace by default. When `spec.engines.model.fetch` names a source, the controller's user, `controller.runAsUser`, must be able to write the volume, and a volume shared by several engine nodes must be ReadWriteMany.
 - A network plugin that enforces NetworkPolicy. The chart's policy is what keeps the routers' control routes away from everything but HAProxy, the gate Jobs, the other router and monitoring.
 - Images in a registry the nodes pull from, each pinned by digest: the engine image, a Narwhal image built from the repository's `Dockerfile`, HAProxy, and an image with `ib_write_bw` for the fabric Jobs, plus Prometheus and Grafana when the chart runs them. Narwhal publishes no image. Any image with perftest's `ib_write_bw` and iproute2's `ip` serves as `images.fabric`, such as one built `FROM ubuntu:24.04` with `apt-get install -y perftest iproute2`, and with `iperf3` too for `ucx_tcp` engines on several nodes. The fabric probe Jobs of `discover` run `ip` from the same image, and fail naming the image when it has none. `make observe` pins Prometheus v3.14.0 and Grafana 13.2.1, and the chart's own monitoring runs the same configuration files. The router pair is tested with HAProxy 3.0 (`haproxy:3.0`). The chart has no default HAProxy image: `images.haproxy` names one by digest.
 - A namespace for each fleet, labelled `pod-security.kubernetes.io/enforce=privileged` when the cluster enforces the Pod Security `baseline` level by default. The engine pods need the host network and `IPC_LOCK`, which `baseline` refuses, and the chart's admission policy applies the baseline's other rules instead.
@@ -328,7 +328,8 @@ Run each fleet in a namespace of its own, which runs nothing else.
 | Stage | Runs | After | Gate section |
 | --- | --- | --- | --- |
 | `access` | Once per run, for the whole fleet |  | [Checking cluster access](../deploy/Kubernetes.md#checking-cluster-access) |
-| `discover` | Once per run, for the whole fleet | `access` | [Discovering the engine nodes](../deploy/Kubernetes.md#discovering-the-engine-nodes) |
+| `model` | Once per run, for the whole fleet, on runs with a model source | `access` | [Fetching the checkpoint into the model volume](../deploy/Kubernetes.md#fetching-the-checkpoint-into-the-model-volume) |
+| `discover` | Once per run, for the whole fleet | `access`, `model` | [Discovering the engine nodes](../deploy/Kubernetes.md#discovering-the-engine-nodes) |
 | `engine-prepare` | Once for each engine pod | `discover` | [Preparing the engine pods](../deploy/Kubernetes.md#preparing-the-engine-pods) |
 | `install` | Once per run, for the whole fleet | `engine-prepare` | [Applying the engines](../deploy/Kubernetes.md#applying-the-engines) |
 | `engine-start` | Once for each engine pod | `install` | [Starting the engine pods](../deploy/Kubernetes.md#starting-the-engine-pods) |
@@ -352,6 +353,7 @@ Run each fleet in a namespace of its own, which runs nothing else.
 | --- | --- | --- |
 | Namespace or fleet, such as a fleet deleted and made again | The fleet's namespace and uid | `access` and every stage after it |
 | Engine node, model volume, image, checkpoint, launch policy or transport | The fleet's `images`, and its `engines` fields other than `apiKeySecret` and each node's `rdma` | `discover` and every stage after it |
+| Model source, revision or endpoint, or the checkpoint's digest | The fleet's `engines.model.fetch` fields other than `tokenSecret`, and `engines.model.treeSha256` | `model` on runs with a model source and every stage after it |
 | Narwhal release | The SHA-256 of the installed package's Python files, which build every object | `discover` and every stage after it |
 | Engine API key Secret, or the key in it | `engines.apiKeySecret`, and an HMAC of the key under the fleet's salt from a key-check Job, never the key itself | `engine-prepare`, `router-start` |
 | Router control token Secret, or the token in it | `controlTokenSecret`, and an HMAC of the token under the fleet's salt from a key-check Job, never the token itself | `router-start` |
@@ -376,13 +378,36 @@ Run each fleet in a namespace of its own, which runs nothing else.
 
 A Job runs once, within its kind's time limit, and `spec.timeouts` limits how long a whole stage may run. It receives its inputs in a ConfigMap mounted at `/narwhal-input`, which the controller deletes once the Job finishes. Its outputs come back in its log: each file as a `narwhal-file` line, then a manifest of their SHA-256 values and sizes. A log whose files differ from the manifest fails the stage, so a log the kubelet rotated or truncated is never read as complete.
 
-A Narwhal Job mounts only the directories of the state volume it uses, as [Evidence and logs](#evidence-and-logs) describes. A fabric Job runs the third-party `images.fabric`, so it mounts only its own keep directory, drops every capability but `IPC_LOCK`, which an RDMA sample needs, and may not gain more. The engine API key reaches only the key check and the Jobs that call engines: `transfer-measure`, `sidecar-verify`, `finalize-fleet`, `profile`, `calibrate` and `preflight`.
+A Narwhal Job mounts only the directories of the state volume it uses, as [Evidence and logs](#evidence-and-logs) describes. A fabric Job runs the third-party `images.fabric`, so it mounts only its own keep directory, drops every capability but `IPC_LOCK`, which an RDMA sample needs, and may not gain more. The engine API key reaches only the key check and the Jobs that call engines: `transfer-measure`, `sidecar-verify`, `finalize-fleet`, `profile`, `calibrate` and `preflight`. The model token reaches only the `model-fetch` Job, which is also the one workload the admission policy lets mount the model volume read-write.
 
 A Job or pod that cannot run fails its stage at once: a container whose configuration the kubelet cannot build, such as one that names a missing Secret, a Job pod the kubelet refuses at admission on its pinned node, such as `OutOf<resource>`, and an engine or router pod that no node can schedule. A router pod may wait up to five minutes for a node, as for a cluster autoscaler.
 
 ### Checking cluster access
 
 `access` checks that the namespace holds the fleet the pass runs for, by uid, and that each engine's node exists and offers at least one GPU and one HCA under the fleet's resource names. It fails naming each missing node or resource, and `access.json` holds the namespace, the fleet and each node's allocatable resources. Fix the node or `spec.engines.nodes`.
+
+### Fetching the checkpoint into the model volume
+
+`model` runs when `spec.engines.model.fetch` names a source, before `discover`. It runs one `model-fetch` Job, or one on each engine node when the model volume is a `hostPath`, which each node holds apart. The Job runs the controller's image as the controller's user, with no ServiceAccount token and the `RuntimeDefault` seccomp profile, like the other gate Jobs in that image. It mounts the model volume read-write at `/model`, and reads the token, when `tokenSecret` names one, from that Secret as `NARWHAL_MODEL_TOKEN`; the controller never reads the token.
+
+```yaml
+engines:
+  model:
+    name: <served model name>
+    treeSha256: <model_tree_sha256>
+    fetch:
+      source: s3://<bucket>/<prefix>
+      region: <region>
+      tokenSecret:
+        name: model-token
+        key: token
+```
+
+`source` is a `hf://<owner>/<name>` repository at the commit `revision` names by its full hash, or the objects under an `s3://<bucket>/<prefix>`. `endpoint` names a Hub mirror or an S3-compatible store other than AWS, by an `https` URL. An object storage token is `<access key ID>:<secret access key>`, with `:<session token>` after them for temporary credentials. A path source works on SSH hosts only.
+
+The Job downloads into `/model/.cache/huggingface/narwhal/`, which the tree digest leaves out, resuming each file a stopped Job left part way with a range request, and checks each Hub file against the SHA-256 or Git blob ID the Hub lists. Once the downloaded tree's digest equals `treeSha256`, it links each file into place and removes every file the tree lacks; a volume that refuses hard links gets copies, which the Job hashes again. The record of the staged tree, written last, is `/model/.cache/huggingface/narwhal-staged.json`. A Job that stops part way leaves the downloads for the next one and a tree in place that fails the digest check, so no engine starts on it: the engine pods' `checkpoint` init container and `discover` both hash the tree. A volume that already holds the tree is kept and nothing downloads. The Job fails naming the digest it found when the tree differs from `treeSha256`.
+
+The stage runs again, with `discover` and every stage after it, when a `fetch` field other than `tokenSecret` or `treeSha256` changes. A new token Secret reruns nothing. The engines may still run while the Job replaces their files; they keep the weights they loaded until `discover` stops them. Each Job's log is in `logs/` of the attempt.
 
 ### Discovering the engine nodes
 

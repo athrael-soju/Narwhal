@@ -41,6 +41,7 @@ from . import (
     fabric,
     install,
     lease_check,
+    model_fetch,
     remote,
     stages,
     supervision,
@@ -54,6 +55,7 @@ from .deploy_graph import (
     ENGINE,
     GROUP,
     HOST,
+    MODEL_FETCH,
     ROUTER,
     ROUTER_PAIR,
     TRANSFER_MEASUREMENT,
@@ -66,6 +68,7 @@ from .hosts import (
     RemoteError,
     RemoteTimeout,
     load_hosts,
+    parallel,
     stage_limit,
     write_private,
 )
@@ -154,9 +157,11 @@ _NOT_INPUTS = re.compile(
     r"NARWHAL_(HOSTS|FLEET|LAUNCH_CONFIG|TARGETS_URL|SSH_KNOWN_HOSTS|SSH_JUMP|STAGE_.*_TIMEOUT_SECONDS"
     r"|STAGE_TIMEOUT_SECONDS|STAGE_CLEANUP_GRACE_SECONDS|STAGE_KILL_GRACE_SECONDS"
     r"|NODE_[1-9][0-9]*_SSH(_PASSWORD)?|(STANDBY_)?ROUTER_SSH(_PASSWORD)?"
-    r"|LOAD_BALANCER_SSH(_PASSWORD)?|TRIAL_.*)"
+    r"|LOAD_BALANCER_SSH(_PASSWORD)?|TRIAL_.*|MODEL_SOURCE_(CACHE|TOKEN_ENV))"
 )
 _FABRIC_TEST = re.compile(r"NARWHAL_(FABRIC_TEST_PORT|(NODE_[1-9][0-9]*_)?RDMA_.*)")
+# The command that runs `model_host` on an engine host; its request arrives on standard input.
+_MODEL_HOST = "python3 -c " + shlex.quote(model_fetch.HOST_SCRIPT)
 
 
 def _pause(seconds: float) -> None:
@@ -421,6 +426,11 @@ def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> di
                 )
     if not env.get("NARWHAL_ENGINE_MODEL_NAME"):
         problems.append("set NARWHAL_ENGINE_MODEL_NAME to the served model name")
+    model = None
+    try:
+        model = model_inputs(env, hosts)
+    except ValueError as error:
+        problems.append(str(error))
     if not FLEET_NAME.fullmatch(env.get("NARWHAL_FLEET_NAME", "")):
         problems.append(
             "set NARWHAL_FLEET_NAME to the fleet's name, lowercase letters, digits, '.', '_' or "
@@ -441,6 +451,7 @@ def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> di
     # A role that moves between hosts changes the package.
     destinations = {h.id: {"ssh": env[h.ssh_env], "roles": list(h.roles)} for h in hosts}
     claimed = {*SLO, MARGIN, *PROFILE, *CALIBRATION, *REVISION, *ROUTER_INPUTS, *MONITORING}
+    claimed |= set(model_fetch.INPUTS)
     claimed |= {name for _, name, _ in fabric.WORKLOAD}
     discovered = {
         name: value
@@ -456,6 +467,7 @@ def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> di
         "access": Input.value(access, "NARWHAL_SSH_KNOWN_HOSTS and the password variables"),
         "destinations": Input.value(destinations, "the SSH destination variables"),
         "discovery": Input.value(discovered, source),
+        "model": Input.value(model, source if model else "no NARWHAL_MODEL_SOURCE"),
         "revision": Input.value(_values(env, REVISION), "the wheel and lock"),
         "slo": Input.value(_values(env, SLO), source),
         "deadline_margin": Input.value(_values(env, (MARGIN,)), source),
@@ -475,6 +487,37 @@ def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> di
             else Input.value(None, "no --trial")
         ),
     }
+
+
+def model_inputs(env: Mapping[str, str], hosts: Sequence[Host]) -> dict[str, Any] | None:
+    """What the `model` input digests, or None when no source turns the stage on: the source
+    variables, the token's variable name but never the token, and each engine's tree digest
+    and model directory. Raises `ValueError` for a source the stage cannot fetch."""
+    found = model_fetch.source(env)
+    if found is None:
+        return None
+    engines = {}
+    for host in hosts:
+        for role in host.roles:
+            if role.startswith("engine-"):
+                engines[role] = {
+                    "tree": discovery.value(env, _node(role), "MODEL_TREE_SHA256"),
+                    "dir": discovery.value(env, _node(role), "MODEL_DIR"),
+                }
+    problems = []
+    if len({engine["tree"] for engine in engines.values()}) > 1:
+        problems.append(
+            "the model stage stages one tree on every engine host; set one "
+            "NARWHAL_MODEL_TREE_SHA256 for every engine"
+        )
+    problems.extend(
+        f"{role}: the model stage needs an absolute NARWHAL_MODEL_DIR below /"
+        for role, engine in engines.items()
+        if engine["dir"] and (not engine["dir"].startswith("/") or not engine["dir"].strip("/"))
+    )
+    if problems:
+        raise ValueError("; ".join(problems))
+    return {**_values(env, model_fetch.INPUTS), "engines": engines}
 
 
 def _digest(path: Path) -> str:
@@ -525,6 +568,7 @@ class Deployment:
     def runner(self) -> Runner:
         actions = {
             "access": self.access,
+            "model": self.model,
             "discover": self.discover,
             "package": self.package,
             "install": self.install,
@@ -561,6 +605,7 @@ class Deployment:
             actions={name: self._announced(name, action) for name, action in actions.items()},
             topology=Topology(self),
             probes={
+                "staged_model": self.model_staged,
                 "launch": self.launch_usable,
                 "engine_identity": self.engine_running,
                 "link": self.link_now,
@@ -721,6 +766,72 @@ class Deployment:
             host, "access", "management access", "hostname"
         )
         write_private(context.directory / "hostname.txt", (name + "\n").encode())
+
+    def model_targets(self) -> list[tuple[Host, str]]:
+        """Each engine host and model directory the `model` stage stages, once each."""
+        targets: dict[tuple[str, str], Host] = {}
+        for role in self.engines():
+            host = self.owner(role)
+            targets.setdefault((host.id, discovery.value(self.env, _node(role), "MODEL_DIR")), host)
+        return [(host, directory) for (_, directory), host in targets.items()]
+
+    def model(self, context: StageContext) -> Outcome:
+        """Fetch the checkpoint once, on this workstation, and stage it on every engine host.
+
+        The tree reaches each host as a tar stream on the SSH session's standard input, which
+        `model_host` unpacks beside the model directory and renames into place once its digest
+        matches. A `host:` source is copied on each host instead. The token never leaves this
+        process: the host steps get the files, not the credential.
+        """
+        found = model_fetch.source(self.env)
+        assert found is not None
+        expected = discovery.expected_tree(self.env, _node(self.engines()[0]))
+        tree: Path | None = None
+        manifest: dict[str, Any] = {}
+        if found.kind != model_fetch.HOST:
+            token = self.env.get(found.token_env) if found.token_env else None
+            cache = Path(self.env.get(model_fetch.CACHE_ENV) or model_fetch.DEFAULT_CACHE)
+            tree, manifest = model_fetch.fetch(
+                found, token, cache.resolve(), expected, announce=self.announce
+            )
+        ssh = self.ssh(context)
+
+        def stage(target: tuple[Host, str]) -> str:
+            host, directory = target
+            checked = json.loads(
+                ssh.run(
+                    host,
+                    context.stage,
+                    "check the staged checkpoint",
+                    _MODEL_HOST,
+                    feed=_sends(model_fetch.request("check", directory, expected)),
+                )
+            )
+            if checked["status_sha256"] is not None:
+                self.announce(f"model: {host.id} holds the checkpoint at {directory}")
+                return str(checked["status_sha256"])
+            if found.kind == model_fetch.HOST:
+                head = model_fetch.request("copy", directory, expected, source=found.location)
+                operation = "copy the checkpoint on the host"
+            else:
+                head = model_fetch.request("receive", directory, expected)
+                operation = "stage the checkpoint"
+
+            def feed(output: Any) -> None:
+                output.write(head)
+                if tree is not None:
+                    model_fetch.send_tree(tree, manifest, output)
+
+            staged = json.loads(ssh.run(host, context.stage, operation, _MODEL_HOST, feed=feed))
+            self.announce(f"model: {host.id} {staged['action']} the checkpoint at {directory}")
+            return str(staged["status_sha256"])
+
+        hosts: dict[str, dict[str, str]] = {}
+        for (host, directory), status in parallel(ssh, stage, self.model_targets(), 4):
+            hosts.setdefault(host.id, {})[directory] = status
+        staged = {"tree_sha256": expected, "hosts": hosts}
+        _private(context.directory / "staged.json", staged)
+        return Outcome({"staged_model": staged})
 
     def discover(self, context: StageContext) -> None:
         config = context.directory / "config"
@@ -2432,6 +2543,30 @@ class Deployment:
     # Live checks: each returns the recorded value while it still holds, `Refreshed` for a
     # supervised process that restarted and passed its check again, and None once gone.
 
+    def model_staged(self, instance: str, recorded: Any) -> Any:
+        """The staged checkpoint holds while each host's model directory keeps the file status
+        it had when staged, which a read of each file's status shows without hashing one."""
+        ssh = self.live_ssh()
+        hosts = {host.id: host for host in self.hosts()}
+        for host_id, directories in recorded["hosts"].items():
+            if host_id not in hosts:
+                return None
+            for directory, status in directories.items():
+                found = json.loads(
+                    ssh.run(
+                        hosts[host_id],
+                        "model",
+                        "read the staged checkpoint's file status",
+                        _MODEL_HOST,
+                        feed=_sends(
+                            model_fetch.request("status", directory, recorded["tree_sha256"])
+                        ),
+                    )
+                )
+                if found["status_sha256"] != status:
+                    return None
+        return recorded
+
     def launch_usable(self, instance: str, recorded: Any) -> Any:
         """A launch directory holds until the recorded engine it started stops or starts
         again. A start that the run never recorded leaves it usable: `engine-start` takes that
@@ -2759,6 +2894,15 @@ _SUMMARY = (
 )
 
 
+def _sends(data: bytes) -> Callable[[Any], None]:
+    """A `feed` that writes `data` to a host command's standard input."""
+
+    def feed(output: Any) -> None:
+        output.write(data)
+
+    return feed
+
+
 def _load_client(argv: Sequence[str], log: Path, limit: float) -> int:
     """Run the load client in its attempt directory under the stage's limit; the tests replace
     it. Returns the client's exit code."""
@@ -2821,6 +2965,8 @@ class Topology:
             return transfer_measurement(backend) is not None
         if capability == ROUTER_PAIR:
             return paired(self.deployment.env)
+        if capability == MODEL_FETCH:
+            return model_fetch.enabled(self.deployment.env)
         raise ValueError(f"the deployment topology has no capability {capability}")
 
     def related(self, relation: str, instance: str) -> Sequence[str]:

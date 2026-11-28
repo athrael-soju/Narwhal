@@ -23,11 +23,14 @@ CACHE_CAPTURE = "cache_capture"
 TRANSFER_MEASUREMENT = "transfer_measurement"
 # A fleet capability: a standby router, so the fleet has a shared lease and a load balancer.
 ROUTER_PAIR = "router_pair"
+# A run capability: a model source, from which the run fetches and stages the checkpoint.
+MODEL_FETCH = "model_fetch"
 # What each capability means where no installed backend names it.
 CAPABILITIES = {
     CACHE_CAPTURE: "backends that capture the live cache layout",
     TRANSFER_MEASUREMENT: "backends whose KV handoffs are measured",
     ROUTER_PAIR: "fleets with a standby router",
+    MODEL_FETCH: "runs with a model source",
 }
 
 _DISCOVER = "deploy/01-Discover.md"
@@ -76,7 +79,17 @@ RELATIONS = (
 
 STAGES = (
     _stage("access", HOST, _DISCOVER, _ACCESS),
-    _stage("discover", WORKSTATION, _DISCOVER, _ACCESS, ("access",)),
+    # The checkpoint, fetched once and staged on every engine host, when a source is named.
+    _stage(
+        "model",
+        WORKSTATION,
+        _DISCOVER,
+        "Fetching the checkpoint",
+        ("access",),
+        ("staged_model",),
+        capability=MODEL_FETCH,
+    ),
+    _stage("discover", WORKSTATION, _DISCOVER, _ACCESS, ("access", "model")),
     _stage("package", WORKSTATION, _INSTALL, "Building the deployment package", ("discover",)),
     _stage("install", HOST, _INSTALL, "Installing Narwhal on each host", ("package",)),
     _stage("engine-inspect", ENGINE, _ENGINES, "Inspecting every engine host", ("install",)),
@@ -240,6 +253,25 @@ FACTS = (
         "Hardware, model, image, checkpoint, launch policy, route or transport",
         "The discovery fields of `.env`, the live image ID and the checkpoint tree digest",
         (_onward("discover"),),
+    ),
+    Fact(
+        "model",
+        INPUT,
+        WORKSTATION,
+        "Model source, revision or endpoint, or the checkpoint's digest or directory",
+        "`NARWHAL_MODEL_SOURCE` and its `_REVISION`, `_ENDPOINT` and `_REGION` variables, "
+        "and each engine's `NARWHAL_MODEL_TREE_SHA256` and `NARWHAL_MODEL_DIR`",
+        _reruns("model"),
+    ),
+    # The tree a host holds can change with no stage running, so its file status is read again
+    # on every run, without reading a file.
+    Fact(
+        "staged_model",
+        LIVE,
+        WORKSTATION,
+        "Staged checkpoint changed or removed on an engine host",
+        "The file status fingerprint of each engine host's model directory",
+        (Rerun("model"), _onward("discover")),
     ),
     Fact(
         "revision",
