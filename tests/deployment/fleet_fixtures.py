@@ -49,7 +49,11 @@ def fleet() -> dict:
                     "ucxTcpPortRange": "20000-20099",
                 },
                 "nodes": [{"node": node, "fabricInterface": "fabric0"} for node in NODES.values()],
-                "launch": [{"name": "NARWHAL_ENGINE_BACKEND", "value": "vllm"}],
+                "launch": [
+                    {"name": "NARWHAL_ENGINE_BACKEND", "value": "vllm"},
+                    # Engines on several nodes name their KV transport.
+                    {"name": "NARWHAL_TRANSFER_TRANSPORT", "value": "ucx_tcp"},
+                ],
             },
             "slo": {"ttftS": "4", "tpotS": "0.1", "routerOverheadS": "0.05"},
             "firstTokenMarginS": "0.25",
@@ -222,13 +226,13 @@ REFUSED: dict[str, Refusal] = {
         _host("/models", "Socket"), "spec.engines.modelVolume.hostPath.type", "enum"
     ),
     "a launch input a field sets": _rule(
-        _launch("NARWHAL_ENGINE_IMAGE"), "spec.engines.launch[1].name", _LAUNCH_SET
+        _launch("NARWHAL_ENGINE_IMAGE"), "spec.engines.launch[2].name", _LAUNCH_SET
     ),
     "a per-engine launch input a field sets": _rule(
-        _launch("NARWHAL_NODE_1_KUBERNETES_NODE"), "spec.engines.launch[1].name", _LAUNCH_SET
+        _launch("NARWHAL_NODE_1_KUBERNETES_NODE"), "spec.engines.launch[2].name", _LAUNCH_SET
     ),
     **{
-        f"the credential {name}": _rule(_launch(name), "spec.engines.launch[1].name", _LAUNCH_SET)
+        f"the credential {name}": _rule(_launch(name), "spec.engines.launch[2].name", _LAUNCH_SET)
         for name in (
             "NARWHAL_SGLANG_API_KEY",
             "NARWHAL_TOKEN",
@@ -243,7 +247,7 @@ REFUSED: dict[str, Refusal] = {
         )
     },
     "a control character in a launch value": Refusal(
-        _launch("NARWHAL_ENGINE_ENV", "{}\n"), "spec.engines.launch[1].value", "pattern"
+        _launch("NARWHAL_ENGINE_ENV", "{}\n"), "spec.engines.launch[2].value", "pattern"
     ),
     "a control character in a router argument": Refusal(
         lambda d: d["spec"]["routers"].update(args=["--lease-ttl\x1b"]),
@@ -289,7 +293,7 @@ REFUSED: dict[str, Refusal] = {
     ),
     "a side channel port in the launch inputs": _rule(
         _launch("NARWHAL_NODE_2_KV_SIDE_CHANNEL_PORT", "5602"),
-        "spec.engines.launch[1].name",
+        "spec.engines.launch[2].name",
         _LAUNCH_SET,
     ),
     "one port for engine and sidecar": _rule(

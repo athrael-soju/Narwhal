@@ -11,7 +11,7 @@ metadata:
     helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
   annotations:
     "helm.sh/resource-policy": "keep"
-    "narwhal.example.com/schema-sha256": "8be8c79758f38fbc6dfeea33459c5b361be1c43cb25af111c32935075cdbbf27"
+    "narwhal.example.com/schema-sha256": "a73b9ab9fbf1e5d6b1c3f4d544b952428abc71d25ba3c213c71143d59d601cf8"
 spec:
   group: "narwhal.example.com"
   names:
@@ -223,7 +223,7 @@ spec:
                               message: "the kubernetes.io and k8s.io domains are reserved"
                         rdma:
                           type: "string"
-                          description: "The RDMA device plugin's extended resource name. On each engine node it holds only the HCA the engine's NARWHAL_TRANSFER_NET_DEVICES names, shared by the engine pods and the fabric Jobs"
+                          description: "The RDMA device plugin's extended resource name, which ucx_rdma engines need. On each engine node it holds only the HCA the engine's NARWHAL_TRANSFER_NET_DEVICES names, shared by the engine pods and the fabric Jobs"
                           maxLength: 316
                           pattern: "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?/[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$"
                           x-kubernetes-validations:
@@ -236,9 +236,8 @@ spec:
                           pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
                       required:
                         - "gpu"
-                        - "rdma"
                       x-kubernetes-validations:
-                        - rule: "self.gpu != self.rdma"
+                        - rule: "!has(self.rdma) || self.gpu != self.rdma"
                           message: "gpu and rdma must name two resources"
                     ports:
                       type: "object"
@@ -848,7 +847,7 @@ spec:
                   description: "The routers serve through HAProxy"
                 stage:
                   type: "string"
-                  description: "The stage the latest pass runs or stopped at"
+                  description: "The stage the latest pass runs or stopped at, or `stopped` once spec.stopped took effect"
                   maxLength: 63
                 engines:
                   type: "string"

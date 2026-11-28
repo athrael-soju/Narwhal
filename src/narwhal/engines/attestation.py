@@ -631,14 +631,24 @@ class HcaPort:
         boot_id = BOOT_ID.read_text().strip()
         if not boot_id:
             raise ValueError(f"{BOOT_ID} is empty")
-        counter = INFINIBAND / self.device / "ports" / str(self.port) / "counters/port_xmit_data"
+        port = INFINIBAND / self.device / "ports" / str(self.port)
+        counter = port / "counters/port_xmit_data"
         reading: dict[str, Any] = {"device": self.device, "port": self.port, "boot_id": boot_id}
         if self.host is not None:
             reading["host"] = self.host
         try:
             words = counter.read_text().strip()
         except OSError as exc:
-            return {**reading, "port_xmit_data": None, "counter_error": f"{counter}: {exc}"}
+            error = f"{counter}: {exc}"
+            if port.is_dir() and not (port / "counters").exists():
+                # No mount can show it: the sysfs of a host-network container is its node's.
+                error += (
+                    f". The kernel shows port {self.port} of {self.device} here without its "
+                    "counters, as it does to every network namespace but its initial one, such "
+                    "as a node that runs as a container on a shared kernel; the counter exists "
+                    "only on the machine itself"
+                )
+            return {**reading, "port_xmit_data": None, "counter_error": error}
         if not words.isdigit():
             return {
                 **reading,

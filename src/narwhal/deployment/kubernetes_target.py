@@ -120,13 +120,16 @@ from .launch_engine.backend import (
 from .launch_engine.kubernetes import (
     API_KEY_SECRET_ENV,
     LAUNCHES,
+    RUN_AS_GROUP_ENV,
+    RUN_AS_USER_ENV,
     SERVICE_ACCOUNT_ENV,
     SIDECAR_IMAGE_ENV,
     SIDECAR_USER_ENV,
     api_key_secret,
+    run_as,
     sidecar_user,
 )
-from .launch_engine.plan import API_KEY_ENV, conv_state_layers
+from .launch_engine.plan import API_KEY_ENV, conv_state_layers, gpu_transport
 from .role_env import HELPER_DIRECTORY, helpers, read_environment, select_values, write_environment
 from .run_record import PASSED, key
 from .runner import (
@@ -157,8 +160,11 @@ RUNTIME_CLASS = "NARWHAL_KUBERNETES_RUNTIME_CLASS"
 # The engines' ServiceAccount, which the chart makes as `<release>-engine` and names in the
 # controller's settings; no fleet sets it.
 ENGINE_ACCOUNT = SERVICE_ACCOUNT_ENV
-# The user the engine pods' attestation sidecars run as, from the controller's settings.
+# The user the engine pods' attestation sidecars run as, and the user and group the controller
+# and its gates run as, which is the sidecars' primary group, from the controller's settings.
 SIDECAR_USER = SIDECAR_USER_ENV
+RUN_AS_USER = RUN_AS_USER_ENV
+RUN_AS_GROUP = RUN_AS_GROUP_ENV
 # How the workstation reaches the cluster; the controller in the cluster needs neither.
 WORKSTATION_INPUTS = (CONTEXT, KUBECTL)
 # The inputs `narwhal-engine prepare --backend kubernetes` reads from its Job's role file.
@@ -172,6 +178,8 @@ POD_INPUTS = (
     ENGINE_ACCOUNT,
     SIDECAR_IMAGE_ENV,
     SIDECAR_USER,
+    RUN_AS_USER,
+    RUN_AS_GROUP,
 )
 # The engine node of engine role n.
 NODE_NAME = re.compile(r"NARWHAL_NODE_([1-9][0-9]*)_KUBERNETES_NODE")
@@ -230,6 +238,9 @@ GRACE_SECONDS = 120
 POLL_SECONDS = 2.0
 START_SECONDS = 1800
 ROUTER_SECONDS = 600
+# How long a router-check Job waits for one router of the pair to control the fleet, within
+# the Job's own limit: a router that claims a fresh Lease waits a lease duration to serve.
+CONTROL_SECONDS = 180
 # A router pod may wait this long for a node, as when a cluster autoscaler adds one.
 ROUTER_UNSCHEDULABLE_SECONDS = 300
 # How long a Job being deleted may take to go before its name is free again.
@@ -337,6 +348,30 @@ LISTENING_SCRIPT = (
     "done\n"
     f"echo {LISTENING_DONE}\n"
 )
+
+
+# The tools the interface probe runs in the fabric image, and the package of each.
+PROBE_TOOLS = (("ip", "iproute2"), ("tr", "coreutils"), ("cat", "coreutils"))
+
+
+def interface_script(interface: str, image: str) -> str:
+    """The interface probe's script: the fabric interface's addresses as one JSON line, then
+    the ports in use. It checks for each tool first, and gives each command's output its own
+    variable, so `set -e` stops at a failed command rather than print what it left."""
+    checks = ""
+    for tool, package in PROBE_TOOLS:
+        missing = shlex.quote(
+            f"{HOST_CAUSE}the fabric image {image or '(unset)'} has no {tool}; build it with "
+            f"the {package} package"
+        )
+        checks += f"command -v {tool} > /dev/null 2>&1 || {{ echo {missing} >&2; exit 1; }}\n"
+    return (
+        checks
+        + f"addresses=$(ip -json address show dev {shlex.quote(interface)})\n"
+        + "addresses=$(printf '%s' \"$addresses\" | tr -d '\\n')\n"
+        + "printf 'narwhal-interfaces %s\\n' \"$addresses\"\n"
+        + LISTENING_SCRIPT
+    )
 
 
 def transient(error: GateFailed) -> bool:
@@ -681,8 +716,8 @@ class Gate:
     plain: bool = False
     # The directories of the state volume the gate mounts, by path, and whether it writes each.
     state: Mapping[str, bool] = field(default_factory=dict)
-    # Supplementary groups, such as the attestation sidecars' to read their published attempts.
-    groups: Sequence[int] = ()
+    # A fabric sample over TCP, which holds no RDMA device.
+    tcp: bool = False
 
 
 @dataclass(frozen=True)
@@ -694,14 +729,47 @@ class GateResult:
     pod: Mapping[str, Any]
 
 
+# How many of its last lines a gate's unreadable output is reported with.
+TAIL_LINES = 5
+
+
+def output_tail(output: str) -> str:
+    """A gate log's last lines of the command's own output, without the files it returns."""
+    protocol = (kubernetes_gate.FILE, kubernetes_gate.MANIFEST)
+    lines = [line for line in output.splitlines() if line.strip() and not line.startswith(protocol)]
+    return " | ".join(lines[-TAIL_LINES:]) or "the Job printed nothing else"
+
+
+def gate_json(result: GateResult, data: bytes | str, what: str, where: str = "cluster") -> Any:
+    """`data`, the JSON a gate returned as `what`, or a failure that names the gate's last
+    output lines, which say why the gate wrote no JSON."""
+    try:
+        return json.loads(data)
+    except ValueError as error:
+        raise GateFailed(
+            where,
+            f"Job {result.name}",
+            4,
+            f"its {what} is no JSON ({error}); the Job's last lines: {output_tail(result.output)}",
+            result.log,
+        ) from None
+
+
 def gate_files(output: str) -> dict[str, bytes]:
     """The files a gate's log returns, checked against its last manifest line."""
     manifests = [line for line in output.splitlines() if line.startswith(kubernetes_gate.MANIFEST)]
     if not manifests:
         raise GateOutputError(
-            "the Job's log holds no manifest of its files; the log may have been truncated"
+            "the Job's log holds no manifest of its files; the log may have been truncated; "
+            f"its last lines: {output_tail(output)}"
         )
-    manifest = json.loads(manifests[-1][len(kubernetes_gate.MANIFEST) :])
+    try:
+        manifest = json.loads(manifests[-1][len(kubernetes_gate.MANIFEST) :])
+    except ValueError as error:
+        raise GateOutputError(
+            f"the Job's manifest of its files is no JSON ({error}); the log may have been "
+            f"truncated; its last lines: {output_tail(output)}"
+        ) from None
     files = remote.files(output)
     if set(files) != set(manifest):
         missing = sorted(set(manifest) - set(files))
@@ -745,25 +813,32 @@ def _shell(script: str) -> list[str]:
     return ["sh", "-c", "set -eu\n" + script]
 
 
-# The lines a gate's log names its failure with, and the job wrapper's own last line, which
-# says only that the command exited.
-CAUSES = ("narwhal-gate: ", "narwhal-host: ", "narwhal: ")
+# The lines a gate's log names its failure with: each Narwhal command's, such as
+# `narwhal-gate: `, `narwhal-host: ` or `narwhal-profile: `, and the job wrapper's own last
+# line, which says only that the command exited.
+CAUSE = re.compile(r"narwhal(?:-[a-z]+)*: (.+)")
 EXITED = re.compile(r"\S+ exited with status [0-9]+")
 # A check's report line for a gate that failed, as `narwhal-check` prints it.
 REPORT_FAIL = "  FAIL  "
+# The last line of a Python traceback: the exception that ended the command.
+RAISED = re.compile(r"(?:[A-Za-z_][\w.]*\.)?[A-Z]\w*(?:Error|Exception): .+")
 
 
 def failure_cause(output: str) -> str | None:
     """The failure a gate's log names: its last cause line other than the wrapper's exit
-    status, else the check report's failed lines, else the wrapper's line."""
+    status, else the check report's failed lines, else the exception a traceback ends with,
+    else the wrapper's line."""
     lines = output.splitlines()
-    causes = [line.split(": ", 1)[-1] for line in lines if line.startswith(CAUSES)]
+    causes = [found[1] for line in lines if (found := CAUSE.fullmatch(line))]
     named = [cause for cause in causes if not EXITED.fullmatch(cause)]
     if named:
         return named[-1]
     failed = [line[len(REPORT_FAIL) :].strip() for line in lines if line.startswith(REPORT_FAIL)]
     if failed:
         return "; ".join(failed)
+    raised = [line for line in lines if RAISED.fullmatch(line)]
+    if raised:
+        return raised[-1]
     return causes[-1] if causes else None
 
 
@@ -886,18 +961,32 @@ print(
 )
 
 # Read a published attestation attempt of an engine container from the state volume.
-_PUBLISHED = """import json, shutil, sys, time
+_PUBLISHED = """import json, os, shutil, sys, time
 from pathlib import Path
 from narwhal.deployment.attestation_contract.capture import PUBLISHED, REFUSED, published_attempt
 home, out, seconds = Path(sys.argv[1]), Path(sys.argv[2]), float(sys.argv[3])
 deadline = time.monotonic() + seconds
-while not (home / PUBLISHED).exists():
-    if (home / REFUSED).exists():
-        sys.exit("narwhal-gate: " + json.loads((home / REFUSED).read_text())["error"])
-    if time.monotonic() > deadline:
-        sys.exit(f"narwhal-gate: the sidecar published no attestation in {home} in {seconds:g}s")
-    time.sleep(2)
-shutil.copytree(published_attempt(home), out)
+try:
+    while not (home / PUBLISHED).exists():
+        if (home / REFUSED).exists():
+            sys.exit("narwhal-gate: " + json.loads((home / REFUSED).read_text())["error"])
+        if time.monotonic() > deadline:
+            sys.exit(
+                f"narwhal-gate: the sidecar published no attestation in {home} in {seconds:g}s"
+            )
+        time.sleep(2)
+    shutil.copytree(published_attempt(home), out)
+except shutil.Error as error:
+    source, _, why = error.args[0][0]
+    sys.exit(f"narwhal-gate: {source}: {why}; the published attempt could not be copied")
+except PermissionError as error:
+    sys.exit(
+        f"narwhal-gate: {error.filename or home}: permission denied to this Job, user "
+        f"{os.getuid()} in group {os.getgid()}. The attestation sidecar shares its evidence "
+        "with that group, so the state volume's storage most likely maps the group the "
+        "sidecar gave the file, or this Job's own, to another; read the file's owner and mode "
+        "on the volume"
+    )
 """
 
 
@@ -918,15 +1007,25 @@ def engine_nodes(env: Mapping[str, str]) -> dict[str, str]:
     return dict(sorted(found.items(), key=lambda item: _node(item[0])))
 
 
+# The engines' KV transport, as NARWHAL_TRANSFER_TRANSPORT or NARWHAL_NODE_<n>_TRANSFER_TRANSPORT.
+TRANSPORT = "TRANSFER_TRANSPORT"
+
+
 def target_env(env: Mapping[str, str]) -> dict[str, str]:
-    """The environment as the cluster's containers see it: the model at /model, and the first
-    router pod's address unless the router URL is set."""
-    return {
+    """The environment as the cluster's containers see it: the model at /model, the first
+    router pod's address unless the router URL is set, and `ucx_rdma` for engines on several
+    nodes unless the fleet names their transport."""
+    found = {
         **env,
         "NARWHAL_MODEL_DIR": MODEL,
         "NARWHAL_RUN_DIR": env.get("NARWHAL_RUN_DIR") or STATE,
         "NARWHAL_ROUTER_URL": env.get("NARWHAL_ROUTER_URL") or ROUTER_URL,
     }
+    nodes = engine_nodes(env)
+    named = any(discovery.value(env, _node(role), TRANSPORT) for role in nodes)
+    if len(set(nodes.values())) > 1 and not named:
+        found[f"NARWHAL_{TRANSPORT}"] = "ucx_rdma"
+    return found
 
 
 def _object(env: Mapping[str, str], name: str) -> dict[str, Any]:
@@ -980,9 +1079,10 @@ def settings_env(fleet: Mapping[str, Any], settings: Mapping[str, Any]) -> dict[
 
     The narwhal chart writes the settings to controller.json: `stateClaim`, the engines'
     ServiceAccount in `engineServiceAccount`, the sidecars' user in `sidecarUser` (the launch's
-    default when unset), the controller's own image in `image` and the cluster admin's model
-    volume allow-lists. Every Job and sidecar that runs Narwhal code runs that image, so a
-    fleet's editor never chooses the code that writes the state volume.
+    default when unset), the controller's user and group in `runAsUser` and `runAsGroup`, the
+    controller's own image in `image` and the cluster admin's model volume allow-lists. Every
+    Job and sidecar that runs Narwhal code runs that image, so a fleet's editor never chooses
+    the code that writes the state volume.
     """
     policy = VolumePolicy.from_values(settings)
     env = spec_env(fleet, state_claim=str(settings["stateClaim"]), policy=policy)
@@ -991,6 +1091,9 @@ def settings_env(fleet: Mapping[str, Any], settings: Mapping[str, Any]) -> dict[
         env[SIDECAR_IMAGE_ENV] = str(settings["image"])
     if "sidecarUser" in settings:
         env[SIDECAR_USER] = str(settings["sidecarUser"])
+    for name, variable in (("runAsUser", RUN_AS_USER), ("runAsGroup", RUN_AS_GROUP)):
+        if name in settings:
+            env[variable] = str(settings[name])
     return env
 
 
@@ -1067,6 +1170,34 @@ def port_problems(env: Mapping[str, str], nodes: Mapping[str, str]) -> list[str]
     return problems
 
 
+def transport_problems(env: Mapping[str, str], nodes: Mapping[str, str]) -> list[str]:
+    """What keeps the engines' KV transport from serving on Kubernetes, in `env` as
+    `target_env` gives it.
+
+    Engines send KV over `ucx_rdma` through the HCA the RDMA resource holds, or over `ucx_tcp`
+    through their node's network, which needs no HCA and no HCA port counters. Engines on one
+    node take `ucx_tcp` unless the fleet names another, as on one SSH host; engines on several
+    nodes take `ucx_rdma` unless the fleet names `ucx_tcp`. The engine pods share one pod
+    template, so every engine takes the same transport.
+    """
+    problems: list[str] = []
+    named = {role: discovery.value(env, _node(role), TRANSPORT) for role in nodes}
+    problems.extend(
+        f"{role}: NARWHAL_TRANSFER_TRANSPORT is {value}, not ucx_rdma or ucx_tcp"
+        for role, value in named.items()
+        if value not in ("", "ucx_rdma", "ucx_tcp")
+    )
+    transports = {value or "ucx_tcp" for value in named.values()}
+    if len(transports) > 1:
+        problems.append(
+            "give every engine one NARWHAL_TRANSFER_TRANSPORT: the engine pods share one pod "
+            "template"
+        )
+    if "ucx_rdma" in transports and not env.get(RDMA_RESOURCE):
+        problems.append(f"set {RDMA_RESOURCE}; the ucx_rdma engine pods request its HCA")
+    return problems
+
+
 def inputs(env: Mapping[str, str], *, policy: VolumePolicy | None = None) -> dict[str, Input]:
     """The digest of every input fact of the Kubernetes graph, after checking each input.
 
@@ -1110,7 +1241,7 @@ def inputs(env: Mapping[str, str], *, policy: VolumePolicy | None = None) -> dic
             continue
         if name == ROUTERS_ENV and not {"storageClassName", "size"} <= set(block):
             problems.append(f"set {ROUTERS_ENV} to the routers block, with its storage")
-    for check in (api_key_secret, sidecar_user, control_token_secret):
+    for check in (api_key_secret, run_as, sidecar_user, control_token_secret):
         try:
             check(env)
         except ValueError as error:
@@ -1143,9 +1274,10 @@ def inputs(env: Mapping[str, str], *, policy: VolumePolicy | None = None) -> dic
                 f"{role}: set NARWHAL_FABRIC_INTERFACE or NARWHAL_NODE_{n}_FABRIC_INTERFACE"
             )
     problems.extend(port_problems(env, nodes))
+    problems.extend(transport_problems(env, nodes))
     problems.extend(
         f"set {name}; the engine pods read it"
-        for name in (GPU_RESOURCE, RDMA_RESOURCE, MODEL_VOLUME, STATE_CLAIM)
+        for name in (GPU_RESOURCE, MODEL_VOLUME, STATE_CLAIM)
         if not env.get(name)
     )
     if env.get(MODEL_VOLUME):
@@ -1562,7 +1694,7 @@ class KubernetesDeployment:
             finally:
                 self.remove(cluster, JOB, name)
                 self.remove(cluster, CONFIG_MAP, name)
-        reported = json.loads(result.files["key.json"])
+        reported = gate_json(result, result.files["key.json"], "key.json")
         held = {"control_hmac_sha256": "the router control token"}
         if api_key_secret(self.env) is not None:
             held["hmac_sha256"] = "the engine API key"
@@ -1609,6 +1741,8 @@ class KubernetesDeployment:
                 model_volume=json.loads(env[MODEL_VOLUME]),
                 cluster_domain=str(haproxy.get("clusterDomain", "cluster.local")),
                 haproxy_replicas=int(haproxy.get("replicas", 1)),
+                run_as_user=run_as(env)[0],
+                run_as_group=run_as(env)[1],
             )
         return self._fleet
 
@@ -1848,7 +1982,7 @@ class KubernetesDeployment:
             service_account=gate.service_account,
             run=run,
             state=dict(gate.state),
-            groups=tuple(gate.groups),
+            tcp=gate.tcp,
         )
 
     def start_gates(
@@ -2189,13 +2323,13 @@ class KubernetesDeployment:
             runtime_class=env.get(RUNTIME_CLASS) or None,
             model_volume=json.loads(env[MODEL_VOLUME]),
         )
-        interface = shlex.quote(discovery.value(env, n, "FABRIC_INTERFACE"))
         interfaces = Gate(
             "fabric-probe",
             f"{role}-interfaces",
             _shell(
-                "printf 'narwhal-interfaces %s\\n' "
-                f"\"$(ip -json address show dev {interface} | tr -d '\\n')\"\n" + LISTENING_SCRIPT
+                interface_script(
+                    discovery.value(env, n, "FABRIC_INTERFACE"), env.get(FABRIC_IMAGE_ENV, "")
+                )
             ),
             node=node,
             host_network=True,
@@ -2289,8 +2423,11 @@ class KubernetesDeployment:
         checkpoints: dict[str, dict] = {}
         for role in roles:
             inspected, interfaces = results[role]
-            observed = json.loads(inspected.files["observed.json"])
-            checkpoint = json.loads(inspected.files["checkpoint.json"])
+            node = self.node(role)
+            observed = gate_json(inspected, inspected.files["observed.json"], "observed.json", node)
+            checkpoint = gate_json(
+                inspected, inspected.files["checkpoint.json"], "checkpoint.json", node
+            )
             status = _container(inspected.pod, GATE_CONTAINER) or {}
             image = pending[role][2]["image"]
             image_id = str(status.get("imageID", ""))
@@ -2311,7 +2448,12 @@ class KubernetesDeployment:
             observed.update(
                 hostname=self.node(role),
                 image_id=image,
-                interfaces=json.loads(lines.get("narwhal-interfaces", "[]")),
+                interfaces=gate_json(
+                    interfaces,
+                    lines.get("narwhal-interfaces", "[]"),
+                    "interface list",
+                    self.node(role),
+                ),
                 model_tree_sha256=checkpoint["model_tree_sha256"],
                 model_file_count=checkpoint["file_count"],
             )
@@ -2458,6 +2600,13 @@ class KubernetesDeployment:
                 "engine", _node(role), fleet, stage_env, by_reference=True
             )
             selected[role]["NARWHAL_DEPLOYMENT_REVISION"] = revision
+        for role, entry in launches["engines"].items():
+            # Engine pods share no IPC namespace, so KV between ucx_tcp pods takes the GPU
+            # runtime's copy transport, never the GPU IPC an SSH host's ucx_tcp engines use.
+            if entry["transfer"]["transport"] == "ucx_tcp":
+                entry["transfer"]["gpu_tls"] = gpu_transport(
+                    role, entry["transfer"], entry["gpu_visibility_env"], pod=True
+                )
         _private(config / "engine-launch.json", launches)
         records = load_launches(config / "engine-launch.json", list(selected), selected)
         install.check_hardware(fleet, records)
@@ -2810,8 +2959,6 @@ fi
             script,
             {f"{into}/": "/tmp/narwhal-published"},
             state={_on_state(self._pod_dir(role, identity["pod_uid"])): False},
-            # The sidecar shares its published attempt with its own group alone.
-            groups=(sidecar_user(self.env),),
         )
 
     def cache_capture(self, context: StageContext) -> Outcome:
@@ -3032,7 +3179,7 @@ fi
         launch = shlex.quote(self._launch_dir(role, identity["pod_uid"]))
         evidence = shlex.quote(self._pod_dir(role, identity["pod_uid"]))
         # The check keeps its captures in the Job's own scratch directory, and reads the pod's
-        # directory, where the sidecar shares its published attempt with its own group.
+        # directory, where the sidecar shares its published attempt with this Job's group.
         script = (
             "mkdir -p /tmp/narwhal-checks /tmp/narwhal-verify\n"
             "out=$(python -m narwhal.deployment.attestation_contract.cli verify "
@@ -3050,7 +3197,6 @@ fi
                 _on_state(self._launch_dir(role, identity["pod_uid"])): False,
                 _on_state(self._pod_dir(role, identity["pod_uid"])): False,
             },
-            groups=(sidecar_user(self.env),),
         )
 
     # The fleet: finalize, profile, calibrate, limits, preflight.
@@ -3369,19 +3515,14 @@ fi
         ]
 
     def _host_http(self, context: StageContext, into: str, action: str, *args: str) -> None:
-        """Run a `host_http` action at the router that controls the fleet, the one whose
-        `/narwhal/targets` answers 200, in a router-check Job."""
+        """Run a `host_http` action at the router that controls the fleet, in a router-check
+        Job. The Job first waits, for up to CONTROL_SECONDS, until exactly one router's
+        `/narwhal/targets` answers 200: a router that claims a fresh Lease serves only once any
+        unseen holder's lease has lapsed, and the standby answers 503 until then."""
         tool = "python -m narwhal.deployment.host_http"
-        bases = self.router_urls()
-        missing = shlex.quote(f"{HOST_CAUSE}no router controls the fleet at {', '.join(bases)}")
         script = (
-            f"for base in {shlex.join(bases)}; do\n"
-            f'  if [ "$({tool} status "$base/narwhal/targets")" = 200 ]; then\n'
-            f'    exec {tool} {shlex.quote(action)} "$base" {shlex.join(args)}\n'
-            "  fi\n"
-            "done\n"
-            f"echo {missing} >&2\n"
-            "exit 1\n"
+            f"base=$({tool} control {CONTROL_SECONDS} {shlex.join(self.router_urls())}) || exit 1\n"
+            f'exec {tool} {shlex.quote(action)} "$base" {shlex.join(args)}\n'
         )
         command = ["sh", "-c", script]
         result = self.gate(context, Gate("router-check", context.stage, command, plain=True))
@@ -3668,6 +3809,7 @@ test "$status" -eq 0 ||
             node=sample.destination.host.id,
             host_network=True,
             plain=True,
+            tcp=sample.source.rdma is None,
         )
         client_gate = Gate(
             "fabric-client",
@@ -3676,6 +3818,7 @@ test "$status" -eq 0 ||
             node=sample.source.host.id,
             host_network=True,
             plain=True,
+            tcp=sample.source.rdma is None,
         )
         [server_name] = deployment.start_gates(context, [server_gate])
         cluster = deployment.cluster(context)

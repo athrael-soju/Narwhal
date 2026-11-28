@@ -160,11 +160,12 @@ def prepared(
     fixture: ContractFixtures,
     *,
     backend: str = "container",
+    transfer: dict | None = None,
     **environment: str,
 ) -> tuple[Path, dict, str]:
     """Prepare a two-GPU container or Kubernetes launch, or a native launch on a shared GPU.
 
-    The Kubernetes launch transfers KV over RDMA.
+    The Kubernetes launch transfers KV over RDMA, unless `transfer` names another.
     """
     _, env = launcher_inputs(root)
     config = root / "model" / "config.json"
@@ -176,6 +177,7 @@ def prepared(
         env["NARWHAL_CACHE_CAPTURE_HOOK_SHA256"] = digest(capture.cache_hook)
     runtime = copy.deepcopy(fixture.launch_runtime)
     shared = None
+    chosen = transfer
     transfer = None
     if backend == "native":
         runtime["extra_args"] = [*runtime.get("extra_args", []), *fixture.memory_args]
@@ -185,7 +187,7 @@ def prepared(
         env["NARWHAL_NODE_1_ATTESTATION_URL"] = "http://192.0.2.11:8010/v1/attestation"
     elif backend == "kubernetes":
         env = kubernetes_env(env)
-        transfer = dict(RDMA_TRANSFER)
+        transfer = dict(chosen or RDMA_TRANSFER)
     env.update(environment)
     record = launch_record(runtime, shared, transfer)
     Path(env["NARWHAL_ENGINE_LAUNCH_CONFIG"]).write_text(json.dumps(record))

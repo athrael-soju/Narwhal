@@ -38,6 +38,7 @@ Writing the `NarwhalFleet` chooses the engine image, and that image receives the
 The admission policy `<namespace>-narwhal` and its binding apply to every pod, Job, StatefulSet, Deployment and ReplicaSet the namespace creates or changes, and to ephemeral containers. They hold the rules of the Pod Security baseline level:
 
 - Only the controller's engine StatefulSet and its fabric and `transfer-measure` gate Jobs, and their pods, use the host network or add `IPC_LOCK`. In those engine pods, the init container named `checkpoint` may add `CHOWN` and `FOWNER`, which it needs to hand the pod's evidence directory to the attestation sidecar's user, `sidecarUser`. No other container adds a capability.
+- An engine pod's attestation sidecar runs as `sidecarUser` in `controller.runAsGroup`, and every other container of the pod as user and group 0, whatever its image sets. The pod sets no supplementary group and no `fsGroup`. An engine image that ran as the sidecar's user would otherwise reach the sidecar's token and evidence through the pod's shared process namespace.
 - No pod is privileged, shares the host's process or IPC namespace, binds a host port, unmasks `/proc`, runs a Windows host process, or sets an SELinux user, role or a type outside the container types, an unconfined AppArmor profile, a sysctl outside the baseline's safe list, or a RuntimeClass outside `runtimeClassNames`.
 - Every pod but an engine pod runs the `RuntimeDefault` or a `Localhost` seccomp profile. An engine pod may run unconfined, as the ROCm launch does.
 - Every image is named by registry digest.
@@ -88,7 +89,7 @@ Keep a filled values file in the ignored `config/helm/` directory. `values.schem
 | `state.claimName`, `state.storageClassName`, `state.size` | The state claim, default `narwhal-state`, and its ReadWriteMany storage class and size |
 | `haproxy.clusterDomain` | The cluster's DNS domain in the addresses Prometheus scrapes, default `cluster.local` |
 | `modelVolumeSources`, `modelHostPathPrefixes`, `modelNfsServers`, `modelCsiDrivers` | The model volume allow-lists, under [Who may write the fleet](#who-may-write-the-fleet) |
-| `sidecarUser` | The non-root user each engine pod's attestation sidecar runs as, 10002 by default. The controller passes it to the engine pods |
+| `sidecarUser` | The non-root user each engine pod's attestation sidecar runs as, 10002 by default. It must differ from `controller.runAsUser` and from 10001, the Narwhal image's own user. The sidecar's primary group is `controller.runAsGroup`, which the controller, the routers and every gate Job in the Narwhal image run with, and it shares its published attestation with that group. The controller passes both to the engine pods |
 | `runtimeClassNames` | The RuntimeClasses a pod in the namespace may name, such as `["nvidia"]`. Empty by default, which allows only the default runtime |
 | `networkPolicy.enabled` | Admit connections to the routers only from HAProxy, the gate Jobs, the other router and Prometheus, default `true` |
 | `networkPolicy.monitoring` | More NetworkPolicy peers that may reach the routers, such as a cluster Prometheus's namespace |
@@ -139,15 +140,23 @@ Prometheus keeps 30 days of samples, as under `make observe`. A changed configur
 
 ### The cluster's Prometheus and Grafana
 
-On a cluster that already runs the Prometheus Operator and Grafana, such as kube-prometheus-stack, the chart can leave both to them:
+On a cluster that already runs the Prometheus Operator and Grafana, such as kube-prometheus-stack, the chart can leave both to them. The chart is tested with kube-prometheus-stack 94.2.0 (Prometheus Operator v0.95.2, Grafana 13.3.2), installed as the release `kps`:
+
+```bash
+helm install kps prometheus-community/kube-prometheus-stack --version 94.2.0 \
+  --namespace monitoring --create-namespace
+```
+
+Its defaults select monitors labelled `release: kps` in every namespace, and its dashboard sidecar searches every namespace. Install the narwhal chart with labels that match, and admit the `monitoring` namespace to the routers in `networkPolicy.monitoring`:
 
 ```bash
 helm upgrade --install narwhal deploy/helm/narwhal --namespace <namespace> \
   --values config/helm/<fleet>.yaml \
   --set monitoring.enabled=true \
   --set monitoring.serviceMonitors.enabled=true \
-  --set monitoring.serviceMonitors.labels.release=kube-prometheus-stack \
+  --set monitoring.serviceMonitors.labels.release=kps \
   --set monitoring.dashboardConfigMap.enabled=true \
+  --set-json 'networkPolicy.monitoring=[{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"monitoring"}}}]' \
   --set-file monitoring.grafana.dashboard=config/helm/dashboard.json
 ```
 
@@ -166,7 +175,7 @@ With the fleet applied outside the chart, with `kubectl` or from a workstation, 
 
 The monitors select what the controller builds by the labels `app.kubernetes.io/name: narwhal` and `app.kubernetes.io/component: router` or `engine`, and by the Service, container and port names above. `src/narwhal/deployment/kubernetes_objects.py` gives the objects those labels and names, and a chart test fails when the two drift apart. HAProxy serves no metrics of its own, so Prometheus reads only the engine targets through it.
 
-Each target gets the job name, address and `fleet` label the bundled Prometheus gives it, and the 5-second scrape interval of `prometheus.yml`, which the router rules need: they count only samples of the last 30 seconds. The alert rules and the dashboard therefore read the same series as under the bundled stack. The Prometheus Operator also adds a `namespace` label.
+Each target gets the job name, address and `fleet` label the bundled Prometheus gives it, and the 5-second scrape interval of `prometheus.yml`, which the router rules need: they count only samples of the last 30 seconds. The alert rules and the dashboard therefore read the same series as under the bundled stack. The Prometheus Operator also adds a `namespace` label to the router and sidecar series; the engine series from the `ScrapeConfig` carry none.
 
 The cluster's Prometheus picks up the objects whose labels match its `serviceMonitorSelector`, `podMonitorSelector`, `scrapeConfigSelector` and `ruleSelector`, so put those labels in `monitoring.serviceMonitors.labels`. `ScrapeConfig` is a `v1alpha1` kind, and a Prometheus without a `scrapeConfigSelector` scrapes no engine. The routers' NetworkPolicy admits the cluster's Prometheus only through `networkPolicy.monitoring`.
 

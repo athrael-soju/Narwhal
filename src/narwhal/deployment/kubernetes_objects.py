@@ -351,7 +351,8 @@ class Fleet:
     `engine_account` is the engines' ServiceAccount, which the chart makes. `rdma_resource` and
     `model_volume` are the engines' RDMA resource name and model volume source, which fabric
     and discovery gates use. `run_as_user` and `run_as_group` are the non-root IDs the routers
-    run as, the chart's `controller.runAsUser` and `runAsGroup`.
+    and every gate in the Narwhal image run as, the chart's `controller.runAsUser` and
+    `runAsGroup`, never the image's own user.
     """
 
     owner: Owner
@@ -412,7 +413,10 @@ def engine_pod(values: Mapping[str, Any]) -> dict[str, Any]:
     """The engine pod: the role-neutral template `engine_set.statefulset_values` built, with the
     engine image, resource limits and model volume set where it holds None."""
     spec = copy.deepcopy(dict(values["podTemplate"]))
-    limits = {values["gpuResource"]: str(values["gpus"]), values["rdmaResource"]: "1"}
+    limits = {values["gpuResource"]: str(values["gpus"])}
+    # A ucx_tcp engine pod holds no HCA.
+    if values["rdmaResource"] is not None:
+        limits[values["rdmaResource"]] = "1"
     for container in [*spec["initContainers"], *spec["containers"]]:
         if "image" in container and container["image"] is None:
             container["image"] = values["image"]
@@ -448,7 +452,7 @@ def engines(
             f"engines with engine URLs in the fleet's Service {ENGINE_SERVICE}"
         )
     # The fabric and discovery gates read these from the fleet, so the pods must use the same.
-    if values["rdmaResource"] != fleet.rdma_resource:
+    if values["rdmaResource"] is not None and values["rdmaResource"] != fleet.rdma_resource:
         raise ValueError(
             f"the engine pods request RDMA resource {values['rdmaResource']} and the fleet "
             f"names {fleet.rdma_resource}; prepare the engines with the fleet's RDMA resource"
@@ -547,8 +551,11 @@ class GateJob:
     gate sees no other part of the volume. Only a gate in the controller's own image mounts
     one: a fabric gate runs the third-party fabric image and a discovery gate the engine image,
     so each mounts only its keep directory, and a fabric gate keeps no capability but IPC_LOCK.
-    `groups` are supplementary groups of the gate's user, such as the attestation sidecars'
-    group, whose published attempts the gates that copy and verify them read.
+    Every gate in the Narwhal image runs as the fleet's `run_as_user` and `run_as_group`, the
+    controller's, and never as the image's own user, which another user may be given. The
+    attestation sidecars' primary group is that group, and they share their published attempts
+    with it. A primary group reaches storage that ignores a client's supplementary groups, as
+    an NFS server started with `--manage-gids` does.
     """
 
     name: str
@@ -567,7 +574,8 @@ class GateJob:
     service_account: bool = False
     run: str | None = None
     state: Mapping[str, bool] = field(default_factory=dict)
-    groups: Sequence[int] = ()
+    # A fabric sample over TCP, as between ucx_tcp engines: it opens no RDMA device.
+    tcp: bool = False
 
     def __post_init__(self) -> None:
         _name(self.name, "a Job's name", DNS_LABEL)
@@ -625,11 +633,8 @@ class GateJob:
             raise ValueError(
                 f"{self.name}: only a gate in the controller's own image mounts the state volume"
             )
-        for group in self.groups:
-            if type(group) is not int or not 0 < group < 2**31:
-                raise ValueError(f"{self.name}: {group!r} is no non-root group ID")
-        if self.groups and not self.state:
-            raise ValueError(f"{self.name}: a supplementary group reads the state volume only")
+        if self.tcp and self.kind not in ("fabric-server", "fabric-client"):
+            raise ValueError(f"{self.name}: only a fabric sample runs over TCP")
 
 
 def _gate_labels(gate: GateJob) -> dict[str, str]:
@@ -646,8 +651,9 @@ def job(fleet: Fleet, gate: GateJob) -> dict[str, Any]:
     gets a ServiceAccount token. A gate in no image of its own runs the controller's.
     """
     fabric = gate.kind.startswith("fabric-")
-    # A probe reads the host's interfaces and routes; a sample opens the RDMA device.
-    rdma = fabric and gate.kind != "fabric-probe"
+    # A probe reads the host's interfaces and routes; a sample opens the RDMA device, unless it
+    # runs over TCP.
+    rdma = fabric and gate.kind != "fabric-probe" and not gate.tcp
     if fabric and not fleet.fabric_image:
         raise ValueError(f"gate {gate.name} needs the fabric image, the image with ib_write_bw")
     if rdma and not fleet.rdma_resource:
@@ -712,8 +718,12 @@ def job(fleet: Fleet, gate: GateJob) -> dict[str, Any]:
         # The chart's admission policy refuses a pod outside the engines without a seccomp filter.
         "securityContext": {"seccompProfile": {"type": RUNTIME_DEFAULT}},
     }
-    if gate.groups:
-        spec["securityContext"]["supplementalGroups"] = sorted(set(gate.groups))
+    if not fabric and gate.image is None:
+        # A gate in the Narwhal image runs as the controller's user and group, the group the
+        # attestation sidecars share their published attempts with, whatever the image sets.
+        spec["securityContext"].update(
+            runAsUser=fleet.run_as_user, runAsGroup=fleet.run_as_group, runAsNonRoot=True
+        )
     if gate.service_account:
         # Verifying a sidecar reads the engine pod through the API, as the sidecar does.
         spec["serviceAccountName"] = fleet.engine_account

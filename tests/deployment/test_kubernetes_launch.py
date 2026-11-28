@@ -142,12 +142,13 @@ class KubernetesLaunchTests(unittest.TestCase):
             ["--run", str(kubernetes.LAUNCH_MOUNT), "--pod-evidence", str(pod.STATE)],
         )
         # The sidecar runs as its own user, so root in the engine container, which has no
-        # CAP_SYS_PTRACE or CAP_DAC_OVERRIDE, reaches neither its token nor its evidence.
+        # CAP_SYS_PTRACE or CAP_DAC_OVERRIDE, reaches neither its token nor its evidence. Its
+        # primary group is the gate Jobs', which it shares its published attempt with.
         self.assertEqual(
             sidecar["securityContext"],
             {
                 "runAsUser": kubernetes.DEFAULT_SIDECAR_USER,
-                "runAsGroup": kubernetes.DEFAULT_SIDECAR_USER,
+                "runAsGroup": kubernetes.DEFAULT_RUN_AS,
                 "runAsNonRoot": True,
                 "allowPrivilegeEscalation": False,
                 "capabilities": {"drop": ["ALL"]},
@@ -156,13 +157,23 @@ class KubernetesLaunchTests(unittest.TestCase):
         )
         checkpoint = next(c for c in spec["initContainers"] if c["name"] == "checkpoint")
         self.assertEqual(checkpoint["command"][-2:], ["checkpoint", "10002"])
-        run, _ = self.prepared("sidecar-user", NARWHAL_KUBERNETES_SIDECAR_USER="20001")
+        run, _ = self.prepared(
+            "sidecar-user",
+            NARWHAL_KUBERNETES_SIDECAR_USER="20001",
+            NARWHAL_KUBERNETES_RUN_AS_GROUP="30000",
+        )
         spec = json.loads((run / "kubernetes.json").read_text())["podSpec"]
-        self.assertEqual(spec["containers"][1]["securityContext"]["runAsUser"], 20001)
+        context = spec["containers"][1]["securityContext"]
+        self.assertEqual((context["runAsUser"], context["runAsGroup"]), (20001, 30000))
         self.assertEqual(spec["initContainers"][0]["command"][-1], "20001")
+        # No container of the pod reads through a supplementary group.
+        self.assertNotIn("supplementalGroups", spec.get("securityContext") or {})
         for refused in ("0", "root", "-1", "4294967296"):
             with self.subTest(refused), self.assertRaisesRegex(ValueError, "non-root user ID"):
                 kubernetes.sidecar_user({kubernetes.SIDECAR_USER_ENV: refused})
+            with self.subTest(refused), self.assertRaisesRegex(ValueError, "non-root group ID"):
+                kubernetes.run_as({kubernetes.RUN_AS_GROUP_ENV: refused})
+
         mounts = {mount["mountPath"]: mount for mount in sidecar["volumeMounts"]}
         launch = mounts[str(kubernetes.LAUNCH_MOUNT)]
         self.assertEqual(
@@ -192,6 +203,23 @@ class KubernetesLaunchTests(unittest.TestCase):
         run, _ = self.prepared("runtime-class", NARWHAL_KUBERNETES_RUNTIME_CLASS="nvidia")
         spec = json.loads((run / "kubernetes.json").read_text())["podSpec"]
         self.assertEqual(spec["runtimeClassName"], "nvidia")
+
+    def test_the_sidecar_never_runs_as_the_user_of_the_gates_that_read_its_evidence(self):
+        # That user would read the sidecar's private files, such as an attempt kept private
+        # for holding the engine's key, and could rewrite its evidence.
+        for env in (
+            {kubernetes.SIDECAR_USER_ENV: str(kubernetes.DEFAULT_RUN_AS)},
+            {kubernetes.SIDECAR_USER_ENV: "20001", kubernetes.RUN_AS_USER_ENV: "20001"},
+            # The Narwhal image's own user, though the controller runs as another.
+            {
+                kubernetes.SIDECAR_USER_ENV: str(kubernetes.DEFAULT_RUN_AS),
+                kubernetes.RUN_AS_USER_ENV: "20000",
+            },
+        ):
+            with self.subTest(env), self.assertRaisesRegex(ValueError, "a user other than"):
+                kubernetes.sidecar_user(env)
+        with self.assertRaisesRegex(ValueError, "a user other than"):
+            self.prepared("same-user", NARWHAL_KUBERNETES_SIDECAR_USER="10001")
 
     def test_no_launch_file_holds_the_engine_api_key(self):
         # The key an SSH launch carries in its files is in no file of a Kubernetes launch.
@@ -249,7 +277,8 @@ class KubernetesLaunchTests(unittest.TestCase):
         env = kubernetes_env(env)
         runtime = self.fixtures.launch_runtime
         record = launch_record(copy.deepcopy(runtime), None)
-        with self.assertRaisesRegex(ValueError, "transfers KV over ucx_rdma"):
+        # A ucx_tcp pod may not take GPU IPC, which needs the host's IPC namespace.
+        with self.assertRaisesRegex(ValueError, "transfer.gpu_tls is incompatible"):
             build(record, env, self.root / "tcp", backend="kubernetes")
         shared = {
             "group": "node:GPU-0",
@@ -376,19 +405,31 @@ class KubernetesLaunchTests(unittest.TestCase):
         # The group, root's in the pod, keeps write access for the runtime check.
         self.assertEqual(engine.state.stat().st_mode & 0o777, 0o775)
 
-    def test_the_runtime_and_engine_containers_keep_only_ipc_lock(self):
+    def test_the_runtime_and_engine_containers_run_as_root_and_keep_only_ipc_lock(self):
         run, plan = self.prepared()
         engine = self.pod(run)
+        # Root, whatever the engine image's USER says: an image that ran as the sidecar's user
+        # would reach its token and evidence through the shared process namespace, and one in
+        # the controller's group would read what the sidecar shares.
         locked = {
+            "runAsUser": 0,
+            "runAsGroup": 0,
             "allowPrivilegeEscalation": False,
             "capabilities": {"drop": ["ALL"], "add": ["IPC_LOCK"]},
         }
+        sidecar = engine.containers["attestation"]["securityContext"]
+        self.assertNotIn(sidecar["runAsUser"], (0, kubernetes.DEFAULT_RUN_AS))
+        self.assertNotEqual(sidecar["runAsGroup"], 0)
+        spec = json.loads((run / "kubernetes.json").read_text())["podSpec"]
+        self.assertTrue(spec["shareProcessNamespace"])
+        self.assertFalse({"supplementalGroups", "fsGroup"} & set(spec.get("securityContext") or {}))
         # The checkpoint step runs as root with CHOWN and FOWNER alone, to hand the pod's
         # directory to the sidecar.
         self.assertEqual(
             engine.containers["checkpoint"]["securityContext"],
             {
                 "runAsUser": 0,
+                "runAsGroup": 0,
                 "allowPrivilegeEscalation": False,
                 "capabilities": {"drop": ["ALL"], "add": ["CHOWN", "FOWNER"]},
                 "seccompProfile": {"type": "RuntimeDefault"},
@@ -413,6 +454,54 @@ class KubernetesLaunchTests(unittest.TestCase):
             self.assertEqual(
                 container["securityContext"],
                 {**locked, "seccompProfile": {"type": "Unconfined"}},
+            )
+
+    def test_a_ucx_tcp_engine_pod_holds_no_hca_and_sends_kv_over_its_network(self):
+        # As on one SSH host: the engines of one node move KV over TCP, so they need no HCA
+        # and no HCA port counters, which a node in a container may not expose.
+        # The target gives a ucx_tcp engine pod the copy transport, as it writes its launch.
+        tcp = {
+            "transport": "ucx_tcp",
+            "net_devices": "fabric0",
+            "devices": [],
+            "gpu_tls": "cuda_copy",
+        }
+        root = self.root / "tcp"
+        root.mkdir()
+        launcher = load_backend("vllm").launcher()
+        run, plan, _ = prepared(root, launcher, self.fixtures, backend="kubernetes", transfer=tcp)
+        settings = plan["kubernetes"]
+        self.assertEqual(
+            (settings["rdma_resource"], settings["hca"], settings["hca_port"]), (None, None, None)
+        )
+        self.assertEqual(settings["net_devices"], "fabric0")
+        spec = json.loads((run / "kubernetes.json").read_text())["podSpec"]
+        for container in [*spec["initContainers"], *spec["containers"]]:
+            if "resources" in container:
+                self.assertEqual(
+                    container["resources"]["limits"],
+                    {settings["gpu_resource"]: str(settings["gpus"])},
+                )
+        values = (run / "container.env").read_text().splitlines()
+        # GPU IPC between pods needs the host's IPC namespace, which the policy refuses.
+        self.assertIn("UCX_TLS=tcp,sm,self,cuda_copy", values)
+        self.assertIn("UCX_SHM_DEVICES=none", values)
+        engine = self.pod(run, "tcp-pod", hcas=())
+        engine.start(self.fixtures.check_output(plan))
+        # The engine sends KV through its node's interface, and the check passes.
+        self.assertEqual(engine.executed[0][2], "fabric0")
+        self.check(run, plan, engine)
+        self.assertEqual(read_checked(run)["transfer_device"], pod.network_device(plan))
+        # A launch record that asks for GPU IPC is refused.
+        cuda = self.root / "tcp-cuda"
+        cuda.mkdir()
+        with self.assertRaisesRegex(ValueError, "transfer.gpu_tls is incompatible"):
+            prepared(
+                cuda,
+                launcher,
+                self.fixtures,
+                backend="kubernetes",
+                transfer={**tcp, "gpu_tls": "cuda"},
             )
 
     def test_the_pod_uses_its_allocated_hca_at_the_planned_port(self):

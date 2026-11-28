@@ -10,6 +10,7 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -27,6 +28,7 @@ from narwhal.deployment import kubernetes_objects as objects
 from narwhal.deployment.fleet_resource import VolumePolicy
 from narwhal.deployment.hosts import Host
 from narwhal.deployment.kubernetes_graph import KUBERNETES_GRAPH
+from narwhal.deployment.launch_engine import kubernetes as launch_kubernetes
 from narwhal.deployment.runner import Stop
 from narwhal.dev import cli
 from narwhal.serving.control_token import ROUTER_TOKEN_ENV
@@ -80,6 +82,40 @@ def call(entry: dict) -> tuple[str, str]:
     found = CALL.search(entry["command"][-1])
     assert found is not None, entry["command"]
     return found[1], found[2]
+
+
+@contextlib.contextmanager
+def _router(code: int, *, after: float = 0.0):
+    """A router whose /narwhal/targets answers `code`, and before `after` seconds from now
+    drops each connection unanswered, as a router that claims a fresh Lease serves only once
+    its wait ends. Yields its base URL."""
+    import http.server
+    import threading
+    import time
+
+    serving = time.monotonic() + after
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            if time.monotonic() < serving:
+                self.close_connection = True
+                return
+            self.send_response(code if self.path == "/narwhal/targets" else 404)
+            self.send_header("content-length", "0")
+            self.end_headers()
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05})
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
 
 
 # The kinds the fleet's objects take, and those of the stub's own.
@@ -359,35 +395,68 @@ class KubernetesDeployTests(KubernetesTest):
         # forwards only the serving routes.
         for entry in checks:
             script = entry["command"][-1]
-            self.assertIn(f"for base in {' '.join(ROUTER_URLS)}; do", script)
-            self.assertIn('status "$base/narwhal/targets"', script)
+            self.assertIn(
+                f"host_http control {kubernetes_target.CONTROL_SECONDS} {' '.join(ROUTER_URLS)})",
+                script,
+            )
             self.assertNotIn("haproxy", script)
 
-    def test_a_router_check_calls_the_router_that_controls_the_fleet(self):
+    def _router_check(self, bases: list[str]) -> list[str]:
+        """The command of a router-check Job that readmits n2, at routers at `bases`."""
         deployment = self.deployment()
         sent = []
         result = kubernetes_target.GateResult("check", self.root / "log", "", {}, {})
-        with patch.object(deployment, "gate", lambda context, gate: sent.append(gate) or result):
+        with (
+            patch.object(deployment, "gate", lambda context, gate: sent.append(gate) or result),
+            patch.object(deployment, "router_urls", lambda: bases),
+        ):
             context = SimpleNamespace(stage="router-start", directory=self.root / "attempt")
             deployment._host_http(context, "readmit", "readmit", "120", "n2")  # type: ignore[arg-type]
         [gate] = sent
+        return list(gate.command)
+
+    def _run_check(self, command: list[str]) -> subprocess.CompletedProcess[str]:
+        """Run a router-check command: its `control` wait runs as written, and its action
+        prints what it was called with."""
         tools = self.root / "bin"
-        tools.mkdir()
+        tools.mkdir(exist_ok=True)
         python = tools / "python"
-        # The second router controls the fleet; the first answers 404 to /narwhal/targets.
         python.write_text(
             "#!/bin/sh\n"
-            'if [ "$3" = status ]; then case "$4" in *router-1*) echo 200;; *) echo 404;; esac\n'
-            'else echo "called $3 $4 $5 $6"; fi\n'
+            f'if [ "$3" = control ]; then exec {shlex.quote(sys.executable)} "$@"; fi\n'
+            'echo "called $3 $4 $5 $6"\n'
         )
         python.chmod(stat.S_IRWXU)
-        env = {"PATH": f"{tools}:/usr/bin:/bin"}
-        ran = subprocess.run(gate.command, env=env, capture_output=True, text=True, check=False)
-        self.assertEqual(ran.stdout, f"called readmit {ROUTER_URLS[1]} 120 n2\n")
-        python.write_text("#!/bin/sh\necho 0\n")
-        ran = subprocess.run(gate.command, env=env, capture_output=True, text=True, check=False)
+        env = {"PATH": f"{tools}:/usr/bin:/bin", "PYTHONPATH": os.pathsep.join(sys.path)}
+        return subprocess.run(
+            command, env=env, capture_output=True, text=True, check=False, timeout=60
+        )
+
+    def test_a_router_check_waits_for_the_router_that_claims_a_fresh_lease(self):
+        # The first-start primary serves only once its lease wait ends, seconds after both
+        # pods are ready; the standby answers 503 all along.
+        with (
+            _router(503) as standby,
+            _router(200, after=2.0) as primary,
+        ):
+            ran = self._run_check(self._router_check([primary, standby]))
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        self.assertEqual(ran.stdout, f"called readmit {primary} 120 n2\n")
+
+    def test_a_router_check_refuses_two_routers_that_control_the_fleet(self):
+        with _router(200) as first, _router(200) as second:
+            ran = self._run_check(self._router_check([first, second]))
+        self.assertEqual(ran.returncode, 1)
+        self.assertNotIn("called", ran.stdout)
+        self.assertIn(f"narwhal-host: {first} and {second} all answer", ran.stderr)
+
+    def test_a_router_check_names_what_each_router_answered_when_none_controls(self):
+        with _router(503) as standby, patch.object(kubernetes_target, "CONTROL_SECONDS", 1):
+            ran = self._run_check(self._router_check([standby, "http://127.0.0.1:9"]))
         self.assertEqual(ran.returncode, 1)
         self.assertIn("narwhal-host: no router controls the fleet", ran.stderr)
+        self.assertIn(f"{standby} answered HTTP 503", ran.stderr)
+        self.assertIn("http://127.0.0.1:9 answered nothing", ran.stderr)
 
     def test_each_engine_pod_is_pinned_to_the_node_discovery_measured(self):
         self.rig.misplace = {"engine-2": "gpu-c"}
@@ -1570,6 +1639,87 @@ class ControlTokenTests(KubernetesTest):
             self.assertTrue(any(message in e["message"] for e in result["errors"]), result)
 
 
+class TransportTests(unittest.TestCase):
+    """Which KV transport a Kubernetes fleet's engines take, and what each needs."""
+
+    def env(self, nodes: tuple[str, ...], **values: str) -> dict[str, str]:
+        found = {f"NARWHAL_NODE_{n}_KUBERNETES_NODE": node for n, node in enumerate(nodes, 1)}
+        return {**found, **values}
+
+    def problems(self, env: dict[str, str]) -> list[str]:
+        env = kubernetes_target.target_env(env)
+        return kubernetes_target.transport_problems(env, kubernetes_target.engine_nodes(env))
+
+    def test_engines_on_one_node_take_ucx_tcp_and_need_no_rdma_resource(self):
+        # As on one SSH host: KV between the node's engine pods needs no HCA and no counters.
+        env = kubernetes_target.target_env(self.env(("gpu-a", "gpu-a")))
+        self.assertNotIn("NARWHAL_TRANSFER_TRANSPORT", env)
+        self.assertEqual(self.problems(self.env(("gpu-a", "gpu-a"))), [])
+
+    def test_engines_on_several_nodes_take_ucx_rdma_unless_the_fleet_names_ucx_tcp(self):
+        several = self.env(("gpu-a", "gpu-b"))
+        env = kubernetes_target.target_env(several)
+        self.assertEqual(env["NARWHAL_TRANSFER_TRANSPORT"], "ucx_rdma")
+        self.assertEqual(
+            self.problems(several),
+            [f"set {kubernetes_target.RDMA_RESOURCE}; the ucx_rdma engine pods request its HCA"],
+        )
+        rdma = {kubernetes_target.RDMA_RESOURCE: "rdma.example.com/hca"}
+        self.assertEqual(self.problems({**several, **rdma}), [])
+        tcp = {**several, "NARWHAL_TRANSFER_TRANSPORT": "ucx_tcp"}
+        self.assertEqual(kubernetes_target.target_env(tcp)["NARWHAL_TRANSFER_TRANSPORT"], "ucx_tcp")
+        self.assertEqual(self.problems(tcp), [])
+
+    def test_every_engine_takes_one_transport_the_pods_can_run(self):
+        mixed = self.env(
+            ("gpu-a", "gpu-a"),
+            NARWHAL_NODE_1_TRANSFER_TRANSPORT="ucx_rdma",
+            NARWHAL_KUBERNETES_RDMA_RESOURCE="rdma.example.com/hca",
+        )
+        self.assertEqual(
+            self.problems(mixed),
+            [
+                "give every engine one NARWHAL_TRANSFER_TRANSPORT: the engine pods share one "
+                "pod template"
+            ],
+        )
+        unknown = self.env(("gpu-a", "gpu-a"), NARWHAL_TRANSFER_TRANSPORT="ucx_ib")
+        self.assertIn(
+            "engine-1: NARWHAL_TRANSFER_TRANSPORT is ucx_ib, not ucx_rdma or ucx_tcp",
+            self.problems(unknown),
+        )
+
+    def test_a_ucx_tcp_fabric_sample_opens_no_rdma_device(self):
+        target = objects.Fleet(
+            owner=objects.Owner("fleet", "0" * 8, "ns"),
+            narwhal_image="registry.example/narwhal@sha256:" + "a" * 64,
+            state_claim="narwhal-state",
+            fabric_image="registry.example/perftest@sha256:" + "c" * 64,
+        )
+        sample = objects.GateJob(
+            name="fabric-client-1",
+            kind="fabric-client",
+            command=["true"],
+            deadline_seconds=60,
+            keep="deploy/run/jobs/fabric-client",
+            node="node-a",
+            host_network=True,
+            tcp=True,
+        )
+        container = objects.job(target, sample)["spec"]["template"]["spec"]["containers"][0]
+        self.assertNotIn("resources", container)
+        self.assertEqual(container["securityContext"]["capabilities"], {"drop": ["ALL"]})
+        with self.assertRaisesRegex(ValueError, "only a fabric sample runs over TCP"):
+            objects.GateJob(
+                name="preflight-1",
+                kind="preflight",
+                command=["true"],
+                deadline_seconds=60,
+                keep="deploy/run/jobs/preflight",
+                tcp=True,
+            )
+
+
 class InputTests(KubernetesTest):
     def test_each_input_edit_reruns_the_stages_its_fact_names(self):
         self.assertEqual(self.deploy("run")[0], 0)
@@ -1656,6 +1806,11 @@ def edit(name: str, value: str) -> str:
         return value.rsplit(":", 1)[0] + ":" + "9" * 64
     if re.fullmatch(r"[0-9a-f]{64}", value):
         return "9" * 64
+    if name.endswith("TRANSFER_TRANSPORT"):
+        return "ucx_rdma" if value == "ucx_tcp" else "ucx_tcp"
+    if name in (kubernetes_target.RUN_AS_USER, kubernetes_target.RUN_AS_GROUP):
+        # One more would be the sidecar's own user, which the gates may not run as.
+        return str(int(value) + 1000)
     if re.fullmatch(r"[0-9]+-[0-9]+", value):
         low, high = value.split("-")
         return f"{low}-{int(high) + 1}"
@@ -2386,23 +2541,40 @@ class WalkthroughTests(KubernetesTest):
         for name in self.rig.files(entry):
             self.assertEqual((local / name).stat().st_mode & 0o777, 0o644, name)
 
-    def test_only_the_gates_that_read_a_sidecars_attempt_join_its_group(self):
+    def test_every_narwhal_image_gate_runs_as_the_controllers_user_and_group(self):
+        # The sidecars share their published attempts with that primary group, which storage
+        # that ignores a client's supplementary groups, as an NFS server started with
+        # --manage-gids does, honours. No gate runs as the image's own user.
         groups = {}
         for name, job in self.rig.jobs.items():
-            context = job["job"]["spec"]["template"]["spec"].get("securityContext") or {}
-            groups[name] = (job["entry"], context.get("supplementalGroups"))
-        readers = {
-            entry["name"]
-            for entry, _ in groups.values()
-            if entry["kind"] == "sidecar-verify"
-            or (entry["kind"] == "state" and "/fleet-limits/" not in entry["keep"])
-        }
-        self.assertTrue(readers)
-        sidecar = int(self.rig.env.get(kubernetes_target.SIDECAR_USER) or 10002)
-        for name, (_entry, held) in groups.items():
+            spec = job["job"]["spec"]["template"]["spec"]
+            groups[name] = (job["entry"], spec.get("securityContext") or {}, spec)
+        user, group = launch_kubernetes.run_as(self.rig.env)
+        sidecar = launch_kubernetes.sidecar_user(self.rig.env)
+        self.assertNotIn(sidecar, (user, launch_kubernetes.DEFAULT_RUN_AS))
+        narwhal = set()
+        for name, (entry, context, spec) in groups.items():
+            image = spec["containers"][0]["image"]
             with self.subTest(name):
-                self.assertEqual(held, [sidecar] if name in readers else None)
-        for entry, _ in groups.values():
+                self.assertNotIn("supplementalGroups", context)
+                if image == self.rig.env[kubernetes_target.SIDECAR_IMAGE_ENV]:
+                    narwhal.add(entry["kind"])
+                    self.assertEqual(
+                        (context.get("runAsUser"), context.get("runAsGroup")), (user, group)
+                    )
+                else:
+                    # A fabric or discovery gate runs a third-party image, and mounts no
+                    # sidecar's directory.
+                    self.assertNotIn("runAsUser", context)
+                    self.assertFalse(
+                        any(
+                            "/engines/" in m.get("subPath", "")
+                            for m in spec["containers"][0]["volumeMounts"]
+                            if m["mountPath"] != "/narwhal-keep"
+                        )
+                    )
+        self.assertTrue({"sidecar-verify", "state", "engine-check"} <= narwhal, narwhal)
+        for entry, *_ in groups.values():
             if entry["kind"] == "sidecar-verify":
                 # It keeps its check in its own scratch directory, and writes no pod directory.
                 self.assertIn("--into /tmp/narwhal-checks", self.script(entry))
@@ -2504,6 +2676,78 @@ class FailureReportTests(unittest.TestCase):
         )
         self.assertIsNone(kubernetes_target.failure_cause("noise\n"))
 
+    def test_a_failed_profile_names_its_fit_error_not_the_wrappers_exit(self):
+        # `narwhal-profile` names its failure first, then the gate returns its files.
+        output = (
+            "narwhal-profile: profile fleet /narwhal-state/fleet.json: n2: prefill median fit "
+            "error 13.7%, worst point 61.1%\n"
+            "    prefill  12300 tok ->    63.1 ms median\n"
+            "narwhal-file host/fleet.json e30K\n"
+            'narwhal-manifest {"host/fleet.json": {}}\n'
+            "narwhal-gate: sh exited with status 1\n"
+        )
+        self.assertEqual(
+            kubernetes_target.failure_cause(output),
+            "profile fleet /narwhal-state/fleet.json: n2: prefill median fit error 13.7%, "
+            "worst point 61.1%",
+        )
+
+    def test_a_gate_that_died_with_a_traceback_names_its_exception(self):
+        output = (
+            "Traceback (most recent call last):\n"
+            '  File "<string>", line 6, in <module>\n'
+            "PermissionError: [Errno 13] Permission denied: '/narwhal-state/engines/x'\n"
+            "narwhal-manifest {}\n"
+            "narwhal-gate: sh exited with status 1\n"
+        )
+        self.assertEqual(
+            kubernetes_target.failure_cause(output),
+            "PermissionError: [Errno 13] Permission denied: '/narwhal-state/engines/x'",
+        )
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads a directory without permission")
+    def test_a_capture_the_storage_refuses_names_the_path_and_the_likely_cause(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder) / "containers" / "c1"
+            home.mkdir(parents=True)
+            home.parent.chmod(0)
+            try:
+                ran = subprocess.run(
+                    [
+                        sys.executable,
+                        "-c",
+                        kubernetes_target._PUBLISHED,
+                        str(home),
+                        str(Path(folder) / "out"),
+                        "5",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=60,
+                )
+            finally:
+                home.parent.chmod(0o700)
+        self.assertEqual(ran.returncode, 1)
+        self.assertNotIn("Traceback", ran.stderr)
+        cause = kubernetes_target.failure_cause(ran.stderr)
+        assert cause is not None
+        self.assertIn(f"{home / 'published-attestation.json'}: permission denied", cause)
+        self.assertIn(f"user {os.getuid()} in group {os.getgid()}", cause)
+        self.assertIn("The attestation sidecar shares its evidence with that group", cause)
+
+    def test_unreadable_gate_json_names_the_gates_last_lines(self):
+        output = "sh: 2: ip: not found\nnarwhal-interfaces \nnarwhal-port-in-use 0035\n"
+        result = kubernetes_target.GateResult("probe-1", Path("/tmp/log"), output, {}, {})
+        with self.assertRaises(kubernetes_target.GateFailed) as raised:
+            kubernetes_target.gate_json(result, "", "interface list", "node-a")
+        message = str(raised.exception)
+        self.assertIn("node-a: Job probe-1 exited 4: its interface list is no JSON", message)
+        self.assertIn("last lines: sh: 2: ip: not found | narwhal-interfaces", message)
+        self.assertNotIn("narwhal-gate", message)
+        with self.assertRaisesRegex(kubernetes_target.GateOutputError, "last lines: oops"):
+            kubernetes_target.gate_files("oops\nnarwhal-manifest {not json\n")
+
     def test_a_failure_names_the_fleet_fields_not_the_ssh_variables(self):
         error = ValueError(
             "Set NARWHAL_RDMA_GID_INDEX or NARWHAL_NODE_2_RDMA_GID_INDEX to the GID index "
@@ -2567,6 +2811,56 @@ def kubernetes_node_kind():
     from tests.deployment.kubernetes_cluster import NODE
 
     return NODE
+
+
+class InterfaceProbeTests(unittest.TestCase):
+    IMAGE = "registry.example/fabric@sha256:" + "a" * 64
+
+    def run_probe(self, tools: Mapping[str, str | None]) -> subprocess.CompletedProcess[str]:
+        """Run the interface probe with only `tools` on the PATH: each a script's body, or
+        None for the system's own tool."""
+        with tempfile.TemporaryDirectory() as folder:
+            bin_dir = Path(folder)
+            for name, body in tools.items():
+                path = bin_dir / name
+                if body is None:
+                    found = shutil.which(name)
+                    assert found is not None
+                    path.symlink_to(found)
+                else:
+                    path.write_text("#!/bin/sh\n" + body)
+                    path.chmod(stat.S_IRWXU)
+            script = kubernetes_target.interface_script("fabric0", self.IMAGE)
+            return subprocess.run(
+                ["/bin/sh", "-c", "set -eu\n" + script],
+                env={"PATH": str(bin_dir)},
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=60,
+            )
+
+    def test_a_fabric_image_without_ip_fails_naming_the_tool_and_the_image(self):
+        ran = self.run_probe({"tr": None, "cat": None})
+        self.assertEqual(ran.returncode, 1)
+        self.assertNotIn("narwhal-interfaces", ran.stdout)
+        self.assertEqual(
+            kubernetes_target.failure_cause(ran.stderr),
+            f"the fabric image {self.IMAGE} has no ip; build it with the iproute2 package",
+        )
+
+    def test_a_failed_ip_stops_the_probe_before_it_prints(self):
+        ran = self.run_probe({"tr": None, "cat": None, "ip": "echo broken >&2; exit 2\n"})
+        self.assertNotEqual(ran.returncode, 0)
+        self.assertNotIn("narwhal-interfaces", ran.stdout)
+
+    def test_the_probe_prints_the_addresses_on_one_line(self):
+        ran = self.run_probe(
+            {"tr": None, "cat": None, "ip": 'printf \'[{"ifname":\\n"fabric0"}]\\n\'\n'}
+        )
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        self.assertIn('narwhal-interfaces [{"ifname":"fabric0"}]\n', ran.stdout)
+        self.assertTrue(ran.stdout.endswith(f"{kubernetes_target.LISTENING_DONE}\n"))
 
 
 if __name__ == "__main__":

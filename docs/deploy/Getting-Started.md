@@ -10,7 +10,7 @@ This page takes a fleet from hosts with nothing of Narwhal's on them to a servin
 | --- | --- | --- |
 | One SSH host | Two or more engines on one host, each with its own GPUs | One router on the same host, with no failover |
 | Several SSH hosts | Engines on two or more hosts | A primary and a standby router on two hosts, behind HAProxy, with a shared lease. Or one router, with no failover |
-| One Kubernetes node | Two or more engine pods on one node, each with its own GPUs, HCA and ports | A router pair, both on that node |
+| One Kubernetes node | Two or more engine pods on one node, each with its own GPUs and ports, sending KV over TCP | A router pair, both on that node |
 | Several Kubernetes nodes | Engine pods on two or more nodes | A router pair on two different nodes |
 
 The SSH layouts share every step below; the inputs file is where they differ. The Kubernetes layouts are at the [end of the page](#deploying-on-kubernetes).
@@ -237,10 +237,10 @@ On Kubernetes, a `NarwhalFleet` resource holds what `.env` holds on SSH hosts, a
 The cluster admin provides:
 
 - Kubernetes 1.30 or later, and `helm` and `kubectl` on the workstation.
-- A GPU device plugin and an RDMA device plugin on every engine node, which hand each engine pod its GPUs and one HCA under the resource names the fleet gives. On each engine node, the RDMA resource must hold only the HCA the engines send KV through, and the engine pods and the fabric Jobs must be able to hold it at once, as [Cluster requirements](Kubernetes.md#cluster-requirements) describes.
-- A ReadWriteMany storage class for the state volume, a storage class for the routers' volumes, and a PersistentVolumeClaim in the namespace that serves the staged checkpoint.
+- A GPU device plugin on every engine node, and on several nodes an RDMA device plugin, which hand each engine pod its GPUs and one HCA under the resource names the fleet gives. On each engine node, the RDMA resource must hold only the HCA the engines send KV through, and the engine pods and the fabric Jobs must be able to hold it at once, as [Cluster requirements](Kubernetes.md#cluster-requirements) describes.
+- A ReadWriteMany storage class for the state volume that keeps the user and group of each file, a storage class for the routers' volumes, and a PersistentVolumeClaim in the namespace that serves the staged checkpoint. [Cluster requirements](Kubernetes.md#cluster-requirements) says what the state volume's storage must honour.
 - A network plugin that enforces NetworkPolicy.
-- The engine image, a Narwhal image built from the repository's `Dockerfile`, an HAProxy image, an image with `ib_write_bw` for the fabric Jobs, and Prometheus and Grafana images, in a registry the nodes pull from, each pinned by digest. Narwhal publishes no image. Any image with perftest's `ib_write_bw` serves for the fabric Jobs, such as one built `FROM ubuntu:24.04` with `apt-get install -y perftest`. `make observe` pins Prometheus v3.14.0 and Grafana 13.2.1. [Needs verification: the HAProxy version the router pair is tested with]
+- The engine image, a Narwhal image built from the repository's `Dockerfile`, an HAProxy image, an image with `ib_write_bw` for the fabric Jobs, and Prometheus and Grafana images, in a registry the nodes pull from, each pinned by digest. Narwhal publishes no image. Any image with perftest's `ib_write_bw` and iproute2's `ip` serves for the fabric Jobs, such as one built `FROM ubuntu:24.04` with `apt-get install -y perftest iproute2`. The fabric probe Jobs of `discover` run `ip` from the same image. `make observe` pins Prometheus v3.14.0 and Grafana 13.2.1. [Needs verification: the HAProxy version the router pair is tested with]
 
 The model volume can also be a `hostPath`, `nfs` or `csi` volume once the admin allows it in the narwhal chart's values, as the [CRD chart](https://github.com/athrael-soju/Narwhal/blob/main/deploy/helm/narwhal-crds/README.md) describes.
 
@@ -340,11 +340,11 @@ fleet:
     key: token
 ```
 
-`images.narwhal` is the Narwhal image the controller runs, and the routers, gate Jobs and sidecars it makes run it too; the fleet names only the engine, HAProxy and fabric images. Each node's `fabricInterface` is the interface on the node that carries KV, since the engine pods run on the host network. On Kubernetes every engine transfers KV over `ucx_rdma`, and `NARWHAL_TRANSFER_NET_DEVICES` names the HCA and port, the HCA the RDMA resource holds on each node; give an engine whose node names its HCA differently its own `NARWHAL_NODE_<n>_TRANSFER_NET_DEVICES`. Discovery refuses a `ucx_rdma` engine without `NARWHAL_TRANSFER_DEVICES`, although each pod opens the HCA its RDMA resource hands it. `fabric-budget` needs `rdma.gidIndex` and `rdma.roceMode` for each engine; [Fabric qualification inputs](../configuration/04-Deployment-Inputs.md#fabric-qualification-inputs) shows how to read them.
+`images.narwhal` is the Narwhal image the controller runs, and the routers, gate Jobs and sidecars it makes run it too; the fleet names only the engine, HAProxy and fabric images. Each node's `fabricInterface` is the interface on the node that carries KV, since the engine pods run on the host network. Engines on several nodes transfer KV over `ucx_rdma` unless the fleet sets `NARWHAL_TRANSFER_TRANSPORT` to `ucx_tcp`, and `NARWHAL_TRANSFER_NET_DEVICES` names the HCA and port, the HCA the RDMA resource holds on each node; give an engine whose node names its HCA differently its own `NARWHAL_NODE_<n>_TRANSFER_NET_DEVICES`. Discovery refuses a `ucx_rdma` engine without `NARWHAL_TRANSFER_DEVICES`, although each pod opens the HCA its RDMA resource hands it. `fabric-budget` needs `rdma.gidIndex` and `rdma.roceMode` for each engine; [Fabric qualification inputs](../configuration/04-Deployment-Inputs.md#fabric-qualification-inputs) shows how to read them.
 
 On nodes whose default container runtime exposes no GPUs, name the GPU RuntimeClass in both places: the chart's `runtimeClassNames` allows it, and `engines.resources.runtimeClassName` uses it. Leave both out where the default runtime exposes the GPUs.
 
-Compute `treeSha256` on a node that sees the checkpoint, as [Staging and identifying the checkpoint](01-Discover.md#staging-and-identifying-the-checkpoint) shows for a host. For a `hostPath` model volume, also set `modelVolumeSources: [hostPath]` and `modelHostPathPrefixes: ["<parent directory>"]` in the values, which allow it. Without GPU IDs, each engine takes every GPU of its node; add `NARWHAL_GPU_IDS` to `engines.launch` to give it fewer, and `NARWHAL_NODE_<n>_GPU_IDS` to engines that share a node. The profiling, calibration and fabric values are the starting points of the SSH inputs above, and the [NarwhalFleet reference](NarwhalFleet.md) lists every field.
+Compute `treeSha256` on a node that sees the checkpoint, as [Staging and identifying the checkpoint](01-Discover.md#staging-and-identifying-the-checkpoint) shows for a host. For a `hostPath` model volume, also set `modelVolumeSources: [hostPath]` and `modelHostPathPrefixes: ["<parent directory>"]` in the values, which allow it. Without GPU IDs, each engine takes every GPU of its node; add `NARWHAL_GPU_IDS` to `engines.launch` to give it fewer, and `NARWHAL_NODE_<n>_GPU_IDS` to engines that share a node. The profiling, calibration and fabric values are the starting points of the SSH inputs above, and the [NarwhalFleet reference](NarwhalFleet.md) lists every field. If `profile` fails with a prefill fit error, as a small model can, drop the short lengths from `fleet.profiling.prefillLens`, such as to `[1024, 1300, 2300, 4096, 4300, 8192, 8300, 12300]`, as [Profiling idle engines](06-Profile-and-Preflight.md#profiling-idle-engines) describes.
 
 ### Installing and following the fleet
 
@@ -398,20 +398,14 @@ To stop the fleet and keep its volumes, set `fleet.stopped: true` in the values 
 
 On several nodes, each entry of `fleet.engines.nodes` names the node its engine runs on, and a topology spread constraint keeps the two router pods on different nodes whenever more than one node can take them, so losing one node leaves a router. The values file above is that layout.
 
-On one node, the routers both run on that node, and both entries of `fleet.engines.nodes` name it. Engine pods run on the node's host network, so the second engine takes its own ports, as `NARWHAL_NODE_2_ENGINE_PORT` and its neighbours do on one SSH host, and each engine takes its own GPUs. The node needs a GPU share from the GPU device plugin for each engine, and both engines send KV through the one HCA the RDMA resource holds there. Replace `nodes` in the values file above, and add the GPU IDs to `launch`:
+On one node, the routers both run on that node, and both entries of `fleet.engines.nodes` name it. Engine pods run on the node's host network, so the second engine takes its own ports, as `NARWHAL_NODE_2_ENGINE_PORT` and its neighbours do on one SSH host, and each engine takes its own GPUs. The engines send KV to each other over `ucx_tcp` through the node's network, as engines on one SSH host do, so they request no HCA and need no RDMA device plugin. Replace `nodes` in the values file above, set `launch` to the transport and the GPU IDs, and leave out `engines.resources.rdma`:
 
 ```yaml
     nodes:
       - node: <node-a>
         fabricInterface: <interface>
-        rdma:
-          gidIndex: <GID index>
-          roceMode: <v2, v1 or infiniband>
       - node: <node-a>
         fabricInterface: <interface>
-        rdma:
-          gidIndex: <GID index>
-          roceMode: <v2, v1 or infiniband>
         ports:
           engine: 8002
           attestation: 9002
@@ -419,15 +413,11 @@ On one node, the routers both run on that node, and both entries of `fleet.engin
           ucxTcpPortRange: 20100-20199
     launch:
       - name: NARWHAL_TRANSFER_TRANSPORT
-        value: ucx_rdma
-      - name: NARWHAL_TRANSFER_NET_DEVICES
-        value: mlx5_0:1
-      - name: NARWHAL_TRANSFER_DEVICES
-        value: '["/dev/infiniband/uverbs0"]'
+        value: ucx_tcp
       - name: NARWHAL_NODE_1_GPU_IDS
         value: "0"
       - name: NARWHAL_NODE_2_GPU_IDS
         value: "1"
 ```
 
-The device plugin picks which GPUs each pod gets, so the GPU IDs set how many each engine takes. The engines transfer KV between them through that HCA, with `UCX_SHM_DEVICES=none` and no `cuda_ipc`, and with no second node there is no fabric edge for `fabric-edge` to measure. The controller refuses a fleet whose engines on one node share a port. Preflight then checks that same-node KV crosses the HCA by reading its `port_xmit_data` counter, so the node needs readable port counters, as [Cluster requirements](Kubernetes.md#cluster-requirements) lists. [Needs verification: task 22, on a live one-node cluster]
+The device plugin picks which GPUs each pod gets, so the GPU IDs set how many each engine takes. Each engine runs with `UCX_TLS=tcp,sm,self,cuda_copy` and `UCX_SHM_DEVICES=none`: GPU IPC (`cuda_ipc`) between pods needs the host's IPC namespace, which the admission policy refuses, and the pods share no memory. With no second node there is no fabric edge for `fabric-edge` to measure. The controller refuses a fleet whose engines on one node share a port. The sidecars publish no HCA, so preflight's `hca` gate does not apply and the node needs no readable HCA port counters, which many nodes cannot expose. `ucx_rdma` on one node still works where the node's counters are readable, as [Cluster requirements](Kubernetes.md#cluster-requirements) lists. [Needs verification: task 22, on a live one-node cluster]

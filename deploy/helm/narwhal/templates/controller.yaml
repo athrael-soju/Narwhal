@@ -4,6 +4,11 @@ Role holds only the verbs the controller uses, and its ClusterRole only reads no
 CRD. It has no verb on Secrets, RBAC or pods/exec. The pod mounts no ServiceAccount token
 itself; the controller container alone mounts a projected one.
 */ -}}
+{{- /* The users every other Narwhal pod runs as: the controller's, which its routers and gate
+Jobs also run as, and the Narwhal image's own. */ -}}
+{{- if has (int .Values.sidecarUser) (list (int .Values.controller.runAsUser) 10001) }}
+{{- fail "sidecarUser must differ from controller.runAsUser and from 10001, the Narwhal image's own user: the controller, its routers and its gate Jobs run as a Narwhal user, and would read the attestation sidecars' private files" }}
+{{- end }}
 {{- $name := include "narwhal.controller" . }}
 {{- $lease := include "narwhal.fleet.controllerLease" . }}
 {{- $settings := dict

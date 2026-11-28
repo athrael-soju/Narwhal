@@ -135,6 +135,18 @@ kubectl create rolebinding <account>-pods --namespace <namespace> \
 kubectl create token <account> --namespace <namespace> --duration 8h
 ```
 
+Write the token into a kubeconfig of its own, with the cluster's API server and CA, and point `KUBECONFIG` at it:
+
+```bash
+kubectl config set-cluster <cluster> --server https://<api server>:6443 \
+  --certificate-authority <ca.crt> --embed-certs --kubeconfig ws.kubeconfig
+kubectl config set-credentials <account> --token <token> --kubeconfig ws.kubeconfig
+kubectl config set-context <account> --cluster <cluster> --user <account> \
+  --namespace <namespace> --kubeconfig ws.kubeconfig
+kubectl config use-context <account> --kubeconfig ws.kubeconfig
+export KUBECONFIG=$PWD/ws.kubeconfig
+```
+
 The API server may give the token a shorter life than `--duration` asks for. Create a new one when it expires.
 
 ## Host keys and time limits

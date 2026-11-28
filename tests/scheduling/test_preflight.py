@@ -896,6 +896,57 @@ class PreflightTests(unittest.IsolatedAsyncioTestCase):
                 await transfer.gate_hca(self.cfg, {"e0", "e3"}, report, transport)
             self.assertEqual(len(report.failed), 2, named)
 
+    async def test_a_one_node_ucx_tcp_fleet_passes_the_hca_gate_with_no_hca_readings(self):
+        # ucx_tcp engines send KV over the node's network: their sidecars publish no HCA port,
+        # so preflight needs no HCA counters, which a node in a container may not expose.
+        def sidecar(request):
+            self.assertEqual(request.url.path, "/v1/hca")
+            return httpx.Response(404, json={"detail": "Not Found"})
+
+        report = Report()
+        with redirect_stdout(io.StringIO()) as printed:
+            ports = await transfer.gate_hca(
+                self.cfg, {"e0", "e3"}, report, httpx.MockTransport(sidecar)
+            )
+        self.assertEqual((ports, report.failed), ({}, []))
+        self.assertEqual(printed.getvalue(), "")
+
+    async def test_a_mixed_layout_still_needs_the_counters_of_its_same_node_pair(self):
+        # Two ucx_rdma engines share node-a and a third runs on node-b: the pair on node-a
+        # still needs readable counters, and the engine on node-b needs none.
+        missing = "/sys/class/infiniband/mlx5_0/ports/1/counters/port_xmit_data: missing"
+        third = replace(
+            self.cfg.engines[-1],
+            iid="e4",
+            url="http://engine-4.invalid:8000",
+            attestation_url="http://engine-4.invalid:8001/v1/attestation",
+        )
+        self.cfg.engines.append(third)
+        hosts = {"engine-0.invalid": "node-a", "engine-3.invalid": "node-a"}
+
+        def sidecar(request):
+            host = request.url.host
+            reading = {"device": "mlx5_0", "port": 1, "boot_id": "shared"}
+            if host in hosts:
+                reading.update(host=hosts[host], port_xmit_data=None, counter_error=missing)
+            else:
+                reading.update(host="node-b", port_xmit_data=7)
+            return httpx.Response(200, json=reading)
+
+        report = Report()
+        with redirect_stdout(io.StringIO()):
+            ports = await transfer.gate_hca(
+                self.cfg, {"e0", "e3", "e4"}, report, httpx.MockTransport(sidecar)
+            )
+        self.assertEqual(set(ports), {"e4"})
+        self.assertEqual(len(report.failed), 2, report.failed)
+        for iid, peer in (("e0", "e3"), ("e3", "e0")):
+            self.assertIn(
+                f"{iid} HCA mlx5_0:1 counters are unreadable, and its same-host KV with {peer} "
+                f"needs them: {missing}",
+                report.failed,
+            )
+
     async def test_consume_requires_same_host_kv_to_cross_the_producer_hca(self):
         connector = NixlConnector()
         result = connector.prefill_result(

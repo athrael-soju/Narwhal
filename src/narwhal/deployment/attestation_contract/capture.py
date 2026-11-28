@@ -270,9 +270,9 @@ def refuse_published(home: Path) -> None:
 
 
 def _share(path: Path, mode: int, *, directory: bool) -> None:
-    """Give `path` to the sidecar's group at `mode`, through a descriptor opened without
-    following a link: the engine container can write the pod's directory, so a link there is
-    refused, not followed."""
+    """Give `path` to the sidecar's primary group at `mode`, through a descriptor opened
+    without following a link: the engine container can write the pod's directory, so a link
+    there is refused, not followed."""
     flags = os.O_RDONLY | os.O_NOFOLLOW | (os.O_DIRECTORY if directory else os.O_NONBLOCK)
     try:
         descriptor = os.open(path, flags)
@@ -316,12 +316,15 @@ def holding(attempt: Path, secrets: Collection[str]) -> list[str]:
 
 
 def share(home: Path, attempt: Path, secrets: Collection[str] = ()) -> None:
-    """Let the sidecar's own group read a pod's attempt, and nothing else of the sidecar's.
+    """Let the sidecar's primary group read a pod's attempt, and nothing else of the sidecar's.
 
-    The gate Jobs that copy and verify the published attempt run with that group as a
-    supplementary one; the engine container, and any other user, reads none of it. An attempt
-    whose files still hold the engine's key or the routers' token is not shared: the sidecar
-    records why beside the attempts, for the gates to report, and the capture fails.
+    The sidecar runs as its own user with the gate Jobs' primary group as its own, so the gates
+    that copy and verify the published attempt read it through their primary group, which
+    storage that ignores a client's supplementary groups still honours. The engine container,
+    and any other user, reads none of it; everything the sidecar does not share stays private
+    to its user. An attempt whose files still hold the engine's key or the routers' token is
+    not shared: the sidecar records why beside the attempts, for the gates to report, and the
+    capture fails.
     """
     for folder in (home.parent, home, home / ATTEMPTS):
         _share(folder, 0o750, directory=True)
@@ -342,7 +345,7 @@ def share(home: Path, attempt: Path, secrets: Collection[str] = ()) -> None:
 
 def publish(home: Path, attempt: Path, *, shared: bool = False) -> Path:
     """Name `attempt` in `home`, unless another attempt published first. A `shared` record
-    is readable by the sidecar's group, as `share` leaves the attempt."""
+    is readable by the sidecar's primary group, as `share` leaves the attempt."""
     if attempt.parent != home / ATTEMPTS or ATTEMPT_NAME.fullmatch(attempt.name) is None:
         raise ValueError(f"{attempt} is not a capture attempt of {home}")
     destination = home / PUBLISHED

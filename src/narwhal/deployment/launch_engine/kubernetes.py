@@ -11,11 +11,15 @@ judges the probe output again and writes checked.json.
 The attestation sidecar runs in the Narwhal image beside the engine container. The pod shares
 its process namespace, so the sidecar binds the engine process to its container, and it reads
 the launch directory that checked its pod from the state volume. It runs as its own non-root
-user, `NARWHAL_KUBERNETES_SIDECAR_USER`. The engine and runtime-check containers keep only
-IPC_LOCK, under the RuntimeDefault seccomp profile unless the launch runs unconfined, so the
-engine can neither reach the sidecar's files through /proc nor rewrite the evidence the
-sidecar writes. The checkpoint init container hands the pod's directory of the state volume to
-the sidecar's user.
+user, `NARWHAL_KUBERNETES_SIDECAR_USER`, which differs from the user the controller and its
+gate Jobs run as, `NARWHAL_KUBERNETES_RUN_AS_USER`. Its primary group is theirs,
+`NARWHAL_KUBERNETES_RUN_AS_GROUP`: it shares the attempt it publishes with that group, which
+storage that ignores a client's supplementary groups still honours, and keeps everything else
+private to its user. The engine and runtime-check containers run as root, user and group 0,
+whatever the engine image sets, and keep only IPC_LOCK, under the RuntimeDefault seccomp
+profile unless the launch runs unconfined, so the engine can neither reach the sidecar's
+files, token or key through /proc nor rewrite the evidence the sidecar writes. The checkpoint
+init container hands the pod's directory of the state volume to the sidecar's user.
 
 The engine API key stays in its Secret. The launch names the Secret, and the pod spec gives the
 key to the containers that call the engine, the engine and the sidecar, by `secretKeyRef`, so
@@ -58,9 +62,19 @@ API_KEY_SECRET_ENV = "NARWHAL_KUBERNETES_API_KEY_SECRET"
 SERVICE_ACCOUNT_ENV = "NARWHAL_KUBERNETES_SERVICE_ACCOUNT"
 SIDECAR_IMAGE_ENV = "NARWHAL_KUBERNETES_SIDECAR_IMAGE"
 RUNTIME_CLASS_ENV = "NARWHAL_KUBERNETES_RUNTIME_CLASS"
-# The user and group the attestation sidecar runs as; the chart's settings name it.
+# The user the attestation sidecar runs as; the chart's settings name it.
 SIDECAR_USER_ENV = "NARWHAL_KUBERNETES_SIDECAR_USER"
 DEFAULT_SIDECAR_USER = 10002
+# The user and group the controller and the gate Jobs that read the sidecar's evidence run as,
+# the chart's controller.runAsUser and runAsGroup. The sidecar's primary group is that group.
+RUN_AS_USER_ENV = "NARWHAL_KUBERNETES_RUN_AS_USER"
+RUN_AS_GROUP_ENV = "NARWHAL_KUBERNETES_RUN_AS_GROUP"
+# The Narwhal image's own user and group.
+DEFAULT_RUN_AS = 10001
+# The user and group of the engine, runtime-check and checkpoint containers: root, as the vLLM,
+# SGLang and TensorRT-LLM images run, without the capabilities that pass file modes or reach
+# another user's processes.
+ENGINE_USER = 0
 # Volume sources that serve a staged checkpoint to the pod.
 MODEL_VOLUME_SOURCES = ("persistentVolumeClaim", "hostPath", "nfs", "csi")
 # The pod steps, by file name in the pod-step ConfigMap; the engine's probe reader joins them.
@@ -182,12 +196,39 @@ def pod_files(plan: dict) -> dict[str, Path]:
     return files
 
 
-def sidecar_user(env: Mapping[str, str]) -> int:
-    """The non-root user the attestation sidecar runs as, `DEFAULT_SIDECAR_USER` unless set."""
-    value = env.get(SIDECAR_USER_ENV, "") or str(DEFAULT_SIDECAR_USER)
+def _non_root(env: Mapping[str, str], variable: str, default: int, what: str) -> int:
+    value = env.get(variable, "") or str(default)
     if not re.fullmatch(r"[1-9][0-9]{0,9}", value) or int(value) > 2**31 - 1:
-        raise ValueError(f"set {SIDECAR_USER_ENV} to a non-root user ID")
+        raise ValueError(f"set {variable} to a non-root {what} ID")
     return int(value)
+
+
+def run_as(env: Mapping[str, str]) -> tuple[int, int]:
+    """The non-root user and group the controller and its gate Jobs run as."""
+    return (
+        _non_root(env, RUN_AS_USER_ENV, DEFAULT_RUN_AS, "user"),
+        _non_root(env, RUN_AS_GROUP_ENV, DEFAULT_RUN_AS, "group"),
+    )
+
+
+def sidecar_user(env: Mapping[str, str]) -> int:
+    """The non-root user the attestation sidecar runs as, `DEFAULT_SIDECAR_USER` unless set.
+
+    It may be no user another Narwhal process runs as: neither `NARWHAL_KUBERNETES_RUN_AS_USER`,
+    which the controller, the routers and every gate in the Narwhal image run as, nor the
+    image's own user, `DEFAULT_RUN_AS`. That user would read the sidecar's private files, such
+    as an attempt kept private for holding a credential, and could rewrite its evidence. The
+    engine and runtime-check containers run as root, which a non-root sidecar never is.
+    """
+    user = _non_root(env, SIDECAR_USER_ENV, DEFAULT_SIDECAR_USER, "user")
+    taken = {run_as(env)[0]: RUN_AS_USER_ENV, DEFAULT_RUN_AS: "the Narwhal image's own user"}
+    if user in taken:
+        raise ValueError(
+            f"set {SIDECAR_USER_ENV} to a user other than {user}, {taken[user]}: the "
+            "controller, the routers and the gate Jobs run as a Narwhal user, which would "
+            "read the attestation sidecar's private files"
+        )
+    return user
 
 
 def sidecar_image(env: dict[str, str]) -> str:
@@ -218,7 +259,10 @@ def hca_device(record: dict) -> tuple[str, int]:
 
 def pod_settings(env: dict[str, str], record: dict, plan: dict) -> dict:
     """Return the plan's pod section from the deployment inputs, the launch record and the plan."""
-    gpu, rdma = resource_name(env, GPU_RESOURCE_ENV), resource_name(env, RDMA_RESOURCE_ENV)
+    # A ucx_tcp engine sends KV over the node's network, and so holds no HCA.
+    tcp = record["transfer"]["transport"] == "ucx_tcp"
+    gpu = resource_name(env, GPU_RESOURCE_ENV)
+    rdma = None if tcp else resource_name(env, RDMA_RESOURCE_ENV)
     if gpu == rdma:
         raise ValueError(f"{GPU_RESOURCE_ENV} and {RDMA_RESOURCE_ENV} must name two resources")
     claim = env.get(STATE_CLAIM_ENV, "")
@@ -236,7 +280,7 @@ def pod_settings(env: dict[str, str], record: dict, plan: dict) -> dict:
     if runtime_class and not re.fullmatch(DNS_SUBDOMAIN, runtime_class):
         raise ValueError(f"set {RUNTIME_CLASS_ENV} to a RuntimeClass name, or leave it unset")
     secret = api_key_secret(env)
-    hca, port = hca_device(record)
+    hca, port = (None, None) if tcp else hca_device(record)
     budget = stages.seconds(
         "NARWHAL_STAGE_" + RUNTIME_CHECK_STAGE.upper().replace("-", "_") + "_TIMEOUT_SECONDS",
         stages.seconds("NARWHAL_STAGE_TIMEOUT_SECONDS", 300),
@@ -247,11 +291,15 @@ def pod_settings(env: dict[str, str], record: dict, plan: dict) -> dict:
         "rdma_resource": rdma,
         "hca": hca,
         "hca_port": port,
+        # The UCX devices a ucx_tcp engine sends KV through: its node's fabric interface.
+        **({"net_devices": record["transfer"]["net_devices"]} if tcp else {}),
         "model_volume": model_volume(env),
         "state_claim": claim,
         "service_account": account,
         "sidecar_image": sidecar_image(env),
         "sidecar_user": sidecar_user(env),
+        # The sidecar's primary group, which the gate Jobs that read its evidence run with.
+        "sidecar_group": run_as(env)[1],
         **({"api_key_secret": secret} if secret is not None else {}),
         **({"runtime_class": runtime_class} if runtime_class else {}),
         # Docker's ROCm launch runs the engine without a seccomp filter, as this pod does.
@@ -360,12 +408,18 @@ def pod_spec(run: Path, plan: dict, probe: list[str], maps: tuple[str, str]) -> 
         *events,
     ]
     env = pod_env(run, plan)
-    resources = {
-        "limits": {settings["gpu_resource"]: str(settings["gpus"]), settings["rdma_resource"]: "1"}
-    }
+    limits = {settings["gpu_resource"]: str(settings["gpus"])}
+    if settings["rdma_resource"] is not None:
+        limits[settings["rdma_resource"]] = "1"
+    resources = {"limits": limits}
     profile = "Unconfined" if settings["seccomp_unconfined"] else "RuntimeDefault"
     security = {
         "securityContext": {
+            # Root, whatever user the engine image sets: never the sidecar's user, which would
+            # reach its token and evidence through the shared process namespace, nor a Narwhal
+            # user or group, which reads what the sidecar shares.
+            "runAsUser": ENGINE_USER,
+            "runAsGroup": ENGINE_USER,
             "allowPrivilegeEscalation": False,
             # Docker lifts the engine's locked-memory limit; RDMA memory registration needs it.
             # Without the other capabilities, root in the engine reaches neither the sidecar's
@@ -396,7 +450,8 @@ def pod_spec(run: Path, plan: dict, probe: list[str], maps: tuple[str, str]) -> 
                 "env": env[: len(DOWNWARD_ENV)],
                 "volumeMounts": [*delivered, state(False)],
                 "securityContext": {
-                    "runAsUser": 0,
+                    "runAsUser": ENGINE_USER,
+                    "runAsGroup": ENGINE_USER,
                     "allowPrivilegeEscalation": False,
                     "capabilities": {"drop": ["ALL"], "add": ["CHOWN", "FOWNER"]},
                     "seccompProfile": {"type": "RuntimeDefault"},
@@ -494,9 +549,11 @@ def sidecar(plan: dict, mounts: list[dict]) -> dict:
 
     It mounts the launch directory that checked its pod read-only, writes its attestation in
     the pod's directory of the state volume, and reads the engine process's directory in the
-    engine volume. It runs as its own non-root user, with no capabilities.
+    engine volume. It runs as its own non-root user, with no capabilities, and with the gate
+    Jobs' group as its primary group, which it shares the attempt it publishes with.
     """
     user = plan["kubernetes"]["sidecar_user"]
+    group = plan["kubernetes"]["sidecar_group"]
     launch = {
         "name": "narwhal-state",
         "mountPath": str(LAUNCH_MOUNT),
@@ -523,7 +580,7 @@ def sidecar(plan: dict, mounts: list[dict]) -> dict:
         "volumeMounts": [*mounts, launch, account],
         "securityContext": {
             "runAsUser": user,
-            "runAsGroup": user,
+            "runAsGroup": group,
             "runAsNonRoot": True,
             "allowPrivilegeEscalation": False,
             "capabilities": {"drop": ["ALL"]},
@@ -654,13 +711,20 @@ def check(run: Path, plan: dict, evidence: Path) -> None:
             f"{detail[-1] if detail else 'empty stderr'}; inspect {run / log}"
         )
     device = runtime.get("transfer_device")
-    if (
+    if plan["kubernetes"]["hca"] is None:
+        # A ucx_tcp pod holds no HCA, and sends KV through the interface its plan names.
+        if device != pod.network_device(plan):
+            raise ValueError(
+                f"the runtime record's transfer devices differ from the plan's "
+                f"{plan['kubernetes']['net_devices']}; inspect {run / log}"
+            )
+    elif (
         not isinstance(device, dict)
         or set(device) != {"verbs_device", "hca", "port", "ucx_net_devices"}
         or device["ucx_net_devices"] != f"{device['hca']}:{device['port']}"
     ):
         raise ValueError(f"the runtime record names no allocated HCA; inspect {run / log}")
-    if (device["hca"], device["port"]) != (
+    elif (device["hca"], device["port"]) != (
         plan["kubernetes"]["hca"],
         plan["kubernetes"]["hca_port"],
     ):
