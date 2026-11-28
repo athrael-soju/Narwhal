@@ -33,11 +33,9 @@ def private_path(name: str) -> bool:
             and name.endswith(".json")
             and name != "config/hosts.example.json"
         )
-        or (
-            name.startswith("config/fleet-control.")
-            and name.endswith(".json")
-            and name != "config/fleet-control.example.json"
-        )
+        # The retired fleet control service's private configurations, which name hosts and
+        # hooks, stay unpublishable on a checkout that still holds one.
+        or (name.startswith("config/fleet-control.") and name.endswith(".json"))
         or (
             name.startswith("config/fleet.")
             and name.endswith((".json", ".yaml"))

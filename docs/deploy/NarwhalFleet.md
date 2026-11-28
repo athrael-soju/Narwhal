@@ -366,7 +366,7 @@ Target names which target reads a field: SSH hosts, Kubernetes, or both. A field
 | `spec.ssh` | object | SSH | SSH | SSH hosts only: the hosts, how the workstation reaches them, the router pair, the release they install and the monitoring stack. The fleet controller ignores it. Relative paths are relative to the directory narwhal deploy runs in. API server rule: a router pair needs spec.ssh.loadBalancer and spec.ssh.lease. |
 | `spec.ssh.knownHosts` | string | SSH | Yes | The known-hosts file with the verified key of every host and of the jump host. narwhal deploy checks each key against it and never writes to it. 1 to 4096 characters. |
 | `spec.ssh.jump` | string | SSH |  | The one jump host every connection goes through, an alias or user@host. It authenticates with a key or the SSH agent. At most 253 characters. |
-| `spec.ssh.secretsFile` | string | SSH | Yes | The file that holds the router control token, the engine API key, the fleet control token and the SSH passwords. It must be a regular file the user owns, readable by nobody else, mode 0600 or 0400. 1 to 4096 characters. |
+| `spec.ssh.secretsFile` | string | SSH | Yes | The file that holds the router control token, the engine API key and the SSH passwords. It must be a regular file the user owns, readable by nobody else, mode 0600 or 0400. 1 to 4096 characters. |
 | `spec.ssh.hosts` | list of objects | SSH | Yes | The hosts. Engines, routers and the load balancer that name one host share it. 1 to 67 items. Each item's `name` is unique. |
 | `spec.ssh.hosts[].name` | string | SSH | Yes | The host's name, which engines.nodes[].node and the router fields use. At most 63 characters. |
 | `spec.ssh.hosts[].destination` | string | SSH | Yes | The SSH destination: an alias of your SSH config, user@host, or ssh://user@host:port. At most 253 characters. |
@@ -517,6 +517,13 @@ The controller writes the status; nothing else may.
 | `status.exports[].sha256` | string | The SHA-256 of the pod's log. At most 64 characters. |
 | `status.exports[].size` | integer | The size of the pod's log in bytes. From 0 to 2147483647. |
 | `status.exports[].error` | string | Why the export failed. At most 1024 characters. |
+| `status.fleetRequests` | list of objects | The controller's answers to the latest narwhal.example.com/fleet-request values. At most 4 items. Each item's `nonce` is unique. |
+| `status.fleetRequests[].nonce` | string | The request's nonce. At most 32 characters. |
+| `status.fleetRequests[].verb` | string | The request's verb. One of `status`, `drain`, `readmit`, `reset`. |
+| `status.fleetRequests[].job` | string | The router-check Job's name. At most 63 characters. |
+| `status.fleetRequests[].outcome` | string | The result's outcome. One of `ok`, `degraded`, `refused`, `failed`. |
+| `status.fleetRequests[].result` | string | The result document, as JSON. At most 32768 characters. |
+| `status.fleetRequests[].error` | string | Why the request failed. At most 1024 characters. |
 
 `kubectl get narwhalfleet` prints these columns:
 

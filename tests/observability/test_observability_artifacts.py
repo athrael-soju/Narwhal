@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import hmac
 import json
 import os
 import re
@@ -11,7 +9,6 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from narwhal.fleet_control.config import scrape_token
 from narwhal.observability.stack import artifacts
 from narwhal.observability.stack.make_targets import TargetContract
 
@@ -36,8 +33,6 @@ class MonitoringArtifactTests(unittest.TestCase):
                 expected = {
                     *artifacts.FILES.values(),
                     artifacts.NARWHAL_DASHBOARD,
-                    artifacts.CONTROL_TARGETS,
-                    artifacts.CONTROL_TOKEN_FILE,
                     artifacts.TOOL_TARGETS,
                     "prometheus/targets/router.json",
                     "prometheus/targets/sidecars.json",
@@ -99,8 +94,6 @@ class MonitoringArtifactTests(unittest.TestCase):
                     ),
                     path,
                 )
-        # Prometheus holds the derived scrape token, never the control token itself.
-        self.assertIn("scrape token", documented[artifacts.CONTROL_TOKEN_FILE])
 
     def test_rejects_symlinked_mount_before_changing_external_permissions(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -122,10 +115,9 @@ class OrchestratorDashboardTests(unittest.TestCase):
         self.shipped = artifacts.render_dashboard(
             json.loads((artifacts.BASE / "grafana-narwhal.json").read_text())
         )
-        self.console = "http://127.0.0.1:18020/console"
 
     def test_the_served_dashboard_selects_a_fleet_in_every_query(self):
-        marked = artifacts.narwhal_dashboard(self.shipped, self.console)
+        marked = artifacts.narwhal_dashboard(self.shipped)
         variables = [v["spec"]["name"] for v in marked["spec"]["variables"]]
         self.assertEqual(variables[:2], ["DS_PROMETHEUS", "fleet"])
         expressions = []
@@ -157,108 +149,21 @@ class OrchestratorDashboardTests(unittest.TestCase):
         self.assertFalse(fleet["spec"]["includeAll"])
         self.assertFalse(fleet["spec"]["multi"])
 
-    def test_the_orchestrator_dashboard_marks_fleet_control_activity(self):
-        marked = artifacts.narwhal_dashboard(self.shipped, self.console)
-        scoped = artifacts.scope_to_fleet(self.shipped)
-        shipped = scoped["spec"]["annotations"]
-        annotations = marked["spec"]["annotations"]
-        self.assertEqual(annotations[: len(shipped)], shipped)
-        self.assertEqual(marked["spec"]["elements"], scoped["spec"]["elements"])
-        names = {a["spec"]["name"]: a["spec"] for a in annotations}
-        actions = names["Fleet control actions"]["query"]["spec"]
-        # The markers follow the selected fleet, as the panels do.
-        self.assertEqual(actions["expr"], 'narwhal_control_action_started_ms{fleet=~"$fleet"}')
-        self.assertTrue(actions["useValueForTime"])
-        jobs = names["Load jobs"]["query"]["spec"]
-        self.assertIn('narwhal_control_load_job_running{fleet=~"$fleet"}', jobs["expr"])
-        self.assertFalse(jobs["useValueForTime"])
-        for name in ("Fleet control actions", "Load jobs"):
+    def test_the_dashboard_marks_drains_and_readmissions_for_the_selected_fleet(self):
+        marked = artifacts.narwhal_dashboard(self.shipped)
+        names = {a["spec"]["name"]: a["spec"] for a in marked["spec"]["annotations"]}
+        drains = names["Engine drains"]["query"]["spec"]["expr"]
+        readmissions = names["Engine readmissions"]["query"]["spec"]["expr"]
+        # A drain from any source marks the rising edge of the router's draining gauge, and a
+        # readmission a new recovery or the gauge's falling edge.
+        self.assertIn('narwhal_engine_draining{fleet=~"$fleet",job="narwhal-router"', drains)
+        self.assertIn("narwhal_engine_readmissions_total{fleet=~", readmissions)
+        self.assertIn('"evidence", "operator"', readmissions)
+        for name in ("Engine drains", "Engine readmissions"):
             self.assertEqual((names[name]["enable"], names[name]["hide"]), (True, True))
-        self.assertEqual(len(self.shipped["spec"]["annotations"]), len(shipped))
-
-    def test_the_orchestrator_dashboard_links_to_the_console_in_a_new_tab(self):
-        marked = artifacts.narwhal_dashboard(self.shipped, self.console)
-        shipped = self.shipped["spec"]["links"]
-        links = marked["spec"]["links"]
-        self.assertEqual(links[: len(shipped)], shipped)
-        (link,) = links[len(shipped) :]
-        self.assertEqual(
-            {key: link[key] for key in ("title", "type", "url", "targetBlank")},
-            {"title": "Fleet control", "type": "link", "url": self.console, "targetBlank": True},
-        )
-        self.assertEqual(self.shipped["spec"]["links"], shipped)
-
-    def test_staging_links_the_dashboard_to_the_configured_console(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary) / "mounts"
-            console = artifacts.console_url({artifacts.CONSOLE_URL_ENV: "/fleet-control/console"})
-            artifacts.stage_artifacts(
-                TargetContract(("127.0.0.1:8000",), "127.0.0.1:8000"), console, root=root
-            )
-            staged = json.loads((root / artifacts.NARWHAL_DASHBOARD).read_text())
-            urls = [link["url"] for link in staged["spec"]["links"] if link["type"] == "link"]
-            self.assertEqual(urls, ["/fleet-control/console"])
-
-    def test_control_target_needs_an_http_origin_and_the_token(self):
-        self.assertIsNone(artifacts.control_target({}))
-        target = artifacts.control_target(
-            {
-                artifacts.CONTROL_METRICS_URL_ENV: "http://127.0.0.1:8020",
-                artifacts.CONTROL_TOKEN_ENV: "t" * 32,
-            }
-        )
-        self.assertEqual(target, artifacts.ControlTarget("127.0.0.1:8020", scrape_token("t" * 32)))
-        for env in (
-            {artifacts.CONTROL_METRICS_URL_ENV: "http://127.0.0.1:8020"},
-            {
-                artifacts.CONTROL_METRICS_URL_ENV: "https://127.0.0.1:8020",
-                "NARWHAL_CONTROL_TOKEN": "t",
-            },
-            {artifacts.CONTROL_METRICS_URL_ENV: "http://127.0.0.1", "NARWHAL_CONTROL_TOKEN": "t"},
-        ):
-            with (
-                self.subTest(env=env),
-                self.assertRaisesRegex(ValueError, artifacts.CONTROL_METRICS_URL_ENV),
-            ):
-                artifacts.control_target(env)
-
-    def test_staging_writes_the_control_target_and_token(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary) / "mounts"
-            contract = TargetContract(("127.0.0.1:8000",), "127.0.0.1:8000")
-            artifacts.stage_artifacts(contract, root=root)
-            self.assertEqual(json.loads((root / artifacts.CONTROL_TARGETS).read_text()), [])
-            self.assertEqual((root / artifacts.CONTROL_TOKEN_FILE).read_text(), "")
-            control = artifacts.ControlTarget("127.0.0.1:8020", "t" * 32)
-            artifacts.stage_artifacts(contract, control=control, root=root)
-            self.assertEqual(
-                json.loads((root / artifacts.CONTROL_TARGETS).read_text()),
-                [{"targets": ["127.0.0.1:8020"]}],
-            )
-            self.assertEqual((root / artifacts.CONTROL_TOKEN_FILE).read_text(), "t" * 32)
-
-    def test_monitoring_holds_only_the_scrape_token_of_the_control_token(self):
-        console = "c0" * 32
-        env = {
-            artifacts.CONTROL_METRICS_URL_ENV: "http://127.0.0.1:8020",
-            artifacts.CONTROL_TOKEN_ENV: console,
-        }
-        control = artifacts.control_target(env)
-        assert control is not None
-        self.assertEqual(control.token, scrape_token(console))
-        self.assertEqual(
-            control.token,
-            hmac.new(console.encode(), b"narwhal-metrics-scrape", hashlib.sha256).hexdigest(),
-        )
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary) / "mounts"
-            contract = TargetContract(("127.0.0.1:8000",), "127.0.0.1:8000")
-            artifacts.stage_artifacts(contract, control=control, root=root)
-            self.assertEqual((root / artifacts.CONTROL_TOKEN_FILE).read_text(), control.token)
-            for path in root.rglob("*"):
-                if path.is_file():
-                    with self.subTest(path=str(path.relative_to(root))):
-                        self.assertNotIn(console.encode(), path.read_bytes())
+        self.assertFalse(any("narwhal_control_" in json.dumps(a) for a in names.values()))
+        # The dashboard links to nothing outside Grafana.
+        self.assertEqual(marked["spec"]["links"], self.shipped["spec"]["links"])
 
     def test_tool_target_needs_an_http_origin(self):
         self.assertIsNone(artifacts.tool_target({}))
@@ -312,31 +217,3 @@ class OrchestratorDashboardTests(unittest.TestCase):
             '      - files: ["/etc/prometheus/targets/tools.json"]\n',
             prometheus,
         )
-
-    def test_console_url_defaults_to_the_tunnel_port_and_refuses_unsafe_values(self):
-        self.assertEqual(artifacts.console_url({}), "http://127.0.0.1:18020/console")
-        for value in (
-            "https://[::1]:8443/console",
-            "http://control.example:18020/console",
-            "/fleet-control/console",
-        ):
-            with self.subTest(value=value):
-                self.assertEqual(artifacts.console_url({artifacts.CONSOLE_URL_ENV: value}), value)
-        for value in (
-            "",
-            "javascript:alert(1)",
-            "ftp://127.0.0.1/console",
-            "http://user:secret@127.0.0.1/console",
-            "http://127.0.0.1/console?x=1",
-            "http://127.0.0.1/console#top",
-            'http://127.0.0.1/"><script>',
-            "http:///console",
-            "http://127.0.0.1/con sole",
-            "//control.example/console",
-            "fleet-control/console",
-        ):
-            with (
-                self.subTest(value=value),
-                self.assertRaisesRegex(ValueError, artifacts.CONSOLE_URL_ENV),
-            ):
-                artifacts.console_url({artifacts.CONSOLE_URL_ENV: value})

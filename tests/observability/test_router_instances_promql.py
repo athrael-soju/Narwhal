@@ -325,71 +325,6 @@ class RouterInstanceQueryTests(unittest.TestCase):
             ],
         )
 
-    def test_available_engines_reads_starting_respond_and_no_response(self):
-        times = scrapes(0)
-
-        def series(name: str, iid: str, value: str) -> dict[str, Samples]:
-            labels = f'job="fleet-control",instance="control:8000",iid="{iid}",backend="vllm"'
-            return {f"narwhal_control_engine_{name}{{{labels}}}": dict.fromkeys(times, value)}
-
-        exported = {
-            **series("available", "n1", "0"),
-            **series("starting", "n1", "1"),
-            **series("available", "n2", "1"),
-            **series("starting", "n2", "0"),
-            **series("available", "n3", "0"),
-            **series("starting", "n3", "0"),
-        }
-        older = {**series("available", "n1", "1"), **series("available", "n2", "0")}
-        self.check(
-            exported,
-            [
-                (
-                    panel_query("panel-61", "A"),
-                    60,
-                    {
-                        '{backend="vllm",iid="n1"}': 2,
-                        '{backend="vllm",iid="n2"}': 1,
-                        '{backend="vllm",iid="n3"}': 0,
-                    },
-                )
-            ],
-        )
-        # A fleet control that exports no starting series still lists its engines.
-        self.check(
-            older,
-            [
-                (
-                    panel_query("panel-61", "A"),
-                    60,
-                    {'{backend="vllm",iid="n1"}': 1, '{backend="vllm",iid="n2"}': 0},
-                )
-            ],
-        )
-
-    def test_available_engines_names_why_it_lists_no_engine(self):
-        times = scrapes(0)
-        control = {'up{job="fleet-control",instance="control:8000"}': dict.fromkeys(times, "1")}
-        routed = {**control, **router("r1:8000", 0, LENGTH, {"n1": "prefill"})}
-        unrouted = {
-            **control,
-            'up{job="narwhal-router",instance="r1:8000"}': dict.fromkeys(times, "0"),
-        }
-        query = panel_query("panel-61", "A")
-
-        def readable(value: str) -> dict[str, Samples]:
-            labels = 'job="fleet-control",instance="control:8000"'
-            return {f"narwhal_control_membership_readable{{{labels}}}": dict.fromkeys(times, value)}
-
-        # Every baseline engine is a member, Prometheus cannot scrape the router, fleet control
-        # cannot read the membership, and fleet control is not scraped.
-        self.check({**routed, **readable("1")}, [(query, 60, {"{}": -1})])
-        self.check(routed, [(query, 60, {"{}": -1})])
-        self.check({**unrouted, **readable("1")}, [(query, 60, {"{}": -2})])
-        self.check({**routed, **readable("0")}, [(query, 60, {"{}": -4})])
-        self.check({**unrouted, **readable("0")}, [(query, 60, {"{}": -4})])
-        self.check(engines("n1"), [(query, 60, {"{}": -3})])
-
     def marks(self, layer: str, inputs: dict[str, Samples], step: int, expected: dict):
         """Evaluate `layer` at each `step`, expecting {second: {labels: value}} and no other."""
         query = marker_query(layer, step)
@@ -446,6 +381,33 @@ class RouterInstanceQueryTests(unittest.TestCase):
         )
         self.marks("Narwhal pages", fleet, 15, {75: {mark: 1}})
         self.marks("Narwhal pages", fleet, 60, {120: {mark: 1}})
+
+    def drained(self) -> dict[str, Samples]:
+        """n1 drains from 40 s and is readmitted at 90 s; n2 recovers from an ejection at
+        100 s. The standby r2 mirrors the drain but is not ready, so it marks nothing."""
+        fleet: dict[str, Samples] = {}
+        for instance, ready in (("r1:8000", "1"), ("r2:8000", "0")):
+            labels = f'job="narwhal-router",instance="{instance}"'
+            fleet.update(router(instance, 0, LENGTH, {"n1": "prefill", "n2": "decode"}, ready))
+            fleet[f'narwhal_engine_draining{{{labels},iid="n1"}}'] = {
+                t: "1" if 40 <= t < 90 else "0" for t in scrapes(0)
+            }
+            fleet[
+                f'narwhal_engine_readmissions_total{{{labels},iid="n2",evidence="verification"}}'
+            ] = {t: "1" if t >= 100 else "0" for t in scrapes(0)}
+        return fleet
+
+    def test_a_drain_is_marked_once_when_it_starts(self):
+        fleet = self.drained()
+        self.marks("Engine drains", fleet, 15, {45: {'{iid="n1"}': 1}})
+        self.marks("Engine drains", fleet, 60, {60: {'{iid="n1"}': 1}})
+
+    def test_a_readmission_after_a_drain_or_an_ejection_is_marked(self):
+        fleet = self.drained()
+        operator = '{evidence="operator",iid="n1"}'
+        recovered = '{evidence="verification",iid="n2"}'
+        self.marks("Engine readmissions", fleet, 15, {90: {operator: 0}, 105: {recovered: 1}})
+        self.marks("Engine readmissions", fleet, 60, {120: {operator: 0, recovered: 1}})
 
 
 def marker_query(layer: str, step: int) -> str:

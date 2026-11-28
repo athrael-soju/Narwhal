@@ -37,13 +37,6 @@ scrape_configs:
     file_sd_configs:
       - files: ["/etc/prometheus/targets/sidecars.json"]
     relabel_configs: *fleet
-  # Empty unless NARWHAL_CONTROL_METRICS_URL is set.
-  - job_name: fleet-control
-    authorization:
-      credentials_file: /etc/prometheus/fleet-control-token
-    file_sd_configs:
-      - files: ["/etc/prometheus/targets/fleet-control.json"]
-    relabel_configs: *fleet
   # Empty unless NARWHAL_TOOL_METRICS_URL is set. Up only while narwhal-check or
   # narwhal-profile runs an operation that sends requests to engines.
   - job_name: narwhal-tools

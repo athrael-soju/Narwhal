@@ -24,10 +24,10 @@ Text mode uses the [text-mode exit codes](CLI-Reference.md#text-mode-exit-codes)
 | Status | Exit code | Operation state | Error codes |
 | --- | :--: | --- | --- |
 | `success` | 0 | The requested operation completed | |
-| `failed_gate` | 1 | A preflight, evidence, health, host inspection, engine probe or deployment stage gate rejected the operation, or `narwhal deploy status` found the last run stopped at a failed stage | `gate_failed`, `evidence_gate_failed`, `engine_unhealthy`, `failed_gate` |
+| `failed_gate` | 1 | A preflight, evidence, health, host inspection, engine probe or deployment stage gate rejected the operation, `narwhal deploy status` found the last run stopped at a failed stage, or a router refused a `narwhal fleet` action | `gate_failed`, `evidence_gate_failed`, `engine_unhealthy`, `failed_gate`, `router_refused` |
 | `invalid_input` | 2 | Arguments, configuration, or required inputs failed validation | `invalid_arguments`, `invalid_input`, `input_missing`, `output_exists`, `engine_selection_empty`, `runtime_package_missing` |
-| `degraded` | 3 | Completed with skipped preflight gates, a degraded development instance, a deployment whose recorded process or route no longer holds, or a partial diagnostic bundle | `gates_skipped`, `instance_degraded`, `collection_partial` |
-| `error` | 4 | An operational failure or stage deadline interrupted completion | `permission_denied`, `engine_http_error`, `operation_failed`, `stage_timeout`, `apply_conflict`, `follow_timeout` |
+| `degraded` | 3 | Completed with skipped preflight gates, a degraded development instance, a deployment whose recorded process or route no longer holds, a fleet that differs from its fleet file, or a partial diagnostic bundle | `gates_skipped`, `instance_degraded`, `collection_partial`, `fleet_differs` |
+| `error` | 4 | An operational failure or stage deadline interrupted completion, or no router controls the fleet | `permission_denied`, `engine_http_error`, `operation_failed`, `stage_timeout`, `apply_conflict`, `follow_timeout`, `no_controller` |
 | `interrupted` | 130 | The command received cancellation | `stage_cancelled`, `interrupted` |
 
 Branch on `status`, the error `code`, and the stage recovery data in the error `context`.
@@ -59,6 +59,8 @@ Branch on `status`, the error `code`, and the stage recovery data in the error `
 | `narwhal deploy transfer-measure` | `out`, the measurement directory, and the contents of its `transfer-measure.json`: `prompt_tokens` and `engines` |
 | `narwhal deploy cache-groups` | `out`, the evidence directory, and `groups`, each with its `id`, `representative` and `roles` |
 | `narwhal deploy fabric` | `out`, the evidence directory, and on success the contents of its `fabric.json`: `inputs`, `budgets` and `edges` |
+| `narwhal fleet status` | `action`, `target`, `run`, `at`, `finished_at`, `outcome`, `routers`, each with its `url`, whether it `answered`, `ready`, `control_ready` and `reason`, `router`, the lease holder that answered, `lease` with its `epoch` and `holder`, `membership` with its `generation` and `engines`, each with its `engine`, `role`, `state`, `accepts_new`, `ejected`, `draining`, `quarantined` and `leaving`, and `differences`, each with its `engine` and `difference`, or null without a run directory. On Kubernetes it adds `nonce` and `namespace` |
+| `narwhal fleet drain`, `readmit`, `reset` | `action`, `target`, `run`, `at`, `finished_at`, `outcome`, `router`, `changes`, each with its `engine`, `action`, `outcome`, `router`, `error` and the engine's state `after`, and `differences`, what still differs from the fleet file. On Kubernetes it adds `nonce` and `namespace` |
 | `narwhal config` actions | The `narwhal.effective-config` document |
 | `narwhal diagnostics collect` | `bundle`, `manifest`, `collection_status`, and the `sources` count |
 | `narwhal-engine` actions | `runs`, the launch directories |

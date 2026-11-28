@@ -36,9 +36,6 @@ ROUTER_OPTIONAL = (
     "GRAFANA_BIND_ADDRESS",
     "PROMETHEUS_LISTEN_ADDRESS",
 )
-# The fleet control service's bearer token, from which the monitoring stack derives its scrape
-# token.
-FLEET_CONTROL_TOKEN_ENV = "NARWHAL_CONTROL_TOKEN"
 # Engine hosts run helper snapshots from this directory of the deployment directory.
 HELPER_DIRECTORY = "runs/deployment-tools"
 
@@ -125,10 +122,6 @@ def select_values(
         values["NARWHAL_FLEET"] = "runs/deployment/fleet.json"
         for field in ROUTER_OPTIONAL:
             include(f"NARWHAL_{field}", required=False)
-        # Fleet control runs on the router host, and the monitoring stack the router role
-        # starts scrapes it with this token. Kubernetes runs no fleet control.
-        if not by_reference:
-            include(FLEET_CONTROL_TOKEN_ENV, required=False)
         for engine in fleet["engines"]:
             for field in ("url", "attestation_url"):
                 reference = re.fullmatch(r"\$\{([^}]+)\}", engine.get(field, ""))

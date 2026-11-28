@@ -7,15 +7,19 @@ and optionally one completion. `readmit` waits until a running router serves eac
 engine's new process, readmitting a held engine with the router's control token from
 `NARWHAL_ROUTER_TOKEN`. `overhead` measures the time the router adds
 before the first token while it serves concurrent completions, over several rounds.
-Each prints the files it returns as `narwhal-file <name> <base64>` lines, and a failure's
-cause on standard error after `narwhal-host: `.
+`fleet` runs one `narwhal fleet` request at the router that controls the fleet and returns its
+result document as `result.json`. Each prints the files it returns as
+`narwhal-file <name> <base64>` lines, and a failure's cause on standard error after
+`narwhal-host: `.
 """
 
 from __future__ import annotations
 
 import argparse
+import asyncio
 import base64
 import json
+import os
 import re
 import statistics
 import sys
@@ -25,7 +29,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
-from narwhal.serving.control_token import headers, read_token
+from narwhal.serving.control_token import ROUTER_TOKEN_ENV, headers, read_token, token_problem
 
 CAUSE = "narwhal-host: "
 ROUTES = (
@@ -402,6 +406,38 @@ def readmit(base: str, engines: list[str], seconds: float) -> int:
     return 0
 
 
+def fleet(request: dict[str, Any], bases: list[str]) -> int:
+    """Run one fleet request at the router of `bases` that controls the fleet, and return its
+    result document. The request holds `verb`, `engines`, `deadline_s`, `timeout_s` and, for
+    `status` and `reset`, the fleet file's `fleet_engines`. Its actions carry the control token
+    from `NARWHAL_ROUTER_TOKEN`; a status needs none."""
+    from narwhal.fleet import actions
+    from narwhal.fleet.routers import RouterClient
+
+    verb = str(request["verb"])
+    token = os.environ.get(ROUTER_TOKEN_ENV, "")
+    if verb != "status" or not token_problem(token):
+        token = read_token()
+    timeout = float(request["timeout_s"])
+
+    async def run() -> dict[str, Any]:
+        async with RouterClient(
+            bases, timeout_s=timeout, headers=headers(token) if token else None
+        ) as client:
+            return await actions.perform(
+                verb,
+                client,
+                engines=[str(iid) for iid in request.get("engines") or []],
+                fleet_engines=request.get("fleet_engines"),
+                deadline_s=request.get("deadline_s"),
+                timeout_s=timeout,
+                env=os.environ,
+            )
+
+    _emit("result.json", json.dumps(asyncio.run(run()), sort_keys=True).encode())
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -429,6 +465,9 @@ def main(argv: list[str] | None = None) -> int:
     readmitted.add_argument("base")
     readmitted.add_argument("seconds", type=float)
     readmitted.add_argument("engines", nargs="*", metavar="IID[=START]")
+    requested = commands.add_parser("fleet")
+    requested.add_argument("--request", required=True, help="the fleet request, as JSON")
+    requested.add_argument("bases", nargs="+", metavar="BASE")
     args = parser.parse_args(argv)
     try:
         if args.command == "wait":
@@ -449,6 +488,8 @@ def main(argv: list[str] | None = None) -> int:
             )
         if args.command == "responses":
             return responses(args.base.rstrip("/"), args.completion, serving=args.serving)
+        if args.command == "fleet":
+            return fleet(json.loads(args.request), [base.rstrip("/") for base in args.bases])
         return readmit(args.base.rstrip("/"), args.engines, args.seconds)
     except (OSError, ValueError) as error:
         return _fail(str(error))

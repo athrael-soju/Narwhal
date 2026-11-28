@@ -185,4 +185,4 @@ Before you change an admission, queue, retry or in-flight setting, read [Choosin
 
 ## Validating recovery
 
-Run the [release validation drills](operate/05-Release-Drills.md#validating-every-release).
+Run the [release validation drills](operate/05-Release-Drills.md#validating-every-release). To reproduce an engine that stops answering without ending its process, freeze its container with `docker pause`, as the [frozen engine drill](operate/05-Release-Drills.md#frozen-engine-drill) describes, and check the recovery with `narwhal fleet status`.

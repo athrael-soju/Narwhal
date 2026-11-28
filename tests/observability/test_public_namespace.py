@@ -4,15 +4,12 @@ import re
 import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 
 import httpx
 
 from narwhal.backends import load as load_backend
 from narwhal.config import SLO, EngineSpec, FleetConfig
 from narwhal.contracts import METRICS, current
-from narwhal.fleet_control.engines import Availability, AvailableEngine
-from narwhal.fleet_control.signals import metrics as control_metrics
 from narwhal.observability.metrics.deployment import render_deployment
 from narwhal.observability.restarts import render_restarts
 from narwhal.observability.stack.artifacts import render_dashboard
@@ -412,14 +409,9 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
     async def test_dashboard_and_alert_queries_name_exported_metrics(self):
         response = await self.client.get("/metrics")
         exported = set()
-        # The fleet control service exports the dashboard's narwhal_control_* series.
-        control = control_metrics(
-            SimpleNamespace(session=None, jobs=None, status=lambda: {"in_progress": None}),
-            Availability((AvailableEngine("e1", "vllm", True, True),)),
-        )
         # A router with a deployment status exports its series, and a sidecar its restarts.
         deployment = "\n".join([*render_deployment({}), *render_restarts({}, {})])
-        exposition = response.text + ToolActivity("preflight").render() + control + deployment
+        exposition = response.text + ToolActivity("preflight").render() + deployment
         for name, kind in re.findall(r"^# TYPE (\S+) (\w+)$", exposition, re.M):
             exported.add(name)
             if kind == "histogram":

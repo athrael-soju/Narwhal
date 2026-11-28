@@ -4,7 +4,7 @@ description: Convert public LLM inference traces to replay files and find the hi
 
 # Shifting-demand traces
 
-`tools/measurement/trace_convert.py` converts a public LLM inference trace to a `mooncake_trace` JSONL file. AIPerf replays the file at its recorded arrival times, as a [`timestamped_trace`](../operate/fleet-control/09-Configuration-Reference.md#workloads) load job or as a [benchmark runner](05-Benchmark-Runner.md) point. The benchmark runner scores each replay and reports, for each trace, the highest offered rate at which a set share of requests meets both the TTFT and TPOT SLOs.
+`tools/measurement/trace_convert.py` converts a public LLM inference trace to a `mooncake_trace` JSONL file. AIPerf replays the file at its recorded arrival times as a [benchmark runner](05-Benchmark-Runner.md) point. The benchmark runner scores each replay and reports, for each trace, the highest offered rate at which a set share of requests meets both the TTFT and TPOT SLOs.
 
 ## Source traces
 

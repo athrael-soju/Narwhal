@@ -246,6 +246,9 @@ ROUTER_SECONDS = 600
 # How long a router-check Job waits for one router of the pair to control the fleet, within
 # the Job's own limit: a router that claims a fresh Lease waits a lease duration to serve.
 CONTROL_SECONDS = 180
+# How long a fleet request's action may take at the router, within its router-check Job's
+# time limit once the Job has waited for the router that controls the fleet.
+FLEET_REQUEST_SECONDS = 360
 # A router pod may wait this long for a node, as when a cluster autoscaler adds one.
 ROUTER_UNSCHEDULABLE_SECONDS = 300
 # How long a Job being deleted may take to go before its name is free again.
@@ -281,10 +284,6 @@ SSH_ONLY = (
     "NARWHAL_GRAFANA_BIND_ADDRESS",
     "NARWHAL_PROMETHEUS_LISTEN_ADDRESS",
     "NARWHAL_TARGETS_URL",
-    # Fleet control runs on an SSH router host only; its token never enters the fleet spec.
-    "NARWHAL_CONTROL_METRICS_URL",
-    "NARWHAL_CONTROL_CONSOLE_URL",
-    "NARWHAL_CONTROL_TOKEN",
 )
 _NOT_INPUTS = re.compile(
     r"NARWHAL_(HOSTS|FLEET|LAUNCH_CONFIG|STAGE_.*_TIMEOUT_SECONDS|STAGE_TIMEOUT_SECONDS"
@@ -3807,6 +3806,46 @@ fi
         result = self.gate(context, Gate("router-check", context.stage, command, plain=True))
         remote.write(context.directory / into, remote.files(result.output))
 
+    def fleet_request(
+        self, nonce: str, verb: str, engines: Sequence[str], deadline_s: float | None
+    ) -> dict[str, Any]:
+        """Run one `narwhal fleet` request at the router that controls the fleet, in a
+        router-check Job, and return its result document.
+
+        A drain, readmit or reset first waits, as each router-check does, until exactly one
+        router controls the fleet. `status` and `reset` take the engines of the fleet file
+        `fleet-limits` wrote, which the routers run. The Job is deleted once read, and its log
+        stays under `fleet/logs` of the run directory."""
+        self.recorded("router-start")
+        request: dict[str, Any] = {
+            "verb": verb,
+            "engines": list(engines),
+            "deadline_s": deadline_s,
+            "timeout_s": FLEET_REQUEST_SECONDS,
+        }
+        if verb in ("status", "reset"):
+            request["fleet_engines"] = _json(self.recorded("fleet-limits") / "fleet.json")[
+                "engines"
+            ]
+        tool = "python -m narwhal.deployment.host_http"
+        urls = shlex.join(self.router_urls())
+        script = (
+            "" if verb == "status" else f"{tool} control {CONTROL_SECONDS} {urls} >&2 || exit 1\n"
+        )
+        script += f"exec {tool} fleet --request {shlex.quote(json.dumps(request))} {urls}\n"
+        context = cast(StageContext, _FleetContext(self.directory, instance=nonce))
+        result = self.gate(context, Gate("router-check", verb, ["sh", "-c", script], plain=True))
+        found = remote.files(result.output).get("result.json")
+        if found is None:
+            raise GateOutputError(
+                f"Job {result.name} returned no result; its last lines: "
+                f"{output_tail(result.output)}"
+            )
+        document = gate_json(result, found, "result")
+        if not isinstance(document, dict):
+            raise GateOutputError(f"Job {result.name} returned a result that is no JSON object")
+        return document
+
     def _router_responses(self, context: StageContext, *, completion: bool) -> None:
         fleet = _json(context.outputs("fleet-limits") / "fleet.json")
         body = json.dumps({"model": fleet["model"], "prompt": _COMPLETION_PROMPT, "max_tokens": 32})
@@ -4165,6 +4204,18 @@ class _LiveContext:
         # A live check's Jobs are deleted once read; one a stopped process left goes before
         # its name is used again.
         self.attempt = 0
+
+
+@dataclass
+class _FleetContext(_LiveContext):
+    """The parts of a stage context a fleet request's Job uses: its log lands under `fleet`
+    of the run directory, and its name follows from the request's nonce."""
+
+    stage: str = "fleet"
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        self.directory = self.run_directory / "fleet"
 
 
 class Topology:

@@ -44,9 +44,6 @@ Set these variables in the process environment of the router or `make observe`. 
 | `NARWHAL_TARGETS_URL`               | Load balancer origin that Prometheus reads the engine targets from, required for a router pair                                 | The router origin                |
 | `NARWHAL_GRAFANA_BIND_ADDRESS`      | Grafana listener host, on port 3000                                                                                             | `127.0.0.1`                      |
 | `NARWHAL_PROMETHEUS_LISTEN_ADDRESS` | Prometheus listener host and port                                                                                               | `127.0.0.1:9090`                 |
-| `NARWHAL_CONTROL_CONSOLE_URL`       | Fleet control console address, opened by the dashboard's **Fleet control** link                                                 | `http://127.0.0.1:18020/console` |
-| `NARWHAL_CONTROL_METRICS_URL`       | Fleet control service address for Prometheus to scrape. Needs `NARWHAL_CONTROL_TOKEN`. When unset, Prometheus skips the service |                                  |
-| `NARWHAL_CONTROL_TOKEN`             | Fleet control bearer token                                                                                                      |                                  |
 | `NARWHAL_TOOL_METRICS_URL`          | Tool metrics address for `make observe` to scrape, and the default `--metrics-url` of `narwhal-check` and `narwhal-profile`     |                                  |
 
 An engine `url` or `attestation_url` expands from the environment when the entire JSON string is a single `${NAME}` reference:

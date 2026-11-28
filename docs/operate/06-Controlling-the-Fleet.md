@@ -1,115 +1,43 @@
 ---
-description: Run engine actions, configuration overlays, and AIPerf load jobs from the fleet control service.
+description: Drain, readmit and reset engines of a deployed fleet with narwhal fleet, and change its serving settings in the fleet file.
 ---
 
 # Controlling the fleet
 
-The fleet control service runs operator test actions against a running Narwhal fleet from a browser console:
+`narwhal fleet` changes a running fleet at the router that holds the lease. It drains and readmits engines, reports how the fleet differs from the fleet file its routers loaded, and returns the fleet to that file. Each action is one command with a command result and a line in the run's action log:
 
-- engine pause, resume, stop, start, drain, readmit, join and leave
-- configuration overlays
-- cold restarts and baseline restores
-- AIPerf load jobs
+```bash
+narwhal fleet status --fleet config/fleet.yaml --run runs/deploy/first-deploy
+narwhal fleet drain engine-2 --fleet config/fleet.yaml --run runs/deploy/first-deploy --deadline 120 --wait
+narwhal fleet readmit engine-2 --fleet config/fleet.yaml --run runs/deploy/first-deploy
+```
 
-The service runs on the router host, listens on loopback and authenticates API requests with a bearer token. From a workstation, open its console at `/console` through the operator tunnel. The **Narwhal Orchestrator** dashboard links to the console and marks each action and load job on its charts.
+On a Kubernetes cluster, add `--target kubernetes` and name the namespace. The controller runs the request, so the workstation needs no route to the routers. [`narwhal fleet`](../cli/Fleet.md) lists the options, the exit codes and the action log.
 
-All work happens in a session. Starting a session validates the baseline fleet configuration and copies it. Ending a session stops a running load job and closes the session's record, and the fleet keeps the session's changes. Select **Restore baseline** before you end the session to undo them. The service writes each action, with its time and effect, to the session's private run record.
+## Draining an engine for maintenance
 
-Engine pause, resume, stop and start, overlays and cold restarts run hooks: commands you define in the private configuration, such as one that stops an engine or restarts the router. Drains and readmits call the router's lifecycle API, and joins and leaves call its engine membership API.
+1. Run `narwhal fleet status` and check that the other engines of the role can take the load.
+2. Drain the engine with `--wait`. The router stops placing new requests on it and waits for its resident requests to finish, up to `--deadline` seconds. A drain past its deadline exits with code `3`, and the engine reads `deadline_exceeded`.
+3. Do the maintenance. An engine whose process restarts needs its replacement profiles, as [Engine restart and process replacement](03-Restart-Engines.md) describes.
+4. Readmit it. The router readmits a drained engine only once its readmission checks pass; a refusal exits with code `1` and names the failed check.
 
-## Walkthrough
+The **Engine drains** and **Engine readmissions** annotations on the Narwhal Orchestrator dashboard mark each drain and readmission, from `narwhal fleet` or from the router itself.
 
-[![Fleet control walkthrough title frame.](../assets/fleet-control/walkthrough/thumbnail.png)](../assets/fleet-control/walkthrough/index.html){ .narwhal-walkthrough-trigger }
+## Returning the fleet to its fleet file
 
-<dialog id="fleet-control-walkthrough" class="narwhal-walkthrough-dialog" aria-label="Fleet control walkthrough"><button type="button" class="narwhal-walkthrough-close" aria-label="Close walkthrough">×</button><iframe title="Fleet control walkthrough"></iframe></dialog>
+`narwhal fleet reset` readmits every drained or blocked engine and joins every engine the fleet file names that is no longer a member. It leaves a member that the file does not name, and leaves an engine that is draining, past its deadline, validating or ejected to the router, reporting it as degraded. Run `status` first to see what it will change:
 
-<script>
-(() => {
-  const trigger = document.querySelector(".narwhal-walkthrough-trigger");
-  const dialog = document.querySelector("#fleet-control-walkthrough");
-  const frame = dialog.querySelector("iframe");
+```bash
+narwhal fleet status --fleet config/fleet.yaml --run runs/deploy/first-deploy
+narwhal fleet reset --fleet config/fleet.yaml --run runs/deploy/first-deploy
+```
 
-  trigger.addEventListener("click", (event) => {
-    event.preventDefault();
-    frame.src = trigger.href;
-    dialog.showModal();
-  });
-  dialog.querySelector("button").addEventListener("click", () => dialog.close());
-  dialog.addEventListener("click", (event) => {
-    if (event.target === dialog) dialog.close();
-  });
-  dialog.addEventListener("close", () => { frame.src = "about:blank"; });
-})();
-</script>
+To add or remove an engine for good, edit the fleet file and run `narwhal deploy run`, as [Joining and removing engines](08-Joining-and-Removing-Engines.md) describes.
 
-## Pages
+## Changing serving settings
 
-<div class="grid cards" markdown>
+Admission, queue, retry and recovery settings live in the fleet file's `spec.controller`, `spec.serving` and `spec.recovery`. Edit them, check the change with `narwhal deploy plan`, and apply it with `narwhal deploy run`, which reruns `fleet-limits`, `preflight`, `router-start` and `trial` and no engine stage. On Kubernetes, the controller acts on the edited spec. [Admission, queue and retry settings](07-Admission-Queue-and-Retry-Settings.md) explains how to choose each value.
 
--   [Setting up the control service](fleet-control/01-Set-Up-the-Service.md)
+## Running load against the fleet
 
-    ---
-
-    Write the private configuration, set the token, and start the service.
-
--   [Opening the console](fleet-control/02-Open-the-Console.md)
-
-    ---
-
-    Reach the console through the tunnel and choose how it authenticates.
-
--   [Using the console from Grafana](fleet-control/03-Grafana-Dashboard.md)
-
-    ---
-
-    Open the console from the Narwhal Orchestrator dashboard and mark actions on its charts.
-
--   [Running a test session](fleet-control/04-Sessions.md)
-
-    ---
-
-    Start and end sessions, read the session strip, and follow the activity log.
-
--   [Engine actions](fleet-control/05-Engine-Actions.md)
-
-    ---
-
-    Pause, stop, drain and readmit engines.
-
--   [Load jobs](fleet-control/06-Load-Jobs.md)
-
-    ---
-
-    Run AIPerf workloads against the router and read the results.
-
--   [Overlays, cold restarts and restores](fleet-control/07-Configuration-Changes.md)
-
-    ---
-
-    Change serving settings mid-session, restart the fleet, or return to the baseline.
-
--   [Troubleshooting the console](fleet-control/08-Troubleshooting.md)
-
-    ---
-
-    Empty panels, missing chart markers, and engines stuck after a drain or stop.
-
--   [Configuration reference](fleet-control/09-Configuration-Reference.md)
-
-    ---
-
-    Configuration keys, the hook contract and hook environment.
-
--   [API reference](fleet-control/10-API-Reference.md)
-
-    ---
-
-    Routes, request fields, status codes and metrics.
-
--   [Run record](fleet-control/11-Run-Record.md)
-
-    ---
-
-    Session files, the `run.json` schema and journal extracts.
-
-</div>
+Run load as [ordered benchmark points](../measure/05-Benchmark-Runner.md), which check readiness and wait for an idle router around each point, or with `narwhal deploy run --trial` for the capacity trial.

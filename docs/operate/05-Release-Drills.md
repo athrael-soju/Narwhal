@@ -193,6 +193,24 @@ Run the routers as in [Starting a router pair](01-Start-Routers.md#starting-a-ro
 8. After the supervisor restarts the stopped router with `--standby-of`, confirm that its `/ready` and its `/narwhal/engines` return HTTP 503 with reason `shadowing`. On a `narwhal deploy` fleet, systemd does not restart a router that `SIGTERM` stopped cleanly, and its unit is gone, so run `narwhal deploy run --run <run>` to start it again.
 9. At the new primary's own address, confirm that `/narwhal/engines` returns HTTP 200 with the new primary's `generation`. Through the load balancer, confirm that `/narwhal/targets` returns HTTP 200. The load balancer of a `narwhal deploy` pair answers `/narwhal/engines` with HTTP 404.
 
+### Frozen engine drill
+
+`docker pause` freezes an engine's container without ending its process, so the engine stops answering while its process identity holds. Use it to check that the router takes an engine that stops answering out of placement, and returns it once it answers again, with no restart and no new profiles. Run it on an idle fleet, with the dashboard open:
+
+1. Run `narwhal fleet status --fleet <fleet file> --run <run>` and save the result. It exits `0`.
+2. On the engine's host, in the deployment directory, freeze the container, whose ID is in `container.id` in the engine's newest launch directory:
+
+    ```bash
+    docker pause "$(cat runs/deploy/<run-id>/stages/engine-prepare/engine-<n>/attempt-<k>/launch/container.id)"
+    ```
+
+3. Wait until `narwhal fleet status` reports the engine `ejected` and exits `3`.
+4. Unfreeze it with `docker unpause` and the same container ID.
+5. Wait until `narwhal fleet status` exits `0` again. The router readmits the engine itself, and the **Engine readmissions** annotation marks it.
+6. Send a routed request and confirm it completes.
+
+The drill passes when the router ejects the frozen engine, keeps serving from the others, and readmits it after `docker unpause` without a restart. Kubernetes has no way to freeze a container, and the admission policy refuses a privileged pod that could, so run this drill on SSH hosts.
+
 ### Restoring service after the drill
 
 1. Confirm the final profile store covers the serving fleet's current process generations.

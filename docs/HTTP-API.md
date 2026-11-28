@@ -53,4 +53,4 @@ The router reads the token from `NARWHAL_ROUTER_TOKEN` and refuses to start with
 python -c 'import secrets; print(secrets.token_hex(32))'
 ```
 
-Both routers of a pair, and a fleet of one router, take the same token. On SSH hosts, `routerToken` in the [secrets file](configuration/04-Deployment-Inputs.md#the-secrets-file) gives it to the routers, and a [`NarwhalFleet`](deploy/Kubernetes.md) gives it to the routers from the Secret `spec.controlTokenSecret` names. The [fleet control service](operate/fleet-control/01-Set-Up-the-Service.md) sends it from its own `NARWHAL_ROUTER_TOKEN`.
+Both routers of a pair, and a fleet of one router, take the same token. On SSH hosts, `routerToken` in the [secrets file](configuration/04-Deployment-Inputs.md#the-secrets-file) gives it to the routers, and a [`NarwhalFleet`](deploy/Kubernetes.md) gives it to the routers from the Secret `spec.controlTokenSecret` names. [`narwhal fleet`](cli/Fleet.md) reads it from the secrets file on SSH hosts, and on Kubernetes its router-check Job reads it from that Secret.

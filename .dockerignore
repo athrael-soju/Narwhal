@@ -30,7 +30,6 @@ config/hosts.*.json
 config/engine-launch.*.json
 !config/engine-launch.example.json
 config/fleet-control.*.json
-!config/fleet-control.example.json
 config/helm/
 config/*.known_hosts
 .claude/

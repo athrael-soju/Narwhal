@@ -36,6 +36,12 @@ description: Reference for the narwhal command and the five narwhal-* commands i
 
     Deploy a fleet on SSH hosts or Kubernetes from a NarwhalFleet file with `plan`, `run`, `status` and `down`, run one stage alone, or convert an `.env` with `convert-env`.
 
+-   [`narwhal fleet`](cli/Fleet.md)
+
+    ---
+
+    Report a deployed fleet against its fleet file, drain and readmit engines, and reset the fleet to the file, at the router that holds the lease.
+
 -   [`narwhal-engine`](cli/Engine.md)
 
     ---

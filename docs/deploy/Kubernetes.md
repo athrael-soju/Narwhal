@@ -208,7 +208,7 @@ Then give the controller the fleet in one of these ways. Each holds the same `sp
       key: token
   ```
 
-- **Through GitOps.** One Argo CD Application can hold both charts as two of its sources, with the fleet in the narwhal chart's values. The chart's fleet carries `argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true`, so the sync's dry run passes before the CRD exists, and `argocd.argoproj.io/sync-wave: "1"`, so Argo CD applies the fleet only once the CRD and the rest of the chart are healthy. The first sync then succeeds without a retry. The controller changes nothing the chart rendered and writes only the fleet's status, and a workstation adds only the `requested-at` and `export-request` annotations, so the Application stays `Synced` and `argocd app diff` shows nothing.
+- **Through GitOps.** One Argo CD Application can hold both charts as two of its sources, with the fleet in the narwhal chart's values. The chart's fleet carries `argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true`, so the sync's dry run passes before the CRD exists, and `argocd.argoproj.io/sync-wave: "1"`, so Argo CD applies the fleet only once the CRD and the rest of the chart are healthy. The first sync then succeeds without a retry. The controller changes nothing the chart rendered and writes only the fleet's status, and a workstation adds only the `requested-at`, `export-request` and `fleet-request` annotations, so the Application stays `Synced` and `argocd app diff` shows nothing.
 - **With `kubectl apply`.** Leave `fleet` out of the values and apply a `NarwhalFleet` named `fleet` yourself, such as the one `narwhal deploy init` writes from the cluster's nodes, as [Getting started](getting-started/Kubernetes-One-Node.md#writing-the-fleet-with-init) shows:
 
   ```bash
@@ -330,6 +330,18 @@ The kubelet restarts a failed engine container in its pod. The pod's attestation
 The controller reads each engine pod's UID and its engine and sidecar containers' IDs, image IDs and starts on every pass, and reconciles every 60 seconds. A restarted engine container reruns `engine-check`, `cache-capture` or `transfer-measure`, `attest-capture`, `sidecar-start` and `sidecar-verify` for that engine, then `finalize-fleet`, `preflight` and `router-start`, which readmits the engine to a router pair that still runs instead of restarting it. A restarted sidecar reruns `sidecar-start`, `sidecar-verify` and `finalize-fleet`.
 
 The engine StatefulSet uses `updateStrategy: OnDelete`, so a changed pod template replaces no running pod. A deleted engine pod comes back held at the `narwhal.example.com/placement` scheduling gate, and the next pass's `engine-start` pins it to the node discovery measured, so an engine never serves from a node discovery did not measure. A stalled fleet runs no pass, so a pod replaced while the fleet is stalled waits at the gate until the stall clears.
+
+## Draining and readmitting engines
+
+`narwhal fleet --target kubernetes` drains, readmits and resets engines at the router that holds the lease, and reports the fleet against the fleet file its `fleet-limits` stage wrote. The workstation sets the fleet's `narwhal.example.com/fleet-request` annotation, and the controller runs the request in a router-check Job and answers in `status.fleetRequests`, so it needs no route to the routers and no Role beyond the fleet editor's:
+
+```bash
+narwhal fleet drain engine-2 --target kubernetes --namespace <namespace> --deadline 120
+narwhal fleet status --target kubernetes --namespace <namespace>
+narwhal fleet readmit engine-2 --target kubernetes --namespace <namespace>
+```
+
+The controller appends each drain, readmit and reset to `fleet/actions.jsonl` in the fleet's run directory. [`narwhal fleet`](../cli/Fleet.md#on-a-kubernetes-cluster) gives the options and exit codes.
 
 ## Node loss
 

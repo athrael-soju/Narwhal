@@ -16,7 +16,6 @@ config/fleet-control.*.json
 config/deployment.env
 config/helm/
 !config/hosts.example.json
-!config/fleet-control.example.json
 !config/fleet.example.json
 !config/fleet.example.yaml
 !config/fleet.stub.json
@@ -40,7 +39,7 @@ dist/
 htmlcov/
 site/
 .hypothesis/
-# AIPerf public datasets, downloaded under the load job's working directory
+# AIPerf public datasets, downloaded under the client's working directory
 .cache/
 
 # Vendored / generated
