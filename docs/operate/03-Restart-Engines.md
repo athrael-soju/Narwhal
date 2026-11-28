@@ -17,14 +17,39 @@ Before draining, record:
 - their process or container identities
 - the immutable build
 
-Set `ROUTER_URL` to the fleet router and replace `e0` with the engine ID. Create a private run directory:
+Set `ROUTER_URL` to the router that holds the lease, at its own address and not the load balancer's. The load balancer answers the lifecycle and state routes with HTTP 404, and the standby answers them with HTTP 503, so the loop below keeps the router whose `GET /narwhal/lifecycle` succeeds. On a `narwhal deploy` fleet the routers are at `NARWHAL_ROUTER_URL` and `NARWHAL_STANDBY_ROUTER_URL`; a fleet with one router has only the first. After a takeover, set it again. Replace `e0` with the engine ID. Create a private run directory:
 
 ```bash
-ROUTER_URL='http://router:8000'
+for url in http://router-a:8000 http://router-b:8000; do
+  curl -fsS -o /dev/null "$url/narwhal/lifecycle" && ROUTER_URL=$url
+done
+echo "lease holder: ${ROUTER_URL:?no router holds the lease}"
 RUN_DIR="runs/restart-$(date -u +%Y%m%dT%H%M%SZ)"
 umask 077
 mkdir -p "$RUN_DIR"
 ```
+
+## On a fleet that `narwhal deploy` runs
+
+No process manager restarts an engine that `narwhal deploy` started. Its container has no restart policy, and its launch directory starts one recorded engine. An engine container started again by hand has a new start time, so its sidecar answers HTTP 503 `engine process changed`, `narwhal deploy status` reports `engine-start` as not holding, and the next run replaces the engine again. Restart it through `narwhal deploy run` instead. The engine IDs are `n1`, `n2` and so on, for the roles `engine-1`, `engine-2`.
+
+1. Drain the engine as in [Drain the engine](#drain-the-engine), and wait for `ready to stop`.
+2. On the engine's host, in the deployment directory, stop its container. The container ID is in `container.id` in the engine's newest launch directory, `runs/deploy/<run-id>/stages/engine-prepare/engine-<n>/attempt-<k>/launch/`:
+
+    ```bash
+    docker stop "$(cat runs/deploy/<run-id>/stages/engine-prepare/engine-<n>/attempt-<k>/launch/container.id)"
+    ```
+
+3. On the workstation, run `narwhal deploy run --run <run>`. It prepares a fresh launch directory, starts and attests the engine, restarts its sidecar, runs preflight, and `router-start` readmits the engine to the router that controls the fleet, as the rows for a stopped engine and a restarted engine process in [Rerunning after a change](../Deploy.md#rerunning-after-a-change) list. It profiles and calibrates again only when the engine's attested binding digest changed.
+4. Check that `narwhal deploy status --run <run>` reports every stage as holding, and that `GET $ROUTER_URL/narwhal/lifecycle` reports the engine's `state` as `active`.
+
+To change the checkpoint or the release, change its inputs and run, as [Deploying a new release](../Deploy.md#deploying-a-new-release) describes; the run stops and restarts every engine. [Needs verification: whether `router-start` readmits a whole wave that was drained and stopped this way]
+
+A router of a `narwhal deploy` fleet reads the fleet file and profile store that its `fleet-limits` stage wrote, `runs/deploy/<run-id>/stages/fleet-limits/attempt-<n>/fleet.json` and the files beside it, not `runs/deployment/fleet.json`. A file you edit there is a changed stage output, so the next run reruns `fleet-limits` and every stage after it and writes the file again. [Activating replacement profiles](#activating-replacement-profiles) restarts the router by hand outside its unit, so `narwhal deploy status` then reports the router as gone, and the next run starts it again from the `fleet-limits` fleet.
+
+On Kubernetes, the kubelet restarts a failed engine container and the controller checks the new identity, as [Engine restarts](../deploy/Kubernetes.md#engine-restarts) describes.
+
+The rest of this page is for a fleet whose engines, sidecars and routers you run under your own process manager.
 
 ## Restart one engine
 
@@ -418,7 +443,7 @@ with (run / "fleet-activation.json").open("x") as output:
 PY
 ```
 
-The activation fleet file keeps `engines` unchanged and sets `profiles.path` to `FRESH_PROFILES` and `recovery.state_path` to `$RUN_DIR/resume-state.json`. Resume reads a state handoff with `schema_version` 1.
+The activation fleet file keeps `engines` unchanged and sets `profiles.path` to `FRESH_PROFILES` and `recovery.state_path` to `$RUN_DIR/resume-state.json`. Resume reads a state handoff with `schema_version` 2, the version this release writes; it refuses the version 1 handoff of a 0.13.0 router.
 
 ### Run full preflight
 
@@ -458,7 +483,7 @@ from pathlib import Path
 fleet = json.load(open(sys.argv[1]))
 saved = Path(sys.argv[2])
 handoff = json.loads(saved.read_text())
-assert handoff["schema"] == "narwhal.handoff" and handoff["schema_version"] == 1
+assert handoff["schema"] == "narwhal.handoff" and handoff["schema_version"] == 2
 assert set(handoff["engines"]) == {engine["iid"] for engine in fleet["engines"]}
 assert handoff["model"] == fleet["model"]
 lifecycle = handoff["lifecycle"]

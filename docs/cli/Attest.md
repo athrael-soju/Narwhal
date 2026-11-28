@@ -27,7 +27,7 @@ At startup the sidecar reads the engine's identity, which is its version and its
 
 The sidecar exits with status 1 when it cannot read the identity or the engine's version differs from the document's `engine_version`. It exits with status 2 when the document fails to load or an argument is invalid: `--kv-events` without `--model`, a backend that publishes no process start without `--engine-container`, `--engine-pid` or `--engine-pod-container`, or more than one of those options.
 
-While the engine's version or process start time differs from startup, or cannot be read, every route except `/v1/process` returns HTTP 503. After an engine restart, restart the sidecar. With `--engine-pod-container`, the sidecar checks every second that the container's first process still runs, and stops once it has ended.
+While the engine's version or process start time differs from startup, or cannot be read, every route except `/v1/process` and `/metrics` returns HTTP 503. After an engine restart, restart the sidecar. With `--engine-pod-container`, the sidecar checks every second that the container's first process still runs, and stops once it has ended.
 
 ## Options
 

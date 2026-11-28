@@ -93,6 +93,8 @@ The stages fall into seven gates. Each gate page lists its stages with what they
 
 After the capacity trial passes, run [advisory mode](configuration/02-Serving-and-Role-Control.md#advisory-rollout) on representative traffic before you allow production role movement.
 
+No `narwhal deploy` input sets `controller.advisory`, and a `NarwhalFleet` has no field for it. On SSH hosts, turn it on with the fleet control overlay `{"controller": {"advisory": true}}`, as [Overlays, cold restarts and restores](operate/fleet-control/07-Configuration-Changes.md#configuration-overlays) describes. Its `router_restart` hook restarts the routers with the overlaid file. A router that a later `narwhal deploy run` starts reads the generated fleet file, without the overlay.
+
 ### Running one stage alone
 
 `run --until <stage>` stops after that stage. Stages whose result holds are skipped, so on a run that passed up to there, it runs only the stages that changed. Each gate page also gives the command a stage runs, which you can run alone, usually in the [role shell](deploy/02-Install.md#opening-installed-role-shells) of the stage's host. A command run alone writes where you point it and changes nothing in the run record.
@@ -151,7 +153,7 @@ An engine whose container stopped or restarted also spends its launch directory,
 | Fabric budget workload | The prompt tokens, handoffs per second, burst, transfer budget and headroom | `transfer-measure` on SGLang when the prompt tokens change, `fabric-budget`, `fabric-edge` |
 | Fabric test settings | The test port, and each engine's RDMA GID index and RoCE mode | `fabric-edge` |
 | Router pair settings | Both routers' origins, the load balancer's origin, the lease path and the HAProxy image | `lease-check` on fleets with a standby router, `router-start`, `load-balancer` on fleets with a standby router, `monitoring`, `trial` |
-| Monitoring settings | The Prometheus and Grafana listen addresses | `monitoring` |
+| Monitoring settings | The Prometheus and Grafana listen addresses, and the fleet control service's metrics and console addresses | `monitoring` |
 | Trial workload, rates, request count or thresholds | The SHA-256 of the `--trial` file | `trial` from a drained router |
 | Launch directory whose recorded engine has stopped | The launch directory and the SHA-256 of its `launch.json`, checked live on every run | `engine-check`, `engine-start` for that engine |
 | Engine process restarted | The container ID and start time, or the PID, boot ID and start ticks, checked live on every run | `engine-probe`, `cache-capture` on TensorRT-LLM or vLLM, `transfer-measure` on SGLang, `attest-capture`, `sidecar-start`, `sidecar-verify` for that engine; `finalize-fleet`, `preflight`, `router-start` to readmit the engine to a router that still runs |

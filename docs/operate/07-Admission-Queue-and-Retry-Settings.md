@@ -4,7 +4,7 @@ description: Choose Narwhal's admission, queue, retry, quarantine, in-flight, an
 
 # Choosing admission, queue and retry settings
 
-Restart the router after changing a fleet setting. Defaults and bounds are in [Serving and role control](../configuration/02-Serving-and-Role-Control.md). Client responses are in [Admission and refusal semantics](../http-api/02-Admission-and-Responses.md#admission-and-refusal-semantics) and [engine failure handling](../http-api/03-Backend-and-Failures.md#engine-failure-handling).
+Restart the router after changing a fleet setting. On a router pair, install the changed fleet file on both router hosts, then restart the standby first and the primary second, so that the router that takes the lease runs the new value. No `narwhal deploy` input or `NarwhalFleet` field sets the `serving.*` and `recovery.*` settings on this page, so a deployed fleet keeps their defaults. An edit to the fleet file that the run's `fleet-limits` stage wrote is a changed stage output, which the next run writes again. Defaults and bounds are in [Serving and role control](../configuration/02-Serving-and-Role-Control.md). Client responses are in [Admission and refusal semantics](../http-api/02-Admission-and-Responses.md#admission-and-refusal-semantics) and [engine failure handling](../http-api/03-Backend-and-Failures.md#engine-failure-handling).
 
 ## Admission mode
 

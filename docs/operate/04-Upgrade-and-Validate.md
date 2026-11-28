@@ -18,21 +18,21 @@ A 0.13.0 fleet cannot be upgraded in place. This release removes `tools/deployme
 4. Run `narwhal deploy plan` and `narwhal deploy run` with a new run directory. The run prepares every engine from a fresh launch directory and measures the fabric, profiles and calibrates again: 0.13.0 fabric edge evidence is not reused.
 5. Send clients to `NARWHAL_LOAD_BALANCER_URL`, or to `NARWHAL_ROUTER_URL` with one router, and restore ingress. The HAProxy that `narwhal deploy` runs forwards only the completion, model, health, readiness and targets routes.
 6. Send `Authorization: Bearer $NARWHAL_ROUTER_TOKEN` from every script that calls `POST /narwhal/engines`, `DELETE /narwhal/engines/{iid}`, `POST /narwhal/lifecycle/drain` or `POST /narwhal/lifecycle/readmit`, including copies of the 0.13.0 drain and readmission commands. Without it the router answers HTTP 401 with an [error body](../HTTP-API.md#control-token) that names `NARWHAL_ROUTER_TOKEN`. A control body over 64 KiB gets HTTP 413.
-7. Start fleet control with `python -m narwhal.fleet_control.cli` and `NARWHAL_ROUTER_TOKEN` exported, after you move its engine hooks to the wheel's module as [Upgrading from 0.13](fleet-control/01-Set-Up-the-Service.md#upgrading-from-013) describes.
+7. Start fleet control with `python -m narwhal.fleet_control.cli` and `NARWHAL_ROUTER_TOKEN` exported, after you move its engine hooks to the wheel's module and make its `fleet` path absolute, as [Upgrading from 0.13](fleet-control/01-Set-Up-the-Service.md#upgrading-from-013) describes. The service refuses a relative `fleet` path, which 0.13.0 resolved against its working directory.
 
 These changes also affect scripts written against 0.13.0:
 
 - The `tunnel` stage is now the `trial` stage, and the capacity trial reads a `narwhal.capacity-trial` file. `make observe` runs the monitoring stack from the wheel.
 - The gate commands of 0.13.0 are gone: `narwhal deploy fabric` takes `--groups`, `narwhal deploy cache-groups` takes `--run`, attestation capture is `python -m narwhal.deployment.attestation_contract.cli capture --run <ENGINE_RUN>`, and `narwhal-engine probe` reads the served model name from the plan. Engine hosts no longer receive `fabric_budget.py`, so their role environments carry no `NARWHAL_FABRIC_BUDGET_TOOL` or `NARWHAL_FABRIC_BUDGET_SHA256`.
-- `narwhal-engine` exits 4, not 1, when a host precondition fails.
-- A `ucx_rdma` launch record refuses `transfer.gpu_tls: cuda` and sets `UCX_SHM_DEVICES` itself, so `runtime.environment` cannot set it.
+- A `narwhal deploy` stage's host script exits 4 when a host precondition fails. `narwhal-engine` keeps its 0.13.0 exit statuses.
+- A `ucx_rdma` launch record refuses `transfer.gpu_tls: cuda` and sets `UCX_SHM_DEVICES` itself, so `runtime.environment` cannot set it. A `ucx_rdma` record that leaves `transfer.gpu_tls` unset now takes `cuda_copy`, or `rocm_copy` on ROCm, where 0.13.0 took `cuda` or `rocm`.
 - A router pair cannot roll from 0.13.0, as [Upgrading across a handoff-version change](#upgrading-across-a-handoff-version-change) explains.
 
 To roll back, run `narwhal deploy down` and start the fleet from the rollback set with the 0.13.0 procedure. A 0.13.0 router refuses the new fleet file with `unknown slo key 'router_overhead_s'`, so use the 0.13.0 fleet file.
 
 On Kubernetes, the 0.13.0 chart's Helm-driven path and shared-volume lease are replaced by the [NarwhalFleet](../deploy/Kubernetes.md) controller and a Lease. The chart refuses the old values by name. Delete router volumes an older image wrote, so the pair starts cold.
 
-For `narwhal dev`, install the new release in the environment that ran `setup`, run `narwhal dev down`, then `narwhal dev up`. The instance and its downloads carry over. `up` writes `router-token` once, and keeps stage logs, launch directories, profiles and slot files under `launch/stages/` in the run directory. A failed `up` now leaves the processes of the stages that passed running and reports `failed`; run `down` before `setup` or an `up` that changes the instance.
+For `narwhal dev`, install the new release in the environment that ran `setup`, run `narwhal dev down`, then `narwhal dev up`. `down` also stops the engines of a fleet that 0.13.0 started, which 0.13.0 recorded only in `run/engine-*/native-process.json`. The instance and its downloads carry over. `up` writes `router-token` once, and keeps stage logs, launch directories, profiles and slot files under `launch/stages/` in the run directory. A failed `up` now leaves the processes of the stages that passed running and reports `failed`; run `down` before `setup` or an `up` that changes the instance.
 
 A wheel built from a source checkout before its release carries the version of the last release, so `pip install --upgrade` over that release keeps the old code. Test such a wheel with `pip install --force-reinstall --no-deps <wheel>`.
 
