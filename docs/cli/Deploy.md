@@ -118,7 +118,8 @@ Only container engines run on SSH hosts. `down` keeps the monitoring volumes, th
 | `NARWHAL_CONTEXT_LENGTH` in `engines.launch` | The model's `max_position_embeddings`, at most 16,384, the longest context the launch discovers, and at most 8,192 over `ucx_tcp`. Without `--model`, 16,384 or 8,192 |
 | `calibration.inputTokens` | 256, half the context, and the longest input that leaves two output tokens within the live context, which SGLang reports six tokens short |
 | `profiling.prefillLens`, `profiling.decodeInputLens` | The starting lengths of Getting started below the context |
-| `engines.model.name` | The `--model` directory's name |
+| `engines.model.name` | The `--model` directory's name, or the last segment of its source |
+| `engines.model.fetch.source` | A `--model` of `hf://<owner>/<name>` or `s3://<bucket>/<prefix>`, which the [`model` stage](../deploy/Kubernetes.md#fetching-the-checkpoint-into-the-model-volume) fetches into the model volume. A `hf://` source also gets a `revision` placeholder for the commit hash |
 
 The other values are the starting values of Getting started, and the Secret names `router-token-v1` and `engine-key-v1`. Each value `init` cannot derive, such as the images, the checkpoint digest, the model volume, each node's fabric interface and RDMA GID, and the SLO targets, holds `CHANGE-ME`. A comment above each field says where its value came from, or what to set it to.
 
@@ -283,7 +284,7 @@ With `--format json`, `plan`, `run`, `status`, `down`, `discover`, `access`, `pa
 | --- | --- | --- | --- |
 | `--format` | `text` | Output format, either `text` or `json` for [versioned command results](../Command-Results.md). | |
 | `--hosts` | `NARWHAL_HOSTS`, else `config/hosts.local.json`; for `init`, every Ready, schedulable node with a GPU resource | Host inventory. For `init`, the nodes to run engines on, comma-separated. Repeatable. | For `init`, nodes of the cluster |
-| `--model` | None | The model directory, or its `config.json`, on the workstation. `init` reads the context from it and names the served model after the directory. `plan` estimates the first-token budget from it; without it, `plan` makes no estimate and says so. | A directory with `config.json`, or a JSON file |
+| `--model` | None | The model directory, or its `config.json`, on the workstation. `init` reads the context from it and names the served model after the directory. For `init`, also a `hf://` or `s3://` source, which it writes as `spec.engines.model.fetch.source` and checks as the `model` stage does, reading no configuration from it. `plan` estimates the first-token budget from it; without it, `plan` makes no estimate and says so. | A directory with `config.json`, or a JSON file |
 | `--engine-key` | Off | For `init`, also generate an engine API key as the Secret `engine-key-v1`, which `spec.engines.apiKeySecret` names. | |
 | `--fleet` | None | For `plan --target kubernetes`, the `NarwhalFleet` file to check instead of the one the environment describes. | A YAML file with one `NarwhalFleet` |
 | `--out` | Required | For `init`, the fleet file to write, with its Secrets file beside it. For `discover`, `package`, `transfer-measure` and `fabric`, a new directory for the discovery output, the package, the handoff measurements or the fabric evidence, created at mode 0700. For `cache-groups`, the directory for `cache-groups.json`, created at mode 0700 when absent. | For `cache-groups`, a directory without `cache-groups.json`; otherwise a path that does not exist |

@@ -23,7 +23,7 @@ from typing import Any
 
 from ..profiling.calibration import MIN_OUTPUT_TOKENS
 from ..runtime.kubernetes_api import NODE
-from . import discovery, fleet_resource, kubernetes_target
+from . import discovery, fleet_resource, kubernetes_target, model_fetch
 from .hosts import SSH, Host, parallel, write_private
 from .launch_engine.accelerators import gpu_inventory, hca_inventory
 from .launch_engine.backend import engine_backend
@@ -33,6 +33,8 @@ from .placeholders import PLACEHOLDER
 DOCS = "https://athrael-soju.github.io/Narwhal/"
 FLEET_PAGE = DOCS + "deploy/NarwhalFleet/"
 TCP, RDMA = "ucx_tcp", "ucx_rdma"
+# The sources `--model` may name for the model stage to fetch.
+FETCHED = ("hf://", "s3://")
 # The starting values of Getting started.
 PREFILL_LENS = (1024, 1300, 2300, 4096, 4300, 8192, 8300, 12300)
 DECODE_INPUT_LENS = (512, 4096, 8192)
@@ -146,16 +148,27 @@ class Written:
 @dataclass(frozen=True)
 class Model:
     """The `--model` argument: the model directory it names, and its configuration when the
-    workstation can read it."""
+    workstation can read it, or the `hf://` or `s3://` source the model stage fetches."""
 
     directory: str | None
     config: dict[str, Any] | None
     source: str
+    fetch: str | None = None
 
     @classmethod
     def read(cls, argument: str | None) -> Model:
         if not argument:
             return cls(None, None, "")
+        if argument.startswith(FETCHED):
+            # The revision is the operator's to pin, so a stand-in checks only the source.
+            env = {model_fetch.SOURCE_ENV: argument}
+            if argument.startswith("hf://"):
+                env[model_fetch.REVISION_ENV] = "0" * 40
+            try:
+                model_fetch.source(env)
+            except ValueError as error:
+                raise ValueError(f"--model {argument}: {error}") from None
+            return cls(None, None, "", fetch=argument)
         path = Path(argument)
         directory = str(path.parent) if path.suffix == ".json" else str(path)
         config_path = path if path.suffix == ".json" else path / "config.json"
@@ -171,7 +184,10 @@ class Model:
 
     @property
     def name(self) -> str | None:
-        """The served model name: the model directory's own name."""
+        """The served model name: the model directory's own name, or the last segment of the
+        source to fetch."""
+        if self.fetch is not None:
+            return self.fetch.split("://", 1)[1].rstrip("/").rsplit("/", 1)[-1] or None
         if self.directory is None:
             return None
         name = Path(self.directory).name
@@ -517,6 +533,12 @@ def derive_kubernetes(
     )
     if note := kubernetes_target.node_loss_note(derived.nodes()):
         derived.notes.append(note[0].upper() + note[1:])
+    if model.fetch:
+        derived.notes.append(
+            f"The model stage fetches {model.fetch}; a private or gated source also needs "
+            "spec.engines.model.fetch.tokenSecret, a Secret that holds its token. init reads no "
+            "config.json from a source, so the context is not the model's own"
+        )
     return derived
 
 
@@ -678,18 +700,42 @@ def fleet_spec(derived: Derivation, *, engine_key: bool) -> _Tree:
     tree.todo(("images", "haproxy"), "the HAProxy image by registry digest")
     tree.todo(("images", "fabric"), "an image with ib_write_bw and ip, by registry digest")
     tree.todo(("engines", "image"), "the engine image by registry digest")
-    if derived.model.name:
-        tree.put(("engines", "model", "name"), derived.model.name, "the --model directory's name")
+    model = derived.model
+    if model.name:
+        named = "the last segment of the --model source" if model.fetch else None
+        tree.put(("engines", "model", "name"), model.name, named or "the --model directory's name")
     else:
         tree.todo(("engines", "model", "name"), "the served model name")
-    tree.todo(
-        ("engines", "model", "treeSha256"),
-        "the checkpoint's model_tree_sha256, which init cannot compute",
-    )
-    tree.todo(
-        ("engines", "modelVolume", "persistentVolumeClaim", "claimName"),
-        "the PersistentVolumeClaim that serves the staged checkpoint",
-    )
+    if model.fetch:
+        tree.todo(
+            ("engines", "model", "treeSha256"),
+            "the model_tree_sha256 of the tree to fetch, which the model stage checks the "
+            "fetched tree against and init cannot compute",
+        )
+        tree.put(
+            ("engines", "model", "fetch", "source"),
+            model.fetch,
+            "--model; the model stage fetches it into the model volume before discover",
+        )
+        if model.fetch.startswith("hf://"):
+            tree.todo(
+                ("engines", "model", "fetch", "revision"),
+                "the full 40-character commit hash to fetch; a branch or tag can move",
+            )
+        tree.todo(
+            ("engines", "modelVolume", "persistentVolumeClaim", "claimName"),
+            "the PersistentVolumeClaim the model stage fetches the checkpoint into, writable "
+            "by the controller's user",
+        )
+    else:
+        tree.todo(
+            ("engines", "model", "treeSha256"),
+            "the checkpoint's model_tree_sha256, which init cannot compute",
+        )
+        tree.todo(
+            ("engines", "modelVolume", "persistentVolumeClaim", "claimName"),
+            "the PersistentVolumeClaim that serves the staged checkpoint",
+        )
     gpu = sorted({machine.gpu_resource for machine in machines if machine.gpu_resource})
     if gpu:
         tree.put(

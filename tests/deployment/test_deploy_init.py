@@ -231,6 +231,7 @@ SETTINGS = {
     "spec.engines.nodes[].rdma.roceMode": "infiniband",
     "spec.slo.ttftS": "4",
     "spec.slo.tpotS": "0.1",
+    "spec.engines.model.fetch.revision": "a" * 40,
     "NARWHAL_TRANSFER_NET_DEVICES": "mlx5_0:1",
     "NARWHAL_TRANSFER_DEVICES": '["/dev/infiniband/uverbs0"]',
 }
@@ -385,6 +386,42 @@ class InitTests(InitRig):
         launch = {entry["name"]: entry["value"] for entry in spec["engines"]["launch"]}
         self.assertEqual(launch["NARWHAL_ENGINE_BACKEND"], "sglang")
         self.assertEqual(spec["calibration"]["inputTokens"], [256, 4096, 8184])
+
+    def test_a_hub_model_is_fetched_at_a_revision_the_operator_pins(self):
+        _, document, stdout = self.layout(
+            [node(NODES["engine-1"], 2)], "--model", "hf://example-org/served-model"
+        )
+        model = document["spec"]["engines"]["model"]
+        self.assertEqual(model["name"], "served-model")
+        self.assertEqual(
+            model["fetch"], {"source": "hf://example-org/served-model", "revision": PLACEHOLDER}
+        )
+        self.assertIn("tokenSecret", stdout)
+        code, result, err = self.plan_file(self.filled(document))
+        self.assertEqual(code, 0, (result, err))
+        unpinned = fill(document, {**SETTINGS, "spec.engines.model.fetch.revision": PLACEHOLDER})
+        path = self.work / "unpinned.yaml"
+        path.write_text(yaml.safe_dump(unpinned))
+        code, result, _ = self.plan_file(path)
+        self.assertEqual(code, 2)
+        self.assertIn("spec.engines.model.fetch.revision", result["errors"][0]["message"])
+
+    def test_an_object_store_model_names_only_its_source(self):
+        _, document, _ = self.layout(
+            [node(NODES["engine-1"], 2)], "--model", "s3://models-bucket/team/served-model/"
+        )
+        model = document["spec"]["engines"]["model"]
+        self.assertEqual(model["fetch"], {"source": "s3://models-bucket/team/served-model/"})
+        self.assertEqual(model["name"], "served-model")
+        code, result, err = self.plan_file(self.filled(document))
+        self.assertEqual(code, 0, (result, err))
+
+    def test_a_source_the_model_stage_cannot_fetch_is_refused(self):
+        self.nodes = [node(NODES["engine-1"], 2)]
+        code, _, err = self.init("--out", str(self.work / "bad.yaml"), "--model", "hf://-bad/")
+        self.assertEqual(code, 2)
+        self.assertIn("--model hf://-bad/", err)
+        self.assertFalse((self.work / "bad.yaml").exists())
 
     def test_json_result_lists_values_and_placeholders(self):
         self.nodes = [node(NODES["engine-1"], 2)]

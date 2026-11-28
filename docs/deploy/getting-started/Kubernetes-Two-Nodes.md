@@ -6,7 +6,7 @@ description: Deploy a first Narwhal fleet on two or more Kubernetes GPU nodes th
 
 This page deploys engine pods on two or more GPU nodes, sending KV between nodes over RDMA, and a router pair on two different nodes behind HAProxy. [Deploying on Kubernetes](../Kubernetes.md) covers each stage, and the [NarwhalFleet reference](../NarwhalFleet.md) lists every field.
 
-The cluster admin provides the nodes, with a GPU device plugin and an RDMA device plugin on each, a ReadWriteMany storage class, a PersistentVolumeClaim that serves the staged checkpoint, a network plugin that enforces NetworkPolicy and the images, each pinned by digest. On each node the RDMA resource must hold only the HCA the engines send KV through, and the engine pods and the fabric Jobs must be able to hold it at once: [An RDMA resource from the generic device plugin](../Kubernetes.md#an-rdma-resource-from-the-generic-device-plugin) gives a plugin configuration that does this, and [Cluster requirements](../Kubernetes.md#cluster-requirements) the rest. The workstation needs `kubectl`, `helm`, cosign v3 and the `narwhal-inference` package:
+The cluster admin provides the nodes, with a GPU device plugin and an RDMA device plugin on each, a ReadWriteMany storage class, a PersistentVolumeClaim for the checkpoint, a network plugin that enforces NetworkPolicy and the images, each pinned by digest. On each node the RDMA resource must hold only the HCA the engines send KV through, and the engine pods and the fabric Jobs must be able to hold it at once: [An RDMA resource from the generic device plugin](../Kubernetes.md#an-rdma-resource-from-the-generic-device-plugin) gives a plugin configuration that does this, and [Cluster requirements](../Kubernetes.md#cluster-requirements) the rest. The workstation needs `kubectl`, `helm`, cosign v3 and the `narwhal-inference` package:
 
 ```bash
 python3 -m venv .venv && . .venv/bin/activate
@@ -15,7 +15,7 @@ python -m pip install 'narwhal-inference==<version>'
 
 ## Writing the fleet with init
 
-Copy the model's `config.json` to the workstation, or point `--model` at a directory that holds it, then run `init`:
+Copy the model's `config.json` to the workstation, or point `--model` at a directory that holds it, then run `init`. To have the `model` stage fetch the checkpoint into the claim instead of staging it by hand, give `--model` its source, `hf://<owner>/<name>` or `s3://<bucket>/<prefix>`; `init` then writes `spec.engines.model.fetch` and reads no configuration, so give `plan` a local copy of `config.json`.
 
 ```bash
 mkdir -p config/helm
@@ -41,7 +41,8 @@ The routers need one prefill and one decode engine, so the fleet serves while tw
 Each value `init` could not derive holds `CHANGE-ME`, with a `Set:` comment above it:
 
 - `images.haproxy`, `images.fabric` and `engines.image`: the HAProxy image, an image with perftest's `ib_write_bw` and iproute2's `ip`, and the engine image, each by registry digest. The router pair is tested with HAProxy 3.0.
-- `engines.model.treeSha256`: the checkpoint's digest, computed on a node that sees it, as [Staging and identifying the checkpoint](../01-Discover.md#staging-and-identifying-the-checkpoint) shows for a host.
+- `engines.model.treeSha256`: the checkpoint's digest, which the `model` stage also checks a fetched tree against, computed on a node that sees it, as [Staging and identifying the checkpoint](../01-Discover.md#staging-and-identifying-the-checkpoint) shows for a host.
+- With a fetched model, `engines.model.fetch.revision`, the full commit hash of a `hf://` source. A private or gated source also needs `engines.model.fetch.tokenSecret`, a Secret that holds its token, as [Fetching the checkpoint into the model volume](../Kubernetes.md#fetching-the-checkpoint-into-the-model-volume) describes, and the claim must be writable by the controller's user, `controller.runAsUser`.
 - `engines.modelVolume.persistentVolumeClaim.claimName`: the claim that serves the checkpoint.
 - `engines.resources.rdma`, when the nodes offer no RDMA resource, or different ones.
 - For each engine, `engines.nodes[].fabricInterface`, the node's interface that carries KV, and `engines.nodes[].rdma.gidIndex` and `rdma.roceMode`. [Fabric qualification inputs](../../configuration/04-Deployment-Inputs.md#fabric-qualification-inputs) shows how to read each from sysfs on the node.

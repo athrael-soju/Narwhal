@@ -6,7 +6,7 @@ description: Deploy a first Narwhal fleet on one Kubernetes GPU node, starting f
 
 This page deploys two engine pods on one GPU node, each with its own GPUs and ports, sending KV to each other over TCP, and a router pair on the same node behind HAProxy. [Deploying on Kubernetes](../Kubernetes.md) covers each stage, and the [NarwhalFleet reference](../NarwhalFleet.md) lists every field.
 
-The cluster admin provides the node, with a GPU device plugin that offers at least two GPUs, a ReadWriteMany storage class, a PersistentVolumeClaim that serves the staged checkpoint, a network plugin that enforces NetworkPolicy and the images, each pinned by digest. [Cluster requirements](../Kubernetes.md#cluster-requirements) gives the details. One node needs no RDMA device plugin. The workstation needs `kubectl`, `helm`, cosign v3 and the `narwhal-inference` package:
+The cluster admin provides the node, with a GPU device plugin that offers at least two GPUs, a ReadWriteMany storage class, a PersistentVolumeClaim for the checkpoint, a network plugin that enforces NetworkPolicy and the images, each pinned by digest. [Cluster requirements](../Kubernetes.md#cluster-requirements) gives the details. One node needs no RDMA device plugin. The workstation needs `kubectl`, `helm`, cosign v3 and the `narwhal-inference` package:
 
 ```bash
 python3 -m venv .venv && . .venv/bin/activate
@@ -15,7 +15,7 @@ python -m pip install 'narwhal-inference==<version>'
 
 ## Writing the fleet with init
 
-Copy the model's `config.json` to the workstation, or point `--model` at a directory that holds it, then run `init`:
+Copy the model's `config.json` to the workstation, or point `--model` at a directory that holds it, then run `init`. To have the `model` stage fetch the checkpoint into the claim instead of staging it by hand, give `--model` its source, `hf://<owner>/<name>` or `s3://<bucket>/<prefix>`; `init` then writes `spec.engines.model.fetch` and reads no configuration, so give `plan` a local copy of `config.json`.
 
 ```bash
 mkdir -p config/helm
@@ -39,7 +39,8 @@ first-token deadline 1.993s + n1 prefill of 16382 tokens 0.088s + router overhea
 Each value `init` could not derive holds `CHANGE-ME`, with a `Set:` comment above it. On one node they are:
 
 - `images.haproxy`, `images.fabric` and `engines.image`: the HAProxy image, an image with perftest's `ib_write_bw` and iproute2's `ip`, and the engine image, each by registry digest. The fabric probe Jobs of `discover` run `ip` from the fabric image. The router pair is tested with HAProxy 3.0.
-- `engines.model.treeSha256`: the checkpoint's digest, computed on a node that sees it, as [Staging and identifying the checkpoint](../01-Discover.md#staging-and-identifying-the-checkpoint) shows for a host.
+- `engines.model.treeSha256`: the checkpoint's digest, which the `model` stage also checks a fetched tree against, computed on a node that sees it, as [Staging and identifying the checkpoint](../01-Discover.md#staging-and-identifying-the-checkpoint) shows for a host.
+- With a fetched model, `engines.model.fetch.revision`, the full commit hash of a `hf://` source. A private or gated source also needs `engines.model.fetch.tokenSecret`, a Secret that holds its token, as [Fetching the checkpoint into the model volume](../Kubernetes.md#fetching-the-checkpoint-into-the-model-volume) describes, and the claim must be writable by the controller's user, `controller.runAsUser`.
 - `engines.modelVolume.persistentVolumeClaim.claimName`: the claim that serves the checkpoint. A `hostPath`, `nfs` or `csi` volume also works once the narwhal chart's values allow it.
 - `engines.nodes[].fabricInterface`: the node's interface that carries KV, the same for both engines.
 - `slo.ttftS` and `slo.tpotS`: the SLO targets, as [Setting production SLOs](../../measure/02-Targets-and-Freeze.md#setting-production-slos) describes.
