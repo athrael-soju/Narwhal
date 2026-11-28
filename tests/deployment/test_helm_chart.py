@@ -644,13 +644,37 @@ class ChartTests(Rendering, unittest.TestCase):
         self.assertEqual(claim["spec"]["accessModes"], ["ReadWriteMany"])
         self.assertEqual(claim["spec"]["resources"]["requests"]["storage"], "10Gi")
 
+    def test_argo_cd_applies_the_fleet_after_the_crd_is_established(self):
+        # In one Application with the CRD chart, a fleet in the CRD's wave is applied before
+        # the API server serves its kind, and that sync fails.
+        assert HELM is not None
+        crd = subprocess.run(
+            [HELM, "template", "narwhal-crds", str(ROOT / "deploy" / "helm" / "narwhal-crds")],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        documents = [*self.documents, *(d for d in yaml.safe_load_all(crd) if d)]
+
+        def wave(document: dict) -> int:
+            annotations = document["metadata"].get("annotations") or {}
+            return int(annotations.get("argocd.argoproj.io/sync-wave", "0"))
+
+        fleet = self.find(fleet_resource.KIND, fleet_resource.NAME)
+        others = [d for d in documents if d["kind"] != fleet_resource.KIND]
+        self.assertIn("CustomResourceDefinition", {d["kind"] for d in others})
+        self.assertGreater(wave(fleet), max(wave(d) for d in others))
+
     def test_the_values_install_the_fleet(self):
         fleet = self.find(fleet_resource.KIND, fleet_resource.NAME)
         self.assertEqual(fleet["apiVersion"], fleet_resource.API_VERSION)
         self.assertEqual(fleet["spec"], self.values["fleet"])
         self.assertEqual(
             fleet["metadata"]["annotations"],
-            {"argocd.argoproj.io/sync-options": "SkipDryRunOnMissingResource=true"},
+            {
+                "argocd.argoproj.io/sync-options": "SkipDryRunOnMissingResource=true",
+                "argocd.argoproj.io/sync-wave": "1",
+            },
         )
         without = {k: v for k, v in self.values.items() if k != "fleet"}
         self.assertNotIn(fleet_resource.KIND, {d["kind"] for d in self.render(without)})

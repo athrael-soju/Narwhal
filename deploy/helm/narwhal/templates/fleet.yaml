@@ -10,8 +10,11 @@ metadata:
   labels:
     {{- include "narwhal.labels" (dict "root" $ "component" "fleet") | nindent 4 }}
   annotations:
-    # Argo CD syncs the fleet before the CRD exists when one Application holds both charts.
+    # When one Argo CD Application holds both charts, its dry run meets the fleet before the
+    # CRD exists, and the CRD must be established before the fleet applies. Argo CD applies
+    # every other object in wave 0 and waits for them to be healthy before wave 1.
     argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+    argocd.argoproj.io/sync-wave: "1"
 spec:
   {{- toYaml . | nindent 2 }}
 {{- end }}

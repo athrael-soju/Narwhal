@@ -85,7 +85,7 @@ kubectl create secret generic engine-key-v1 --namespace <namespace> \
 Then give the controller the fleet in one of these ways. Each holds the same `spec`.
 
 - **In the chart's values.** Set `fleet` to the spec. The chart names the fleet `fleet` and checks the spec against the CRD's schema before it renders. `helm upgrade` with changed values is an edit.
-- **Through GitOps.** One Argo CD Application can hold both charts: the chart's fleet carries `argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true`, so the sync does not fail before the CRD exists. In Flux, make the narwhal HelmRelease `dependsOn` the CRD release. The controller changes nothing the chart rendered and writes only the fleet's status, so the sync finds no drift. [Needs verification: task 22, an Argo CD or Flux sync with no drift on the live cluster]
+- **Through GitOps.** One Argo CD Application can hold both charts as two of its sources, with the fleet in the narwhal chart's values. The chart's fleet carries `argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true`, so the sync's dry run passes before the CRD exists, and `argocd.argoproj.io/sync-wave: "1"`, so Argo CD applies the fleet only once the CRD and the rest of the chart are healthy. The first sync then succeeds without a retry. The controller changes nothing the chart rendered and writes only the fleet's status, and a workstation adds only the `requested-at` and `export-request` annotations, so the Application stays `Synced` and `argocd app diff` shows nothing.
 - **With `kubectl apply`.** Leave `fleet` out of the values and apply a `NarwhalFleet` named `fleet` yourself, such as the one in the [reference](NarwhalFleet.md):
 
   ```bash
