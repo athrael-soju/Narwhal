@@ -4,7 +4,7 @@ description: Run and stop an AIPerf workload from the fleet control console, the
 
 # Load jobs
 
-The service runs one AIPerf job at a time against `router.url`. To change the rate or duration, start a new job. Load jobs require the [`load`](09-Configuration-Reference.md#load) configuration section.
+The service runs one AIPerf job at a time, sending its requests to [`router.load_url`](09-Configuration-Reference.md#router), or to the single router when that is unset. To change the rate or duration, start a new job. Load jobs require the [`load`](09-Configuration-Reference.md#load) configuration section.
 
 <div class="narwhal-panel-row" markdown>
 

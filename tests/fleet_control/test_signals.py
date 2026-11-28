@@ -118,6 +118,43 @@ class FleetSignalTests(SignalCase):
                 self.assertEqual((await self.client.get(path)).status_code, 401)
 
 
+class PairReadinessTests(unittest.IsolatedAsyncioTestCase):
+    """With `router.urls`, the fleet is ready when one router of the pair is ready."""
+
+    def answer(self, request: httpx.Request) -> httpx.Response:
+        status, body = self.ready[request.url.host]
+        return httpx.Response(status, json=body)
+
+    async def readiness(self) -> dict[str, Any]:
+        with tempfile.TemporaryDirectory() as folder:
+            config = ControlConfig(
+                FLEET,
+                {},
+                runs_dir=Path(folder) / "runs",
+                router=RouterEndpoint(urls=("http://a.invalid:8000", "http://b.invalid:8000")),
+            )
+            service = ControlService(config, env={}, now=lambda: NOW)
+            signals = FleetSignals(service, transport=httpx.MockTransport(self.answer))
+            return await signals.router()
+
+    async def test_the_ready_router_answers_for_the_pair(self) -> None:
+        self.ready = {
+            "a.invalid": (503, {"reason": "shadowing", "control_ready": False}),
+            "b.invalid": (200, {"reason": "", "status": "ready", "control_ready": True}),
+        }
+        router = await self.readiness()
+        self.assertEqual((router["ready"], router["status_code"]), (True, 200))
+
+    async def test_the_controlling_router_gives_the_reason_when_none_is_ready(self) -> None:
+        self.ready = {
+            "a.invalid": (503, {"reason": "shadowing", "control_ready": False}),
+            "b.invalid": (503, {"reason": "no available engines", "control_ready": True}),
+        }
+        router = await self.readiness()
+        self.assertFalse(router["ready"])
+        self.assertEqual(router["reason"], "no available engines")
+
+
 class ScrapeTokenTests(SignalCase):
     """Prometheus scrapes with a token derived from the control token, which reads `/metrics`
     and changes nothing."""

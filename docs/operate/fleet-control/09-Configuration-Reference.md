@@ -18,7 +18,7 @@ The service validates the whole file at startup and reports every problem in one
 | `runs_dir`       | `runs/fleet-control`     | Directory for the action log and session run records                                                |
 | `fleet`          | `NARWHAL_FLEET` when set | Absolute path of the baseline fleet configuration file. Required when `NARWHAL_FLEET` is unset      |
 | `hooks`          | none; required           | Hook commands by name                                                                               |
-| `router`         | see [Router](#router)    | The router whose state, lifecycle and readiness routes the service calls                            |
+| `router`         | see [Router](#router)    | The router or router pair whose state, lifecycle and readiness routes the service calls             |
 | `prometheus_url` | absent                   | Prometheus base URL, `http` or `https`, that the service asks for firing alerts                     |
 | `load`           | absent                   | AIPerf settings and the workload library. Without it, load-job routes refuse requests or are absent |
 | `console`        | absent                   | Grafana settings for the console. Without it, the console shows no charts or dashboard links        |
@@ -63,6 +63,12 @@ Each hook inherits the service's environment, minus the bearer token variable, p
 
 Hooks run in the service's working directory, so relative paths in `argv` resolve against it.
 
+At startup the service checks each hook's command and refuses to start, with exit status `2`, when:
+
+- the executable does not exist: a path with `/` is resolved from the working directory, and a bare name from `PATH`
+- a `python -m <module>` hook names a module that the hook's interpreter, run from the working directory, cannot find with `importlib.util.find_spec`
+- a hook names a module of `tools.fleet_control`, which moved to `narwhal.fleet_control`, as [Upgrading from 0.13](01-Set-Up-the-Service.md#upgrading-from-013) describes
+
 ### Reference engine hook
 
 `src/narwhal/fleet_control/engine_hook.py` controls the engine containers that `narwhal-engine` launches, for every engine backend that runs in a container, and refuses native launches. Use it for all four engine hooks, and pass the hook name without `engine_` as the action:
@@ -96,21 +102,28 @@ The hook exits `2` before it runs Docker when it refuses the request, for exampl
 
 | Key                        | Default                 | Meaning                                                                                                                                   |
 | -------------------------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `router.url`               | `http://127.0.0.1:8000` | Router base URL, `http` or `https`. AIPerf load jobs also send their requests here                                                        |
+| `router.url`               | `http://127.0.0.1:8000` | Base URL, `http` or `https`, of a single router. AIPerf load jobs also send their requests here unless `router.load_url` is set           |
+| `router.urls`              | absent                  | For a [router pair](../01-Start-Routers.md#starting-a-router-pair), in place of `router.url`: the distinct base URL of each router, at its own address. One URL names a single router |
+| `router.load_url`          | `router.url`, or the first of `router.urls` | Base URL that AIPerf load jobs send their requests to. Required with `router.urls` of two or more routers and a `load` section: set it to the load balancer |
 | `router.timeout_s`         | `600`                   | Seconds, finite and above `0`. Limit for lifecycle calls, for the readiness wait after a restart or restore, and for an engine's return to service after start or resume |
 | `router.journal`           | absent                  | Absolute path of the router's request journal on this host. The file need not exist at startup                                            |
 | `router.journals`          | absent                  | For a router pair, in place of `router.journal`: the absolute journal path of each router, as this host reads it, two or more distinct paths |
 | `router.journal_max_bytes` | `268435456` (256 MiB)   | Largest journal extract copied for one session or load job, a positive number of bytes                                                    |
 
-Engine state and membership reads use the shorter of 10 seconds and `router.timeout_s`. When the router answers a read with HTTP 503, as a standby does while the load balancer still routes to it during a takeover, the service repeats the read every 0.5 seconds within that time. The reads of one step share that time: the membership and state reads before an engine action, the two reads of `GET /api/engines`, and the reads of each poll while a leave or a start or resume waits, which also stop at the end of that wait.
+The service calls each router at its own address. The load balancer that `narwhal deploy` starts forwards only the completion, model, health, readiness and target routes, and answers HTTP 404 for the state, membership and lifecycle routes, so `router.url` and `router.urls` must not name it.
+
+Engine state and membership reads use the shorter of 10 seconds and `router.timeout_s`. A router that does not control the fleet, such as the standby of a pair, answers these reads with HTTP 503. The service then asks the next router in `router.urls`, and keeps asking the router that answered. While a router still answers HTTP 503, as both routers of a pair do during a takeover and as a router does while it shuts down, the service repeats the round every 0.5 seconds within that time. The reads of one step share that time: the membership and state reads before an engine action, the two reads of `GET /api/engines`, and the reads of each poll while a leave or a start or resume waits, which also stop at the end of that wait.
+
+With a pair, the service reads `GET /narwhal/state` again just before each drain, readmission, join or removal, and sends the call to the router that answered. It sends each call to one router only. If control moves after that read, the router refuses the call with HTTP 503, and the action fails with the router's reason. Run it again once the takeover ends.
 
 Set `router.journal` to the path the router writes: the value of `narwhal-serve --journal`, or by default `journal.jsonl` beside `profiles.path`. Sessions and load jobs record a [journal extract](11-Run-Record.md#journal-extracts) only when `router.journal` or `router.journals` is set.
 
-For a [router pair](../01-Start-Routers.md#starting-a-router-pair), each router writes its own journal, and after a takeover the new active router's rows go to its journal. List both journals in `router.journals` so that each extract holds the rows of both routers:
+For a router pair, each router writes its own journal, and after a takeover the new active router's rows go to its journal. List both journals in `router.journals` so that each extract holds the rows of both routers. [Router pair values](01-Set-Up-the-Service.md#router-pair-values) gives the values for a pair that `narwhal deploy` started:
 
 ```json
 "router": {
-  "url": "http://127.0.0.1:8000",
+  "urls": ["http://router-a:8000", "http://router-b:8000"],
+  "load_url": "http://load-balancer:8080",
   "journals": ["/path/to/router-a/journal.jsonl", "/path/to/router-b/journal.jsonl"]
 }
 ```

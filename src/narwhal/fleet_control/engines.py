@@ -26,6 +26,7 @@ from .app import API, action_reply
 from .config import Hook
 from .hooks import HookResult
 from .records import Action, Session
+from .routers import STATE_PATH, RouterClient
 from .service import ActionError, ControlService, Operation, refused
 
 log = logging.getLogger(__name__)
@@ -48,7 +49,6 @@ ACTION_PARAMS: dict[str, frozenset[str]] = {
     "drain": frozenset({"deadline_s"}),
     "leave": frozenset({"deadline_s"}),
 }
-STATE_PATH = "/narwhal/state"
 MEMBERSHIP_PATH = "/narwhal/engines"
 MEMBERSHIP_SCHEMA = "narwhal.membership"
 # The router's default drain deadline for a leave, in seconds.
@@ -260,13 +260,14 @@ class EngineActions:
             return None
         return None if current is None else current["engines"]
 
-    def _client(self) -> httpx.AsyncClient:
+    def _client(self) -> RouterClient:
         router = self.service.config.router
-        return httpx.AsyncClient(
-            base_url=router.url,
-            timeout=router.timeout_s,
+        return RouterClient(
+            router.routers,
+            timeout_s=router.timeout_s,
             transport=self._transport,
             headers=self._headers,
+            retry_s=self._read_retry_s,
         )
 
     async def act(self, iid: str, action: str, params: Mapping[str, Any]) -> Action:
@@ -377,7 +378,9 @@ class EngineActions:
             async with self._client() as client:
                 before = await self.membership(client)
                 try:
-                    response = await client.post(MEMBERSHIP_PATH, json=dict(spec))
+                    response = await client.act(
+                        "POST", MEMBERSHIP_PATH, self.read_deadline(), json=dict(spec)
+                    )
                 except httpx.HTTPError as exc:
                     raise ActionError(
                         f"router {MEMBERSHIP_PATH} failed: {type(exc).__name__}: {exc}"
@@ -424,7 +427,9 @@ class EngineActions:
                 before = await self.engine_state(client, iid, deadline=reads)
                 path = f"{MEMBERSHIP_PATH}/{iid}"
                 try:
-                    response = await client.delete(path, params={"deadline_s": deadline})
+                    response = await client.act(
+                        "DELETE", path, self.read_deadline(), params={"deadline_s": deadline}
+                    )
                 except httpx.HTTPError as exc:
                     raise ActionError(f"router {path} failed: {type(exc).__name__}: {exc}") from exc
                 effect: dict[str, Any] = {
@@ -450,7 +455,7 @@ class EngineActions:
         return self._refreshing(operate)
 
     async def _await_removal(
-        self, client: httpx.AsyncClient, iid: str, deadline_s: float, effect: Mapping[str, Any]
+        self, client: RouterClient, iid: str, deadline_s: float, effect: Mapping[str, Any]
     ) -> dict[str, Any]:
         """Wait for the drain deadline plus `router.timeout_s` until the router removes `iid`.
 
@@ -486,7 +491,7 @@ class EngineActions:
             await asyncio.sleep(min(self._poll_s, max(limit - waited, 0.0)))
 
     async def membership(
-        self, client: httpx.AsyncClient, *, deadline: float | None = None
+        self, client: RouterClient, *, deadline: float | None = None
     ) -> dict[str, Any] | None:
         """Return the router's membership generation and engine entries.
 
@@ -519,7 +524,7 @@ class EngineActions:
 
     async def member(
         self,
-        client: httpx.AsyncClient,
+        client: RouterClient,
         session: Session,
         iid: str,
         *,
@@ -561,7 +566,7 @@ class EngineActions:
 
     async def _await_service(
         self,
-        client: httpx.AsyncClient,
+        client: RouterClient,
         iid: str,
         before: Mapping[str, Any],
         effect: Mapping[str, Any],
@@ -592,12 +597,12 @@ class EngineActions:
             await asyncio.sleep(min(self._poll_s, max(limit - waited, 0.0)))
 
     async def _lifecycle(
-        self, client: httpx.AsyncClient, iid: str, action: str, params: Mapping[str, Any]
+        self, client: RouterClient, iid: str, action: str, params: Mapping[str, Any]
     ) -> dict[str, Any]:
         path = LIFECYCLE_ACTIONS[action]
         body = {"engines": [iid], **params}
         try:
-            response = await client.post(path, json=body)
+            response = await client.act("POST", path, self.read_deadline(), json=body)
         except httpx.HTTPError as exc:
             raise ActionError(f"router {path} failed: {type(exc).__name__}: {exc}") from exc
         error = _lifecycle_error(response)
@@ -611,7 +616,7 @@ class EngineActions:
         return effect
 
     async def engine_state(
-        self, client: httpx.AsyncClient, iid: str, *, deadline: float | None = None
+        self, client: RouterClient, iid: str, *, deadline: float | None = None
     ) -> dict[str, Any]:
         """Return the router's view of one engine, or the reason it could not be read."""
         try:
@@ -641,25 +646,19 @@ class EngineActions:
         return end if until is None else min(end, until)
 
     async def _read(
-        self, client: httpx.AsyncClient, path: str, deadline: float | None = None
+        self, client: RouterClient, path: str, deadline: float | None = None
     ) -> httpx.Response:
-        """GET `path`, repeating an HTTP 503 until `deadline` passes.
+        """GET `path` from the router that controls the fleet, repeating HTTP 503 until
+        `deadline` passes.
 
-        A router that does not control the fleet, such as a standby the load balancer still
-        routes to during a takeover, answers 503. Without `deadline`, the read has the state
-        read timeout. Return the last response.
+        A router that does not control the fleet, such as the standby of a pair, answers 503,
+        and the read moves to the other router. Without `deadline`, the read has the state read
+        timeout. Return the last response.
         """
-        if deadline is None:
-            deadline = self.read_deadline()
-        while True:
-            response = await client.get(path, timeout=max(deadline - time.monotonic(), 0.05))
-            remaining = deadline - time.monotonic()
-            if response.status_code != 503 or remaining <= 0:
-                return response
-            await asyncio.sleep(min(self._read_retry_s, remaining))
+        return await client.read(path, self.read_deadline() if deadline is None else deadline)
 
     async def _slices(
-        self, client: httpx.AsyncClient, iids: list[str], deadline: float | None = None
+        self, client: RouterClient, iids: list[str], deadline: float | None = None
     ) -> dict[str, Any]:
         try:
             response = await self._read(client, STATE_PATH, deadline)

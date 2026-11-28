@@ -1140,7 +1140,7 @@ class CliWiringTests(unittest.TestCase):
         load = json.loads((ROOT / "config/fleet-control.example.json").read_text())["load"]
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "control.json"
-            document = {"fleet": str(FLEET), "hooks": {"restore": {"argv": ["x"]}}, "load": load}
+            document = {"fleet": str(FLEET), "hooks": {"restore": {"argv": ["true"]}}, "load": load}
             path.write_text(json.dumps(document))
             with (
                 mock.patch.dict(control_cli.os.environ, {"NARWHAL_CONTROL_TOKEN": TOKEN}),
@@ -1155,6 +1155,32 @@ class CliWiringTests(unittest.TestCase):
         self.assertEqual(runner.url, service.config.router.url)
         self.assertEqual(sorted(runner.load.workloads), sorted(load["workloads"]))
         self.assertNotIn("NARWHAL_CONTROL_TOKEN", runner._env)
+
+    def config(self, router: dict[str, Any]) -> ControlConfig:
+        load = json.loads((ROOT / "config/fleet-control.example.json").read_text())["load"]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "control.json"
+            document = {"fleet": str(FLEET), "hooks": {}, "router": router, "load": load}
+            path.write_text(json.dumps(document))
+            return load_config(path, {})
+
+    def test_load_jobs_send_their_requests_to_the_load_url(self) -> None:
+        pair = ["http://router-a.invalid:8000", "http://router-b.invalid:8000"]
+        config = self.config({"urls": pair, "load_url": "http://balancer.invalid:8080/"})
+        runner = runner_for(config, {})
+        assert runner is not None
+        self.assertEqual(runner.url, "http://balancer.invalid:8080")
+        argv = command(runner.load, runner.url, SYNTHETIC, {"rate": 1}, Path("/tmp/a"))
+        self.assertEqual(argv[argv.index("--url") + 1], "http://balancer.invalid:8080")
+        # A single router serves the load itself unless `router.load_url` names another address.
+        runner = runner_for(self.config({"url": URL}), {})
+        assert runner is not None
+        self.assertEqual(runner.url, URL)
+
+    def test_a_router_pair_with_load_jobs_needs_a_load_url(self) -> None:
+        with self.assertRaises(ConfigError) as caught:
+            self.config({"urls": ["http://router-a.invalid:8000", "http://router-b.invalid:8000"]})
+        self.assertIn("router.load_url must name the load balancer", str(caught.exception))
 
 
 if __name__ == "__main__":

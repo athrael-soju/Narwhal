@@ -63,7 +63,7 @@ Before and after each engine action, the service reads the router's `GET /narwha
 
 When the state read fails, the record holds the reason in `error` and the action still runs.
 
-The service repeats a read of `GET /narwhal/engines` or `GET /narwhal/state` that the router answers with HTTP 503, within the [read timeout](09-Configuration-Reference.md#router). When the membership read still answers HTTP 503, the action fails with HTTP 502 before it runs, and its error names the router's reason, such as `router /narwhal/engines answered HTTP 503: this router does not control the fleet (shadowing)`.
+The service repeats a read of `GET /narwhal/engines` or `GET /narwhal/state` that the router answers with HTTP 503, within the [read timeout](09-Configuration-Reference.md#router). With a router pair, a 503 moves the read to the other router, and the service repeats the read only while both answer 503. When the membership read still answers HTTP 503, the action fails with HTTP 502 before it runs, and its error names the router's reason, such as `router /narwhal/engines answered HTTP 503: this router does not control the fleet (shadowing)`.
 
 `GET /api/engines` reads the engine IDs and `generation` from the router's `GET /narwhal/engines`. When that read fails, the route reads the engine IDs from the session's baseline, or from the `fleet` file outside a session, and leaves out `generation`. It returns HTTP 500 when that file is unreadable and HTTP 502 when the router state is unreadable.
 
@@ -79,7 +79,7 @@ The service repeats a read of `GET /narwhal/engines` or `GET /narwhal/state` tha
 | `engines[].error`     | Why the service cannot probe the engine, such as a `${VARIABLE}` endpoint that does not resolve, or `null`                                                                                                                      |
 | `error`               | Why the router's membership could not be read, with `engines` empty, or `null`                                                                                                                                                  |
 
-The service probes the engines at most once every 10 seconds, and again after each engine action. For the service's metrics, the reading reads the router's membership itself and repeats an HTTP 503 within 2 seconds. When the router still refuses, as a standby does, `engines` is empty, `error` names the router's reason, and `narwhal_control_membership_readable` reads `0`.
+The service probes the engines at most once every 10 seconds, and again after each engine action. For the service's metrics, the reading reads the router's membership itself and repeats an HTTP 503 within 2 seconds. When every router still refuses, as a standby does, `engines` is empty, `error` names the router's reason, and `narwhal_control_membership_readable` reads `0`.
 
 `POST /api/engines/{iid}/join` sends the baseline entry with its `${VARIABLE}` endpoint references resolved from the service's environment, as **Restore baseline** does. The run record lists it as `engine.join` with the params `{"engine": "<iid>", "baseline": true}`.
 
@@ -164,13 +164,15 @@ The check runs no hook. It returns HTTP 409 when no session is active, HTTP 422 
 
 | Field                | Meaning                                                                                |
 | -------------------- | -------------------------------------------------------------------------------------- |
-| `router.ready`       | `true` when the router's `GET /ready` returned HTTP 200                                |
+| `router.ready`       | `true` when the router's `GET /ready` returned HTTP 200. With a router pair, when one router's did |
 | `router.status_code` | The response status, or `null` when the router did not answer within 5 seconds         |
 | `router.reason`      | The router's reason, or the request error                                              |
 | `router.path`        | `/ready`                                                                               |
 | `alerts`             | `null` without `prometheus_url`                                                        |
 | `alerts.firing`      | Firing alerts, each with its `alertname` and `labels`, or `null` when the query failed |
 | `alerts.error`       | The query error, or `null`                                                             |
+
+With a router pair, `status_code` and `reason` come from the ready router. When neither is ready, they come from the router whose `/ready` reports `control_ready`, or else from the first router in `router.urls`.
 
 The service queries `ALERTS{alertname=~"Narwhal.+",alertstate="firing",severity!="info"}`, the same alerts the Narwhal Orchestrator **Router** panel counts.
 

@@ -541,7 +541,7 @@ class ConsoleCliTests(unittest.IsolatedAsyncioTestCase):
             document: dict[str, Any] = {
                 "fleet": str(FLEET),
                 "runs_dir": str(Path(folder) / "runs"),
-                "hooks": {"restore": {"argv": ["x"]}},
+                "hooks": {"restore": {"argv": ["true"]}},
             }
             path.write_text(json.dumps(document))
             with (

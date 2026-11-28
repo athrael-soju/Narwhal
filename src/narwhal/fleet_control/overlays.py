@@ -8,7 +8,7 @@ import json
 import os
 import tempfile
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
 
@@ -337,18 +337,18 @@ class Overlays:
         return readiness
 
     async def wait_ready(self) -> dict[str, Any]:
-        """Poll the router's readiness route until it answers 200 or `router.timeout_s` passes."""
+        """Poll the readiness route until a router answers 200 or `router.timeout_s` passes."""
         router = self.service.config.router
         started = time.monotonic()
         deadline = started + router.timeout_s
         attempts = 0
-        async with httpx.AsyncClient(
-            base_url=router.url, transport=self._transport, trust_env=False
-        ) as client:
+        async with httpx.AsyncClient(transport=self._transport, trust_env=False) as client:
             while True:
                 attempts += 1
                 remaining = deadline - time.monotonic()
-                status, reason = await probe(client, min(READY_PROBE_TIMEOUT_S, remaining))
+                status, reason = await probe(
+                    client, router.routers, min(READY_PROBE_TIMEOUT_S, remaining)
+                )
                 remaining = deadline - time.monotonic()
                 if status == 200 or remaining <= 0:
                     break
@@ -363,19 +363,37 @@ class Overlays:
         }
 
 
-async def probe(client: httpx.AsyncClient, timeout_s: float) -> tuple[int | None, str]:
-    """Return the readiness status code and the router's stated reason."""
+async def probe(
+    client: httpx.AsyncClient, routers: Sequence[str], timeout_s: float
+) -> tuple[int | None, str]:
+    """Return the fleet's readiness status code and the stated reason.
+
+    Each router of a pair is asked at once. The answer is the ready router's, or else that of
+    the router that reports control as ready, or else the first router's.
+    """
+    answers = await asyncio.gather(*(_probe(client, url, timeout_s) for url in routers))
+    ready = [answer for answer in answers if answer[0] == 200]
+    controlling = [answer for answer in answers if answer[2]]
+    status, reason, _ = (ready or controlling or answers)[0]
+    return status, reason
+
+
+async def _probe(
+    client: httpx.AsyncClient, url: str, timeout_s: float
+) -> tuple[int | None, str, bool]:
+    """Return one router's readiness status code, its stated reason and its control flag."""
     try:
-        response = await client.get(READY_PATH, timeout=max(timeout_s, 0.05))
+        response = await client.get(url + READY_PATH, timeout=max(timeout_s, 0.05))
     except httpx.HTTPError as exc:
-        return None, f"{type(exc).__name__}: {exc}"
+        return None, f"{type(exc).__name__}: {exc}", False
     try:
         body = response.json()
     except ValueError:
-        return response.status_code, response.text[:200]
+        return response.status_code, response.text[:200], False
     if not isinstance(body, dict):
-        return response.status_code, ""
-    return response.status_code, str(body.get("reason") or body.get("status") or "")
+        return response.status_code, "", False
+    reason = str(body.get("reason") or body.get("status") or "")
+    return response.status_code, reason, body.get("control_ready") is True
 
 
 def failure(hook: Hook, result: HookResult) -> str:

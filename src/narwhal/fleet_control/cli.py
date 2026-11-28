@@ -18,6 +18,7 @@ from .app import create_app
 from .config import DEFAULT_CONFIG, ConfigError, load_config, read_token
 from .console import PUBLIC_PATHS, console_routes
 from .engines import EngineActions, engine_routes
+from .hooks import check_hooks
 from .live import live_routes
 from .overlays import Overlays, overlay_routes
 from .service import ControlService
@@ -42,6 +43,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         config = load_config(args.config, os.environ)
+        hook_env = {key: value for key, value in os.environ.items() if key != config.token_env}
+        problems = check_hooks(config.hooks, hook_env)
+        if problems:
+            raise ConfigError(f"{args.config}: " + "; ".join(problems))
         token = read_token(config, os.environ)
         router_token = read_router_token(os.environ)
         if router_token == token:

@@ -29,6 +29,7 @@ from narwhal.fleet_control.config import (
     load_config,
     read_token,
 )
+from narwhal.fleet_control.hooks import check_hooks
 from narwhal.fleet_control.jobs import Job
 from narwhal.fleet_control.service import ControlService
 from tools.maintenance.check_publication import private_path
@@ -130,7 +131,9 @@ class ConfigTests(unittest.TestCase):
 
     def test_cli_serves_on_the_configured_loopback_listener(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
-            path = self.write(folder, {"fleet": str(FLEET), "hooks": {"restore": {"argv": ["x"]}}})
+            path = self.write(
+                folder, {"fleet": str(FLEET), "hooks": {"restore": {"argv": ["true"]}}}
+            )
             env = {"NARWHAL_CONTROL_TOKEN": TOKEN}
             with (
                 mock.patch.dict(control_cli.os.environ, env),
@@ -144,7 +147,9 @@ class ConfigTests(unittest.TestCase):
 
     def test_cli_refuses_to_start_without_a_token(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
-            path = self.write(folder, {"fleet": str(FLEET), "hooks": {"restore": {"argv": ["x"]}}})
+            path = self.write(
+                folder, {"fleet": str(FLEET), "hooks": {"restore": {"argv": ["true"]}}}
+            )
             stderr = io.StringIO()
             with (
                 mock.patch.dict(control_cli.os.environ, {"NARWHAL_CONTROL_TOKEN": ""}),
@@ -154,6 +159,64 @@ class ConfigTests(unittest.TestCase):
                 self.assertEqual(control_cli.main(["--config", str(path)]), 2)
         run.assert_not_called()
         self.assertIn("NARWHAL_CONTROL_TOKEN must hold the control bearer token", stderr.getvalue())
+
+
+class HookCheckTests(unittest.TestCase):
+    """The service refuses at startup a hook whose command cannot start."""
+
+    def check(self, *argv: str, cwd: Path = ROOT) -> list[str]:
+        hooks = {"engine_start": Hook("engine_start", argv)}
+        return check_hooks(hooks, {"PATH": "/usr/bin:/bin"}, cwd)
+
+    def test_a_hook_of_the_moved_tools_package_is_refused_with_its_new_path(self) -> None:
+        argv = [sys.executable, "-m", "tools.fleet_control.engine_hook", "--launch-dirs", "x"]
+        with tempfile.TemporaryDirectory() as folder:
+            document = {"fleet": str(FLEET), "hooks": {"engine_start": {"argv": [*argv, "start"]}}}
+            path = Path(folder) / "fleet-control.local.json"
+            path.write_text(json.dumps(document))
+            stderr = io.StringIO()
+            with (
+                mock.patch.dict(control_cli.os.environ, {"NARWHAL_CONTROL_TOKEN": TOKEN}),
+                mock.patch.object(control_cli, "check_http_bind"),
+                mock.patch.object(control_cli.uvicorn, "run") as run,
+                redirect_stderr(stderr),
+            ):
+                self.assertEqual(control_cli.main(["--config", str(path)]), 2)
+        run.assert_not_called()
+        self.assertIn(
+            "hooks.engine_start: module tools.fleet_control.engine_hook moved to "
+            "narwhal.fleet_control.engine_hook; run -m narwhal.fleet_control.engine_hook",
+            stderr.getvalue(),
+        )
+
+    def test_a_hook_whose_module_imports_passes(self) -> None:
+        self.assertEqual(self.check(sys.executable, "-m", "narwhal.fleet_control.engine_hook"), [])
+        self.assertEqual(
+            self.check(sys.executable, "-X", "dev", "-m", "narwhal.fleet_control.engine_hook"), []
+        )
+
+    def test_a_hook_whose_module_does_not_import_is_refused(self) -> None:
+        (problem,) = self.check(sys.executable, "-m", "narwhal.fleet_control.no_such_hook")
+        self.assertIn("module narwhal.fleet_control.no_such_hook is not importable", problem)
+
+    def test_a_missing_executable_is_refused(self) -> None:
+        (problem,) = self.check("no-such-hook-command", "start")
+        self.assertIn("executable no-such-hook-command is not on PATH", problem)
+        with tempfile.TemporaryDirectory() as folder:
+            (problem,) = self.check("bin/restart-router", cwd=Path(folder))
+            self.assertIn("executable bin/restart-router does not exist", problem)
+            script = Path(folder, "bin", "restart-router")
+            script.parent.mkdir()
+            script.write_text("#!/bin/sh\n")
+            script.chmod(0o700)
+            self.assertEqual(self.check("bin/restart-router", cwd=Path(folder)), [])
+
+    def test_the_example_engine_hooks_name_an_importable_module(self) -> None:
+        example = json.loads((ROOT / "config/fleet-control.example.json").read_text())
+        for name, spec in example["hooks"].items():
+            if name.startswith("engine_"):
+                with self.subTest(hook=name):
+                    self.assertEqual(self.check(sys.executable, *spec["argv"][1:]), [])
 
 
 class ServiceCase(unittest.IsolatedAsyncioTestCase):
