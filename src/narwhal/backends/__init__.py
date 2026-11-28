@@ -40,6 +40,8 @@ class EngineBackend:
     icon: bytes = field(default=b"", repr=False)
     # Starts the backend's engines as plain processes for a local development fleet.
     direct: Callable[[], DirectStart] | None = field(default=None, repr=False)
+    # Tokens the engine's live context falls below the context it is launched with.
+    context_shortfall: int = 0
 
     def role_switcher(self, connector: str) -> RoleSwitcher:
         from ..runtime.role_switch import FixedRoles

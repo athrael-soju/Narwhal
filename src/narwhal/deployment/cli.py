@@ -19,6 +19,7 @@ from ..cli_errors import failure
 from ..observability.stack.start.stack import compose_problem
 from . import (
     cache_groups,
+    deploy_init,
     discovery,
     fabric,
     fleet_resource,
@@ -54,6 +55,10 @@ RUN_STAGES = DEPLOY_GRAPH.order()[: DEPLOY_GRAPH.order().index(stage_run.TRIAL_S
 TARGETS: dict[str, Any] = {"ssh": stage_run}
 
 DESCRIPTIONS = {
+    "init": "Read the cluster's nodes, and the model's config.json with --model, and write a "
+    "commented NarwhalFleet with every value they give and a CHANGE-ME placeholder for each value "
+    "they do not, ready for plan once each is set, with a generated router token, and engine key "
+    "with --engine-key, as Secrets in a file beside it.",
     "plan": "Check every deployment input and each host's systemd user manager, then print "
     "each stage up to the monitoring stack, or the capacity trial with --trial, and whether run "
     "would run or skip it, and why.",
@@ -138,6 +143,9 @@ def add_commands(commands: Any) -> None:
         action = actions.add_parser(name, help=description, description=description)
         if name not in ("shell", "tunnel"):
             results.add_format(action)
+        if name == "init":
+            _init_options(action)
+            continue
         if name in ("plan", "run", "status", "down"):
             action.add_argument(
                 "--run",
@@ -167,6 +175,14 @@ def add_commands(commands: Any) -> None:
                     "--delete",
                     action="store_true",
                     help="with --target kubernetes, delete the NarwhalFleet once it stopped",
+                )
+            if name == "plan":
+                action.add_argument(
+                    "--fleet",
+                    type=Path,
+                    metavar="FILE",
+                    help="with --target kubernetes, check the NarwhalFleet in this YAML file, "
+                    "such as init writes, instead of building one from the environment",
                 )
             if name in ("plan", "run"):
                 action.add_argument(
@@ -278,6 +294,65 @@ def add_commands(commands: Any) -> None:
                 default="127.0.0.1",
                 help="address the forwarded ports listen on at the host (default: %(default)s)",
             )
+
+
+def _init_options(action: argparse.ArgumentParser) -> None:
+    action.add_argument(
+        "--target",
+        choices=("kubernetes",),
+        required=True,
+        help="where the fleet runs: a Kubernetes cluster, whose Node objects init reads",
+    )
+    action.add_argument(
+        "--out",
+        type=Path,
+        required=True,
+        help="the NarwhalFleet file to write; init also writes FILE's -secrets file beside it, "
+        "and refuses to overwrite either",
+    )
+    action.add_argument(
+        "--hosts",
+        action="append",
+        default=[],
+        metavar="NODE[,NODE...]",
+        help="the nodes to run engines on (default: every Ready, schedulable node with a GPU "
+        "resource); repeatable",
+    )
+    action.add_argument(
+        "--model",
+        metavar="PATH",
+        help="the model directory, or its config.json, on the workstation; init reads the "
+        "context length from it and names the served model after the directory",
+    )
+    action.add_argument(
+        "--engine-key",
+        action="store_true",
+        help="also generate an engine API key, as a Secret the fleet names",
+    )
+
+
+def _init(args: argparse.Namespace, env: dict[str, str]) -> int:
+    written = deploy_init.kubernetes_init(
+        env, args.out, args.hosts, args.model, engine_key=args.engine_key
+    )
+    results.add_artifact("fleet", written.out)
+    results.add_artifact("secrets", written.secrets)
+    results.set_data(written.data())
+    for note in written.notes:
+        print(note)
+    print(f"Wrote {written.out}:")
+    for value in written.values:
+        if not value.placeholder:
+            print(f"  {value.name}: {json.dumps(value.value)}, from {value.source}")
+    todo = [value for value in written.values if value.placeholder]
+    print(f"Set these {len(todo)} {deploy_init.PLACEHOLDER} placeholders; plan refuses each:")
+    for value in todo:
+        print(f"  {value.name}: {value.source}")
+    print(f"Wrote the Secrets {', '.join(written.secret_names)} to {written.secrets}, at mode 0600")
+    print("Then:")
+    for step in written.next_steps:
+        print(f"  {step}")
+    return 0
 
 
 def _hosts(args: argparse.Namespace, env: dict[str, str]) -> list[Host]:
@@ -764,7 +839,10 @@ def _down(args: argparse.Namespace, env: dict[str, str]) -> int:
 def _cluster_fleet(args: argparse.Namespace, env: dict[str, str]) -> Any:
     """The fleet the workstation's inputs describe, or None after reporting each problem."""
     try:
-        built = kubernetes_cli.build(env, until=args.until)
+        if getattr(args, "fleet", None) is not None:
+            built = kubernetes_cli.read_fleet(args.fleet, env)
+        else:
+            built = kubernetes_cli.build(env, until=args.until)
     except stage_run.InputError as error:
         for problem in error.problems:
             results.record_error("invalid_input", problem, stage="inputs")
@@ -1249,7 +1327,7 @@ def _check_options(args: argparse.Namespace) -> None:
     if args.action in ("plan", "run"):
         _check_trial(args)
     if args.target != "kubernetes":
-        for option in ("timeout", "delete"):
+        for option in ("timeout", "delete", "fleet"):
             if getattr(args, option, None):
                 raise ValueError(
                     f"--{option} follows a Kubernetes cluster's {fleet_resource.KIND}; use it "
@@ -1275,6 +1353,8 @@ def _dispatch(args: argparse.Namespace, env: dict[str, str]) -> int:
             return 4
     if args.action in ("shell", "tunnel") and results.json_mode():
         raise ValueError(f"deploy {args.action} is interactive; run it without --format json")
+    if args.action == "init":
+        return _init(args, env)
     if args.action == "discover":
         return _discover(args, env)
     if args.action == "cache-groups":

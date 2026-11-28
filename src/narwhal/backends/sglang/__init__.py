@@ -42,4 +42,5 @@ def backend() -> EngineBackend:
         launcher=_launcher,
         role_switch=SglangRoleSwitch(),
         icon=resources.files(__name__).joinpath("icon.png").read_bytes(),
+        context_shortfall=6,
     )

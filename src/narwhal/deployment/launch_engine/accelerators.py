@@ -83,3 +83,52 @@ def gpu_inventory(
     if any(not Path(g["device"]).exists() for g in gpus):
         raise RuntimeError("A detected GPU device is unavailable")
     return runtime, gpus, common_devices
+
+
+def hca_inventory() -> "list[dict]":
+    """Return each port of the host's RDMA HCAs, as sysfs shows it.
+
+    Each port carries its HCA and number, its state and link layer, the HCA's verbs device when
+    its device node exists, the HCA's network interfaces and each GID entry's type and
+    interface. sysfs can list an HCA whose verbs device the host lacks; such a port has no
+    `verbs`. `narwhal deploy init` runs this function's source on hosts with the host's Python,
+    so it imports only the standard library, inside the function.
+    """
+    from pathlib import Path
+
+    def read(path: Path) -> str:
+        try:
+            return path.read_text().strip()
+        except OSError:
+            return ""
+
+    def number(path: Path) -> int:
+        return int(path.name) if path.name.isdigit() else -1
+
+    ports: list[dict] = []
+    root = Path("/sys/class/infiniband")
+    if not root.is_dir():
+        return ports
+    for device in sorted(root.iterdir()):
+        verbs = sorted((device / "device" / "infiniband_verbs").glob("uverbs*"))
+        node = f"/dev/infiniband/{verbs[0].name}" if verbs else ""
+        netdevs = sorted(path.name for path in (device / "device" / "net").glob("*"))
+        for port in sorted((device / "ports").glob("*"), key=number):
+            gids = []
+            for entry in sorted((port / "gid_attrs" / "types").glob("*"), key=number):
+                kind = read(entry)
+                if kind and entry.name.isdigit():
+                    ndev = read(port / "gid_attrs" / "ndevs" / entry.name)
+                    gids.append({"index": int(entry.name), "type": kind, "ndev": ndev})
+            ports.append(
+                {
+                    "device": device.name,
+                    "port": number(port),
+                    "state": read(port / "state"),
+                    "link_layer": read(port / "link_layer"),
+                    "verbs": node if node and Path(node).exists() else None,
+                    "netdevs": netdevs,
+                    "gids": gids,
+                }
+            )
+    return ports

@@ -19,7 +19,7 @@ The cluster admin provides:
 - A ReadWriteMany storage class for the state volume, which the controller, the engine pods, the gate Jobs and the routers on every node mount. The storage must keep the numeric user and group each client gives a file, and check a file's mode against the client's user and primary group. Each attestation sidecar shares its evidence with the gate Jobs that read it through the Jobs' primary group, `controller.runAsGroup`, and nothing reads through a supplementary group, so an NFS server started with `rpc.mountd --manage-gids` serves it. On storage that maps the IDs to others, `cache-capture` fails with `permission denied` on `published-attestation.json`. The routers keep their journal and handoff state on their own node unless `spec.routers.storageClassName` names a storage class for a ReadWriteOnce claim each, as [Router volumes](#router-volumes) describes.
 - A volume that serves the checkpoint, a PersistentVolumeClaim in the namespace by default. When `spec.engines.model.fetch` names a source, the controller's user, `controller.runAsUser`, must be able to write the volume, and a volume shared by several engine nodes must be ReadWriteMany.
 - A network plugin that enforces NetworkPolicy. The chart's policy is what keeps the routers' control routes away from everything but HAProxy, the gate Jobs, the other router and monitoring.
-- Images in a registry the nodes pull from, each pinned by digest: the engine image, HAProxy, and an image with `ib_write_bw` for the fabric Jobs, plus Prometheus and Grafana when the chart runs them. The released narwhal chart names the Narwhal image on `ghcr.io` by digest; a cluster that cannot pull from `ghcr.io` runs one [built from the repository's `Dockerfile`](Getting-Started.md#building-the-image-yourself). Any image with perftest's `ib_write_bw` and iproute2's `ip` serves as `images.fabric`, such as one built `FROM ubuntu:24.04` with `apt-get install -y perftest iproute2`, and with `iperf3` too for `ucx_tcp` engines on several nodes. The fabric probe Jobs of `discover` run `ip` from the same image, and fail naming the image when it has none. `make observe` pins Prometheus v3.14.0 and Grafana 13.2.1, and the chart's own monitoring runs the same configuration files. The router pair is tested with HAProxy 3.0 (`haproxy:3.0`). The chart has no default HAProxy image: `images.haproxy` names one by digest.
+- Images in a registry the nodes pull from, each pinned by digest: the engine image, HAProxy, and an image with `ib_write_bw` for the fabric Jobs, plus Prometheus and Grafana when the chart runs them. The released narwhal chart names the Narwhal image on `ghcr.io` by digest; a cluster that cannot pull from `ghcr.io` runs one [built from the repository's `Dockerfile`](#building-the-image-yourself). Any image with perftest's `ib_write_bw` and iproute2's `ip` serves as `images.fabric`, such as one built `FROM ubuntu:24.04` with `apt-get install -y perftest iproute2`, and with `iperf3` too for `ucx_tcp` engines on several nodes. The fabric probe Jobs of `discover` run `ip` from the same image, and fail naming the image when it has none. `make observe` pins Prometheus v3.14.0 and Grafana 13.2.1, and the chart's own monitoring runs the same configuration files. The router pair is tested with HAProxy 3.0 (`haproxy:3.0`). The chart has no default HAProxy image: `images.haproxy` names one by digest.
 - A namespace for each fleet, labelled `pod-security.kubernetes.io/enforce=privileged` when the cluster enforces the Pod Security `baseline` level by default. The engine pods need the host network and `IPC_LOCK`, which `baseline` refuses, and the chart's admission policy applies the baseline's other rules instead.
 
 The workstation needs `helm` and `kubectl`, and cosign v3 to check the release's signatures. It installs the charts from `ghcr.io` and needs no checkout of the repository.
@@ -53,7 +53,7 @@ kubectl get node <node> -o jsonpath='{.status.allocatable}'
 
 ## Installing the charts
 
-Each release publishes both charts as OCI artifacts at `oci://ghcr.io/athrael-soju/charts`, at the release's version, and the Narwhal image at `ghcr.io/athrael-soju/narwhal`. The narwhal chart's default `images.narwhal` names that image by digest. The release workflow signs the image and both charts keylessly, and [Getting started](Getting-Started.md#installing-and-following-the-fleet) shows how to verify them. Install the CRD chart once for the cluster, then the narwhal chart in the fleet's namespace:
+Each release publishes both charts as OCI artifacts at `oci://ghcr.io/athrael-soju/charts`, at the release's version, and the Narwhal image at `ghcr.io/athrael-soju/narwhal`. The narwhal chart's default `images.narwhal` names that image by digest. The release workflow signs the image and both charts keylessly, and [Verifying a release](#verifying-a-release) checks them. Install the CRD chart once for the cluster, then the narwhal chart in the fleet's namespace:
 
 ```bash
 helm install narwhal-crds oci://ghcr.io/athrael-soju/charts/narwhal-crds --version <version> \
@@ -62,9 +62,50 @@ helm install narwhal oci://ghcr.io/athrael-soju/charts/narwhal --version <versio
   --namespace <namespace> --values config/helm/<fleet>.yaml
 ```
 
-The CRD is cluster-wide, but Helm keeps each release's record in the namespace `--namespace` names. Give the CRD chart a namespace of its own, so its record outlives every fleet's namespace. The CRD chart keeps the CRD on `helm uninstall`, and `helm upgrade` updates it. Upgrade it to the narwhal chart's version first: a controller whose schema differs from the installed CRD's stalls with reason `SchemaStale` and starts nothing. The [narwhal chart's README](https://github.com/athrael-soju/Narwhal/blob/main/deploy/helm/narwhal/README.md) lists its values, and [Getting started](Getting-Started.md#deploying-on-kubernetes) gives a complete values file.
+The CRD is cluster-wide, but Helm keeps each release's record in the namespace `--namespace` names. Give the CRD chart a namespace of its own, so its record outlives every fleet's namespace. The CRD chart keeps the CRD on `helm uninstall`, and `helm upgrade` updates it. Upgrade it to the narwhal chart's version first: a controller whose schema differs from the installed CRD's stalls with reason `SchemaStale` and starts nothing. The [narwhal chart's README](https://github.com/athrael-soju/Narwhal/blob/main/deploy/helm/narwhal/README.md) lists its values, and [One Kubernetes node](getting-started/Kubernetes-One-Node.md#installing-the-charts) gives a values file for a fleet you apply yourself.
 
 The chart creates the controller, its RBAC, the namespace's admission policy, the engines' ServiceAccount, the routers' ServiceAccount and Lease Role, the routers' NetworkPolicy, the state claim and the monitoring, and the fleet when `fleet` is set. It renders no engine, Job, router or HAProxy object.
+
+### Verifying a release
+
+Check that Narwhal's release workflow signed the image and both charts before you install them. Read the image's digest from the chart:
+
+```bash
+helm show values oci://ghcr.io/athrael-soju/charts/narwhal --version <version> | grep -A3 '^images:'
+```
+
+Then verify the signatures with cosign v3:
+
+```bash
+cosign verify ghcr.io/athrael-soju/narwhal@sha256:<digest> \
+  ghcr.io/athrael-soju/charts/narwhal:<version> ghcr.io/athrael-soju/charts/narwhal-crds:<version> \
+  --certificate-identity-regexp '^https://github\.com/athrael-soju/Narwhal/\.github/workflows/release\.yml@refs/heads/main$' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+cosign fails unless each signature's certificate names the release workflow running on `main` and the signature is in Sigstore's transparency log. The same flags with `cosign verify-attestation --type spdxjson` check the image's SBOM, and `gh attestation verify oci://ghcr.io/athrael-soju/narwhal@sha256:<digest> --repo athrael-soju/Narwhal` checks its SLSA build provenance.
+
+### Building the image yourself
+
+A cluster that cannot reach `ghcr.io` runs a Narwhal image from your own registry. Build it from a checkout at the release tag, push it, and note the digest the push prints:
+
+```bash
+git clone --branch v<version> https://github.com/athrael-soju/Narwhal
+cd Narwhal
+docker build -t <registry>/narwhal:<version> .
+docker push <registry>/narwhal:<version>
+```
+
+Install both charts from the checkout, with the image by digest:
+
+```bash
+helm install narwhal-crds deploy/helm/narwhal-crds --namespace <admin namespace> --create-namespace
+helm install narwhal deploy/helm/narwhal --namespace <namespace> --values config/helm/<fleet>.yaml \
+  --set images.narwhal=<registry>/narwhal@sha256:<digest> \
+  --set-file monitoring.grafana.dashboard=config/helm/dashboard.json
+```
+
+The chart in the checkout has no default image, so the install fails without `images.narwhal`. You can instead copy the published image and charts into your registry, with a tool such as `crane copy` and `helm pull`, once they verify as above. The copy keeps the image's digest, so set `images.narwhal` to `<registry>/narwhal@sha256:<digest>` with the published digest.
 
 ## Applying the fleet
 
@@ -79,9 +120,96 @@ kubectl create secret generic engine-key-v1 --namespace <namespace> \
 
 Then give the controller the fleet in one of these ways. Each holds the same `spec`.
 
-- **In the chart's values.** Set `fleet` to the spec. The chart names the fleet `fleet` and checks the spec against the CRD's schema before it renders. `helm upgrade` with changed values is an edit.
+- **In the chart's values.** Set `fleet` to the spec, such as the `spec` of the fleet `narwhal deploy init` writes. The chart names the fleet `fleet` and checks the spec against the CRD's schema before it renders. `helm upgrade` with changed values is an edit.
+
+  ```yaml
+  runtimeClassNames: ["<GPU RuntimeClass>"]
+
+  state:
+    storageClassName: <ReadWriteMany storage class>
+    size: 200Gi
+
+  monitoring:
+    enabled: true
+    prometheus:
+      image: <registry>/prometheus@sha256:<digest>
+    grafana:
+      image: <registry>/grafana@sha256:<digest>
+      admin:
+        secretName: grafana-admin
+        userKey: user
+        passwordKey: password
+
+  fleet:
+    images:
+      haproxy: <registry>/haproxy@sha256:<digest>
+      fabric: <registry>/perftest@sha256:<digest>
+    engines:
+      image: <registry>/engine@sha256:<digest>
+      model:
+        name: <served model name>
+        treeSha256: <model_tree_sha256>
+      modelVolume:
+        persistentVolumeClaim:
+          claimName: models
+      resources:
+        gpu: <GPU resource name>
+        rdma: <RDMA resource name>
+        runtimeClassName: <GPU RuntimeClass>
+      ports:
+        engine: 8001
+        attestation: 9001
+        sideChannel: 5601
+        ucxTcpPortRange: 20000-20099
+      nodes:
+        - node: <node-a>
+          fabricInterface: <interface>
+          rdma:
+            gidIndex: <GID index>
+            roceMode: <v2, v1 or infiniband>
+        - node: <node-b>
+          fabricInterface: <interface>
+          rdma:
+            gidIndex: <GID index>
+            roceMode: <v2, v1 or infiniband>
+      apiKeySecret:
+        name: engine-key-v1
+        key: key
+      launch:
+        - name: NARWHAL_TRANSFER_TRANSPORT
+          value: ucx_rdma
+        - name: NARWHAL_TRANSFER_NET_DEVICES
+          value: mlx5_0:1
+        - name: NARWHAL_TRANSFER_DEVICES
+          value: '["/dev/infiniband/uverbs0"]'
+    slo:
+      ttftS: "<seconds>"
+      tpotS: "<seconds>"
+      routerOverheadS: "0.05"
+    firstTokenMarginS: "0.1"
+    profiling:
+      prefillLens: [1024, 1300, 2300, 4096, 4300, 8192, 8300, 12300]
+      decodeInputLens: [512, 4096, 8192]
+      warmupRequests: 2
+    calibration:
+      inputTokens: [256, 8192, 16382]
+      samples: 100
+      observationTimeoutS: "20"
+    fabric:
+      workload:
+        promptTokens: 1024
+        handoffsPerS: "1"
+        burst: 1
+        transferBudgetS: "1"
+        headroom: "1.25"
+      testPort: 5201
+    controlTokenSecret:
+      name: router-token-v1
+      key: token
+  ```
+
 - **Through GitOps.** One Argo CD Application can hold both charts as two of its sources, with the fleet in the narwhal chart's values. The chart's fleet carries `argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true`, so the sync's dry run passes before the CRD exists, and `argocd.argoproj.io/sync-wave: "1"`, so Argo CD applies the fleet only once the CRD and the rest of the chart are healthy. The first sync then succeeds without a retry. The controller changes nothing the chart rendered and writes only the fleet's status, and a workstation adds only the `requested-at` and `export-request` annotations, so the Application stays `Synced` and `argocd app diff` shows nothing.
-- **With `kubectl apply`.** Leave `fleet` out of the values and apply a `NarwhalFleet` named `fleet` yourself, such as the one in the [reference](NarwhalFleet.md):
+- **With `kubectl apply`.** Leave `fleet` out of the values and apply a `NarwhalFleet` named `fleet` yourself, such as the one `narwhal deploy init` writes from the cluster's nodes, as [Getting started](getting-started/Kubernetes-One-Node.md#writing-the-fleet-with-init) shows:
 
   ```bash
   kubectl apply --server-side --namespace <namespace> -f config/helm/narwhalfleet.yaml
