@@ -30,6 +30,15 @@ def _ended(entry: Mapping[str, Any] | None) -> float | None:
     return float(ended) if isinstance(ended, int | float) else None
 
 
+def _measured(entry: Mapping[str, Any]) -> float | None:
+    """When a passed stage's evidence was measured: for evidence reused from an earlier run,
+    when that run measured it."""
+    reused = entry.get("reused")
+    if reused is not None and entry["status"] == PASSED:
+        return float(reused["measured_at"])
+    return _ended(entry)
+
+
 def build(
     record: Mapping[str, Any],
     directory: Path,
@@ -47,7 +56,13 @@ def build(
     covered = set(order[: order.index(last_stage) + 1])
     entries = [entry for entry in record["stages"].values() if entry["stage"] in covered]
     stages = [
-        {"stage": entry["stage"], "instance": entry["instance"], "state": entry["status"]}
+        {
+            "stage": entry["stage"],
+            "instance": entry["instance"],
+            "state": entry["status"],
+            # A stage whose evidence came from an earlier run names that run.
+            **({"reused_from": entry["reused"]["run_id"]} if entry.get("reused") else {}),
+        }
         for entry in sorted(
             entries, key=lambda entry: (order.index(entry["stage"]), entry["instance"])
         )
@@ -62,7 +77,7 @@ def build(
         last_passed = max(end for end in ends if end is not None)
 
     def latest(stage: str) -> float | None:
-        times = [_ended(entry) for entry in entries if entry["stage"] == stage]
+        times = [_measured(entry) for entry in entries if entry["stage"] == stage]
         found = [time for time in times if time is not None]
         return max(found) if found else None
 

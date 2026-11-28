@@ -1197,6 +1197,13 @@ _SPEC = _object(
         "retainRuns": _integer(
             "Run directories kept, the current one included", 1, MAX_RETAINED_RUNS, default=3
         ),
+        "reuseFrom": _string(
+            "The fleet UID of an earlier run directory of the namespace, from "
+            "status.previousRuns, whose profiles and calibration a pass copies while every input "
+            "they depend on matches. Pruning keeps that directory",
+            36,
+            pattern=_UID,
+        ),
     },
     required=["engines", "slo"],
     rules=[

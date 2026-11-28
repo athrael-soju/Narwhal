@@ -63,9 +63,10 @@ def _stage(
     after: tuple[str, ...] = (),
     produces: tuple[str, ...] = (),
     capability: str | None = None,
+    reusable: bool = False,
 ) -> Stage:
     section, link = _section(page, title)
-    return Stage(name, scope, section, link, after, produces, capability)
+    return Stage(name, scope, section, link, after, produces, capability, reusable)
 
 
 SCOPES = (
@@ -166,10 +167,25 @@ STAGES = (
         ("sidecar-start",),
     ),
     _stage("finalize-fleet", ROUTER, _ATTEST, "Finalizing the fleet contract", ("sidecar-verify",)),
-    # Profiling and calibration run once, from the primary router's host.
-    _stage("profile", WORKSTATION, _PROFILE, "Profiling idle engines", ("finalize-fleet",)),
+    # Profiling and calibration run once, from the primary router's host. They measure the
+    # engines rather than prove them, so a new run directory may reuse an earlier run's
+    # evidence while every fact that reruns them matches; fleet-limits copies it into the
+    # routers' fleet for this run.
     _stage(
-        "calibrate", WORKSTATION, _PROFILE, "Calibrating the first-token deadline", ("profile",)
+        "profile",
+        WORKSTATION,
+        _PROFILE,
+        "Profiling idle engines",
+        ("finalize-fleet",),
+        reusable=True,
+    ),
+    _stage(
+        "calibrate",
+        WORKSTATION,
+        _PROFILE,
+        "Calibrating the first-token deadline",
+        ("profile",),
+        reusable=True,
     ),
     _stage(
         "fleet-limits",

@@ -257,11 +257,11 @@ The controller writes the status only when a condition or count changes. `status
 | `RouterStorageImmutable` | `spec.routers` asks for a storage class or size that the router StatefulSet's volume claim template does not hold, or moves the routers between claims and emptyDir volumes. The message names the StatefulSet and claims | Putting `spec.routers` back, or deleting the StatefulSet `router` and the claims `router-state-router-0` and `router-state-router-1`, which loses the routers' journals and handoff state |
 | `NameRefused` | The fleet is not named `fleet` | Applying it as `fleet` |
 
-Each stage the run record holds also has a condition, typed `stage.narwhal.example.com/<stage>`. Its reason is the run-record status of its worst instance, in CamelCase and in this order from worst: `Failed`, `Timeout`, `Interrupted`, `Cancelled`, `Running`, `Invalidated`, `Passed`. Its status is `True` for `Passed`, `Unknown` for `Running` and `False` for the rest. Its message gives the reasons the stage last ran after `ran because:`, such as an input that changed, and for a failed instance its failure first. A stage after `spec.until` keeps the condition an earlier pass left, and its message ends `from an earlier pass; spec.until stops at <stage>`. A failed gate's message is the gate's own failure line, such as the `FAIL` lines of the preflight report, and a failure that names an input names the fleet field that sets it, such as `spec.engines.nodes[0].rdma.gidIndex` or the `spec.engines.launch` entry `NARWHAL_TRANSFER_DEVICES`. `status.stages.<stage>` counts the instances that passed, of all the stage runs, with the time one last passed. Per-instance detail stays in the run record.
+Each stage the run record holds also has a condition, typed `stage.narwhal.example.com/<stage>`. Its reason is the run-record status of its worst instance, in CamelCase and in this order from worst: `Failed`, `Timeout`, `Interrupted`, `Cancelled`, `Running`, `Invalidated`, `Passed`. Its status is `True` for `Passed`, `Unknown` for `Running` and `False` for the rest. A stage whose evidence the pass copied from an earlier fleet has the reason `Reused` and status `True`, and its message starts `evidence reused from run <id>`. Its message gives the reasons the stage last ran after `ran because:`, such as an input that changed, and for a failed instance its failure first. A stage after `spec.until` keeps the condition an earlier pass left, and its message ends `from an earlier pass; spec.until stops at <stage>`. A failed gate's message is the gate's own failure line, such as the `FAIL` lines of the preflight report, and a failure that names an input names the fleet field that sets it, such as `spec.engines.nodes[0].rdma.gidIndex` or the `spec.engines.launch` entry `NARWHAL_TRANSFER_DEVICES`. `status.stages.<stage>` counts the instances that passed, of all the stage runs, with the time one last passed. Per-instance detail stays in the run record.
 
 ## Evidence and logs
 
-The controller keeps each fleet's run directory on the state volume, at `/narwhal-state/runs/<namespace>/<fleet uid>/`: the [run record](../telemetry/06-Deployment-Runs.md) `run.json`, and each stage attempt's evidence in `stages/<stage>/<instance>/attempt-<n>/`, with the log of each of its Jobs in `logs/<job>.log`. Each gate Job also keeps its own output, exit status and returned files on the volume, in `/narwhal-state/deploy/<run-id>/stages/<stage>/<instance>/attempt-<n>/jobs/<job>/`. A gate mounts only that directory, its attempt's work directory and the directories it reads, each by its own subPath; no gate or engine pod mounts the volume's root or a run directory, and router pods mount none of the volume. A fleet deleted and made again under its name gets a new uid and a new directory, and `status.previousRuns` names the earlier ones the controller kept. Each pass keeps the newest `spec.retainRuns` directories of the namespace, 3 by default, and deletes the rest.
+The controller keeps each fleet's run directory on the state volume, at `/narwhal-state/runs/<namespace>/<fleet uid>/`: the [run record](../telemetry/06-Deployment-Runs.md) `run.json`, and each stage attempt's evidence in `stages/<stage>/<instance>/attempt-<n>/`, with the log of each of its Jobs in `logs/<job>.log`. Each gate Job also keeps its own output, exit status and returned files on the volume, in `/narwhal-state/deploy/<run-id>/stages/<stage>/<instance>/attempt-<n>/jobs/<job>/`. A gate mounts only that directory, its attempt's work directory and the directories it reads, each by its own subPath; no gate or engine pod mounts the volume's root or a run directory, and router pods mount none of the volume. A fleet deleted and made again under its name gets a new uid and a new directory, and `status.previousRuns` names the earlier ones the controller kept. Each pass keeps the newest `spec.retainRuns` directories of the namespace, 3 by default, and the one [`spec.reuseFrom`](#reusing-an-earlier-fleets-evidence) names, and deletes the rest.
 
 `narwhal deploy status --target kubernetes --run DIR` copies the run record and the evidence of every finished attempt into the workstation's run directory through export Jobs, without exec. `DIR` must be a run directory that `narwhal deploy run --target kubernetes` made. For a fleet that Helm, kubectl or a GitOps tool applied, `run` with the same fleet file follows the fleet without writing its spec, and makes the directory. `status` and `down` need no fleet file, since the cluster holds the fleet: they follow the namespace the run directory follows, or the one `--namespace` names. With a `DIR` that does not exist, `status --namespace <namespace>` only reads the fleet and prints its conditions and stages, and copies nothing. The workstation sets the fleet's `narwhal.example.com/export-request` annotation to a nonce and the attempts it already holds; the controller creates the Job from its own image, user and group, names it under that nonce in `status.exports`, and mounts only `run.json` and the attempt directories asked for, read-only. The run directory's root, with the salt that keys the record's digests and the key check's salt and HMACs, is never mounted. Once the Job's pod succeeds, the controller reads its log and adds the pod's name and the log's SHA-256 and size to the answer. The workstation reads that pod's log, imports nothing unless the digest matches, and checks every file against the log's manifest. An admin can also read the volume through the controller pod:
 
@@ -620,37 +620,48 @@ What the chart cannot close:
 
 Run each fleet in a namespace of its own, which runs nothing else.
 
+## Reusing an earlier fleet's evidence
+
+A fleet deleted and made again starts a new run directory, so it profiles and calibrates the engines again. Set `spec.reuseFrom` to the earlier fleet's UID, from `status.previousRuns`, and the controller copies `profile` and `calibrate` from that run directory instead, while every input they depend on still matches:
+
+```yaml
+spec:
+  reuseFrom: 0f5c7f0e-7d1a-4f0a-9a43-1b2c3d4e5f60
+```
+
+`narwhal deploy run --target kubernetes --fleet config/fleet.yaml --reuse-from <uid>` sets the field when it applies the fleet, and refuses a UID that differs from the one the file names. The controller compares the same digests and engine node fingerprints as on SSH hosts, which [Reusing profiles and calibration](../Deploy.md#reusing-profiles-and-calibration) lists, except the fleet's namespace and uid, which name the run. Discovery, the engine checks, fabric qualification, the attestations, preflight and the routers run again. Pruning keeps the run directory `spec.reuseFrom` names, and `status.previousRuns` lists it. When that directory is gone, the pass logs a warning and runs both stages. The cluster keeps the salt the digests are keyed under, so `narwhal deploy plan` only notes that the controller decides it.
+
 ## Rerunning after a change
 
 <!-- Generated from KUBERNETES_GRAPH in src/narwhal/deployment/kubernetes_graph.py by tools/maintenance/stage_graph_doc.py. Edit the graph, then run the tool. -->
 
-| Stage | Runs | After | Gate section |
-| --- | --- | --- | --- |
-| `access` | Once per run, for the whole fleet |  | [Checking cluster access](../deploy/Kubernetes.md#checking-cluster-access) |
-| `model` | Once per run, for the whole fleet, on runs with a model source | `access` | [Fetching the checkpoint into the model volume](../deploy/Kubernetes.md#fetching-the-checkpoint-into-the-model-volume) |
-| `discover` | Once per run, for the whole fleet | `access`, `model` | [Discovering the engine nodes](../deploy/Kubernetes.md#discovering-the-engine-nodes) |
-| `engine-prepare` | Once for each engine pod | `discover` | [Preparing the engine pods](../deploy/Kubernetes.md#preparing-the-engine-pods) |
-| `install` | Once per run, for the whole fleet | `engine-prepare` | [Applying the engines](../deploy/Kubernetes.md#applying-the-engines) |
-| `engine-start` | Once for each engine pod | `install` | [Starting the engine pods](../deploy/Kubernetes.md#starting-the-engine-pods) |
-| `engine-check` | Once for each engine pod | `engine-start` | [Checking the engine pods](../deploy/Kubernetes.md#checking-the-engine-pods) |
-| `cache-capture` | Once for each engine pod, on TensorRT-LLM or vLLM | `engine-check` | [Capturing the live cache layout](../deploy/03-Validate-Engines.md#capturing-the-live-cache-layout) |
-| `transfer-measure` | Once for each engine pod, on SGLang | `engine-check` | [Measuring KV handoffs](../deploy/04-Qualify-Fabric.md#measuring-kv-handoffs) |
-| `cache-groups` | Once per run, for the whole fleet | `engine-check`, `cache-capture`, `transfer-measure` | [Deriving cache-equivalence groups](../deploy/03-Validate-Engines.md#deriving-cache-equivalence-groups) |
-| `fabric-budget` | Once for each cache-equivalence group | `cache-groups` | [Building the source budget](../deploy/04-Qualify-Fabric.md#building-the-source-budget) |
-| `fabric-edge` | Once for each directed edge between the engines' nodes | `fabric-budget` | [Binding each sample to a directed route](../deploy/04-Qualify-Fabric.md#binding-each-sample-to-a-directed-route) |
-| `attest-capture` | Once for each engine pod | `fabric-edge` | [Reading the sidecar's attestation](../deploy/Kubernetes.md#reading-the-sidecars-attestation) |
-| `sidecar-start` | Once for each engine pod | `attest-capture` | [Checking the sidecar container](../deploy/Kubernetes.md#checking-the-sidecar-container) |
-| `sidecar-verify` | Once for each engine pod | `sidecar-start` | [Verifying the sidecar](../deploy/05-Attest.md#verifying-the-sidecar) |
-| `finalize-fleet` | Once per run, for the whole fleet | `sidecar-verify` | [Finalizing the fleet contract](../deploy/05-Attest.md#finalizing-the-fleet-contract) |
-| `profile` | Once per run, for the whole fleet | `finalize-fleet` | [Profiling idle engines](../deploy/06-Profile-and-Preflight.md#profiling-idle-engines) |
-| `calibrate` | Once per run, for the whole fleet | `profile` | [Calibrating the first-token deadline](../deploy/06-Profile-and-Preflight.md#calibrating-the-first-token-deadline) |
-| `fleet-limits` | Once per run, for the whole fleet | `calibrate` | [Reusing or repeating the calibration](../deploy/06-Profile-and-Preflight.md#reusing-or-repeating-the-calibration) |
-| `preflight` | Once per run, for the whole fleet | `fleet-limits` | [Running preflight](../deploy/06-Profile-and-Preflight.md#running-preflight) |
-| `router-start` | Once per run, for the whole fleet | `preflight` | [Starting the router pair](../deploy/Kubernetes.md#starting-the-router-pair) |
+| Stage | Runs | After | Reusable | Gate section |
+| --- | --- | --- | --- | --- |
+| `access` | Once per run, for the whole fleet |  | No | [Checking cluster access](../deploy/Kubernetes.md#checking-cluster-access) |
+| `model` | Once per run, for the whole fleet, on runs with a model source | `access` | No | [Fetching the checkpoint into the model volume](../deploy/Kubernetes.md#fetching-the-checkpoint-into-the-model-volume) |
+| `discover` | Once per run, for the whole fleet | `access`, `model` | No | [Discovering the engine nodes](../deploy/Kubernetes.md#discovering-the-engine-nodes) |
+| `engine-prepare` | Once for each engine pod | `discover` | No | [Preparing the engine pods](../deploy/Kubernetes.md#preparing-the-engine-pods) |
+| `install` | Once per run, for the whole fleet | `engine-prepare` | No | [Applying the engines](../deploy/Kubernetes.md#applying-the-engines) |
+| `engine-start` | Once for each engine pod | `install` | No | [Starting the engine pods](../deploy/Kubernetes.md#starting-the-engine-pods) |
+| `engine-check` | Once for each engine pod | `engine-start` | No | [Checking the engine pods](../deploy/Kubernetes.md#checking-the-engine-pods) |
+| `cache-capture` | Once for each engine pod, on TensorRT-LLM or vLLM | `engine-check` | No | [Capturing the live cache layout](../deploy/03-Validate-Engines.md#capturing-the-live-cache-layout) |
+| `transfer-measure` | Once for each engine pod, on SGLang | `engine-check` | No | [Measuring KV handoffs](../deploy/04-Qualify-Fabric.md#measuring-kv-handoffs) |
+| `cache-groups` | Once per run, for the whole fleet | `engine-check`, `cache-capture`, `transfer-measure` | No | [Deriving cache-equivalence groups](../deploy/03-Validate-Engines.md#deriving-cache-equivalence-groups) |
+| `fabric-budget` | Once for each cache-equivalence group | `cache-groups` | No | [Building the source budget](../deploy/04-Qualify-Fabric.md#building-the-source-budget) |
+| `fabric-edge` | Once for each directed edge between the engines' nodes | `fabric-budget` | No | [Binding each sample to a directed route](../deploy/04-Qualify-Fabric.md#binding-each-sample-to-a-directed-route) |
+| `attest-capture` | Once for each engine pod | `fabric-edge` | No | [Reading the sidecar's attestation](../deploy/Kubernetes.md#reading-the-sidecars-attestation) |
+| `sidecar-start` | Once for each engine pod | `attest-capture` | No | [Checking the sidecar container](../deploy/Kubernetes.md#checking-the-sidecar-container) |
+| `sidecar-verify` | Once for each engine pod | `sidecar-start` | No | [Verifying the sidecar](../deploy/05-Attest.md#verifying-the-sidecar) |
+| `finalize-fleet` | Once per run, for the whole fleet | `sidecar-verify` | No | [Finalizing the fleet contract](../deploy/05-Attest.md#finalizing-the-fleet-contract) |
+| `profile` | Once per run, for the whole fleet | `finalize-fleet` | Yes | [Profiling idle engines](../deploy/06-Profile-and-Preflight.md#profiling-idle-engines) |
+| `calibrate` | Once per run, for the whole fleet | `profile` | Yes | [Calibrating the first-token deadline](../deploy/06-Profile-and-Preflight.md#calibrating-the-first-token-deadline) |
+| `fleet-limits` | Once per run, for the whole fleet | `calibrate` | No | [Reusing or repeating the calibration](../deploy/06-Profile-and-Preflight.md#reusing-or-repeating-the-calibration) |
+| `preflight` | Once per run, for the whole fleet | `fleet-limits` | No | [Running preflight](../deploy/06-Profile-and-Preflight.md#running-preflight) |
+| `router-start` | Once per run, for the whole fleet | `preflight` | No | [Starting the router pair](../deploy/Kubernetes.md#starting-the-router-pair) |
 
 | Change | Recorded as | Reruns |
 | --- | --- | --- |
-| Namespace or fleet, such as a fleet deleted and made again | The fleet's namespace and uid | `access` and every stage after it |
+| Namespace or fleet, such as a fleet deleted and made again | The fleet's namespace and uid. It names the run, so reuse from an earlier run leaves it out | `access` and every stage after it |
 | Engine node, model volume, image, checkpoint, launch policy or transport | The fleet's `images`, and its `engines` fields other than `apiKeySecret` and each node's `rdma` | `discover` and every stage after it |
 | Model source, revision or endpoint, or the checkpoint's digest | The fleet's `engines.model.fetch` fields other than `tokenSecret`, and `engines.model.treeSha256` | `model` on runs with a model source and every stage after it |
 | Narwhal release | The SHA-256 of the installed package's Python files, which build every object | `discover` and every stage after it |

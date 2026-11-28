@@ -4185,7 +4185,7 @@
         "spec": {
           "id": 108,
           "title": "Deployment age",
-          "description": "Time since the last run that passed every stage, the last passed preflight, profiling and calibration, from the deployment status the routers export.",
+          "description": "Time since the last run that passed every stage, the last passed preflight, and the last profiling and calibration measured, from the deployment status the routers export. A run that reused profiles or calibration from an earlier run keeps that run's measurement time.",
           "data": {
             "kind": "QueryGroup",
             "spec": {
@@ -4899,6 +4899,95 @@
             }
           }
         }
+      },
+      "panel-114": {
+        "kind": "Panel",
+        "spec": {
+          "id": 114,
+          "title": "Reused evidence",
+          "description": "Each stage instance of the last deployment run whose evidence it copied from an earlier run instead of measuring again, with that run's ID. Deployment age dates profiling and calibration from the run that measured them.",
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "prometheus",
+                      "spec": {
+                        "expr": "max by (fleet, stage, stage_instance, source_run_id) ((narwhal_deployment_stage_reused_info{job=\"narwhal-router\"} and on (fleet, instance) (narwhal_deployment_updated_timestamp_seconds{job=\"narwhal-router\"} == on (fleet) group_left max by (fleet) (narwhal_deployment_updated_timestamp_seconds{job=\"narwhal-router\"}))))",
+                        "format": "table",
+                        "instant": true,
+                        "legendFormat": ""
+                      }
+                    },
+                    "datasource": {
+                      "type": "prometheus",
+                      "uid": "${DS_PROMETHEUS}"
+                    },
+                    "refId": "A"
+                  }
+                }
+              ],
+              "transformations": [
+                {
+                  "kind": "merge",
+                  "spec": {
+                    "id": "merge",
+                    "options": {}
+                  }
+                },
+                {
+                  "kind": "organize",
+                  "spec": {
+                    "id": "organize",
+                    "options": {
+                      "excludeByName": {
+                        "Time": true
+                      },
+                      "renameByName": {
+                        "stage": "Stage",
+                        "stage_instance": "Instance",
+                        "source_run_id": "Source run",
+                        "Value": "Instances",
+                        "fleet": "Fleet"
+                      }
+                    }
+                  }
+                }
+              ],
+              "queryOptions": {}
+            }
+          },
+          "vizConfig": {
+            "kind": "table",
+            "spec": {
+              "options": {
+                "cellHeight": "sm",
+                "footer": {
+                  "show": false
+                },
+                "showHeader": true,
+                "sortBy": [
+                  {
+                    "displayName": "Stage",
+                    "desc": false
+                  }
+                ]
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "noValue": "N/A",
+                  "custom": {
+                    "minWidth": 70
+                  }
+                },
+                "overrides": []
+              }
+            }
+          }
+        }
       }
     },
     "layout": {
@@ -5361,6 +5450,19 @@
                         "element": {
                           "kind": "ElementReference",
                           "name": "panel-112"
+                        }
+                      }
+                    },
+                    {
+                      "kind": "GridLayoutItem",
+                      "spec": {
+                        "x": 0,
+                        "y": 14,
+                        "width": 24,
+                        "height": 6,
+                        "element": {
+                          "kind": "ElementReference",
+                          "name": "panel-114"
                         }
                       }
                     }

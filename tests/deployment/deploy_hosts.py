@@ -166,6 +166,8 @@ class Fleet:
         # Each unit's current invocation: unit name -> (nonce, invocation, restarts).
         self.units: dict[str, tuple[str, str, int]] = {}
         self.routes: dict[str, str] = {}
+        # Each engine role's GPUs as discovery finds them, when a test replaces them.
+        self.gpus: dict[str, list[dict[str, str]]] = {}
         self.readmitted: list[list[str]] = []
         # The script of each readmission, as the router host runs it.
         self.readmissions: list[str] = []
@@ -275,6 +277,18 @@ class Fleet:
         self.calls["discover"] += 1
         out.mkdir(mode=0o700, parents=True)
         hosts = deploy.discovery.derive_hosts(env)
+        # The discovery records the host fingerprints read.
+        roles = [f"engine-{n}" for n in (1, 2)]
+        write_private(out / "manifest.json", json.dumps({"roles": roles}).encode())
+        for n, role in enumerate(roles, 1):
+            observed = {
+                "hostname": f"node-{n}",
+                "runtime": "cuda",
+                "gpus": self.gpus.get(role, [{"id": "0", "name": "GPU", "uuid": f"GPU-{n}"}]),
+                "common_devices": ["/dev/nvidiactl"],
+                "interfaces": [{"ifname": "ib0", "address": f"00:0{n}", "addr_info": []}],
+            }
+            write_private(out / f"{role}.json", json.dumps(observed).encode())
         config = Path(env["NARWHAL_HOSTS"]).parent
         write_private(
             Path(env["NARWHAL_HOSTS"]),

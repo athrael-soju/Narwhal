@@ -1,0 +1,182 @@
+"""The evidence of an earlier run directory, which a new run copies for a reusable stage.
+
+A stage the graph marks `reusable` may take an earlier run's evidence instead of running, when
+every digest that reruns the stage matches the earlier run's record and the hosts' fingerprints
+match. The earlier run, the source, is only read: the runner checks its directory as `status`
+does, and each file it copies is read once, checked against the digest, size and mode the
+source record keeps under the source's own salt, and written from those bytes.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import stat
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+from . import run_record
+from .run_record import PASSED
+
+# Reads one file a passed stage recorded: `read(stage_key, path)`, with `path` relative to the
+# stage's attempt directory. It raises `Unverified` for a file that differs from its record, and
+# `Undecided` in a plan for a stage that would run first.
+Read = Callable[[str, str], bytes]
+# A target's host fingerprints: a value per name, such as `host_fingerprint[engine-1]`, read
+# from the recorded evidence of one run.
+Fingerprint = Callable[[Read], Mapping[str, Any]]
+
+
+def host_fingerprint(observed: Mapping[str, Any]) -> dict[str, Any]:
+    """The fingerprint of an engine host from its discovery record.
+
+    It is what the record holds of the host: its hostname, GPU runtime, GPUs and device nodes,
+    and its fabric interface's name, link type, hardware address, MTU and addresses. An
+    address's lifetimes are left out, since they count down. The record holds no driver
+    version.
+    """
+    return {
+        "hostname": observed.get("hostname"),
+        "runtime": observed.get("runtime"),
+        "gpus": observed.get("gpus"),
+        "devices": observed.get("common_devices"),
+        "interfaces": [
+            {
+                "name": interface.get("ifname"),
+                "link_type": interface.get("link_type"),
+                "address": interface.get("address"),
+                "mtu": interface.get("mtu"),
+                "addresses": sorted(
+                    f"{entry.get('family')} {entry.get('local')}/{entry.get('prefixlen')}"
+                    for entry in interface.get("addr_info", [])
+                ),
+            }
+            for interface in observed.get("interfaces") or []
+        ],
+    }
+
+
+class Unverified(ValueError):
+    """A recorded file is missing, or differs from the digest, size or mode its record keeps."""
+
+
+class Undecided(LookupError):
+    """A plan reads a fingerprint from a stage that has not passed, or would run again."""
+
+
+@dataclass(frozen=True)
+class Evidence:
+    """One verified file of a source attempt: its path in the attempt directory, its bytes and
+    its mode."""
+
+    path: str
+    data: bytes
+    mode: int
+
+
+@dataclass(frozen=True)
+class Check:
+    """How one stage instance compares with the source run's record of it.
+
+    `mismatches` names each difference that blocks reuse. `pending` names, in a plan, the facts
+    and fingerprints this run decides only once earlier stages run. `digests` holds each
+    compared digest that matched, as this run records it: an input or a fingerprint keyed under
+    this run's salt, and a product's `sha256:` digest.
+    """
+
+    run_id: str
+    run: str
+    mismatches: tuple[str, ...] = ()
+    pending: tuple[str, ...] = ()
+    digests: Mapping[str, str] = field(default_factory=dict)
+
+    @property
+    def reusable(self) -> bool:
+        return not self.mismatches and not self.pending
+
+
+def verified(directory: Path, salt: bytes, output: Mapping[str, Any]) -> Evidence:
+    """Read one output a run record lists, from that run's directory, and check it.
+
+    The path stays inside `directory`, through no symbolic link, and the file must hold the
+    keyed digest, size and mode the record gives. `Evidence.path` is the record's path.
+    """
+    relative = PurePosixPath(output["path"])
+    path = directory / relative
+    root = directory.resolve()
+    if not path.parent.resolve().is_relative_to(root):
+        raise Unverified(f"{relative} lies outside {directory}")
+    try:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError as error:
+        raise Unverified(f"{relative} cannot be read: {error.strerror}") from None
+    with os.fdopen(descriptor, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            raise Unverified(f"{relative} is not a regular file")
+        data = stream.read()
+    mode = stat.S_IMODE(info.st_mode)
+    digest = run_record.keyed(salt, "sha256:" + hashlib.sha256(data).hexdigest())
+    if len(data) != output["size"] or f"{mode:04o}" != output["mode"]:
+        raise Unverified(f"{relative} changed size or mode")
+    if digest != output["hmac_sha256"]:
+        raise Unverified(f"{relative} changed")
+    return Evidence(str(relative), data, mode)
+
+
+def read_output(directory: Path, salt: bytes, entry: Mapping[str, Any], path: str) -> bytes:
+    """The verified bytes of the file `path`, relative to the attempt directory of `entry`."""
+    wanted = str(PurePosixPath(entry["directory"], path))
+    output = next((output for output in entry["outputs"] if output["path"] == wanted), None)
+    if output is None:
+        raise Unverified(f"{wanted} is not a recorded output")
+    return verified(directory, salt, output).data
+
+
+class Source:
+    """An earlier run directory whose record and evidence a reusable stage may copy.
+
+    The caller checks the directory with `runner.check_directory` first. The record must be of
+    the same target, and the directory must hold its salt, so each digest can be checked.
+    """
+
+    def __init__(self, directory: Path, target: str) -> None:
+        self.directory = directory.resolve()
+        if not (self.directory / run_record.RECORD).is_file():
+            raise ValueError(f"{directory} holds no run record to reuse")
+        self.record = run_record.read(self.directory)
+        if self.record["target"] != target:
+            raise ValueError(f"{directory} holds a {self.record['target']} run, not a {target} run")
+        salt = run_record.find_salt(self.directory)
+        if salt is None:
+            raise ValueError(f"{directory} holds no {run_record.SALT} to check its digests with")
+        self.salt = salt
+        # A digest an earlier runner left unkeyed is keyed here, in memory only.
+        run_record.key_digests(self.record, salt, set(self.record["inputs"]))
+        self.run_id: str = self.record["run_id"]
+
+    def entry(self, name: str) -> Mapping[str, Any] | None:
+        """The source's record of a stage instance."""
+        found: Mapping[str, Any] | None = self.record["stages"].get(name)
+        return found
+
+    def read(self, name: str, path: str) -> bytes:
+        """A verified file of a passed stage instance of the source; see `Read`."""
+        entry = self.entry(name)
+        if entry is None or entry["status"] != PASSED:
+            raise Unverified(f"{name} has not passed in run {self.run_id}")
+        return read_output(self.directory, self.salt, entry, path)
+
+    def evidence(self, entry: Mapping[str, Any]) -> tuple[Evidence, ...]:
+        """Every file a passed source attempt wrote, verified, with paths in its directory."""
+        attempt = PurePosixPath(entry["directory"])
+        files = []
+        for output in entry["outputs"]:
+            relative = PurePosixPath(output["path"])
+            if attempt not in relative.parents:
+                raise Unverified(f"{relative} lies outside {attempt}")
+            found = verified(self.directory, self.salt, output)
+            files.append(Evidence(str(relative.relative_to(attempt)), found.data, found.mode))
+        return tuple(files)

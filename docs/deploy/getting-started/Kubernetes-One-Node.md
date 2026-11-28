@@ -117,7 +117,7 @@ Without `--address 127.0.0.1`, a forward whose local port is taken may bind only
 
 ## Stopping and deleting the fleet
 
-Set `spec.stopped: true` in the file and apply it again to stop the fleet and keep its volumes; set it back to `false` to start it. `kubectl delete narwhalfleet fleet --namespace narwhal` deletes the fleet, and the garbage collector deletes the engines, the routers, HAProxy and the Jobs. Once the namespace runs no fleet, delete the namespace, then the admission policy and its binding:
+Set `spec.stopped: true` in the file and apply it again to stop the fleet and keep its volumes; set it back to `false` to start it. `kubectl delete narwhalfleet fleet --namespace narwhal` deletes the fleet, and the garbage collector deletes the engines, the routers, HAProxy and the Jobs. A fleet you apply again under the name starts a new run directory. To copy the old fleet's profiles and calibration into it, set `spec.reuseFrom` to the old fleet's UID from `status.previousRuns`, as [Reusing an earlier fleet's evidence](../Kubernetes.md#reusing-an-earlier-fleets-evidence) describes. Once the namespace runs no fleet, delete the namespace, then the admission policy and its binding:
 
 ```bash
 helm uninstall narwhal --namespace narwhal

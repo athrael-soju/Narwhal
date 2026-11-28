@@ -250,6 +250,15 @@ class Files(unittest.TestCase):
             fleet_spec.check_document(document, target="ssh"),
         )
 
+    def test_an_ssh_fleet_names_an_earlier_run_with_the_flag_not_the_spec(self):
+        document = copy.deepcopy(self.document)
+        document["spec"]["reuseFrom"] = "0f5c7f0e-7d1a-4f0a-9a43-1b2c3d4e5f60"
+        self.assertTrue(
+            any("--reuse-from" in p for p in fleet_spec.check_document(document, target="ssh"))
+        )
+        kubernetes = fleet_spec.check_document(document, target="kubernetes")
+        self.assertFalse(any("reuseFrom" in p for p in kubernetes), kubernetes)
+
     def test_the_secrets_file_must_be_private_and_hold_only_secrets(self):
         secrets = Path(self.document["spec"]["ssh"]["secretsFile"])
         self.assertEqual(fleet_spec.read_secrets(secrets)["routerToken"], CONTROL_TOKEN)

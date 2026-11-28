@@ -102,6 +102,35 @@ class StatusTests(unittest.TestCase):
                     render_deployment(status),
                 )
 
+    def test_a_reused_stage_names_its_source_and_keeps_its_measurement_time(self):
+        record = self.record()
+        reused = {"run_id": "s" * 32, "run": "/runs/first", "attempt": 2, "measured_at": 5.0}
+        record["stages"]["3"]["reused"] = {**reused, "digests": {}}
+        status = self.build(record)
+        rows = {row["stage"]: row for row in status["stages"]}
+        self.assertEqual(
+            rows["profile"],
+            {"stage": "profile", "instance": "", "state": "passed", "reused_from": "s" * 32},
+        )
+        self.assertNotIn("reused_from", rows["calibrate"])
+        # Profiling dates from the run that measured it; the run still passed when it ended.
+        self.assertEqual((status["profiled_at"], status["calibrated_at"]), (5.0, 50))
+        self.assertEqual(status["last_passed_at"], 60)
+        lines = render_deployment(status)
+        self.assertIn(
+            'narwhal_deployment_stage_reused_info{stage="profile",stage_instance="",'
+            f'source_run_id="{"s" * 32}"}} 1',
+            lines,
+        )
+        self.assertIn(
+            'narwhal_deployment_stage_state{stage="profile",stage_instance="",state="passed"} 1',
+            lines,
+        )
+        self.assertEqual(
+            [line for line in lines if line.startswith("narwhal_deployment_stage_reused_info{")],
+            [line for line in lines if "reused_info{" in line and 'stage="profile"' in line],
+        )
+
     def test_every_run_record_status_is_an_exported_state(self):
         self.assertEqual(set(STATES), set(run_record.STATUSES))
 

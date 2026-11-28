@@ -10,7 +10,7 @@ A run directory holds:
 
 | Path | Contents |
 | --- | --- |
-| `run.json` | The run record, `narwhal.deployment-run` version 3, at mode 0600 |
+| `run.json` | The run record, `narwhal.deployment-run` version 4, at mode 0600 |
 | `run.lock` | The lock one runner holds while it uses the directory |
 | `run.salt` | 32 random bytes at mode 0600 that key the record's digests of inputs and files. The first run makes it, and a runner refuses one of another size, owner or mode |
 | `stages/<stage>/attempt-<n>/` | The files attempt `n` of a stage that runs once per run wrote |
@@ -18,7 +18,9 @@ A run directory holds:
 
 Inputs and the files an attempt writes can hold credentials, such as the engine key in a role environment. The record keeps each of their digests as `hmac-sha256:<hex>`, an HMAC-SHA256 of the value's SHA-256 under `run.salt`. A copy of `run.json` without `run.salt` cannot confirm a guessed credential. Changing a credential still changes its digest and reruns the stages it feeds. Never copy `run.salt` out of the run directory. A diagnostic bundle leaves it out.
 
-A version 2 record keeps unkeyed `sha256:` digests and an output `sha256`. The runner reads it, and the next time it writes the record it makes `run.salt`, keys those digests in place and writes version 3. A keyed digest of an old value equals the keyed digest of the same value now, so no stage reruns for the upgrade. A release that writes version 2 refuses a version 3 record as newer than its build.
+A version 2 record keeps unkeyed `sha256:` digests and an output `sha256`. The runner reads it, and the next time it writes the record it makes `run.salt`, keys those digests in place and writes the current version. A keyed digest of an old value equals the keyed digest of the same value now, so no stage reruns for the upgrade. A release that writes version 2 refuses a version 3 record as newer than its build.
+
+Version 4 is additive: it adds each stage's `reused`. The runner reads a version 3 record with `reused` set to `null` on every stage, reruns nothing for it, and writes version 4. A release that writes version 3 refuses a version 4 record as newer than its build.
 
 Each attempt writes into a new directory, so a rerun never meets a file an earlier attempt left. The runner replaces `run.json` by writing a temporary file, flushing it to disk and renaming it over the record, so a crash leaves either the old record or the new one. The next runner removes a temporary file a crash left.
 
@@ -40,7 +42,7 @@ An interrupted stage runs a new attempt, unless its action can take over the wor
 
 | Field | Content |
 | --- | --- |
-| `schema`, `schema_version` | `narwhal.deployment-run` and `3` |
+| `schema`, `schema_version` | `narwhal.deployment-run` and `4` |
 | `run_id` | 32 hexadecimal characters, fixed for the life of the run directory |
 | `target` | `dev`, `ssh` or `kubernetes`. A runner for another target refuses the directory |
 | `narwhal_version` | Narwhal version of the last runner |
@@ -75,8 +77,9 @@ Each stage record:
 | `reasons` | Why the attempt ran, such as `no attempt yet`, `slo changed` or `attempt 1 interrupted`. A resumed attempt keeps the reasons it first ran for |
 | `observed_at` | Unix seconds at which each live product, such as a process identity or a route, was last found to hold. The runner checks a live product again on every run unless the target gives that fact a maximum age and this observation is younger |
 | `failure` | `null` for a running, passed or invalidated stage. Otherwise `message`, `recovery`, the gate section that covers the stage, and `context`, such as the stage timeout and the cleanup of its helper processes |
+| `reused` | `null` for a stage that ran. For a passed or invalidated stage whose files were [copied from an earlier run](../Deploy.md#reusing-profiles-and-calibration): `run_id` and `run`, the earlier run's ID and directory; `attempt`, its attempt the files came from; `measured_at`, when that run measured them, carried over when it had reused them in turn; and `digests`, each digest compared, keyed like `input_digests`, with each host fingerprint as `host_fingerprint[<role>]` keyed under `run.salt`. The stage's `command` is `null`, and its `outputs` are the copies, with digests keyed under this run's salt |
 
-A stage is skipped when its record shows `passed`, its `definition` and `input_digests` match the current graph and inputs, every file in `outputs` still has its recorded digest, size and mode, and every process or route the stage produced is still there or was observed within its maximum age. When an output changes, the runner marks every passed stage after it `invalidated` before it reruns anything, so those stages rerun even if the run stops first.
+A stage is skipped when its record shows `passed`, whether it ran or was reused, its `definition` and `input_digests` match the current graph and inputs, every file in `outputs` still has its recorded digest, size and mode, and every process or route the stage produced is still there or was observed within its maximum age. When an output changes, the runner marks every passed stage after it `invalidated` before it reruns anything, so those stages rerun even if the run stops first.
 
 ## Deployment status
 
@@ -88,8 +91,8 @@ After each `narwhal deploy run`, whether it passed, failed or was interrupted, t
 | `fleet`, `target`, `run_id` | `spec.ssh.monitoring.fleetName`, or on Kubernetes the chart's `monitoring.fleet`, which defaults to the release name; the deployment target such as `ssh`; and the run's ID |
 | `updated_at` | When a stage of the run last ended, Unix seconds |
 | `last_passed_at` | When the last run that passed every stage up to `monitoring`, or up to `trial` for a run with `--trial`, ended. A failed run keeps the previous value |
-| `qualified_at`, `profiled_at`, `calibrated_at` | When `preflight`, `profile` and `calibrate` last passed, or `null` |
-| `stages` | Each stage instance with `stage`, `instance` and `state`, the stage record's `status` |
+| `qualified_at`, `profiled_at`, `calibrated_at` | When `preflight`, `profile` and `calibrate` last passed, or `null`. For a reused `profile` or `calibrate`, the record's `reused.measured_at` |
+| `stages` | Each stage instance with `stage`, `instance` and `state`, the stage record's `status`. A reused stage also has `reused_from`, the earlier run's ID, a field added within version 1 |
 | `fabric` | Each `fabric-edge` instance with `edge`, `measured_gbps`, the lowest bandwidth measured, and `budget_gbps`, the highest that one of its KV handoffs needs |
 | `engines` | Each engine with `iid`, `generation`, the binding digest of its attestation, and `attested_at` |
 | `engine_nodes` | On Kubernetes only, each engine with `iid`, the `node` it runs on, and `ready`, whether that node was `Ready` when the controller wrote the status, at the start and end of each pass |

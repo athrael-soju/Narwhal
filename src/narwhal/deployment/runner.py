@@ -14,6 +14,11 @@ A runner that ends during an attempt without recording its end leaves it `runnin
 runner records it `interrupted` and resumes it when its action adopts the work it recorded, such
 as its Jobs; otherwise the stage runs a new attempt. A `Stop` ends a pass early from another
 thread, at the next instance boundary or by cancelling the running stage.
+
+A pass given an earlier run directory, its source, copies a reusable stage's evidence from it
+instead of running the stage, when every digest that reruns the stage and every host
+fingerprint matches the source's, and records the attempt `passed` with `reused` naming the
+source; see `reuse`. Any mismatch runs the stage as usual.
 """
 
 from __future__ import annotations
@@ -37,10 +42,11 @@ from typing import Any, Protocol
 from narwhal import __version__
 from narwhal.contracts import canonical_digest
 
-from . import run_record, stages
+from . import reuse, run_record, stages
 from .graph import INPUT, LIVE, PRODUCT, Fact, Rerun, Stage, StageGraph
 from .hosts import RemoteTimeout
 from .launch_engine.runtime import SALT_BYTES, regular_file_digest
+from .reuse import Check as ReuseCheck
 from .run_record import (
     CANCELLED,
     FAILED,
@@ -303,12 +309,18 @@ class StaticTopology:
 @dataclass(frozen=True)
 class Decision:
     """Whether one stage instance ran, and why. `unobserved` names the live facts of a skipped
-    stage that `plan` could not observe without changing the target; `run` observes them."""
+    stage that `plan` could not observe without changing the target; `run` observes them.
+
+    `reuse` compares a reusable stage that needed an attempt with the source run's record. A
+    stage whose evidence was copied, or that `plan` would copy, did not run: `ran` is false
+    and `reuse.reusable` true.
+    """
 
     key: str
     ran: bool
     reasons: tuple[str, ...]
     unobserved: tuple[str, ...] = ()
+    reuse: ReuseCheck | None = None
 
 
 @dataclass(frozen=True)
@@ -470,10 +482,14 @@ class Runner:
         probes: Mapping[str, Probe],
         max_age: Mapping[str, float] | None = None,
         clock: Callable[[], float] = time.time,
+        fingerprint: reuse.Fingerprint | None = None,
     ) -> None:
         """`max_age` gives, in seconds, how long an observation of a live fact holds: a pass
         reuses a recorded value observed more recently than that instead of probing again. A
-        live fact it does not name is probed on every pass. `clock` times the observations."""
+        live fact it does not name is probed on every pass. `clock` times the observations.
+
+        `fingerprint` reads the target's host fingerprints from a run's evidence; a reusable
+        stage reuses a source run's evidence only while they match this run's."""
         if target not in TARGETS:
             raise ValueError(f"target must be one of {', '.join(TARGETS)}")
         if unknown := sorted(set(actions) - set(graph.stages)):
@@ -495,24 +511,38 @@ class Runner:
         self.probes = dict(probes)
         self.max_age = max_age
         self.clock = clock
+        self.fingerprint = fingerprint
 
     def run(
-        self, inputs: Mapping[str, Input], *, until: str | None = None, stop: Stop | None = None
+        self,
+        inputs: Mapping[str, Input],
+        *,
+        until: str | None = None,
+        stop: Stop | None = None,
+        reuse_from: Path | None = None,
     ) -> RunResult:
         """Run every stage up to and including `until`, or the whole graph.
 
         `stop` is checked before each stage instance, and its cancellations by the running
-        action; see `Stop`.
+        action; see `Stop`. `reuse_from` names an earlier run directory whose evidence a
+        reusable stage copies while it matches; the source is only read.
         """
         order = self._order(until)
         self._check_inputs(inputs)
+        source = self._source(reuse_from)
         with contextlib.suppress(FileExistsError):
             self.directory.mkdir(mode=0o700)
         check_directory(self.directory)
         with run_record.locked(self.directory), stages.cancellation():
-            return _Run(self, inputs, until, order, stop=stop).execute()
+            return _Run(self, inputs, until, order, stop=stop, source=source).execute()
 
-    def plan(self, inputs: Mapping[str, Input], *, until: str | None = None) -> RunResult:
+    def plan(
+        self,
+        inputs: Mapping[str, Input],
+        *,
+        until: str | None = None,
+        reuse_from: Path | None = None,
+    ) -> RunResult:
         """Decide every stage up to `until` as `run` would, without running or recording one.
 
         Each live fact is checked again, read-only. A stage that would run leaves its products
@@ -520,10 +550,25 @@ class Runner:
         it, a process its rerun starts again included. A changed output marks the stages after
         it as `run` would invalidate them. A stage whose instances only an earlier stage's
         result names runs after that stage.
+
+        With `reuse_from`, a reusable stage that needs an attempt is compared with the source:
+        its decision names each mismatch, or the facts that only earlier stages decide.
         """
         order = self._order(until)
         self._check_inputs(inputs)
-        return _Run(self, inputs, until, order, dry=True).execute()
+        source = self._source(reuse_from)
+        return _Run(self, inputs, until, order, dry=True, source=source).execute()
+
+    def _source(self, directory: Path | None) -> reuse.Source | None:
+        """The earlier run `reuse_from` names, checked as `status` checks a run directory."""
+        if directory is None:
+            return None
+        if directory.resolve() == self.directory.resolve():
+            raise ValueError(f"{directory} is the run directory itself, not an earlier run")
+        if not directory.is_dir():
+            raise ValueError(f"{directory} is not a run directory to reuse")
+        check_directory(directory)
+        return reuse.Source(directory, self.target)
 
     def inspect(self, *, refresh: bool) -> tuple[dict[str, Any], tuple[LiveCheck, ...]]:
         """Check the live facts of every passed stage; return the record and what was found.
@@ -619,9 +664,14 @@ class _Run:
         *,
         dry: bool = False,
         stop: Stop | None = None,
+        source: reuse.Source | None = None,
     ) -> None:
         self.runner = runner
         self.stop = stop
+        # The earlier run whose evidence a reusable stage may copy, and its fingerprints once
+        # read: the values, or why they could not be read.
+        self.source = source
+        self.source_prints: Mapping[str, Any] | str | None = None
         self.stopped = False
         # Interrupted stage instances whose action adopted the work they recorded.
         self.adopted: set[str] = set()
@@ -740,9 +790,20 @@ class _Run:
                 elif self.unknown and not reasons:
                     reasons = [self._after(self.unknown[0])]
                 unobserved = tuple(self.unobserved.pop(stage_key, ()))
+                check, evidence = self._reuse_check(spec, instance) if reasons else (None, None)
+                if check is not None and check.reusable and evidence is not None:
+                    # Run would copy the source's evidence, whose products are the source's.
+                    self.decisions.append(Decision(stage_key, False, tuple(reasons), (), check))
+                    for fact in spec.produces:
+                        self.values[key(fact, instance)] = evidence[0]["products"][fact]
+                    continue
                 self.decisions.append(
                     Decision(
-                        stage_key, bool(reasons), tuple(reasons), () if reasons else unobserved
+                        stage_key,
+                        bool(reasons),
+                        tuple(reasons),
+                        () if reasons else unobserved,
+                        check,
                     )
                 )
                 if reasons:
@@ -944,9 +1005,16 @@ class _Run:
         if resume:
             assert previous is not None
             reasons = [f"resumes interrupted attempt {previous['attempt']}"]
+        check, evidence = (None, None)
+        if reasons and not resume:
+            check, evidence = self._reuse_check(spec, instance)
+        if check is not None and check.reusable and evidence is not None:
+            self.decisions.append(Decision(name, False, tuple(reasons), (), check))
+            self._reuse(spec, instance, previous, reasons, check, evidence)
+            return False
         if first or reasons:
             unobserved = () if reasons else tuple(self.unobserved.pop(name, ()))
-            self.decisions.append(Decision(name, bool(reasons), tuple(reasons), unobserved))
+            self.decisions.append(Decision(name, bool(reasons), tuple(reasons), unobserved, check))
         if not reasons:
             assert previous is not None
             for fact in spec.produces:
@@ -1162,45 +1230,9 @@ class _Run:
         resume: bool = False,
     ) -> None:
         name = key(spec.name, instance)
-        attempt = 1 if previous is None else previous["attempt"] + (0 if resume else 1)
-        parts = (spec.name, instance) if instance else (spec.name,)
-        relative = Path("stages", *parts, f"attempt-{attempt}")
-        entry: dict[str, Any] = {
-            "stage": spec.name,
-            "scope": spec.scope,
-            "instance": instance,
-            "status": RUNNING,
-            "attempt": attempt,
-            "directory": str(relative),
-            "definition": self.graph.definition(spec.name),
-            # The digests the attempt starts from; an interrupted attempt resumes only while
-            # they hold. A passed attempt records them again as it passes.
-            "input_digests": self._digests(spec, instance, starting=True),
-            "outputs": [],
-            "live_outputs": [],
-            # Until this attempt returns, the record keeps the products and processes of the
-            # earlier attempt, so an interruption loses neither.
-            "products": dict(previous["products"]) if previous else {},
-            "processes": list(previous["processes"]) if previous else [],
-            "command": None,
-            "started_at": previous["started_at"] if resume and previous else time.time(),
-            "ended_at": None,
-            "failure": None,
-            "invalidation": None,
-            # A resumed attempt keeps its Jobs and the reasons it first ran for. A new attempt
-            # names the Jobs of earlier ones until its action confirms them deleted, so no
-            # crash point loses a Job name.
-            "jobs": list(previous["jobs"]) if resume and previous else [],
-            "stale_jobs": (
-                []
-                if previous is None
-                else list(previous["stale_jobs"])
-                if resume
-                else list(dict.fromkeys([*previous["stale_jobs"], *previous["jobs"]]))
-            ),
-            "reasons": list(previous["reasons"]) if resume and previous else list(reasons),
-            "observed_at": {},
-        }
+        entry = self._entry(spec, instance, previous, reasons, resume=resume)
+        attempt = entry["attempt"]
+        relative = Path(entry["directory"])
         directory = self.directory / relative
         try:
             # The record names the attempt before its directory exists, so a crash between the
@@ -1249,6 +1281,72 @@ class _Run:
         except BaseException as error:
             self._finish(spec, entry, FAILED, error)
             raise
+        self._passed(spec, instance, previous, entry, outputs, live, products)
+
+    def _entry(
+        self,
+        spec: Stage,
+        instance: str,
+        previous: Mapping[str, Any] | None,
+        reasons: Sequence[str],
+        *,
+        resume: bool = False,
+    ) -> dict[str, Any]:
+        """The record of a new or resumed attempt as it starts."""
+        attempt = 1 if previous is None else previous["attempt"] + (0 if resume else 1)
+        parts = (spec.name, instance) if instance else (spec.name,)
+        relative = Path("stages", *parts, f"attempt-{attempt}")
+        return {
+            "stage": spec.name,
+            "scope": spec.scope,
+            "instance": instance,
+            "status": RUNNING,
+            "attempt": attempt,
+            "directory": str(relative),
+            "definition": self.graph.definition(spec.name),
+            # The digests the attempt starts from; an interrupted attempt resumes only while
+            # they hold. A passed attempt records them again as it passes.
+            "input_digests": self._digests(spec, instance, starting=True),
+            "outputs": [],
+            "live_outputs": [],
+            # Until this attempt returns, the record keeps the products and processes of the
+            # earlier attempt, so an interruption loses neither.
+            "products": dict(previous["products"]) if previous else {},
+            "processes": list(previous["processes"]) if previous else [],
+            "command": None,
+            "started_at": previous["started_at"] if resume and previous else time.time(),
+            "ended_at": None,
+            "failure": None,
+            "invalidation": None,
+            # A resumed attempt keeps its Jobs and the reasons it first ran for. A new attempt
+            # names the Jobs of earlier ones until its action confirms them deleted, so no
+            # crash point loses a Job name.
+            "jobs": list(previous["jobs"]) if resume and previous else [],
+            "stale_jobs": (
+                []
+                if previous is None
+                else list(previous["stale_jobs"])
+                if resume
+                else list(dict.fromkeys([*previous["stale_jobs"], *previous["jobs"]]))
+            ),
+            "reasons": list(previous["reasons"]) if resume and previous else list(reasons),
+            "observed_at": {},
+            # A copy of an earlier run's evidence names that run once it passes.
+            "reused": None,
+        }
+
+    def _passed(
+        self,
+        spec: Stage,
+        instance: str,
+        previous: Mapping[str, Any] | None,
+        entry: dict[str, Any],
+        outputs: list[dict[str, Any]],
+        live: AbstractSet[Path],
+        products: Mapping[str, Any],
+        reused: Mapping[str, Any] | None = None,
+    ) -> None:
+        """Record a passed attempt with its outputs and products."""
         for fact, value in products.items():
             self.values[key(fact, instance)] = value
         with _held():
@@ -1258,7 +1356,7 @@ class _Run:
                 live_outputs=sorted(
                     os.path.relpath(path, os.path.abspath(self.directory)) for path in live
                 ),
-                products=products,
+                products=dict(products),
                 input_digests=self._digests(spec, instance),
                 observed_at={
                     fact: self.runner.clock()
@@ -1266,11 +1364,191 @@ class _Run:
                     if self.graph.facts[fact].kind == LIVE
                 },
                 ended_at=time.time(),
+                reused=dict(reused) if reused is not None else None,
             )
             if previous is not None:
                 self._invalidate_others(spec, instance, previous)
             run_record.write(self.directory, self.record)
-        self.passed.add(name)
+        self.passed.add(key(spec.name, instance))
+
+    # Evidence from an earlier run.
+
+    def _reuse_check(
+        self, spec: Stage, instance: str
+    ) -> tuple[ReuseCheck | None, tuple[Mapping[str, Any], tuple[reuse.Evidence, ...]] | None]:
+        """Compare a reusable stage instance with the source's record of it.
+
+        Returns the comparison, and while it holds the source's record and verified files of
+        the instance. Inputs compare under the source's salt; products, live facts and host
+        fingerprints compare by value.
+        """
+        source = self.source
+        if source is None or not spec.reusable:
+            return None, None
+        name = key(spec.name, instance)
+        entry = source.entry(name)
+        if entry is None:
+            problem = f"run {source.run_id} has no {name}"
+        elif entry["status"] != PASSED:
+            problem = f"{name} is {entry['status']} in run {source.run_id}"
+        elif entry["definition"] != self.graph.definition(spec.name):
+            problem = "the stage definition differs"
+        elif set(entry["products"]) != set(spec.produces) or entry["processes"]:
+            problem = f"{name} recorded other products or processes in run {source.run_id}"
+        else:
+            problem = ""
+        if entry is None or problem:
+            return ReuseCheck(source.run_id, str(source.directory), (problem,)), None
+        mismatches: list[str] = []
+        matched: dict[str, str] = {}
+        recorded = entry["input_digests"]
+        saved, self.unknown = self.unknown, []
+        try:
+            current = self._digests(spec, instance)
+            pending = list(self.unknown)
+            skipped = set(pending)
+        except (ValueError, KeyError, OSError):
+            if not self.dry:
+                raise
+            # A plan reads some fact's instances only from a stage that has not passed yet, so
+            # it compares the inputs alone.
+            facts = {fact.name: fact for fact, _ in self.graph.reruns_of(spec.name)}
+            current = {
+                name: self._keyed(self.inputs[name].digest)
+                for name, fact in facts.items()
+                if fact.kind == INPUT
+            }
+            producers = {self.graph.producer(name) for name in facts if name not in current}
+            waiting = [stage for stage in self.pending if stage in producers]
+            pending = [f"what {', '.join(waiting) or 'earlier stages'} produce"]
+            skipped = {name for name in recorded if name.partition("[")[0] not in current}
+        finally:
+            self.unknown = saved
+        # An input that names the run, such as a fleet's uid, differs between any two runs.
+        per_run = {name for name in set(current) | set(recorded) if self._per_run(name)}
+        for fact_key in sorted((set(current) | set(recorded)) - skipped - per_run):
+            if fact_key not in current:
+                mismatches.append(f"{fact_key} is only in run {source.run_id}")
+            elif fact_key not in recorded:
+                mismatches.append(f"{fact_key} is not in run {source.run_id}")
+            else:
+                fact = self.graph.facts[fact_key.partition("[")[0]]
+                theirs = (
+                    run_record.keyed(source.salt, self.inputs[fact.name].digest)
+                    if fact.kind == INPUT
+                    else current[fact_key]
+                )
+                if theirs == recorded[fact_key]:
+                    matched[fact_key] = current[fact_key]
+                else:
+                    mismatches.append(f"{fact_key} differs")
+        self._compare_prints(mismatches, pending, matched)
+        files: tuple[reuse.Evidence, ...] = ()
+        try:
+            files = source.evidence(entry)
+        except reuse.Unverified as error:
+            mismatches.append(f"run {source.run_id}: {error}")
+        check = ReuseCheck(
+            source.run_id, str(source.directory), tuple(mismatches), tuple(pending), matched
+        )
+        return check, ((entry, files) if check.reusable else None)
+
+    def _per_run(self, fact_key: str) -> bool:
+        fact = self.graph.facts.get(fact_key.partition("[")[0])
+        return fact is not None and fact.per_run
+
+    def _compare_prints(
+        self, mismatches: list[str], pending: list[str], matched: dict[str, str]
+    ) -> None:
+        """Compare this run's host fingerprints with the source's."""
+        fingerprint = self.runner.fingerprint
+        source = self.source
+        if fingerprint is None or source is None:
+            return
+        if self.source_prints is None:
+            try:
+                self.source_prints = dict(fingerprint(source.read))
+            except Exception as error:  # an unreadable fingerprint only blocks reuse
+                self.source_prints = f"the host fingerprints of run {source.run_id}: {error}"
+        theirs = self.source_prints
+        if isinstance(theirs, str):
+            mismatches.append(theirs)
+            return
+        try:
+            ours = dict(fingerprint(self._read))
+        except reuse.Undecided as undecided:
+            pending.append(f"the host fingerprints, which {undecided} records")
+            return
+        except Exception as error:  # an unreadable fingerprint only blocks reuse
+            mismatches.append(f"the host fingerprints of this run: {error}")
+            return
+        for name in sorted(set(ours) | set(theirs)):
+            if name not in ours:
+                mismatches.append(f"{name} is only in run {source.run_id}")
+            elif name not in theirs:
+                mismatches.append(f"{name} is not in run {source.run_id}")
+            elif canonical_digest(ours[name]) != canonical_digest(theirs[name]):
+                mismatches.append(f"{name} differs")
+            else:
+                matched[name] = self._keyed(canonical_digest(ours[name]))
+
+    def _read(self, name: str, path: str) -> bytes:
+        """A verified file of a stage instance that passed for this pass; see `reuse.Read`."""
+        entry = self.record["stages"].get(name)
+        stage = name.partition("[")[0]
+        if entry is None or entry["status"] != PASSED or (self.dry and stage in self.pending):
+            raise reuse.Undecided(name)
+        return reuse.read_output(self.directory, self.salt, entry, path)
+
+    def _reuse(
+        self,
+        spec: Stage,
+        instance: str,
+        previous: Mapping[str, Any] | None,
+        reasons: Sequence[str],
+        check: ReuseCheck,
+        evidence: tuple[Mapping[str, Any], tuple[reuse.Evidence, ...]],
+    ) -> None:
+        """Record a new attempt that copies the source's verified evidence instead of running.
+
+        The copy is written from the bytes the check verified, at their recorded modes, so a
+        change to the source after the check never reaches this run.
+        """
+        name = key(spec.name, instance)
+        source, files = evidence
+        entry = self._entry(spec, instance, previous, reasons)
+        directory = self.directory / entry["directory"]
+        try:
+            with _held():
+                self.record["stages"][name] = entry
+                run_record.write(self.directory, self.record)
+            directory.parent.mkdir(parents=True, exist_ok=True)
+            directory.mkdir(mode=0o700)
+            for item in files:
+                path = directory / item.path
+                path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+                with os.fdopen(os.open(path, flags, 0o600), "wb") as stream:
+                    stream.write(item.data)
+                    os.fchmod(stream.fileno(), item.mode)
+            outputs = self._outputs(directory)
+        except KeyboardInterrupt as error:
+            self._finish(spec, entry, CANCELLED, error)
+            raise RunCancelled(name, entry) from error
+        except Exception as error:
+            self._finish(spec, entry, FAILED, error)
+            raise StageFailed(name, entry) from error
+        earlier = source["reused"]
+        reused = {
+            "run_id": check.run_id,
+            "run": check.run,
+            "attempt": source["attempt"],
+            # Evidence the source reused in turn keeps the time it was measured.
+            "measured_at": earlier["measured_at"] if earlier else source["ended_at"],
+            "digests": dict(check.digests),
+        }
+        products = json.loads(json.dumps(source["products"]))
+        self._passed(spec, instance, previous, entry, outputs, frozenset(), products, reused)
 
     def record_jobs(self, name: str, jobs: Sequence[str]) -> None:
         """Add Job names to a running attempt's record, and write it before any is created."""

@@ -794,6 +794,53 @@ class EditTests(ControllerTest):
         self.assertNotEqual(self.directory(), old)
         self.assertEqual(self.condition(fleet_resource.READY)["status"], "True", self.status())
 
+    def test_a_fleet_made_again_reuses_the_profiles_and_calibration_it_names(self):
+        controller = self.ready()
+        old_uid = self.fleet()["metadata"]["uid"]
+        old = json.loads((self.directory() / "run.json").read_text())
+        self.store.delete(
+            self.fleet_kind, NAMESPACE, fleet_resource.NAME, propagation_policy="Background"
+        )
+        fresh = copy.deepcopy(self.rig.fleet)
+        for field in ("uid", "resourceVersion", "creationTimestamp", "generation"):
+            fresh["metadata"].pop(field, None)
+        fresh["metadata"].pop("managedFields", None)
+        fresh.pop("status", None)
+        fresh["spec"]["reuseFrom"] = old_uid
+        self.rig.fleet = self.store.create(fresh, field_manager="helm")
+        jobs = len(self.rig.kinds)
+        self.work(controller)
+        self.assertEqual(self.condition(fleet_resource.READY)["status"], "True", self.status())
+        ran = self.rig.kinds[jobs:]
+        self.assertNotIn("profile", ran)
+        self.assertNotIn("calibrate", ran)
+        # Fabric qualification and the attestation prove the new fleet's engines again.
+        self.assertIn("preflight", ran)
+        record = self.record()
+        for stage in ("profile", "calibrate"):
+            self.assertEqual(record["stages"][stage]["reused"]["run_id"], old["run_id"])
+            condition = self.condition(fleet_resource.stage_condition(stage))
+            self.assertEqual((condition["status"], condition["reason"]), ("True", "Reused"))
+            self.assertIn(f"evidence reused from run {old['run_id']}", condition["message"])
+        self.assertEqual(
+            self.condition(fleet_resource.stage_condition("preflight"))["reason"], "Passed"
+        )
+        self.assertIn(old_uid, self.status()["previousRuns"])
+        self.assertIn("attest-capture", {e["stage"] for e in record["stages"].values()})
+        self.assertIsNone(record["stages"]["attest-capture[engine-1]"]["reused"])
+
+    def test_a_reuse_source_is_kept_by_pruning(self):
+        parent = self.state / "runs" / NAMESPACE
+        parent.mkdir(parents=True, mode=0o700)
+        old = [f"0000000{n}-0000-4000-8000-000000000000" for n in range(3)]
+        for age, uid in enumerate(old):
+            (parent / uid).mkdir(mode=0o700)
+            os.utime(parent / uid, (1000 + age, 1000 + age))
+        current = self.fleet()["metadata"]["uid"]
+        kept = kubernetes_controller.prune_runs(self.state, NAMESPACE, current, 2, old[0])
+        self.assertEqual(kept, [old[2]])
+        self.assertEqual(sorted(path.name for path in parent.iterdir()), sorted([old[0], old[2]]))
+
     def test_an_expired_watch_lists_again_and_sees_the_edit(self):
         controller = self.ready()
         self.edit({"slo": {"ttftS": "5"}})

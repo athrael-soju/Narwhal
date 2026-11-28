@@ -61,6 +61,7 @@ def ssh_run(directory: Path, routers: list[str], engines: list[dict[str, Any]]) 
             "ended_at": 2.0,
             "failure": None,
             "invalidation": None,
+            "reused": None,
             "jobs": [],
             "stale_jobs": [],
             "reasons": ["no attempt yet"],

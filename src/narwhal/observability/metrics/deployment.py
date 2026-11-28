@@ -34,8 +34,9 @@ def _time(value: Any) -> TypeGuard[int | float]:
 
 
 def render_deployment(status: dict[str, Any] | None) -> list[str]:
-    """The run's stage states, its times, the fabric edges, the attested engines and, on
-    Kubernetes, the readiness of each engine's node."""
+    """The run's stage states, the stages whose evidence came from an earlier run, its times,
+    the fabric edges, the attested engines and, on Kubernetes, the readiness of each engine's
+    node."""
     if status is None:
         return []
     out = metric_lines(
@@ -58,6 +59,24 @@ def render_deployment(status: dict[str, Any] | None) -> list[str]:
                 1,
             )
             for stage in status.get("stages", [])
+        ],
+    )
+    out += metric_lines(
+        "narwhal_deployment_stage_reused_info",
+        "1 for each stage instance of the last deployment run whose evidence it reused from an "
+        "earlier run, by that run's ID",
+        "gauge",
+        [
+            (
+                {
+                    "stage": str(stage["stage"]),
+                    "stage_instance": str(stage["instance"]),
+                    "source_run_id": str(stage["reused_from"]),
+                },
+                1,
+            )
+            for stage in status.get("stages", [])
+            if stage.get("reused_from")
         ],
     )
     for name, field, text in (

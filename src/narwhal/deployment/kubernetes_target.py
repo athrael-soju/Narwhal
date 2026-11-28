@@ -134,6 +134,7 @@ from .launch_engine.kubernetes import (
     sidecar_user,
 )
 from .launch_engine.plan import API_KEY_ENV, conv_state_layers, gpu_transport
+from .reuse import Read, host_fingerprint
 from .role_env import HELPER_DIRECTORY, helpers, read_environment, select_values, write_environment
 from .run_record import PASSED, key
 from .runner import (
@@ -1706,7 +1707,12 @@ class KeyedRunner(Runner):
         self.deployment = deployment
 
     def run(
-        self, inputs: Mapping[str, Input], *, until: str | None = None, stop: Stop | None = None
+        self,
+        inputs: Mapping[str, Input],
+        *,
+        until: str | None = None,
+        stop: Stop | None = None,
+        reuse_from: Path | None = None,
     ) -> RunResult:
         deployment = self.deployment
         # A record without the HMAC of a credential the fleet now names, such as one from
@@ -1715,10 +1721,17 @@ class KeyedRunner(Runner):
         held = {"control_hmac", *(["hmac"] if api_key_secret(deployment.env) else [])}
         observe = deployment.key_check or not held <= set(recorded)
         keyed = deployment.keyed(inputs, observe=observe)
-        return super().run(keyed, until=until, stop=stop)
+        return super().run(keyed, until=until, stop=stop, reuse_from=reuse_from)
 
-    def plan(self, inputs: Mapping[str, Input], *, until: str | None = None) -> RunResult:
-        return super().plan(self.deployment.keyed(inputs, observe=False), until=until)
+    def plan(
+        self,
+        inputs: Mapping[str, Input],
+        *,
+        until: str | None = None,
+        reuse_from: Path | None = None,
+    ) -> RunResult:
+        keyed = self.deployment.keyed(inputs, observe=False)
+        return super().plan(keyed, until=until, reuse_from=reuse_from)
 
 
 class KubernetesDeployment:
@@ -1799,7 +1812,18 @@ class KubernetesDeployment:
                 "router_identity": self.routers_running,
             },
             max_age=self.max_age,
+            fingerprint=self.host_fingerprints,
         )
+
+    def host_fingerprints(self, read: Read) -> dict[str, Any]:
+        """Each engine node's fingerprint, from the inspection records a run's `discover`
+        wrote for the fleet's engine roles."""
+        return {
+            key("host_fingerprint", role): host_fingerprint(
+                json.loads(read("discover", f"inspection/{role}.json"))
+            )
+            for role in self.engines()
+        }
 
     # Recorded outputs.
 

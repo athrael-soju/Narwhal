@@ -144,6 +144,7 @@ FACTS = (
         "Namespace or fleet, such as a fleet deleted and made again",
         "The fleet's namespace and uid",
         (Rerun("access", onward=True),),
+        per_run=True,
     ),
     Fact(
         "discovery",

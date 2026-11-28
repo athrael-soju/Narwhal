@@ -173,11 +173,19 @@ def _holder(directory: Path) -> Mapping[str, Any] | None:
 
 
 def read(directory: Path) -> dict[str, Any]:
-    """Read and validate the run record; the result carries no schema fields."""
+    """Read and validate the run record; the result carries no schema fields.
+
+    A stage of a record before version 4 reads with `reused` null, as the current version
+    writes a stage that ran.
+    """
     path = directory / RECORD
     document = read_json(path, DEPLOYMENT_RUN)
     body = {name: value for name, value in document.items() if name not in _SCHEMA_FIELDS}
-    validate(body, path, version=validate_document(document, DEPLOYMENT_RUN))
+    version = validate_document(document, DEPLOYMENT_RUN)
+    validate(body, path, version=version)
+    if version < _REUSE_VERSION:
+        for entry in body["stages"].values():
+            entry["reused"] = None
     return body
 
 
@@ -251,7 +259,10 @@ _STAGE = (
     "stale_jobs",
     "reasons",
     "observed_at",
+    "reused",
 )
+# The first version whose stages record the earlier run whose evidence they reused.
+_REUSE_VERSION = 4
 _OWNER = ("pid", "boot_id", "start_ticks", "hostname", "user", "argv")
 
 
@@ -259,9 +270,11 @@ def validate(body: Mapping[str, Any], path: Path, *, version: int | None = None)
     """Refuse a run record whose fields differ from the `narwhal.deployment-run` contract.
 
     `version` is the record's, the current one by default. Version 3 keeps every digest of an
-    input and of an output keyed; version 2 kept them unkeyed.
+    input and of an output keyed; version 2 kept them unkeyed. Version 4 adds each stage's
+    `reused`.
     """
-    keyed_digests = (current(DEPLOYMENT_RUN) if version is None else version) >= 3
+    version = current(DEPLOYMENT_RUN) if version is None else version
+    keyed_digests = version >= 3
 
     def check(condition: bool, message: str) -> None:
         if not condition:
@@ -294,15 +307,16 @@ def validate(body: Mapping[str, Any], path: Path, *, version: int | None = None)
         )
     check(body["until"] is None or _text(body["until"]), "until must be null or a stage")
     check(isinstance(body["stages"], dict), "stages must be an object")
+    fields = set(_STAGE) if version >= _REUSE_VERSION else set(_STAGE) - {"reused"}
     for name, stage in body["stages"].items():
-        _validate_stage(name, stage, check, keyed_digests, set(body["inputs"]))
+        _validate_stage(name, stage, check, keyed_digests, set(body["inputs"]), fields)
 
 
 def _validate_stage(
-    name: str, stage: Any, check: Any, keyed_digests: bool, inputs: set[str]
+    name: str, stage: Any, check: Any, keyed_digests: bool, inputs: set[str], fields: set[str]
 ) -> None:
     where = f"stages.{name}"
-    check(isinstance(stage, dict) and set(stage) == set(_STAGE), f"{where} fields")
+    check(isinstance(stage, dict) and set(stage) == fields, f"{where} fields")
     check(_text(stage["stage"]) and _text(stage["scope"]), f"{where} needs stage and scope")
     check(
         stage["instance"] == "" or bool(INSTANCE.fullmatch(str(stage["instance"]))),
@@ -420,6 +434,29 @@ def _validate_stage(
         (stage["invalidation"] is None) != invalidated
         and (stage["invalidation"] is None or _text(stage["invalidation"])),
         f"{where}: an invalidated stage, and only it, records why",
+    )
+    if "reused" in fields:
+        reused = stage["reused"]
+        check(
+            reused is None or (_reused(reused) and stage["status"] in {PASSED, INVALIDATED}),
+            f"{where}.reused must be null, or for a passed or invalidated stage the source "
+            "run_id, run, attempt, measured_at and digests",
+        )
+
+
+def _reused(value: Any) -> bool:
+    """Whether `value` names the earlier run a stage's evidence came from, and the digests
+    that matched it: keyed for an input or a host fingerprint, and `sha256:` for a product."""
+    return (
+        isinstance(value, dict)
+        and set(value) == {"run_id", "run", "attempt", "measured_at", "digests"}
+        and isinstance(value["run_id"], str)
+        and bool(_RUN_ID.fullmatch(value["run_id"]))
+        and _text(value["run"])
+        and _count(value["attempt"], 1)
+        and _number(value["measured_at"])
+        and isinstance(value["digests"], dict)
+        and all(_keyed(digest) or _digest(digest) for digest in value["digests"].values())
     )
 
 

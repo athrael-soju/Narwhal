@@ -162,6 +162,84 @@ class DeployTests(unittest.TestCase):
         self.assertEqual(self.fleet.calls["package"], 1)
         self.assertEqual(self.fleet.calls["install[node-1]"], 1)
 
+    def reuse(self) -> tuple[int, dict]:
+        """Stop the fleet, then deploy it into a second run directory that reuses the first's
+        evidence."""
+        code, result = self.deploy("down")
+        self.assertEqual(code, 0, result)
+        first = self.run
+        self.run = self.fleet.run_directory = self.root / "second"
+        return self.deploy("run", "--reuse-from", str(first))
+
+    def test_a_new_run_directory_reuses_the_profiles_and_calibration(self):
+        self.deploy("run")
+        first = run_record.read(self.run)
+        code, result = self.reuse()
+        self.assertEqual(code, 0, result)
+        ran = self.ran(result)
+        self.assertEqual(every_stage() - ran, {"profile", "calibrate"})
+        self.assertEqual((self.fleet.calls["profile"], self.fleet.calls["calibrate"]), (1, 1))
+        for stage in ("profile", "calibrate"):
+            row = result["data"]["reuse"][stage]
+            self.assertEqual((row["run_id"], row["reused"]), (first["run_id"], True))
+        record = run_record.read(self.run)
+        reused = record["stages"]["profile"]["reused"]
+        self.assertEqual(reused["run_id"], first["run_id"])
+        self.assertIn("host_fingerprint[engine-1]", reused["digests"])
+        # The routers load the fleet limits of this run, built from the copied evidence.
+        limits = self.run / record["stages"]["fleet-limits"]["directory"]
+        profiles = self.run / record["stages"]["profile"]["directory"] / "host/profiles.json"
+        self.assertEqual((limits / "profiles.json").read_bytes(), profiles.read_bytes())
+        argv = self.fleet.argv["router"]
+        self.assertTrue(
+            argv[argv.index("--fleet") + 1].endswith(
+                f"{record['stages']['fleet-limits']['directory']}/fleet.json"
+            )
+        )
+        status = json.loads((self.run / "deployment-status.json").read_text())
+        rows = {row["stage"]: row for row in status["stages"]}
+        self.assertEqual(rows["profile"]["reused_from"], first["run_id"])
+        self.assertEqual(rows["profile"]["state"], "passed")
+        self.assertNotIn("reused_from", rows["fleet-limits"])
+        self.assertEqual(status["profiled_at"], first["stages"]["profile"]["ended_at"])
+        code, shown = self.deploy("status")
+        self.assertEqual(code, 0, shown)
+        listed = {row["stage"]: row for row in shown["data"]["stages"]}
+        self.assertEqual(listed["calibrate"]["reused_from"], first["run_id"])
+        self.assertNotIn("reused_from", listed["preflight[node-1]"])
+
+    def test_new_hardware_reruns_the_profiles_and_calibration(self):
+        self.deploy("run")
+        self.fleet.gpus["engine-2"] = [{"id": "0", "name": "GPU", "uuid": "GPU-new"}]
+        code, result = self.reuse()
+        self.assertEqual(code, 0, result)
+        self.assertTrue({"profile", "calibrate"} <= self.ran(result))
+        row = result["data"]["reuse"]["profile"]
+        self.assertEqual(row["mismatches"], ["host_fingerprint[engine-2] differs"])
+        self.assertIsNone(run_record.read(self.run)["stages"]["profile"]["reused"])
+
+    def test_plan_says_which_evidence_it_would_reuse_and_from_which_run(self):
+        self.deploy("run")
+        first = run_record.read(self.run)["run_id"]
+        second = self.root / "second"
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = fleet_files.main(
+                ["deploy", "plan", "--run", str(second), "--reuse-from", str(self.run)]
+            )
+        self.assertEqual(code, 0)
+        line = next(row for row in out.getvalue().splitlines() if row.startswith("profile:"))
+        self.assertIn(f"reuses run {first}'s evidence if", line)
+        self.assertIn("binding[engine-1]", line)
+        os.environ["NARWHAL_PROFILE_WARMUP_REQUESTS"] = "3"
+        first_run, self.run = self.run, second
+        code, result = self.deploy("plan", "--reuse-from", str(first_run))
+        self.assertEqual(code, 0, result)
+        rows = {row["stage"]: row for row in result["data"]["stages"]}
+        self.assertEqual(rows["profile"]["reuse"]["mismatches"], ["profiling differs"])
+        self.assertEqual(rows["calibrate"]["reuse"]["mismatches"], [])
+        self.assertFalse(second.exists())
+
     def test_run_tells_the_operator_about_a_stale_lock(self):
         self.deploy("run")
         ended = subprocess.Popen([sys.executable, "-c", "pass"])
@@ -995,6 +1073,7 @@ class DeployTests(unittest.TestCase):
             for name, value in unkeyed.items()
         }
         for entry in record["stages"].values():
+            del entry["reused"]
             digests = entry["input_digests"]
             for name in set(digests) & set(unkeyed):
                 digests[name] = unkeyed[name].digest
@@ -1013,7 +1092,7 @@ class DeployTests(unittest.TestCase):
         (self.run / run_record.SALT).unlink()
         self.assertEqual(self.ran(self.keyed_run("stub-key-1")), set())
         written = json.loads((self.run / "run.json").read_text())
-        self.assertEqual(written["schema_version"], 3)
+        self.assertEqual(written["schema_version"], 4)
         text = (self.run / "run.json").read_text()
         for value in unkeyed.values():
             self.assertNotIn(value.digest, text)
