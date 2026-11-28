@@ -977,9 +977,10 @@ ROUTER_FLEET = re.compile(
 )
 ROUTER_ARG_LENGTH = 256
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
-# The narwhal-serve options `routers` and ROUTER_START set, and the file lease's, which more
-# options may not set again: argparse takes the last value, so a repeated --kubernetes-lease
-# or a --lease-path would move a router off the Lease that fences the pair.
+# The narwhal-serve options `routers` and ROUTER_START set, and the file and witness leases',
+# which more options may not set again: argparse takes the last value, so a repeated
+# --kubernetes-lease, a --lease-path or a --lease-url would move a router off the Lease that
+# fences the pair.
 ROUTER_OPTIONS = (
     "--fleet",
     "--host",
@@ -988,6 +989,7 @@ ROUTER_OPTIONS = (
     "--kubernetes-lease",
     "--lease-path",
     "--lease-witness",
+    "--lease-url",
     "--router-id",
     "--standby-of",
     "--first-start-primary",

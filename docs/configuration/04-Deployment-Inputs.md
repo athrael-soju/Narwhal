@@ -50,10 +50,10 @@ The control token is a credential, and `plan` refuses one equal to `engineKey`, 
 
 | Field | Value |
 | --- | --- |
-| `spec.ssh.hosts` | Each host's `name` and SSH `destination`: an alias, `user@host`, or `ssh://user@host:port` for a port other than 22. Each host must run an engine, a router or the load balancer |
+| `spec.ssh.hosts` | Each host's `name` and SSH `destination`: an alias, `user@host`, or `ssh://user@host:port` for a port other than 22. Each host must run an engine, a router, the load balancer or the lease witness |
 | `spec.engines.nodes[].node` | The host each engine runs on, by name. Engines that name one host share it |
 | `spec.ssh.router.host` | Optional host of the primary router. It defaults to engine 1's host |
-| `spec.ssh.standby.host`, `spec.ssh.loadBalancer.host` | The hosts of the [router pair](#router-pair)'s standby and load balancer |
+| `spec.ssh.standby.host`, `spec.ssh.loadBalancer.host`, `spec.ssh.lease.witnessHost` | The hosts of the [router pair](#router-pair)'s standby, load balancer and lease witness |
 
 [Host inventory and SSH trust](#host-inventory-and-ssh-trust) describes the inventory that discovery builds from them.
 
@@ -272,7 +272,7 @@ Choose another HCA when the node is missing. The engines need no `/dev/infiniban
 | `spec.calibration.samples` | `calibrate` | `100` | `--samples`, an integer of at least 100, the fewest that preflight accepts as calibration evidence |
 | `spec.calibration.observationTimeoutS` | `calibrate` | `"20"` | `--observation-timeout-s`, positive seconds |
 | `spec.ssh.router.url` | `router-start` | Required | `http://HOST:PORT` that the primary router binds, as in [Router pair](#router-pair) |
-| `spec.ssh.standby`, `spec.ssh.loadBalancer`, `spec.ssh.lease`, `spec.images.haproxy` | `lease-check`, `router-start`, `load-balancer`, `monitoring` | None | The [router pair](#router-pair) |
+| `spec.ssh.standby`, `spec.ssh.loadBalancer`, `spec.ssh.lease`, `spec.images.haproxy` | `witness-start`, `lease-check`, `router-start`, `load-balancer`, `monitoring` | None | The [router pair](#router-pair) |
 | `spec.ssh.monitoring.fleetName` | `monitoring` | `default` | The `fleet` label of every series, 1 to 63 lowercase letters, digits, `.`, `_` or `-`, starting with a letter or digit |
 | `spec.ssh.monitoring.alertmanagerUrl` | `monitoring` | None | Optional Alertmanager that Prometheus sends alerts to, `http(s)://HOST:PORT` with an optional path. Without one, alerts show only on the Prometheus alerts page |
 | `spec.ssh.monitoring.grafanaBindAddress`, `spec.ssh.monitoring.prometheusListenAddress` | `monitoring`, `trial` | The stack's own | Optional listen addresses of the [monitoring stack](../observability/02-Access.md). The trial queries Prometheus at its listen address |
@@ -282,9 +282,25 @@ Each group is one input of the [stage table](../Deploy.md#rerunning-after-a-chan
 
 ### Router pair
 
-With `spec.ssh.standby` set, `run` deploys a primary router, a standby router and an HAProxy load balancer, as in [Serve and measure](../deploy/07-Serve-and-Measure.md), and needs every field below.
+With `spec.ssh.standby` set, `run` deploys a primary router, a standby router and an HAProxy load balancer, as in [Serve and measure](../deploy/07-Serve-and-Measure.md), and needs every field below but the lease's.
 
-Without it, the fleet runs one router at `spec.ssh.router.url` with no standby, no lease and no load balancer, so it has no router failover; `plan` and `run` say so. The `lease-check` and `load-balancer` stages do not run, clients use `spec.ssh.router.url`, and the other fields below are not read. A fleet on one SSH host lists one host in `spec.ssh.hosts`, names it in every entry of `spec.engines.nodes`, and leaves out `spec.ssh.standby`.
+The routers elect their primary through [`narwhal-witness`](../cli/Witness.md) on a third host, unless `spec.ssh.lease` says `kind: file` or gives a `path`, when they use a lease file on shared storage. [Starting a router pair](../operate/01-Start-Routers.md#starting-a-router-pair) compares the two. `narwhal deploy plan` says which host's loss the layout survives, and how long a first start waits for the witness:
+
+```yaml
+spec:
+  ssh:
+    hosts:
+      - {name: node-1, destination: "deploy@<node-1>"}
+      - {name: node-2, destination: "deploy@<node-2>"}
+      - {name: arbiter, destination: "deploy@<arbiter>"}
+    standby: {host: node-2, url: "http://<node-2 address>:8000"}
+    loadBalancer: {host: arbiter, url: "http://<arbiter address>:8080"}
+    lease: {kind: witness}
+```
+
+Here the witness runs on `arbiter`, the load balancer's host, so the pair keeps serving through the loss of either router host.
+
+Without it, the fleet runs one router at `spec.ssh.router.url` with no standby, no lease and no load balancer, so it has no router failover; `plan` and `run` say so. The `witness-start`, `lease-check` and `load-balancer` stages do not run, clients use `spec.ssh.router.url`, and the other fields below are not read. A fleet on one SSH host lists one host in `spec.ssh.hosts`, names it in every entry of `spec.engines.nodes`, and leaves out `spec.ssh.standby`.
 
 | Field | Value |
 | --- | --- |
@@ -293,7 +309,9 @@ Without it, the fleet runs one router at `spec.ssh.router.url` with no standby, 
 | `spec.ssh.router.url` | `http://HOST:PORT` the primary router binds. The standby and the load balancer reach it there, so HOST is not a loopback address |
 | `spec.ssh.standby.url` | `http://HOST:PORT` the standby router binds, reachable from the primary and the load balancer |
 | `spec.ssh.loadBalancer.url` | `http://HOST:PORT` that HAProxy binds on its host, and the origin clients use |
-| `spec.ssh.lease.path` | Absolute path of the pair's lease file, in a directory below the root that both router hosts mount at that path with the [mount options the lease needs](../deploy/07-Serve-and-Measure.md#mount-options-for-the-lease), as the [`lease-check` stage](../deploy/07-Serve-and-Measure.md#checking-the-shared-lease-path) checks. Each path segment holds only letters, digits, `.`, `_` and `-`, and starts with a letter, digit or `_` |
+| `spec.ssh.lease.kind` | Optional `witness` or `file`. It defaults to `file` when `path` is set, and to `witness` otherwise |
+| `spec.ssh.lease.witnessHost` | Optional host of the witness, which listens on port 8470. It defaults to the load balancer's host. The witness listens at the address of a router or the load balancer on its host, as their URLs give it, else at the host part of its SSH destination, which both router hosts must reach |
+| `spec.ssh.lease.path` | With `kind: file`, the absolute path of the pair's lease file, in a directory below the root that both router hosts mount at that path with the [mount options the lease needs](../deploy/07-Serve-and-Measure.md#mount-options-for-the-lease), as the [`lease-check` stage](../deploy/07-Serve-and-Measure.md#checking-the-shared-lease-path) checks. Each path segment holds only letters, digits, `.`, `_` and `-`, and starts with a letter, digit or `_` |
 | `spec.images.haproxy` | Optional HAProxy image pinned by image ID or registry digest. It defaults to the image that `tools/measurement/takeover_check.py` checks the shipped `haproxy.cfg` with |
 
 Each router binds its own port, so a router and HAProxy on one host need different ports.

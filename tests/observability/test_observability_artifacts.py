@@ -36,6 +36,7 @@ class MonitoringArtifactTests(unittest.TestCase):
                     artifacts.TOOL_TARGETS,
                     "prometheus/targets/router.json",
                     "prometheus/targets/sidecars.json",
+                    "prometheus/targets/witness.json",
                 }
                 self.assertEqual(
                     {str(p.relative_to(root)) for p in root.rglob("*") if p.is_file()}, expected

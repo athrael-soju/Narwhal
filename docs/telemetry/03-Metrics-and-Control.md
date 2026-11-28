@@ -106,18 +106,34 @@ The four outcome counters and `narwhal_standby_refusals_total` export every docu
 | Metric | Type | Labels | Value |
 | --- | --- | --- | --- |
 | `narwhal_router_ready` | gauge | | `1` while the router admits new traffic, when `/ready` returns HTTP 200. |
-| `narwhal_router_lease_epoch` | gauge | | Epoch of the lease this process last claimed or renewed. `0` before the process holds the lease, and on a router without a lease. The epoch is the lease file's `epoch`, or the Kubernetes Lease's `leaseTransitions`. |
+| `narwhal_router_lease_epoch` | gauge | | Epoch of the lease this process last claimed or renewed. `0` before the process holds the lease, and on a router without a lease. The epoch is the lease file's `epoch`, the Kubernetes Lease's `leaseTransitions`, or the witness lease's `epoch`. |
 | `narwhal_router_role` | gauge | `role` | `1` on the series for the router's role, `0` on the others. |
 
 The `role` label takes these values:
 
 | Role | Router |
 | --- | --- |
-| `active` | Controls the fleet. A router started without `--lease-path` or `--kubernetes-lease` is always active. |
+| `active` | Controls the fleet. A router started without `--lease-path`, `--kubernetes-lease` or `--lease-url` is always active. |
 | `standby` | Shadows the active router, and takes over when the active router releases the lease or the lease expires. |
 | `fenced` | Released or lost the lease, holds a lease that has lapsed before its renewal failed, or had its takeover blocked. The `reason` of its [fleet-state refusal](../http-api/04-Inspection.md#fleet-state-reads-on-a-router-without-the-lease) gives the cause, such as `shutting down` or `lease renewal failed`. A standby whose takeover attempt found no fresh handoff, or could not reach the lease, reports `standby` again once the active router answers its probe. |
 
 An active router can report `narwhal_router_ready` `0`, for example with no available engines. The router that claimed the lease most recently reports the highest `narwhal_router_lease_epoch`.
+
+## Reading the lease witness
+
+`narwhal-witness`, which holds the lease of a router pair started with `--lease-url`, exports these series on its own `/metrics`. Prometheus scrapes them as job `narwhal-witness` when the stack is started with `--witness-url`. Every time is on the witness host's own clock.
+
+| Metric | Type | Labels | Value |
+| --- | --- | --- | --- |
+| `narwhal_witness_lease_epoch` | gauge | | The lease's epoch, its fencing token. `0` before the witness has granted a lease. |
+| `narwhal_witness_lease_held` | gauge | | `1` while a router's lease is unexpired. |
+| `narwhal_witness_lease_remaining_seconds` | gauge | | Seconds until the lease expires, `0` once it has. |
+| `narwhal_witness_lease_holder` | gauge | `router` | `1` for the `--router-id` of the router whose lease is unexpired. No series while the lease is free. |
+| `narwhal_witness_hold_seconds` | gauge | | Seconds the witness still grants no lease after it started without its state file. |
+| `narwhal_witness_requests_total` | counter | `operation`, `outcome` | Lease requests. `operation` is `acquire`, `renew`, `release` or `read`; `outcome` is `granted`, `refused`, `invalid`, `unauthenticated` or `error`. |
+| `narwhal_witness_start_time_seconds` | gauge | | When the witness process started, as Unix time. |
+
+A refused `acquire` is a standby's claim while the other router holds the lease, and it rises steadily while the primary is partitioned from the standby. A refused `renew` means a router lost its lease. A restarted witness starts its counters at `0`.
 
 ## Reading engine lifecycle gauges
 

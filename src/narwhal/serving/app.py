@@ -96,6 +96,7 @@ def create_app(
     lease_path: Path | str | None = None,
     lease_witness: Path | str | None = None,
     kubernetes_lease: str | None = None,
+    lease_url: str | None = None,
     router_id: str = "router",
     lease_ttl_s: float = 5.0,
     lease_renew_interval_s: float = 1.0,
@@ -111,8 +112,9 @@ def create_app(
     With `standby_of`, the router shadows that peer and takes over its lease. `claim_first`
     makes it try to claim the lease at start instead: it is the primary when the claim
     succeeds, and shadows the peer as any standby does when another router claimed first.
-    The lease is a file at `lease_path` on shared storage, or the Kubernetes Lease named
-    `kubernetes_lease` in the pod's namespace.
+    The lease is a file at `lease_path` on shared storage, the Kubernetes Lease named
+    `kubernetes_lease` in the pod's namespace, or the lease `narwhal-witness` holds at
+    `lease_url`.
 
     `control_token`, by default `NARWHAL_ROUTER_TOKEN`, is the bearer token every route that
     changes membership, trust or lifecycle requires. The router refuses to start without one.
@@ -132,13 +134,15 @@ def create_app(
         )
     if claim_first and not standby_of:
         raise ValueError("claim_first needs standby_of, the peer to shadow after a lost claim")
-    if sum(option is not None for option in (lease, lease_path, kubernetes_lease)) > 1:
-        raise ValueError("give one of lease, lease_path and kubernetes_lease")
+    leases = (lease, lease_path, kubernetes_lease, lease_url)
+    if sum(option is not None for option in leases) > 1:
+        raise ValueError("give one of lease, lease_path, kubernetes_lease and lease_url")
     if lease_witness and lease_path is None:
         raise ValueError("lease_witness needs lease_path")
-    if standby_of and lease is None and lease_path is None and kubernetes_lease is None:
+    if standby_of and all(option is None for option in leases):
         raise ValueError(
-            "automatic standby takeover requires a shared lease_path or a kubernetes_lease"
+            "automatic standby takeover requires a shared lease_path, a kubernetes_lease or a "
+            "lease_url"
         )
     for name, value in (
         ("lease_ttl_s", lease_ttl_s),
@@ -167,6 +171,16 @@ def create_app(
 
         lease = KubernetesLease.in_cluster(
             kubernetes_lease, holder, lease_ttl_s, safety_margin_s=lease_safety_margin_s
+        )
+    elif lease_url is not None:
+        from ..runtime.witness_lease import WitnessLease
+
+        lease = WitnessLease(
+            lease_url,
+            holder,
+            lease_ttl_s,
+            control_token,
+            safety_margin_s=lease_safety_margin_s,
         )
     elif lease is None and lease_path is not None:
         file_lease = FileLease(

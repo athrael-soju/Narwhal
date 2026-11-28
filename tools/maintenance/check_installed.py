@@ -360,6 +360,7 @@ def main(argv=None):
         "narwhal-engine",
         "narwhal-profile",
         "narwhal-serve",
+        "narwhal-witness",
     }
     assert {entry.name for entry in entries} == expected_entries
     for entry in entries:

@@ -37,6 +37,12 @@ scrape_configs:
     file_sd_configs:
       - files: ["/etc/prometheus/targets/sidecars.json"]
     relabel_configs: *fleet
+  # The narwhal-witness a router pair elects its primary through. Empty unless
+  # NARWHAL_WITNESS_URL is set.
+  - job_name: narwhal-witness
+    file_sd_configs:
+      - files: ["/etc/prometheus/targets/witness.json"]
+    relabel_configs: *fleet
   # Empty unless NARWHAL_TOOL_METRICS_URL is set. Up only while narwhal-check or
   # narwhal-profile runs an operation that sends requests to engines.
   - job_name: narwhal-tools

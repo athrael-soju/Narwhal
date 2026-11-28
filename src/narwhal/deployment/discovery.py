@@ -213,6 +213,20 @@ def model_file(env: Mapping[str, str], node: int, model_dir: str) -> str | None:
     return relative
 
 
+# How a router pair elects its primary: through `narwhal-witness` on a third host, or through
+# a lease file on storage both router hosts mount.
+WITNESS_LEASE = "witness"
+FILE_LEASE = "file"
+
+
+def router_lease(env: Mapping[str, str]) -> str:
+    """The pair's lease: `NARWHAL_ROUTER_LEASE`, else a lease file while `NARWHAL_LEASE_PATH`
+    is set, else the witness."""
+    return env.get("NARWHAL_ROUTER_LEASE") or (
+        FILE_LEASE if env.get("NARWHAL_LEASE_PATH") else WITNESS_LEASE
+    )
+
+
 def derive_hosts(env: Mapping[str, str]) -> list[Host]:
     nodes = sorted(
         int(match[1])
@@ -234,11 +248,17 @@ def derive_hosts(env: Mapping[str, str]) -> list[Host]:
                 f"Set NARWHAL_STANDBY_ROUTER_SSH to another host than {router_name}'s, so one "
                 "host's loss leaves a router"
             )
-        balancer = "NARWHAL_LOAD_BALANCER_SSH"
+        balancer = (
+            "NARWHAL_LOAD_BALANCER_SSH" if env.get("NARWHAL_LOAD_BALANCER_SSH") else router_name
+        )
         roles += [
             ("standby-router", "NARWHAL_STANDBY_ROUTER_SSH"),
-            ("load-balancer", balancer if env.get(balancer) else router_name),
+            ("load-balancer", balancer),
         ]
+        # The witness runs on the load balancer's host unless the inventory names its own.
+        if router_lease(env) == WITNESS_LEASE:
+            witness = "NARWHAL_WITNESS_SSH"
+            roles.append(("witness", witness if env.get(witness) else balancer))
     for role, name in roles:
         destination = env.get(name, "")
         if not destination or destination.startswith("-") or any(c.isspace() for c in destination):

@@ -1007,16 +1007,44 @@ _SSH = _object(
             url="http://HOST:PORT HAProxy binds, the origin clients use",
         ),
         "lease": _object(
-            "The router pair's lease",
+            "How the router pair elects its primary: through narwhal-witness on a third host, "
+            "or through a lease file on storage both router hosts mount",
             {
+                "kind": _string(
+                    "witness or file. It defaults to file when path is set, and to witness "
+                    "otherwise",
+                    7,
+                    enum=["witness", "file"],
+                ),
+                "witnessHost": _string(
+                    "The host, from spec.ssh.hosts, that runs the witness on port 8470. It "
+                    "defaults to the load balancer's host. Give a host other than both router "
+                    "hosts, so the pair survives the loss of either",
+                    63,
+                    pattern=_HOST_NAME,
+                ),
                 "path": _string(
                     "Absolute path of the lease file, in a directory that both router hosts "
-                    "mount at that path from shared storage",
+                    "mount at that path from shared storage. Required with kind file",
                     4096,
                     pattern=r"^(/[A-Za-z0-9_][A-Za-z0-9._-]*){2,}$",
                 ),
             },
-            required=["path"],
+            rules=[
+                _rule(
+                    "!has(self.kind) || self.kind != 'file' || has(self.path)",
+                    "a lease of kind file needs a path",
+                ),
+                _rule(
+                    "!has(self.path) || !has(self.kind) || self.kind == 'file'",
+                    "a witness lease takes no path",
+                ),
+                _rule(
+                    "!has(self.witnessHost) || (has(self.kind) ? self.kind == 'witness' : "
+                    "!has(self.path))",
+                    "witnessHost needs a witness lease",
+                ),
+            ],
         ),
         "package": _object(
             "The Narwhal release every host installs",
@@ -1077,8 +1105,8 @@ _SSH = _object(
     required=["knownHosts", "secretsFile", "hosts", "router", "package"],
     rules=[
         _rule(
-            "!has(self.standby) || (has(self.loadBalancer) && has(self.lease))",
-            "a router pair needs spec.ssh.loadBalancer and spec.ssh.lease",
+            "!has(self.standby) || has(self.loadBalancer)",
+            "a router pair needs spec.ssh.loadBalancer",
         )
     ],
 )

@@ -16,7 +16,7 @@ On SSH hosts, `narwhal deploy` starts and supervises the fleet's processes, and 
 | Prometheus and Grafana | Narwhal | The monitoring stack on the primary router's host, in containers that Docker restarts |
 | Router | Narwhal | Admission, queueing, prefill and decode placement on the running fleet, retry, health ejection, role control, drain, readmission |
 | Hosts | Site | Provisioning, the operating system, drivers, the container runtime, Docker, systemd lingering for the SSH user, SSH access and host keys, firewalls, clocks, and the staged checkpoint and engine image |
-| Lease store | Site | One shared mount both router hosts reach at the lease path, which `lease-check` and `router-start` check |
+| Lease store | Narwhal or site | With a witness, `narwhal-witness` in a systemd user unit that `witness-start` starts and systemd restarts on failure; the site keeps its port open to the router hosts. With a lease file, one shared mount both router hosts reach at the lease path, which `lease-check` and `router-start` check |
 | Recovery | Site | Running `narwhal deploy run` again after a host reboot, a stopped engine or a new release, as [After a host reboot](../Deploy.md#after-a-host-reboot) and [Deploying a new release](../Deploy.md#deploying-a-new-release) describe |
 | Public ingress | Site | TLS, client authentication, rate limits, model routing, streaming proxy settings |
 | Alerting and logs | Site | The Alertmanager and its paging, the dead man's switch for `NarwhalWatchdog`, and retention of the unit logs, container logs and request journals, which Narwhal does not rotate |
@@ -104,9 +104,59 @@ A router that does not hold the lease answers the fleet-state reads, such as `GE
 
 `narwhal deploy run` starts the pair in its [`router-start` stage](../deploy/07-Serve-and-Measure.md#starting-the-router-pair), with the options below. To run a pair under your own supervisor instead, run the final [preflight](../deploy/06-Profile-and-Preflight.md#running-preflight) against the deployment set first.
 
-The shared lease path must support POSIX `flock`, coherent reads, and atomic rename. The router does not create the lease directory, so create it on the shared mount first. The host clock offset must stay below `--lease-safety-margin`. `--lease-ttl` must exceed the sum of `--lease-renew-interval` and `--lease-safety-margin`.
+The routers elect the primary through a lease. On SSH hosts, prefer a witness. Use a lease file when the router hosts already share storage you trust more than a third host:
 
-Export the same [control token](../HTTP-API.md#control-token) in `NARWHAL_ROUTER_TOKEN` on both router hosts. A router without one exits 2. The primary signs its handoff with the token and the standby checks the signature with its own, so a standby with another token never takes over. Generate one with `python -c 'import secrets; print(secrets.token_hex(32))'` and keep it in a mode 0600 file.
+| Lease | Needs | Survives | Fails when |
+| --- | --- | --- | --- |
+| [Witness](#electing-the-primary-through-a-witness), `--lease-url` | `narwhal-witness` on a third host that both router hosts reach, such as the load balancer host | The loss of either router host | The witness host is lost or cut off from both routers: the primary fences and neither router serves until it returns. On the load balancer host this adds no failure, since clients lose the load balancer with it. On a router host, as on a two-host fleet, the pair survives the loss of the other router host only |
+| [Lease file](#electing-the-primary-through-a-lease-file), `--lease-path` | One shared mount with POSIX `flock`, coherent reads and atomic rename on both router hosts, and host clocks within `--lease-safety-margin` of each other | The loss of either router host while the storage stays up | The storage is lost or stalls: the primary fences and neither router serves until it returns |
+| [Kubernetes Lease](#electing-the-primary-on-kubernetes), `--kubernetes-lease` | A Kubernetes API server | The loss of either router node | The API server is unreachable for longer than the holder's deadline |
+
+`--lease-ttl` must exceed the sum of `--lease-renew-interval` and `--lease-safety-margin`.
+
+Export the same [control token](../HTTP-API.md#control-token) in `NARWHAL_ROUTER_TOKEN` on both router hosts, and on the witness host. A router without one exits 2. The primary signs its handoff with the token and the standby checks the signature with its own, so a standby with another token never takes over. The routers and the witness [sign every lease request and answer](../cli/Witness.md#signed-requests) with it too. Generate one with `python -c 'import secrets; print(secrets.token_hex(32))'` and keep it in a mode 0600 file.
+
+Configure the supervisor to restart each router with the same command. A restarted router-a whose peer holds the lease rejoins as its standby. These are the options `narwhal deploy` gives the pair, as [Starting the router pair](../deploy/07-Serve-and-Measure.md#starting-the-router-pair) shows.
+
+### Electing the primary through a witness
+
+Start [`narwhal-witness`](../cli/Witness.md) on the third host, with its state file on local disk and a private address both router hosts reach. Allow only the router hosts to reach its port, 8470 by default. Run it under a supervisor that restarts it on failure, such as a systemd user unit:
+
+```bash
+export NARWHAL_ROUTER_TOKEN="$(cat <token-file>)"
+narwhal-witness --state ~/narwhal/witness/lease.json --host <private-address> --port 8470
+```
+
+Start the first router with `--lease-url` set to the witness. `--first-start-primary` lets it claim the lease on the pair's first start and after both routers stopped:
+
+```bash
+export NARWHAL_ROUTER_TOKEN="$(cat <token-file>)"
+narwhal-serve \
+  --fleet config/fleet.production.json \
+  --host <private-listen-address> --port 8000 \
+  --router-id router-a \
+  --lease-url http://<witness-address>:8470 \
+  --standby-of http://router-b:8000 \
+  --first-start-primary
+```
+
+Start the standby on the second host with the same `--lease-url`, `--router-id router-b` and `--standby-of http://router-a:8000`.
+
+The witness decides every claim, so no lease decision compares one host's clock with another's. The hosts' wall clocks need agree only within the 30 seconds a [signed request](../cli/Witness.md#signed-requests) may be off; a router past that cannot reach the witness and fences.
+
+- The holder controls the fleet until `--lease-ttl` less `--lease-safety-margin` after it sent its last renewal that the witness granted: 4 seconds with the defaults. When the witness does not answer, the holder keeps serving until that deadline and then fences itself.
+- The witness counts the TTL from when it granted that renewal, which is later, and grants the lease to another router only once it has expired there. The holder therefore stops at least `--lease-safety-margin` seconds before the standby can take over, while the clocks' rates differ by less than `--lease-safety-margin` over twice `--lease-ttl`, 10 % with the defaults.
+- A renewal or release that carries an old epoch, such as one a partition delayed, is refused.
+
+`--lease-safety-margin` must be positive, and `--lease-ttl` at most the witness's `--max-ttl`. A standby polls and claims as on a [Kubernetes Lease](#electing-the-primary-on-kubernetes): with the defaults it takes over 5 to about 7 seconds after the primary's last renewal, and at the next poll after a release. It may start the pair cold when the lease has been free for longer than `--standby-max-handoff-age`.
+
+A witness that starts without its state file, as on its first start on a new host, grants no lease for its `--max-ttl`, 30 seconds by default: it cannot tell whether it granted one before the file was lost. A first start of the pair therefore serves about 30 seconds after the witness starts. Keep the state file on local disk that survives a reboot, so later restarts of the witness wait for nothing.
+
+While the witness is down or cut off from both routers, no router can renew or claim the lease. A restart that ends inside the holder's deadline changes nothing: the witness keeps the lease it had written and the holder renews it. After a longer outage the primary has fenced, and the standby claims the lease one `--lease-ttl` after the witness returns. A primary cut off from the witness alone fences, and the standby takes over as if the primary had stopped. A standby cut off from the witness, or two routers cut off from each other, change nothing while the primary reaches the witness. A fenced primary stays fenced until its supervisor restarts it, and then rejoins as the standby.
+
+### Electing the primary through a lease file
+
+The shared lease path must support POSIX `flock`, coherent reads, and atomic rename. The router does not create the lease directory, so create it on the shared mount first. The host clock offset must stay below `--lease-safety-margin`.
 
 Start the first router, with its private listen address as `--host`. `--first-start-primary` lets it claim the lease on the pair's first start and after both routers stopped:
 
@@ -133,8 +183,6 @@ narwhal-serve \
   --lease-path /shared/narwhal/router.lease \
   --standby-of http://router-a:8000
 ```
-
-Configure the supervisor to restart each router with the same command. A restarted router-a whose peer holds the lease rejoins as its standby. These are the options `narwhal deploy` gives the pair, as [Starting the router pair](../deploy/07-Serve-and-Measure.md#starting-the-router-pair) shows.
 
 ### Electing the primary on Kubernetes
 
@@ -165,7 +213,7 @@ Admission sequence:
 
 ### Lease behavior
 
-A router that holds a valid lease and admits traffic returns HTTP 200 from `/ready`. During a network partition, the active lease holder fences itself before its local lease deadline, and the standby claims the lease at expiry. When shared storage becomes unavailable, both routers withdraw readiness.
+A router that holds a valid lease and admits traffic returns HTTP 200 from `/ready`. During a network partition, the active lease holder fences itself before its local lease deadline, and the standby claims the lease at expiry. When the lease store, the witness or the shared storage, becomes unavailable, both routers withdraw readiness.
 
 With `--lease-path`, a router takes the lease's coordination lock with non-blocking attempts every 10 ms, so a standby on a network file system claims the lease at expiry rather than when the file system next retries a blocked lock. A renewal that cannot take the lock before the holder's local lease deadline fences the holder. A claim waits one lease period at most, `--lease-ttl` less `--lease-safety-margin`, and reports the held lock as `lease unavailable`.
 

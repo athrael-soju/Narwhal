@@ -2097,6 +2097,12 @@
                   "description": "The trial stage's limit",
                   "minimum": 1,
                   "maximum": 604800
+                },
+                "witness-start": {
+                  "type": "integer",
+                  "description": "The witness-start stage's limit",
+                  "minimum": 1,
+                  "maximum": 604800
                 }
               },
               "additionalProperties": false
@@ -2226,18 +2232,30 @@
             },
             "lease": {
               "type": "object",
-              "description": "The router pair's lease",
+              "description": "How the router pair elects its primary: through narwhal-witness on a third host, or through a lease file on storage both router hosts mount",
               "properties": {
+                "kind": {
+                  "type": "string",
+                  "description": "witness or file. It defaults to file when path is set, and to witness otherwise",
+                  "maxLength": 7,
+                  "enum": [
+                    "witness",
+                    "file"
+                  ]
+                },
+                "witnessHost": {
+                  "type": "string",
+                  "description": "The host, from spec.ssh.hosts, that runs the witness on port 8470. It defaults to the load balancer's host. Give a host other than both router hosts, so the pair survives the loss of either",
+                  "maxLength": 63,
+                  "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+                },
                 "path": {
                   "type": "string",
-                  "description": "Absolute path of the lease file, in a directory that both router hosts mount at that path from shared storage",
+                  "description": "Absolute path of the lease file, in a directory that both router hosts mount at that path from shared storage. Required with kind file",
                   "maxLength": 4096,
                   "pattern": "^(/[A-Za-z0-9_][A-Za-z0-9._-]*){2,}$"
                 }
               },
-              "required": [
-                "path"
-              ],
               "additionalProperties": false
             },
             "package": {

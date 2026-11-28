@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, TypeVar
 
-ROLE = re.compile(r"router|standby-router|load-balancer|engine-[1-9][0-9]*")
+ROLE = re.compile(r"router|standby-router|load-balancer|witness|engine-[1-9][0-9]*")
 # The primary router of a pair first, then its standby.
 ROUTER_ROLES = ("router", "standby-router")
 # Seconds one remote command of each stage may run. NARWHAL_STAGE_<STAGE>_TIMEOUT_SECONDS sets
@@ -53,6 +53,7 @@ STAGE_LIMITS = {
     "fleet-limits": 300.0,
     "preflight": 3600.0,
     "lease-check": 120.0,
+    "witness-start": 300.0,
     "router-start": 600.0,
     "load-balancer": 300.0,
     "monitoring": 600.0,

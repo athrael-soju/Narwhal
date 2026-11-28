@@ -69,6 +69,7 @@ To pass options, run the start command directly:
 | `--router-url URL` | `NARWHAL_ROUTER_URL` | Router origin Prometheus scrapes, required when the variable is unset. Repeat it for each router of a pair |
 | `--targets-url URL` | `NARWHAL_TARGETS_URL`, else the router origin | Origin Prometheus reads the engine targets from, required for a router pair |
 | `--sidecar-url URL` | `NARWHAL_SIDECAR_URLS`, comma-separated | Attestation sidecar origin Prometheus scrapes for its restart counts and the `NarwhalHostDown` alert. Repeat it for each engine |
+| `--witness-url URL` | `NARWHAL_WITNESS_URL` | The [`narwhal-witness`](../telemetry/03-Metrics-and-Control.md#reading-the-lease-witness) origin Prometheus scrapes, for a router pair that elects its primary through one |
 | `--fleet-name NAME` | `NARWHAL_FLEET_NAME`, else `default` | The `fleet` label of every series. Give each fleet its own name when one Prometheus holds several |
 | `--alertmanager-url URL` | `NARWHAL_ALERTMANAGER_URL` | Alertmanager that Prometheus sends alerts to, `http(s)://HOST:PORT` with an optional path. Without one, alerts show only on the Prometheus alerts page at `/alerts` |
 | `--ready-timeout SECONDS` | `60` | Seconds each readiness wait allows |
@@ -123,6 +124,7 @@ Prometheus `/targets` shows the discovery state and scrape errors for each endpo
 | `src/narwhal/observability/stack/prometheus-alerts.yml`                                                   | `prometheus/prometheus-alerts.yml`                                                |
 | `NARWHAL_ROUTER_URL`                                                                          | `prometheus/targets/router.json`                                                  |
 | `--sidecar-url`, or `NARWHAL_SIDECAR_URLS`                                                    | `prometheus/targets/sidecars.json`, empty if unset                                |
+| `--witness-url`, or `NARWHAL_WITNESS_URL`                                                     | `prometheus/targets/witness.json`, empty if unset                                 |
 | `src/narwhal/observability/stack/grafana/provisioning/`                                                   | `grafana-provisioning/`                                                           |
 | `src/narwhal/observability/stack/grafana-narwhal.json`                                                    | `grafana-dashboards/narwhal.json`                                                 |
 | `runs/observability/grafana-admin-password`, a random password made on the first start       | `grafana-secrets/grafana-admin-password`                                          |

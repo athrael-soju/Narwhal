@@ -456,6 +456,9 @@ class Rules(unittest.TestCase):
             )
             for fetch in fleet_fixtures.FETCHES
         ]
+        witness = fleet_fixtures.full_fleet()
+        witness["spec"]["ssh"]["lease"] = {"kind": "witness", "witnessHost": "node-2"}
+        documents.append(witness)
         checked = set()
         for document in documents:
             for path, value in strings(document["spec"], "spec"):

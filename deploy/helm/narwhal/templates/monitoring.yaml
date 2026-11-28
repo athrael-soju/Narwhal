@@ -42,6 +42,7 @@ for a router pair, so Prometheus scrapes each engine once. */}}
   "prometheus-alerts.yml" ($.Files.Get "files/observability/prometheus-alerts.yml")
   "router.json" $routerTargets
   "sidecars.json" $sidecarTargets
+  "witness.json" "[]\n"
   "tools.json" "[]\n"
 }}
 ---
@@ -145,6 +146,7 @@ spec:
               - {key: prometheus-alerts.yml, path: prometheus-alerts.yml}
               - {key: router.json, path: targets/router.json}
               - {key: sidecars.json, path: targets/sidecars.json}
+              - {key: witness.json, path: targets/witness.json}
               - {key: tools.json, path: targets/tools.json}
         - name: data
           {{- if .prometheus.storage }}

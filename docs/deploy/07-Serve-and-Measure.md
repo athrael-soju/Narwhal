@@ -8,15 +8,33 @@ The last gate starts the routers, the load balancer and the monitoring stack, an
 
 | Stage | Runs | Evidence in its attempt |
 | --- | --- | --- |
-| `lease-check` | Once per run on the workstation, after `install`, on fleets with a standby router | `lease-check.json` |
-| `router-start` | Once for each router host, the primary first, after `preflight` and `lease-check` | `router.json`, `overhead.json` and `router/`; the router's log and journal stay on its host |
+| `witness-start` | Once per run, after `install`, on router pairs that elect through a witness | `witness.json`; the witness's log stays on its host |
+| `lease-check` | Once per run on the workstation, after `install`, on router pairs on a lease file | `lease-check.json` |
+| `router-start` | Once for each router host, the primary first, after `preflight` and `witness-start` or `lease-check` | `router.json`, `overhead.json` and `router/`; the router's log and journal stay on its host |
 | `load-balancer` | Once per run, after `router-start`, on fleets with a standby router | `haproxy.cfg` and `router/` |
 | `monitoring` | Once per run, after `load-balancer` | The monitoring containers' identities in the run record |
 | `trial` | Once per run, after `monitoring`, with `--trial` | The files under [Running the initial capacity trial](#running-the-initial-capacity-trial) |
 
 The pair's inputs are in [Deployment inputs](../configuration/04-Deployment-Inputs.md#router-pair). None of these stages has a command of its own besides the monitoring stack's: `narwhal deploy run --until <stage>` runs one once the stages before it hold.
 
-A fleet without `spec.ssh.standby` runs one router instead, with no router failover. `lease-check` and `load-balancer` do not run. `router-start` starts the router at `spec.ssh.router.url` without `--standby-of`, `--lease-path` or `--first-start-primary`, waits for it to control the fleet and measures its overhead as below. Monitoring scrapes that router and reads its targets from it.
+A router pair elects its primary through a [witness](../operate/01-Start-Routers.md#electing-the-primary-through-a-witness) unless `spec.ssh.lease` says `kind: file` or gives a `path`, when it uses a [lease file](../operate/01-Start-Routers.md#electing-the-primary-through-a-lease-file). `narwhal deploy plan` names the layout and which host's loss it survives.
+
+A fleet without `spec.ssh.standby` runs one router instead, with no router failover. `witness-start`, `lease-check` and `load-balancer` do not run. `router-start` starts the router at `spec.ssh.router.url` without `--standby-of`, `--lease-path` or `--first-start-primary`, waits for it to control the fleet and measures its overhead as below. Monitoring scrapes that router and reads its targets from it.
+
+## Starting the lease witness
+
+`witness-start` starts [`narwhal-witness`](../cli/Witness.md) on `spec.ssh.lease.witnessHost`, or on the load balancer's host when that is unset, as the systemd user unit `narwhal-<run-id>-witness.service`, which restarts it on failure. It runs from the deployment directory with the witness's role environment, which holds only `NARWHAL_ROUTER_TOKEN`:
+
+```bash
+.venv/bin/narwhal-witness --state <deployment directory>/witness/lease.json \
+  --host <witness address> --port 8470
+```
+
+The witness address is that of a router or the load balancer on the same host, as `spec.ssh.router.url`, `spec.ssh.standby.url` or `spec.ssh.loadBalancer.url` give it, else the host part of the host's SSH destination. The state file sits outside every run, so a restarted witness and a later run keep the lease and its epoch.
+
+The witness must answer `/health` on its host within 60 seconds. Each router host then reads `GET /lease` with a request it signs with the token from its role environment, and the stage fails, naming the host, when one cannot. Open port 8470 on the witness host to both router hosts and to nothing else.
+
+A witness that starts without its state file, as on its first start, grants no lease for its `--max-ttl`, 30 seconds. `router-start` waits that out before it starts the primary, and `plan` prints the wait.
 
 ## Checking the shared lease path
 
@@ -63,7 +81,7 @@ The stage names each offending option and its fix. Other file systems pass this 
 
 ## Starting the router pair
 
-`router-start` runs for the primary first, then for the standby. Before either starts, the stage checks on that router's host that the lease directory holds the witness and has the file system type that `lease-check` recorded, so a host that rebooted without the shared mount starts no router. It also checks the mount's options again, since a remount may have changed them. Each router runs as a systemd user unit that restarts it on failure:
+`router-start` runs for the primary first, then for the standby. With a lease file, before either starts, the stage checks on that router's host that the lease directory holds the `.narwhal-lease-witness` file and has the file system type that `lease-check` recorded, so a host that rebooted without the shared mount starts no router. It also checks the mount's options again, since a remount may have changed them. Each router runs as a systemd user unit that restarts it on failure:
 
 - The primary serves `spec.ssh.router.url` with `--standby-of` the standby and [`--first-start-primary`](../cli/Serve.md#standby-takeover-and-lease-fencing). It claims the lease when no lease file exists, or when the lease expired more than 30 seconds ago, the standby's `--standby-max-handoff-age`, so no standby can still take it over. Otherwise it starts as the standby of its peer. When the lease expired more recently, as when the pair stopped moments before, the stage waits until no standby can take it over before it starts the primary. When the lease's holder is this host's router from an earlier attempt of the stage, such as one that claimed the lease and then failed its overhead check, the stage stops that router first and waits the same way, from the lease's expiry. Otherwise the new primary would start as the standby of a router it then replaces, and no router would hold the lease.
 - The standby serves `spec.ssh.standby.url` with `--standby-of` the primary.
@@ -77,7 +95,7 @@ The stage never removes the lease. It reads the lease's holder and expiry on the
   --standby-of <other router's URL> --deployment-status runs/deployment/deployment-status.json
 ```
 
-with `--first-start-primary` added for the primary. A single router runs without the lease, witness and `--standby-of` options. Each router must pass `/health` within 60 seconds. The stage then waits up to 180 seconds for one router of the pair to control the fleet, and keeps that router's health, readiness, state, metrics and lifecycle responses and one completion under `router/`. The router's output goes to `router.log`, and its request journal to `journal.jsonl`, both in the stage's attempt directory on its host. systemd restarts the unit when it fails, and the next `run` or `status` checks the router's health before it records the new identity.
+with `--first-start-primary` added for the primary. With a witness, `--lease-url http://<witness address>:8470` takes the place of `--lease-path` and `--lease-witness`. A single router runs without the lease and `--standby-of` options. Each router must pass `/health` within 60 seconds. The stage then waits up to 180 seconds for one router of the pair to control the fleet, and keeps that router's health, readiness, state, metrics and lifecycle responses and one completion under `router/`. The router's output goes to `router.log`, and its request journal to `journal.jsonl`, both in the stage's attempt directory on its host. systemd restarts the unit when it fails, and the next `run` or `status` checks the router's health before it records the new identity.
 
 Every `router-start`, including a readmission and a primary that rejoins as the standby, then measures the router overhead under load on the router that controls the fleet. It first sends 16 warm-up completions, 8 at a time, which it does not measure. It then measures five rounds. Each round sends 64 completions, 8 at a time, and reads that router's `/metrics` before and after. Over the completions that reached a first token in a round, the overhead is the router's time to first token less the time in the prefill legs and in the admission and prefill seat queues, per completion:
 

@@ -1,10 +1,10 @@
 ---
-description: Reference for the narwhal command and the five narwhal-* commands in the narwhal-inference package.
+description: Reference for the narwhal command and the six narwhal-* commands in the narwhal-inference package.
 ---
 
 # Narwhal CLI reference
 
-`narwhal-inference` installs `narwhal` and the five `narwhal-*` commands.
+`narwhal-inference` installs `narwhal` and the six `narwhal-*` commands.
 
 - Each executable accepts `-h`, `--help`, and `--version`.
 - Relative paths resolve from the process working directory.
@@ -72,11 +72,17 @@ description: Reference for the narwhal command and the five narwhal-* commands i
 
     Run deployment preflight gates.
 
+-   [`narwhal-witness`](cli/Witness.md)
+
+    ---
+
+    Hold the lease a router pair on SSH hosts elects its primary through.
+
 </div>
 
 ## Text-mode exit codes
 
-`narwhal config`, `narwhal dev`, `narwhal deploy`, `narwhal-engine`, `narwhal-attest`, `narwhal-serve`, `narwhal-profile`, and `narwhal-check` use these codes in text mode:
+`narwhal config`, `narwhal dev`, `narwhal deploy`, `narwhal-engine`, `narwhal-attest`, `narwhal-serve`, `narwhal-profile`, `narwhal-check`, and `narwhal-witness` use these codes in text mode:
 
 | Exit code | Outcome                                                                                               |
 | :-------: | ----------------------------------------------------------------------------------------------------- |

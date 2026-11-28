@@ -14,6 +14,7 @@ EFFECTIVE_CONFIG = "effective_config"
 PROFILES = "profiles"
 HANDOFF = "handoff"
 LEASE = "lease"
+WITNESS = "witness"
 LIFECYCLE = "lifecycle"
 JOURNAL = "journal"
 STATE = "state"
@@ -55,6 +56,8 @@ CONTRACTS: dict[str, Contract] = {
     # signs none, so no standby of version 2 can shadow it.
     HANDOFF: Contract("narwhal.handoff", 2),
     LEASE: Contract("narwhal.router-lease"),
+    # The state file of `narwhal-witness`, the lease of a router pair on SSH hosts.
+    WITNESS: Contract("narwhal.witness-lease"),
     LIFECYCLE: Contract("narwhal.lifecycle"),
     MEMBERSHIP: Contract("narwhal.membership"),
     JOURNAL: Contract("narwhal.journal"),

@@ -51,6 +51,9 @@ TOPOLOGY = StaticTopology(
         "cache_capture": ("engine-1",),
         "transfer_measurement": ("engine-2",),
         "router_pair": ("",),
+        # Both lease stages, so every stage of the graph runs here; a real pair has one.
+        "file_lease": ("",),
+        "witness_lease": ("",),
         "model_fetch": ("",),
     },
 )
@@ -81,6 +84,7 @@ ORDER = (
     "fleet-limits",
     "preflight",
     "lease-check",
+    "witness-start",
     "router-start",
     "load-balancer",
     "monitoring",
@@ -104,7 +108,16 @@ ROWS = {
     "calibration": {"all": ("calibrate", "fleet-limits", *SERVING)},
     "fabric_workload": {"all": ("transfer-measure", "fabric-budget", "fabric-edge")},
     "fabric_test": {"all": ("fabric-edge",)},
-    "router": {"all": ("lease-check", "router-start", "load-balancer", "monitoring", "trial")},
+    "router": {
+        "all": (
+            "lease-check",
+            "witness-start",
+            "router-start",
+            "load-balancer",
+            "monitoring",
+            "trial",
+        )
+    },
     "monitoring": {"all": ("monitoring",)},
     "trial": {"all": ("trial",)},
     "launch": {"same": ("engine-check", "engine-start")},
@@ -146,6 +159,7 @@ ROWS = {
     },
     "sidecar_identity": {"same": ("sidecar-start", "sidecar-verify"), "all": ("finalize-fleet",)},
     "router_identity": {"same": ("router-start",)},
+    "witness_identity": {"all": ("witness-start",)},
     "load_balancer_identity": {"all": ("load-balancer",)},
     "monitoring_identity": {"all": ("monitoring",)},
 }
@@ -202,6 +216,7 @@ PROCESSES = (
     "engine_identity",
     "sidecar_identity",
     "router_identity",
+    "witness_identity",
     "load_balancer_identity",
     "monitoring_identity",
 )

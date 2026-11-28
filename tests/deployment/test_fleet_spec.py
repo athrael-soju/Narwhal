@@ -277,6 +277,59 @@ class Files(unittest.TestCase):
         with self.assertRaisesRegex(InputError, "spare"):
             fleet_spec.ssh_env(document, secrets)
 
+    def lease_env(self, lease: dict | None, *hosts: dict) -> dict[str, str]:
+        document = copy.deepcopy(self.document)
+        ssh = document["spec"]["ssh"]
+        ssh["hosts"] += list(hosts)
+        if lease is None:
+            del ssh["lease"]
+        else:
+            ssh["lease"] = lease
+        secrets = fleet_spec.read_secrets(Path(ssh["secretsFile"]))
+        return fleet_spec.ssh_env(document, secrets)
+
+    def test_a_pair_without_a_lease_path_elects_through_a_witness(self):
+        env = self.lease_env(None)
+        # The witness shares the load balancer's host, and so its address.
+        self.assertEqual(env["NARWHAL_WITNESS_URL"], "http://10.0.0.1:8470")
+        self.assertNotIn("NARWHAL_LEASE_PATH", env)
+        self.assertNotIn("NARWHAL_WITNESS_SSH", env)
+        self.assertEqual(deploy.pair(env).lease, "witness")
+        third = {"name": "arbiter", "destination": "ssh://deploy@10.0.0.3:2222"}
+        env = self.lease_env({"kind": "witness", "witnessHost": "arbiter"}, third)
+        self.assertEqual(env["NARWHAL_WITNESS_SSH"], "ssh://deploy@10.0.0.3:2222")
+        self.assertEqual(env["NARWHAL_WITNESS_URL"], "http://10.0.0.3:8470")
+        # Deploy names a host of its own role alone after that role.
+        self.assertIn(
+            "stops when node-1 (primary router, load balancer) or witness (witness) is lost",
+            deploy.survival(env),
+        )
+
+    def test_a_lease_file_keeps_its_path_and_takes_no_witness(self):
+        env = self.lease_env({"kind": "file", "path": "/srv/shared/lease.json"})
+        self.assertEqual(env["NARWHAL_LEASE_PATH"], "/srv/shared/lease.json")
+        self.assertNotIn("NARWHAL_WITNESS_URL", env)
+        self.assertEqual(deploy.pair(env).lease, "file")
+        with self.assertRaisesRegex(InputError, "witnessHost needs spec.ssh.lease.kind witness"):
+            self.lease_env({"path": "/srv/shared/lease.json", "witnessHost": "node-2"})
+        with self.assertRaisesRegex(InputError, "witnessHost names nowhere"):
+            self.lease_env({"witnessHost": "nowhere"})
+
+    def test_the_schema_refuses_a_lease_of_two_kinds(self):
+        rules = {
+            rule["message"]: rule["rule"]
+            for rule in resolve("spec.ssh.lease")["x-kubernetes-validations"]
+        }
+        self.assertEqual(
+            sorted(rules),
+            [
+                "a lease of kind file needs a path",
+                "a witness lease takes no path",
+                "witnessHost needs a witness lease",
+            ],
+        )
+        self.assertEqual(resolve("spec.ssh.lease.kind")["enum"], ["witness", "file"])
+
     def test_a_short_fleet_takes_each_default(self):
         spec = self.document["spec"]
         short = {

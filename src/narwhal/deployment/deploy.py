@@ -32,6 +32,7 @@ from ..observability.stack.start.services import parse_prometheus_listener
 from ..profiling.calibration import MIN_SAMPLES_PER_GROUP
 from ..runtime.lease import DEFAULT_SAFETY_MARGIN_S, WITNESS_NAME
 from ..runtime.standby import MAX_HANDOFF_AGE_S
+from ..runtime.witness import DEFAULT_MAX_TTL_S
 from ..serving.control_token import ROUTER_TOKEN_ENV, token_problem
 from . import (
     balancer,
@@ -55,12 +56,14 @@ from .deploy_graph import (
     DEPLOY_GRAPH,
     EDGE,
     ENGINE,
+    FILE_LEASE,
     GROUP,
     HOST,
     MODEL_FETCH,
     ROUTER,
     ROUTER_PAIR,
     TRANSFER_MEASUREMENT,
+    WITNESS_LEASE,
 )
 from .hosts import (
     HOST_CAUSE,
@@ -92,6 +95,9 @@ SERIES_MARGIN_S = 15
 # Seconds a started sidecar or router has to answer its health route, and a router its
 # readiness route.
 HEALTH_SECONDS = 60
+# The witness's state file in the deployment directory on its host, outside any run, so a
+# restarted witness or a later run keeps the lease and its epoch.
+WITNESS_STATE = "witness/lease.json"
 READY_SECONDS = 180
 # Seconds a readmitted engine has to become active.
 READMIT_SECONDS = 120
@@ -128,7 +134,9 @@ ROUTER_INPUTS = (
     "NARWHAL_ROUTER_URL",
     "NARWHAL_STANDBY_ROUTER_URL",
     "NARWHAL_LOAD_BALANCER_URL",
+    "NARWHAL_ROUTER_LEASE",
     "NARWHAL_LEASE_PATH",
+    "NARWHAL_WITNESS_URL",
     "NARWHAL_HAPROXY_IMAGE",
 )
 # The probe lease's TTL in the lease check. Each step between the claim and the standby's
@@ -148,7 +156,7 @@ _NOT_INPUTS = re.compile(
     r"NARWHAL_(HOSTS|FLEET|LAUNCH_CONFIG|TARGETS_URL|SSH_KNOWN_HOSTS|SSH_JUMP|STAGE_.*_TIMEOUT_SECONDS"
     r"|STAGE_TIMEOUT_SECONDS|STAGE_CLEANUP_GRACE_SECONDS|STAGE_KILL_GRACE_SECONDS"
     r"|NODE_[1-9][0-9]*_SSH(_PASSWORD)?|(STANDBY_)?ROUTER_SSH(_PASSWORD)?"
-    r"|LOAD_BALANCER_SSH(_PASSWORD)?|TRIAL_.*|MODEL_SOURCE_(CACHE|TOKEN_ENV))"
+    r"|LOAD_BALANCER_SSH(_PASSWORD)?|WITNESS_SSH(_PASSWORD)?|TRIAL_.*|MODEL_SOURCE_(CACHE|TOKEN_ENV))"
 )
 _FABRIC_TEST = re.compile(r"NARWHAL_(FABRIC_TEST_PORT|(NODE_[1-9][0-9]*_)?RDMA_.*)")
 # The command that runs `model_host` on an engine host; its request arrives on standard input.
@@ -274,13 +282,19 @@ _LEASE_PATH = re.compile(r"(?:/[A-Za-z0-9_][A-Za-z0-9._-]*){2,}")
 
 @dataclass(frozen=True)
 class Pair:
-    """The router pair's standby, load balancer, lease and HAProxy image."""
+    """The router pair's standby, load balancer, lease and HAProxy image.
+
+    `lease` is `witness` or `file`. A witness lease has the witness's origin and no lease path;
+    a file lease has a lease path and no witness.
+    """
 
     standby_url: str
     balancer_url: str
     balancer_bind: str
     lease_path: str
     haproxy_image: str
+    lease: str = discovery.FILE_LEASE
+    witness_url: str = ""
 
 
 def _origin(env: Mapping[str, str], name: str, what: str, problems: list[str]) -> str:
@@ -324,12 +338,40 @@ def pair(env: Mapping[str, str]) -> Pair:
     if primary and primary == standby:
         problems.append("set NARWHAL_STANDBY_ROUTER_URL to another origin than the primary's")
     bind = _origin(env, "NARWHAL_LOAD_BALANCER_URL", "the load balancer", problems)
+    kind = discovery.router_lease(env)
     lease = env.get("NARWHAL_LEASE_PATH", "")
-    if not _LEASE_PATH.fullmatch(lease) or "/." in lease:
+    witness = ""
+    # The fleet spec derives the witness's inputs from spec.ssh.lease, so these problems name
+    # its fields.
+    if kind == discovery.WITNESS_LEASE:
+        if lease:
+            problems.append("spec.ssh.lease: a witness lease takes no path")
+        if _origin(env, "NARWHAL_WITNESS_URL", "the lease witness", []):
+            witness = env["NARWHAL_WITNESS_URL"].rstrip("/")
+            if _LOOPBACK.fullmatch(urlsplit(witness).hostname or ""):
+                problems.append(
+                    f"spec.ssh.lease: the witness would listen at {witness}, a loopback "
+                    "address; give its host an address both router hosts reach"
+                )
+        else:
+            problems.append(
+                "spec.ssh.lease: name no address for the witness to listen at; give "
+                "spec.ssh.lease.witnessHost a destination with a host name or address both "
+                "router hosts reach"
+            )
+    elif kind == discovery.FILE_LEASE:
+        if env.get("NARWHAL_WITNESS_URL") or env.get("NARWHAL_WITNESS_SSH"):
+            problems.append("spec.ssh.lease.witnessHost needs a witness lease")
+        if not _LEASE_PATH.fullmatch(lease) or "/." in lease:
+            problems.append(
+                "set NARWHAL_LEASE_PATH to the absolute path of the lease file, in a directory "
+                "on storage that both router hosts mount at that path, of letters, digits, "
+                "'.', '_' and '-'"
+            )
+    else:
         problems.append(
-            "set NARWHAL_LEASE_PATH to the absolute path of the lease file, in a directory on "
-            "storage that both router hosts mount at that path, of letters, digits, '.', '_' "
-            "and '-'"
+            f"set spec.ssh.lease.kind to {discovery.WITNESS_LEASE} or {discovery.FILE_LEASE}, "
+            f"not {kind!r}"
         )
     image = env.get("NARWHAL_HAPROXY_IMAGE", "")
     if not _IMAGE.fullmatch(image):
@@ -342,7 +384,66 @@ def pair(env: Mapping[str, str]) -> Pair:
         bind,
         lease,
         image,
+        kind,
+        witness,
     )
+
+
+_ROLE_NAMES = {
+    "router": "primary router",
+    "standby-router": "standby router",
+    "load-balancer": "load balancer",
+    "witness": "witness",
+}
+
+
+def survival(env: Mapping[str, str]) -> str:
+    """Which host's loss the router layout the inputs describe survives, and how long a first
+    start waits for the lease, for `plan`.
+
+    The fleet serves while the load balancer's host, a router host and the lease's host remain.
+    """
+    if not paired(env):
+        return SINGLE_ROUTER
+    hosts = discovery.derive_hosts(env)
+    owner = {role: host.id for host in hosts for role in host.roles}
+    roles = {
+        host.id: [_ROLE_NAMES[role] for role in host.roles if role in _ROLE_NAMES] for host in hosts
+    }
+    layout = list(dict.fromkeys(owner[role] for role in _ROLE_NAMES if role in owner))
+    witness = discovery.router_lease(env) == discovery.WITNESS_LEASE
+    needed = {owner["load-balancer"], *([owner["witness"]] if witness else [])}
+    routers = {owner["router"], owner["standby-router"]}
+    survives = [host for host in layout if host not in needed and routers - {host}]
+    stops = [host for host in layout if host not in survives]
+
+    def named(ids: list[str]) -> str:
+        return " or ".join(f"{host} ({', '.join(roles[host])})" for host in ids) or "no host"
+
+    lease = "narwhal-witness" if witness else "a lease file, while its shared storage stays up"
+    text = (
+        f"The router pair elects its primary through {lease}. It keeps serving through the "
+        f"loss of {named(survives)}, and stops when {named(stops)} is lost"
+    )
+    # The witness follows the load balancer unless the spec names its host.
+    moved = [
+        field
+        for field, role, named_by in (
+            ("spec.ssh.loadBalancer.host", "load-balancer", ""),
+            ("spec.ssh.lease.witnessHost", "witness", "NARWHAL_WITNESS_SSH"),
+        )
+        if owner.get(role) in routers and (not named_by or env.get(named_by))
+    ]
+    if moved:
+        text += f". Put {' and '.join(moved)} on a third host to survive the loss of either "
+        text += "router host"
+    if witness:
+        text += (
+            f". A witness that starts without its state file grants no lease for "
+            f"{DEFAULT_MAX_TTL_S:g}s, so a first start of the pair serves up to "
+            f"{DEFAULT_MAX_TTL_S:g}s after witness-start"
+        )
+    return text
 
 
 def _values(env: Mapping[str, str], names: Sequence[str]) -> dict[str, str]:
@@ -584,6 +685,7 @@ class Deployment:
             "fleet-limits": self.fleet_limits,
             "preflight": self.preflight,
             "lease-check": self.lease_check,
+            "witness-start": self.witness_start,
             "router-start": self.router_start,
             "load-balancer": self.load_balancer,
             "monitoring": self.monitoring,
@@ -603,6 +705,7 @@ class Deployment:
                 "link": self.link_now,
                 "sidecar_identity": self.sidecar_running,
                 "router_identity": self.router_running,
+                "witness_identity": self.witness_running,
                 "load_balancer_identity": self.balancer_running,
                 "monitoring_identity": self.monitoring_running,
             },
@@ -1664,6 +1767,55 @@ class Deployment:
                 run(primary, "remove the probe lease", f"rm -f {quoted} {quoted}.lock")
         _private(context.directory / "lease-check.json", evidence)
 
+    def witness_start(self, context: StageContext) -> Outcome:
+        """Start `narwhal-witness` on its host as a supervised unit, then check that both router
+        hosts read the lease through it with the control token."""
+        routers = pair(self.env)
+        host = self.owner("witness")
+        env, manifest, package = self.package_of(context)
+        ssh = self.ssh(context, env)
+        address = urlsplit(routers.witness_url)
+        argv = [
+            "{root}/.venv/bin/narwhal-witness",
+            "--state",
+            "{root}/" + WITNESS_STATE,
+            "--host",
+            str(address.hostname),
+            "--port",
+            str(address.port),
+        ]
+        unit = self._supervise(
+            context,
+            host,
+            "witness",
+            argv,
+            self.role_env(package, "witness"),
+            [(routers.witness_url + "/health", HEALTH_SECONDS)],
+        )
+        evidence: dict[str, Any] = {"witness_url": routers.witness_url, "reads": {}}
+        for role in ROUTER_ROLES:
+            reader = self.owner(role)
+            script = _host_http(manifest["remote_dir"], "witness", routers.witness_url, role=role)
+            try:
+                read = ssh.run(reader, context.stage, "read the witness lease", script)
+            except RemoteError as error:
+                _private(context.directory / "witness.json", evidence)
+                raise CheckFailed(
+                    f"{reader.id} cannot read the lease at {routers.witness_url}: {error}; let "
+                    f"both router hosts reach the witness port on {host.id}, as in "
+                    + recovery_url("deploy/07-Serve-and-Measure.md#starting-the-lease-witness")
+                ) from error
+            evidence["reads"][reader.id] = json.loads(read)
+        _private(context.directory / "witness.json", evidence)
+        state = evidence["reads"][self.primary()]
+        self.announce(
+            f"witness-start: {host.id}'s witness answers both router hosts; the lease is at "
+            f"epoch {state['epoch']}"
+            + (f" and grants nothing for {state['hold_s']:.0f}s" if state["hold_s"] > 0 else "")
+        )
+        identity = {"host": host.id, **unit.record()}
+        return Outcome({"witness_identity": identity}, ({"name": "witness", **identity},))
+
     def _check_skew(
         self,
         context: StageContext,
@@ -1720,7 +1872,11 @@ class Deployment:
             return self._single_router(context, host, units, values, url)
         routers = pair(self.env)
         peer = self.router_url(self.owner("standby-router" if primary else "router").id)
-        witness = self._check_mount(context, ssh, host, manifest["remote_dir"], routers)
+        if routers.lease == discovery.WITNESS_LEASE:
+            lease_options = ["--lease-url", routers.witness_url]
+        else:
+            witness = self._check_mount(context, ssh, host, manifest["remote_dir"], routers)
+            lease_options = ["--lease-path", routers.lease_path, "--lease-witness", witness]
         fleet = context.outputs("fleet-limits") / "fleet.json"
         engines = {role: context.product("engine_identity", role) for role in self.engines()}
         state = {"fleet_sha256": _digest(fleet), "engines": engines}
@@ -1730,7 +1886,7 @@ class Deployment:
             if kept is not None:
                 self._measure(context, host, env, manifest["remote_dir"], (url, peer), values)
                 return kept
-        lease = self._lease_state(context, ssh, host, manifest["remote_dir"], routers.lease_path)
+        lease = self._lease_state(context, ssh, host, manifest["remote_dir"], routers)
         # The live holder may be this host's router from an earlier attempt, such as one that
         # claimed the lease and then failed its overhead check. Its replacement would shadow
         # it and take its place, so no router would hold the lease. Stop it first; its lease
@@ -1743,9 +1899,16 @@ class Deployment:
                 "stopped it so its lease can age out"
             )
             stopped_own = True
-            lease = self._lease_state(
-                context, ssh, host, manifest["remote_dir"], routers.lease_path
+            lease = self._lease_state(context, ssh, host, manifest["remote_dir"], routers)
+        if primary and (hold := float(lease.get("hold_s") or 0)) > 0:
+            # A witness that started without its state grants no lease yet, so a primary
+            # started now would start as the standby.
+            self.announce(
+                f"router-start: the witness grants no lease for {hold:.0f}s after starting "
+                f"without its state; {host.id}'s router starts then"
             )
+            _pause(hold)
+            lease = self._lease_state(context, ssh, host, manifest["remote_dir"], routers)
         for _ in range(3):
             if not primary or lease.get("holder") is None:
                 break
@@ -1763,9 +1926,7 @@ class Deployment:
                 f"take it over; {host.id}'s router starts in {wait:.0f}s"
             )
             _pause(wait)
-            lease = self._lease_state(
-                context, ssh, host, manifest["remote_dir"], routers.lease_path
-            )
+            lease = self._lease_state(context, ssh, host, manifest["remote_dir"], routers)
         address = urlsplit(url)
         argv = [
             "{root}/.venv/bin/narwhal-serve",
@@ -1777,10 +1938,7 @@ class Deployment:
             str(address.port),
             "--journal",
             "{root}/" + self.remote(context) + "/journal.jsonl",
-            "--lease-path",
-            routers.lease_path,
-            "--lease-witness",
-            witness,
+            *lease_options,
             "--router-id",
             host.id,
             "--standby-of",
@@ -1905,18 +2063,19 @@ class Deployment:
             )
 
     def _lease_state(
-        self, context: StageContext, ssh: SSH, host: Host, remote_dir: str, path: str
+        self, context: StageContext, ssh: SSH, host: Host, remote_dir: str, routers: Pair
     ) -> dict[str, Any]:
         """The lease's holder and expiry as this host reads them, recorded before a start."""
-        cli = ".venv/bin/python -m narwhal.deployment.lease_check"
-        state = json.loads(
-            ssh.run(
-                host,
-                context.stage,
-                "read the pair's lease",
-                f"cd {shlex.quote(remote_dir)} && {cli} state {shlex.quote(path)}",
+        if routers.lease == discovery.WITNESS_LEASE:
+            script = _host_http(
+                remote_dir, "witness", routers.witness_url, role=self.router_role(host.id)
             )
-        )
+        else:
+            cli = ".venv/bin/python -m narwhal.deployment.lease_check"
+            script = (
+                f"cd {shlex.quote(remote_dir)} && {cli} state {shlex.quote(routers.lease_path)}"
+            )
+        state = json.loads(ssh.run(host, context.stage, "read the pair's lease", script))
         live = state.get("holder") is not None and state["expires_at"] > state["now"]
         holder = state.get("holder") or "no router"
         self.announce(
@@ -2170,6 +2329,8 @@ class Deployment:
         if paired(self.env):
             routers = pair(self.env)
             args += ["--router-url", routers.standby_url, "--targets-url", routers.balancer_url]
+            if routers.witness_url:
+                args += ["--witness-url", routers.witness_url]
         _, _, package = self.package_of(context)
         for role in self.engines():
             sidecar = self.role_env(package, role).get(
@@ -2679,6 +2840,18 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
             ),
         )
 
+    def witness_running(self, instance: str, recorded: Any) -> Any:
+        """The witness's unit, after `/health` answers again for a unit systemd restarted."""
+        url = pair(self.env).witness_url
+        _, manifest, _ = self.recorded_package()
+        return self._confirmed(
+            recorded,
+            "witness-start",
+            lambda ssh, host: self._wait(
+                ssh, host, "witness-start", url + "/health", HEALTH_SECONDS, manifest["remote_dir"]
+            ),
+        )
+
     def balancer_running(self, instance: str, recorded: Any) -> Any:
         """The HAProxy container, while it runs from the recorded start."""
         return self._container_state(
@@ -2813,7 +2986,7 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
                             f"docker rm --force {shlex.quote(process['container_id'])} > /dev/null",
                         )
                     stopped.append({"name": process["name"], "host": host.id, "stopped": ran})
-            for stage in ("router-start", "sidecar-start"):
+            for stage in ("router-start", "witness-start", "sidecar-start"):
                 for entry in entries.values():
                     if entry["stage"] != stage:
                         continue
@@ -2960,6 +3133,10 @@ class Topology:
             return paired(self.deployment.env)
         if capability == MODEL_FETCH:
             return model_fetch.enabled(self.deployment.env)
+        if capability in (FILE_LEASE, WITNESS_LEASE):
+            kind = discovery.router_lease(self.deployment.env)
+            wanted = discovery.FILE_LEASE if capability == FILE_LEASE else discovery.WITNESS_LEASE
+            return paired(self.deployment.env) and kind == wanted
         raise ValueError(f"the deployment topology has no capability {capability}")
 
     def related(self, relation: str, instance: str) -> Sequence[str]:
