@@ -137,6 +137,34 @@ class BuildTests(unittest.TestCase):
         self.assertNotIn("token-value", json.dumps(built.fleet))
         self.assertNotIn("NARWHAL_HOSTS", launch)
 
+    def test_the_ssh_router_pair_and_monitoring_inputs_stay_out_of_the_fleet(self):
+        # A shared .env holds the SSH target's inputs, which the chart and controller set here.
+        env = workstation_env(fleet_fixtures.fleet())
+        ssh_only = {
+            "NARWHAL_STANDBY_ROUTER_SSH": "operator@standby",
+            "NARWHAL_STANDBY_ROUTER_URL": "http://192.0.2.2:8000",
+            "NARWHAL_LOAD_BALANCER_SSH": "operator@balancer",
+            "NARWHAL_LOAD_BALANCER_URL": "http://192.0.2.3:18000",
+            "NARWHAL_LEASE_PATH": "/srv/narwhal/lease.json",
+            "NARWHAL_HAPROXY_IMAGE": "haproxy:3.0",
+            "NARWHAL_FLEET_NAME": "fleet-a",
+            "NARWHAL_ALERTMANAGER_URL": "http://192.0.2.4:9093",
+            "NARWHAL_GRAFANA_BIND_ADDRESS": "127.0.0.1",
+            "NARWHAL_PROMETHEUS_LISTEN_ADDRESS": "127.0.0.1:9090",
+            "NARWHAL_TARGETS_URL": "http://192.0.2.2:8000/narwhal/targets",
+            "NARWHAL_CONTROL_METRICS_URL": "http://192.0.2.2:8020",
+            "NARWHAL_CONTROL_CONSOLE_URL": "http://192.0.2.2:18020/console",
+            "NARWHAL_CONTROL_TOKEN": "synthetic-fleet-control-token",
+        }
+        built = kubernetes_cli.build({**env, **ssh_only})
+        self.assertEqual(built.fleet, kubernetes_cli.build(env).fleet)
+        self.assertEqual(built.dropped, tuple(sorted(ssh_only)))
+        for value in ssh_only.values():
+            self.assertNotIn(value, json.dumps(built.fleet))
+        # Editing one in the shared .env changes no input, so it reruns no stage.
+        for name in ssh_only:
+            self.assertIsNone(kubernetes_target.fact_of(name), name)
+
     def test_build_names_every_input_a_fleet_cannot_hold(self):
         env = workstation_env(fleet_fixtures.fleet())
         for name in (fleet_resource.HAPROXY_IMAGE_ENV, "NARWHAL_TTFT_S"):

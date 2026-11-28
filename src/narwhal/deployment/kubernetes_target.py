@@ -262,6 +262,25 @@ IMAGE_FAILURES = ("ErrImagePull", "ImagePullBackOff")
 
 _COMPLETION_PROMPT = "Return one sentence about narwhals."
 _FABRIC_TEST = re.compile(r"NARWHAL_(FABRIC_TEST_PORT|(NODE_[1-9][0-9]*_)?RDMA_.*)")
+# The SSH target's router pair, monitoring and `make observe` inputs. The chart and the
+# controller set these on a cluster, so a shared `.env` that holds them leaves them out.
+SSH_ONLY = (
+    "NARWHAL_STANDBY_ROUTER_SSH",
+    "NARWHAL_STANDBY_ROUTER_URL",
+    "NARWHAL_LOAD_BALANCER_SSH",
+    "NARWHAL_LOAD_BALANCER_URL",
+    "NARWHAL_LEASE_PATH",
+    "NARWHAL_HAPROXY_IMAGE",
+    "NARWHAL_FLEET_NAME",
+    "NARWHAL_ALERTMANAGER_URL",
+    "NARWHAL_GRAFANA_BIND_ADDRESS",
+    "NARWHAL_PROMETHEUS_LISTEN_ADDRESS",
+    "NARWHAL_TARGETS_URL",
+    # Fleet control runs on an SSH router host only; its token never enters the fleet spec.
+    "NARWHAL_CONTROL_METRICS_URL",
+    "NARWHAL_CONTROL_CONSOLE_URL",
+    "NARWHAL_CONTROL_TOKEN",
+)
 _NOT_INPUTS = re.compile(
     r"NARWHAL_(HOSTS|FLEET|LAUNCH_CONFIG|STAGE_.*_TIMEOUT_SECONDS|STAGE_TIMEOUT_SECONDS"
     r"|STAGE_CLEANUP_GRACE_SECONDS|STAGE_KILL_GRACE_SECONDS|TRIAL_.*)"
@@ -1179,7 +1198,7 @@ def control_token_secret(env: Mapping[str, str]) -> dict[str, str]:
 
 def fact_of(name: str) -> str | None:
     """The input fact a variable belongs to, or None for a variable that is no input."""
-    if not name.startswith("NARWHAL_") or _NOT_INPUTS.fullmatch(name):
+    if not name.startswith("NARWHAL_") or _NOT_INPUTS.fullmatch(name) or name in SSH_ONLY:
         return None
     if name in WORKSTATION_INPUTS:
         return "cluster"
