@@ -10,7 +10,7 @@ TEST_ARGS ?=
 DOCS_PORT ?= 8000
 
 .PHONY: setup sync test unit lint format types links publication versions boundary check docs-build observe
-.PHONY: chart-tools chart-check chart-e2e-tools chart-e2e
+.PHONY: chart-tools chart-check chart-e2e-tools chart-e2e release-tools release-dry-run
 .PHONY: coverage
 .PHONY: docs-setup docs-serve
 .PHONY: help fix
@@ -48,6 +48,8 @@ help:
 	  '  chart-tools  Install the pinned helm and kubeconform into local/bin' \
 	  '  chart-check  Lint, render and validate the Helm charts, and run their tests' \
 	  '  chart-e2e    Run both charts and the fleet controller on kind, and fail over its routers' \
+	  '  release-tools    Install the pinned helm, cosign and syft into local/bin' \
+	  '  release-dry-run  Publish the image and charts to a throwaway local registry and verify them' \
 	  '  observe      Start provisioned Prometheus and Grafana services' \
 	  '  help         Show this command list without setting up an environment' \
 	  '' \
@@ -58,7 +60,8 @@ help:
 	  '  DOCS_PORT      Loopback preview port for docs-serve (8000)' \
 	  '  COVERAGE_ARGS  Arguments for the coverage runner (empty)' \
 	  '  HELM           helm for chart-check (local/bin/helm)' \
-	  '  KUBECONFORM    kubeconform for chart-check (local/bin/kubeconform)'
+	  '  KUBECONFORM    kubeconform for chart-check (local/bin/kubeconform)' \
+	  '  RELEASE_TOOLS  Directory of helm, cosign and syft for release-dry-run (local/bin)'
 
 test: $(BOOTSTRAP)
 	$(VENV_PYTHON) -m unittest discover -s tests -t . $(TEST_ARGS)
@@ -157,3 +160,14 @@ chart-e2e-tools:
 # Needs Docker and about 3 GB of memory; creates and deletes its own kind cluster.
 chart-e2e: $(BOOTSTRAP) chart-e2e-tools
 	$(VENV_PYTHON) tools/maintenance/chart_e2e.py --tools $(CHART_TOOLS)
+
+# The release workflow's image and chart publishing, rehearsed against a registry:2 container on
+# a loopback port with a throwaway cosign key. Needs Docker; writes nothing to a public registry
+# or transparency log, and removes the registry, the keys and the image tag at the end.
+RELEASE_TOOLS ?= $(CHART_TOOLS)
+
+release-tools:
+	$(PYTHON) tools/maintenance/chart_tools.py --release $(RELEASE_TOOLS)
+
+release-dry-run: release-tools
+	$(PYTHON) tools/maintenance/release_dry_run.py --tools $(RELEASE_TOOLS)

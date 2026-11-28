@@ -21,7 +21,7 @@ import yaml
 
 from narwhal.deployment import fleet_resource
 from tests.deployment import chart_schema
-from tools.maintenance import crd_schema
+from tools.maintenance import crd_schema, release_artifacts
 
 ROOT = Path(__file__).resolve().parents[2]
 BLOCK = re.compile(r"^(?P<indent>[ \t]*)```ya?ml[ \t]*\n(?P<body>.*?)^(?P=indent)```", re.M | re.S)
@@ -97,7 +97,12 @@ class DocFleetExampleTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.spec = crd_schema.values_schema()
         cls.values = json.loads(crd_schema.chart_values_schema())
-        cls.defaults = yaml.safe_load((ROOT / "deploy/helm/narwhal/values.yaml").read_text())
+        # The pages install the released chart, whose default images.narwhal the release stamps.
+        released = release_artifacts.stamp_values(
+            (ROOT / "deploy/helm/narwhal/values.yaml").read_text(),
+            "ghcr.io/athrael-soju/narwhal@sha256:" + "0" * 64,
+        )
+        cls.defaults = yaml.safe_load(released)
         engines = cls.spec["properties"]["engines"]
         # A fragment of spec.engines names some of its fields, not all.
         cls.engines = {key: value for key, value in engines.items() if key != "required"}
