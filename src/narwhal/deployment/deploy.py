@@ -252,10 +252,13 @@ def settings(env: Mapping[str, str]) -> Settings:
     )
 
 
-# The requests the primary router serves at once, and in all, while router-start measures the
-# time it adds before the first token.
+# The requests the primary router serves at once, and in each round, while router-start
+# measures the time it adds before the first token. The median round is judged, after the
+# unmeasured warm-up completions.
 OVERHEAD_CONCURRENCY = 8
 OVERHEAD_REQUESTS = 64
+OVERHEAD_ROUNDS = 5
+OVERHEAD_WARMUP = 16
 _LOOPBACK = re.compile(r"localhost|127\.[0-9.]+|::1|\[::1\]")
 _IMAGE = re.compile(r"(?:sha256:|[^\s]+@sha256:)[0-9a-f]{64}")
 # An absolute lease file path in a directory below the root, of plain path segments.
@@ -1847,7 +1850,8 @@ class Deployment:
         url: str,
         values: Settings,
     ) -> None:
-        """Measure the router overhead under load and fail above NARWHAL_ROUTER_OVERHEAD_S."""
+        """Measure the router overhead under load and fail when its median round exceeds
+        NARWHAL_ROUTER_OVERHEAD_S."""
         fleet = _json(context.outputs("fleet-limits") / "fleet.json")
         body = json.dumps({"model": fleet["model"], "prompt": _COMPLETION_PROMPT, "max_tokens": 32})
         script = _host_http(
@@ -1862,6 +1866,10 @@ class Deployment:
             str(OVERHEAD_CONCURRENCY),
             "--limit",
             f"{values.router_overhead_s:g}",
+            "--rounds",
+            str(OVERHEAD_ROUNDS),
+            "--warmup",
+            str(OVERHEAD_WARMUP),
         )
         # A failure names the measured overhead; the log holds the measurement.
         ssh = SSH(env, context.directory / "logs")
@@ -1870,9 +1878,11 @@ class Deployment:
         measured = _json(context.directory / "overhead.json")
         if measured.get("problem"):
             raise CheckFailed(f"{measured['problem']}; the terms are in overhead.json")
+        rounds = ", ".join(f"{r['overhead_seconds']:.4f}s" for r in measured["rounds"])
         self.announce(
-            f"router-start: router overhead {measured['overhead_seconds']:.4f}s over "
-            f"{measured['requests']:g} requests, within {values.router_overhead_s:g}s"
+            f"router-start: median router overhead {measured['overhead_seconds']:.4f}s over "
+            f"{len(measured['rounds'])} rounds of {OVERHEAD_REQUESTS} requests ({rounds}), "
+            f"within {values.router_overhead_s:g}s"
         )
 
     def _readmit(

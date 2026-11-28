@@ -196,6 +196,8 @@ class DeployTests(unittest.TestCase):
         # The readmission measured the overhead on the router that controls the fleet again.
         self.assertEqual(self.fleet.calls["measure the router overhead"], 4)
         self.assertTrue(all("http://10.0.0.1:8000" in s for s in self.fleet.measured))
+        # Each measurement warms the router up, then judges the median of five rounds.
+        self.assertTrue(all("--rounds 5 --warmup 16" in s for s in self.fleet.measured))
         self.assertEqual(self.fleet.calls["start sidecar-2"], 2)
 
     def test_an_engine_restart_with_the_same_cache_geometry_keeps_the_groups_and_fabric(self):
@@ -658,9 +660,23 @@ class DeployTests(unittest.TestCase):
         entry = run_record.read(self.run)["stages"]["router-start[node-1]"]
         self.assertEqual(entry["status"], "cancelled")
         self.assertIn("router-start[node-1] cancelled", self.stderr.getvalue())
+        # The routers' dashboards show the cancelled stage, not the run before it.
+        self.assertEqual(self.fleet.calls["upload deployment-status"], 2)
+        status = json.loads((self.run / "deployment-status.json").read_text())
+        self.assertIn(
+            {"stage": "router-start", "instance": "node-1", "state": "cancelled"},
+            status["stages"],
+        )
         code, result = self.deploy("run")
         self.assertEqual(code, 0, result)
         self.assertIn("router-start[node-1]", self.ran(result))
+
+    def test_a_second_interrupt_during_the_status_upload_still_ends_the_run_cancelled(self):
+        self.fleet.interrupt_at = "ask which router controls the fleet"
+        with patch.object(deploy.remote, "replace", side_effect=KeyboardInterrupt):
+            code, result = self.deploy("run")
+        self.assertEqual((code, result["status"]), (130, "interrupted"), result)
+        self.assertIn("interrupted again; the deployment status was not", self.stderr.getvalue())
 
     def test_router_overhead_above_its_input_fails_router_start(self):
         self.fleet.overhead_problem = "router overhead 0.0900s exceeds NARWHAL_ROUTER_OVERHEAD_S"

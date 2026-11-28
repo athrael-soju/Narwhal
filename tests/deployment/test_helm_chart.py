@@ -271,18 +271,17 @@ class EngineSetTests(unittest.TestCase):
 
 
 class Rendering:
-    """Render the chart with helm, from values written to the class's scratch directory."""
+    """Render the chart with helm, from values given on helm's standard input."""
 
     root: Path
     documents: list[dict]
 
     @classmethod
     def helm(cls, values: dict, *, namespace: str = chart_fixtures.NAMESPACE):
-        path = cls.root / f"values-{len(list(cls.root.iterdir()))}.json"
-        path.write_text(json.dumps(values))
         assert HELM is not None
         return subprocess.run(
-            [HELM, "template", "fleet", str(CHART), "--namespace", namespace, "-f", str(path)],
+            [HELM, "template", "fleet", str(CHART), "--namespace", namespace, "-f", "-"],
+            input=json.dumps(values),
             capture_output=True,
             text=True,
             check=False,

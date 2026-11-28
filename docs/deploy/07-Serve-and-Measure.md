@@ -79,7 +79,7 @@ The stage never removes the lease. It reads the lease's holder and expiry on the
 
 with `--first-start-primary` added for the primary. A single router runs without the lease, witness and `--standby-of` options. Each router must pass `/health` within 60 seconds. The stage then waits up to 180 seconds for one router of the pair to control the fleet, and keeps that router's health, readiness, state, metrics and lifecycle responses and one completion under `router/`. The router's output goes to `router.log`, and its request journal to `journal.jsonl`, both in the stage's attempt directory on its host. systemd restarts the unit when it fails, and the next `run` or `status` checks the router's health before it records the new identity.
 
-Every `router-start`, including a readmission and a primary that rejoins as the standby, then measures the router overhead under load on the router that controls the fleet. It sends 64 completions, 8 at a time, and reads that router's `/metrics` before and after. Over the completions that reached a first token, the overhead is the router's time to first token less the time in the prefill legs and in the admission and prefill seat queues, per completion:
+Every `router-start`, including a readmission and a primary that rejoins as the standby, then measures the router overhead under load on the router that controls the fleet. It first sends 16 warm-up completions, 8 at a time, which it does not measure. It then measures five rounds. Each round sends 64 completions, 8 at a time, and reads that router's `/metrics` before and after. Over the completions that reached a first token in a round, the overhead is the router's time to first token less the time in the prefill legs and in the admission and prefill seat queues, per completion:
 
 ```text
 overhead = (Δ narwhal_ttft_seconds_sum
@@ -89,7 +89,7 @@ overhead = (Δ narwhal_ttft_seconds_sum
            / Δ narwhal_ttft_seconds_count
 ```
 
-A window in which a counter went back, or in which the router counted fewer first tokens than the completions that succeeded, measured a restarted router, so the stage measures again, up to three windows. The stage fails when every window saw a reset, when a completion fails or when the overhead exceeds `NARWHAL_ROUTER_OVERHEAD_S`, the `slo.router_overhead_s` that preflight's [`slo` gate](../cli/Check.md#the-slo-gate) budgets. It keeps the terms in `overhead.json`.
+The stage judges the median of the five rounds, so one noisy round does not fail the deploy, while an overhead above the budget in three rounds does. A round in which a counter went back, or in which the router counted fewer first tokens than the completions that succeeded, measured a restarted router, so the stage discards it and measures again. The stage fails after three discarded rounds, when a completion fails, or when the median exceeds `NARWHAL_ROUTER_OVERHEAD_S`, the `slo.router_overhead_s` that preflight's [`slo` gate](../cli/Check.md#the-slo-gate) budgets. Its message and `router-start` line name each round's overhead, and `overhead.json` keeps the warm-up statuses, the terms of every round and the median.
 
 When an engine restarts and the routers still run on an unchanged fleet, the router that holds the lease readmits the engine, and its standby follows through state handoffs.
 

@@ -6,7 +6,7 @@ base URL. `responses` retains the router's health, readiness, state, metrics and
 and optionally one completion. `readmit` waits until a running router serves each restarted
 engine's new process, readmitting a held engine with the router's control token from
 `NARWHAL_ROUTER_TOKEN`. `overhead` measures the time the router adds
-before the first token while it serves concurrent completions.
+before the first token while it serves concurrent completions, over several rounds.
 Each prints the files it returns as `narwhal-file <name> <base64>` lines, and a failure's
 cause on standard error after `narwhal-host: `.
 """
@@ -17,6 +17,7 @@ import argparse
 import base64
 import json
 import re
+import statistics
 import sys
 import time
 import urllib.error
@@ -183,15 +184,27 @@ class CounterReset(ValueError):
     """The router's counters restarted between the two scrapes of a measurement window."""
 
 
-# Windows the overhead check measures before it gives up on a router whose counters reset.
-OVERHEAD_ATTEMPTS = 3
+# Windows the overhead check discards for a counter reset before it gives up.
+OVERHEAD_RESETS = 3
 
 
-def overhead(base: str, completion: str, requests: int, concurrency: int, limit: float) -> int:
-    """Send `requests` completions at `concurrency` and compare the router overhead to `limit`.
+def overhead(
+    base: str,
+    completion: str,
+    requests: int,
+    concurrency: int,
+    limit: float,
+    *,
+    rounds: int,
+    warmup: int,
+) -> int:
+    """Measure the router overhead in `rounds` windows of `requests` completions at
+    `concurrency`, and compare the median window to `limit`.
 
-    A window in which the router's counters reset, or count fewer first tokens than the
-    completions that succeeded, measured a restarted router; it is measured again.
+    `warmup` completions go first and are not measured, so connection setup and the engines'
+    first requests do not count. A window in which the router's counters reset, or count
+    fewer first tokens than the completions that succeeded, measured a restarted router; it
+    is discarded and measured again. A failed completion ends the measurement.
     """
     body = completion.encode()
 
@@ -201,15 +214,31 @@ def overhead(base: str, completion: str, requests: int, concurrency: int, limit:
         except OSError:
             return 0
 
-    resets = []
-    for _ in range(OVERHEAD_ATTEMPTS):
-        before = _metrics(base)
+    def batch(count: int) -> dict[str, int]:
         with ThreadPoolExecutor(concurrency) as pool:
-            statuses = list(pool.map(send, range(requests)))
-        after = _metrics(base)
+            statuses = list(pool.map(send, range(count)))
         counts: dict[str, int] = {}
         for code in statuses:
             counts[str(code)] = counts.get(str(code), 0) + 1
+        return counts
+
+    result: dict[str, Any] = {
+        "requests_sent": requests,
+        "concurrency": concurrency,
+        "rounds_planned": rounds,
+        "warmup": {"requests_sent": warmup, "statuses": batch(warmup) if warmup else {}},
+        "rounds": [],
+        "limit_seconds": limit,
+        "resets": [],
+        "problem": None,
+    }
+    measured: list[dict[str, Any]] = result["rounds"]
+    resets: list[str] = result["resets"]
+    problem = None
+    while len(measured) < rounds and len(resets) < OVERHEAD_RESETS:
+        before = _metrics(base)
+        counts = batch(requests)
+        after = _metrics(base)
         try:
             terms = overhead_terms(before, after)
         except CounterReset as reset:
@@ -221,35 +250,37 @@ def overhead(base: str, completion: str, requests: int, concurrency: int, limit:
                 f"{counts.get('200', 0)} completed requests"
             )
             continue
-        break
-    else:
-        result = {"requests_sent": requests, "resets": resets, "limit_seconds": limit}
-        result["problem"] = (
-            f"the router's counters reset in each of {OVERHEAD_ATTEMPTS} measurement windows: "
+        measured.append({"statuses": counts, **terms})
+        failed = requests - counts.get("200", 0)
+        if failed:
+            problem = (
+                f"{failed} of {requests} measurement requests failed in round "
+                f"{len(measured)}: {counts}"
+            )
+            break
+        if not terms["requests"]:
+            problem = (
+                f"the router's time to first token counted no measurement request in round "
+                f"{len(measured)}"
+            )
+            break
+    if problem is None and len(resets) >= OVERHEAD_RESETS:
+        problem = (
+            f"the router's counters reset in {OVERHEAD_RESETS} measurement windows: "
             + "; ".join(resets)
         )
-        _emit("overhead.json", json.dumps(result, indent=2).encode())
-        return 0
-    failed = requests - counts.get("200", 0)
-    problem = None
-    if failed:
-        problem = f"{failed} of {requests} measurement requests failed: {counts}"
-    elif not terms["requests"]:
-        problem = "the router's time to first token counted no measurement request"
-    elif terms["overhead_seconds"] > limit:
-        problem = (
-            f"router overhead {terms['overhead_seconds']:.4f}s over {terms['requests']:g} "
-            f"requests at concurrency {concurrency} exceeds NARWHAL_ROUTER_OVERHEAD_S {limit:g}s"
-        )
-    result = {
-        "requests_sent": requests,
-        "concurrency": concurrency,
-        "statuses": counts,
-        **terms,
-        "limit_seconds": limit,
-        "resets": resets,
-        "problem": problem,
-    }
+    if problem is None:
+        median = statistics.median(entry["overhead_seconds"] for entry in measured)
+        result["overhead_seconds"] = median
+        result["requests"] = sum(entry["requests"] for entry in measured)
+        if median > limit:
+            each = ", ".join(f"{entry['overhead_seconds']:.4f}s" for entry in measured)
+            problem = (
+                f"median router overhead {median:.4f}s over {len(measured)} rounds of "
+                f"{requests} requests at concurrency {concurrency} exceeds "
+                f"NARWHAL_ROUTER_OVERHEAD_S {limit:g}s (rounds: {each})"
+            )
+    result["problem"] = problem
     # The verdict is in the file; the command fails only when it cannot measure.
     _emit("overhead.json", json.dumps(result, indent=2).encode())
     return 0
@@ -392,6 +423,8 @@ def main(argv: list[str] | None = None) -> int:
     measured.add_argument("--requests", type=int, required=True)
     measured.add_argument("--concurrency", type=int, required=True)
     measured.add_argument("--limit", type=float, required=True)
+    measured.add_argument("--rounds", type=int, required=True)
+    measured.add_argument("--warmup", type=int, required=True)
     readmitted = commands.add_parser("readmit")
     readmitted.add_argument("base")
     readmitted.add_argument("seconds", type=float)
@@ -406,7 +439,13 @@ def main(argv: list[str] | None = None) -> int:
             return control(args.seconds, [base.rstrip("/") for base in args.bases])
         if args.command == "overhead":
             return overhead(
-                args.base.rstrip("/"), args.completion, args.requests, args.concurrency, args.limit
+                args.base.rstrip("/"),
+                args.completion,
+                args.requests,
+                args.concurrency,
+                args.limit,
+                rounds=args.rounds,
+                warmup=args.warmup,
             )
         if args.command == "responses":
             return responses(args.base.rstrip("/"), args.completion, serving=args.serving)

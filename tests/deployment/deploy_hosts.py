@@ -844,7 +844,12 @@ class _SSH:
         if operation == "measure the router overhead":
             fleet.calls[operation] += 1
             fleet.measured.append(script)
-            measured = {"overhead_seconds": 0.01, "requests": 64, "problem": fleet.overhead_problem}
+            measured = {
+                "overhead_seconds": 0.01,
+                "requests": 320,
+                "rounds": [{"overhead_seconds": 0.01, "requests": 64}] * 5,
+                "problem": fleet.overhead_problem,
+            }
             return _file("overhead.json", json.dumps(measured).encode())
         if operation == "remove the lease":
             fleet.calls[operation] += 1
