@@ -8,12 +8,24 @@ The second gate runs two stages. `package` checks the release wheel and its depe
 
 ## Building the deployment package
 
-Each host installs Narwhal from one release wheel. Download it from PyPI, or build it with `python -m build --wheel` in a clone at its release tag `v<version>`:
+Each host installs Narwhal from one release wheel. Download it from PyPI:
 
 ```bash
 python -m pip download --no-deps --only-binary :all: --dest dist 'narwhal-inference==<version>'
 sha256sum dist/narwhal_inference-<version>-py3-none-any.whl
 ```
+
+Or build it in a clone at its release tag `v<version>`. `python -m build` needs the `build` package, so install it into the workstation's environment first:
+
+```bash
+git clone --branch v<version> https://github.com/athrael-soju/Narwhal
+cd Narwhal
+python -m pip install build
+python -m build --wheel
+sha256sum dist/narwhal_inference-<version>-py3-none-any.whl
+```
+
+A wheel built from a source checkout carries the version of its last release, even from a commit after the tag, and its SHA-256 differs from the published wheel's. Set `NARWHAL_WHEEL_SHA256` to the SHA-256 of the wheel the hosts install, as [Deployment inputs](../configuration/04-Deployment-Inputs.md#deployment-inputs-and-generated-artifacts) defines it, and compile the lock from that wheel.
 
 `package` refuses a wheel whose version is not `<major>.<minor>.<patch>`. Compile the hash-pinned lock of the wheel's dependencies, as [Dependency lock](../configuration/04-Deployment-Inputs.md#dependency-lock) describes, and keep both SHA-256 values in the private record. Then set the four inputs:
 

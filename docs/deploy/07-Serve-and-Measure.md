@@ -46,6 +46,19 @@ For example, in `/etc/fstab`:
 nfs-server:/export/narwhal  /srv/shared  nfs4  rw,hard,actimeo=1  0  0
 ```
 
+Then, as root on both router hosts, create the mount point and mount it:
+
+```bash
+mkdir -p /srv/shared
+mount /srv/shared
+```
+
+Create the lease directory once, on the shared storage, owned by the SSH user. For `NARWHAL_LEASE_PATH=/srv/shared/narwhal/router.lease`, as that user on one router host:
+
+```bash
+mkdir -p /srv/shared/narwhal
+```
+
 The stage names each offending option and its fix. Other file systems pass this check, and the lease checks above still test them.
 
 ## Starting the router pair

@@ -25,7 +25,7 @@ python3 -m venv .venv
 python -m pip install 'narwhal-inference==<version>'
 ```
 
-Download the same release's wheel for the hosts and compile its dependency lock, as [Building the deployment package](02-Install.md#building-the-deployment-package) describes. Keep both SHA-256 values.
+Download or build the same release's wheel for the hosts and compile its dependency lock, as [Building the deployment package](02-Install.md#building-the-deployment-package) describes. Keep both SHA-256 values.
 
 Write the known-hosts file before anything connects. One way is to scan each host, then compare every fingerprint with one from a source you trust, such as the provider console:
 
@@ -60,7 +60,13 @@ On each engine host:
 
 - The accelerator driver and a container runtime that exposes the GPUs, with `nvidia-smi` or `rocminfo`.
 - `ip` and `ss` from `iproute2`, `setsid` from `util-linux`, and `iperf3` for `ucx_tcp` or `perftest` for `ucx_rdma`.
-- The engine image, loaded under the same image ID on every engine host, and the checkpoint staged at `NARWHAL_MODEL_DIR`, as [Staging and identifying the checkpoint](01-Discover.md#staging-and-identifying-the-checkpoint) describes.
+- The engine image, loaded under the same image ID on every engine host. Print the ID on each engine host, and set `NARWHAL_ENGINE_IMAGE` to it once every host prints the same one:
+
+    ```bash
+    docker image inspect --format '{{.Id}}' <image>
+    ```
+
+- The checkpoint staged at `NARWHAL_MODEL_DIR`, as [Staging and identifying the checkpoint](01-Discover.md#staging-and-identifying-the-checkpoint) describes.
 - The directory `NARWHAL_RUN_DIR`.
 - A firewall that lets the routers reach each engine and attestation port, lets the engines reach each other's KV side-channel ports and UCX port range, and lets the hosts reach each other's `NARWHAL_FABRIC_TEST_PORT` on the fabric addresses.
 
@@ -68,7 +74,7 @@ On the primary router's host, Docker Compose v2, the `docker-compose-plugin` pac
 
 For a router pair, on both router hosts:
 
-- The lease directory, the directory of `NARWHAL_LEASE_PATH`, mounted from shared storage at the same path, writable by the SSH user, and mounted again at boot. On NFS, mount it with the [mount options for the lease](07-Serve-and-Measure.md#mount-options-for-the-lease), which `lease-check` checks.
+- The lease directory, the directory of `NARWHAL_LEASE_PATH`, mounted from shared storage at the same path, writable by the SSH user, and mounted again at boot. On NFS, mount it and create the lease directory as [Mount options for the lease](07-Serve-and-Measure.md#mount-options-for-the-lease) shows, with the options that `lease-check` checks.
 
 - Clocks within one second of each other, kept by NTP or chrony. `lease-check` measures the skew.
 - A firewall that lets each router and HAProxy reach both routers' ports, and clients reach the load balancer's.
@@ -122,7 +128,7 @@ NARWHAL_TTFT_S=<seconds>
 NARWHAL_TPOT_S=<seconds>
 NARWHAL_ROUTER_OVERHEAD_S=0.05
 NARWHAL_FIRST_TOKEN_MARGIN_S=0.1
-NARWHAL_PROFILE_PREFILL_LENS=256,700,1300,2300,4096,4300,8300,12300
+NARWHAL_PROFILE_PREFILL_LENS=1024,1300,2300,4096,4300,8192,8300,12300
 NARWHAL_PROFILE_DECODE_INPUT_LENS=512,4096,8192
 NARWHAL_PROFILE_WARMUP_REQUESTS=2
 NARWHAL_CALIBRATION_INPUT_TOKENS=256,8192,16382
@@ -141,7 +147,7 @@ Generate the router's [control token](../HTTP-API.md#control-token) once per fle
 python -c 'import secrets; print(secrets.token_hex(32))'
 ```
 
-The profiling and calibration lengths above suit engines whose live context is 16,384 tokens; [Profile engines and run preflight](06-Profile-and-Preflight.md) explains how to choose them, and [Setting production SLOs](../measure/02-Targets-and-Freeze.md#setting-production-slos) the SLO targets. If `profile` fails with a prefill fit error, change the lengths as [Profiling idle engines](06-Profile-and-Preflight.md#profiling-idle-engines) describes. Engines on one host share its fabric interface, so they need distinct engine, attestation and side-channel ports and port ranges. A fleet on one host has no fabric edges to measure, and preflight checks the transfers between its engines.
+The profiling and calibration lengths above suit engines whose live context is 16,384 tokens; [Profile engines and run preflight](06-Profile-and-Preflight.md) explains how to choose them, and [Setting production SLOs](../measure/02-Targets-and-Freeze.md#setting-production-slos) the SLO targets. The prefill lengths start at 1,024 tokens because a small model on a fast GPU can show a step in prefill time below that, which fails the prefill fit. Change them when the prompts you serve fall outside 1,024 to 12,300 tokens, or when the engines' live context is shorter, since the sweep drops the lengths that do not fit. If `profile` fails with a prefill fit error, change the lengths as [Profiling idle engines](06-Profile-and-Preflight.md#profiling-idle-engines) describes. Engines on one host share its fabric interface, so they need distinct engine, attestation and side-channel ports and port ranges. A fleet on one host has no fabric edges to measure, and preflight checks the transfers between its engines.
 
 The longest calibration length must leave two output tokens within each engine's live context. An SGLang engine reports a live context six tokens below `NARWHAL_CONTEXT_LENGTH`, so with a context length of 16,384 set `NARWHAL_CALIBRATION_INPUT_TOKENS=256,8192,16376`. If `profile` fails with `insufficient complete-cohort intervals`, shorten the decode lengths as [Profiling idle engines](06-Profile-and-Preflight.md#profiling-idle-engines) describes.
 
@@ -175,7 +181,7 @@ NARWHAL_RDMA_GID_INDEX=0
 NARWHAL_RDMA_ROCE_MODE=infiniband
 ```
 
-[Fabric qualification inputs](../configuration/04-Deployment-Inputs.md#fabric-qualification-inputs) shows how to read each value from the host. Single-quote JSON values such as `NARWHAL_TRANSFER_DEVICES` and `NARWHAL_ENGINE_ARGS`: the shell reads `.env` when you load it, and strips unquoted double quotes, which leaves `[/dev/infiniband/uverbs0]`. Each engine needs only the verbs device of its HCA port; KV transfers do not use `/dev/infiniband/rdma_cm`.
+[Fabric qualification inputs](../configuration/04-Deployment-Inputs.md#fabric-qualification-inputs) shows how to read each value from the host, and how to check that the verbs device exists there. Single-quote JSON values such as `NARWHAL_TRANSFER_DEVICES` and `NARWHAL_ENGINE_ARGS`: the shell reads `.env` when you load it, and strips unquoted double quotes, which leaves `[/dev/infiniband/uverbs0]`. Each engine needs only the verbs device of its HCA port; KV transfers do not use `/dev/infiniband/rdma_cm`.
 
 ## Checking the inputs with plan
 
@@ -214,7 +220,17 @@ narwhal deploy status --run runs/deploy/first-deploy
 
 `status` prints each stage's state, attempt and evidence directory, then checks every engine container, sidecar unit, router unit, HAProxy container, monitoring container and fabric route the run recorded. It exits 1 while the last run stopped at a failed stage, and 3 when a recorded process or route is gone or changed. Run `run` again in either case.
 
-Clients send requests to `NARWHAL_LOAD_BALANCER_URL`, or to `NARWHAL_ROUTER_URL` on a fleet with one router. The router and HAProxy listen on the addresses in those URLs, and Prometheus and Grafana on the primary router's host at `127.0.0.1:9090` and `127.0.0.1:3000` by default, so the workstation needs one tunnel for each address, as [Tunnelling router, Prometheus, and Grafana to the workstation](07-Serve-and-Measure.md#tunnelling-router-prometheus-and-grafana-to-the-workstation) shows. Then open `http://127.0.0.1:13000/d/narwhal-router/narwhal-orchestrator`. The dashboard's [Deployment row](../observability/05-Dashboard.md#deployment) shows each stage of the last run, the fabric margins, the attestation generations and the supervisor restarts. Set `NARWHAL_ALERTMANAGER_URL` to deliver its alerts, as [Monitor](../operate/02-Monitor.md) describes.
+Clients send requests to `NARWHAL_LOAD_BALANCER_URL`, or to `NARWHAL_ROUTER_URL` on a fleet with one router. The router and HAProxy listen on the addresses in those URLs, and Prometheus and Grafana on the primary router's host at `127.0.0.1:9090` and `127.0.0.1:3000` by default, so the workstation needs one tunnel for each address, as [Tunnelling router, Prometheus, and Grafana to the workstation](07-Serve-and-Measure.md#tunnelling-router-prometheus-and-grafana-to-the-workstation) shows. With those tunnels open, send a completion through the router:
+
+```bash
+curl -fsS http://127.0.0.1:18000/v1/completions \
+  -H 'content-type: application/json' \
+  -d '{"model": "<served model name>", "prompt": "The capital of France is", "max_tokens": 16}'
+```
+
+The model is `NARWHAL_ENGINE_MODEL_NAME`, and the reply's text is in `choices[0].text`. On a router pair, clients use the load balancer, so send it to `http://127.0.0.1:18080` as well, which reaches the routers through HAProxy. [Completion requests](../http-api/01-Requests.md) lists the fields the router checks.
+
+Then open `http://127.0.0.1:13000/d/narwhal-router/narwhal-orchestrator`. The **Router** tile counts every firing Narwhal alert, including `NarwhalWatchdog`, which always fires so that a dead man's switch can tell Prometheus is evaluating the rules. A healthy fleet therefore shows **Alerts** 1, in red. A higher count means another alert fires, and the Prometheus alerts page, `http://127.0.0.1:19090/alerts`, names it. The dashboard's [Deployment row](../observability/05-Dashboard.md#deployment) shows each stage of the last run, the fabric margins, the attestation generations and the supervisor restarts. Set `NARWHAL_ALERTMANAGER_URL` to deliver its alerts, as [Monitor](../operate/02-Monitor.md) describes.
 
 Grafana and Prometheus keep their data across `down`, and the **Fleet** selector opens on the first fleet they hold. If the dashboard shows an earlier fleet, with its engines at N/A and its router down, pick yours in **Fleet**, or open `http://127.0.0.1:13000/d/narwhal-router/narwhal-orchestrator?var-fleet=<NARWHAL_FLEET_NAME>`.
 
@@ -317,7 +333,7 @@ fleet:
     routerOverheadS: "0.05"
   firstTokenMarginS: "0.1"
   profiling:
-    prefillLens: [256, 700, 1300, 2300, 4096, 4300, 8300, 12300]
+    prefillLens: [1024, 1300, 2300, 4096, 4300, 8192, 8300, 12300]
     decodeInputLens: [512, 4096, 8192]
     warmupRequests: 2
   calibration:
@@ -344,7 +360,7 @@ fleet:
 
 On nodes whose default container runtime exposes no GPUs, name the GPU RuntimeClass in both places: the chart's `runtimeClassNames` allows it, and `engines.resources.runtimeClassName` uses it. Leave both out where the default runtime exposes the GPUs.
 
-Compute `treeSha256` on a node that sees the checkpoint, as [Staging and identifying the checkpoint](01-Discover.md#staging-and-identifying-the-checkpoint) shows for a host. For a `hostPath` model volume, also set `modelVolumeSources: [hostPath]` and `modelHostPathPrefixes: ["<parent directory>"]` in the values, which allow it. Without GPU IDs, each engine takes every GPU of its node; add `NARWHAL_GPU_IDS` to `engines.launch` to give it fewer, and `NARWHAL_NODE_<n>_GPU_IDS` to engines that share a node. The profiling, calibration and fabric values are the starting points of the SSH inputs above, and the [NarwhalFleet reference](NarwhalFleet.md) lists every field. If `profile` fails with a prefill fit error, as a small model can, drop the short lengths from `fleet.profiling.prefillLens`, such as to `[1024, 1300, 2300, 4096, 4300, 8192, 8300, 12300]`, as [Profiling idle engines](06-Profile-and-Preflight.md#profiling-idle-engines) describes.
+Compute `treeSha256` on a node that sees the checkpoint, as [Staging and identifying the checkpoint](01-Discover.md#staging-and-identifying-the-checkpoint) shows for a host. For a `hostPath` model volume, also set `modelVolumeSources: [hostPath]` and `modelHostPathPrefixes: ["<parent directory>"]` in the values, which allow it. Without GPU IDs, each engine takes every GPU of its node; add `NARWHAL_GPU_IDS` to `engines.launch` to give it fewer, and `NARWHAL_NODE_<n>_GPU_IDS` to engines that share a node. The profiling, calibration and fabric values are the starting points of the SSH inputs above, and the [NarwhalFleet reference](NarwhalFleet.md) lists every field. Change `fleet.profiling.prefillLens` in the same cases as `NARWHAL_PROFILE_PREFILL_LENS`, including a prefill fit error from `profile`, which [Profiling idle engines](06-Profile-and-Preflight.md#profiling-idle-engines) covers.
 
 ### Installing and following the fleet
 
