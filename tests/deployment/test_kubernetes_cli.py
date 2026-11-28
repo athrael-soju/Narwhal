@@ -9,6 +9,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -1096,6 +1097,58 @@ class StatusTests(WorkstationTest):
         self.assertEqual((code, result["status"]), (2, "invalid_input"), result)
         self.assertIn("InputRefused", result["errors"][0]["message"])
 
+    def helm_fleet(self) -> None:
+        """A fleet Helm applied, which the controller takes as far as it goes."""
+        self.store.create(copy.deepcopy(self.fleet_template), field_manager="helm")
+        for _ in range(200):
+            self.wait(kubernetes_cli.POLL_SECONDS)
+            found = {c["type"]: c for c in (self.live().get("status") or {}).get("conditions", [])}
+            if any(found.get(kind, {}).get("status") == "True" for kind in ("Ready", "Stalled")):
+                return
+        self.fail("the fleet was neither ready nor stalled")
+
+    def test_status_without_a_run_directory_reports_a_helm_fleet_and_writes_nothing(self):
+        self.helm_fleet()
+        before = len(self.requests)
+        code, result, err = self.deploy("status")
+        self.assertEqual(code, 0, (result, err))
+        data = result["data"]
+        self.assertEqual((data["run"], data["run_id"], data["evidence"]), (None, None, None))
+        self.assertEqual(data["fleet"]["conditions"][0]["status"], "True")
+        self.assertEqual(
+            [row["stage"] for row in data["stages"]],
+            [s for s in fleet_resource.STAGES if s in self.status()["stages"]],
+        )
+        self.assertTrue(all(row["status"] == "passed" for row in data["stages"]))
+        self.assertTrue(all(row["passed"] == row["total"] > 0 for row in data["stages"]))
+        self.assertIn("copies no evidence", err + json.dumps(result))
+        # It only reads the fleet, which the fleet-editor Role grants: no export request, and
+        # no run directory.
+        self.assertEqual(
+            set(self.requests[before:]), {("get", "narwhal.example.com", "narwhalfleets")}
+        )
+        self.assertFalse(self.run_dir.exists())
+
+    def test_status_without_a_run_directory_reports_a_stalled_fleet_with_its_recovery(self):
+        self.rig.fail_kind = "engine-check"
+        self.helm_fleet()
+        code, result, _ = self.deploy("status")
+        self.assertEqual((code, result["status"]), (1, "failed_gate"), result)
+        [failed] = [row for row in result["data"]["stages"] if row["status"] == "failed"]
+        self.assertEqual(failed["stage"], "engine-check")
+        self.assertTrue(failed["failure"])
+        self.assertTrue(failed["recovery"].endswith("/deploy/Kubernetes/#checking-the-engine-pods"))
+        self.assertFalse(self.run_dir.exists())
+
+    def test_status_without_a_run_directory_or_a_fleet_refuses_naming_both(self):
+        code, result, err = self.deploy("status")
+        self.assertEqual((code, result["status"]), (2, "invalid_input"), (result, err))
+        message = result["errors"][0]["message"]
+        self.assertIn(f"{self.run_dir} does not exist", message)
+        self.assertIn(f"{NAMESPACE} holds no NarwhalFleet", message)
+        self.assertNotIn("Errno", message)
+        self.assertFalse(self.run_dir.exists())
+
 
 class DownTests(WorkstationTest):
     def setUp(self):
@@ -1178,6 +1231,19 @@ class RbacTests(WorkstationTest):
             - {(v, fleet_resource.PLURAL) for v in ("create", "patch")}
         )
         self.assertNotIn(f"{fleet_resource.PLURAL}/status", resources)
+
+    def test_the_documented_workstation_role_holds_the_workstation_rules(self):
+        page = Path(__file__).resolve().parents[2] / "docs" / "cli" / "Deploy.md"
+        found = {}
+        for block in re.findall(r"^```yaml\n(.*?)^```", page.read_text(), re.M | re.S):
+            document = yaml.safe_load(block)
+            if isinstance(document, dict) and document.get("kind") == "Role":
+                found[document["metadata"]["name"]] = document["rules"]
+        self.assertEqual(found["narwhal-workstation-pods"], list(kubernetes_cli.WORKSTATION_RULES))
+        # The port-forward Role is separate, and the workstation's grants no forward.
+        self.assertIn("narwhal-port-forward", found)
+        resources = {r for rule in kubernetes_cli.WORKSTATION_RULES for r in rule["resources"]}
+        self.assertFalse({"services", "pods/portforward"} & resources)
 
     @unittest.skipUnless(HELM, "helm is not installed")
     def test_the_fleet_rules_lie_within_the_charts_fleet_editor_role(self):
