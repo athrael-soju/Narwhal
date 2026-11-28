@@ -32,6 +32,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT))
 
+from narwhal.deployment import balancer
 from narwhal.deployment import load_trial as trial
 from tools.measurement.router_benchmark.client import client_bodies
 from tools.measurement.router_benchmark.fleet import Shape, write_fleet
@@ -63,19 +64,16 @@ ACCEPTED = {200, 429}
 POLL_S = 0.02
 
 
-def render_config(text: str, port: int, routers: dict[str, int]) -> str:
-    """Return the shipped configuration bound to local ports, with request logging."""
-    for name, router_port in routers.items():
-        placeholder = f"ROUTER_{name[-1].upper()}_ADDRESS:8000"
-        if placeholder not in text:
-            raise ValueError(f"{SHIPPED_CONFIG} has no {placeholder}")
-        text = text.replace(placeholder, f"127.0.0.1:{router_port}")
-    text, binds = re.subn(r"(?m)^(\s*)bind :8000$", rf"\1bind 127.0.0.1:{port}", text)
+def haproxy_config(text: str, port: int, routers: dict[str, int]) -> str:
+    """Return the shipped configuration as `narwhal deploy` renders it, with its route filter,
+    bound to local ports, with request logging."""
+    addresses = (f"127.0.0.1:{routers['router-a']}", f"127.0.0.1:{routers['router-b']}")
+    rendered = balancer.render(text, f"127.0.0.1:{port}", addresses)
     logging = "defaults\n    log global\n    option httplog"
-    text, defaults = re.subn(r"(?m)^defaults$", logging, text)
-    if binds != 1 or defaults != 1:
-        raise ValueError(f"{SHIPPED_CONFIG} needs one `bind :8000` and one `defaults` section")
-    return text
+    rendered, defaults = re.subn(r"(?m)^defaults$", logging, rendered)
+    if defaults != 1:
+        raise ValueError(f"{SHIPPED_CONFIG} needs one `defaults` section")
+    return rendered
 
 
 class Routers:
@@ -384,7 +382,7 @@ async def run(args: argparse.Namespace) -> int:
         for name in routers.ports:
             (out / name).mkdir()
             write_fleet(out / name, engines, SHAPE)
-        config = render_config(args.config.read_text(), lb_port, routers.ports)
+        config = haproxy_config(args.config.read_text(), lb_port, routers.ports)
         (out / "haproxy.cfg").write_text(config)
         (out / "haproxy.cfg").chmod(0o644)
         async with httpx.AsyncClient(
