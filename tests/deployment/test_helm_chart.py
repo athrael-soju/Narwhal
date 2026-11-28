@@ -1568,6 +1568,114 @@ class ClusterMonitoringTests(Rendering, unittest.TestCase):
         self.assertEqual(kinds & set(OPERATOR_KINDS), set(OPERATOR_KINDS) - {"PodMonitor"})
 
 
+# The long-running pods that keep a ReadWriteMany claim, and why: the controller holds every
+# run directory on the state claim, and direct engines hand KV over through slot files on their
+# shared claim. docs/deploy/Kubernetes.md#storage-on-a-lost-node says to mount both soft.
+KEPT_RWX = {
+    ("Deployment", f"{CONTROLLER}"): "narwhal-state",
+    ("StatefulSet", "engine"): "narwhal-engine-shared",
+}
+LONG_RUNNING = ("Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Pod")
+PICKER = "fleet-endpoint-picker"
+
+
+@unittest.skipUnless(HELM, "helm is not installed")
+class LongRunningPodTests(Rendering, unittest.TestCase):
+    """A pod that runs on a node for as long as the fleet mounts no ReadWriteMany claim unless
+    it must. A node cut off from an NFS server mounted `hard` cannot shut down while any pod's
+    last unmount of the share waits for the server, as a router's did in the node loss rerun."""
+
+    def held(self, documents: list[dict]) -> dict[tuple[str, str], set[str]]:
+        """Each long-running workload, and the ReadWriteMany or state claims it mounts."""
+        shared = {
+            d["metadata"]["name"]
+            for d in documents
+            if d["kind"] == "PersistentVolumeClaim"
+            and "ReadWriteMany" in d["spec"].get("accessModes", [])
+        }
+        found = {}
+        for document in documents:
+            if document["kind"] not in LONG_RUNNING:
+                continue
+            spec = document["spec"]
+            pod = spec["template"]["spec"] if "template" in spec else spec
+            claims = {
+                volume["persistentVolumeClaim"]["claimName"]
+                for volume in pod.get("volumes") or []
+                if "persistentVolumeClaim" in volume
+            }
+            found[(document["kind"], document["metadata"]["name"])] = claims & (
+                shared | {"narwhal-state"}
+            )
+        return found
+
+    def test_no_long_running_pod_of_the_chart_mounts_a_shared_claim_it_need_not(self):
+        storage = {"storageClassName": "local", "size": "1Gi"}
+        monitored = chart_fixtures.values()
+        monitored["monitoring"]["prometheus"]["storage"] = storage
+        monitored["monitoring"]["grafana"]["storage"] = storage
+        for name, values in (
+            ("fleet", chart_fixtures.values()),
+            ("monitoring storage", monitored),
+            ("direct engines", chart_fixtures.direct_example()),
+            ("cluster monitoring", chart_fixtures.cluster_monitoring()),
+            ("gateway route", chart_fixtures.gateway("httpRoute")),
+            ("inference pool", chart_fixtures.gateway("inferencePool")),
+            (
+                "inference pool, cluster monitoring",
+                chart_fixtures.gateway("inferencePool", chart_fixtures.cluster_monitoring()),
+            ),
+        ):
+            documents = self.render(values)
+            with self.subTest(name):
+                found = self.held(documents)
+                held = {key: claims for key, claims in found.items() if claims}
+                self.assertEqual(
+                    held, {key: {KEPT_RWX[key]} for key in held if key in KEPT_RWX}, held
+                )
+                self.assertIn(("Deployment", CONTROLLER), held)
+                if values.get("gateway", {}).get("mode") == "inferencePool":
+                    # The endpoint picker runs for as long as the pool does.
+                    self.assertEqual(found[("Deployment", PICKER)], set())
+                # Prometheus and Grafana keep their data on ReadWriteOnce claims.
+                for document in documents:
+                    if document["kind"] == "PersistentVolumeClaim" and document["metadata"][
+                        "name"
+                    ] in ("prometheus", "grafana"):
+                        self.assertEqual(document["spec"]["accessModes"], ["ReadWriteOnce"])
+
+    def test_the_routers_and_haproxy_the_controller_builds_mount_no_claim(self):
+        from tests.deployment.test_kubernetes_objects import router_fleet, router_settings
+
+        fleet = router_fleet()
+        for settings in (router_settings(storage_class="", size=""), router_settings()):
+            documents = [*objects.routers(fleet, settings), *objects.haproxy(fleet)]
+            with self.subTest(storage=settings.storage_class or "emptyDir"):
+                self.assertEqual(
+                    {key: claims for key, claims in self.held(documents).items() if claims}, {}
+                )
+                for document in documents:
+                    if document["kind"] in LONG_RUNNING:
+                        volumes = document["spec"]["template"]["spec"]["volumes"]
+                        self.assertEqual(
+                            [v for v in volumes if "persistentVolumeClaim" in v], [], document
+                        )
+
+    def test_the_held_claims_are_found(self):
+        # The checks above fail when a long-running pod mounts the state claim.
+        from tests.deployment.test_kubernetes_objects import router_fleet
+
+        documents = self.render(chart_fixtures.values())
+        haproxy = objects.haproxy(router_fleet())
+        [deployment] = [d for d in haproxy if d["kind"] == "Deployment"]
+        broken = copy.deepcopy(deployment)
+        broken["spec"]["template"]["spec"]["volumes"].append(
+            {"name": "state", "persistentVolumeClaim": {"claimName": "narwhal-state"}}
+        )
+        held = self.held([*documents, broken])
+        self.assertEqual(held[("Deployment", "haproxy")], {"narwhal-state"})
+
+
 class DirectEngineSetTests(unittest.TestCase):
     def test_the_command_is_the_backends_direct_start_in_the_pod(self):
         engines = chart_fixtures.direct_engines(

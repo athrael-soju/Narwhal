@@ -138,6 +138,7 @@ from .role_env import HELPER_DIRECTORY, helpers, read_environment, select_values
 from .run_record import PASSED, key
 from .runner import (
     Cancelled,
+    Held,
     Input,
     Interrupted,
     Outcome,
@@ -204,6 +205,14 @@ INPUT = "/narwhal-input"
 MODEL = "/model"
 ROUTER_HOME = "/narwhal-router"
 ROUTERS = kubernetes_objects.ROUTER_PODS
+# What fleet-limits writes to the state volume and the routers read from their ConfigMap: the
+# fleet file first, then the profiles and calibration it names beside it.
+ROUTER_FILES = (
+    "fleet.json",
+    "first-token-calibration.json",
+    "profiles.json",
+    "profiles.samples.json",
+)
 # The first router pod, by its name in the routers' headless Service of the fleet's namespace.
 # HAProxy forwards only the serving routes, so a router's own address stands for the router.
 ROUTER_URL = (
@@ -342,6 +351,12 @@ class GateFailed(remote.StepFailed):
 
 class GateOutputError(ValueError):
     """A gate Job's log holds no complete set of returned files."""
+
+
+class NodeLost(Interrupted):
+    """Work pinned to a node that is not Ready, which cannot run or report there. The attempt
+    is recorded interrupted, so the fleet retries instead of stalling, and passes after the
+    node returns run it again."""
 
 
 # What a failed `discover` adds once it stopped the engines.
@@ -1069,16 +1084,58 @@ def node_loss_risks(nodes: Mapping[str, str]) -> list[str]:
     return risks
 
 
-def node_loss_note(nodes: Mapping[str, str]) -> str:
-    """How a node loss can stop the fleet with its engines on `nodes`, or "" when it cannot."""
-    risks = node_loss_risks(nodes)
-    if not risks:
-        return ""
-    return (
-        f"a node loss can stop serving: {'; '.join(risks)}, and the routers need "
-        f"{SERVING_ENGINES}, one prefill and one decode. Keep at least {SERVING_ENGINES} "
-        "engines off any one node"
-    )
+def placement_roles(nodes: Mapping[str, str]) -> dict[str, str]:
+    """The role discovery starts each engine role of `nodes` in, from how they share nodes."""
+    grouped: dict[str, list[str]] = {}
+    for role, node in nodes.items():
+        grouped.setdefault(node, []).append(f"n{_node(role)}")
+    started = discovery.start_roles(list(grouped.values()))
+    return {f"engine-{iid[1:]}": role for iid, role in started.items()}
+
+
+def role_loss_risks(nodes: Mapping[str, str], roles: Mapping[str, str] | None = None) -> list[str]:
+    """For each node that holds every engine starting in some role, while the other nodes keep
+    SERVING_ENGINES engines, what losing it leaves. `roles` gives each engine role's role in the
+    fleet file, or the one discovery would start it in."""
+    started = dict(roles) if roles else placement_roles(nodes)
+    held: dict[str, list[str]] = {}
+    for role, node in nodes.items():
+        held.setdefault(node, []).append(role)
+    risks = []
+    for node, engines in sorted(held.items()):
+        if len(nodes) - len(engines) < SERVING_ENGINES:
+            continue
+        gone = [
+            kind
+            for kind in sorted(set(started.values()))
+            if all(nodes.get(engine) == node for engine, role in started.items() if role == kind)
+        ]
+        if gone:
+            risks.append(
+                f"losing node {node} ({', '.join(engines)}) leaves no engine that starts as "
+                f"{' or '.join(gone)}"
+            )
+    return risks
+
+
+def node_loss_note(nodes: Mapping[str, str], roles: Mapping[str, str] | None = None) -> str:
+    """How a node loss can stop the fleet with its engines on `nodes`, or "" when it cannot.
+    `roles` gives the roles the fleet file starts the engines in, or None for the ones
+    discovery would start them in."""
+    notes = []
+    if risks := node_loss_risks(nodes):
+        notes.append(
+            f"a node loss can stop serving: {'; '.join(risks)}, and the routers need "
+            f"{SERVING_ENGINES}, one prefill and one decode. Keep at least {SERVING_ENGINES} "
+            "engines off any one node"
+        )
+    if gaps := role_loss_risks(nodes, roles):
+        notes.append(
+            f"a node loss can leave a role empty: {'; '.join(gaps)}. The routers serve again "
+            "once engine monitoring moves an engine into that role, which an engine backend "
+            "with fixed roles cannot do"
+        )
+    return "; ".join(notes)
 
 
 @dataclass(frozen=True)
@@ -1118,7 +1175,7 @@ class EngineNodes:
         """The fleet's EngineNodesReady condition: its status, reason and message."""
         if not self.lost:
             message = "every engine node is Ready"
-            if note := node_loss_note(self.nodes):
+            if note := node_loss_note(self.nodes, self.roles or None):
                 message += f"; {note}"
             return True, "NodesReady", message
         parts = []
@@ -1564,6 +1621,15 @@ def _finished(job: Mapping[str, Any] | None) -> bool:
     )
 
 
+def _fresh(work: str, *names: str) -> str:
+    """The shell line that removes a gate's outputs from its attempt's work directory first.
+
+    The tools refuse to write over an output, and a resumed attempt's Job runs in the work
+    directory an earlier pod of the same attempt may have written part way: the directory is
+    the attempt's own, so what lies there is that attempt's partial output."""
+    return "rm -f -- " + " ".join(shlex.quote(f"{work}/{name}") for name in names) + "\n"
+
+
 def _empty(directory: Path) -> None:
     """Remove what an interrupted attempt wrote in its own directory, without following links."""
     for path in directory.iterdir():
@@ -1776,6 +1842,11 @@ class KubernetesDeployment:
     def cluster(self, context: StageContext | None = None) -> Cluster:
         logs = context.directory / "logs" if context is not None else self.directory / "live"
         return self._cluster(self.env, logs)
+
+    @staticmethod
+    def node_lost(cluster: Cluster, name: str) -> str:
+        """Why the node `name` is not Ready, as `node_not_ready` says, or "" when it is."""
+        return node_not_ready(cluster.get(NODE, name)) if name else ""
 
     @staticmethod
     def state_dir(context: StageContext) -> str:
@@ -2107,18 +2178,29 @@ class KubernetesDeployment:
 
     def adopt(self, previous: Mapping[str, Any]) -> bool:
         """Whether any Job an interrupted attempt recorded still exists, for the runner to
-        resume that attempt and adopt it. A recorded name another owner holds is refused."""
+        resume that attempt and adopt it. A recorded name another owner holds is refused.
+
+        A Job that finished with no pod left to read, as when its pod was deleted, holds no
+        outcome: resuming would read it again and be interrupted again on every pass. The
+        attempt then does not resume; the next one deletes its Jobs and starts its own."""
         cluster = self.cluster()
         found = False
+        where = key(previous["stage"], previous["instance"])
         for name in previous.get("jobs") or []:
             live = cluster.get(JOB, name)
             if live is None or (live.get("metadata") or {}).get("deletionTimestamp"):
                 continue
             if not controlled(self.owner(), live):
                 raise ValueError(
-                    f"Job {name}, which {key(previous['stage'], previous['instance'])} recorded, "
-                    "exists and another owner controls it; remove it"
+                    f"Job {name}, which {where} recorded, exists and another owner controls it; "
+                    "remove it"
                 )
+            if _finished(live) and not self.job_pods(cluster, live):
+                self.announce(
+                    f"{where}: Job {name} finished and no pod of it is left to read; attempt "
+                    f"{previous['attempt']} does not resume, and a new attempt starts"
+                )
+                return False
             found = True
         return found
 
@@ -2344,6 +2426,20 @@ class KubernetesDeployment:
                 if cause := never_runs(pod, scheduled=False):
                     self.remove(cluster, JOB, name)
                     raise GateFailed(here, f"Job {name}", 4, cause, context.directory / "logs")
+            if gate.node and (
+                why := self._patient(
+                    name, limit, functools.partial(self.node_lost, cluster, gate.node)
+                )
+            ):
+                # The kubelet of a lost node neither starts the pod nor reports its end, so the
+                # Job would wait out its whole time limit.
+                self.remove(cluster, JOB, name)
+                if gate.files:
+                    self.remove(cluster, CONFIG_MAP, name)
+                raise NodeLost(
+                    f"Job {name} cannot run: node {gate.node} {why}; the controller tries again "
+                    "once the node is Ready"
+                )
             if self.clock() > deadline:
                 raise GateFailed(
                     here,
@@ -3050,6 +3146,12 @@ class KubernetesDeployment:
                     identity = running
                     break
                 waiting = status.get("state", {}).get("waiting") or {}
+                if why := self.node_lost(cluster, self.node(role)):
+                    # Its pod is pinned to that node, which runs nothing new while it is lost.
+                    raise NodeLost(
+                        f"{role} cannot start: node {self.node(role)} {why}; the controller "
+                        "tries again once the node is Ready"
+                    )
                 cause = never_runs(pod, scheduled=True)
                 if cause is None and waiting.get("reason") in IMAGE_FAILURES:
                     cause = waiting.get("message", waiting["reason"])
@@ -3518,7 +3620,8 @@ fi
             context,
             "profile",
             f"mkdir -p {work}\ncp /tmp/narwhal-in/fleet.json /tmp/narwhal-in/profiling-limits.json "
-            f"{work}/\n{shlex.join(args)}\n",
+            f"{work}/\n{_fresh(work, 'profiles.json', 'profiles.samples.json')}"
+            f"{shlex.join(args)}\n",
             {"host/": work},
             {
                 "fleet.json": (json.dumps(fleet, indent=2) + "\n").encode(),
@@ -3548,7 +3651,8 @@ fi
         self.narwhal_gate(
             context,
             "calibrate",
-            f"mkdir -p {work}\ncp /tmp/narwhal-in/fleet.json {work}/\n{shlex.join(args)}\n",
+            f"mkdir -p {work}\ncp /tmp/narwhal-in/fleet.json {work}/\n"
+            f"{_fresh(work, 'first-token-calibration.json')}{shlex.join(args)}\n",
             {"host/": work},
             {"fleet.json": source.read_bytes()},
             state={_on_state(work): True},
@@ -3581,12 +3685,9 @@ fi
         fleet.setdefault("recovery", {})["state_path"] = f"{ROUTER_HOME}/router-state.json"
         _private(context.directory / "fleet.json", fleet)
         files = {"fleet.json": (context.directory / "fleet.json").read_bytes()}
-        for name, folder in (
-            ("first-token-calibration.json", calibrated),
-            ("profiles.json", profiled),
-            ("profiles.samples.json", profiled),
-        ):
-            files[name] = (folder / name).read_bytes()
+        folders = {"first-token-calibration.json": calibrated}
+        for name in ROUTER_FILES[1:]:
+            files[name] = (folders.get(name, profiled) / name).read_bytes()
             write_private(context.directory / name, files[name])
         # The work directory also holds jobs/, which the kubelet makes as root for each Job's
         # keep mount, so the gate changes the mode of its own files alone.
@@ -3615,7 +3716,7 @@ fi
         self.narwhal_gate(
             context,
             "preflight",
-            f"mkdir -p {work}\n"
+            f"mkdir -p {work}\n{_fresh(work, 'preflight-evidence.json')}"
             + shlex.join(
                 [
                     "narwhal-check",
@@ -3647,19 +3748,22 @@ fi
             found[name] = {"pod_uid": pod["metadata"]["uid"], **identity}
         return found
 
-    def router_objects(self, fleet_file: str) -> list[dict[str, Any]]:
-        """The router pair's objects on `fleet_file`, a path of the state volume, from the
-        fleet's `routers` block, and HAProxy's."""
+    def router_objects(self, fleet_file: str, files: Mapping[str, bytes]) -> list[dict[str, Any]]:
+        """The router pair's objects on `fleet_file`, a path of the state volume, and `files`,
+        the files of its directory, from the fleet's `routers` block, and HAProxy's."""
         fleet = self.fleet()
-        settings = kubernetes_objects.Routers.of(_object(self.env, ROUTERS_ENV), fleet_file)
+        settings = kubernetes_objects.Routers.of(_object(self.env, ROUTERS_ENV), fleet_file, files)
         return [*kubernetes_objects.routers(fleet, settings), *kubernetes_objects.haproxy(fleet)]
 
     def router_start(self, context: StageContext) -> Outcome:
         cluster = self.cluster(context)
         fleet_path = self._limits(context)
-        fleet = context.outputs("fleet-limits") / "fleet.json"
+        limits = context.outputs("fleet-limits")
+        fleet = limits / "fleet.json"
         engines = {role: context.product("engine_identity", role) for role in self.engines()}
-        objects = self.router_objects(fleet_path)
+        # The copies fleet-limits kept of what it wrote to the state volume.
+        files = {name: (limits / name).read_bytes() for name in ROUTER_FILES}
+        objects = self.router_objects(fleet_path, files)
         # The routers are readmitted only while their objects are the ones they run, so a
         # new Secret or router setting restarts them.
         state = {
@@ -3706,11 +3810,30 @@ fi
                 )
             self.sleep(POLL_SECONDS)
         _private(context.directory / "router.json", state)
+        self._prune_router_files(cluster, objects)
         self._router_responses(context, completion=True)
         return Outcome(
             {"router_identity": routers},
             tuple({"name": name, "host": "cluster", **value} for name, value in routers.items()),
         )
+
+    def _prune_router_files(self, cluster: Cluster, objects: Sequence[Mapping[str, Any]]) -> None:
+        """Delete the routers' fleet file ConfigMaps of earlier fleet files that no pod mounts."""
+        prefix = f"{kubernetes_objects.ROUTER_FLEET_MAP}-"
+        component = {kubernetes_objects.COMPONENT_LABEL: kubernetes_objects.ROUTER}
+        desired = [
+            item
+            for item in objects
+            if item["kind"] == "ConfigMap" and item["metadata"]["name"].startswith(prefix)
+        ]
+        live = [
+            item
+            for item in cluster.list(CONFIG_MAP, component)
+            if item["metadata"]["name"].startswith(prefix)
+        ]
+        pods = cluster.list(POD, component)
+        for deletion in kubernetes_objects.prune(self.owner(), desired, live, pods):
+            self.remove(cluster, KINDS[deletion.kind], deletion.name)
 
     def _readmit(
         self,
@@ -3888,6 +4011,11 @@ fi
             return Unobserved(recorded)
         plan = self.fabric_plan()
         edge = next(edge for edge in plan.edges() if edge.name == instance)
+        cluster = self.cluster()
+        if any(self.node_lost(cluster, host.id) for host in (edge.source, edge.destination)):
+            # No Job runs on a lost node, and no KV crosses the edge while it is lost. The
+            # route is observed again on the first pass after the node returns.
+            return Held(recorded)
         shell = JobShell(self, None)
         return {
             observation.sample.name: observation.fingerprint
@@ -4151,7 +4279,9 @@ test "$status" -eq 0 ||
             finished = any(
                 c.get("status") == "True" for t, c in _conditions(job).items() if t != "Suspended"
             )
-            if not job or finished or deployment.clock() > deadline:
+            lost = deployment.node_lost(cluster, server_gate.node or "")
+            if not job or finished or lost or deployment.clock() > deadline:
+                # On a lost node it raises NodeLost.
                 deployment.finish_gate(context, server_gate, server_name, where)
                 raise GateFailed(
                     sample.destination.host.id,

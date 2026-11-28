@@ -25,6 +25,7 @@ from narwhal.deployment.discovery import (
     fabric_address,
     model_file,
     service_url,
+    start_roles,
 )
 from narwhal.deployment.engine_launch import load_launches
 from narwhal.deployment.hosts import load_hosts
@@ -390,6 +391,58 @@ class DiscoveryTests(unittest.TestCase):
         env["NARWHAL_MODEL_SHA256"] = "7" * 64
         with self.assertRaisesRegex(ValueError, "engine-1: model-file hash differs"):
             records()
+
+    def test_four_engines_on_two_hosts_start_each_role_on_both_hosts(self):
+        # With engine 1 alone as prefill, one host held every prefill engine, and its loss
+        # left none until the routers moved one.
+        env = environment(Path("/synthetic"))
+        for node, host, gpus in ((1, 1, "0"), (2, 1, "1"), (3, 2, "0"), (4, 2, "1")):
+            env[f"NARWHAL_NODE_{node}_SSH"] = f"test@host{host}.invalid"
+            env[f"NARWHAL_NODE_{node}_SSH_PASSWORD"] = "private-test-password"
+            env[f"NARWHAL_NODE_{node}_GPU_IDS"] = gpus
+        hosts = derive_hosts(env)
+        self.assertEqual(
+            [host.roles for host in hosts][:2],
+            [("engine-1", "engine-2", "router"), ("engine-3", "engine-4")],
+        )
+        observations = {f"engine-{i}": observation(address=f"10.0.0.{i}") for i in range(1, 5)}
+        fleet, _, _, _ = build_records(hosts, env, observations, Path("/synthetic"))
+        self.assertEqual(
+            [(engine["iid"], engine["role"]) for engine in fleet["engines"]],
+            [("n1", "prefill"), ("n2", "decode"), ("n3", "prefill"), ("n4", "decode")],
+        )
+
+    def test_start_roles_put_each_role_on_two_nodes_where_the_layout_allows(self):
+        self.assertEqual(
+            start_roles([["n1", "n2"], ["n3", "n4"]]),
+            {"n1": "prefill", "n2": "decode", "n3": "prefill", "n4": "decode"},
+        )
+        # The two nodes that hold the most engines take a prefill engine each, so decode
+        # keeps two nodes too.
+        self.assertEqual(
+            start_roles([["n1", "n2"], ["n3"], ["n4"]]),
+            {"n1": "prefill", "n2": "decode", "n3": "prefill", "n4": "decode"},
+        )
+        self.assertEqual(
+            start_roles([["n1"], ["n2", "n3"], ["n4", "n5", "n6"]]),
+            {
+                "n1": "decode",
+                "n2": "prefill",
+                "n3": "decode",
+                "n4": "prefill",
+                "n5": "decode",
+                "n6": "decode",
+            },
+        )
+        # Fewer than four engines, or one node: the first engine is the one prefill engine.
+        self.assertEqual(
+            start_roles([["n1"], ["n2"], ["n3"]]),
+            {"n1": "prefill", "n2": "decode", "n3": "decode"},
+        )
+        self.assertEqual(
+            start_roles([["n1", "n2", "n3", "n4"]]),
+            {"n1": "prefill", "n2": "decode", "n3": "decode", "n4": "decode"},
+        )
 
     def test_checkpoint_records_name_no_model_file(self):
         env = environment(Path("/synthetic"))

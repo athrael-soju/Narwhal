@@ -29,7 +29,12 @@ stalled on a failed stage.
 
 The controller writes only the fleet's `status`, by a JSON patch that names the fleet's uid,
 and only when it changes. `Ready`, `Reconciling` and `Stalled` follow kstatus, so exactly one
-of them is true unless the fleet is stopped. `Stopped` reports `spec.stopped`. One condition
+of them is true unless the fleet is stopped. A fleet whose stages all passed while an engine
+node is not Ready is not `Ready`: it is `Reconciling` with reason `EngineNodeNotReady`, as its
+passes go on every resync until the node returns, and `status.engines` leaves out the engines
+on that node. Work pinned to a lost node, such as a gate Job or an engine pod's start, ends at
+once as an interrupted attempt, and a route to that node is not observed while it is lost, so
+a pass never waits on a node that runs nothing. `Stopped` reports `spec.stopped`. One condition
 per stage, typed `stage.<GROUP>/<stage>`, gives its run-record status as its reason and the
 reasons it last ran as its message. The fleet is `Stalled`, and no pass runs, while:
 
@@ -216,6 +221,8 @@ STAGE_FAILED = "StageFailed"
 NAME_REFUSED = "NameRefused"
 # Ready's reason while a failed `discover` holds the engines it stopped.
 ENGINES_STOPPED = "EnginesStopped"
+# Ready's and Reconciling's reason while every stage passed but an engine node is not Ready.
+ENGINE_NODE_NOT_READY = "EngineNodeNotReady"
 
 # A stage reports the most telling status among its instances.
 # What status.stage, the Stage column, reads once spec.stopped took effect.
@@ -525,6 +532,20 @@ def progress(
         settled,
         reached,
     )
+
+
+def _on_ready_nodes(engines: str, record: Mapping[str, Any] | None, nodes: EngineNodes) -> str:
+    """`status.engines`, "<passed>/<total>", without the engines that passed `engine-check` on
+    a node that is not Ready now: they hold no capacity until it returns."""
+    lost = {role for role, node in nodes.nodes.items() if node in nodes.lost}
+    if not lost:
+        return engines
+    passed, _, total = engines.partition("/")
+    gone = sum(
+        entry["stage"] == "engine-check" and entry["instance"] in lost and entry["status"] == PASSED
+        for entry in ((record or {}).get("stages") or {}).values()
+    )
+    return f"{max(int(passed) - gone, 0)}/{total}"
 
 
 def _same_status(desired: Mapping[str, Any], live: Mapping[str, Any]) -> bool:
@@ -1640,6 +1661,10 @@ class Controller:
             and self._ready.get(uid) == generation
             and found.settled
         )
+        # Every stage passed, but the engines of a lost node serve nothing: the fleet runs
+        # with less than it was built for until the node returns.
+        nodes = self._nodes.get(uid)
+        degraded = ready and nodes is not None and bool(nodes.lost)
         if outcome.stalled is not None:
             stalled = _condition(STALLED, True, *outcome.stalled)
             reconciling = _condition(RECONCILING, False, "Stalled", "the fleet waits for an edit")
@@ -1648,6 +1673,14 @@ class Controller:
             stalled = _condition(STALLED, False, "Stopped", "the fleet is stopped")
             reconciling = _condition(RECONCILING, False, "Stopped", "the fleet is stopped")
             ready_condition = _condition(READY, False, "Stopped", "spec.stopped is true")
+        elif degraded:
+            assert nodes is not None
+            message = nodes.condition()[2]
+            stalled = _condition(
+                STALLED, False, "Reconciling", "a pass runs every 60 seconds until the node returns"
+            )
+            reconciling = _condition(RECONCILING, True, ENGINE_NODE_NOT_READY, message)
+            ready_condition = _condition(READY, False, ENGINE_NODE_NOT_READY, message)
         elif ready:
             stalled = _condition(STALLED, False, "Ready", "every stage passed")
             reconciling = _condition(RECONCILING, False, "Ready", "every stage passed")
@@ -1677,8 +1710,10 @@ class Controller:
             gone if outcome.stopped else "spec.stopped is false",
         )
         node_conditions = []
-        if (nodes := self._nodes.get(uid)) is not None:
+        engines_count = found.engines
+        if nodes is not None:
             node_conditions.append(_condition(ENGINE_NODES_READY, *nodes.condition()))
+            engines_count = _on_ready_nodes(found.engines, record, nodes)
         now = _time(self._clock())
         conditions = _timed(
             [
@@ -1702,7 +1737,7 @@ class Controller:
             and not stopped
             and not outcome.stopped
             and outcome.not_ready != ENGINES_STOPPED,
-            "engines": "0/" + found.engines.split("/")[1] if outcome.stopped else found.engines,
+            "engines": "0/" + found.engines.split("/")[1] if outcome.stopped else engines_count,
             "stages": found.stages,
             "previousRuns": list(self._previous.get(uid, [])),
         }

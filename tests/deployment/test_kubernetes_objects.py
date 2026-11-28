@@ -127,11 +127,19 @@ def everything(target: Fleet | None = None) -> list[dict]:
     return documents + objects.haproxy(target) + objects.routers(target, router_settings())
 
 
+# The files fleet-limits leaves beside the routers' fleet file.
+ROUTER_FILES = {
+    "fleet.json": b'{"model": "m", "profiles": {"path": "profiles.json"}}\n',
+    "profiles.json": b'{"profiles": []}\n',
+}
+
+
 def router_settings(**overrides: Any) -> Routers:
     """The router settings the router golden's values describe."""
     values = ROUTER_GOLDEN["inputs"]["routers"]
     settings: dict[str, Any] = {
         "fleet_file": values["fleet"],
+        "files": ROUTER_FILES,
         "storage_class": values["storageClassName"],
         "size": values["size"],
         "args": tuple(values["args"]),
@@ -1011,12 +1019,13 @@ def without_release(document: dict) -> dict:
 
     The chart at ad38650c ran the routers with no security context, no volume check and no
     deployment status, and mounted the whole state volume; the builder adds the first three and
-    mounts only the fleet file's directory, on purpose. This drops the security contexts, the
-    scratch and deployment status volumes, the state mounts, the start script and
-    `--deployment-status`, which `test_each_router_runs_unprivileged_on_a_read_only_root`,
+    gives the router the fleet file's directory from a ConfigMap instead, on purpose. This drops
+    the security contexts, the scratch, deployment status, state and fleet file volumes and
+    mounts, the start script and `--deployment-status`, which
+    `test_each_router_runs_unprivileged_on_a_read_only_root`,
     `test_only_the_router_container_holds_the_lease_token`,
-    `test_the_router_pair_matches_the_chart` and `test_the_routers_export_the_runs_status`
-    check instead.
+    `test_the_router_pair_matches_the_chart`, `test_the_routers_export_the_runs_status` and
+    `test_a_router_pod_mounts_no_network_storage` check instead.
     """
     document = spec_only(document)
     pod = document["spec"].get("template", {}).get("spec", {})
@@ -1024,7 +1033,12 @@ def without_release(document: dict) -> dict:
         constraint["labelSelector"]["matchLabels"].pop("app.kubernetes.io/instance", None)
     if pod:
         pod.pop("securityContext", None)
-        added = (objects.TMP_VOLUME, objects.DEPLOYMENT_STATUS)
+        added = (
+            objects.TMP_VOLUME,
+            objects.DEPLOYMENT_STATUS,
+            objects.STATE_VOLUME,
+            objects.ROUTER_FLEET_VOLUME,
+        )
         pod["volumes"] = [v for v in pod["volumes"] if v["name"] not in added]
         for container in pod["containers"]:
             container.pop("securityContext", None)
@@ -1033,9 +1047,7 @@ def without_release(document: dict) -> dict:
                 at = container["command"].index("--deployment-status")
                 del container["command"][at : at + 2]
             container["volumeMounts"] = [
-                m
-                for m in container["volumeMounts"]
-                if m["name"] not in (*added, objects.STATE_VOLUME)
+                m for m in container["volumeMounts"] if m["name"] not in added
             ]
     return document
 
@@ -1362,6 +1374,10 @@ class RouterTests(unittest.TestCase):
     def test_the_router_pair_matches_the_chart(self):
         built = by_name(objects.routers(router_fleet(), router_settings()))
         rendered = by_name(ROUTER_GOLDEN["rendered"])
+        # The chart had no ConfigMap of the fleet file; the routers read the state volume.
+        [files] = [key for key in built if key[0] == "ConfigMap"]
+        self.assertEqual(files[1], router_settings().fleet_map())
+        del built[files]
         self.assertEqual(sorted(built), [("Service", "routers"), ("StatefulSet", "router")])
         self.assertEqual(sorted(built), sorted(rendered))
         for key, document in rendered.items():
@@ -1402,6 +1418,66 @@ class RouterTests(unittest.TestCase):
         self.assertEqual(Path(path).name, objects.DEPLOYMENT_STATUS_KEY)
         with self.assertRaisesRegex(ValueError, "1 MiB"):
             objects.deployment_status(router_fleet(), {"stages": ["x" * objects.INPUTS_BYTES]})
+
+    def test_a_router_pod_mounts_no_network_storage(self):
+        # A router that exits on a node cut off from an NFS server mounted `hard` hangs in the
+        # unmount, and so does the node's shutdown. The router reads the fleet file, profiles
+        # and calibration from a ConfigMap mounted where fleet-limits wrote them.
+        documents = objects.routers(router_fleet(), router_settings(storage_class="", size=""))
+        [statefulset] = [d for d in documents if d["kind"] == "StatefulSet"]
+        spec = template(statefulset)
+        self.assertEqual([v for v in spec["volumes"] if "persistentVolumeClaim" in v], [])
+        self.assertNotIn(objects.STATE_VOLUME, [v["name"] for v in spec["volumes"]])
+        [container] = spec["containers"]
+        folder = router_settings().fleet_file.rpartition("/")[0]
+        [mount] = [m for m in container["volumeMounts"] if m["name"] == objects.ROUTER_FLEET_VOLUME]
+        self.assertEqual(
+            mount,
+            {
+                "name": objects.ROUTER_FLEET_VOLUME,
+                "mountPath": f"{objects.STATE_MOUNT}/{folder}",
+                "readOnly": True,
+            },
+        )
+        command = container["command"]
+        self.assertEqual(
+            command[command.index("--fleet") + 1], f"{objects.STATE_MOUNT}/{folder}/fleet.json"
+        )
+        [volume] = [v for v in spec["volumes"] if v["name"] == objects.ROUTER_FLEET_VOLUME]
+        [files] = [d for d in documents if d["kind"] == "ConfigMap"]
+        self.assertEqual(volume["configMap"]["name"], files["metadata"]["name"])
+        self.assertEqual(
+            files["data"], {name: content.decode() for name, content in ROUTER_FILES.items()}
+        )
+        self.assertTrue(files["immutable"])
+        self.assertTrue(objects.controlled(OWNER, files))
+        self.assertEqual(policy_refusals(statefulset), [])
+        # With a storage class, the only claim is the router's own, from its claim template.
+        claimed = router_set()
+        self.assertEqual(
+            [v for v in template(claimed)["volumes"] if "persistentVolumeClaim" in v], []
+        )
+        self.assertEqual(
+            [c["metadata"]["name"] for c in claimed["spec"]["volumeClaimTemplates"]],
+            [objects.ROUTER_VOLUME],
+        )
+
+    def test_a_new_fleet_file_gets_a_new_configmap(self):
+        first = router_settings()
+        again = router_settings(files=dict(ROUTER_FILES))
+        changed = router_settings(files={**ROUTER_FILES, "profiles.json": b'{"profiles": [1]}\n'})
+        self.assertEqual(first.fleet_map(), again.fleet_map())
+        self.assertNotEqual(first.fleet_map(), changed.fleet_map())
+        self.assertRegex(first.fleet_map(), r"^router-fleet-[0-9a-f]{12}$")
+        with self.assertRaisesRegex(ValueError, "hold no fleet.json"):
+            router_settings(files={"profiles.json": b"{}"})
+        with self.assertRaisesRegex(ValueError, "not a ConfigMap key"):
+            router_settings(files={**ROUTER_FILES, "../x": b"{}"})
+        with self.assertRaisesRegex(ValueError, "1 MiB"):
+            objects.router_fleet(
+                router_fleet(),
+                router_settings(files={**ROUTER_FILES, "big.json": b"x" * objects.INPUTS_BYTES}),
+            )
 
     def test_routers_without_a_storage_class_keep_their_state_on_their_node(self):
         # A router on a network volume that its node cut off from the server cannot exit: the
@@ -1549,26 +1625,9 @@ class RouterTests(unittest.TestCase):
         [mount] = [m for m in container["volumeMounts"] if m["name"] == "narwhal-api"]
         self.assertEqual(mount["mountPath"], "/var/run/secrets/kubernetes.io/serviceaccount")
         self.assertTrue(mount["readOnly"])
-        claims = [v for v in spec["volumes"] if "persistentVolumeClaim" in v]
-        self.assertEqual(
-            [v["persistentVolumeClaim"] for v in claims],
-            [{"claimName": "narwhal-state", "readOnly": True}],
-        )
-        # The routers read only the directory that holds their fleet file, its profiles and
-        # its calibration.
-        state = [m for m in container["volumeMounts"] if m["name"] == "narwhal-state"]
-        folder = router_settings().fleet_file.rpartition("/")[0]
-        self.assertEqual(
-            state,
-            [
-                {
-                    "name": "narwhal-state",
-                    "mountPath": f"/narwhal-state/{folder}",
-                    "subPath": folder,
-                    "readOnly": True,
-                }
-            ],
-        )
+        # The routers mount no claim but their own; test_a_router_pod_mounts_no_network_storage
+        # checks the ConfigMap of their fleet file.
+        self.assertEqual([v for v in spec["volumes"] if "persistentVolumeClaim" in v], [])
         # No other derived object runs as the routers' ServiceAccount.
         for document in everything():
             if document["kind"] in ("StatefulSet", "Deployment", "Job"):
@@ -1719,9 +1778,8 @@ class RouterTests(unittest.TestCase):
         # The router labels are reserved: only the controller may apply them.
         self.assertEqual(
             policy_refusals(statefulset, f"system:serviceaccount:{chart_fixtures.NAMESPACE}:x"),
-            # Nor may anyone else run as the routers' ServiceAccount or mount the state claim
-            # the routers mount.
-            ["reserved label", "router ServiceAccount", "state claim"],
+            # Nor may anyone else run as the routers' ServiceAccount.
+            ["reserved label", "router ServiceAccount"],
         )
         # Each rule the routers keep to refuses them once broken.
         broken = {
@@ -1816,11 +1874,16 @@ class RouterTests(unittest.TestCase):
     def test_router_settings_come_from_the_fleet_spec(self):
         spec = {"storageClassName": "local-path", "size": "2Gi", "args": ["--lease-ttl", "6"]}
         self.assertEqual(
-            Routers.of(spec, "deploy/run-1/fleet.json"),
-            Routers("deploy/run-1/fleet.json", "local-path", "2Gi", ("--lease-ttl", "6")),
+            Routers.of(spec, "deploy/run-1/fleet.json", ROUTER_FILES),
+            Routers(
+                "deploy/run-1/fleet.json", ROUTER_FILES, "local-path", "2Gi", ("--lease-ttl", "6")
+            ),
         )
         self.assertEqual(
-            Routers.of({"storageClassName": "a", "size": "1Gi"}, "deploy/r/f.json").args, ()
+            Routers.of(
+                {"storageClassName": "a", "size": "1Gi"}, "deploy/r/f.json", {"f.json": b"{}"}
+            ).args,
+            (),
         )
 
     def test_router_settings_that_cannot_run_the_pair_are_refused(self):
@@ -1975,7 +2038,11 @@ class RouterTests(unittest.TestCase):
         deletions = objects.prune(OWNER, [], live)
         self.assertEqual(
             [(d.kind, d.name) for d in deletions],
-            [("StatefulSet", "router"), ("Service", "routers")],
+            [
+                ("StatefulSet", "router"),
+                ("Service", "routers"),
+                ("ConfigMap", router_settings().fleet_map()),
+            ],
         )
         for deletion in deletions:
             self.assertEqual(deletion.options()["propagationPolicy"], "Background")
