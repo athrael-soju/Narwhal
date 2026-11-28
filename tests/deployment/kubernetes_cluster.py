@@ -3686,6 +3686,9 @@ class Rig:
                 ).encode()
             elif kind == "key-check":
                 files[name] = json.dumps(self.key_hmacs(entry)).encode()
+            elif kind == "model-fetch":
+                staged = {"tree_sha256": TREE, "status_sha256": "0" * 64, "action": "staged"}
+                files[name] = json.dumps(staged).encode()
             elif name == "verify/":
                 files["verify/identity.json"] = b"{}"
             elif name == "host/":

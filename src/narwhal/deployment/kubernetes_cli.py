@@ -353,6 +353,8 @@ _FIELDS = (
     "NARWHAL_MODEL_TREE_SHA256",
     "NARWHAL_MODEL_PATH",
     "NARWHAL_MODEL_SHA256",
+    *fleet_resource.FETCH_VARIABLES,
+    fleet_resource.MODEL_TOKEN_SECRET_ENV,
     target.MODEL_VOLUME,
     target.GPU_RESOURCE,
     target.RDMA_RESOURCE,
@@ -402,7 +404,7 @@ def build(env: Mapping[str, str], *, until: str | None = None) -> Built:
         for name in target.RETIRED
         if name in env
     )
-    for check in (api_key_secret, target.control_token_secret):
+    for check in (api_key_secret, target.control_token_secret, target.model_token_secret):
         try:
             check(env)
         except ValueError as error:
@@ -432,6 +434,13 @@ def build(env: Mapping[str, str], *, until: str | None = None) -> Built:
         else:
             problems.append(f"NARWHAL_MODEL_PATH must lie in the model volume, {MODEL_MOUNT}")
     _put(model, "fileSha256", env.get("NARWHAL_MODEL_SHA256"))
+    fetch: dict[str, Any] = {}
+    for name, key in fleet_resource.FETCH_FIELDS.items():
+        _put(fetch, key, env.get(name))
+    if reference := env.get(fleet_resource.MODEL_TOKEN_SECRET_ENV):
+        secret, _, key = reference.partition("/")
+        fetch["tokenSecret"] = {"name": secret, "key": key}
+    _put(model, "fetch", fetch)
     engines: dict[str, Any] = {}
     _put(engines, "image", env.get("NARWHAL_ENGINE_IMAGE"))
     _put(engines, "model", model)

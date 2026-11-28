@@ -122,6 +122,22 @@ def full_fleet() -> dict:
     return document
 
 
+# The model stage's sources: a Hub repository at a commit, and an S3-compatible bucket.
+FETCHES = (
+    {
+        "source": "hf://example/tiny",
+        "revision": "a" * 40,
+        "endpoint": "https://hub.example.com",
+        "tokenSecret": {"name": "model-token", "key": "token"},
+    },
+    {
+        "source": "s3://models/tiny",
+        "endpoint": "https://store.example.com/s3",
+        "region": "eu-west-1",
+    },
+)
+
+
 def changed(change: Callable[[dict], object]) -> dict:
     """`fleet()` after `change` edits it in place."""
     document = copy.deepcopy(fleet())

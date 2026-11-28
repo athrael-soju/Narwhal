@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..contracts import API_GROUP as GROUP
-from . import fabric
+from . import fabric, model_fetch
 from .deploy import CALIBRATION, MARGIN, PROFILE, SLO
 from .kubernetes_graph import KUBERNETES_GRAPH
 from .launch_engine.kubernetes import (
@@ -102,6 +102,18 @@ FABRIC_IMAGE_ENV = "NARWHAL_KUBERNETES_FABRIC_IMAGE"
 ROUTERS_ENV = "NARWHAL_KUBERNETES_ROUTERS"
 # The Secret and key of the routers' control token, as <secret name>/<key>.
 CONTROL_TOKEN_SECRET_ENV = "NARWHAL_KUBERNETES_CONTROL_TOKEN_SECRET"
+# The Secret and key that hold the model fetch's token, as `<name>/<key>`.
+MODEL_TOKEN_SECRET_ENV = "NARWHAL_KUBERNETES_MODEL_TOKEN_SECRET"
+# The variable each field of spec.engines.model.fetch sets. On SSH hosts the same variables
+# come from the inputs file, with NARWHAL_MODEL_SOURCE_TOKEN_ENV naming the token's variable
+# in place of tokenSecret.
+FETCH_FIELDS = {
+    model_fetch.SOURCE_ENV: "source",
+    model_fetch.REVISION_ENV: "revision",
+    model_fetch.ENDPOINT_ENV: "endpoint",
+    model_fetch.REGION_ENV: "region",
+}
+FETCH_VARIABLES = tuple(FETCH_FIELDS)
 # The engines hold their key, so the control token in the same Secret key would let an engine
 # change the fleet.
 SHARED_SECRET = (
@@ -125,7 +137,7 @@ LAUNCH_REFUSED = (
     r"^NARWHAL_(NODE_[0-9]+_)?("
     r"KUBERNETES_.*|KUBECTL|HELM|ENGINE_(IMAGE|MODEL_NAME|PORT|LAUNCH_CONFIG)|ATTEST_PORT"
     r"|KV_SIDE_CHANNEL_PORT|UCX_TCP_PORT_RANGE"
-    r"|MODEL_(TREE_SHA256|PATH|SHA256|DIR)|URL|ATTESTATION_URL|IP|FABRIC_.*|RDMA_.*"
+    r"|MODEL_(TREE_SHA256|PATH|SHA256|DIR|SOURCE(_.*)?)|URL|ATTESTATION_URL|IP|FABRIC_.*|RDMA_.*"
     r"|RUN_DIR|ROUTER_.*|TTFT_S|TPOT_S|FIRST_TOKEN_MARGIN_S|PROFILE_.*|CALIBRATION_.*"
     r"|STAGE_.*|TRIAL_.*|SSH.*|HOSTS|FLEET|LAUNCH_CONFIG|WHEEL.*|REQUIREMENTS.*|TOOLS_COMMIT"
     r"|DEPLOYMENT_.*|ROLE|POD_.*|NODE_NAME"
@@ -473,6 +485,66 @@ def _ports(description: str, *, required: bool) -> dict:
     )
 
 
+_SECRET_KEY = r"^[-._A-Za-z0-9]+$"
+
+_FETCH = _object(
+    "Where the model stage fetches the checkpoint from, before discovery. The stage writes the "
+    "tree into the model volume, and runs again when a field here or treeSha256 changes. "
+    "Leave it out to stage the checkpoint by hand.",
+    {
+        "source": _string(
+            "hf://<owner>/<name> for a Hugging Face Hub model repository, or "
+            "s3://<bucket>/<prefix> for the objects under a prefix of an S3-compatible bucket. "
+            "On SSH hosts, an absolute workstation path or host:<path> on every engine host "
+            "too",
+            1024,
+            min_length=1,
+            pattern=r"^(hf://[A-Za-z0-9][A-Za-z0-9._/-]*"
+            r"|s3://[a-z0-9][a-z0-9.-]*[a-z0-9](/[^\x00-\x1f\x7f-\x9f]*)?"
+            r"|(host:|file://)?/[^\x00-\x1f\x7f-\x9f]+)$",
+        ),
+        "revision": _string(
+            "For an hf:// source, the full 40-character commit hash to fetch. A branch or tag "
+            "can move, so neither is accepted",
+            40,
+            pattern=r"^[0-9a-f]{40}$",
+        ),
+        "endpoint": _string(
+            "The service's https URL, for a Hub mirror or an S3-compatible store other than "
+            "AWS. Defaults to https://huggingface.co, or the AWS endpoint of region",
+            512,
+            pattern=r"^https://[^\s/?#\x00-\x1f\x7f-\x9f]+(/[^\s?#\x00-\x1f\x7f-\x9f]*)?$",
+        ),
+        "region": _string(
+            "For an s3:// source, the bucket's region, which signs each request. Defaults to "
+            "us-east-1",
+            32,
+            pattern=r"^[a-z0-9-]+$",
+        ),
+        "tokenSecret": _object(
+            "The Secret that holds the access token: a Hub token, or <access key "
+            "ID>:<secret access key>[:<session token>] for object storage. Only the model Job "
+            "reads it",
+            {
+                "name": _string("The Secret's name", 253, pattern=_DNS_SUBDOMAIN),
+                "key": _string("The key in the Secret", 253, pattern=_SECRET_KEY),
+            },
+            required=["name", "key"],
+        ),
+    },
+    required=["source"],
+    rules=[
+        _rule(
+            "self.source.startsWith('hf://') == has(self.revision)",
+            "set revision for an hf:// source, and only for one",
+        ),
+        _rule(
+            "!has(self.region) || self.source.startsWith('s3://')",
+            "set region only for an s3:// source",
+        ),
+    ],
+)
+
 _NODE = _object(
     "One engine: the node its pod runs on, in role order, so the first entry is engine-1. "
     "Two engines may share a node, each with its own ports.",
@@ -521,6 +593,7 @@ _ENGINES = _object(
                     rules=[_rule("!" + _matches(_DOT_SEGMENT), "must not hold a . or .. segment")],
                 ),
                 "fileSha256": _string("The model file's SHA-256", 64, pattern=_SHA256),
+                "fetch": _FETCH,
             },
             required=["name", "treeSha256"],
             rules=[
@@ -1122,6 +1195,14 @@ def spec_env(fleet: Mapping[str, Any], *, state_claim: str, policy: VolumePolicy
     if model.get("file"):
         env["NARWHAL_MODEL_PATH"] = f"{MODEL_MOUNT}/{model['file']}"
     _set(env, "NARWHAL_MODEL_SHA256", model, "fileSha256")
+    fetch = _block(model, "fetch")
+    for name, field in FETCH_FIELDS.items():
+        _set(env, name, fetch, field)
+    token_secret = _block(fetch, "tokenSecret")
+    if token_secret:
+        env[MODEL_TOKEN_SECRET_ENV] = (
+            f"{token_secret.get('name', '')}/{token_secret.get('key', '')}"
+        )
     if "modelVolume" in engines:
         check_model_volume(fleet, policy)
         env[MODEL_VOLUME_ENV] = json.dumps(model_volume(engines), sort_keys=True)
@@ -1203,6 +1284,9 @@ def spec_env(fleet: Mapping[str, Any], *, state_claim: str, policy: VolumePolicy
 # every NARWHAL_ variable it does not claim under `discovery`.
 VARIABLE_FACTS: tuple[tuple[str, str | None], ...] = (
     (NAMESPACE_ENV, "cluster"),
+    *((name, "model") for name in FETCH_VARIABLES),
+    # Rotating the token changes no file, so its Secret is no input.
+    (MODEL_TOKEN_SECRET_ENV, None),
     (FLEET_UID_ENV, "cluster"),
     (API_KEY_SECRET_ENV, "credential"),
     (CONTROL_TOKEN_SECRET_ENV, "control_credential"),
@@ -1238,6 +1322,10 @@ NODE_FIELDS = {
     **{name: f"ports.{field}" for field, name in PORT_FIELDS},
 }
 SHARED_FIELDS = {
+    **{
+        name.removeprefix("NARWHAL_"): f"spec.engines.model.fetch.{field}"
+        for name, field in FETCH_FIELDS.items()
+    },
     "ENGINE_IMAGE": "spec.engines.image",
     "ENGINE_MODEL_NAME": "spec.engines.model.name",
     "MODEL_TREE_SHA256": "spec.engines.model.treeSha256",

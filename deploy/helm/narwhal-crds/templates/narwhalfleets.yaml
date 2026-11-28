@@ -11,7 +11,7 @@ metadata:
     helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
   annotations:
     "helm.sh/resource-policy": "keep"
-    "narwhal.example.com/schema-sha256": "45a1232abcf6b06f723203b0cacc07ed9b50d23a3425580084340ff2e65e2111"
+    "narwhal.example.com/schema-sha256": "b778ea970bf19c9314d0a3de396805b475c8d798d3b4b420397230d33a1b7711"
 spec:
   group: "narwhal.example.com"
   names:
@@ -99,6 +99,55 @@ spec:
                           description: "The model file's SHA-256"
                           maxLength: 64
                           pattern: "^[0-9a-f]{64}$"
+                        fetch:
+                          type: "object"
+                          description: "Where the model stage fetches the checkpoint from, before discovery. The stage writes the tree into the model volume, and runs again when a field here or treeSha256 changes. Leave it out to stage the checkpoint by hand."
+                          properties:
+                            source:
+                              type: "string"
+                              description: "hf://<owner>/<name> for a Hugging Face Hub model repository, or s3://<bucket>/<prefix> for the objects under a prefix of an S3-compatible bucket. On SSH hosts, an absolute workstation path or host:<path> on every engine host too"
+                              maxLength: 1024
+                              minLength: 1
+                              pattern: "^(hf://[A-Za-z0-9][A-Za-z0-9._/-]*|s3://[a-z0-9][a-z0-9.-]*[a-z0-9](/[^\\x00-\\x1f\\x7f-\\x9f]*)?|(host:|file://)?/[^\\x00-\\x1f\\x7f-\\x9f]+)$"
+                            revision:
+                              type: "string"
+                              description: "For an hf:// source, the full 40-character commit hash to fetch. A branch or tag can move, so neither is accepted"
+                              maxLength: 40
+                              pattern: "^[0-9a-f]{40}$"
+                            endpoint:
+                              type: "string"
+                              description: "The service's https URL, for a Hub mirror or an S3-compatible store other than AWS. Defaults to https://huggingface.co, or the AWS endpoint of region"
+                              maxLength: 512
+                              pattern: "^https://[^\\s/?#\\x00-\\x1f\\x7f-\\x9f]+(/[^\\s?#\\x00-\\x1f\\x7f-\\x9f]*)?$"
+                            region:
+                              type: "string"
+                              description: "For an s3:// source, the bucket's region, which signs each request. Defaults to us-east-1"
+                              maxLength: 32
+                              pattern: "^[a-z0-9-]+$"
+                            tokenSecret:
+                              type: "object"
+                              description: "The Secret that holds the access token: a Hub token, or <access key ID>:<secret access key>[:<session token>] for object storage. Only the model Job reads it"
+                              properties:
+                                name:
+                                  type: "string"
+                                  description: "The Secret's name"
+                                  maxLength: 253
+                                  pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
+                                key:
+                                  type: "string"
+                                  description: "The key in the Secret"
+                                  maxLength: 253
+                                  pattern: "^[-._A-Za-z0-9]+$"
+                              required:
+                                - "name"
+                                - "key"
+                          required:
+                            - "source"
+                          x-kubernetes-validations:
+                            - rule: "self.source.startsWith('hf://') == has(self.revision)"
+                              message: "set revision for an hf:// source, and only for one"
+                            - rule: "!has(self.region) || self.source.startsWith('s3://')"
+                              message: "set region only for an s3:// source"
                       required:
                         - "name"
                         - "treeSha256"
@@ -370,7 +419,7 @@ spec:
                             maxLength: 128
                             pattern: "^NARWHAL_[A-Z0-9_]+$"
                             x-kubernetes-validations:
-                              - rule: "!self.matches(r'^NARWHAL_(NODE_[0-9]+_)?(KUBERNETES_.*|KUBECTL|HELM|ENGINE_(IMAGE|MODEL_NAME|PORT|LAUNCH_CONFIG)|ATTEST_PORT|KV_SIDE_CHANNEL_PORT|UCX_TCP_PORT_RANGE|MODEL_(TREE_SHA256|PATH|SHA256|DIR)|URL|ATTESTATION_URL|IP|FABRIC_.*|RDMA_.*|RUN_DIR|ROUTER_.*|TTFT_S|TPOT_S|FIRST_TOKEN_MARGIN_S|PROFILE_.*|CALIBRATION_.*|STAGE_.*|TRIAL_.*|SSH.*|HOSTS|FLEET|LAUNCH_CONFIG|WHEEL.*|REQUIREMENTS.*|TOOLS_COMMIT|DEPLOYMENT_.*|ROLE|POD_.*|NODE_NAME|.*(SECRET|PASSWORD|PASSWD|CREDENTIAL|APIKEY).*|(.*_)?(TOKENS?|KEYS?|CREDS)(_.*)?)$')"
+                              - rule: "!self.matches(r'^NARWHAL_(NODE_[0-9]+_)?(KUBERNETES_.*|KUBECTL|HELM|ENGINE_(IMAGE|MODEL_NAME|PORT|LAUNCH_CONFIG)|ATTEST_PORT|KV_SIDE_CHANNEL_PORT|UCX_TCP_PORT_RANGE|MODEL_(TREE_SHA256|PATH|SHA256|DIR|SOURCE(_.*)?)|URL|ATTESTATION_URL|IP|FABRIC_.*|RDMA_.*|RUN_DIR|ROUTER_.*|TTFT_S|TPOT_S|FIRST_TOKEN_MARGIN_S|PROFILE_.*|CALIBRATION_.*|STAGE_.*|TRIAL_.*|SSH.*|HOSTS|FLEET|LAUNCH_CONFIG|WHEEL.*|REQUIREMENTS.*|TOOLS_COMMIT|DEPLOYMENT_.*|ROLE|POD_.*|NODE_NAME|.*(SECRET|PASSWORD|PASSWD|CREDENTIAL|APIKEY).*|(.*_)?(TOKENS?|KEYS?|CREDS)(_.*)?)$')"
                                 message: "another field of the fleet sets this variable, or it names a credential, which belongs in engines.apiKeySecret or controlTokenSecret"
                           value:
                             type: "string"
@@ -639,6 +688,11 @@ spec:
                           description: "The access stage's limit"
                           minimum: 1
                           maximum: 604800
+                        model:
+                          type: "integer"
+                          description: "The model stage's limit"
+                          minimum: 1
+                          maximum: 604800
                         discover:
                           type: "integer"
                           description: "The discover stage's limit"
@@ -740,6 +794,7 @@ spec:
                   maxLength: 63
                   enum:
                     - "access"
+                    - "model"
                     - "discover"
                     - "engine-prepare"
                     - "install"
@@ -836,7 +891,7 @@ spec:
                       - "lastTransitionTime"
                       - "reason"
                       - "message"
-                  maxItems: 25
+                  maxItems: 26
                   x-kubernetes-list-type: "map"
                   x-kubernetes-list-map-keys:
                     - "type"
@@ -857,6 +912,25 @@ spec:
                   description: "Each stage's instances"
                   properties:
                     access:
+                      type: "object"
+                      description: "One stage's instances"
+                      properties:
+                        passed:
+                          type: "integer"
+                          description: "Instances that passed"
+                          minimum: 0
+                          maximum: 1000000
+                        total:
+                          type: "integer"
+                          description: "Instances the stage runs"
+                          minimum: 0
+                          maximum: 1000000
+                        lastPassedTime:
+                          type: "string"
+                          description: "When an instance last passed"
+                          maxLength: 64
+                          format: "date-time"
+                    model:
                       type: "object"
                       description: "One stage's instances"
                       properties:

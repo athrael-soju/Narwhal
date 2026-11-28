@@ -1109,6 +1109,11 @@ def policy_refusals(
         and labels.get(fleet_resource.GATE_LABEL) in objects.HOST_NETWORK_KINDS
     )
     host_network_allowed = engine or host_network_gate
+    model_writer = (
+        component == "gate"
+        and controlled
+        and labels.get(fleet_resource.GATE_LABEL) in objects.MODEL_WRITE_KINDS
+    )
     containers = [
         *spec["containers"],
         *spec.get("initContainers", []),
@@ -1221,7 +1226,8 @@ def policy_refusals(
             v["name"] != model or "csi" not in v or model_volume_allowed(v, allowed)
             for v in volumes
         ),
-        "model read-only": all(
+        "model read-only": model_writer
+        or all(
             m["name"] != model or m.get("readOnly")
             for c in containers
             for m in c.get("volumeMounts", [])

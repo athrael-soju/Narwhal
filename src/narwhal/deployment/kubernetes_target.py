@@ -82,12 +82,13 @@ from . import (
     install,
     kubernetes_gate,
     kubernetes_objects,
+    model_fetch,
     remote,
     run_record,
 )
 from .deploy import InputError, settings
 from .deploy import recovery_url as recovery_url
-from .deploy_graph import CACHE_CAPTURE, EDGE, ENGINE, GROUP, TRANSFER_MEASUREMENT
+from .deploy_graph import CACHE_CAPTURE, EDGE, ENGINE, GROUP, MODEL_FETCH, TRANSFER_MEASUREMENT
 from .engine_launch import load_launches
 from .fleet_resource import (
     CONTROL_TOKEN_SECRET_ENV,
@@ -95,6 +96,7 @@ from .fleet_resource import (
     FLEET_UID_ENV,
     HAPROXY_ENV,
     HAPROXY_IMAGE_ENV,
+    MODEL_TOKEN_SECRET_ENV,
     ROUTERS_ENV,
     VolumePolicy,
     check_model_volume,
@@ -233,6 +235,7 @@ JOB_SECONDS = {
     "preflight": 1800,
     "router-check": 600,
     "key-check": 300,
+    "model-fetch": 21600,
 }
 GRACE_SECONDS = 120
 POLL_SECONDS = 2.0
@@ -737,6 +740,8 @@ class Gate:
     state: Mapping[str, bool] = field(default_factory=dict)
     # A fabric sample over TCP, which holds no RDMA device.
     tcp: bool = False
+    # The model Job writes its model volume.
+    model_writes: bool = False
 
 
 @dataclass(frozen=True)
@@ -1196,6 +1201,37 @@ def control_token_secret(env: Mapping[str, str]) -> dict[str, str]:
     return {"name": name, "key": key}
 
 
+def model_token_secret(env: Mapping[str, str]) -> dict[str, str] | None:
+    """The Secret and key that hold the model fetch's token, or None for a source without one.
+
+    Only the model Job reads the token, from the Secret: the runner never holds it.
+    """
+    value = env.get(MODEL_TOKEN_SECRET_ENV, "")
+    if not value:
+        return None
+    name, _, key = value.partition("/")
+    if not DNS_NAME.fullmatch(name) or len(name) > 253 or not FILE_KEY.fullmatch(key):
+        raise ValueError(
+            f"set {MODEL_TOKEN_SECRET_ENV} to <secret name>/<key>, the Secret that holds the "
+            "model token: spec.engines.model.fetch.tokenSecret"
+        )
+    return {"name": name, "key": key}
+
+
+def model_source(env: Mapping[str, str]) -> model_fetch.Source | None:
+    """The source the model Job fetches from, or None when the fleet names none. Raises
+    `ValueError` for a source a Job cannot reach: a path is on SSH hosts only."""
+    found = model_fetch.source({k: v for k, v in env.items() if k != model_fetch.TOKEN_ENV})
+    if found is not None and found.kind not in (model_fetch.HUB, model_fetch.OBJECT):
+        raise ValueError(
+            "spec.engines.model.fetch.source: a Kubernetes fleet fetches from hf:// or s3://; "
+            "stage a checkpoint at a path in the model volume by hand"
+        )
+    if found is None and env.get(MODEL_TOKEN_SECRET_ENV):
+        raise ValueError("spec.engines.model.fetch.tokenSecret needs a source")
+    return found
+
+
 def fact_of(name: str) -> str | None:
     """The input fact a variable belongs to, or None for a variable that is no input."""
     if not name.startswith("NARWHAL_") or _NOT_INPUTS.fullmatch(name) or name in SSH_ONLY:
@@ -1376,7 +1412,7 @@ def inputs(env: Mapping[str, str], *, policy: VolumePolicy | None = None) -> dic
             continue
         if name == ROUTERS_ENV and "storageClassName" in block and "size" not in block:
             problems.append(f"{ROUTERS_ENV}: {fleet_resource.ROUTER_CLAIM_SIZE}")
-    for check in (api_key_secret, run_as, sidecar_user, control_token_secret):
+    for check in (api_key_secret, run_as, sidecar_user, control_token_secret, model_token_secret):
         try:
             check(env)
         except ValueError as error:
@@ -1426,6 +1462,16 @@ def inputs(env: Mapping[str, str], *, policy: VolumePolicy | None = None) -> dic
         problems.append(str(error))
     if not env.get("NARWHAL_ENGINE_MODEL_NAME"):
         problems.append("set NARWHAL_ENGINE_MODEL_NAME to the served model name")
+    fetched = None
+    try:
+        fetched = model_source(env)
+    except ValueError as error:
+        problems.append(fleet_resource.fleet_terms(str(error)))
+    if (
+        fetched is not None
+        and len({discovery.value(env, _node(r), "MODEL_TREE_SHA256") for r in nodes}) > 1
+    ):
+        problems.append("the model stage stages one tree; set one treeSha256 for every engine")
     if problems:
         raise InputError(list(dict.fromkeys(problems)))
     facts: dict[str, dict[str, str]] = {
@@ -1436,6 +1482,9 @@ def inputs(env: Mapping[str, str], *, policy: VolumePolicy | None = None) -> dic
         if fact is not None:
             facts[fact][name] = value
     facts["revision"] = {"source": provenance.source_digest()}
+    if fetched is not None:
+        # The Job fetches the tree of this digest, so a new digest fetches again.
+        facts["model"]["NARWHAL_MODEL_TREE_SHA256"] = env.get("NARWHAL_MODEL_TREE_SHA256", "")
     sources = {"revision": "the installed package"}
     return {
         name: Input.value(values, sources.get(name, "the fleet")) for name, values in facts.items()
@@ -1642,6 +1691,7 @@ class KubernetesDeployment:
     def runner(self) -> KeyedRunner:
         actions = {
             "access": self.access,
+            "model": self.model,
             "discover": self.discover,
             "engine-prepare": self.engine_prepare,
             "install": self.install,
@@ -1871,6 +1921,7 @@ class KubernetesDeployment:
             env = self.env
             secret = api_key_secret(env)
             control = control_token_secret(env)
+            fetch_token = model_token_secret(env)
             haproxy = _object(env, HAPROXY_ENV)
             self._fleet = kubernetes_objects.Fleet(
                 self.owner(),
@@ -1889,6 +1940,13 @@ class KubernetesDeployment:
                 engine_account=env.get(ENGINE_ACCOUNT) or None,
                 rdma_resource=env.get(RDMA_RESOURCE) or None,
                 model_volume=json.loads(env[MODEL_VOLUME]),
+                model_token=(
+                    kubernetes_objects.ApiKey(
+                        model_fetch.JOB_TOKEN, fetch_token["name"], fetch_token["key"]
+                    )
+                    if fetch_token
+                    else None
+                ),
                 cluster_domain=str(haproxy.get("clusterDomain", "cluster.local")),
                 haproxy_replicas=int(
                     haproxy.get("replicas")
@@ -2136,6 +2194,7 @@ class KubernetesDeployment:
             run=run,
             state=dict(gate.state),
             tcp=gate.tcp,
+            model_writes=gate.model_writes,
         )
 
     def start_gates(
@@ -2406,6 +2465,64 @@ class KubernetesDeployment:
             raise GateFailed(
                 "cluster", "access", 1, "; ".join(problems), context.directory / "access.json"
             )
+
+    # model
+
+    def model(self, context: StageContext) -> None:
+        """Fetch the checkpoint into the model volume with one model Job, or one on each engine
+        node for a hostPath volume, which each node holds apart.
+
+        The Job runs the controller's image as the controller's user, like every gate in it, and
+        is the one workload that mounts the model volume read-write. It reads the token from the
+        Secret the fleet names; the runner never holds it. A volume that already holds the tree
+        is kept.
+        """
+        found = model_source(self.env)
+        assert found is not None
+        volume = json.loads(self.env[MODEL_VOLUME])
+        expected = discovery.expected_tree(self.env, _node(self.engines()[0]))
+        request = {"tree_sha256": expected, "source": model_fetch.source_fields(found)}
+        nodes: list[str | None] = [None]
+        if "hostPath" in volume:
+            nodes = [*sorted({self.node(role) for role in self.engines()})]
+        archive = {
+            kubernetes_gate.INPUTS: kubernetes_gate.pack(
+                {"model.json": json.dumps(request).encode()}
+            )
+        }
+        gates = []
+        for index, node in enumerate(nodes):
+            out = f"/tmp/narwhal-out/staged-{index}.json"
+            command = [
+                "python",
+                "-m",
+                "narwhal.deployment.model_fetch",
+                "volume",
+                "--spec",
+                "/tmp/narwhal-in/model.json",
+                "--root",
+                MODEL,
+                "--out",
+                out,
+            ]
+            gates.append(
+                Gate(
+                    "model-fetch",
+                    node or "model",
+                    _gate_command(
+                        inputs=True, returns={f"staged-{index}.json": out}, command=command
+                    ),
+                    node=node,
+                    files=archive,
+                    model_volume=volume,
+                    model_writes=True,
+                )
+            )
+        results = self.gates(context, gates)
+        for result in results:
+            for name, data in result.files.items():
+                staged = gate_json(result, data, name)
+                self.announce(f"model: {staged['action']} the checkpoint {staged['tree_sha256']}")
 
     # discover
 
@@ -4067,6 +4184,8 @@ class Topology:
             return cache_capture(backend) is not None
         if capability == TRANSFER_MEASUREMENT:
             return transfer_measurement(backend) is not None
+        if capability == MODEL_FETCH:
+            return model_fetch.enabled(self.deployment.env)
         raise ValueError(f"the Kubernetes topology has no capability {capability}")
 
     def related(self, relation: str, instance: str) -> Sequence[str]:

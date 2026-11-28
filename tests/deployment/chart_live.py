@@ -269,6 +269,9 @@ def _gate(kind: str, **fields: Any) -> objects.GateJob:
         settings["node"] = "node-a"
     if kind in objects.HOST_NETWORK_KINDS:
         settings["host_network"] = True
+    if kind in objects.MODEL_WRITE_KINDS:
+        # The model Job writes the model volume, as the model stage makes it.
+        settings.update(model_volume=CLAIM, model_writes=True)
     settings.update(fields)
     return objects.GateJob(**settings)
 
@@ -575,6 +578,7 @@ def refused(release: str, namespace: str = "example") -> dict[str, Case]:
         ),
         "Job",
     )
+    writer = made_by(_pod("gate", None, _model(CLAIM, False), **gate), "Job")
     cases: dict[str, Case] = {
         "host network, unlabelled": pod(_plain(hostNetwork=True), HOST),
         "host network, router": Case(_pod("router", "router", _plain(hostNetwork=True)), HOST),
@@ -712,6 +716,10 @@ def refused(release: str, namespace: str = "example") -> dict[str, Case]:
             "volume data",
         ),
         "a writable model volume": Case(_pod("model", None, _model(CLAIM, False)), "read-only"),
+        # Only the model-fetch gate writes the model volume, not another gate of the controller.
+        "a writable model volume, a preflight gate's pod": Case(
+            writer.document, "read-only", writer.user
+        ),
     }
     # The controller's own Jobs mount only directories of the state claim, by subPath.
     root = objects.job(_fleet(), _gate("state", name="state-root"))
@@ -774,6 +782,15 @@ def forged(release: str) -> dict[str, Case]:
             _workload("StatefulSet", "engine-x", engine, _plain(hostNetwork=True)), HOST
         ),
         "a pod with the gate label": Case(_pod("gate", objects.GATE, _plain()), reserved),
+        "a model-fetch gate's pod that writes the model volume": Case(
+            _pod(
+                "model-writer",
+                None,
+                _model(CLAIM, False),
+                **objects.labels(objects.GATE, gate=objects.MODEL_WRITE_KINDS[0]),
+            ),
+            "read-only",
+        ),
         "a checkpoint step with CHOWN and FOWNER": Case(
             _pod(
                 "checkpoint",

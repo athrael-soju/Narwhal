@@ -136,6 +136,14 @@ A field marked Yes is required whenever the field that holds it is set.
 | `spec.engines.model.treeSha256` | string | Yes | The checkpoint's model_tree_sha256. At most 64 characters. |
 | `spec.engines.model.file` | string |  | For an engine that serves one model file, its path in the model volume. At most 1024 characters. API server rule: must not hold a . or .. segment. |
 | `spec.engines.model.fileSha256` | string |  | The model file's SHA-256. At most 64 characters. |
+| `spec.engines.model.fetch` | object |  | Where the model stage fetches the checkpoint from, before discovery. The stage writes the tree into the model volume, and runs again when a field here or treeSha256 changes. Leave it out to stage the checkpoint by hand. API server rule: set revision for an hf:// source, and only for one. API server rule: set region only for an s3:// source. |
+| `spec.engines.model.fetch.source` | string | Yes | hf://<owner>/<name> for a Hugging Face Hub model repository, or s3://<bucket>/<prefix> for the objects under a prefix of an S3-compatible bucket. On SSH hosts, an absolute workstation path or host:<path> on every engine host too. 1 to 1024 characters. |
+| `spec.engines.model.fetch.revision` | string |  | For an hf:// source, the full 40-character commit hash to fetch. A branch or tag can move, so neither is accepted. At most 40 characters. |
+| `spec.engines.model.fetch.endpoint` | string |  | The service's https URL, for a Hub mirror or an S3-compatible store other than AWS. Defaults to https://huggingface.co, or the AWS endpoint of region. At most 512 characters. |
+| `spec.engines.model.fetch.region` | string |  | For an s3:// source, the bucket's region, which signs each request. Defaults to us-east-1. At most 32 characters. |
+| `spec.engines.model.fetch.tokenSecret` | object |  | The Secret that holds the access token: a Hub token, or <access key ID>:<secret access key>[:<session token>] for object storage. Only the model Job reads it. |
+| `spec.engines.model.fetch.tokenSecret.name` | string | Yes | The Secret's name. At most 253 characters. |
+| `spec.engines.model.fetch.tokenSecret.key` | string | Yes | The key in the Secret. At most 253 characters. |
 | `spec.engines.modelVolume` | object | Yes | The volume that serves the staged checkpoint to every engine pod, read-only. Set exactly one source. API server rule: set exactly one of persistentVolumeClaim, hostPath, nfs, csi. |
 | `spec.engines.modelVolume.persistentVolumeClaim` | object |  | A PersistentVolumeClaim in the fleet's namespace. |
 | `spec.engines.modelVolume.persistentVolumeClaim.claimName` | string | Yes | The claim's name. At most 253 characters. |
@@ -213,7 +221,7 @@ A field marked Yes is required whenever the field that holds it is set.
 | `spec.timeouts.defaultSeconds` | integer |  | Every stage's limit. From 1 to 604800. |
 | `spec.timeouts.stages` | object |  | One stage's limit, by stage name. |
 | `spec.timeouts.stages.<stage>` | integer |  | The stage's limit, for each stage by name. From 1 to 604800. |
-| `spec.until` | string |  | The last stage to run; every stage by default. One of `access`, `discover`, `engine-prepare`, `install`, `engine-start`, `engine-check`, `cache-capture`, `transfer-measure`, `cache-groups`, `fabric-budget`, `fabric-edge`, `attest-capture`, `sidecar-start`, `sidecar-verify`, `finalize-fleet`, `profile`, `calibrate`, `fleet-limits`, `preflight`, `router-start`. |
+| `spec.until` | string |  | The last stage to run; every stage by default. One of `access`, `model`, `discover`, `engine-prepare`, `install`, `engine-start`, `engine-check`, `cache-capture`, `transfer-measure`, `cache-groups`, `fabric-budget`, `fabric-edge`, `attest-capture`, `sidecar-start`, `sidecar-verify`, `finalize-fleet`, `profile`, `calibrate`, `fleet-limits`, `preflight`, `router-start`. |
 | `spec.stopped` | boolean |  | Stop the routers, HAProxy, engines and Jobs, keeping the volumes. Default `false`. |
 | `spec.retainRuns` | integer |  | Run directories kept, the current one included. From 1 to 16. Default `3`. |
 
@@ -224,7 +232,7 @@ The controller writes the status; nothing else may.
 | Field | Type | Description |
 | --- | --- | --- |
 | `status.observedGeneration` | integer | The generation the latest pass started from. At least 0. |
-| `status.conditions` | list of objects | Ready, Reconciling, Stalled, Stopped, EngineNodesReady, and one per stage. At most 25 items. Each item's `type` is unique. |
+| `status.conditions` | list of objects | Ready, Reconciling, Stalled, Stopped, EngineNodesReady, and one per stage. At most 26 items. Each item's `type` is unique. |
 | `status.conditions[].type` | string | The condition's type. At most 316 characters. |
 | `status.conditions[].status` | string | True, False or Unknown. One of `True`, `False`, `Unknown`. |
 | `status.conditions[].observedGeneration` | integer | The generation the condition was set from. At least 0. |

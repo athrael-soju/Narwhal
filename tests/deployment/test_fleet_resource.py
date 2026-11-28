@@ -438,6 +438,12 @@ class Rules(unittest.TestCase):
             )
             for volume in fleet_fixtures.VOLUMES
         ]
+        documents += [
+            fleet_fixtures.changed(
+                lambda d, f=fetch: d["spec"]["engines"]["model"].update(fetch=copy.deepcopy(f))
+            )
+            for fetch in fleet_fixtures.FETCHES
+        ]
         checked = set()
         for document in documents:
             for path, value in strings(document["spec"], "spec"):

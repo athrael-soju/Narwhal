@@ -51,11 +51,13 @@ TOPOLOGY = StaticTopology(
         "cache_capture": ("engine-1",),
         "transfer_measurement": ("engine-2",),
         "router_pair": ("",),
+        "model_fetch": ("",),
     },
 )
 
 ORDER = (
     "access",
+    "model",
     "discover",
     "package",
     "install",
@@ -91,9 +93,11 @@ SERVING = ("preflight", "router-start", "trial")
 # instance.
 ROWS = {
     "access": {"all": ("access",)},
-    "destinations": {"all": ("access", *ORDER[2:])},
-    "discovery": {"all": ORDER[1:]},
-    "revision": {"all": ORDER[2:]},
+    "destinations": {"all": ("access", *ORDER[3:])},
+    "discovery": {"all": ORDER[2:]},
+    "model": {"all": ("model",)},
+    "staged_model": {"all": ("model", *ORDER[2:])},
+    "revision": {"all": ORDER[3:]},
     "slo": {"all": ("fleet-limits", *SERVING)},
     "deadline_margin": {"all": ("fleet-limits", *SERVING)},
     "profiling": {"all": ("profile", "fleet-limits", *SERVING)},
@@ -742,7 +746,7 @@ class RunnerTests(unittest.TestCase):
         result = self.fleet.run(self.directory, until="install")
         self.assertEqual(
             {decision.key.split("[")[0] for decision in result.decisions},
-            {"access", "discover", "package", "install"},
+            {"access", "model", "discover", "package", "install"},
         )
         self.assertEqual(self.record()["until"], "install")
 

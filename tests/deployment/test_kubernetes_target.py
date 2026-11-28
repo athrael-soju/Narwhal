@@ -2181,6 +2181,101 @@ class RbacTests(KubernetesTest):
         self.assertEqual(granted - used, set())
 
 
+MODEL_TOKEN = "hf_model_token_value_for_the_job_only"
+
+
+class ModelFetchTests(KubernetesTest):
+    """The model stage: one Job writes the model volume, with the token from its Secret."""
+
+    def setUp(self):
+        super().setUp()
+        self.rig.store.create(
+            {
+                "apiVersion": "v1",
+                "kind": "Secret",
+                "metadata": {"name": "model-token", "namespace": NAMESPACE},
+                "data": {"token": base64.b64encode(MODEL_TOKEN.encode()).decode()},
+            }
+        )
+        self.fetch({"source": "hf://example/tiny", "revision": "a" * 40})
+
+    def fetch(self, fields: dict) -> None:
+        fleet = copy.deepcopy(self.rig.store.get(kubernetes_target.FLEET, NAMESPACE, "fleet"))
+        fleet["spec"]["engines"]["model"]["fetch"] = {
+            **fields,
+            "tokenSecret": {"name": "model-token", "key": "token"},
+        }
+        self.rig.fleet = self.rig.store.put(fleet)
+        self.rig.env = kubernetes_target.settings_env(self.rig.fleet, self.rig.settings)
+        patcher = patch.dict(os.environ, self.rig.env, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def ran(self) -> list[str]:
+        return [key for key, entry in self.record()["stages"].items() if entry["attempt"]]
+
+    def test_the_model_job_writes_the_volume_with_the_token_from_its_secret(self):
+        code, result = self.deploy("run")
+        self.assertEqual(code, 0, result)
+        [entry] = self.entries("model-fetch")
+        self.assertEqual(
+            entry["env"][kubernetes_target.model_fetch.JOB_TOKEN]["valueFrom"],
+            {"secretKeyRef": {"name": "model-token", "key": "token"}},
+        )
+        others = [
+            job["entry"]["name"]
+            for job in self.rig.jobs.values()
+            if job["entry"]["kind"] != "model-fetch"
+            and kubernetes_target.model_fetch.JOB_TOKEN in job["entry"]["env"]
+        ]
+        self.assertEqual(others, [])
+        [job] = [
+            w
+            for w in self.rig.workloads
+            if w["kind"] == "Job"
+            and w["spec"]["template"]["metadata"]["labels"][fleet_resource.GATE_LABEL]
+            == "model-fetch"
+        ]
+        self.assertEqual(policy_refusals(job), [])
+        [container] = job["spec"]["template"]["spec"]["containers"]
+        [mount] = [m for m in container["volumeMounts"] if m["name"] == objects.MODEL_VOLUME]
+        self.assertNotIn("readOnly", mount)
+        # The Job's request names the source; no file, object or log holds the token.
+        request = json.loads(self.rig.files(entry)["model.json"])
+        self.assertEqual(request["source"]["location"], "example/tiny")
+        for path in self.run.rglob("*"):
+            if path.is_file():
+                self.assertNotIn(MODEL_TOKEN.encode(), path.read_bytes(), path)
+        for logs in self.rig.store._logs.values():
+            self.assertNotIn(MODEL_TOKEN, logs)
+        for kind in DERIVED:
+            for obj in self.rig.store.live(kind, NAMESPACE):
+                self.assertNotIn(MODEL_TOKEN, json.dumps(obj))
+
+    def test_the_stage_holds_until_a_fetch_field_changes(self):
+        self.assertEqual(self.deploy("run")[0], 0)
+        count = len(self.entries("model-fetch"))
+        self.assertEqual(self.deploy("run")[0], 0)
+        self.assertEqual(len(self.entries("model-fetch")), count)
+        self.fetch({"source": "hf://example/tiny", "revision": "b" * 40})
+        self.assertEqual(self.deploy("run")[0], 0)
+        self.assertEqual(len(self.entries("model-fetch")), count + 1)
+        self.assertEqual(self.record()["stages"]["discover"]["attempt"], 2)
+
+    def test_a_path_source_is_refused_on_a_cluster(self):
+        with self.assertRaisesRegex(Exception, "hf:// or s3://"):
+            kubernetes_target.inputs(
+                {
+                    **{
+                        k: v
+                        for k, v in self.rig.env.items()
+                        if k != "NARWHAL_MODEL_SOURCE_REVISION"
+                    },
+                    "NARWHAL_MODEL_SOURCE": "/srv/tiny",
+                }
+            )
+
+
 class KubectlClusterTests(unittest.TestCase):
     """The workstation's `Cluster`: each verb as kubectl takes it, and kubectl's failures as
     the API's errors."""

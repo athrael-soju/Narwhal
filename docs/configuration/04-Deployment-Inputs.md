@@ -13,7 +13,7 @@ The trust inputs pin what the deployment accepts. The commands that read them re
 | Variable | Read by | Value |
 | --- | --- | --- |
 | `NARWHAL_SSH_KNOWN_HOSTS` | Every `narwhal deploy` subcommand that reaches a host | Known-hosts file with the verified key of every SSH destination, as in [Known-hosts handling](#known-hosts-handling) |
-| `NARWHAL_MODEL_TREE_SHA256` | `narwhal deploy discover`, and `narwhal-engine prepare` through each engine's role environment | The checkpoint's `model_tree_sha256`, computed as in [Staging and identifying the checkpoint](../deploy/01-Discover.md#staging-and-identifying-the-checkpoint). `NARWHAL_NODE_<n>_MODEL_TREE_SHA256` sets it for one engine |
+| `NARWHAL_MODEL_TREE_SHA256` | The `model` stage, `narwhal deploy discover`, and `narwhal-engine prepare` through each engine's role environment | The checkpoint's `model_tree_sha256`, computed as in [Staging and identifying the checkpoint](../deploy/01-Discover.md#staging-and-identifying-the-checkpoint) or reported by the [`model` stage](../deploy/01-Discover.md#fetching-the-checkpoint). `NARWHAL_NODE_<n>_MODEL_TREE_SHA256` sets it for one engine |
 | `NARWHAL_WHEEL` | `narwhal deploy package` | Path of the release wheel, `narwhal_inference-<major>.<minor>.<patch>-py3-none-any.whl`, that every host installs |
 | `NARWHAL_WHEEL_SHA256` | `narwhal deploy package`, then `narwhal deploy install` on each host | SHA-256 of that wheel, 64 lowercase hex digits |
 | `NARWHAL_REQUIREMENTS` | `narwhal deploy package`, then `pip` on each host | Hash-checking lock of the wheel's dependencies, as in [Dependency lock](#dependency-lock) |
@@ -75,6 +75,21 @@ Discovery writes one private set of files per fleet at mode 0600:
 | `runs/deployment/`           | Deployment directory | Role environments, the effective fleet, and `profiling-limits.json`                          |
 
 Load `.env` and `config/deployment.env` before reusing saved discovery inputs.
+
+### Model fetch inputs
+
+These turn on the [`model` stage](../deploy/01-Discover.md#fetching-the-checkpoint), which fetches the checkpoint and stages it in `NARWHAL_MODEL_DIR` on every engine host. Each one is the SSH form of a field of [`spec.engines.model.fetch`](../deploy/NarwhalFleet.md), the form a Kubernetes fleet takes.
+
+| Variable | Fleet field | Value |
+| --- | --- | --- |
+| `NARWHAL_MODEL_SOURCE` | `source` | `hf://<owner>/<name>`, `s3://<bucket>/<prefix>`, an absolute workstation path or `file://<path>`, or `host:<path>` on every engine host. Unset, the stage does not run |
+| `NARWHAL_MODEL_SOURCE_REVISION` | `revision` | For `hf://`, the full 40-character commit hash, and only for `hf://` |
+| `NARWHAL_MODEL_SOURCE_ENDPOINT` | `endpoint` | Optional `https` URL of a Hub mirror or of an S3-compatible store other than AWS |
+| `NARWHAL_MODEL_SOURCE_REGION` | `region` | For `s3://`, the bucket's region, `us-east-1` by default |
+| `NARWHAL_MODEL_SOURCE_TOKEN_ENV` | `tokenSecret` | Optional name of the variable that holds the token, outside `NARWHAL_`, such as `HF_TOKEN`. A fleet names a Secret instead |
+| `NARWHAL_MODEL_SOURCE_CACHE` | None | The workstation directory the fetch writes to, `runs/models` by default |
+
+The source, revision, endpoint and region are the `model` input, with each engine's tree digest and model directory. The token's variable and the cache are not inputs, so rotating the token or moving the cache reruns nothing.
 
 ### Narwhal wheel and deployment package
 
@@ -182,6 +197,8 @@ On a cluster, the [`NarwhalFleet`](../deploy/NarwhalFleet.md) holds the deployme
 | `NARWHAL_KUBERNETES_HAPROXY_IMAGE`, `NARWHAL_KUBERNETES_FABRIC_IMAGE` | `images.haproxy`, `images.fabric` |
 | `NARWHAL_ENGINE_IMAGE` | `engines.image` |
 | `NARWHAL_ENGINE_MODEL_NAME`, `NARWHAL_MODEL_TREE_SHA256` | `engines.model.name`, `engines.model.treeSha256` |
+| `NARWHAL_MODEL_SOURCE`, `NARWHAL_MODEL_SOURCE_REVISION`, `NARWHAL_MODEL_SOURCE_ENDPOINT`, `NARWHAL_MODEL_SOURCE_REGION` | `engines.model.fetch.source`, `revision`, `endpoint` and `region`. A fleet fetches from `hf://` or `s3://` only |
+| `NARWHAL_KUBERNETES_MODEL_TOKEN_SECRET` | `engines.model.fetch.tokenSecret`, from `<secret name>/<key>` |
 | `NARWHAL_MODEL_PATH`, `NARWHAL_MODEL_SHA256` | `engines.model.file`, the path below `/model`, and `engines.model.fileSha256` |
 | `NARWHAL_KUBERNETES_MODEL_VOLUME` | `engines.modelVolume` |
 | `NARWHAL_KUBERNETES_GPU_RESOURCE`, `NARWHAL_KUBERNETES_RDMA_RESOURCE`, `NARWHAL_KUBERNETES_RUNTIME_CLASS` | `engines.resources.gpu`, `rdma` and `runtimeClassName` |
@@ -262,7 +279,7 @@ Choose another HCA when the node is missing. The engines need no `/dev/infiniban
 | `NARWHAL_CONTROL_METRICS_URL`, `NARWHAL_CONTROL_CONSOLE_URL` | `monitoring` | Optional [fleet control](../operate/fleet-control/03-Grafana-Dashboard.md) service address that Prometheus scrapes, and the console address the dashboard links to. The scrape needs `NARWHAL_CONTROL_TOKEN`, which `package` puts in the router role files; as a discovery input, a changed token reruns `discover` and every stage after it |
 | `NARWHAL_PREFIX_CACHING`, `NARWHAL_NODE_<n>_PREFIX_CACHING` | Discovery, and `plan` and `run` with `--trial` | `false` for every engine when `run` has `--trial`, which [the capacity trial](../deploy/07-Serve-and-Measure.md#running-the-initial-capacity-trial) needs |
 
-Each group is one input of the [stage table](../Deploy.md#rerunning-after-a-change), and a change reruns the stages of its row. The `--trial` file is the `trial` input. Every other `NARWHAL_` variable belongs to discovery, apart from the SSH, inventory and stage limit variables and the `NARWHAL_TRIAL_` variables that the [measurement pages](../Measure.md) set. A secret enters the run record only as part of a digest.
+Each group is one input of the [stage table](../Deploy.md#rerunning-after-a-change), and a change reruns the stages of its row. The `--trial` file is the `trial` input. The [model fetch inputs](#model-fetch-inputs) are the `model` input. Every other `NARWHAL_` variable belongs to discovery, apart from the SSH, inventory and stage limit variables and the `NARWHAL_TRIAL_` variables that the [measurement pages](../Measure.md) set. A secret enters the run record only as part of a digest.
 
 ### Router pair
 

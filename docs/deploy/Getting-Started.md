@@ -66,7 +66,7 @@ On each engine host:
     docker image inspect --format '{{.Id}}' <image>
     ```
 
-- The checkpoint staged at `NARWHAL_MODEL_DIR`, as [Staging and identifying the checkpoint](01-Discover.md#staging-and-identifying-the-checkpoint) describes.
+- The checkpoint at `NARWHAL_MODEL_DIR`. The simplest way is to name its source in the inputs file, and the `model` stage fetches it once on the workstation and copies it to every engine host, as [Fetching the checkpoint](01-Discover.md#fetching-the-checkpoint) describes. The parent of `NARWHAL_MODEL_DIR` must then be writable by the SSH user. Otherwise, stage it by hand on every engine host, as [Staging and identifying the checkpoint](01-Discover.md#staging-and-identifying-the-checkpoint) describes.
 - The directory `NARWHAL_RUN_DIR`.
 - A firewall that lets the routers reach each engine and attestation port, lets the engines reach each other's KV side-channel ports and UCX port range, and lets the hosts reach each other's `NARWHAL_FABRIC_TEST_PORT` on the fabric addresses.
 
@@ -113,6 +113,11 @@ NARWHAL_ENGINE_MODEL_NAME=<served model name>
 NARWHAL_MODEL_DIR=/srv/models/<model>
 NARWHAL_MODEL_TREE_SHA256=<model_tree_sha256>
 NARWHAL_RUN_DIR=/srv/narwhal/runs
+
+# Where the model stage fetches the checkpoint from; leave these out to stage it by hand
+NARWHAL_MODEL_SOURCE=hf://<owner>/<name>
+NARWHAL_MODEL_SOURCE_REVISION=<full commit hash>
+NARWHAL_MODEL_SOURCE_TOKEN_ENV=HF_TOKEN
 NARWHAL_FABRIC_INTERFACE=<interface>
 
 # The KV each fabric edge must carry, and the port that measures it
@@ -254,7 +259,7 @@ The cluster admin provides:
 
 - Kubernetes 1.30 or later, and `helm` and `kubectl` on the workstation.
 - A GPU device plugin on every engine node, and on several nodes an RDMA device plugin, which hand each engine pod its GPUs and one HCA under the resource names the fleet gives. On each engine node, the RDMA resource must hold only the HCA the engines send KV through, and the engine pods and the fabric Jobs must be able to hold it at once, as [Cluster requirements](Kubernetes.md#cluster-requirements) describes. [An RDMA resource from the generic device plugin](Kubernetes.md#an-rdma-resource-from-the-generic-device-plugin) gives a plugin configuration that does this.
-- A ReadWriteMany storage class for the state volume that keeps the user and group of each file, and a PersistentVolumeClaim in the namespace that serves the staged checkpoint. [Cluster requirements](Kubernetes.md#cluster-requirements) says what the state volume's storage must honour.
+- A ReadWriteMany storage class for the state volume that keeps the user and group of each file, and a PersistentVolumeClaim in the namespace for the checkpoint. For the `model` stage to fetch the checkpoint into it, the claim must be writable by the controller's user, `controller.runAsUser`. [Cluster requirements](Kubernetes.md#cluster-requirements) says what the state volume's storage must honour.
 - A network plugin that enforces NetworkPolicy.
 - The engine image, a Narwhal image built from the repository's `Dockerfile`, an HAProxy image, an image with `ib_write_bw` for the fabric Jobs, and Prometheus and Grafana images, in a registry the nodes pull from, each pinned by digest. Narwhal publishes no image. Any image with perftest's `ib_write_bw` and iproute2's `ip` serves for the fabric Jobs, such as one built `FROM ubuntu:24.04` with `apt-get install -y perftest iproute2`. The fabric probe Jobs of `discover` run `ip` from the same image. `make observe` pins Prometheus v3.14.0 and Grafana 13.2.1. The router pair is tested with HAProxy 3.0 (`haproxy:3.0`), pinned by digest in `fleet.images.haproxy`.
 
@@ -294,6 +299,12 @@ fleet:
     model:
       name: <served model name>
       treeSha256: <model_tree_sha256>
+      fetch:
+        source: hf://<owner>/<name>
+        revision: <full commit hash>
+        tokenSecret:
+          name: model-token
+          key: token
     modelVolume:
       persistentVolumeClaim:
         claimName: models
@@ -357,7 +368,7 @@ fleet:
 
 On nodes whose default container runtime exposes no GPUs, name the GPU RuntimeClass in both places: the chart's `runtimeClassNames` allows it, and `engines.resources.runtimeClassName` uses it. Leave both out where the default runtime exposes the GPUs.
 
-Compute `treeSha256` on a node that sees the checkpoint, as [Staging and identifying the checkpoint](01-Discover.md#staging-and-identifying-the-checkpoint) shows for a host. For a `hostPath` model volume, also set `modelVolumeSources: [hostPath]` and `modelHostPathPrefixes: ["<parent directory>"]` in the values, which allow it. Without GPU IDs, each engine takes every GPU of its node; add `NARWHAL_GPU_IDS` to `engines.launch` to give it fewer, and `NARWHAL_NODE_<n>_GPU_IDS` to engines that share a node. The profiling, calibration and fabric values are the starting points of the SSH inputs above, and the [NarwhalFleet reference](NarwhalFleet.md) lists every field. Change `fleet.profiling.prefillLens` in the same cases as `NARWHAL_PROFILE_PREFILL_LENS`, including a prefill fit error from `profile`, which [Profiling idle engines](06-Profile-and-Preflight.md#profiling-idle-engines) covers.
+`engines.model.fetch` has the `model` stage fetch the checkpoint into the model volume with a Job, as [Fetching the checkpoint into the model volume](Kubernetes.md#fetching-the-checkpoint-into-the-model-volume) describes; `source` is a `hf://` repository with its commit hash in `revision`, or an `s3://` prefix. Make the token's Secret first, with `kubectl create secret generic model-token --namespace narwhal --from-file=token=<file>`, and leave `tokenSecret` out for a public source. To stage the checkpoint by hand instead, leave `fetch` out, and compute `treeSha256` on a node that sees the checkpoint, as [Staging and identifying the checkpoint](01-Discover.md#staging-and-identifying-the-checkpoint) shows for a host. For a `hostPath` model volume, also set `modelVolumeSources: [hostPath]` and `modelHostPathPrefixes: ["<parent directory>"]` in the values, which allow it. Without GPU IDs, each engine takes every GPU of its node; add `NARWHAL_GPU_IDS` to `engines.launch` to give it fewer, and `NARWHAL_NODE_<n>_GPU_IDS` to engines that share a node. The profiling, calibration and fabric values are the starting points of the SSH inputs above, and the [NarwhalFleet reference](NarwhalFleet.md) lists every field. Change `fleet.profiling.prefillLens` in the same cases as `NARWHAL_PROFILE_PREFILL_LENS`, including a prefill fit error from `profile`, which [Profiling idle engines](06-Profile-and-Preflight.md#profiling-idle-engines) covers.
 
 ### Installing and following the fleet
 

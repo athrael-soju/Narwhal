@@ -62,6 +62,7 @@ Each stage runs on its hosts:
 | Stage | What `run` does |
 | --- | --- |
 | `access` | Logs in to the host and keeps its `hostname` output. |
+| `model` | With `NARWHAL_MODEL_SOURCE` set, fetches the checkpoint on the workstation and stages it in `NARWHAL_MODEL_DIR` on each engine host, as [Fetching the checkpoint](../deploy/01-Discover.md#fetching-the-checkpoint) describes. |
 | `discover` | Runs discovery into the attempt and writes `hosts.local.json`, `fleet.json`, `engine-launch.local.json`, `engine-launch.sources.json` and `deployment.env` to its `config/`. Later stages read these instead of your `config/`. |
 | `package`, `install` | Builds the package from the discovered files and installs it on each host. |
 | `engine-inspect`, `engine-prepare`, `engine-check`, `engine-probe`, `cache-capture` | Runs `narwhal-engine inspect-host`, `prepare`, `check`, `probe` or `capture-cache` for the engine. `engine-prepare` writes a new launch directory in its attempt. Before `engine-inspect` runs again, the run stops its own sidecar and engine container of that role, whose ports the inspection checks. |
@@ -185,6 +186,7 @@ Each remote command runs under the time limit of its stage:
 | Stage | Remote commands | Limit |
 | --- | --- | --- |
 | `access` | The login check of `discover` and `access` | 60 s |
+| `model` | Each engine host's check, copy and hash of the checkpoint, and each live read of its file status | 21,600 s |
 | `discover` | GPU and image inspection, checkpoint hashing | 3,600 s |
 | `install` | File checks, file transfers and the wheel installation | 1,800 s |
 | `transfer-measure` | Each engine's handoff measurement | 900 s |

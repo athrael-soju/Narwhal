@@ -53,7 +53,8 @@ IPC_LOCK:
   pod's shared process namespace, and one in a Narwhal group would read what the sidecar
   shares.
 - The model volume follows the cluster admin's allow-lists, as the controller's
-  check_model_volume does, and is mounted read-only. Every other volume is a ConfigMap, Secret,
+  check_model_volume does, and is mounted read-only, except by the controller's model-fetch
+  gate Job and its pods, which write the checkpoint the model stage fetches. Every other volume is a ConfigMap, Secret,
   emptyDir, projected, downward API or PersistentVolumeClaim volume, so no other pod mounts a
   host path.
 
@@ -210,6 +211,12 @@ spec:
           && variables.labels['{{ include "narwhal.fleet.gateLabel" . }}'] in {{ include "narwhal.fleet.hostNetworkGates" . }}
     - name: hostNetworkAllowed
       expression: variables.engine || variables.hostNetworkGate
+    # The model stage's Job, the one workload that writes the model volume.
+    - name: modelWriter
+      expression: |-
+        variables.component == 'gate' && variables.controlled
+          && '{{ include "narwhal.fleet.gateLabel" . }}' in variables.labels
+          && variables.labels['{{ include "narwhal.fleet.gateLabel" . }}'] in {{ include "narwhal.fleet.modelWriteGates" . }}
     # The engine pod's checkpoint step, which hands the pod's evidence directory to the
     # attestation sidecar's user. Container names are unique across a pod's init, regular and
     # ephemeral containers, so the container of that name is the init container.
@@ -414,9 +421,9 @@ spec:
       message: a csi model volume uses a driver in modelCsiDrivers
       reason: Forbidden
     - expression: |-
-        variables.containers.all(c, !has(c.volumeMounts)
+        variables.modelWriter || variables.containers.all(c, !has(c.volumeMounts)
           || c.volumeMounts.all(m, m.name != '{{ $model }}' || (has(m.readOnly) && m.readOnly)))
-      message: every container mounts the model volume read-only
+      message: every container but the controller's model-fetch gate mounts the model volume read-only
       reason: Forbidden
     - expression: |-
         variables.templateKept || variables.serviceAccount != '{{ $controllerName }}'
