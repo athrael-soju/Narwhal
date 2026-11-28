@@ -19,6 +19,20 @@ BASE64URL_CHARACTERS = 43
 GENERATE = "python -c 'import secrets; print(secrets.token_hex(32))'"
 
 
+# The body of every 401 a control route answers. It names the token and its setting, and holds
+# nothing of the route, the token or the request.
+UNAUTHENTICATED_ERROR = {
+    "error": {
+        "message": (
+            "this control route needs the router control token: send it as "
+            f"'Authorization: Bearer <token>', the value of {ROUTER_TOKEN_ENV} on the router"
+        ),
+        "type": "unauthenticated",
+        "code": "router_token_required",
+    }
+}
+
+
 def token_problem(token: str, name: str = ROUTER_TOKEN_ENV) -> str | None:
     """Why `token` is no control token, or None when it holds at least 32 bytes of entropy."""
     if not token:

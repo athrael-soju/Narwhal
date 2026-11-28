@@ -28,7 +28,9 @@ When both routers return HTTP 503 from `/ready`, read the refusal reasons. If a 
 
 ### State handoff is stale or incompatible
 
-The standby's `/ready` returns HTTP 503 with reason `no fresh handoff` when the previous lease epoch's state handoff expired or the previous router exited before persisting one. On a Kubernetes Lease, once the Lease has been absent, or expired for longer than `--standby-max-handoff-age`, the standby claims it as a [cold start](../cli/Serve.md#standby-takeover-and-lease-fencing) and the reason clears. A contract version mismatch or a wrong epoch in the state handoff also returns HTTP 503 from the standby's `/ready`.
+The standby's `/ready` returns HTTP 503 with reason `no fresh handoff` when the previous lease epoch's state handoff expired or the previous router exited before persisting one. On a Kubernetes Lease, once the Lease has been absent, or expired for longer than `--standby-max-handoff-age`, the standby claims it as a [cold start](../cli/Serve.md#standby-takeover-and-lease-fencing) and the reason clears. On a lease file the reason stays until you restart the pair, because a standby there never serves without a handoff: follow the steps under "If handoff restoration fails" below. A wrong epoch in the state handoff also returns HTTP 503 from the standby's `/ready`.
+
+When the primary runs a release with another handoff version, the reason reads `no fresh handoff: incompatible handoff version: the primary writes version 1 and this router reads version 2, ...`, and the standby logs the same refusal once at `ERROR`. The standby keeps refusing that primary's handoff, so it cannot take over. Run both routers on one release, as [Upgrading across a handoff-version change](../operate/04-Upgrade-and-Validate.md#upgrading-across-a-handoff-version-change) describes.
 
 1. Keep client traffic stopped.
 2. Restore a compatible router release.

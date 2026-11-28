@@ -1,7 +1,9 @@
 """A router process over simulated engines and their attestation sidecars refuses
 unauthenticated membership and lifecycle requests before it reads their bodies, caps an
 authenticated body at 64 KiB, sends no engine key to a host that a join names before that
-host's attestation verifies, and its standby refuses a handoff the control token did not sign."""
+host's attestation verifies, and its standby refuses a handoff the control token did not sign.
+A standby behind a primary of an earlier release names the incompatibility, and the upgrade
+that stops both routers and starts both again ends with one router serving."""
 
 import functools
 import json
@@ -27,7 +29,7 @@ from narwhal.serving.control_token import ROUTER_TOKEN_ENV
 from narwhal.serving.ingress import CONTROL_BODY_LIMIT
 from tests import CONTROL_HEADERS, CONTROL_TOKEN
 from tests.fixtures import ROOT, profile
-from tests.serving.test_control_token import FORGED
+from tests.serving.test_control_token import FORGED, assert_unauthenticated
 
 SIMULATED_ENGINE = ROOT / "tools" / "measurement" / "simulated_engine.py"
 FLEET = json.loads((ROOT / "tests/data/fleet.json").read_text())
@@ -108,8 +110,10 @@ class Processes:
 
         eventually(answers, f"{url} did not answer")
 
-    def stop(self):
-        running, self.running = self.running, []
+    def stop(self, *names):
+        """Stop the processes named `names`, or every process."""
+        running = [entry for entry in self.running if not names or entry[2] in names]
+        self.running = [entry for entry in self.running if entry not in running]
         for process, _, _ in running:
             if process.poll() is None:
                 os.killpg(process.pid, signal.SIGTERM)
@@ -154,7 +158,9 @@ class Attacker(ThreadingHTTPServer):
                     self.reply(200, json.dumps({"control_ready": True}))
                 elif self.path == "/narwhal/handoff" and (served := attacker.serve_handoff()):
                     body, signature = served
-                    self.reply(200, body.decode(), {SIGNATURE_HEADER: signature})
+                    self.reply(
+                        200, body.decode(), {SIGNATURE_HEADER: signature} if signature else {}
+                    )
                 else:
                     self.reply(404, "{}")
 
@@ -278,7 +284,7 @@ class RouterProcessTests(unittest.TestCase):
     def tearDown(self):
         self.processes.stop()
 
-    def start_router(self, name, *args):
+    def start_router(self, name, *args, port=None):
         fleet = {
             **FLEET,
             "model": "simulated",
@@ -289,7 +295,7 @@ class RouterProcessTests(unittest.TestCase):
             "recovery": {"state_path": str(self.dir / f"{name}-state.json")},
         }
         (self.dir / f"{name}-fleet.json").write_text(json.dumps(fleet))
-        port = free_port()
+        port = port or free_port()
         process = self.processes.start(
             [
                 *(sys.executable, "-m", "narwhal.cli"),
@@ -363,9 +369,7 @@ class RouterProcessTests(unittest.TestCase):
             for method, path in CONTROL_ROUTES:
                 with self.subTest(name, path=path):
                     response = self.call(method, path, headers=headers, **bodies[path])
-                    self.assertEqual(response.status_code, 401, response.text)
-                    self.assertEqual(response.content, b"")
-                    self.assertEqual(response.headers["www-authenticate"], "Bearer")
+                    assert_unauthenticated(self, response, headers)
         self.assertEqual(self.attacker.requests(), [])
         self.assert_unchanged()
 
@@ -472,6 +476,73 @@ class RouterProcessTests(unittest.TestCase):
         )
         self.assertEqual(self.call("GET", "/ready", router=standby).status_code, 503)
         self.assert_unchanged()
+
+    def test_an_upgrade_from_an_earlier_release_stops_both_routers_and_starts_both(self):
+        # The attacker stands in for a primary of an earlier release: it serves the primary's
+        # handoff as version 1, unsigned, while the primary holds the lease.
+        def earlier():
+            try:
+                current = self.call("GET", "/narwhal/handoff", timeout=1.0)
+            except httpx.HTTPError:
+                return None
+            doc = {**current.json(), "schema_version": 1}
+            return json.dumps(doc).encode(), None
+
+        self.attacker.handoff = earlier
+        standby = self.start_router(
+            "standby",
+            *("--standby-of", self.attacker.url, "--standby-probe-interval", "0.2"),
+            *("--standby-takeover-after", "2"),
+        )
+        reason = (
+            "incompatible handoff version: the primary writes version 1 and this router reads "
+            "version 2, so the primary runs an earlier release; upgrade both routers together "
+            "by stopping both and starting both on the same release"
+        )
+        log = functools.partial(self.processes.log, "standby")
+        eventually(lambda: reason in log(), "the standby did not name the incompatibility", log)
+        eventually(
+            lambda: (
+                sum(path == "/narwhal/handoff" for _, path, _ in self.attacker.requests()) >= 10
+            ),
+            "the standby stopped polling",
+            log,
+        )
+        self.assertEqual(log().count(reason), 1, log())
+        state = self.call("GET", "/narwhal/state", router=standby)
+        self.assertEqual(state.status_code, 503, state.text)
+        self.assertEqual(state.json()["error"]["reason"], f"no fresh handoff: {reason}")
+        self.assertEqual(self.call("GET", "/ready", router=standby).status_code, 503)
+
+        # Stop both routers; each leaves an earlier release's handoff at its state path.
+        self.processes.stop("primary", "standby")
+        saved = earlier_doc(self.dir / "primary-state.json")
+        ports = {name: free_port() for name in ("router-a", "router-b")}
+        for name in ports:
+            (self.dir / f"{name}-state.json").write_text(saved)
+        # Start the first router, then its standby, as for a new pair.
+        first = self.start_router("router-a", port=ports["router-a"])
+        second = self.start_router("router-b", *("--standby-of", first), port=ports["router-b"])
+        eventually(
+            lambda: self.call("GET", "/ready", router=first).status_code == 200,
+            "the first router did not serve",
+            functools.partial(self.processes.log, "router-a"),
+        )
+        shadowed = self.dir / "router-b-state.json"
+        eventually(
+            lambda: json.loads(shadowed.read_text())["schema_version"] == 2,
+            "the standby did not shadow the first router",
+            functools.partial(self.processes.log, "router-b"),
+        )
+        ready = self.call("GET", "/ready", router=second)
+        self.assertEqual((ready.status_code, ready.json()["reason"]), (503, "shadowing"))
+        self.assertEqual(self.call("GET", "/ready", router=first).status_code, 200)
+        self.assert_unchanged(router=first)
+
+
+def earlier_doc(path):
+    """The handoff at `path` as an earlier release wrote it: version 1."""
+    return json.dumps({**json.loads(path.read_text()), "schema_version": 1})
 
 
 if __name__ == "__main__":

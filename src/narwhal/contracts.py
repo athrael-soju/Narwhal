@@ -51,7 +51,9 @@ CONTRACTS: dict[str, Contract] = {
     FLEET: Contract("narwhal.fleet", 2),
     EFFECTIVE_CONFIG: Contract("narwhal.effective-config", 2),
     PROFILES: Contract("narwhal.profiles"),
-    HANDOFF: Contract("narwhal.handoff"),
+    # Version 2 is the handoff a primary signs under the control token. A version 1 primary
+    # signs none, so no standby of version 2 can shadow it.
+    HANDOFF: Contract("narwhal.handoff", 2),
     LEASE: Contract("narwhal.router-lease"),
     LIFECYCLE: Contract("narwhal.lifecycle"),
     MEMBERSHIP: Contract("narwhal.membership"),

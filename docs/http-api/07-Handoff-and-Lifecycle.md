@@ -8,11 +8,11 @@ description: Hand off router state and drain or readmit engines through the Narw
 
 ### `GET /narwhal/handoff`
 
-Returns the `narwhal.handoff` schema version `1` document.
+Returns the `narwhal.handoff` schema version `2` document. Version `2` is the signed handoff; 0.13.0 and earlier write version `1` and sign none.
 
 The high-availability (HA) standby router polls this route before takeover. A router that does not control the fleet returns the HTTP `503` [fleet-state refusal](04-Inspection.md#fleet-state-reads-on-a-router-without-the-lease) instead.
 
-The read needs no token. The router signs each document it returns in the `X-Narwhal-Handoff-Signature` header: `sha256=` and the hex HMAC-SHA256, under the router's [control token](../HTTP-API.md#control-token), of the JSON array `["narwhal.handoff", epoch, holder, at]`, a newline and the response body. The standby shadows only a document whose signature matches its own control token, so both routers of a pair need the same token. It also refuses a document older than the newest one it accepted, or whose `at` is more than the handoff age (`--standby-max-handoff-age`, 30 s by default) from its own clock. A refused document counts as a missed probe, and the standby logs the reason once each time it changes.
+The read needs no token. The router signs each document it returns in the `X-Narwhal-Handoff-Signature` header: `sha256=` and the hex HMAC-SHA256, under the router's [control token](../HTTP-API.md#control-token), of the JSON array `["narwhal.handoff", epoch, holder, at]`, a newline and the response body. The standby shadows only a document whose signature matches its own control token, so both routers of a pair need the same token. It also refuses a document older than the newest one it accepted, or whose `at` is more than the handoff age (`--standby-max-handoff-age`, 30 s by default) from its own clock. A document of another `schema_version` is refused first, as `incompatible handoff version`, since a primary of an earlier release sends no signature to check. A refused document counts as a missed probe, and the standby logs the reason once each time it changes.
 
 ### Handoff fields
 
@@ -21,7 +21,7 @@ The handoff document carries these fields:
 | Field               | Meaning                                                                               |
 | ------------------- | ------------------------------------------------------------------------------------- |
 | `schema`            | `narwhal.handoff`                                                                     |
-| `schema_version`    | Handoff schema version, `1`                                                           |
+| `schema_version`    | Handoff schema version, `2`                                                           |
 | `at`                | Unix wall-clock timestamp                                                             |
 | `run`               | Request-journal run ID of the writing process                                         |
 | `model`             | Configured served model                                                               |

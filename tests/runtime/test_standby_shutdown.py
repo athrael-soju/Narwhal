@@ -12,7 +12,6 @@ from unittest.mock import AsyncMock, patch
 import httpx
 
 from narwhal.config import SLO, EngineSpec, FleetConfig
-from narwhal.contracts import ContractVersionError
 from narwhal.profiling.generation import GenerationEvidence
 from narwhal.profiling.model import Profile
 from narwhal.profiling.store import ProfileStore
@@ -128,46 +127,118 @@ class StandbyRoleTests(FleetCase):
             with contextlib.suppress(asyncio.CancelledError):
                 await loop
 
-    async def test_a_loop_that_ends_on_an_unsupported_handoff_stops_vouching_for_the_primary(self):
-        owner = FileLease(self.root / "lease.json", "primary", 30)
-        self.assertTrue(owner.claim())
-        self.addCleanup(owner.release)
+
+class IncompatibleReleaseTests(FleetCase):
+    """A standby behind a primary of another handoff version says so once, keeps shadowing,
+    and on a lease file never serves."""
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.owner = FileLease(self.root / "lease.json", "primary", 30)
+        self.assertTrue(self.owner.claim())
+        self.addCleanup(self.owner.release)
         primary = create_app(self.cfg).state.router
         self.addAsyncCleanup(primary.engines.aclose)
-        primary.lease_epoch, primary.lease_holder = owner.epoch, owner.holder
-        document = state.snapshot(primary)
-        router = create_app(self.cfg).state.router
-        self.addAsyncCleanup(router.engines.aclose)
-        router.standby = True
-        router.lease = FileLease(self.root / "lease.json", "standby", 30)
-        upgraded = False
+        primary.lease_epoch, primary.lease_holder = self.owner.epoch, self.owner.holder
+        self.document = state.snapshot(primary)
+        self.router = create_app(self.cfg).state.router
+        self.addAsyncCleanup(self.router.engines.aclose)
+        self.router.standby = True
+        self.router.lease = FileLease(self.root / "lease.json", "standby", 30)
+        self.probes = 0
+        # The primary's handoff answer, or None once it has stopped.
+        self.answer = None
 
-        def transport(request):
-            if request.url.path == "/ready":
-                return httpx.Response(200, json={"ready": True})
-            if upgraded:
-                return handoff_response({**document, "schema_version": 99})
-            return handoff_response(document)
+    def transport(self, request):
+        if self.answer is None:
+            raise httpx.ConnectError("primary stopped", request=request)
+        if request.url.path == "/ready":
+            self.probes += 1
+            return httpx.Response(200, json={"control_ready": True})
+        return self.answer()
 
+    async def shadow(self):
         loop = asyncio.create_task(
             standby_loop(
-                router,
+                self.router,
                 "http://primary",
-                router.lease,
+                self.router.lease,
                 probe_interval_s=0.005,
-                transport=httpx.MockTransport(transport),
+                takeover_after=2,
+                transport=httpx.MockTransport(self.transport),
                 token=CONTROL_TOKEN,
             )
         )
-        for _ in range(2000):
-            if router.primary_seen:
-                break
-            await asyncio.sleep(0.005)
-        self.assertTrue(router.primary_seen)
-        upgraded = True
-        with self.assertRaises(ContractVersionError):
-            await asyncio.wait_for(loop, timeout=10)
-        self.assertFalse(router.primary_seen)
+
+        async def cancel():
+            loop.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await loop
+
+        self.addAsyncCleanup(cancel)
+        return loop
+
+    async def until(self, condition):
+        async with asyncio.timeout(10):
+            while not condition():
+                await asyncio.sleep(0.005)
+
+    async def test_a_standby_behind_an_earlier_release_names_it_once_and_never_serves(self):
+        # An earlier release writes handoff version 1 and signs none.
+        earlier = {**self.document, "schema_version": 1}
+        self.answer = lambda: httpx.Response(200, json={**earlier, "at": time.time()})
+        reason = (
+            "incompatible handoff version: the primary writes version 1 and this router reads "
+            "version 2, so the primary runs an earlier release; upgrade both routers together "
+            "by stopping both and starting both on the same release"
+        )
+        with self.assertLogs("narwhal.standby", "WARNING") as logs:
+            loop = await self.shadow()
+            await self.until(lambda: self.probes >= 20)
+            self.assertEqual(self.router.failover_blocked, f"no fresh handoff: {reason}")
+            self.assertFalse(self.router.primary_seen)
+            # The primary stops and frees its lease; a lease file never starts the pair cold.
+            self.answer = None
+            self.owner.release()
+            probes = self.probes
+            await asyncio.sleep(0.2)
+            self.assertEqual(self.probes, probes)
+            self.assertFalse(loop.done())
+            self.assertFalse(self.router.lease.owned)
+            self.assertTrue(self.router.standby)
+            self.assertEqual(self.router.failover_blocked, f"no fresh handoff: {reason}")
+        self.assertEqual(
+            [(record.levelname, record.getMessage()) for record in logs.records],
+            [("ERROR", f"refused the primary's handoff: {reason}")],
+        )
+        self.assertEqual(self.router.state()["ha"]["blocked"], f"no fresh handoff: {reason}")
+
+    async def test_a_signed_handoff_of_a_later_version_is_refused_and_shadowing_goes_on(self):
+        self.answer = lambda: handoff_response(self.document)
+        loop = await self.shadow()
+        await self.until(lambda: self.router.primary_seen)
+        self.answer = lambda: handoff_response({**self.document, "schema_version": 99})
+        with self.assertLogs("narwhal.standby", "ERROR") as logs:
+            await self.until(lambda: not self.router.primary_seen)
+            probes = self.probes
+            await self.until(lambda: self.probes >= probes + 10)
+        self.assertFalse(loop.done())
+        self.assertIn("so the primary runs a later release", logs.output[0])
+        self.assertEqual(len(logs.output), 1)
+
+    async def test_a_handoff_an_earlier_release_saved_does_not_end_shadowing(self):
+        self.cfg.state_path.write_text(json.dumps({**self.document, "schema_version": 1}))
+        self.answer = lambda: handoff_response({**self.document, "at": time.time()})
+        with self.assertLogs("narwhal.standby", "WARNING") as logs:
+            await self.shadow()
+            await self.until(lambda: self.router.primary_seen)
+        self.assertIn("ignoring the saved handoff", logs.output[0])
+        self.assertEqual(json.loads(self.cfg.state_path.read_text())["schema_version"], 2)
+
+    def test_an_earlier_version_is_named_before_its_missing_signature(self):
+        body = json.dumps({**self.document, "schema_version": 1}).encode()
+        with self.assertRaisesRegex(state.HandoffIncompatible, "runs an earlier release"):
+            state.verified(body, None, CONTROL_TOKEN)
 
 
 class SignedHandoffTests(FleetCase):
