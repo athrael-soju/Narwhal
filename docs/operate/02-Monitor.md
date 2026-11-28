@@ -58,6 +58,7 @@ Use the [router metrics](../telemetry/03-Metrics-and-Control.md#metric-families)
 | `NarwhalMultipleRoutersReady` | More than one router reports `narwhal_router_ready` `1` | 30s | `page` |
 | `NarwhalEngineDown` | Engine scrape fails | 30s | `page` |
 | `NarwhalHostDown` | An attestation sidecar scrape fails: its engine host, engine or sidecar is down, after a reboot too | 1m | `page` |
+| `NarwhalEngineNodeNotReady` | On Kubernetes, the node an engine runs on is not `Ready`, as the deployment status the routers export says. [Node loss](../deploy/Kubernetes.md#node-loss) explains what the fleet loses | 1m | `page` |
 | `NarwhalWatchdog` | Always, for each fleet, while Prometheus evaluates the rules | none | `watchdog` |
 | `NarwhalEngineEjected` | At least one ejected engine | 1m | `page` |
 | `NarwhalErrorBurst` | Failed requests above 0.5/s over 5m | 5m | `warn` |

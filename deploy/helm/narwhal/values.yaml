@@ -47,6 +47,10 @@ state:
 haproxy:
   # The cluster's DNS domain, in the addresses Prometheus scrapes.
   clusterDomain: cluster.local
+  # The PodDisruptionBudget that lets a drain or other eviction take at most one HAProxy pod
+  # at a time, so a second pod keeps serving.
+  disruptionBudget:
+    enabled: true
 
 # The cluster admin's allow-lists for a fleet's model volume. The controller refuses a fleet
 # whose model volume uses a source this list leaves out, and the admission policy refuses a pod
@@ -78,8 +82,10 @@ monitoring:
   enabled: false
   # The fleet label of every series Prometheus scrapes. Empty for the release name.
   fleet: ""
-  # The Alertmanager Prometheus sends alerts to, such as http://alertmanager.monitoring:9093.
-  # Without one, alerts show only on the Prometheus alerts page.
+  # The Alertmanager the chart's Prometheus sends alerts to, such as
+  # http://alertmanager.monitoring:9093. Without one, alerts show only on the Prometheus alerts
+  # page. The chart refuses it with serviceMonitors, whose alerts go to the Alertmanager the
+  # cluster's Prometheus names.
   alertmanagerUrl: ""
   # Leave Prometheus to the cluster's Prometheus Operator: the chart runs no Prometheus and
   # renders ServiceMonitor, PodMonitor and ScrapeConfig objects and the alert rules as a
@@ -101,13 +107,21 @@ monitoring:
     # {"storageClassName", "size"} for a data claim; without it, data lives as long as the pod.
     # storage: {}
     resources: {}
+    # Where the Prometheus pod runs. Without an affinity, it avoids the routers' nodes where
+    # another node can take it, so losing the active router's node does not also stop the
+    # alerts about it.
+    nodeSelector: {}
+    tolerations: []
+    affinity: {}
   grafana:
     # The Grafana image by registry digest. Required with monitoring.
     image: ""
     # The rendered dashboard. Pass it with
     # --set-file monitoring.grafana.dashboard=<file from python -m narwhal.observability.stack.chart_dashboard>.
     dashboard: ""
-    # The Secret that holds the Grafana admin login: {"secretName", "userKey", "passwordKey"}.
+    # The Secret that holds the Grafana admin login: {"secretName", "userKey", "passwordKey"},
+    # all three required, such as {"secretName": "grafana-admin", "userKey": "user",
+    # "passwordKey": "password"}.
     admin: {}
     # Let anyone who reaches Grafana view the dashboards without signing in, as make observe
     # does on a workstation.

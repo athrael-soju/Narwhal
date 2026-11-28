@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import dataclasses
 import json
 import subprocess
 import sys
@@ -50,6 +51,7 @@ from typing import Any
 
 from narwhal.deployment import fleet_resource, kubernetes_cli, kubernetes_export
 from narwhal.deployment import kubernetes_objects as objects
+from narwhal.serving.control_token import ROUTER_TOKEN_ENV
 
 # (API group, resource, verb, resource name or ""), as the controller's Role grants them in
 # its namespace, and its ClusterRole cluster-wide.
@@ -217,13 +219,20 @@ def _plain(**fields: Any) -> dict:
 
 
 def pod_of(document: Mapping[str, Any], name: str) -> dict:
-    """The pod a Job, StatefulSet or ReplicaSet makes from its template."""
+    """The pod a Job, StatefulSet or ReplicaSet makes from its template. A StatefulSet's pod
+    also gets a volume for each of its volume claim templates, the claim `<template>-<pod>`."""
     template = document["spec"]["template"]
+    spec = copy.deepcopy(template["spec"])
+    for claim in document["spec"].get("volumeClaimTemplates") or []:
+        volume = claim["metadata"]["name"]
+        spec.setdefault("volumes", []).append(
+            {"name": volume, "persistentVolumeClaim": {"claimName": f"{volume}-{name}"}}
+        )
     return {
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {"name": name, "labels": dict(template["metadata"]["labels"])},
-        "spec": copy.deepcopy(template["spec"]),
+        "spec": spec,
     }
 
 
@@ -374,6 +383,19 @@ def admitted(
     found["a router pod as the routers' ServiceAccount"] = made_by(
         pod_of(as_router, "chart-live-router-1"), "StatefulSet", objects.ROUTER_SET
     )
+    # The router pair as the builders make it, on emptyDir volumes, the default, and on claims.
+    routed = dataclasses.replace(
+        fleet, control_token=objects.ApiKey(ROUTER_TOKEN_ENV, "router-token", "token")
+    )
+    for volumes, settings in (
+        ("emptyDir volumes", objects.Routers(f"{LIMITS}/fleet.json")),
+        ("claims", objects.Routers(f"{LIMITS}/fleet.json", "standard", "1Gi")),
+    ):
+        [built] = [d for d in objects.routers(routed, settings) if d["kind"] == "StatefulSet"]
+        found[f"the built router StatefulSet on {volumes}"] = Case(built, user=sender)
+        found[f"a built router pod on {volumes}"] = made_by(
+            pod_of(built, objects.ROUTER_PODS[0]), "StatefulSet", objects.ROUTER_SET
+        )
     # An export Job, as the controller makes it from its own image, and its pod.
     export = _export(namespace, claim=state_claim)
     found["an export Job"] = Case(export, user=sender)

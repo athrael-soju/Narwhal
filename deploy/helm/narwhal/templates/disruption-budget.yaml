@@ -1,0 +1,20 @@
+{{- /*
+A drain or other eviction takes at most one HAProxy pod at a time, so with two pods, the
+default on engines that span two nodes, one keeps serving. The controller makes the HAProxy
+Deployment; the chart holds its budget, as it holds the routers' NetworkPolicy, so the
+controller needs no permission over disruption budgets.
+*/ -}}
+{{- if .Values.haproxy.disruptionBudget.enabled }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ .Release.Name }}-haproxy
+  labels:
+    {{- include "narwhal.labels" (dict "root" . "component" "haproxy") | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: narwhal
+      app.kubernetes.io/component: haproxy
+{{- end }}

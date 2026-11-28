@@ -36,6 +36,7 @@ from tests.deployment.kubernetes_cluster import (
     JOB,
     LEASE,
     NAMESPACE,
+    NODE,
     PERSISTENT_VOLUME_CLAIM,
     POD,
     SERVER,
@@ -346,6 +347,51 @@ class ReconcileTests(ControllerTest):
             json.loads(live["data"][objects.DEPLOYMENT_STATUS_KEY])["last_passed_at"],
             document["last_passed_at"],
         )
+
+    def test_a_lost_engine_node_shows_in_the_status_and_in_what_the_routers_export(self):
+        controller = self.ready()
+        held = self.condition(fleet_resource.ENGINE_NODES_READY)
+        self.assertEqual((held["status"], held["reason"]), ("True", "NodesReady"), held)
+        # Two engines on two nodes: either node's loss leaves one engine, which cannot serve.
+        self.assertIn("a node loss can stop serving", held["message"])
+        node = self.store.get(NODE, None, "gpu-b")
+        since = "2026-11-27T11:00:00Z"
+        node["status"]["conditions"] = [
+            {"type": "Ready", "status": "Unknown", "lastTransitionTime": since}
+        ]
+        self.store.put(node)
+        self.store.clock.advance(kubernetes_controller.RESYNC_SECONDS)
+        self.assertTrue(controller.informer.resync())
+        self.work(controller)
+        lost = self.condition(fleet_resource.ENGINE_NODES_READY)
+        self.assertEqual((lost["status"], lost["reason"]), ("False", "NodeNotReady"), lost)
+        self.assertIn(f"node gpu-b is Ready Unknown since {since}, with engine-2", lost["message"])
+        self.assertIn("1 of 2 engines are on Ready nodes", lost["message"])
+        live = self.store.get(CONFIG_MAP, NAMESPACE, objects.DEPLOYMENT_STATUS)
+        document = json.loads(live["data"][objects.DEPLOYMENT_STATUS_KEY])
+        self.assertEqual(
+            document["engine_nodes"],
+            [
+                {"iid": "n1", "node": "gpu-a", "ready": True},
+                {"iid": "n2", "node": "gpu-b", "ready": False},
+            ],
+        )
+        mounted = self.root / objects.DEPLOYMENT_STATUS_KEY
+        mounted.write_text(live["data"][objects.DEPLOYMENT_STATUS_KEY])
+        series = render_deployment(read_status(mounted))
+        self.assertIn('narwhal_deployment_engine_node_ready{iid="n2",node="gpu-b"} 0', series)
+        self.assertIn('narwhal_deployment_engine_node_ready{iid="n1",node="gpu-a"} 1', series)
+        # The node comes back.
+        node = self.store.get(NODE, None, "gpu-b")
+        node["status"]["conditions"] = [{"type": "Ready", "status": "True"}]
+        self.store.put(node)
+        self.store.clock.advance(kubernetes_controller.RESYNC_SECONDS)
+        self.assertTrue(controller.informer.resync())
+        self.work(controller)
+        self.assertEqual(self.condition(fleet_resource.ENGINE_NODES_READY)["status"], "True")
+        live = self.store.get(CONFIG_MAP, NAMESPACE, objects.DEPLOYMENT_STATUS)
+        rows = json.loads(live["data"][objects.DEPLOYMENT_STATUS_KEY])["engine_nodes"]
+        self.assertTrue(all(row["ready"] for row in rows), rows)
 
     def test_a_failed_stage_stalls_the_fleet_until_an_edit_or_a_new_request(self):
         self.rig.fail_kind = "preflight"
@@ -845,6 +891,42 @@ class StallTests(ControllerTest):
         self.assertIsNone(change(live, {"storageClassName": "local", "size": "1024Mi"}))
         self.assertIn("storageClassName", change(live, {"storageClassName": "fast", "size": "1Gi"}))
         self.assertIn("size", change(live, {"storageClassName": "local", "size": "1G"}))
+
+    def test_router_storage_refuses_moving_between_a_claim_and_an_empty_dir(self):
+        claimed = {
+            "spec": {
+                "volumeClaimTemplates": [
+                    {
+                        "metadata": {"name": objects.ROUTER_VOLUME},
+                        "spec": {
+                            "storageClassName": "nfs",
+                            "resources": {"requests": {"storage": "1Gi"}},
+                        },
+                    }
+                ]
+            }
+        }
+        change = kubernetes_controller.router_storage_change
+        # Dropping the storage class would apply a StatefulSet with no claim template.
+        message = change(claimed, {"size": "1Gi"})
+        self.assertIn("spec.routers.storageClassName is unset", message)
+        self.assertIn("router-state-router-0, router-state-router-1", message)
+        self.assertIn("storageClassName is unset", change(claimed, {}))
+        unclaimed = {"spec": {"template": {}}}
+        self.assertIsNone(change(unclaimed, {}))
+        self.assertIsNone(change(unclaimed, {"size": "2Gi"}))
+        message = change(unclaimed, {"storageClassName": "local", "size": "1Gi"})
+        self.assertIn("storageClassName is local, and the router volumes are emptyDir", message)
+
+    def test_a_fleet_without_the_routers_block_is_checked_against_the_router_claims(self):
+        controller = self.ready()
+        since = len(self.rig.requests)
+        self.edit({"routers": None})
+        self.work(controller)
+        stalled = self.condition(fleet_resource.STALLED)
+        self.assertEqual((stalled["status"], stalled["reason"]), ("True", "RouterStorageImmutable"))
+        self.assertIn("storageClassName is unset", stalled["message"])
+        self.assertNotIn(("apply", "apps", "statefulsets"), self.writes(since))
 
 
 class StopTests(ControllerTest):

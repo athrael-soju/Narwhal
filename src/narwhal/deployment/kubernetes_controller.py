@@ -94,6 +94,7 @@ import httpx
 from narwhal.runtime import kubernetes_api, kubernetes_lease
 from narwhal.runtime.kubernetes_api import (
     CUSTOM_RESOURCE_DEFINITION,
+    NODE,
     POD,
     STATEFUL_SET,
     ApiClient,
@@ -119,6 +120,7 @@ from . import (
 from .deploy import InputError
 from .fleet_resource import (
     CONTROLLER_LEASE,
+    ENGINE_NODES_READY,
     KIND,
     NAME,
     READY,
@@ -133,7 +135,7 @@ from .fleet_resource import (
 from .kubernetes_export import EXPORT_REQUEST
 from .kubernetes_graph import KUBERNETES_GRAPH
 from .kubernetes_objects import Owner, controlled
-from .kubernetes_target import FLEET, Cluster, KubernetesDeployment
+from .kubernetes_target import FLEET, Cluster, EngineNodes, KubernetesDeployment
 from .run_record import (
     CANCELLED,
     FAILED,
@@ -559,7 +561,9 @@ def quantity(text: str) -> Decimal | None:
 
 
 def router_storage_change(live: Mapping[str, Any], routers: Mapping[str, Any]) -> str | None:
-    """Why the routers' volume claim template in `live` cannot become what `routers` asks."""
+    """Why the routers' volume claim template in `live` cannot become what `routers` asks: a
+    claim of another class or size, a claim where `routers` names no storage class and the
+    routers would use an emptyDir, or the reverse."""
     templates = (live.get("spec") or {}).get("volumeClaimTemplates") or []
     template = next(
         (
@@ -569,30 +573,44 @@ def router_storage_change(live: Mapping[str, Any], routers: Mapping[str, Any]) -
         ),
         None,
     )
-    if template is None:
-        return None
-    spec = template.get("spec") or {}
-    changed = []
-    held_class = spec.get("storageClassName")
-    if held_class != routers.get("storageClassName"):
-        changed.append(
-            f"spec.routers.storageClassName is {routers.get('storageClassName')}, and the "
-            f"router volumes use {held_class}"
-        )
-    held = str(((spec.get("resources") or {}).get("requests") or {}).get("storage", ""))
-    wanted = str(routers.get("size", ""))
-    if quantity(held) is None or quantity(held) != quantity(wanted):
-        changed.append(f"spec.routers.size is {wanted}, and the router volumes hold {held}")
-    if not changed:
-        return None
+    wanted_class = routers.get("storageClassName")
     claims = ", ".join(
         f"{kubernetes_objects.ROUTER_VOLUME}-{pod}" for pod in kubernetes_objects.ROUTER_PODS
     )
+    immutable = (
+        ". A StatefulSet's volume claim templates cannot change. Put the routers block back, "
+        f"or delete the StatefulSet {kubernetes_objects.ROUTER_SET}"
+    )
+    if template is None:
+        if not wanted_class:
+            return None
+        return (
+            f"spec.routers.storageClassName is {wanted_class}, and the router volumes are "
+            f"emptyDir volumes{immutable}, and the next pass makes it again with the claims"
+        )
+    spec = template.get("spec") or {}
+    changed = []
+    held_class = spec.get("storageClassName")
+    if not wanted_class:
+        changed.append(
+            "spec.routers.storageClassName is unset, so the routers would use emptyDir "
+            f"volumes, and the router volumes are claims of {held_class}"
+        )
+    elif held_class != wanted_class:
+        changed.append(
+            f"spec.routers.storageClassName is {wanted_class}, and the router volumes use "
+            f"{held_class}"
+        )
+    held = str(((spec.get("resources") or {}).get("requests") or {}).get("storage", ""))
+    wanted = str(routers.get("size", ""))
+    if wanted_class and (quantity(held) is None or quantity(held) != quantity(wanted)):
+        changed.append(f"spec.routers.size is {wanted}, and the router volumes hold {held}")
+    if not changed:
+        return None
     return (
         "; ".join(changed)
-        + ". A StatefulSet's volume claim templates cannot change. Put the routers block back, "
-        f"or delete the StatefulSet {kubernetes_objects.ROUTER_SET} and the claims {claims}, "
-        "which loses the routers' handoff state, and the next pass makes them again"
+        + f"{immutable} and the claims {claims}, which loses the routers' journals and "
+        "handoff state, and the next pass makes them again"
     )
 
 
@@ -763,6 +781,8 @@ class Controller:
         self._ready: dict[str, int] = {}
         # The uids of the other run directories kept, by fleet uid.
         self._previous: dict[str, list[str]] = {}
+        # The engine nodes each fleet's last reconcile read, by fleet uid.
+        self._nodes: dict[str, EngineNodes] = {}
         # Export requests not yet answered, by fleet key, and the value last taken of each.
         self._export_pending: dict[str, dict[str, Any]] = {}
         self._export_seen: dict[str, str] = {}
@@ -817,6 +837,7 @@ class Controller:
             self._written.pop(old, None)
             self._ready.pop(old, None)
             self._previous.pop(old, None)
+            self._nodes.pop(old, None)
             self._exports.pop(old, None)
             self._export_last.pop(old, None)
         if running is not None and running.uid in gone:
@@ -1151,6 +1172,7 @@ class Controller:
                 and ready.get("observedGeneration") == generation
             ):
                 self._ready.setdefault(uid, generation)
+        self._read_nodes(fleet)
         try:
             outcome = self._reconcile(fleet)
         except Exception as exc:
@@ -1163,6 +1185,24 @@ class Controller:
             else:
                 self.queue.forget(object_key)
         self._publish(fleet, outcome)
+
+    def _read_nodes(self, fleet: Mapping[str, Any]) -> None:
+        """Read whether each engine's node is Ready, for the EngineNodesReady condition. A
+        fleet whose inputs are refused keeps no reading; its Stalled condition says why."""
+        uid = _uid(fleet)
+        try:
+            env = self._env(fleet)
+            roles: dict[str, str] = {}
+            directory = run_directory(self.state, self.namespace, uid)
+            if (directory / run_record.RECORD).is_file():
+                check_directory(directory)
+                roles = self._deployment(directory, env).start_roles()
+            self._nodes[uid] = EngineNodes.read(
+                lambda name: self.client.get(NODE, name), env, roles
+            )
+        except (InputError, KubernetesError, OSError, ValueError, KeyError) as exc:
+            log.warning("the engine nodes were not read: %s", exc)
+            self._nodes.pop(uid, None)
 
     def _blocked(self, fleet: Mapping[str, Any]) -> tuple[str, str] | None:
         """Why no pass may run for the fleet as it stands, or None."""
@@ -1202,7 +1242,8 @@ class Controller:
                 f"{', '.join(self.settings.runtime_classes) or 'no RuntimeClass'} in "
                 "runtimeClassNames"
             )
-        routers = _spec(fleet).get("routers")
+        # A fleet without the block runs its routers on emptyDir volumes.
+        routers = _spec(fleet).get("routers") or {}
         router_set = self.client.get(STATEFUL_SET, kubernetes_objects.ROUTER_SET)
         if (
             isinstance(routers, Mapping)
@@ -1300,6 +1341,9 @@ class Controller:
             self._interrupt(current, cached)
         try:
             self._publish(fleet, _Outcome(), directory=directory, started=generation)
+            # A pass can wait a long time on a stage, so the routers hear of a lost engine node
+            # at its start too, not only once it ends.
+            self._deployment_status(deployment)
             try:
                 result = deployment.runner().run(inputs, until=spec.get("until"), stop=current.stop)
             finally:
@@ -1442,9 +1486,19 @@ class Controller:
             "Stopped" if outcome.stopped else ("Stopping" if stopped else "Running"),
             gone if outcome.stopped else "spec.stopped is false",
         )
+        node_conditions = []
+        if (nodes := self._nodes.get(uid)) is not None:
+            node_conditions.append(_condition(ENGINE_NODES_READY, *nodes.condition()))
         now = _time(self._clock())
         conditions = _timed(
-            [ready_condition, reconciling, stalled, stopped_condition, *found.conditions],
+            [
+                ready_condition,
+                reconciling,
+                stalled,
+                stopped_condition,
+                *node_conditions,
+                *found.conditions,
+            ],
             live.get("conditions") or [],
             observed,
             now,

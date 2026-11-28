@@ -142,9 +142,12 @@ class KubernetesFirstStartTests(unittest.TestCase):
         self.holder("peer:token")
         self.assertEqual(self.start(), "shadow")
 
-    def test_a_released_lease_makes_it_the_primary(self):
+    def test_a_released_lease_makes_it_shadow_the_peer(self):
+        # A router on an emptyDir starts with no handoff after a rolling restart, while the
+        # holder that just released the Lease hands over to the other router: claiming the
+        # free Lease would start the pair cold and drop that handoff.
         self.holder("peer:token").release()
-        self.assertEqual(self.start(), "claim")
+        self.assertEqual(self.start(), "shadow")
 
     def test_a_lease_it_cannot_read_makes_it_shadow_the_peer(self):
         self.assertEqual(self.start(unreadable=True), "shadow")

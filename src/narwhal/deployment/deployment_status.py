@@ -38,8 +38,12 @@ def build(
     fleet: str,
     target: str,
     previous: Mapping[str, Any] | None = None,
+    engine_nodes: Sequence[Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """The status of the run in `directory`, whose stages run in `order` up to `last_stage`."""
+    """The status of the run in `directory`, whose stages run in `order` up to `last_stage`.
+
+    `engine_nodes`, on Kubernetes, gives each engine's iid, node and whether that node is
+    Ready; the status then carries them as `engine_nodes`."""
     covered = set(order[: order.index(last_stage) + 1])
     entries = [entry for entry in record["stages"].values() if entry["stage"] in covered]
     stages = [
@@ -107,4 +111,9 @@ def build(
         "fabric": sorted(fabric, key=lambda edge: edge["edge"]),
         "engines": sorted(engines, key=lambda engine: engine["iid"]),
     }
+    if engine_nodes is not None:
+        body["engine_nodes"] = [
+            {"iid": str(row["iid"]), "node": str(row["node"]), "ready": bool(row["ready"])}
+            for row in sorted(engine_nodes, key=lambda row: str(row["iid"]))
+        ]
     return versioned(DEPLOYMENT_STATUS, body)

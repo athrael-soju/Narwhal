@@ -1045,6 +1045,46 @@ class ChartTests(Rendering, unittest.TestCase):
             config["scrape_configs"][0]["relabel_configs"][0]["replacement"], "fleet-b"
         )
 
+    def test_prometheus_keeps_off_the_routers_nodes_unless_placed(self):
+        # A node lost with the active router took the chart's Prometheus too, so the alerts
+        # about the loss came only after Prometheus moved.
+        spec = self.find("Deployment", "prometheus")["spec"]["template"]["spec"]
+        [term] = spec["affinity"]["podAntiAffinity"][
+            "preferredDuringSchedulingIgnoredDuringExecution"
+        ]
+        self.assertEqual(term["podAffinityTerm"]["topologyKey"], "kubernetes.io/hostname")
+        self.assertEqual(
+            term["podAffinityTerm"]["labelSelector"]["matchLabels"],
+            objects.labels(objects.ROUTER),
+        )
+        self.assertNotIn("nodeSelector", spec)
+        self.assertNotIn("tolerations", spec)
+        values = copy.deepcopy(self.values)
+        affinity = {"nodeAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": {}}}
+        tolerations = [{"key": "monitoring", "operator": "Exists", "effect": "NoSchedule"}]
+        values["monitoring"]["prometheus"].update(
+            nodeSelector={"node-role.example.com/monitoring": "true"},
+            tolerations=tolerations,
+            affinity=affinity,
+        )
+        [placed] = [
+            d["spec"]["template"]["spec"]
+            for d in self.render(values)
+            if d["kind"] == "Deployment" and d["metadata"]["name"] == "prometheus"
+        ]
+        self.assertEqual(placed["nodeSelector"], {"node-role.example.com/monitoring": "true"})
+        self.assertEqual(placed["tolerations"], tolerations)
+        self.assertEqual(placed["affinity"], affinity)
+
+    def test_a_drain_takes_one_haproxy_pod_at_a_time(self):
+        budget = self.find("PodDisruptionBudget", "fleet-haproxy")
+        self.assertEqual(budget["spec"]["maxUnavailable"], 1)
+        # It selects the pods of the controller's HAProxy Deployment, which carry these labels.
+        self.assertEqual(budget["spec"]["selector"]["matchLabels"], objects.labels(objects.HAPROXY))
+        values = copy.deepcopy(self.values)
+        values.setdefault("haproxy", {})["disruptionBudget"] = {"enabled": False}
+        self.assertNotIn(("PodDisruptionBudget", "fleet-haproxy"), self.kinds(self.render(values)))
+
     def test_monitoring_runs_as_make_observe_configures_it(self):
         compose = yaml.safe_load((OBSERVABILITY / "compose.yml").read_text())["services"]
         [prometheus] = self.find("Deployment", "prometheus")["spec"]["template"]["spec"][
@@ -1456,6 +1496,19 @@ class ClusterMonitoringTests(Rendering, unittest.TestCase):
         values["monitoring"]["serviceMonitors"]["labels"]["app.kubernetes.io/name"] = "other"
         rule = self.of("PrometheusRule", self.render(values))
         self.assertEqual(rule["metadata"]["labels"]["app.kubernetes.io/name"], "narwhal")
+
+    def test_the_alertmanager_url_is_refused_where_the_cluster_sends_the_alerts(self):
+        # The cluster's Prometheus reads the PrometheusRule and sends its alerts to the
+        # Alertmanager its own configuration names, so the value would do nothing.
+        values = copy.deepcopy(self.values)
+        values["monitoring"]["alertmanagerUrl"] = "http://alertmanager.monitoring:9093"
+        result = self.helm(values)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("unset monitoring.alertmanagerUrl", result.stderr)
+        # The chart's own Prometheus takes it.
+        values = chart_fixtures.values()
+        values["monitoring"]["alertmanagerUrl"] = "http://alertmanager.monitoring:9093"
+        self.assertEqual(self.helm(values).returncode, 0)
 
     def test_cluster_monitoring_values(self):
         # The chart's Grafana reads only the chart's Prometheus.

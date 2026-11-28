@@ -174,6 +174,11 @@ REFUSED: dict[str, Refusal] = {
         "spec",
         fleet_resource.SHARED_SECRET,
     ),
+    "a router claim without its size": _rule(
+        lambda d: d["spec"]["routers"].pop("size"),
+        "spec.routers",
+        fleet_resource.ROUTER_CLAIM_SIZE,
+    ),
     "another fleet name": _rule(
         lambda d: d["metadata"].update(name="second"),
         "",

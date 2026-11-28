@@ -80,7 +80,7 @@ A stage is skipped when its record shows `passed`, its `definition` and `input_d
 
 ## Deployment status
 
-After each `narwhal deploy run`, whether it passed, failed or was interrupted, the command builds a summary of the run, `narwhal.deployment-status` version 1, and copies it to `runs/deployment/deployment-status.json` under the install root of each router host. The routers export it as [deployment metrics](03-Metrics-and-Control.md#deployment-and-restart-metrics). The copy is skipped until every host's `install` has passed, and a failed copy prints a warning without failing the run. An interrupted run copies it after its stage is recorded `cancelled`, so the dashboard shows that stage; a second interrupt skips the copy. On Kubernetes the fleet controller builds the same document after each pass and writes it to the ConfigMap `deployment-status`, which the router pods mount at `/narwhal-deployment`; its `target` is `kubernetes`, and a failed write is logged without failing the pass.
+After each `narwhal deploy run`, whether it passed, failed or was interrupted, the command builds a summary of the run, `narwhal.deployment-status` version 1, and copies it to `runs/deployment/deployment-status.json` under the install root of each router host. The routers export it as [deployment metrics](03-Metrics-and-Control.md#deployment-and-restart-metrics). The copy is skipped until every host's `install` has passed, and a failed copy prints a warning without failing the run. An interrupted run copies it after its stage is recorded `cancelled`, so the dashboard shows that stage; a second interrupt skips the copy. On Kubernetes the fleet controller builds the same document at the start and end of each pass and writes it to the ConfigMap `deployment-status`, which the router pods mount at `/narwhal-deployment`; its `target` is `kubernetes`, and a failed write is logged without failing the pass.
 
 | Field | Content |
 | --- | --- |
@@ -92,4 +92,5 @@ After each `narwhal deploy run`, whether it passed, failed or was interrupted, t
 | `stages` | Each stage instance with `stage`, `instance` and `state`, the stage record's `status` |
 | `fabric` | Each `fabric-edge` instance with `edge`, `measured_gbps`, the lowest bandwidth measured, and `budget_gbps`, the highest that one of its KV handoffs needs |
 | `engines` | Each engine with `iid`, `generation`, the binding digest of its attestation, and `attested_at` |
+| `engine_nodes` | On Kubernetes only, each engine with `iid`, the `node` it runs on, and `ready`, whether that node was `Ready` when the controller wrote the status, at the start and end of each pass |
 

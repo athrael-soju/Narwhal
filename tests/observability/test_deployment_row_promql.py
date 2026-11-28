@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import tempfile
@@ -210,7 +211,11 @@ class DeploymentRowTests(unittest.TestCase):
             lines += [f"              {key}: {json.dumps(v)}" for key, v in values.items()]
             lines += ["            exp_annotations:"]
             for key, template in rules[name]["annotations"].items():
-                text = template.replace("{{ $labels.instance }}", labels.get("instance", ""))
+                text = re.sub(
+                    r"\{\{ \$labels\.(\w+) \}\}",
+                    lambda m, found=labels: found.get(m[1], ""),
+                    template,
+                )
                 text = text.replace("{{ $value }}", value)
                 lines += [f"              {key}: {json.dumps(text)}"]
         return lines
@@ -271,6 +276,28 @@ class DeploymentRowTests(unittest.TestCase):
             *self.alert_at(590, "NarwhalHostDown", []),
             *self.alert_at(720, "NarwhalHostDown", [host]),
             *self.alert_at(1000, "NarwhalHostDown", []),
+        ]
+        self.run_promtool(inputs, tests)
+
+    def test_a_lost_engine_node_pages_once_a_router_reports_it(self):
+        # The controller's status says gpu-b went NotReady at 150 s and came back at 750 s.
+        # Router a has it at once; router b mounts the status late and still says Ready.
+        name = "narwhal_deployment_engine_node_ready"
+        inputs = []
+        for router, values in (("a:8000", "1x10 0x40 1x20"), ("b:8000", "1x70")):
+            base = f'job="narwhal-router",instance="{router}",fleet="fleet-a"'
+            inputs += series(name, f'{base},iid="n1",node="gpu-a"', "1x70")
+            inputs += series(name, f'{base},iid="n2",node="gpu-b"', values)
+        # Another fleet's lost node pages for that fleet alone.
+        other = 'job="narwhal-router",instance="c:8000",fleet="fleet-b",iid="n1",node="gpu-c"'
+        inputs += series(name, other, "1x70")
+        lost = {"fleet": "fleet-a", "iid": "n2", "node": "gpu-b"}
+        tests = [
+            "    alert_rule_test:",
+            *self.alert_at(180, "NarwhalEngineNodeNotReady", []),
+            *self.alert_at(240, "NarwhalEngineNodeNotReady", [lost]),
+            *self.alert_at(720, "NarwhalEngineNodeNotReady", [lost]),
+            *self.alert_at(1000, "NarwhalEngineNodeNotReady", []),
         ]
         self.run_promtool(inputs, tests)
 

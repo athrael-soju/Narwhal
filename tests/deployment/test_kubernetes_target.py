@@ -2281,6 +2281,88 @@ class StubClusterTests(unittest.TestCase):
         job = self.rig.store.get(JOB, NAMESPACE, "check")
         self.assertEqual(job["status"]["conditions"][0]["type"], "Failed")
 
+    def test_a_fleet_survives_a_node_loss_with_two_engines_off_every_node(self):
+        risks = kubernetes_target.node_loss_risks
+        self.assertEqual(
+            risks({"engine-1": "a", "engine-2": "b"}),
+            [
+                "losing node a (engine-1) leaves 1 engine",
+                "losing node b (engine-2) leaves 1 engine",
+            ],
+        )
+        self.assertEqual(risks({"engine-1": "a", "engine-2": "b", "engine-3": "c"}), [])
+        # Several engines on a node: two per node on two nodes survive the loss of either.
+        two = {"engine-1": "a", "engine-2": "a", "engine-3": "b", "engine-4": "b"}
+        self.assertEqual(risks(two), [])
+        lopsided = {"engine-1": "a", "engine-2": "a", "engine-3": "b"}
+        self.assertEqual(risks(lopsided), ["losing node a (engine-1, engine-2) leaves 1 engine"])
+        self.assertEqual(
+            risks({"engine-1": "a", "engine-2": "a"}),
+            ["losing node a (engine-1, engine-2) leaves 0 engines"],
+        )
+        self.assertEqual(kubernetes_target.node_loss_note(two), "")
+
+    def test_the_engine_nodes_condition_names_a_lost_node_and_what_it_held(self):
+        ready = {"status": {"conditions": [{"type": "Ready", "status": "True"}]}}
+        lost = {
+            "status": {
+                "conditions": [
+                    {
+                        "type": "Ready",
+                        "status": "Unknown",
+                        "lastTransitionTime": "2026-11-27T11:00:00Z",
+                    }
+                ]
+            }
+        }
+        env = {"NARWHAL_NODE_1_KUBERNETES_NODE": "a", "NARWHAL_NODE_2_KUBERNETES_NODE": "b"}
+        reads: list[str] = []
+
+        def nodes(found: dict) -> kubernetes_target.EngineNodes:
+            def get(name: str) -> dict | None:
+                reads.append(name)
+                return found.get(name)
+
+            roles = {"engine-1": "prefill", "engine-2": "decode"}
+            return kubernetes_target.EngineNodes.read(get, env, roles)
+
+        status, reason, message = nodes({"a": ready, "b": ready}).condition()
+        self.assertEqual((status, reason), (True, "NodesReady"))
+        self.assertIn("a node loss can stop serving", message)
+        self.assertEqual(reads, ["a", "b"])
+        down = nodes({"a": ready, "b": lost})
+        status, reason, message = down.condition()
+        self.assertEqual((status, reason), (False, "NodeNotReady"))
+        self.assertIn(
+            "node b is Ready Unknown since 2026-11-27T11:00:00Z, with engine-2 (decode)", message
+        )
+        self.assertIn("1 of 2 engines are on Ready nodes", message)
+        self.assertIn("decode 0 of 1, prefill 1 of 1", message)
+        self.assertEqual(
+            down.rows(),
+            [{"iid": "n1", "node": "a", "ready": True}, {"iid": "n2", "node": "b", "ready": False}],
+        )
+        status, _, message = nodes({"a": ready}).condition()
+        self.assertFalse(status)
+        self.assertIn("node b is gone from the cluster", message)
+        self.assertIn(
+            "node a reports no Ready condition", nodes({"a": {}, "b": ready}).condition()[2]
+        )
+
+    def test_haproxy_runs_a_pod_per_engine_node_unless_the_fleet_sets_a_count(self):
+        def replicas(haproxy: dict, **nodes: str) -> int:
+            env = {**self.rig.env, fleet_resource.HAPROXY_ENV: json.dumps(haproxy), **nodes}
+            deployment = kubernetes_target.KubernetesDeployment(self.rig.root / "run", env)
+            return deployment.fleet().haproxy_replicas
+
+        # The fixture's two engines run on two nodes, so a lost node leaves a pod.
+        self.assertEqual(replicas({}), 2)
+        self.assertEqual(replicas({"clusterDomain": "cluster.local"}), 2)
+        self.assertEqual(replicas({"replicas": 3}), 3)
+        self.assertEqual(replicas({"replicas": 1}), 1)
+        one = {"NARWHAL_NODE_2_KUBERNETES_NODE": self.rig.env["NARWHAL_NODE_1_KUBERNETES_NODE"]}
+        self.assertEqual(replicas({}, **one), 1)
+
     def test_only_a_gated_pod_takes_node_affinity(self):
         self.rig.store.create(
             {

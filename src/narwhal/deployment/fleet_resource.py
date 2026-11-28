@@ -76,7 +76,9 @@ READY = "Ready"
 RECONCILING = "Reconciling"
 STALLED = "Stalled"
 STOPPED = "Stopped"
-CONDITIONS = (READY, RECONCILING, STALLED, STOPPED)
+# Whether every node the engines run on is Ready, and which engines a lost node holds.
+ENGINE_NODES_READY = "EngineNodesReady"
+CONDITIONS = (READY, RECONCILING, STALLED, STOPPED, ENGINE_NODES_READY)
 STAGE_CONDITION = f"stage.{GROUP}/"
 STAGES = KUBERNETES_GRAPH.order()
 
@@ -107,6 +109,12 @@ SHARED_SECRET = (
     "token in its own Secret"
 )
 HAPROXY_ENV = "NARWHAL_KUBERNETES_HAPROXY"
+# A router without a storage class keeps its journal and handoff state in an emptyDir of
+# this size limit, unless spec.routers.size sets another.
+ROUTER_VOLUME_LIMIT = "1Gi"
+ROUTER_CLAIM_SIZE = "spec.routers.size is required with spec.routers.storageClassName"
+# HAProxy pods when spec.haproxy.replicas is unset: one per engine node, at most this many.
+HAPROXY_REPLICAS = 2
 TIMEOUT_ENV = "NARWHAL_STAGE_TIMEOUT_SECONDS"
 
 # The `engines.launch` names a fleet refuses: the variables its own fields set, those the
@@ -640,22 +648,35 @@ _ROUTERS = _object(
     "The router pair",
     {
         "storageClassName": _string(
-            "The storage class of each router's volume", 253, pattern=_DNS_SUBDOMAIN
+            "The storage class of a PersistentVolumeClaim for each router's journal and "
+            "handoff state. Without it, each router keeps them in an emptyDir on its node",
+            253,
+            pattern=_DNS_SUBDOMAIN,
         ),
-        "size": _string("The size of each router's volume", 32, pattern=_QUANTITY),
+        "size": _string(
+            "The size of each router's volume: the claim's request, or the emptyDir's size "
+            f"limit, by default {ROUTER_VOLUME_LIMIT}",
+            32,
+            pattern=_QUANTITY,
+        ),
         "args": _array(
             "More narwhal-serve options, such as --lease-ttl 6",
             _string("One option or value", 256, pattern=_PRINTABLE),
             MAX_ROUTER_ARGS,
         ),
     },
-    required=["storageClassName", "size"],
+    rules=[_rule("!has(self.storageClassName) || has(self.size)", ROUTER_CLAIM_SIZE)],
 )
 
 _HAPROXY = _object(
     "The HAProxy load balancer in front of the routers",
     {
-        "replicas": _integer("HAProxy pods", 1, 16, default=1),
+        "replicas": _integer(
+            "HAProxy pods. By default, one for each node the engines run on, at most "
+            f"{HAPROXY_REPLICAS}",
+            1,
+            16,
+        ),
         "clusterDomain": _string(
             "The cluster's DNS domain", 253, pattern=_DNS_SUBDOMAIN, default="cluster.local"
         ),
@@ -714,7 +735,6 @@ _SPEC = _object(
         "profiling",
         "calibration",
         "fabric",
-        "routers",
         "controlTokenSecret",
     ],
     rules=[
@@ -775,7 +795,7 @@ _STATUS = _object(
             "description": "The generation the latest pass started from",
         },
         "conditions": _array(
-            "Ready, Reconciling, Stalled, Stopped, and one per stage",
+            "Ready, Reconciling, Stalled, Stopped, EngineNodesReady, and one per stage",
             _CONDITION,
             len(CONDITIONS) + len(STAGES),
             map_keys=["type"],

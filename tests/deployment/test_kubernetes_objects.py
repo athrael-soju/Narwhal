@@ -277,6 +277,21 @@ class GoldenTests(unittest.TestCase):
                         container["env"] = [
                             e for e in container["env"] if e["name"] != KEY_VARIABLE
                         ]
+                if key == ("Deployment", objects.HAPROXY):
+                    # The builders spread HAProxy across nodes and move it off a lost node
+                    # sooner, which the chart's template did not.
+                    spec = template(ours)
+                    selector = objects.labels(objects.HAPROXY)
+                    self.assertEqual(
+                        spec.pop("topologySpreadConstraints"), objects.spread(selector)
+                    )
+                    self.assertEqual(
+                        [(t["key"], t["tolerationSeconds"]) for t in spec.pop("tolerations")],
+                        [
+                            (taint, objects.HAPROXY_EVICTION_SECONDS)
+                            for taint in objects.NODE_LOST_TAINTS
+                        ],
+                    )
                 self.assertEqual(ours, chart)
 
     def test_a_placed_engine_set_matches_the_chart(self):
@@ -1382,6 +1397,62 @@ class RouterTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "1 MiB"):
             objects.deployment_status(router_fleet(), {"stages": ["x" * objects.INPUTS_BYTES]})
 
+    def test_routers_without_a_storage_class_keep_their_state_on_their_node(self):
+        # A router on a network volume that its node cut off from the server cannot exit: the
+        # kernel flushes the open journal at exit and waits for the server for ever.
+        statefulset = router_set(settings=router_settings(storage_class="", size=""))
+        self.assertNotIn("volumeClaimTemplates", statefulset["spec"])
+        spec = template(statefulset)
+        volumes = {volume["name"]: volume for volume in spec["volumes"]}
+        self.assertEqual(
+            volumes[objects.ROUTER_VOLUME],
+            {"name": objects.ROUTER_VOLUME, "emptyDir": {"sizeLimit": "1Gi"}},
+        )
+        [container] = spec["containers"]
+        self.assertIn(
+            {"name": objects.ROUTER_VOLUME, "mountPath": objects.ROUTER_HOME},
+            container["volumeMounts"],
+        )
+        self.assertEqual(policy_refusals(statefulset), [])
+        sized = router_set(settings=router_settings(storage_class="", size="256Mi"))
+        volumes = {volume["name"]: volume for volume in template(sized)["volumes"]}
+        self.assertEqual(volumes[objects.ROUTER_VOLUME]["emptyDir"], {"sizeLimit": "256Mi"})
+        # With a storage class, the claim template holds the volume, and the pod no emptyDir.
+        claimed = router_set()
+        self.assertEqual(len(claimed["spec"]["volumeClaimTemplates"]), 1)
+        names = [volume["name"] for volume in template(claimed)["volumes"]]
+        self.assertNotIn(objects.ROUTER_VOLUME, names)
+
+    def test_haproxy_spreads_over_nodes_and_leaves_a_lost_node_sooner(self):
+        [deployment] = [d for d in objects.haproxy(fleet()) if d["kind"] == "Deployment"]
+        spec = template(deployment)
+        [spread] = spec["topologySpreadConstraints"]
+        self.assertEqual(spread["topologyKey"], "kubernetes.io/hostname")
+        self.assertEqual(spread["whenUnsatisfiable"], "DoNotSchedule")
+        # A lost node's taints keep it out of the count, so the replacement schedules.
+        self.assertEqual(spread["nodeTaintsPolicy"], "Honor")
+        self.assertEqual(
+            spread["labelSelector"]["matchLabels"], deployment["spec"]["selector"]["matchLabels"]
+        )
+        self.assertEqual(
+            {(t["key"], t["effect"], t["tolerationSeconds"]) for t in spec["tolerations"]},
+            {
+                ("node.kubernetes.io/unreachable", "NoExecute", 30),
+                ("node.kubernetes.io/not-ready", "NoExecute", 30),
+            },
+        )
+        self.assertEqual(policy_refusals(deployment), [])
+        # The routers keep the default: the StatefulSet replaces no pod of a lost node.
+        self.assertNotIn("tolerations", template(router_set()))
+        self.assertEqual(template(router_set())["topologySpreadConstraints"][0]["maxSkew"], 1)
+
+    def test_haproxy_runs_one_pod_per_engine_node_up_to_two(self):
+        self.assertEqual(objects.haproxy_replicas(["a"]), 1)
+        self.assertEqual(objects.haproxy_replicas(["a", "a", "a"]), 1)
+        self.assertEqual(objects.haproxy_replicas(["a", "b"]), 2)
+        self.assertEqual(objects.haproxy_replicas(["a", "b", "c"]), 2)
+        self.assertEqual(objects.haproxy_replicas([]), 1)
+
     def test_the_routers_names_agree_with_haproxy_the_target_and_the_chart(self):
         statefulset = router_set()
         names = tuple(f"{statefulset['metadata']['name']}-{n}" for n in range(2))
@@ -1769,6 +1840,10 @@ class RouterTests(unittest.TestCase):
             router_settings(storage_class="Local_Path")
         with self.assertRaisesRegex(ValueError, "quantity"):
             router_settings(size="2 GiB")
+        with self.assertRaisesRegex(ValueError, "quantity"):
+            router_settings(storage_class="", size="2 GiB")
+        with self.assertRaisesRegex(ValueError, "claim needs a size"):
+            router_settings(size="")
         with self.assertRaisesRegex(ValueError, "at most 32"):
             router_settings(args=("--log-level", "info") * 17)
         with self.assertRaisesRegex(ValueError, "at most 32"):
