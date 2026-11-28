@@ -33,6 +33,7 @@ from . import deploy as stage_run
 from . import trial as capacity
 from .deploy_graph import DEPLOY_GRAPH
 from .hosts import SSH, Host, RemoteError, RemoteTimeout, SignalStop, load_hosts
+from .kubernetes_graph import KUBERNETES_GRAPH
 from .launch_engine.evidence import CheckFailed
 from .runner import (
     HelpersSurvived,
@@ -1008,7 +1009,89 @@ def _bound_session(args: argparse.Namespace, env: dict[str, str]) -> kubernetes_
     return session
 
 
+def _condition_rows(
+    fleet: Mapping[str, Any],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Print each stage the fleet's stage conditions report; return every row and those of
+    stopped stages."""
+    found = kubernetes_cli.conditions(fleet)
+    counts = (fleet.get("status") or {}).get("stages") or {}
+    rows = []
+    stopped = []
+    for stage in fleet_resource.STAGES:
+        condition = found.get(fleet_resource.stage_condition(stage))
+        if condition is None:
+            continue
+        count = counts.get(stage) or {}
+        row = {
+            "stage": stage,
+            "status": str(condition.get("reason") or "").lower(),
+            "passed": count.get("passed", 0),
+            "total": count.get("total", 0),
+            "message": condition.get("message") or "",
+        }
+        line = f"{stage}: {row['status']} ({row['passed']}/{row['total']} passed)"
+        if row["status"] in (run_record.FAILED, run_record.TIMEOUT):
+            row["failure"] = row["message"]
+            page = KUBERNETES_GRAPH.stages[stage].page
+            row["recovery"] = kubernetes_target.recovery_url(page)
+            line += f"\n  {row['failure']}\n  Recovery: {row['recovery']}"
+            stopped.append(row)
+        print(line)
+        rows.append(row)
+    return rows, stopped
+
+
+def _fleet_status(directory: Path, env: dict[str, str]) -> int:
+    """`status` with no run directory: the fleet's own status, for a fleet that Helm, kubectl
+    or a GitOps tool applied. It only gets the fleet, so it writes nothing to the cluster or
+    the run directory, copies no evidence and checks no pod."""
+    namespace = env.get(kubernetes_target.NAMESPACE)
+    logs = _access_logs() / kubernetes_cli.KUBECTL_LOGS
+    live = kubernetes_cli.Session(directory, env, logs=logs).live()
+    if live is None:
+        raise ValueError(
+            f"{directory} does not exist and {namespace} holds no {fleet_resource.KIND}; "
+            "apply the fleet first, or name the run directory narwhal deploy run --target "
+            "kubernetes made"
+        )
+    print(
+        f"Note: {directory} does not exist, so status reports the fleet's own status and "
+        f"copies no evidence; narwhal deploy run --target kubernetes --run {directory} follows "
+        "the fleet and copies it"
+    )
+    _fleet_line(live)
+    rows, stopped = _condition_rows(live)
+    results.set_data(
+        {
+            "run": None,
+            "run_id": None,
+            "locked": False,
+            "stages": rows,
+            "live": [],
+            "fleet": kubernetes_cli.summary(live),
+            "evidence": None,
+        }
+    )
+    if stopped:
+        _stopped_stages(stopped)
+        return 1
+    stall = kubernetes_cli.conditions(live).get(fleet_resource.STALLED) or {}
+    if stall.get("status") == "True":
+        status, code, exit_code = kubernetes_cli.stall_result(stall, None)
+        results.record_error(
+            code,
+            f"the fleet is stalled: {stall.get('reason')}: {stall.get('message')}",
+            stage="fleet",
+        )
+        results.set_status(status)
+        return exit_code
+    return 0
+
+
 def _cluster_status(args: argparse.Namespace, env: dict[str, str]) -> int:
+    if not args.run.resolve().exists():
+        return _fleet_status(args.run.resolve(), env)
     session = _bound_session(args, env)
     directory = session.directory
     live = session.live()

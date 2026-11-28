@@ -101,7 +101,7 @@ With `--target kubernetes`, the subcommands read the same variables as the [Kube
 
 - `run` applies the fleet server-side as the field manager `narwhal-cli`, without forcing a conflict, then follows its status until it is `Ready`, `Stalled` or `--timeout` passes. It prints each stage's progress as it changes, such as `engine-check: running (1/2 passed)`, and copies the evidence each time a stage instance passes. When the fleet was stalled on a failed stage and the inputs did not change, `run` sets a new `narwhal.example.com/requested-at` annotation so the controller runs the stage again.
 - `plan` checks the inputs and dry-runs the apply on the API server. Each input that differs from the live fleet's reruns the stages the [stage table](../deploy/Kubernetes.md#rerunning-after-a-change) names for it, and each stage instance of the run record the run directory last copied that has not passed runs again. It starts no Job, and leaves the live pods and routes to the controller, which checks them on each pass.
-- `status` copies the evidence again, then prints the fleet's conditions, each stage of the run record and the live checks of the engine, sidecar and router pods. A route needs a Job on each node to observe, so `status` reports each fabric route `not observed`; the controller observes them on every pass. A stalled fleet exits as `run` would: `2` for a refused input, `1` for a failed check.
+- `status` copies the evidence again, then prints the fleet's conditions, each stage of the run record and the live checks of the engine, sidecar and router pods. With a `--run` directory that does not exist, as for a fleet that Helm or kubectl applied, it only gets the fleet: it prints the fleet's conditions and each stage from its stage conditions, copies no evidence, checks no pod and creates no directory. It refuses with code `2` when the namespace holds no fleet either. A route needs a Job on each node to observe, so `status` reports each fabric route `not observed`; the controller observes them on every pass. A stalled fleet exits as `run` would: `2` for a refused input, `1` for a failed check.
 - `down` sets `spec.stopped` and waits for the fleet's `Stopped` condition, within `--timeout`. With `--delete` it then deletes the fleet, in the background, and the garbage collector removes what the controller made. A fleet that has not stopped within `--timeout` is not deleted, and `down` exits with code `4`. The volumes stay either way, and `run` starts a stopped fleet again.
 
 A fleet whose `spec` another field manager owns, such as Helm, Argo CD or Flux, is followed and never written: `run` prints a note and follows it, and `down` refuses it with code `2`. Set `spec.stopped` through that tool instead. An apply, or `plan`'s dry run of it, that meets a field another manager took in the meantime exits with code `4` and error code `apply_conflict`, and its `context.fields` lists each field and manager.
@@ -110,9 +110,13 @@ The run directory belongs to the workstation and keeps the owner and mode checks
 
 The mirror arrives through export Jobs, never `exec`, and the workstation never creates one. It sets the fleet's `narwhal.example.com/export-request` annotation to a nonce and the attempts it holds; the controller creates the export Job from its own image, user and group, and names the Job under that nonce in `status.exports`. The Job has no ServiceAccount token and mounts, read-only, only `run.json` and the attempt directories asked for, so the salt that keys the run record's digests and the key check's salt and HMACs never reach it. Once the Job's pod succeeds, the controller reads the pod's log itself and adds the pod's name and the log's SHA-256 and size to the answer. The workstation reads that pod's log, imports nothing unless its digest matches, and checks each file against the manifest at its end, so a truncated or altered log writes nothing, and a copied file never replaces evidence the directory already holds. A log stays under 8 MiB, below the kubelet's 10 MiB log rotation, and the next Job carries the rest. The controller runs one export Job per fleet at a time and takes one request every 5 seconds. A request that arrives while another export Job runs is answered `an export is running; retry`, and the workstation asks again under a new nonce for up to the Job's 300-second limit. The controller deletes the Job of each answer that drops out of `status.exports`. A file too large for one log stays in the cluster, and the command result names it.
 
-The workstation's identity needs the chart's `<release>-fleet-editor` Role and this Role:
+The workstation's identity needs the chart's `<release>-fleet-editor` Role and the Role `narwhal-workstation-pods`. Write this to `config/workstation-role.yaml` and create it with `kubectl apply --namespace <namespace> -f config/workstation-role.yaml`:
 
 ```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: narwhal-workstation-pods
 rules:
   - apiGroups: [""]
     resources: [pods]
@@ -131,7 +135,7 @@ kubectl create serviceaccount <account> --namespace <namespace>
 kubectl create rolebinding <account>-fleet --namespace <namespace> \
   --role <release>-fleet-editor --serviceaccount <namespace>:<account>
 kubectl create rolebinding <account>-pods --namespace <namespace> \
-  --role <pod reader role> --serviceaccount <namespace>:<account>
+  --role narwhal-workstation-pods --serviceaccount <namespace>:<account>
 kubectl create token <account> --namespace <namespace> --duration 8h
 ```
 
@@ -148,6 +152,27 @@ export KUBECONFIG=$PWD/ws.kubeconfig
 ```
 
 The API server may give the token a shorter life than `--duration` asks for. Create a new one when it expires.
+
+This identity cannot run `kubectl port-forward`, which the [Kubernetes walkthrough](../deploy/Getting-Started.md#installing-and-following-the-fleet) uses to reach Grafana, Prometheus and HAProxy: it fails with `cannot get resource "services"`. Open the forwards with another kubeconfig, or bind a Role such as this one to whoever opens them, as above:
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: narwhal-port-forward
+rules:
+  - apiGroups: [""]
+    resources: [services]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list]
+  - apiGroups: [""]
+    resources: [pods/portforward]
+    verbs: [get, create]
+```
+
+`kubectl port-forward svc/<service>` gets the Service, lists its pods and opens the forward to one of them. A forward skips the NetworkPolicy and reaches any port of any pod in the namespace, the routers' and the host-network engine pods' among them, so keep this Role apart from the workstation's and give it only to people who may reach those. [Needs verification: task 22, port-forwarding with this Role on the live cluster]
 
 ## Host keys and time limits
 

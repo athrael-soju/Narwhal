@@ -151,6 +151,16 @@ The client time to first token (TTFT) target must hold the deadline, the slowest
 first-token deadline 2.100s + n3 prefill of 4096 tokens 0.412s + router overhead 0.050s = 2.562s exceeds slo.ttft_s 2.500s
 ```
 
+### When the first-token budget fails
+
+The failure line shows which term is too large. The deadline is the calibrated candidate plus `NARWHAL_FIRST_TOKEN_MARGIN_S`, and it grows with the longest calibration length, most over `ucx_tcp`, where the KV of a long prompt crosses TCP before decode starts. Change one thing at a time, in this order:
+
+1. If the prompts you serve are shorter than the longest calibration length, shorten the engines' context and the calibration lengths together: `NARWHAL_CONTEXT_LENGTH` and the longest `NARWHAL_CALIBRATION_INPUT_TOKENS`, which must still leave two output tokens. A shorter longest input also shortens the prefill term. On Kubernetes these are the `spec.engines.launch` entry `NARWHAL_CONTEXT_LENGTH` and `spec.calibration.inputTokens`.
+2. If the engines send KV over `ucx_tcp` between hosts that have HCAs, send it over `ucx_rdma`.
+3. Otherwise raise `NARWHAL_TTFT_S`, `spec.slo.ttftS` on Kubernetes, to a target the fleet can hold.
+
+A new context length reruns `discover` and every stage after it, new calibration lengths rerun `calibrate`, and a new TTFT target reruns `fleet-limits`, `preflight` and the stages after them.
+
 ### Reusing or repeating the calibration
 
 `fleet-limits` runs on the workstation after `calibrate`. It writes into the primary router's fleet:
@@ -188,7 +198,7 @@ Point `engine.first_token_calibration_path` at the new artifact on every router 
 narwhal-check --fleet <fleet-limits attempt>/fleet.json --evidence-out <attempt>/preflight-evidence.json
 ```
 
-A failed gate fails the stage. Follow the reported engine, transfer leg or budget into [Troubleshooting a fleet](../Troubleshoot.md), fix the cause and run again.
+A failed gate fails the stage. Follow the reported engine, transfer leg or budget into [Troubleshooting a fleet](../Troubleshoot.md), fix the cause and run again. For a `slo` gate failure whose line ends `exceeds slo.ttft_s`, see [When the first-token budget fails](#when-the-first-token-budget-fails).
 
 The full preflight runs these gates:
 

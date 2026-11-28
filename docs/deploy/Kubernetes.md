@@ -14,12 +14,12 @@ The cluster admin provides:
 
 - Kubernetes 1.30 or later. Both charts require it, and the admission policy is a `ValidatingAdmissionPolicy`.
 - A GPU device plugin on every engine node, and an RDMA device plugin for engines that send KV over `ucx_rdma`, which engines on several nodes do unless `NARWHAL_TRANSFER_TRANSPORT` is `ucx_tcp`. Each engine pod requests its GPUs, and for `ucx_rdma` one HCA, under the extended resource names in `spec.engines.resources`, and `access` fails on an engine node that offers no GPU, or no HCA when `spec.engines.resources.rdma` names one. Engines on one node send KV over `ucx_tcp` unless the fleet sets `ucx_rdma`, and then request no HCA.
-- An RDMA resource, `spec.engines.resources.rdma`, that holds only one HCA on each engine node, the one `NARWHAL_TRANSFER_NET_DEVICES` or the node's `NARWHAL_NODE_<n>_TRANSFER_NET_DEVICES` names, and that several pods may hold at once. The engine pod and the fabric Jobs of `fabric-edge` both request it, so the fabric stages measure the HCA the engine sends KV through. A shared RDMA device plugin does this with a resource whose per-node selector picks that HCA, and room on it for the node's engine pods plus one fabric server and one fabric client Job. A pool that hands each pod any one of several HCAs does not work: the engine pod's runtime check and each fabric Job compare the HCA they hold with the one the fleet names, and fail with a message that names both. Engines that share a node also share its HCA, because the one engine StatefulSet requests one set of resources.
+- An RDMA resource, `spec.engines.resources.rdma`, that holds only one HCA on each engine node, the one `NARWHAL_TRANSFER_NET_DEVICES` or the node's `NARWHAL_NODE_<n>_TRANSFER_NET_DEVICES` names, and that several pods may hold at once. The engine pod and the fabric Jobs of `fabric-edge` both request it, so the fabric stages measure the HCA the engine sends KV through. A shared RDMA device plugin does this with a resource whose per-node selector picks that HCA, and room on it for the node's engine pods plus one fabric server and one fabric client Job, as [An RDMA resource from the generic device plugin](#an-rdma-resource-from-the-generic-device-plugin) shows. A pool that hands each pod any one of several HCAs does not work: the engine pod's runtime check and each fabric Job compare the HCA they hold with the one the fleet names, and fail with a message that names both. Engines that share a node also share its HCA, because the one engine StatefulSet requests one set of resources.
 - For `ucx_rdma` engines that share a node, HCA port counters on that node: `cat /sys/class/infiniband/<hca>/ports/<port>/counters/port_xmit_data` must print a number there. Preflight's `hca` gate reads the counter to check that KV between those engines crossed the HCA, and fails without it. A node in a network namespace other than its kernel's initial one, such as a node that runs as a container, shows its RDMA devices without counters; send KV over `ucx_tcp` there. Engine pods run on the node's host network, so the sidecar reads the node's own counters and needs no extra mount. Preflight tells hosts apart by the node each sidecar reports, so engines on different nodes need no counters, even where nodes share a kernel and its boot ID, as kind nodes do.
 - A ReadWriteMany storage class for the state volume, which the controller, the engine pods, the gate Jobs and the routers on every node mount. The storage must keep the numeric user and group each client gives a file, and check a file's mode against the client's user and primary group. Each attestation sidecar shares its evidence with the gate Jobs that read it through the Jobs' primary group, `controller.runAsGroup`, and nothing reads through a supplementary group, so an NFS server started with `rpc.mountd --manage-gids` serves it. On storage that maps the IDs to others, `cache-capture` fails with `permission denied` on `published-attestation.json`. The routers also need a storage class for a ReadWriteOnce volume each.
 - A volume that serves the staged checkpoint, a PersistentVolumeClaim in the namespace by default.
 - A network plugin that enforces NetworkPolicy. The chart's policy is what keeps the routers' control routes away from everything but HAProxy, the gate Jobs, the other router and monitoring.
-- Images in a registry the nodes pull from, each pinned by digest: the engine image, a Narwhal image built from the repository's `Dockerfile`, HAProxy, and an image with `ib_write_bw` for the fabric Jobs, plus Prometheus and Grafana when the chart runs them. Narwhal publishes no image. Any image with perftest's `ib_write_bw` and iproute2's `ip` serves as `images.fabric`, such as one built `FROM ubuntu:24.04` with `apt-get install -y perftest iproute2`, and with `iperf3` too for `ucx_tcp` engines on several nodes. The fabric probe Jobs of `discover` run `ip` from the same image, and fail naming the image when it has none. `make observe` pins Prometheus v3.14.0 and Grafana 13.2.1, and the chart's own monitoring runs the same configuration files. [Needs verification: the HAProxy version the router pair is tested with]
+- Images in a registry the nodes pull from, each pinned by digest: the engine image, a Narwhal image built from the repository's `Dockerfile`, HAProxy, and an image with `ib_write_bw` for the fabric Jobs, plus Prometheus and Grafana when the chart runs them. Narwhal publishes no image. Any image with perftest's `ib_write_bw` and iproute2's `ip` serves as `images.fabric`, such as one built `FROM ubuntu:24.04` with `apt-get install -y perftest iproute2`, and with `iperf3` too for `ucx_tcp` engines on several nodes. The fabric probe Jobs of `discover` run `ip` from the same image, and fail naming the image when it has none. `make observe` pins Prometheus v3.14.0 and Grafana 13.2.1, and the chart's own monitoring runs the same configuration files. The router pair is tested with HAProxy 3.0 (`haproxy:3.0`). The chart has no default HAProxy image: `images.haproxy` names one by digest.
 - A namespace for each fleet, labelled `pod-security.kubernetes.io/enforce=privileged` when the cluster enforces the Pod Security `baseline` level by default. The engine pods need the host network and `IPC_LOCK`, which `baseline` refuses, and the chart's admission policy applies the baseline's other rules instead.
 
 The workstation needs `helm` and `kubectl`, and a checkout of the repository at the release it installs, because the charts are not in the wheel:
@@ -30,6 +30,33 @@ cd Narwhal
 ```
 
 Run the `helm` commands on this page from the checkout's root.
+
+### An RDMA resource from the generic device plugin
+
+The [generic device plugin](https://github.com/squat/generic-device-plugin) can serve the RDMA resource. Each `--device` it takes is one resource, named `<--domain>/<name>`, and each of the device's groups is a unit a pod can hold: the paths the pod gets, and `count`, how many pods may hold the group at once. The plugin advertises a group only on the nodes that have its paths. For engines that send KV through the HCA whose verbs device is `uverbs0` on every engine node, give the plugin's container these arguments:
+
+```yaml
+args:
+  - --domain=rdma
+  - --device
+  - |
+    name: hca
+    groups:
+      - count: 4
+        paths:
+          - path: /dev/infiniband/uverbs0
+          - path: /dev/infiniband/rdma_cm
+```
+
+The fleet then names the resource `rdma/hca`, in `spec.engines.resources.rdma`, which is `fleet.engines.resources.rdma` in the chart's values and `NARWHAL_KUBERNETES_RDMA_RESOURCE` on a workstation. `count: 4` leaves room for two engine pods, one fabric server and one fabric client Job on the node. Put one verbs device in each group: a pod that holds two fails its runtime check. [Fabric qualification inputs](../configuration/04-Deployment-Inputs.md#fabric-qualification-inputs) shows how to find the verbs device of an HCA port.
+
+When the engine nodes send KV through HCAs with different verbs devices, such as `uverbs0` on one node and `uverbs1` on another, add a group for each device. That works only while each node has just its own group's device. A node that has both advertises both groups, which is a pool of two HCAs. In that case, run one plugin DaemonSet for each set of nodes, each with a `nodeSelector` and the group of its nodes' device under the same resource name. Each engine on a node with another device also needs its own `NARWHAL_NODE_<n>_TRANSFER_NET_DEVICES` and `NARWHAL_NODE_<n>_TRANSFER_DEVICES` in `spec.engines.launch`.
+
+Before you apply the fleet, check that every engine node offers the resource:
+
+```bash
+kubectl get node <node> -o jsonpath='{.status.allocatable}'
+```
 
 ## Installing the charts
 
@@ -112,7 +139,7 @@ Each stage the run record holds also has a condition, typed `stage.narwhal.examp
 
 The controller keeps each fleet's run directory on the state volume, at `/narwhal-state/runs/<namespace>/<fleet uid>/`: the [run record](../telemetry/06-Deployment-Runs.md) `run.json`, and each stage attempt's evidence in `stages/<stage>/<instance>/attempt-<n>/`, with the log of each of its Jobs in `logs/<job>.log`. Each gate Job also keeps its own output, exit status and returned files on the volume, in `/narwhal-state/deploy/<run-id>/stages/<stage>/<instance>/attempt-<n>/jobs/<job>/`. A gate mounts only that directory, its attempt's work directory and the directories it reads, each by its own subPath; no gate, engine or router pod mounts the volume's root or a run directory. A fleet deleted and made again under its name gets a new uid and a new directory, and `status.previousRuns` names the earlier ones the controller kept. Each pass keeps the newest `spec.retainRuns` directories of the namespace, 3 by default, and deletes the rest.
 
-`narwhal deploy status --target kubernetes --run DIR` copies the run record and the evidence of every finished attempt into the workstation's run directory through export Jobs, without exec. The workstation sets the fleet's `narwhal.example.com/export-request` annotation to a nonce and the attempts it already holds; the controller creates the Job from its own image, user and group, names it under that nonce in `status.exports`, and mounts only `run.json` and the attempt directories asked for, read-only. The run directory's root, with the salt that keys the record's digests and the key check's salt and HMACs, is never mounted. Once the Job's pod succeeds, the controller reads its log and adds the pod's name and the log's SHA-256 and size to the answer. The workstation reads that pod's log, imports nothing unless the digest matches, and checks every file against the log's manifest. An admin can also read the volume through the controller pod:
+`narwhal deploy status --target kubernetes --run DIR` copies the run record and the evidence of every finished attempt into the workstation's run directory through export Jobs, without exec. `DIR` must be a run directory that `narwhal deploy run --target kubernetes` made. For a fleet that Helm, kubectl or a GitOps tool applied, `run` with the fleet's inputs follows the fleet without writing its spec, and makes the directory. With a `DIR` that does not exist, `status` only reads the fleet and prints its conditions and stages, and copies nothing. The workstation sets the fleet's `narwhal.example.com/export-request` annotation to a nonce and the attempts it already holds; the controller creates the Job from its own image, user and group, names it under that nonce in `status.exports`, and mounts only `run.json` and the attempt directories asked for, read-only. The run directory's root, with the salt that keys the record's digests and the key check's salt and HMACs, is never mounted. Once the Job's pod succeeds, the controller reads its log and adds the pod's name and the log's SHA-256 and size to the answer. The workstation reads that pod's log, imports nothing unless the digest matches, and checks every file against the log's manifest. An admin can also read the volume through the controller pod:
 
 ```bash
 uid=$(kubectl get narwhalfleet fleet --namespace <namespace> -o jsonpath='{.metadata.uid}')
@@ -160,9 +187,15 @@ The fleet has no finalizer. Deleting it, directly or with `helm uninstall` of a 
 - the admission policy `<namespace>-narwhal` and its binding, which `helm uninstall` keeps
 - the CRD, which the CRD chart keeps
 
-A fleet made again under the name starts a new run directory, finds the routers' handoff state on their claims, and finds the old router Lease, which expires because nobody renews it. Delete the router claims and the Lease by hand to start the pair cold, and delete the admission policy and its binding once the namespace runs no fleet.
+A fleet made again under the name starts a new run directory, finds the routers' handoff state on their claims, and finds the old router Lease, which expires because nobody renews it. Delete the router claims and the Lease by hand to start the pair cold.
 
-If the fleet is gone for good after `helm uninstall`, delete the state claim, or the whole namespace. Its run directories hold the salts that key the run records' digests and the key check's HMACs, and the admission policy is all that keeps other pods from mounting it.
+If the fleet is gone for good after `helm uninstall`, delete the state claim, or the whole namespace. Its run directories hold the salts that key the run records' digests and the key check's HMACs, and the admission policy is all that keeps other pods from mounting it. Once the namespace runs no fleet, delete the namespace, which takes the claims, the Leases and the Secrets with it, then the cluster-wide admission policy and its binding:
+
+```bash
+kubectl delete namespace <namespace>
+kubectl delete validatingadmissionpolicybinding <namespace>-narwhal
+kubectl delete validatingadmissionpolicy <namespace>-narwhal
+```
 
 A restarted controller adopts what its predecessor left running. The Deployment uses `strategy: Recreate`, and only the holder of the controller Lease acts. Every Job's name follows from the fleet's uid, the stage instance, the attempt and the Job's place in it, and the run record names each Job before the controller creates it. The next holder records the running attempt `interrupted`, finds its Jobs by those names, and waits for them instead of starting them again, so an interrupted attempt never stalls the fleet. A controller that loses the Lease, or receives SIGTERM, exits at once and touches no Job. Every Job delete propagates in the background, so a deleted Job takes its pods with it. When the controller's node is lost, the replacement pod starts only once the old pod is force-deleted or the node is tainted `node.kubernetes.io/out-of-service`.
 
@@ -179,11 +212,12 @@ The engine StatefulSet uses `updateStrategy: OnDelete`, so a changed pod templat
 The chart's monitoring runs in one of two modes. [Monitoring](https://github.com/athrael-soju/Narwhal/blob/main/deploy/helm/narwhal/README.md#monitoring) in the chart's README lists every value.
 
 - **The chart's own Prometheus and Grafana.** With `monitoring.enabled: true`, the chart runs both from the files `make observe` uses. Prometheus scrapes both routers, the engines that `/narwhal/targets` lists through HAProxy and, when the fleet is in the chart's `fleet` value, each engine pod's attestation sidecar, with the alert rules of `make observe`. With the fleet applied outside the chart, no sidecar is scraped, the **Supervisor restarts** panel stays empty and `NarwhalHostDown` never fires.
-- **The cluster's Prometheus Operator and Grafana**, such as kube-prometheus-stack. With `monitoring.serviceMonitors.enabled` and `monitoring.dashboardConfigMap.enabled`, the chart runs neither. It renders `ServiceMonitor`, `PodMonitor` and `ScrapeConfig` objects that scrape the same targets with the same labels and interval, the alert rules as a `PrometheusRule`, and the dashboard as a ConfigMap for the Grafana dashboard sidecar. Put the labels the cluster's Prometheus selects by in `monitoring.serviceMonitors.labels`, and admit its namespace to the routers in `networkPolicy.monitoring`. The chart renders the `PodMonitor` for the attestation sidecars only when `fleet` is in its values, since the fleet names their port. With the fleet applied outside the chart, the cluster's Prometheus scrapes no sidecar and `NarwhalHostDown` never fires. [Needs verification: task 22, monitoring through `ServiceMonitor` objects in an existing Prometheus]
+- **The cluster's Prometheus Operator and Grafana**, such as kube-prometheus-stack. With `monitoring.serviceMonitors.enabled` and `monitoring.dashboardConfigMap.enabled`, the chart runs neither. It renders `ServiceMonitor`, `PodMonitor` and `ScrapeConfig` objects that scrape the same targets with the same labels and interval, the alert rules as a `PrometheusRule`, and the dashboard as a ConfigMap for the Grafana dashboard sidecar. Put the labels the cluster's Prometheus selects by in `monitoring.serviceMonitors.labels`, and admit its namespace to the routers in `networkPolicy.monitoring`. The chart renders the `PodMonitor` for the attestation sidecars only when `fleet` is in its values, since the fleet names their port. With the fleet applied outside the chart, the cluster's Prometheus scrapes no sidecar and `NarwhalHostDown` never fires.
 
 Tested with kube-prometheus-stack 94.2.0 (Prometheus Operator v0.95.2, Grafana 13.3.2), installed with:
 
 ```bash
+helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
 helm install kps prometheus-community/kube-prometheus-stack --version 94.2.0 \
   --namespace monitoring --create-namespace
 ```
@@ -198,7 +232,7 @@ helm upgrade narwhal deploy/helm/narwhal --namespace <namespace> --values config
   --set-file monitoring.grafana.dashboard=config/helm/dashboard.json
 ```
 
-Reach the chart's Grafana and Prometheus, and the fleet through HAProxy, with `kubectl port-forward`, each in its own terminal:
+Reach the chart's Grafana and Prometheus, and the fleet through HAProxy, with `kubectl port-forward`, each in its own terminal. The workstation identity of `narwhal deploy` cannot port-forward; [`narwhal deploy`](../cli/Deploy.md#on-a-kubernetes-cluster) gives a Role that can.
 
 ```bash
 kubectl port-forward --address 127.0.0.1 --namespace <namespace> svc/grafana 13000:3000
@@ -237,7 +271,7 @@ kubectl create rolebinding fleet-editors --namespace <namespace> \
   --role <release>-fleet-editor --group <group>
 ```
 
-**The workstation** that runs `narwhal deploy --target kubernetes` needs the fleet-editor Role, of which it uses get, create, patch and delete, and a Role with get on `pods` and `pods/log`. It reads the engine, sidecar and router pods for the live checks of `plan` and `status`, and the log of each export Job's pod the controller names. The controller creates those Jobs when the workstation sets the fleet's `narwhal.example.com/export-request` annotation, so the workstation holds no verb on Jobs, Secrets, RBAC, `pods/exec` or the fleet's status, and cannot start a pod of its own. To give the workstation a ServiceAccount identity, bind both Roles to the account and write a kubeconfig with its token from `kubectl create token <account> --namespace <namespace> --duration 8h`.
+**The workstation** that runs `narwhal deploy --target kubernetes` needs the fleet-editor Role, of which it uses get, create, patch and delete, and the Role `narwhal-workstation-pods`, with get on `pods` and `pods/log`. It reads the engine, sidecar and router pods for the live checks of `plan` and `status`, and the log of each export Job's pod the controller names. The controller creates those Jobs when the workstation sets the fleet's `narwhal.example.com/export-request` annotation, so the workstation holds no verb on Jobs, Secrets, RBAC, `pods/exec` or the fleet's status, and cannot start a pod of its own. To give the workstation a ServiceAccount identity, bind both Roles to the account and write a kubeconfig with its token from `kubectl create token <account> --namespace <namespace> --duration 8h`. [`narwhal deploy`](../cli/Deploy.md#on-a-kubernetes-cluster) gives both Roles and the commands. The identity cannot `kubectl port-forward`; that page gives a separate Role for the forwards.
 
 **The routers** run as the ServiceAccount `narwhal-router`. Its Role grants get and update on the Lease `narwhal-router`, and create on Leases, because RBAC cannot limit a create to one name. A compromised router could create a Lease under a name nothing uses yet, but cannot read, renew, take over or delete one. Only the router container mounts the token, a projected token that lasts an hour. The routers run as UID 10001 on a read-only root filesystem with no capabilities.
 

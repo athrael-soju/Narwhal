@@ -58,7 +58,7 @@ The routers' NetworkPolicy also admits pods labelled as Prometheus. The chart ru
 
 The namespace runs with the Pod Security `privileged` level: the `baseline` level refuses the engine pods' host network and `IPC_LOCK`, and Pod Security cannot exempt single pods. If the cluster enforces `baseline` by default, label the namespace `pod-security.kubernetes.io/enforce=privileged`. The admission policy then enforces the baseline's rules on every other pod.
 
-Helm creates the policy after the controller, and `helm uninstall` keeps the policy and its binding, so they outlive the controller and the workloads a fleet leaves behind. The controller may get both by name, to wait for them before it creates anything. Delete them by hand once the namespace no longer runs a fleet. `helm uninstall` also keeps the state claim: if the fleet is gone for good, delete the claim, or the namespace, since its run directories hold the salts and the key check's HMACs. Helm applies the policy after the chart's workloads, and the API server takes a few seconds to use a changed policy, so a direct engine that needs a source an install or upgrade adds to the allow-lists is refused until you upgrade again.
+Helm creates the policy after the controller, and `helm uninstall` keeps the policy and its binding, so they outlive the controller and the workloads a fleet leaves behind. The controller may get both by name, to wait for them before it creates anything. Delete them by hand once the namespace no longer runs a fleet, after the namespace itself: `kubectl delete validatingadmissionpolicybinding <namespace>-narwhal` and `kubectl delete validatingadmissionpolicy <namespace>-narwhal`. `helm uninstall` also keeps the state claim: if the fleet is gone for good, delete the claim, or the namespace, since its run directories hold the salts and the key check's HMACs. Helm applies the policy after the chart's workloads, and the API server takes a few seconds to use a changed policy, so a direct engine that needs a source an install or upgrade adds to the allow-lists is refused until you upgrade again.
 
 `modelVolumeSources` allows only `persistentVolumeClaim` by default. A hostPath also needs a directory in `modelHostPathPrefixes`, an NFS export a server in `modelNfsServers`, and a CSI volume a driver in `modelCsiDrivers`. Each list is empty by default, which keeps that source off.
 
@@ -143,6 +143,7 @@ Prometheus keeps 30 days of samples, as under `make observe`. A changed configur
 On a cluster that already runs the Prometheus Operator and Grafana, such as kube-prometheus-stack, the chart can leave both to them. The chart is tested with kube-prometheus-stack 94.2.0 (Prometheus Operator v0.95.2, Grafana 13.3.2), installed as the release `kps`:
 
 ```bash
+helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
 helm install kps prometheus-community/kube-prometheus-stack --version 94.2.0 \
   --namespace monitoring --create-namespace
 ```
