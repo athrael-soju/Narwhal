@@ -15,7 +15,7 @@ from ...engines.host_process import started_at_seconds
 from .. import stages
 from .backend import cache_capture, plan_launcher
 from .check import read_checked, require_checked
-from .docker import docker, run_runtime_script
+from .docker import _docker_owner, docker, run_runtime_script
 from .plan import (
     check_model_files,
     config_files_changed,
@@ -25,6 +25,7 @@ from .plan import (
     load,
     model_file_changed,
     read_env,
+    remove_kv_events_directory,
 )
 from .runtime import digest, write_private
 
@@ -39,6 +40,18 @@ CONTAINER_CAPTURE_ENV = (
     "--env",
     "NARWHAL_CACHE_OUTPUT=/tmp/narwhal-cache-layout.json",
 )
+# What later stages write into a launch directory from the engine its start recorded: the live
+# cache layout, a sizing run's layout, and the attestation attempts and the published attempt.
+# Once one exists, the directory's engine has given evidence, and its start stays.
+USED_RECORDS = (
+    "cache-layout.json",
+    "cache-layout.pending.json",
+    "cache-probe.id",
+    "attestation",
+    "published-attestation.json",
+)
+# Where `release_unrecorded` keeps the start records of a start it took back, by container ID.
+RELEASED = "released-starts"
 
 
 def _create_container(run: Path, plan: dict) -> str:
@@ -83,8 +96,72 @@ def record_container_start(run: Path, cid: str, started_at: str) -> None:
     write_private(run / "container-start.json", json.dumps(record, indent=2) + "\n")
 
 
-def start(run: Path, plan: dict, ready_seconds: int | None = None) -> None:
-    """Start the plan's container; with `ready_seconds`, wait that long for its `/health`."""
+def used_records(run: Path) -> list[str]:
+    """The records in `run` that a later stage wrote from its started engine."""
+    return [name for name in USED_RECORDS if (run / name).exists()]
+
+
+def release_unrecorded(run: Path, plan: dict) -> None:
+    """Take back a start of `run` that no deployment run recorded, so the plan starts again.
+
+    The caller vouches that it recorded no engine from this directory. An interrupted start can
+    leave a container with or without `container.id`, so every container of this directory
+    that carries the plan's name goes, with the one `container.id` names. Once they are gone,
+    the start records move to `released-starts/<container ID>/`. A directory whose engine
+    gave a later stage evidence keeps its start: that evidence names the engine.
+    """
+    if used := used_records(run):
+        raise ValueError(
+            f"{used[0]} holds evidence of this launch directory's engine; prepare a fresh "
+            "launch directory"
+        )
+    record = run / "container.id"
+    cid = record.read_text().strip() if record.exists() else ""
+    if record.exists() and not re.fullmatch(r"[0-9a-f]{64}", cid):
+        raise ValueError("container.id does not hold a container ID; inspect it before recovery")
+    if not cid and (run / "container-start.json").exists():
+        raise ValueError("container-start.json names no container.id; inspect it before recovery")
+    owned = docker(
+        [
+            "ps",
+            "-aq",
+            "--no-trunc",
+            "--filter",
+            f"label=io.narwhal.launch={_docker_owner(run)}",
+            "--filter",
+            f"name=^/{plan['name']}$",
+        ],
+        run,
+        "launch.log",
+    )
+    targets = set(owned.split()) | ({cid} if cid else set())
+    present = set(docker(["ps", "-aq", "--no-trunc"], run, "launch.log").split()) & targets
+    if present:
+        docker(["rm", "--force", *sorted(present)], run, "launch.log")
+        left = set(docker(["ps", "-aq", "--no-trunc"], run, "launch.log").split()) & present
+        if left:
+            raise ValueError(f"container {min(left)} survived its removal; inspect launch.log")
+    remove_kv_events_directory(plan)
+    if not cid:
+        return
+    released = run / RELEASED / cid
+    released.mkdir(mode=0o700, parents=True, exist_ok=True)
+    for name in ("container-start.json", "container.id"):
+        if (run / name).exists():
+            (run / name).rename(released / name)
+    print(f"{plan['role']}: removed container {cid}, which an unrecorded start left.")
+
+
+def start(
+    run: Path, plan: dict, ready_seconds: int | None = None, *, replace_unrecorded: bool = False
+) -> None:
+    """Start the plan's container; with `ready_seconds`, wait that long for its `/health`.
+
+    With `replace_unrecorded`, first take back a start of `run` that its caller never recorded.
+    """
+    if replace_unrecorded:
+        require_checked(run, plan)
+        release_unrecorded(run, plan)
     cid = _create_container(run, plan)
     write_private(run / "container.id", cid + "\n")
     docker(["start", cid], run, "launch.log")

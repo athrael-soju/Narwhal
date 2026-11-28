@@ -134,6 +134,13 @@ def _main(argv: list[str]) -> int:
         type=int,
         help="wait this many seconds, at least 1, for the engine's health endpoint",
     )
+    public["start"].add_argument(
+        "--replace-unrecorded",
+        action="store_true",
+        help="first remove the container that an interrupted start of this launch directory "
+        "left and set its start records aside; refused once a later stage used the engine. "
+        "Pass it only when no deployment run recorded that container",
+    )
     shared = public["start-shared"]
     shared.add_argument(
         "--run",
@@ -267,7 +274,7 @@ def _main(argv: list[str]) -> int:
                     cast(CacheCapture, engine).capture_cache(run, plan)
                 return 0
             if args.command == "start":
-                start(run, plan, args.ready_seconds)
+                start(run, plan, args.ready_seconds, replace_unrecorded=args.replace_unrecorded)
                 return 0
             {
                 "check": check,
