@@ -27,6 +27,8 @@ from tools.maintenance import crd_schema
 
 ROOT = Path(__file__).resolve().parents[2]
 CONTRACTS = ROOT / "src" / "narwhal" / "contracts.py"
+# The API group the fleet resource had before it moved to its own domain.
+OLD_GROUP = "narwhal.io"
 # The variables a full fleet gives that the stub's environment does not hold, with the fact
 # each one belongs to, as `inputs()` classifies them.
 NEW_VARIABLES = {
@@ -146,6 +148,15 @@ def at(path):
     return node
 
 
+def names_domain(text: str, domain: str) -> bool:
+    """Whether `text` names `domain`, or a name under it, as a word of its own."""
+    for word in re.findall(r"[A-Za-z0-9.-]+", text):
+        word = word.strip(".-")
+        if word == domain or word.endswith("." + domain):
+            return True
+    return False
+
+
 class Names(unittest.TestCase):
     def test_every_name_derives_from_the_group(self):
         for name in (
@@ -173,9 +184,15 @@ class Names(unittest.TestCase):
         for top in ("src", "deploy", "tools", "docs"):
             for path in sorted((ROOT / top).rglob("*")):
                 text = path.suffix in {".py", ".yaml", ".tpl", ".json", ".md"} and path.is_file()
-                if text and "narwhal.io" in path.read_text():
+                if text and names_domain(path.read_text(), OLD_GROUP):
                     stale.append(str(path.relative_to(ROOT)))
         self.assertEqual(stale, [])
+
+    def test_the_stale_group_check_finds_the_old_group_in_any_of_its_forms(self):
+        for text in ("apiVersion: fleets.narwhal.io/v1", "narwhal.io/role: router", "narwhal.io."):
+            with self.subTest(text):
+                self.assertTrue(names_domain(text, OLD_GROUP))
+        self.assertFalse(names_domain("unnarwhal.io and narwhal.iot", OLD_GROUP))
 
     def test_each_stage_has_a_condition_the_status_can_hold(self):
         pattern = at("status.conditions.[].type")["pattern"]

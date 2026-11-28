@@ -1170,7 +1170,7 @@ def policy_refusals(
             (s.get("appArmorProfile") or {}).get("type") != "Unconfined" for s in contexts
         )
         and not any(
-            key.startswith("container.apparmor.security.beta.kubernetes.io/")
+            key.partition("/")[0] == "container.apparmor.security.beta.kubernetes.io"
             and value == "unconfined"
             for key, value in annotations.items()
         ),

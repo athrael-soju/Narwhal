@@ -1181,10 +1181,9 @@ class RbacTests(WorkstationTest):
 
     @unittest.skipUnless(HELM, "helm is not installed")
     def test_the_fleet_rules_lie_within_the_charts_fleet_editor_role(self):
-        values = self.root / "values.json"
-        values.write_text(json.dumps(chart_fixtures.values()))
         rendered = subprocess.run(
-            [HELM, "template", "fleet", str(CHART), "--namespace", NAMESPACE, "-f", str(values)],
+            [HELM, "template", "fleet", str(CHART), "--namespace", NAMESPACE, "-f", "-"],
+            input=json.dumps(chart_fixtures.values()),
             capture_output=True,
             text=True,
             check=True,

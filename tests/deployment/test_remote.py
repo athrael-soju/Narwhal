@@ -157,6 +157,33 @@ class SSHRunnerTests(unittest.TestCase):
     def test_a_missing_executable_exits_127(self):
         self.assertEqual(self.runner(["narwhal-no-such-command"]).returncode, 127)
 
+    def test_the_input_never_follows_a_link_planted_at_its_file(self):
+        # The input can hold a unit's credentials: its file is created new, so a link or file
+        # already at its path is refused rather than written through.
+        root = Path(tempfile.mkdtemp())
+        folder = root / "input-folder"
+        folder.mkdir(mode=0o700)
+        elsewhere = root / "elsewhere"
+        elsewhere.write_text("")
+        (folder / "input").symlink_to(elsewhere)
+
+        class Planted:
+            def __init__(self, **kwargs):
+                pass
+
+            def __enter__(self):
+                return str(folder)
+
+            def __exit__(self, *exc):
+                return False
+
+        with (
+            patch.object(remote.tempfile, "TemporaryDirectory", Planted),
+            self.assertRaises(FileExistsError),
+        ):
+            self.runner(["sh", "-c", "cat"], input="credential\n")
+        self.assertEqual(elsewhere.read_text(), "")
+
 
 class _Router(http.server.BaseHTTPRequestHandler):
     states: ClassVar[dict[str, str]] = {}
@@ -341,6 +368,31 @@ class ReadmissionTests(unittest.TestCase):
         code, _, err, validate = self.readmit("e0=100.0")
         self.assertEqual(code, 0, err)
         validate.assert_not_awaited()
+
+
+class ReturnedFileTests(unittest.TestCase):
+    def test_a_returned_file_is_private_from_its_creation(self):
+        # Under a umask that leaves new files readable by others, the file must still never
+        # be readable by them, not even before a later chmod.
+        directory = Path(tempfile.mkdtemp())
+        previous = os.umask(0o022)
+        try:
+            with patch.object(Path, "chmod", lambda *args, **kwargs: None):
+                remote.write(directory, {"logs/host.log": b"engine output"})
+        finally:
+            os.umask(previous)
+        path = directory / "logs/host.log"
+        self.assertEqual(path.read_bytes(), b"engine output")
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+
+    def test_a_returned_file_refuses_a_link_at_its_path(self):
+        directory = Path(tempfile.mkdtemp())
+        elsewhere = directory / "elsewhere"
+        elsewhere.write_text("")
+        (directory / "returned.json").symlink_to(elsewhere)
+        with self.assertRaises(FileExistsError):
+            remote.write(directory, {"returned.json": b"{}"})
+        self.assertEqual(elsewhere.read_text(), "")
 
 
 class DigestTests(unittest.TestCase):

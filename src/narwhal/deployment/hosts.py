@@ -141,7 +141,12 @@ def load_hosts(path: Path, env: Mapping[str, str]) -> list[Host]:
 
 
 def write_private(path: Path, data: bytes) -> None:
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    """Write `data` to a new file at `path` that only its owner can read.
+
+    The file is created with mode 0600 in one step, so no other user can open it before the
+    data arrives, and an existing file or symbolic link at `path` is refused.
+    """
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "wb") as stream:
         stream.write(data)
 

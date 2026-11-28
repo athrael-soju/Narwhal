@@ -640,6 +640,15 @@ def _run(args: argparse.Namespace, env: dict[str, str]) -> int:
         results.record_error("stage_cancelled", str(error), stage=error.key)
         results.set_status("interrupted")
         print(f"narwhal: deploy run: {error}", file=sys.stderr)
+        # The routers show the cancelled stage; a second interrupt skips the upload.
+        try:
+            _publish(deployment)
+        except KeyboardInterrupt:
+            print(
+                "narwhal: deploy run: warning: interrupted again; the deployment status was "
+                "not uploaded",
+                file=sys.stderr,
+            )
         return 130
     _publish(deployment)
     ran = [decision.key for decision in result.decisions if decision.ran]

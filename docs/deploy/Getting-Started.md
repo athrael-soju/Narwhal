@@ -151,7 +151,7 @@ The profiling and calibration lengths above suit engines whose live context is 1
 
 The longest calibration length must leave two output tokens within each engine's live context. An SGLang engine reports a live context six tokens below `NARWHAL_CONTEXT_LENGTH`, so with a context length of 16,384 set `NARWHAL_CALIBRATION_INPUT_TOKENS=256,8192,16376`. If `profile` fails with `insufficient complete-cohort intervals`, shorten the decode lengths as [Profiling idle engines](06-Profile-and-Preflight.md#profiling-idle-engines) describes.
 
-The router overhead and first-token margin above are starting values. `router-start` measures the overhead and fails when it exceeds `NARWHAL_ROUTER_OVERHEAD_S`. Preflight's [`slo` gate](../cli/Check.md#the-slo-gate) fails when the calibrated first-token deadline plus the margin, the slowest prefill of the longest calibrated input and the overhead add up to more than `NARWHAL_TTFT_S`.
+The router overhead and first-token margin above are starting values. `router-start` measures the overhead in five rounds and fails when the median round exceeds `NARWHAL_ROUTER_OVERHEAD_S`. Preflight's [`slo` gate](../cli/Check.md#the-slo-gate) fails when the calibrated first-token deadline plus the margin, the slowest prefill of the longest calibrated input and the overhead add up to more than `NARWHAL_TTFT_S`.
 
 For several hosts, give each engine its own destination and add the standby router, the load balancer and the lease. Engines on different hosts can keep one set of ports:
 

@@ -19,7 +19,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from .hosts import HOST_CAUSE, SSH, Host
+from .hosts import HOST_CAUSE, SSH, Host, write_private
 
 FILE = "narwhal-file "
 STATUS = "narwhal-status "
@@ -87,9 +87,7 @@ def write(directory: Path, returned: Mapping[str, bytes]) -> None:
     for name, data in sorted(returned.items()):
         path = directory / name
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with path.open("xb") as stream:
-            stream.write(data)
-        path.chmod(0o600)
+        write_private(path, data)
 
 
 @dataclass(frozen=True)
@@ -235,8 +233,7 @@ printf '{FILE}stderr %s\\n' "$(base64 -w 0 < "$err")"
             payload = None
             if input is not None:
                 payload = Path(folder) / "input"
-                payload.touch(mode=0o600)
-                payload.write_text(input)
+                write_private(payload, input.encode())
             output = self.ssh.run(self.host, self.stage, f"run {argv[0]}", script, payload=payload)
         streams = files(output)
         status = next(

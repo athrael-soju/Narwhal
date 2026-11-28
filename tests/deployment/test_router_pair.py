@@ -9,7 +9,7 @@ import sys
 import tempfile
 import time
 import unittest
-from contextlib import redirect_stdout
+from contextlib import ExitStack, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -217,14 +217,79 @@ class OverheadTests(unittest.TestCase):
         # (2.0 - 0.8) / 4 requests
         self.assertAlmostEqual(result["overhead_seconds"], 0.3)
 
-    def test_counters_that_reset_in_every_window_fail_the_check(self):
+    def test_counters_that_reset_in_three_windows_fail_the_check(self):
         windows = iter([scrape(30.0, 20, 18.0, 4.0, 1.5), scrape(2.0, 4, 1.0, 0.2, 0.1)] * 3)
         with (
             patch.object(host_http, "_metrics", lambda base: next(windows)),
             patch.object(host_http, "_request", lambda url, body, timeout: (200, b"{}")),
         ):
             result = self.overhead(requests=4)
-        self.assertIn("reset in each of 3 measurement windows", result["problem"])
+        self.assertIn("reset in 3 measurement windows", result["problem"])
+
+    def test_the_median_round_is_judged_and_every_round_is_reported(self):
+        # Three rounds as one live pair measured them: one noisy round above the limit does
+        # not decide the verdict, and the file keeps each round.
+        with self.rounds(0.023, 0.068, 0.003):
+            result = self.overhead(requests=4, limit=0.05, rounds=3)
+        self.assertIsNone(result["problem"], result)
+        self.assertAlmostEqual(result["overhead_seconds"], 0.023)
+        self.assertEqual(
+            [round(r["overhead_seconds"], 3) for r in result["rounds"]], [0.023, 0.068, 0.003]
+        )
+        self.assertEqual(result["requests"], 12)
+
+    def test_a_median_round_above_the_limit_fails_and_names_each_round(self):
+        with self.rounds(0.06, 0.01, 0.07):
+            result = self.overhead(requests=4, limit=0.05, rounds=3)
+        self.assertIn("median router overhead 0.0600s over 3 rounds of 4", result["problem"])
+        self.assertIn("(rounds: 0.0600s, 0.0100s, 0.0700s)", result["problem"])
+
+    def test_the_warmup_completions_go_before_the_first_window_and_are_not_measured(self):
+        calls = []
+        windows = iter([scrape(0.0, 0, 0.0, 0.0, 0.0), scrape(0.4, 4, 0.0, 0.0, 0.0)])
+
+        def metrics(base):
+            calls.append("scrape")
+            return next(windows)
+
+        def request(url, body, timeout):
+            calls.append("completion")
+            return 200, b"{}"
+
+        with (
+            patch.object(host_http, "_metrics", metrics),
+            patch.object(host_http, "_request", request),
+        ):
+            result = self.overhead(requests=4, rounds=1, warmup=3)
+        self.assertEqual(calls, ["completion"] * 3 + ["scrape"] + ["completion"] * 4 + ["scrape"])
+        self.assertEqual(result["warmup"], {"requests_sent": 3, "statuses": {"200": 3}})
+        self.assertEqual(result["requests"], 4)
+
+    def test_a_failed_completion_ends_the_measurement(self):
+        windows = iter([scrape(0.0, 0, 0.0, 0.0, 0.0), scrape(0.3, 3, 0.0, 0.0, 0.0)])
+        codes = iter([200, 503, 200, 200])
+        with (
+            patch.object(host_http, "_metrics", lambda base: next(windows)),
+            patch.object(host_http, "_request", lambda url, body, timeout: (next(codes), b"")),
+        ):
+            result = self.overhead(requests=4, rounds=3)
+        self.assertIn("1 of 4 measurement requests failed in round 1", result["problem"])
+        self.assertEqual(len(result["rounds"]), 1)
+
+    def rounds(self, *seconds, requests=4):
+        """Serve one measurement window for each of `seconds`, the router's own time per
+        request."""
+        windows = iter(
+            scrape(value, count, 0.0, 0.0, 0.0)
+            for each in seconds
+            for value, count in ((0.0, 0), (each * requests, requests))
+        )
+        stack = ExitStack()
+        stack.enter_context(patch.object(host_http, "_metrics", lambda base: next(windows)))
+        stack.enter_context(
+            patch.object(host_http, "_request", lambda url, body, timeout: (200, b"{}"))
+        )
+        return stack
 
     def test_fewer_first_tokens_than_completions_is_a_reset(self):
         # A restart between the scrapes that the new process's counters outgrew.
@@ -236,10 +301,13 @@ class OverheadTests(unittest.TestCase):
             result = self.overhead(requests=4)
         self.assertIn("counted 1 first tokens for 4 completed requests", result["problem"])
 
-    def overhead(self, requests):
+    def overhead(self, requests, *, limit=0.5, rounds=1, warmup=0):
         out = io.StringIO()
         with redirect_stdout(out):
-            self.assertEqual(host_http.overhead("http://r", "{}", requests, 2, 0.5), 0)
+            code = host_http.overhead(
+                "http://r", "{}", requests, 2, limit, rounds=rounds, warmup=warmup
+            )
+            self.assertEqual(code, 0)
         line = next(line for line in out.getvalue().splitlines() if "overhead.json" in line)
         return json.loads(base64.b64decode(line.split()[-1]))
 
