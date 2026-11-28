@@ -1,7 +1,8 @@
 """HTTP checks that `narwhal deploy run` runs on a host, from the installed wheel.
 
 `wait` waits for a route to answer HTTP 200, and `status` prints the HTTP status a route
-answers. `responses` retains the router's health, readiness, state, metrics and lifecycle,
+answers. `control` waits until exactly one router of a pair controls the fleet, and prints its
+base URL. `responses` retains the router's health, readiness, state, metrics and lifecycle,
 and optionally one completion. `readmit` waits until a running router serves each restarted
 engine's new process, readmitting a held engine with the router's control token from
 `NARWHAL_ROUTER_TOKEN`. `overhead` measures the time the router adds
@@ -72,12 +73,53 @@ def wait(url: str, seconds: float) -> int:
 
 def status(url: str) -> int:
     """Print the HTTP status `url` answers, or 0 when nothing answers."""
-    try:
-        code = _request(url, timeout=5)[0]
-    except OSError:
-        code = 0
-    print(code)
+    print(_answer(url))
     return 0
+
+
+# What a router answers on this route while it holds the Lease, and HTTP 503 while it does not.
+CONTROLLED = "/narwhal/targets"
+
+
+def _answer(url: str) -> int:
+    """The HTTP status `url` answers, or 0 when nothing answers."""
+    try:
+        return _request(url, timeout=5)[0]
+    except OSError:
+        return 0
+
+
+def control(seconds: float, bases: list[str]) -> int:
+    """Print the one router of `bases` that controls the fleet: the only one whose
+    `CONTROLLED` route answers HTTP 200.
+
+    A router that claims a fresh Lease waits for any unseen holder's lease to lapse before it
+    serves, while the standby already answers 503, so the routers are asked again each second
+    for up to `seconds`. Two routers that both answer 200 fail at once: the pair has two
+    primaries.
+    """
+    deadline = time.monotonic() + seconds
+    while True:
+        answers = {base: _answer(base + CONTROLLED) for base in bases}
+        serving = [base for base, code in answers.items() if code == 200]
+        if len(serving) == 1:
+            print(serving[0])
+            return 0
+        if len(serving) > 1:
+            return _fail(
+                f"{' and '.join(serving)} all answer {CONTROLLED} as the router that controls "
+                "the fleet; read each router's lease epoch and holder in /narwhal/state"
+            )
+        if time.monotonic() >= deadline:
+            detail = ", ".join(
+                f"{base} answered {f'HTTP {code}' if code else 'nothing'}"
+                for base, code in answers.items()
+            )
+            return _fail(
+                f"no router controls the fleet at {', '.join(bases)} after {seconds:g} seconds: "
+                f"{detail}; read each router's /ready reason"
+            )
+        time.sleep(1)
 
 
 _SAMPLE = re.compile(r"^([a-zA-Z_:][a-zA-Z0-9_:]*)(\{[^}]*\})? (\S+)$")
@@ -341,6 +383,9 @@ def main(argv: list[str] | None = None) -> int:
     kept.add_argument("--serving", action="store_true")
     answered = commands.add_parser("status")
     answered.add_argument("url")
+    controlling = commands.add_parser("control")
+    controlling.add_argument("seconds", type=float)
+    controlling.add_argument("bases", nargs="+", metavar="BASE")
     measured = commands.add_parser("overhead")
     measured.add_argument("base")
     measured.add_argument("--completion", required=True)
@@ -357,6 +402,8 @@ def main(argv: list[str] | None = None) -> int:
             return wait(args.url, args.seconds)
         if args.command == "status":
             return status(args.url)
+        if args.command == "control":
+            return control(args.seconds, [base.rstrip("/") for base in args.bases])
         if args.command == "overhead":
             return overhead(
                 args.base.rstrip("/"), args.completion, args.requests, args.concurrency, args.limit

@@ -358,7 +358,7 @@
                   "ALL"
                 ]
               },
-              "runAsGroup": 10002,
+              "runAsGroup": 10001,
               "runAsNonRoot": true,
               "runAsUser": 10002,
               "seccompProfile": {
@@ -965,6 +965,7 @@
         "runtime_check_seconds": 300.0,
         "seccomp_unconfined": false,
         "service_account": "narwhal-attestation",
+        "sidecar_group": 10001,
         "sidecar_image": "registry.example/narwhal@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "sidecar_user": 10002,
         "state_claim": "narwhal-state"

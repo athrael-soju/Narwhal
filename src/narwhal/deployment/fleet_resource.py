@@ -775,7 +775,11 @@ _STATUS = _object(
             map_keys=["type"],
         ),
         "serving": _boolean("The routers serve through HAProxy"),
-        "stage": _string("The stage the latest pass runs or stopped at", 63),
+        "stage": _string(
+            "The stage the latest pass runs or stopped at, or `stopped` once spec.stopped took "
+            "effect",
+            63,
+        ),
         "engines": _string(
             "Engines checked, of those the fleet names", 16, pattern=r"^[0-9]+/[0-9]+$"
         ),

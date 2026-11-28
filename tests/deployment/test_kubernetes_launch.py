@@ -142,12 +142,13 @@ class KubernetesLaunchTests(unittest.TestCase):
             ["--run", str(kubernetes.LAUNCH_MOUNT), "--pod-evidence", str(pod.STATE)],
         )
         # The sidecar runs as its own user, so root in the engine container, which has no
-        # CAP_SYS_PTRACE or CAP_DAC_OVERRIDE, reaches neither its token nor its evidence.
+        # CAP_SYS_PTRACE or CAP_DAC_OVERRIDE, reaches neither its token nor its evidence. Its
+        # primary group is the gate Jobs', which it shares its published attempt with.
         self.assertEqual(
             sidecar["securityContext"],
             {
                 "runAsUser": kubernetes.DEFAULT_SIDECAR_USER,
-                "runAsGroup": kubernetes.DEFAULT_SIDECAR_USER,
+                "runAsGroup": kubernetes.DEFAULT_RUN_AS,
                 "runAsNonRoot": True,
                 "allowPrivilegeEscalation": False,
                 "capabilities": {"drop": ["ALL"]},
@@ -156,13 +157,23 @@ class KubernetesLaunchTests(unittest.TestCase):
         )
         checkpoint = next(c for c in spec["initContainers"] if c["name"] == "checkpoint")
         self.assertEqual(checkpoint["command"][-2:], ["checkpoint", "10002"])
-        run, _ = self.prepared("sidecar-user", NARWHAL_KUBERNETES_SIDECAR_USER="20001")
+        run, _ = self.prepared(
+            "sidecar-user",
+            NARWHAL_KUBERNETES_SIDECAR_USER="20001",
+            NARWHAL_KUBERNETES_RUN_AS_GROUP="30000",
+        )
         spec = json.loads((run / "kubernetes.json").read_text())["podSpec"]
-        self.assertEqual(spec["containers"][1]["securityContext"]["runAsUser"], 20001)
+        context = spec["containers"][1]["securityContext"]
+        self.assertEqual((context["runAsUser"], context["runAsGroup"]), (20001, 30000))
         self.assertEqual(spec["initContainers"][0]["command"][-1], "20001")
+        # No container of the pod reads through a supplementary group.
+        self.assertNotIn("supplementalGroups", spec.get("securityContext") or {})
         for refused in ("0", "root", "-1", "4294967296"):
             with self.subTest(refused), self.assertRaisesRegex(ValueError, "non-root user ID"):
                 kubernetes.sidecar_user({kubernetes.SIDECAR_USER_ENV: refused})
+            with self.subTest(refused), self.assertRaisesRegex(ValueError, "non-root group ID"):
+                kubernetes.run_as({kubernetes.RUN_AS_GROUP_ENV: refused})
+
         mounts = {mount["mountPath"]: mount for mount in sidecar["volumeMounts"]}
         launch = mounts[str(kubernetes.LAUNCH_MOUNT)]
         self.assertEqual(
@@ -192,6 +203,18 @@ class KubernetesLaunchTests(unittest.TestCase):
         run, _ = self.prepared("runtime-class", NARWHAL_KUBERNETES_RUNTIME_CLASS="nvidia")
         spec = json.loads((run / "kubernetes.json").read_text())["podSpec"]
         self.assertEqual(spec["runtimeClassName"], "nvidia")
+
+    def test_the_sidecar_never_runs_as_the_user_of_the_gates_that_read_its_evidence(self):
+        # That user would read the sidecar's private files, such as an attempt kept private
+        # for holding the engine's key, and could rewrite its evidence.
+        for env in (
+            {kubernetes.SIDECAR_USER_ENV: str(kubernetes.DEFAULT_RUN_AS)},
+            {kubernetes.SIDECAR_USER_ENV: "20001", kubernetes.RUN_AS_USER_ENV: "20001"},
+        ):
+            with self.subTest(env), self.assertRaisesRegex(ValueError, "a user other than"):
+                kubernetes.sidecar_user(env)
+        with self.assertRaisesRegex(ValueError, "a user other than"):
+            self.prepared("same-user", NARWHAL_KUBERNETES_SIDECAR_USER="10001")
 
     def test_no_launch_file_holds_the_engine_api_key(self):
         # The key an SSH launch carries in its files is in no file of a Kubernetes launch.

@@ -397,6 +397,12 @@ class ChartTests(Rendering, unittest.TestCase):
         values = copy.deepcopy(self.values)
         values["sidecarUser"] = 0
         self.assertIn("/sidecarUser", self.helm(values).stderr)
+        # Not the controller's user, which its gate Jobs run as: they would read the
+        # sidecar's private files. Its group is the one the sidecar shares its evidence with.
+        values = copy.deepcopy(self.values)
+        values["sidecarUser"] = 10001
+        values["controller"] = {"runAsUser": 10001, "runAsGroup": 10001}
+        self.assertIn("sidecarUser must differ from controller.runAsUser", self.helm(values).stderr)
 
     def test_only_the_controller_container_mounts_a_token(self):
         for kind, name in self.kinds():

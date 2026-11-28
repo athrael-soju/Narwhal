@@ -204,6 +204,8 @@ NAME_REFUSED = "NameRefused"
 ENGINES_STOPPED = "EnginesStopped"
 
 # A stage reports the most telling status among its instances.
+# What status.stage, the Stage column, reads once spec.stopped took effect.
+STOPPED_STAGE = "stopped"
 _PRECEDENCE = (FAILED, TIMEOUT, INTERRUPTED, CANCELLED, RUNNING, INVALIDATED, PASSED)
 _UID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 # Kubernetes quantity suffixes, for comparing a volume size the API server normalised.
@@ -445,6 +447,8 @@ class Progress:
     serving: bool
     # Every recorded instance of the stages up to `until` passed.
     settled: bool
+    # The stage the latest pass started last, the furthest it got; "" for no record.
+    reached: str = ""
 
 
 def progress(
@@ -495,6 +499,9 @@ def progress(
     checked = (counts.get("engine-check") or {}).get("passed", 0)
     router = [entry for entry in entries if entry["stage"] == kubernetes_target.LAST_STAGE]
     serving = not stopped and bool(router) and all(e["status"] == PASSED for e in router)
+    # Stopping invalidates the stages whose objects it deleted, but starts none, so the stage
+    # started last is still the one the latest pass reached.
+    reached = max(entries, key=lambda entry: entry["started_at"])["stage"] if entries else ""
     return Progress(
         tuple(conditions),
         counts,
@@ -502,6 +509,7 @@ def progress(
         f"{checked}/{engines}",
         serving,
         settled,
+        reached,
     )
 
 
@@ -1425,13 +1433,14 @@ class Controller:
                 why = ("Running", f"stage {found.stage or 'access'} runs")
             reconciling = _condition(RECONCILING, True, *why)
             ready_condition = _condition(READY, False, why[0], why[1])
+        gone = "the routers, HAProxy, engines and Jobs are deleted; the volumes stay"
+        if found.reached:
+            gone += f"; the last pass reached {found.reached}"
         stopped_condition = _condition(
             STOPPED,
             outcome.stopped,
             "Stopped" if outcome.stopped else ("Stopping" if stopped else "Running"),
-            "the routers, HAProxy, engines and Jobs are deleted; the volumes stay"
-            if outcome.stopped
-            else "spec.stopped is false",
+            gone if outcome.stopped else "spec.stopped is false",
         )
         now = _time(self._clock())
         conditions = _timed(
@@ -1453,7 +1462,10 @@ class Controller:
             "stages": found.stages,
             "previousRuns": list(self._previous.get(uid, [])),
         }
-        if found.stage:
+        if outcome.stopped:
+            # Stopping invalidates install and the starts, which would name install here.
+            desired["stage"] = STOPPED_STAGE
+        elif found.stage:
             desired["stage"] = found.stage
         if self._exports.get(uid):
             desired["exports"] = list(self._exports[uid])

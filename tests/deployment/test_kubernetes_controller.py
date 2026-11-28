@@ -901,6 +901,20 @@ class StopTests(ControllerTest):
         self.assertNotIn("discovery", self.rig.kinds[jobs:])
         self.assertEqual(self.record()["stages"]["engine-start[engine-1]"]["attempt"], 2)
 
+    def test_a_stopped_fleet_reads_stopped_and_names_the_stage_its_last_pass_reached(self):
+        self.rig.fail_kind = "preflight"
+        controller = self.leader()
+        with self.assertLogs(kubernetes_controller.log, "WARNING"):
+            self.work(controller)
+        self.assertEqual(self.status()["stage"], "preflight")
+        self.edit({"stopped": True})
+        self.work(controller)
+        # Stopping invalidates install and the starts; the Stage column says what happened.
+        self.assertEqual(self.status()["stage"], kubernetes_controller.STOPPED_STAGE)
+        stopped = self.condition(fleet_resource.STOPPED)
+        self.assertEqual((stopped["status"], stopped["reason"]), ("True", "Stopped"))
+        self.assertTrue(stopped["message"].endswith("; the last pass reached preflight"), stopped)
+
     def test_an_unstopped_fleet_does_not_serve_until_its_routers_start_again(self):
         controller = self.ready()
         self.edit({"stopped": True})

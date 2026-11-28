@@ -8,6 +8,7 @@ HAProxy templates before the builders replaced them, with the values it was rend
 
 import base64
 import copy
+import dataclasses
 import hashlib
 import json
 import os
@@ -538,17 +539,25 @@ class GateTests(unittest.TestCase):
         self.assertEqual([expand(part, defined) for part in container["command"]][-1], script)
         self.assertEqual(defined["PRICE"], "$$5 $(NARWHAL_GATE_KEEP)")
 
-    def test_only_a_gate_that_reads_the_state_volume_takes_supplementary_groups(self):
+    def test_an_evidence_gate_reads_through_its_primary_group_not_a_supplementary_one(self):
+        # Storage that ignores a client's supplementary groups, as an NFS server started with
+        # --manage-gids does, still honours the primary group the sidecars share with.
         pod = {"engines/engine-1/" + "1" * 8: False}
-        spec = template(objects.job(fleet(), gate(entry("state-1"), state=pod, groups=(10002,))))
-        self.assertEqual(spec["securityContext"]["supplementalGroups"], [10002])
-        plain = template(objects.job(fleet(), gate(entry("state-1"), state=pod)))
-        self.assertNotIn("supplementalGroups", plain["securityContext"])
-        for groups in ((0,), (True,), (2**31,)):
-            with self.assertRaisesRegex(ValueError, "no non-root group"):
-                gate(entry("state-1"), state=pod, groups=groups)
-        with self.assertRaisesRegex(ValueError, "reads the state volume only"):
-            gate(entry("state-1"), groups=(10002,))
+        custom = dataclasses.replace(fleet(), run_as_user=2000, run_as_group=3000)
+        spec = template(objects.job(custom, gate(entry("state-1"), state=pod, evidence=True)))
+        self.assertEqual(
+            spec["securityContext"],
+            {
+                "seccompProfile": {"type": "RuntimeDefault"},
+                "runAsUser": 2000,
+                "runAsGroup": 3000,
+                "runAsNonRoot": True,
+            },
+        )
+        plain = template(objects.job(custom, gate(entry("state-1"), state=pod)))
+        self.assertEqual(plain["securityContext"], {"seccompProfile": {"type": "RuntimeDefault"}})
+        with self.assertRaisesRegex(ValueError, "only a gate that mounts the state volume"):
+            gate(entry("state-1"), evidence=True)
 
     def test_the_runners_gates_get_their_inputs_node_and_identity(self):
         jobs = self.jobs()

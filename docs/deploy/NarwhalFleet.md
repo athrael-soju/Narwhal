@@ -235,7 +235,7 @@ The controller writes the status; nothing else may.
 | `status.conditions[].reason` | string | A CamelCase reason. 1 to 1024 characters. |
 | `status.conditions[].message` | string | What the reason means for this fleet. At most 32768 characters. |
 | `status.serving` | boolean | The routers serve through HAProxy. |
-| `status.stage` | string | The stage the latest pass runs or stopped at. At most 63 characters. |
+| `status.stage` | string | The stage the latest pass runs or stopped at, or `stopped` once spec.stopped took effect. At most 63 characters. |
 | `status.engines` | string | Engines checked, of those the fleet names. At most 16 characters. |
 | `status.stages` | object | Each stage's instances. |
 | `status.stages.<stage>` | object | One stage's instances, for each stage by name. |

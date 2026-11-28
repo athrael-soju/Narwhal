@@ -368,6 +368,22 @@ class AttestationTests(unittest.IsolatedAsyncioTestCase):
                         },
                     )
                     self.assertIn("counters/port_xmit_data", reading["counter_error"])
+                    self.assertNotIn("initial one", reading["counter_error"])
+                    # A port the kernel shows without its counters, as it does to a network
+                    # namespace other than its initial one, such as a node that runs as a
+                    # container: the reason names that, since no mount can show the counter.
+                    counters.rmdir()
+                    hidden = await read_hca_counters(
+                        "http://sidecar/v1/attestation",
+                        transport=httpx.ASGITransport(app=apps["hca"]),
+                    )
+                    assert hidden is not None
+                    self.assertIsNone(hidden["port_xmit_data"])
+                    self.assertIn(
+                        "shows port 1 of mlx5_0 here without its counters, as it does to every "
+                        "network namespace but its initial one",
+                        hidden["counter_error"],
+                    )
                     boot.write_text("")
                     blank = await client.get("/v1/hca")
                     self.assertEqual(blank.status_code, 503)
@@ -378,6 +394,7 @@ class AttestationTests(unittest.IsolatedAsyncioTestCase):
                             transport=httpx.ASGITransport(app=apps["hca"]),
                         )
                     boot.write_text("boot-a\n")
+                    counters.mkdir()
                     (counters / "port_xmit_data").write_text("4096\n")
                     start = 101
                     self.assertEqual((await client.get("/v1/hca")).status_code, 503)

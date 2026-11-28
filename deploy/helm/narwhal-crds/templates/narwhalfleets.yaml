@@ -11,7 +11,7 @@ metadata:
     helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
   annotations:
     "helm.sh/resource-policy": "keep"
-    "narwhal.example.com/schema-sha256": "8be8c79758f38fbc6dfeea33459c5b361be1c43cb25af111c32935075cdbbf27"
+    "narwhal.example.com/schema-sha256": "403f1809afd44c2804fc05305a5922b054714cced145d38cedddd90adeaa58f8"
 spec:
   group: "narwhal.example.com"
   names:
@@ -848,7 +848,7 @@ spec:
                   description: "The routers serve through HAProxy"
                 stage:
                   type: "string"
-                  description: "The stage the latest pass runs or stopped at"
+                  description: "The stage the latest pass runs or stopped at, or `stopped` once spec.stopped took effect"
                   maxLength: 63
                 engines:
                   type: "string"
