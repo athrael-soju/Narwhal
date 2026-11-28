@@ -4,7 +4,7 @@ description: Routes, request fields, status codes, response bodies, and dashboar
 
 # API reference
 
-The console calls this API, and you can call it directly. Every route except `GET /` and `GET /console` needs the token. A request with a missing or invalid token receives HTTP 401 with `WWW-Authenticate: Bearer` and the body `{"detail": "missing or invalid bearer token"}`.
+The console calls this API, and you can call it directly. Every route except `GET /` and `GET /console` needs the token, and `GET /metrics` also takes the [scrape token](#metrics). A request with a missing or invalid token receives HTTP 401 with `WWW-Authenticate: Bearer` and the body `{"detail": "missing or invalid bearer token"}`.
 
 ## Responses
 
@@ -174,11 +174,11 @@ The check runs no hook. It returns HTTP 409 when no session is active, HTTP 422 
 
 With a router pair, `status_code` and `reason` come from the ready router. When neither is ready, they come from the router whose `/ready` reports `control_ready`, or else from the first router in `router.urls`.
 
-The service queries `ALERTS{alertname=~"Narwhal.+",alertstate="firing",severity!="info"}`, the same alerts the Narwhal Orchestrator **Router** panel counts.
+The service queries `ALERTS{alertname=~"Narwhal.+",alertstate="firing",severity=~"page|warn",fleet="<fleet>"}`, the same alerts the Narwhal Orchestrator **Router** panel counts. `<fleet>` is `NARWHAL_FLEET_NAME` in the service's environment, else `default`, the label the monitoring stack gives the fleet's series. The always-firing `NarwhalWatchdog` has severity `watchdog`, so a healthy fleet lists no alert. The `fleet` label is left out of each alert's `labels`.
 
 ## Metrics
 
-`GET /metrics` returns the metrics behind the [dashboard annotations](03-Grafana-Dashboard.md#dashboard-annotations) and the dashboard's [Available engines](../../observability/05-Dashboard.md#available-engines) table in the Prometheus text format:
+`GET /metrics` returns the metrics behind the [dashboard annotations](03-Grafana-Dashboard.md#dashboard-annotations) and the dashboard's [Available engines](../../observability/05-Dashboard.md#available-engines) table in the Prometheus text format. Besides the token, it accepts the read-only scrape token Prometheus holds, `HMAC-SHA256(<token>, "narwhal-metrics-scrape")` in hex, which every other route refuses with HTTP 401:
 
 | Metric                                | Labels                                                   | Value                                                                     |
 | ------------------------------------- | -------------------------------------------------------- | ------------------------------------------------------------------------- |

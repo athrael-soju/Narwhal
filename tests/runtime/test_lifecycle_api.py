@@ -1,5 +1,6 @@
 """Check lifecycle HTTP controls, identity capture and validation fencing."""
 
+import hashlib
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,7 +11,7 @@ import httpx
 from narwhal.runtime.lifecycle.records import ValidationOutcome
 from narwhal.serving import app as serving_app
 from tests import CONTROL_HEADERS
-from tests.fixtures import fleet
+from tests.fixtures import ROOT, fleet
 
 
 class LifecycleApiTests(unittest.IsolatedAsyncioTestCase):
@@ -46,6 +47,13 @@ class LifecycleApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(capture.call_args.args[1], names)
         self.assertTrue(self.router.cfg.state_path.is_file())
+
+    async def test_the_lifecycle_names_the_fleet_file_the_router_loaded(self):
+        """Fleet control compares this digest with the file it restarted the router with."""
+        response = await self.client.get("/narwhal/lifecycle")
+        self.assertEqual(response.status_code, 200, response.text)
+        loaded = hashlib.sha256((ROOT / "tests/data/fleet.json").read_bytes()).hexdigest()
+        self.assertEqual(response.json()["router"]["fleet_sha256"], loaded)
 
     async def test_standby_rejects_both_mutations_before_engine_calls(self):
         """A standby returns 503 for drain, readmission and lifecycle state."""

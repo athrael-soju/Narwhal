@@ -349,6 +349,12 @@ def main(argv=None):
         resources.joinpath("fleet.example.json").read_bytes()
         == (args.source_root / "config/fleet.example.json").read_bytes()
     )
+    # A router host copies the fleet control example from the wheel.
+    control = importlib.resources.files("narwhal.fleet_control")
+    assert (
+        control.joinpath("fleet-control.example.json").read_bytes()
+        == (args.source_root / "config/fleet-control.example.json").read_bytes()
+    )
     entries = sorted(
         (entry for entry in distribution.entry_points if entry.group == "console_scripts"),
         key=lambda entry: entry.name,

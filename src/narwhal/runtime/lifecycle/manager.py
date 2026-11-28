@@ -357,6 +357,7 @@ class LifecycleManager:
             "router": {
                 "controls_fleet": controls_fleet(self.router),
                 "ready": ready(self.router),
+                "fleet_sha256": self.router.cfg.source_sha256,
             },
             "wave": {
                 "id": self.wave_id,

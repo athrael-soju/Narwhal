@@ -360,7 +360,9 @@ class RouterRestartRestoreTests(EngineCase):
         **EngineCase.hooks,
         "router_restart": hook(
             "router_restart",
-            "import os, pathlib; pathlib.Path(os.environ['STOPPED'], 'router-up').touch()",
+            "import os, pathlib; stopped = pathlib.Path(os.environ['STOPPED']); "
+            "(stopped / 'router-fleet').write_text(os.environ['NARWHAL_CONTROL_FLEET']); "
+            "(stopped / 'router-up').touch()",
         ),
     }
 

@@ -34,6 +34,8 @@ Applying an overlay requires the `router_restart` hook.
 
 The service validates the merged configuration as `narwhal config validate` does, saves it in the session directory, and restarts the router with it through the `router_restart` hook.
 
+On a router pair, the hook must restart both routers, each with a copy of the file at `NARWHAL_CONTROL_FLEET` on its own host, the standby first. Copy the file unchanged: the service compares its SHA-256 with the file each router loaded. On a fleet that `narwhal deploy` runs, the routers are systemd units, so a hook that restarts them by hand leaves `narwhal deploy status` reporting them as `mismatch`, and the next `narwhal deploy run` replaces them with routers that load the run's own fleet file.
+
 ## Cold restart
 
 **Cold restart** runs the `cold_restart` hook with the current fleet configuration file.
@@ -57,6 +59,8 @@ The run record holds each step as it completes. When a step fails, the run recor
 
 ## Router readiness
 
-After an overlay, a cold restart or a configuration restore, the service polls `GET /ready` every second until it returns HTTP 200. With `router.urls`, it asks every router of the pair each time, and the wait ends when one of them returns HTTP 200. When `router.timeout_s` passes first, the action fails with HTTP 504.
+After an overlay, a cold restart or a configuration restore, the service polls `GET /ready` every second until it returns HTTP 200. With `router.urls`, it asks every router of the pair each time, and the wait ends when one of them returns HTTP 200 and every other one answers, as a standby does with HTTP 503. When `router.timeout_s` passes first, the action fails with HTTP 504, and `router <url> did not answer` names a router that never answered. The readiness record lists each router's answer under `routers`.
+
+Once the routers answer, the service also reads each router's `router.fleet_sha256` from [`GET /narwhal/lifecycle`](../../http-api/07-Handoff-and-Lifecycle.md#get-narwhallifecycle), the SHA-256 of the fleet file it loaded, and keeps waiting until every router names the file it gave the hook. A router the hook did not restart, such as a standby that took the lease with the previous configuration, fails the action with HTTP 504 and `router <url> did not load <file>`. Each router's digest is in the readiness record beside its answer.
 
 If the `router_restart` hook succeeds but the router misses that deadline, the overlay still applies to the session.

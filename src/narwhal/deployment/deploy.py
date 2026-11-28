@@ -136,6 +136,10 @@ MONITORING = (
     "NARWHAL_ALERTMANAGER_URL",
     "NARWHAL_GRAFANA_BIND_ADDRESS",
     "NARWHAL_PROMETHEUS_LISTEN_ADDRESS",
+    # The fleet control metrics the stack scrapes, with the token the router role file holds,
+    # and the console the dashboard links to.
+    "NARWHAL_CONTROL_METRICS_URL",
+    "NARWHAL_CONTROL_CONSOLE_URL",
 )
 # Written by `run` for each stage, about how the workstation reaches hosts, or read only by
 # `make observe`, not inputs.

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 from dataclasses import fields
@@ -27,7 +28,8 @@ from .model import (
 
 
 def load(path: str | Path) -> FleetConfig:
-    raw = json.loads(Path(path).read_text(), parse_constant=_reject_constant)
+    data = Path(path).read_bytes()
+    raw = json.loads(data.decode(), parse_constant=_reject_constant)
     try:
         validate_document(raw, FLEET)
     except ContractVersionError as exc:
@@ -479,6 +481,7 @@ def load(path: str | Path) -> FleetConfig:
     if len(seen) != len(engines):
         raise ValueError(f"{path} repeats an instance id")
     cfg.validate(str(path))
+    cfg.source_sha256 = hashlib.sha256(data).hexdigest()
     return cfg
 
 

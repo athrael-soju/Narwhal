@@ -218,6 +218,22 @@ class HookCheckTests(unittest.TestCase):
                 with self.subTest(hook=name):
                     self.assertEqual(self.check(sys.executable, *spec["argv"][1:]), [])
 
+    def test_the_wheel_holds_the_example_configuration_the_setup_copies(self) -> None:
+        # A router host has the wheel and no checkout, so the setup prints the example.
+        import tomllib
+        from importlib import resources
+
+        canonical = (ROOT / "config/fleet-control.example.json").read_bytes()
+        name = control_cli.EXAMPLE_CONFIG
+        packaged = resources.files("narwhal.fleet_control").joinpath(name)
+        self.assertEqual(packaged.read_bytes(), canonical)
+        data = tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["setuptools"]
+        self.assertIn(name, data["package-data"]["narwhal.fleet_control"])
+        out = io.StringIO()
+        with mock.patch.object(sys, "stdout", out):
+            self.assertEqual(control_cli.main(["--print-example-config"]), 0)
+        self.assertEqual(out.getvalue().encode(), canonical)
+
 
 class ServiceCase(unittest.IsolatedAsyncioTestCase):
     """Serve the control app in-process with a fake runner."""

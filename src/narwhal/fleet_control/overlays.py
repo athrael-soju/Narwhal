@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import hashlib
 import json
 import os
 import tempfile
@@ -36,6 +37,10 @@ FLEET_ENV = "NARWHAL_CONTROL_FLEET"
 OVERLAY_SECTIONS = ("slo", "controller", "serving", "recovery")
 OVERLAYS = "overlays"
 READY_PATH = "/ready"
+# Each router names the SHA-256 of the fleet file it loaded here; a standby answers it to a
+# diagnostic read.
+LIFECYCLE_PATH = "/narwhal/lifecycle"
+DIAGNOSTIC_HEADERS = {"x-narwhal-diagnostic": "true"}
 READY_POLL_S = 1.0
 READY_PROBE_TIMEOUT_S = 5.0
 # Router lifecycle states a readmit applies to.
@@ -143,7 +148,7 @@ class Overlays:
         effect["hook"] = await self._run(hook, session, fleet, effect)
         # The router now runs this file.
         session.apply_configuration(self.service.stamp(), "overlay", merged, fleet=fleet)
-        effect["readiness"] = await self._ready(effect)
+        effect["readiness"] = await self._ready(effect, session.directory / fleet)
         return effect
 
     def check(self, overlay: Mapping[str, Any]) -> dict[str, Any]:
@@ -182,7 +187,7 @@ class Overlays:
             current = session.configurations[-1]
             effect: dict[str, Any] = {"fleet": current["fleet"], "digest": current["digest"]}
             effect["hook"] = await self._run(hook, session, current["fleet"], effect)
-            effect["readiness"] = await self._ready(effect)
+            effect["readiness"] = await self._ready(effect, session.directory / current["fleet"])
             return effect
 
         return await self.service.act("config.cold_restart", {}, restart, exclusive=True)
@@ -209,7 +214,9 @@ class Overlays:
                 hook = self._hook(ROUTER_RESTART_HOOK)
                 effect["hook"] = await self._run(hook, session, baseline["fleet"], effect)
                 session.apply_configuration(self.service.stamp(), "baseline", baseline["document"])
-                effect["readiness"] = await self._ready(effect)
+                effect["readiness"] = await self._ready(
+                    effect, session.directory / baseline["fleet"]
+                )
             members = await self._members(effect)
             changes = {**session_changes(session, members), "configuration": configuration}
             effect["changes"] = changes
@@ -326,18 +333,43 @@ class Overlays:
             )
         return document
 
-    async def _ready(self, effect: Mapping[str, Any]) -> Mapping[str, Any]:
-        readiness = await self.wait_ready()
+    async def _ready(self, effect: Mapping[str, Any], fleet: Path) -> Mapping[str, Any]:
+        """Wait until the routers serve again, each from the fleet file the hook was given."""
+        expected = hashlib.sha256(fleet.read_bytes()).hexdigest()
+        readiness = await self.wait_ready(expected)
         if not readiness["ready"]:
+            timeout = self.service.config.router.timeout_s
+            routers = readiness["routers"]
+            silent = [r["url"] for r in routers if r["status_code"] is None]
+            stale = [
+                r["url"]
+                for r in routers
+                if r["status_code"] is not None and r["fleet_sha256"] != expected
+            ]
+            if readiness["status_code"] == 200 and silent:
+                message = f"router {', '.join(silent)} did not answer after {timeout:g}s"
+            elif readiness["status_code"] == 200 and stale:
+                message = (
+                    f"router {', '.join(stale)} did not load {fleet.name} after {timeout:g}s; "
+                    "the router_restart hook must restart every router with that file"
+                )
+            else:
+                message = f"router was not ready after {timeout:g}s"
             raise ActionError(
-                f"router was not ready after {self.service.config.router.timeout_s:g}s",
+                message,
                 status=504,
                 result={**effect, "readiness": readiness},
             )
         return readiness
 
-    async def wait_ready(self) -> dict[str, Any]:
-        """Poll the readiness route until a router answers 200 or `router.timeout_s` passes."""
+    async def wait_ready(self, expected: str | None = None) -> dict[str, Any]:
+        """Poll the readiness route until a router answers 200 or `router.timeout_s` passes.
+
+        On a pair, the restart hook restarts both routers, so the wait also needs the other
+        router to answer its readiness route, as a standby does with 503, before it ends.
+        With `expected`, every router must also report that SHA-256 as the fleet file it
+        loaded, so a router the hook did not restart fails the wait.
+        """
         router = self.service.config.router
         started = time.monotonic()
         deadline = started + router.timeout_s
@@ -346,21 +378,47 @@ class Overlays:
             while True:
                 attempts += 1
                 remaining = deadline - time.monotonic()
-                status, reason = await probe(
-                    client, router.routers, min(READY_PROBE_TIMEOUT_S, remaining)
+                answers = await asyncio.gather(
+                    *(
+                        _probe(client, url, min(READY_PROBE_TIMEOUT_S, remaining))
+                        for url in router.routers
+                    )
                 )
+                status, reason = _fleet_answer(answers)
+                ready = status == 200 and all(answer[0] is not None for answer in answers)
+                loaded: list[str | None] = [None] * len(answers)
+                if ready and expected is not None:
+                    loaded = list(
+                        await asyncio.gather(
+                            *(
+                                _loaded(client, url, min(READY_PROBE_TIMEOUT_S, remaining))
+                                for url in router.routers
+                            )
+                        )
+                    )
+                    ready = all(digest == expected for digest in loaded)
                 remaining = deadline - time.monotonic()
-                if status == 200 or remaining <= 0:
+                if ready or remaining <= 0:
                     break
                 await asyncio.sleep(min(self._poll_s, remaining))
-        return {
+        readiness: dict[str, Any] = {
             "path": READY_PATH,
-            "ready": status == 200,
+            "ready": ready,
             "attempts": attempts,
             "waited_s": round(time.monotonic() - started, 3),
             "status_code": status,
             "reason": reason,
         }
+        if router.urls or expected is not None:
+            readiness["routers"] = [
+                {"url": url, "status_code": code, "reason": why}
+                for url, (code, why, _) in zip(router.routers, answers, strict=True)
+            ]
+        if expected is not None:
+            readiness["fleet_sha256"] = expected
+            for row, digest in zip(readiness["routers"], loaded, strict=True):
+                row["fleet_sha256"] = digest
+        return readiness
 
 
 async def probe(
@@ -372,6 +430,11 @@ async def probe(
     the router that reports control as ready, or else the first router's.
     """
     answers = await asyncio.gather(*(_probe(client, url, timeout_s) for url in routers))
+    return _fleet_answer(answers)
+
+
+def _fleet_answer(answers: Sequence[tuple[int | None, str, bool]]) -> tuple[int | None, str]:
+    """The ready router's answer, or else the controlling router's, or else the first one."""
     ready = [answer for answer in answers if answer[0] == 200]
     controlling = [answer for answer in answers if answer[2]]
     status, reason, _ = (ready or controlling or answers)[0]
@@ -394,6 +457,20 @@ async def _probe(
         return response.status_code, "", False
     reason = str(body.get("reason") or body.get("status") or "")
     return response.status_code, reason, body.get("control_ready") is True
+
+
+async def _loaded(client: httpx.AsyncClient, url: str, timeout_s: float) -> str | None:
+    """Return the SHA-256 of the fleet file one router loaded, or None when it names none."""
+    try:
+        response = await client.get(
+            url + LIFECYCLE_PATH, headers=DIAGNOSTIC_HEADERS, timeout=max(timeout_s, 0.05)
+        )
+        body = response.json()
+    except (httpx.HTTPError, ValueError):
+        return None
+    router = body.get("router") if isinstance(body, dict) else None
+    digest = router.get("fleet_sha256") if isinstance(router, dict) else None
+    return digest if isinstance(digest, str) and digest else None
 
 
 def failure(hook: Hook, result: HookResult) -> str:

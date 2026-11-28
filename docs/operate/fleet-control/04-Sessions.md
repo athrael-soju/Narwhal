@@ -27,7 +27,7 @@ The session strip runs along the top of the console.
 | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Connection             | **Connected**, **Service unreachable** or **Not connected**                                                                                               |
 | **Admission**          | **Ready** when the router admits requests, otherwise **Not ready** or **Unreachable**. The tooltip holds the router's reason                              |
-| **Alerts**             | Number of firing Narwhal alerts, red when any has page severity. Requires `prometheus_url`. The names of the firing alerts follow the count               |
+| **Alerts**             | Number of firing Narwhal page and warning alerts of the fleet, red when any has page severity. Requires `prometheus_url`. The names of the firing alerts follow the count. The always-firing `NarwhalWatchdog` is not counted |
 | **In progress**        | Actions still running, such as `drain n7`                                                                                                                 |
 | **Session**            | Short session ID and start time                                                                                                                           |
 | **From session start** | Opens the dashboard with its time range starting at the session start                                                                                     |

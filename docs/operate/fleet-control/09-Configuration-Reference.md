@@ -42,8 +42,8 @@ The service runs these hooks:
 | `engine_resume`  | Engine resume, restoring the baseline | Resume that engine                                                                          |
 | `engine_stop`    | Engine stop                           | Stop that engine                                                                            |
 | `engine_start`   | Engine start, restoring the baseline  | Start that engine                                                                           |
-| `router_restart` | Overlay, restoring the baseline       | Restart the router with the fleet configuration at `NARWHAL_CONTROL_FLEET`                  |
-| `cold_restart`   | Cold restart                          | Restart every engine and the router with the fleet configuration at `NARWHAL_CONTROL_FLEET` |
+| `router_restart` | Overlay, restoring the baseline       | Restart the router with the fleet configuration at `NARWHAL_CONTROL_FLEET`. On a pair, restart both routers, the standby first, each with a copy of that file on its host |
+| `cold_restart`   | Cold restart                          | Restart every engine and the router with the fleet configuration at `NARWHAL_CONTROL_FLEET`. On a pair, restart both routers |
 
 ### Hook execution
 
@@ -245,6 +245,7 @@ The example configuration embeds the **Requests**, **Latency**, **Time to first 
 | ----------------------------- | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | `NARWHAL_CONTROL_CONFIG`      | The service                 | Configuration file when `--config` is not given                                                                                  |
 | `NARWHAL_FLEET`               | The service                 | Absolute path of the baseline fleet configuration file when `fleet` is unset                                                     |
-| `NARWHAL_CONTROL_TOKEN`       | The service, `make observe` | Bearer token. The service reads the variable that `token_env` names; `make observe` always reads `NARWHAL_CONTROL_TOKEN`         |
-| `NARWHAL_CONTROL_CONSOLE_URL` | `make observe`              | Console address that the dashboard's **Fleet control** link opens, when it differs from `http://127.0.0.1:18020/console`         |
-| `NARWHAL_CONTROL_METRICS_URL` | `make observe`              | Control service address as Prometheus reaches it, for the [dashboard annotations](03-Grafana-Dashboard.md#dashboard-annotations) |
+| `NARWHAL_CONTROL_TOKEN`       | The service, the monitoring stack | Bearer token. The service reads the variable that `token_env` names; the stack always reads `NARWHAL_CONTROL_TOKEN`. `narwhal deploy` puts it in the router role file |
+| `NARWHAL_CONTROL_CONSOLE_URL` | The monitoring stack        | Console address that the dashboard's **Fleet control** link opens, when it differs from `http://127.0.0.1:18020/console`         |
+| `NARWHAL_CONTROL_METRICS_URL` | The monitoring stack        | Control service address as Prometheus reaches it, for the [dashboard annotations](03-Grafana-Dashboard.md#dashboard-annotations) |
+| `NARWHAL_FLEET_NAME`          | The service                 | The `fleet` label the monitoring stack gives this fleet, by default `default`. The service counts only this fleet's alerts |

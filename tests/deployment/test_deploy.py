@@ -98,6 +98,20 @@ class DeployTests(unittest.TestCase):
     def ran(self, result: dict) -> set[str]:
         return set(result["data"]["ran"])
 
+    def test_the_monitoring_stack_scrapes_fleet_control_with_the_router_role_token(self):
+        control = {
+            "NARWHAL_CONTROL_METRICS_URL": "http://127.0.0.1:8020",
+            "NARWHAL_CONTROL_TOKEN": "synthetic-fleet-control-token",
+        }
+        with patch.dict(os.environ, control):
+            code, result = self.deploy("run")
+        self.assertEqual((code, result["status"]), (0, "success"), result)
+        command = self.fleet.monitoring_command
+        self.assertIn("NARWHAL_CONTROL_METRICS_URL=http://127.0.0.1:8020", command)
+        # The token reaches the host in the router role file the step loads, never the command.
+        self.assertNotIn(control["NARWHAL_CONTROL_TOKEN"], command)
+        assert_stack_accepts(self, command)
+
     def test_run_reaches_a_ready_router_and_a_rerun_repeats_nothing(self):
         code, result = self.deploy("run")
         self.assertEqual((code, result["status"]), (0, "success"), result)
@@ -1097,6 +1111,14 @@ class InputTests(unittest.TestCase):
         self.assertEqual(self.changed(NARWHAL_FLEET_NAME="fleet-b"), {"monitoring"})
         self.assertEqual(
             self.changed(NARWHAL_ALERTMANAGER_URL="http://10.0.0.9:9093"), {"monitoring"}
+        )
+        self.assertEqual(
+            self.changed(NARWHAL_CONTROL_METRICS_URL="http://127.0.0.1:8020"),
+            {"monitoring"},
+        )
+        self.assertEqual(
+            self.changed(NARWHAL_CONTROL_CONSOLE_URL="http://127.0.0.1:18021/console"),
+            {"monitoring"},
         )
         self.assertEqual(self.changed(NARWHAL_LOAD_BALANCER_SSH="deploy@h2"), {"destinations"})
         self.assertEqual(self.changed(NARWHAL_NODE_2_SSH="deploy@h3"), {"destinations"})

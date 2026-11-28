@@ -98,6 +98,7 @@ A router from a release without engine membership ignores `membership` and refus
 | ----------------------- | ----------------------------------------------------------------------------------------- |
 | `router.controls_fleet` | `true` when this router holds the active lease                                            |
 | `router.ready`          | `true` when the router admits new client requests                                         |
+| `router.fleet_sha256`   | SHA-256 of the fleet file the router loaded at startup                                    |
 | `wave.id`               | Active whole-wave ID, or empty                                                            |
 | `wave.active`           | `true` while a whole-wave hold withdraws router-wide readiness                            |
 | `wave.ready_to_stop`    | `true` when every wave member has drained and is safe for the external supervisor to stop |
