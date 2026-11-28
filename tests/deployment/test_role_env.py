@@ -73,18 +73,13 @@ class HostEnvironmentTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "holds the router control token"):
             select_values("router", None, self.fleet, held, by_reference=True)
 
-    def test_the_router_role_file_holds_the_fleet_control_token_for_the_scrape(self):
-        # The monitoring stage loads the router role file, so the stack it starts scrapes fleet
-        # control with this token. Kubernetes runs no fleet control, so its file holds none.
+    def test_no_role_file_holds_the_retired_fleet_control_token(self):
         env = {**self.env, "NARWHAL_CONTROL_TOKEN": "synthetic-fleet-control-token"}
-        router = select_values("router", None, self.fleet, env)
-        self.assertEqual(router["NARWHAL_CONTROL_TOKEN"], "synthetic-fleet-control-token")
-        engine = select_values("engine", 1, self.fleet, env)
-        self.assertNotIn("NARWHAL_CONTROL_TOKEN", engine)
-        env.pop(ROUTER_TOKEN_ENV)
-        env.pop("ENGINE_TOKEN")
-        cluster = select_values("router", None, self.fleet, env, by_reference=True)
-        self.assertNotIn("NARWHAL_CONTROL_TOKEN", cluster)
+        for role, index in (("router", None), ("engine", 1)):
+            with self.subTest(role=role):
+                self.assertNotIn(
+                    "NARWHAL_CONTROL_TOKEN", select_values(role, index, self.fleet, env)
+                )
 
     def test_only_the_router_role_file_holds_the_control_token(self):
         router = select_values("router", None, self.fleet, self.env)

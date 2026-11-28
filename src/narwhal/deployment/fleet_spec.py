@@ -240,7 +240,8 @@ MAPPING: tuple[Row, ...] = (
     Row(
         r"NARWHAL_CONTROL_(METRICS_URL|CONSOLE_URL|TOKEN)",
         "NARWHAL_CONTROL_METRICS_URL, NARWHAL_CONTROL_CONSOLE_URL, NARWHAL_CONTROL_TOKEN",
-        "none: they name the fleet control service, which narwhal deploy does not set up",
+        "none: the fleet control service is retired; narwhal fleet drains, readmits and resets "
+        "engines",
     ),
     Row("NARWHAL_ENGINE_IMAGE", "NARWHAL_ENGINE_IMAGE", "spec.engines.image"),
     Row("NARWHAL_ENGINE_MODEL_NAME", "NARWHAL_ENGINE_MODEL_NAME", "spec.engines.model.name"),

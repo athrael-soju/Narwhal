@@ -40,19 +40,6 @@ When one router of the pair is down, `make observe` starts once the other router
 
 Scrape each router at its own origin, not through the load balancer. Each router counts the requests it answered, and its series carry its origin as the `instance` label. Through the load balancer, one series can switch between the two routers' counts during a takeover, and Prometheus reads each switch as a counter reset.
 
-### Scraping the fleet control service
-
-To mark [fleet control](../operate/fleet-control/03-Grafana-Dashboard.md#dashboard-annotations) actions and load jobs on the **Narwhal Orchestrator** dashboard, Prometheus must scrape the fleet control service. Before `make observe`, set its address and token:
-
-```bash
-export NARWHAL_CONTROL_METRICS_URL=http://127.0.0.1:8020
-export NARWHAL_CONTROL_TOKEN=<control-token>
-```
-
-Replace `<control-token>` with the service's bearer token. The address needs an explicit port. If the address is set without the token, `make observe` stops with an error.
-
-A fleet that `narwhal deploy` runs sets up no fleet control, so its fleet file has no field for this scrape.
-
 ### Scraping Narwhal tools
 
 The [engine table](05-Dashboard.md#engine-states) shows which tool keeps an engine busy when Prometheus scrapes `narwhal-check` and `narwhal-profile`. Set the address they serve [tool metrics](../telemetry/03-Metrics-and-Control.md#tool-metrics) on, in the shell that runs `make observe` and in each shell that runs a tool:
@@ -122,7 +109,7 @@ curl -fsSG http://127.0.0.1:9090/api/v1/query \
 
 The response has one series for each router and one for each member engine. A value of `1` marks a successful scrape, and `0` marks a failed scrape.
 
-If you set `NARWHAL_CONTROL_METRICS_URL`, check `up{job="fleet-control"}` the same way. If you set `NARWHAL_TOOL_METRICS_URL`, `up{job="narwhal-tools"}` is `1` while a tool runs preflight, first-token calibration or a live sweep.
+If you set `NARWHAL_TOOL_METRICS_URL`, `up{job="narwhal-tools"}` is `1` while a tool runs preflight, first-token calibration or a live sweep.
 
 Prometheus `/targets` shows the discovery state and scrape errors for each endpoint.
 
@@ -137,9 +124,7 @@ Prometheus `/targets` shows the discovery state and scrape errors for each endpo
 | `NARWHAL_ROUTER_URL`                                                                          | `prometheus/targets/router.json`                                                  |
 | `--sidecar-url`, or `NARWHAL_SIDECAR_URLS`                                                    | `prometheus/targets/sidecars.json`, empty if unset                                |
 | `src/narwhal/observability/stack/grafana/provisioning/`                                                   | `grafana-provisioning/`                                                           |
-| `src/narwhal/observability/stack/grafana-narwhal.json` and `NARWHAL_CONTROL_CONSOLE_URL`                  | `grafana-dashboards/narwhal.json`                                                 |
-| `NARWHAL_CONTROL_METRICS_URL`                                                                 | `prometheus/targets/fleet-control.json`, empty if unset                           |
-| `NARWHAL_CONTROL_TOKEN`                                                                       | `prometheus/fleet-control-token`, the scrape token derived from it, empty if `NARWHAL_CONTROL_METRICS_URL` is unset |
+| `src/narwhal/observability/stack/grafana-narwhal.json`                                                    | `grafana-dashboards/narwhal.json`                                                 |
 | `runs/observability/grafana-admin-password`, a random password made on the first start       | `grafana-secrets/grafana-admin-password`                                          |
 | `NARWHAL_TOOL_METRICS_URL`                                                                    | `prometheus/targets/tools.json`, empty if unset                                   |
 
@@ -149,7 +134,7 @@ The staged files and the renderer token have these modes:
 | --------------------------------------------------------- | :----: |
 | `runs/observability/mounts/`                              | `0700` |
 | Mounted subdirectories                                    | `0755` |
-| Mounted files, including `prometheus/fleet-control-token` | `0644` |
+| Mounted files                                             | `0644` |
 | `runs/observability/renderer-token`                       | `0600` |
 | `runs/observability/grafana-admin-password`               | `0600` |
 

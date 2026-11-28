@@ -9,13 +9,7 @@ import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
 
-from narwhal.observability.stack.artifacts import (
-    ControlTarget,
-    console_url,
-    control_target,
-    stage_artifacts,
-    tool_target,
-)
+from narwhal.observability.stack.artifacts import stage_artifacts, tool_target
 from narwhal.observability.stack.make_targets import (
     ALERTMANAGER_ENV,
     DEFAULT_FLEET,
@@ -41,17 +35,13 @@ def start(
     *,
     get: HttpGet = http_get,
     timeout_s: float = DEFAULT_READY_TIMEOUT_S,
-    target_writer: Callable[
-        [TargetContract, str, ControlTarget | None, str | None], None
-    ] = stage_artifacts,
+    target_writer: Callable[[TargetContract, str | None], None] = stage_artifacts,
 ) -> dict[str, Container]:
     """Check listeners, launch Compose and verify the resulting services."""
     services = configured_services(env)
-    console = console_url(env)
-    control = control_target(env)
     tools = tool_target(env)
     check_listeners(services, stack)
-    target_writer(contract, console, control, tools)
+    target_writer(contract, tools)
     stack.up()
     launched = wait_ready(services, stack, get=get, timeout_s=timeout_s)
     stack.protect_grafana()

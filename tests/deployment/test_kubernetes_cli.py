@@ -153,9 +153,6 @@ class BuildTests(unittest.TestCase):
             "NARWHAL_GRAFANA_BIND_ADDRESS": "127.0.0.1",
             "NARWHAL_PROMETHEUS_LISTEN_ADDRESS": "127.0.0.1:9090",
             "NARWHAL_TARGETS_URL": "http://192.0.2.2:8000/narwhal/targets",
-            "NARWHAL_CONTROL_METRICS_URL": "http://192.0.2.2:8020",
-            "NARWHAL_CONTROL_CONSOLE_URL": "http://192.0.2.2:18020/console",
-            "NARWHAL_CONTROL_TOKEN": "synthetic-fleet-control-token",
         }
         built = kubernetes_cli.build({**env, **ssh_only})
         self.assertEqual(built.fleet, kubernetes_cli.build(env).fleet)

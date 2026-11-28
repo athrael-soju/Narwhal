@@ -75,8 +75,6 @@ Grafana replaces UI edits with the staged file.
 
 `make observe` builds the staged copy with `narwhal_dashboard` in `src/narwhal/observability/stack/artifacts.py`. A `<<name{selector}>>` placeholder becomes the `name` query from each backend's `dashboard_series`, with the selector applied, joined with `or`. `<<backend_badges>>` becomes the icon of each backend. To chart a new engine series, add it to a backend's `dashboard_series`; a panel that queries a name no backend defines is left out.
 
-The staged copy also has the **Fleet control actions** and **Load jobs** annotations from `CONTROL_ANNOTATIONS`, and a **Fleet control** link to `NARWHAL_CONTROL_CONSOLE_URL`.
-
 Refresh the staged copy and verify provisioning after changing the source dashboard:
 
 ```bash
@@ -87,10 +85,6 @@ curl -fsS http://127.0.0.1:3000/api/health
 Give every series a fixed colour from the [dashboard colour key](../../../../docs/observability/05-Dashboard.md#colours).
 
 Validate changed queries against traffic, idle engines, failed scrapes, router restart and the **Engine detail** selector before deploying the dashboard. Keep live addresses and captured responses under `runs/`.
-
-## Fleet control scrape job
-
-The `fleet-control` job in `src/narwhal/observability/stack/prometheus.yml` scrapes the fleet control service's `/metrics` with the token in `/etc/prometheus/fleet-control-token`. `make observe` writes the target from `NARWHAL_CONTROL_METRICS_URL`, and the token as the read-only scrape token derived from `NARWHAL_CONTROL_TOKEN`, never the control token itself. Without `NARWHAL_CONTROL_METRICS_URL`, the job has no target. See [Dashboard annotations](../../../../docs/operate/fleet-control/03-Grafana-Dashboard.md#dashboard-annotations).
 
 ## Tool scrape job
 

@@ -42,9 +42,7 @@ for a router pair, so Prometheus scrapes each engine once. */}}
   "prometheus-alerts.yml" ($.Files.Get "files/observability/prometheus-alerts.yml")
   "router.json" $routerTargets
   "sidecars.json" $sidecarTargets
-  "fleet-control.json" "[]\n"
   "tools.json" "[]\n"
-  "fleet-control-token" ""
 }}
 ---
 apiVersion: v1
@@ -147,9 +145,7 @@ spec:
               - {key: prometheus-alerts.yml, path: prometheus-alerts.yml}
               - {key: router.json, path: targets/router.json}
               - {key: sidecars.json, path: targets/sidecars.json}
-              - {key: fleet-control.json, path: targets/fleet-control.json}
               - {key: tools.json, path: targets/tools.json}
-              - {key: fleet-control-token, path: fleet-control-token}
         - name: data
           {{- if .prometheus.storage }}
           persistentVolumeClaim:
@@ -256,8 +252,6 @@ spec:
             - name: GF_AUTH_ANONYMOUS_ORG_ROLE
               value: Viewer
             {{- end }}
-            - name: GF_SECURITY_ALLOW_EMBEDDING
-              value: "true"
             - name: NARWHAL_PROMETHEUS_URL
               value: {{ printf "http://prometheus.%s:9090" $suffix | quote }}
             - name: GF_SECURITY_ADMIN_USER

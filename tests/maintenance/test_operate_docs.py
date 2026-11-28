@@ -132,7 +132,6 @@ class ControlTokenDocsTests(unittest.TestCase):
     def test_the_router_role_file_rows_name_every_variable_the_role_holds(self):
         env = {f"NARWHAL_{field}": "synthetic" for field in role_env.ROUTER_OPTIONAL}
         env[ROUTER_TOKEN_ENV] = "synthetic"
-        env[role_env.FLEET_CONTROL_TOKEN_ENV] = "synthetic"
         values = role_env.select_values("router", None, {"engines": []}, env)
         text = page("configuration/04-Deployment-Inputs.md")
         [row] = [

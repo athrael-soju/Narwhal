@@ -15,7 +15,7 @@ from tests.fixtures import ROOT, fleet
 
 
 class LifecycleApiTests(unittest.IsolatedAsyncioTestCase):
-    """Exercise drain and readmission with failed validation and fleet-control changes."""
+    """Exercise drain and readmission with failed validation and changes of router control."""
 
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -49,7 +49,7 @@ class LifecycleApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.router.cfg.state_path.is_file())
 
     async def test_the_lifecycle_names_the_fleet_file_the_router_loaded(self):
-        """Fleet control compares this digest with the file it restarted the router with."""
+        """A client compares this digest with the fleet file it expects the router to load."""
         response = await self.client.get("/narwhal/lifecycle")
         self.assertEqual(response.status_code, 200, response.text)
         loaded = hashlib.sha256((ROOT / "tests/data/fleet.json").read_bytes()).hexdigest()

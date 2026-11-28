@@ -2123,7 +2123,7 @@
             },
             "secretsFile": {
               "type": "string",
-              "description": "The file that holds the router control token, the engine API key, the fleet control token and the SSH passwords. It must be a regular file the user owns, readable by nobody else, mode 0600 or 0400",
+              "description": "The file that holds the router control token, the engine API key and the SSH passwords. It must be a regular file the user owns, readable by nobody else, mode 0600 or 0400",
               "maxLength": 4096,
               "minLength": 1,
               "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$"

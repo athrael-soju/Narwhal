@@ -28,7 +28,7 @@ from narwhal.deployment.fleet_resource import VolumePolicy
 from narwhal.deployment.kubernetes_controller import Settings
 from narwhal.deployment.launch_engine import engine_set
 from narwhal.deployment.launch_engine.kubernetes import MANIFESTS
-from narwhal.observability.stack.artifacts import DEFAULT_CONSOLE_URL, stage_artifacts
+from narwhal.observability.stack.artifacts import stage_artifacts
 from narwhal.observability.stack.chart_dashboard import chart_dashboard
 from narwhal.observability.stack.make_targets import load_contract
 from tests.deployment import chart_fixtures, chart_live
@@ -967,7 +967,7 @@ class ChartTests(Rendering, unittest.TestCase):
             # The chart labels the series with the release name unless monitoring.fleet is set.
             fleet="fleet",
         )
-        stage_artifacts(contract, DEFAULT_CONSOLE_URL, root=staged)
+        stage_artifacts(contract, root=staged)
         prometheus = staged / "prometheus"
         expected = {
             str(path.relative_to(prometheus)): path.read_text()
@@ -982,10 +982,9 @@ class ChartTests(Rendering, unittest.TestCase):
             if path.is_file()
         }
         self.assertEqual(self.mounted("grafana", "provisioning"), expected)
-        # make observe adds the fleet control link and markers that the chart's dashboard takes
-        # with --console-url.
+        # The chart's dashboard is the one make observe stages.
         dashboard = json.loads((staged / "grafana-dashboards" / "narwhal.json").read_text())
-        self.assertEqual(json.loads(chart_dashboard(DEFAULT_CONSOLE_URL)), dashboard)
+        self.assertEqual(json.loads(chart_dashboard()), dashboard)
         [served] = self.mounted("grafana", "dashboards").values()
         self.assertEqual(served, self.values["monitoring"]["grafana"]["dashboard"])
 
@@ -1101,10 +1100,9 @@ class ChartTests(Rendering, unittest.TestCase):
         )
         [grafana] = self.find("Deployment", "grafana")["spec"]["template"]["spec"]["containers"]
         env = {item["name"]: item.get("value") for item in grafana["env"]}
-        self.assertEqual(
-            env["GF_SECURITY_ALLOW_EMBEDDING"],
-            compose["grafana"]["environment"]["GF_SECURITY_ALLOW_EMBEDDING"],
-        )
+        # Nothing embeds the dashboards in frames, so neither Grafana allows it.
+        self.assertNotIn("GF_SECURITY_ALLOW_EMBEDDING", env)
+        self.assertNotIn("GF_SECURITY_ALLOW_EMBEDDING", compose["grafana"]["environment"])
         self.assertEqual(env["NARWHAL_PROMETHEUS_URL"], f"http://prometheus.{SERVICES}:9090")
         admin = {
             item["name"]: item["valueFrom"]["secretKeyRef"]

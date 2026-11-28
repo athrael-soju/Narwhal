@@ -127,6 +127,6 @@ Use the attempt numbers of the last passed `discover` and `package`, which `narw
 
 Each stage of the run works in `runs/deploy/<run-id>/stages/<stage>/<instance>/attempt-<n>/` under the deployment directory, so an engine's launch directory is `runs/deploy/<run-id>/stages/engine-prepare/engine-<n>/attempt-<k>/launch`. The run ID is in the run record.
 
-The wheel also holds the monitoring stack and the [fleet control service](../operate/06-Controlling-the-Fleet.md), so the router shell runs them from `.venv` with no repository checkout.
+The wheel also holds the monitoring stack, so the router shell runs it from `.venv` with no repository checkout.
 
 [Validate and start engines](03-Validate-Engines.md)

@@ -1165,14 +1165,6 @@ class InputTests(unittest.TestCase):
         self.assertEqual(
             self.changed(NARWHAL_ALERTMANAGER_URL="http://10.0.0.9:9093"), {"monitoring"}
         )
-        self.assertEqual(
-            self.changed(NARWHAL_CONTROL_METRICS_URL="http://127.0.0.1:8020"),
-            {"monitoring"},
-        )
-        self.assertEqual(
-            self.changed(NARWHAL_CONTROL_CONSOLE_URL="http://127.0.0.1:18021/console"),
-            {"monitoring"},
-        )
         self.assertEqual(self.changed(NARWHAL_LOAD_BALANCER_SSH="deploy@h2"), {"destinations"})
         self.assertEqual(self.changed(NARWHAL_NODE_2_SSH="deploy@h3"), {"destinations"})
         self.assertEqual(self.changed(NARWHAL_MODEL_DIR="/models/other"), {"discovery"})

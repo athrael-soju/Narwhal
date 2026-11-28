@@ -11,7 +11,7 @@ metadata:
     helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
   annotations:
     "helm.sh/resource-policy": "keep"
-    "narwhal.example.com/schema-sha256": "d64d94a1fee42bbd296b719f5c31bc3261bee15df78f308cfe88c8117e614eb4"
+    "narwhal.example.com/schema-sha256": "1899835a03f1ecd42af51a1e09c2939e95f5feb5192d6b5e748b689e81b45e17"
 spec:
   group: "narwhal.example.com"
   names:
@@ -1206,7 +1206,7 @@ spec:
                       pattern: "^[^-\\s\\x00-\\x1f\\x7f-\\x9f][^\\s\\x00-\\x1f\\x7f-\\x9f]*$"
                     secretsFile:
                       type: "string"
-                      description: "The file that holds the router control token, the engine API key, the fleet control token and the SSH passwords. It must be a regular file the user owns, readable by nobody else, mode 0600 or 0400"
+                      description: "The file that holds the router control token, the engine API key and the SSH passwords. It must be a regular file the user owns, readable by nobody else, mode 0600 or 0400"
                       maxLength: 4096
                       minLength: 1
                       pattern: "^[^\\x00-\\x1f\\x7f-\\x9f]+$"

@@ -284,13 +284,6 @@
   width: 100%;
 }
 
-/* Console screenshots show centred at their own size. */
-.md-typeset .narwhal-panel-row img[src*="/fleet-control/"] {
-  width: auto;
-  max-width: 100%;
-  margin: 0 auto;
-}
-
 .md-typeset .narwhal-walkthrough-trigger {
   display: block;
   cursor: zoom-in;

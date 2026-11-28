@@ -188,6 +188,7 @@ Each area of the Python package lives in one package or module:
 | Config models, JSON loading, validation, and serialization                          | `config/`                                             |
 | Narwhal dev templates and the local instance lifecycle                              | `dev/`                                                |
 | Engine launch plans and checks, stage runs, process supervision, attestation capture, and `narwhal deploy` | `deployment/` |
+| `narwhal fleet`: the router pair client, the fleet actions and their action log    | `fleet/`                                              |
 | Engine backend registry and backend implementations                                 | `backends/`, `backends/<name>/`                       |
 | Command results, CLI error rendering, and shared command options                    | `command_results.py`, `cli_errors.py`, `cli_support.py` |
 | Serving entry point, versioned document contracts, build identity, and shared types | `cli.py`, `contracts.py`, `provenance.py`, `types.py` |
@@ -294,6 +295,7 @@ Import each name from the subpackage module that defines it.
 | `deployment/kubernetes_objects.py`                                           | The engine, gate Job, router and HAProxy objects the controller derives, and their pruning |
 | `deployment/kubernetes_gate.py`                                              | What a gate Job runs around its command, and the files its log returns   |
 | `deployment/kubernetes_controller.py`                                        | The fleet controller: its loop, Lease, status and stop                   |
+| `deployment/kubernetes_fleet.py`                                             | Fleet requests: the `fleet-request` annotation and the controller's answers |
 | `runtime/kubernetes_api.py`                                                  | The in-cluster Kubernetes API client, informer and workqueue             |
 | `runtime/kubernetes_lease.py`                                                | The router and controller election on a `coordination.k8s.io` Lease      |
 | `deployment/attestation_contract/evidence.py`                                | Matches the live engine to its checked plan, and reads model dimensions  |
@@ -332,27 +334,14 @@ The [router benchmark](docs/measure/09-Router-Benchmark.md) runs `tools/measurem
 | `tools/measurement/router_benchmark/run.py`        | One run: engines, router, rate sweep and report               |
 | `tools/measurement/router_benchmark/cli.py`        | Options and command                                           |
 
-The [fleet control service](docs/operate/06-Controlling-the-Fleet.md) runs `src/narwhal/fleet_control/cli.py`:
+[`narwhal fleet`](docs/cli/Fleet.md) runs `src/narwhal/fleet/cli.py`:
 
-| Module                               | Contents                                                                |
-| ------------------------------------ | ----------------------------------------------------------------------- |
-| `src/narwhal/fleet_control/config.py`      | Private configuration, hooks, router, console settings and the token    |
-| `src/narwhal/fleet_control/app.py`         | Bearer-token middleware, session, health and load-job routes            |
-| `src/narwhal/fleet_control/service.py`     | Sessions, recorded actions, exclusive actions and baseline restore      |
-| `src/narwhal/fleet_control/records.py`     | Action log and per-session run records                                  |
-| `src/narwhal/fleet_control/journal.py`     | Router journal extracts for sessions and load jobs                      |
-| `src/narwhal/fleet_control/hooks.py`       | Hook commands, their logs and timeouts                                  |
-| `src/narwhal/fleet_control/engines.py`     | Engine hook actions, lifecycle drain and readmit, and engine state      |
-| `src/narwhal/fleet_control/engine_hook.py` | Reference engine hook for container launches                            |
-| `src/narwhal/fleet_control/overlays.py`    | Configuration overlays, cold restarts, restores and router readiness    |
-| `src/narwhal/fleet_control/jobs.py`        | The single load-job slot and the job runner interface                   |
-| `src/narwhal/fleet_control/workloads.py`   | Load settings, the workload library and job parameters                  |
-| `src/narwhal/fleet_control/aiperf.py`      | AIPerf commands, client results and the workload route                  |
-| `src/narwhal/fleet_control/live.py`        | Live load-job results from AIPerf's per-request records                 |
-| `src/narwhal/fleet_control/signals.py`     | Router readiness, firing alerts and the service's Prometheus metrics    |
-| `src/narwhal/fleet_control/console.py`     | Console page routes, its content security policy and Grafana panel URLs |
-| `src/narwhal/fleet_control/console.html`   | Console page                                                            |
-| `src/narwhal/fleet_control/cli.py`         | Options and command                                                     |
+| Module                          | Contents                                                                 |
+| ------------------------------- | ------------------------------------------------------------------------ |
+| `src/narwhal/fleet/routers.py`  | The router pair client: reads from either router, acts at the lease holder only |
+| `src/narwhal/fleet/actions.py`  | `status`, `drain`, `readmit` and `reset`, and their result documents     |
+| `src/narwhal/fleet/record.py`   | The action log, `<run>/fleet/actions.jsonl`                              |
+| `src/narwhal/fleet/cli.py`      | Options, the SSH and Kubernetes paths, and the command                  |
 
 ### Working files and deployment artifacts
 
@@ -364,8 +353,7 @@ Keep evaluation builders, generators, deployment-specific datasets, experiment c
 | Working fleet configurations              | `config/fleet.json` or the ignored `config/fleet.*.json` pattern                                 |
 | `narwhal deploy` fleet files and secrets  | The ignored `config/fleet.yaml`, `config/fleet.*.yaml` and `config/*.secrets` patterns           |
 | Live engine addresses and site paths      | Those ignored files, or node URLs from the ignored fleet file through the documented endpoint syntax |
-| Fleet control configurations and hooks    | The ignored `config/fleet-control.*.json` pattern                                                |
-| Fleet control action log and run records  | `runs/fleet-control/`                                                                            |
+| `narwhal fleet` action logs               | `fleet/actions.jsonl` in the run directory under `runs/`                                         |
 | Benchmark plans and evidence output       | `runs/`                                                            |
 | Helm values files of a deployment         | The ignored `config/helm/` directory                                                             |
 

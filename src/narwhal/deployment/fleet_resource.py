@@ -963,9 +963,9 @@ _SSH = _object(
             pattern=_DESTINATION,
         ),
         "secretsFile": _path(
-            "The file that holds the router control token, the engine API key, the fleet "
-            "control token and the SSH passwords. It must be a regular file the user owns, "
-            "readable by nobody else, mode 0600 or 0400"
+            "The file that holds the router control token, the engine API key and the SSH "
+            "passwords. It must be a regular file the user owns, readable by nobody else, mode "
+            "0600 or 0400"
         ),
         "hosts": _array(
             "The hosts. Engines, routers and the load balancer that name one host share it",

@@ -64,8 +64,8 @@ To choose the in-flight limit, run an open-admission sweep, read `narwhal_admiss
 
 Compare the candidate value with the current one under the same request mix and offered load:
 
-1. On a test fleet, set the field in the fleet file and run `narwhal deploy run`, or, on routers you start yourself, apply the value with a [configuration overlay](fleet-control/07-Configuration-Changes.md#configuration-overlays) or edit the router fleet file and restart the router.
-2. Run load at and above fleet capacity with a [load job](fleet-control/06-Load-Jobs.md).
+1. On a test fleet, set the field in the fleet file's `spec.serving`, `spec.controller` or `spec.recovery` and run `narwhal deploy run`. On routers you start yourself, edit the router fleet file and restart the router.
+2. Run load at and above fleet capacity as [benchmark runner](../measure/05-Benchmark-Runner.md) points, one point per offered rate.
 3. Classify the outcomes as in [Fleet overload with healthy engines](../Troubleshoot.md#classify-outcomes-by-reason).
 4. Compare completed requests and requests meeting the SLO (`narwhal_served_total` and `narwhal_slo_met_total`) with the run at the current value.
 

@@ -6,8 +6,8 @@ shared one stays the engine's own. `convert` checks that round trip and names ea
 would change. On Kubernetes `kubernetes_cli.build` makes the fleet, as `narwhal deploy` did from
 the environment, so the fleet in the cluster stays the same.
 
-The fleet file holds no secret. The router control token, the engine API key, the fleet control
-token and the SSH passwords go to the secrets file only.
+The fleet file holds no secret. The router control token, the engine API key and the SSH
+passwords go to the secrets file only.
 """
 
 from __future__ import annotations

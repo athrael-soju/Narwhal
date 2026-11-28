@@ -350,8 +350,7 @@ FACTS = (
         INPUT,
         WORKSTATION,
         "Monitoring settings",
-        "The Prometheus and Grafana listen addresses, and the fleet control service's metrics "
-        "and console addresses",
+        "The Prometheus and Grafana listen addresses, the fleet name and the Alertmanager URL",
         _reruns("monitoring"),
     ),
     Fact(

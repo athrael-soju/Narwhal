@@ -283,7 +283,7 @@ class PublicationTests(unittest.TestCase):
 
     def test_gitignore_exceptions_pass_the_check(self) -> None:
         result = self.check(
-            {"config/hosts.example.json": False, "config/fleet-control.example.json": False}
+            {"config/hosts.example.json": False, "config/fleet.example.yaml": False}
         )
         self.assertEqual(result.returncode, 0, result.stderr)
 

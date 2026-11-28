@@ -17,14 +17,14 @@ narwhal deploy convert-env .env --secrets config/fleet.secrets > config/fleet.ya
 narwhal deploy plan --fleet config/fleet.yaml --run <the fleet's run directory>
 ```
 
-`convert-env` writes the fleet file to stdout, and the router token, engine key, fleet control token and SSH passwords to the `--secrets` file at mode 0600, so no secret lands in the YAML. It keeps every value as the `.env` wrote it, so `plan` on the fleet's existing run directory shows no stage that reruns for the move. A `note:` line on stderr names each input that the `.env` left out and now takes a default, such as an engine's ports; check those before `run`. With `--target kubernetes`, it writes the cluster's fleet from the variables the Kubernetes target read.
+`convert-env` writes the fleet file to stdout, and the router token, engine key and SSH passwords to the `--secrets` file at mode 0600, so no secret lands in the YAML. It keeps every value as the `.env` wrote it, so `plan` on the fleet's existing run directory shows no stage that reruns for the move. A `note:` line on stderr names each input that the `.env` left out and now takes a default, such as an engine's ports; check those before `run`. With `--target kubernetes`, it writes the cluster's fleet from the variables the Kubernetes target read.
 
 Other things this changes:
 
 - `NARWHAL_HOSTS`, `NARWHAL_FLEET` and `NARWHAL_LAUNCH_CONFIG` are gone. The subcommands run alone read the files `discover` writes from `--config`, `config` by default, and read `deployment.env` there themselves, so you no longer source it.
 - The stage time limits are `spec.timeouts`. `NARWHAL_STAGE_CLEANUP_GRACE_SECONDS`, `NARWHAL_STAGE_KILL_GRACE_SECONDS`, `NARWHAL_KUBERNETES_CONTEXT`, `NARWHAL_KUBECTL`, `NARWHAL_KUBERNETES_STATE_CLAIM` and the `NARWHAL_TRIAL_` variables stay in the environment.
 - One fleet serves one engine image and model, so `NARWHAL_NODE_<n>_ENGINE_IMAGE`, `_ENGINE_MODEL_NAME`, `_MODEL_TREE_SHA256`, `_MODEL_PATH` and `_MODEL_SHA256` have no field. `convert-env` refuses an `.env` whose engines differ in them.
-- The router fleet file's `controller`, `serving` and `recovery` sections, which fleet-control overlays used to set on a `narwhal deploy` fleet, are now `spec.controller`, `spec.serving` and `spec.recovery`.
+- The router fleet file's `controller`, `serving` and `recovery` sections, which fleet control overlays used to set on a `narwhal deploy` fleet, are now `spec.controller`, `spec.serving` and `spec.recovery`.
 - The CRD gains `spec.ssh`, the router settings, `engines.fabricInterface` and `engines.rdma`, and defaults for the fields that have a safe one. Upgrade the CRD chart with the controller.
 
 Each variable maps to one field:
@@ -64,7 +64,7 @@ Each variable maps to one field:
 | `NARWHAL_TARGETS_URL` | `spec.ssh.monitoring.targetsUrl` |
 | `NARWHAL_ROUTER_TOKEN` | `routerToken` in the secrets file; `spec.controlTokenSecret` on Kubernetes |
 | `NARWHAL_ENGINE_KEY` | `engineKey` in the secrets file; `spec.engines.apiKeySecret` on Kubernetes |
-| `NARWHAL_CONTROL_METRICS_URL`, `NARWHAL_CONTROL_CONSOLE_URL`, `NARWHAL_CONTROL_TOKEN` | Nothing: they name the fleet control service, which narwhal deploy does not set up |
+| `NARWHAL_CONTROL_METRICS_URL`, `NARWHAL_CONTROL_CONSOLE_URL`, `NARWHAL_CONTROL_TOKEN` | Nothing: the fleet control service is retired; narwhal fleet drains, readmits and resets engines |
 | `NARWHAL_ENGINE_IMAGE` | `spec.engines.image` |
 | `NARWHAL_ENGINE_MODEL_NAME` | `spec.engines.model.name` |
 | `NARWHAL_MODEL_TREE_SHA256` | `spec.engines.model.treeSha256` |
@@ -132,17 +132,37 @@ Each variable maps to one field:
 
 <!-- End of the generated mapping table. -->
 
+## Retiring the fleet control service
+
+This release removes the fleet control service, its console and its configuration. This is a breaking change: `python -m narwhal.fleet_control.cli` no longer exists, the monitoring stack has no `fleet-control` scrape job, and the dashboard has no **Fleet control** link. Stop the service and its tunnel forward, and delete its private `config/fleet-control.*.json` once you no longer need it. Each capability has a replacement:
+
+| Retired | Replacement |
+| --- | --- |
+| Drain and readmit from the console | [`narwhal fleet drain`](../cli/Fleet.md) and `narwhal fleet readmit`, on SSH hosts and on Kubernetes |
+| Engine state and the engine list in the console | `narwhal fleet status`, and the engine table on the Narwhal Orchestrator dashboard |
+| Sessions, their baseline copy and **Restore baseline** | The fleet file the run's routers loaded is the baseline. `narwhal fleet status` lists what differs from it, and `narwhal fleet reset` returns the fleet to it |
+| The session action log and run record under `runs/fleet-control/` | `<run>/fleet/actions.jsonl`, which every `drain`, `readmit` and `reset` appends to |
+| Join and leave of an engine for a session | Add or remove the engine in the fleet file and run `narwhal deploy run`. `narwhal fleet reset` joins an engine the file names that left |
+| **Available engines** on the console and on the dashboard | `narwhal fleet status`, whose `not_a_member` rows name the engines of the fleet file that are not members |
+| Pause and resume | None. To freeze an engine for a fault test, run `docker pause` on its container, as the [frozen engine drill](05-Release-Drills.md#frozen-engine-drill) describes |
+| Stop, start and cold restart hooks | `narwhal deploy run`, which restarts what changed, and `narwhal deploy down` |
+| Configuration overlays and overlay checks | `spec.controller`, `spec.serving` and `spec.recovery` in the fleet file, checked with `narwhal deploy plan` and applied with `narwhal deploy run` |
+| Load jobs and their live results | [Benchmark runner](../measure/05-Benchmark-Runner.md) points, and `narwhal deploy run --trial` |
+| The **Fleet control actions** and **Load jobs** annotations | The **Engine drains** and **Engine readmissions** annotations, from `narwhal_engine_draining` and `narwhal_engine_readmissions_total` |
+| `NARWHAL_CONTROL_METRICS_URL`, `NARWHAL_CONTROL_CONSOLE_URL` and `NARWHAL_CONTROL_TOKEN` | None. `make observe` ignores them, and `narwhal deploy plan` refuses them in the environment |
+| `GF_SECURITY_ALLOW_EMBEDDING` in the monitoring stack and the chart's Grafana | None. Nothing embeds the dashboards in frames, so Grafana again refuses to render in one |
+
 ## Upgrading from 0.13.0
 
 A 0.13.0 fleet cannot be upgraded in place. This release removes `tools/deployment/`, the inline gate scripts and the router host's tools checkout, refuses the launch directories 0.13.0 prepared, and its routers refuse to start without a control token. Redeploy the fleet with `narwhal deploy` in one maintenance window:
 
 1. Stop ingress. Keep the 0.13.0 checkout, `.env`, `config/`, `runs/` and router fleet file together as the rollback set.
-2. Stop both routers, the fleet control service, every attestation sidecar and every engine with the supervisor that started them. `narwhal deploy` adopts none of them, and `engine-inspect` fails on an engine port that is still in use.
+2. Stop both routers, the 0.13.0 fleet control service if you ran one, every attestation sidecar and every engine with the supervisor that started them. `narwhal deploy` adopts none of them, and `engine-inspect` fails on an engine port that is still in use.
 3. Write a fleet file and its secrets file from [Writing the fleet file](../deploy/Getting-Started.md#writing-the-fleet-file), or convert the 0.13.0 `.env` with `narwhal deploy convert-env` as [Moving from an .env to a fleet file](#moving-from-an-env-to-a-fleet-file) shows and fill in what it reports missing. Keep the 0.13.0 hosts, the engine, attestation and side-channel ports, the UCX TCP port range, the engine image, the model name, the model and run directories and the fabric interface. Set `spec.engines.model.treeSha256` once for every engine. Add `spec.ssh.package` with the wheel, the lock and their SHA-256 values, `spec.ssh.knownHosts` (the 0.13.0 `config/ssh.known_hosts` works; a host missing from it is refused), the SLO targets, `spec.ssh.router.url`, and a new `routerToken` in the secrets file. For a router pair, add `spec.ssh.standby` and the other [pair fields](../configuration/04-Deployment-Inputs.md#router-pair), and mount the lease directory as [Mount options for the lease](../deploy/07-Serve-and-Measure.md#mount-options-for-the-lease) shows. Without a `NARWHAL_TRANSFER_TRANSPORT` launch entry, engines on one host take `ucx_tcp` and engines across hosts `ucx_rdma`. `plan` names each missing field, and refuses a 0.13.0 variable still in the environment, such as `NARWHAL_DEPLOYMENT_REVISION`, naming what replaces it.
 4. Run `narwhal deploy plan` and `narwhal deploy run` with `--fleet` and a new run directory. The run prepares every engine from a fresh launch directory and measures the fabric, profiles and calibrates again: 0.13.0 fabric edge evidence is not reused.
 5. Send clients to `spec.ssh.loadBalancer.url`, or to `spec.ssh.router.url` with one router, and restore ingress. The HAProxy that `narwhal deploy` runs forwards only the completion, model, health, readiness and targets routes.
 6. Send `Authorization: Bearer <routerToken>`, the token of the secrets file, from every script that calls `POST /narwhal/engines`, `DELETE /narwhal/engines/{iid}`, `POST /narwhal/lifecycle/drain` or `POST /narwhal/lifecycle/readmit`, including copies of the 0.13.0 drain and readmission commands. Without it the router answers HTTP 401 with an [error body](../HTTP-API.md#control-token) that names `NARWHAL_ROUTER_TOKEN`. A control body over 64 KiB gets HTTP 413.
-7. Start fleet control with `python -m narwhal.fleet_control.cli` and `NARWHAL_ROUTER_TOKEN` exported, set to `routerToken`, after you move its engine hooks to the wheel's module and make its `fleet` path absolute, as [Upgrading from 0.13](fleet-control/01-Set-Up-the-Service.md#upgrading-from-013) describes. The service refuses a relative `fleet` path, which 0.13.0 resolved against its working directory.
+7. Replace the fleet control service with `narwhal fleet`, as [Retiring the fleet control service](#retiring-the-fleet-control-service) lists.
 
 These changes also affect scripts written against 0.13.0:
 

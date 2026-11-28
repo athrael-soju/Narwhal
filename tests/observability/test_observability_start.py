@@ -595,11 +595,9 @@ class ReadinessTests(unittest.TestCase):
                 {},
                 stack,
                 self.contract,
-                target_writer=lambda contract, console, control, tools: calls.append(
-                    f"targets {console}"
-                ),
+                target_writer=lambda contract, tools: calls.append(f"targets {tools}"),
             )
-        self.assertEqual(calls, ["listeners", "targets http://127.0.0.1:18020/console", "up"])
+        self.assertEqual(calls, ["listeners", "targets None", "up"])
         # Once Grafana is ready, its admin password is set to the stack's private one.
         stack.protect_grafana.assert_called_once_with()
 
@@ -618,9 +616,7 @@ class ReadinessTests(unittest.TestCase):
                 self.contract,
                 target_writer=writer,
             )
-        writer.assert_called_once_with(
-            self.contract, "http://127.0.0.1:18020/console", None, "127.0.0.1:18030"
-        )
+        writer.assert_called_once_with(self.contract, "127.0.0.1:18030")
 
     def test_start_reports_a_down_router_of_a_pair_as_a_warning(self) -> None:
         stack = mock.Mock(spec=observe_stack.Stack)
@@ -635,15 +631,15 @@ class ReadinessTests(unittest.TestCase):
             observe_cli.start({}, stack, self.contract, target_writer=mock.Mock())
         self.assertEqual(stderr.getvalue(), "warning: b reports down\n")
 
-    def test_start_refuses_an_unsafe_console_url_before_any_change(self) -> None:
+    def test_start_refuses_an_unsafe_tool_url_before_any_change(self) -> None:
         stack = mock.Mock(spec=observe_stack.Stack)
         writer = mock.Mock()
         with (
             mock.patch.object(observe_cli, "check_listeners") as listeners,
-            self.assertRaisesRegex(ValueError, "NARWHAL_CONTROL_CONSOLE_URL"),
+            self.assertRaisesRegex(ValueError, "NARWHAL_TOOL_METRICS_URL"),
         ):
             observe_cli.start(
-                {"NARWHAL_CONTROL_CONSOLE_URL": "javascript:alert(1)"},
+                {"NARWHAL_TOOL_METRICS_URL": "javascript:alert(1)"},
                 stack,
                 self.contract,
                 target_writer=writer,

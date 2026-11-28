@@ -9,14 +9,11 @@ import os
 import re
 import tempfile
 from collections.abc import Mapping
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
-from urllib.parse import urlsplit
 
 from narwhal.backends import load as load_backend
 from narwhal.backends import names as backend_names
-from narwhal.fleet_control.config import scrape_token
 from narwhal.observability.stack.make_targets import (
     TargetContract,
     metrics_authority,
@@ -38,34 +35,7 @@ FILES = {
     ),
 }
 NARWHAL_DASHBOARD = "grafana-dashboards/narwhal.json"
-CONSOLE_URL_ENV = "NARWHAL_CONTROL_CONSOLE_URL"
-DEFAULT_CONSOLE_URL = "http://127.0.0.1:18020/console"
-CONTROL_METRICS_URL_ENV = "NARWHAL_CONTROL_METRICS_URL"
-CONTROL_TOKEN_ENV = "NARWHAL_CONTROL_TOKEN"
-CONTROL_TARGETS = "prometheus/targets/fleet-control.json"
-CONTROL_TOKEN_FILE = "prometheus/fleet-control-token"
 TOOL_TARGETS = "prometheus/targets/tools.json"
-CONTROL_ANNOTATIONS = (
-    {
-        "name": "Fleet control actions",
-        "iconColor": "#B877D9",
-        "expr": "narwhal_control_action_started_ms{}",
-        "step": "15s",
-        "titleFormat": "{{title}}",
-        "textFormat": "{{action}} {{outcome}} · session {{session}} #{{seq}}",
-        "useValueForTime": True,
-    },
-    {
-        "name": "Load jobs",
-        "iconColor": "#5794F2",
-        "expr": "max by (job, workload) (narwhal_control_load_job_running{})",
-        "step": "5s",
-        "titleFormat": "{{job}}",
-        "textFormat": "{{workload}}",
-        "useValueForTime": False,
-    },
-)
-_URL_CHARACTERS = re.compile(r"[A-Za-z0-9._~%:/\[\]-]+")
 # <<name{selector}>> takes each backend's query for that selector, joined with `or`.
 _PLACEHOLDER = re.compile(r"<<(\w+)(?:\{([^<>]*)\})?>>")
 # Value mappings that show each registered backend's icon.
@@ -79,48 +49,6 @@ def _directory(path: Path, mode: int) -> None:
     path.chmod(mode)
 
 
-def console_url(env: Mapping[str, str]) -> str:
-    """Return the console URL for the dashboard's Fleet control link."""
-    value = env.get(CONSOLE_URL_ENV, DEFAULT_CONSOLE_URL)
-    parts = urlsplit(value)
-    path = not parts.scheme and not parts.netloc and value.startswith("/")
-    if not _URL_CHARACTERS.fullmatch(value) or not (
-        path or (parts.scheme in {"http", "https"} and parts.hostname)
-    ):
-        raise ValueError(
-            f"{CONSOLE_URL_ENV} must be an http or https URL or a path, "
-            "without credentials, query or fragment"
-        )
-    return value
-
-
-@dataclass(frozen=True)
-class ControlTarget:
-    """The fleet control service Prometheus scrapes for the dashboard's annotations."""
-
-    authority: str
-    # The read-only scrape token, never the control token.
-    token: str
-
-
-def control_target(env: Mapping[str, str]) -> ControlTarget | None:
-    """Return the control service named by `CONTROL_METRICS_URL_ENV`, or None when it is unset."""
-    url = env.get(CONTROL_METRICS_URL_ENV, "")
-    if not url:
-        return None
-    try:
-        authority = metrics_authority(url)
-    except ValueError as exc:
-        raise ValueError(f"{CONTROL_METRICS_URL_ENV}: {exc}") from None
-    token = env.get(CONTROL_TOKEN_ENV, "")
-    if not token or token != token.strip() or any(c.isspace() for c in token):
-        raise ValueError(
-            f"{CONTROL_METRICS_URL_ENV} requires the control bearer token in {CONTROL_TOKEN_ENV}"
-        )
-    # Prometheus holds only the read-only scrape token: the control token can change the fleet.
-    return ControlTarget(authority, scrape_token(token))
-
-
 def tool_target(env: Mapping[str, str]) -> str | None:
     """Return the tool metrics origin named by `TOOL_METRICS_URL_ENV`, or None when it is unset."""
     url = env.get(TOOL_METRICS_URL_ENV, "")
@@ -130,39 +58,6 @@ def tool_target(env: Mapping[str, str]) -> str | None:
         return metrics_authority(url)
     except ValueError as exc:
         raise ValueError(f"{TOOL_METRICS_URL_ENV}: {exc}") from None
-
-
-def _annotation(spec: Mapping[str, Any]) -> dict[str, Any]:
-    query = {key: spec[key] for key in ("expr", "step", "titleFormat", "textFormat")}
-    query["useValueForTime"] = spec["useValueForTime"]
-    return {
-        "kind": "AnnotationQuery",
-        "spec": {
-            "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
-            "query": {"kind": "prometheus", "spec": query},
-            "enable": True,
-            "hide": True,
-            "iconColor": spec["iconColor"],
-            "name": spec["name"],
-            "legacyOptions": dict(query),
-        },
-    }
-
-
-def _console_link(console: str) -> dict[str, Any]:
-    """Return the dashboard link that opens the fleet control console in a new tab."""
-    return {
-        "title": "Fleet control",
-        "type": "link",
-        "icon": "external link",
-        "tooltip": "Open the fleet control console",
-        "url": console,
-        "tags": [],
-        "asDropdown": False,
-        "targetBlank": True,
-        "includeVars": False,
-        "keepTime": False,
-    }
 
 
 def _placeholders(value: object) -> set[str]:
@@ -281,15 +176,10 @@ def scope_to_fleet(dashboard: Any) -> Any:
     return result
 
 
-def narwhal_dashboard(source: Mapping[str, Any], console: str) -> dict[str, Any]:
-    """Return the shipped dashboard scoped to a fleet, with the fleet control markers and a link
-    to `console`."""
-    rendered = render_dashboard(source)
-    spec = rendered["spec"]
-    spec["annotations"] = [*spec["annotations"], *map(_annotation, CONTROL_ANNOTATIONS)]
-    spec["links"] = [*spec["links"], _console_link(console)]
-    # The markers are scoped with the panels, so a shared Prometheus shows one fleet's.
-    return cast(dict[str, Any], scope_to_fleet(rendered))
+def narwhal_dashboard(source: Mapping[str, Any]) -> dict[str, Any]:
+    """Return the shipped dashboard rendered for the installed backends and scoped to a fleet.
+    Its annotations are scoped with the panels, so a shared Prometheus shows one fleet's."""
+    return cast(dict[str, Any], scope_to_fleet(render_dashboard(source)))
 
 
 def _write(target: Path, data: bytes) -> None:
@@ -328,8 +218,6 @@ def render_prometheus(text: str, contract: TargetContract) -> str:
 
 def stage_artifacts(
     contract: TargetContract,
-    console: str = DEFAULT_CONSOLE_URL,
-    control: ControlTarget | None = None,
     tools: str | None = None,
     root: Path = MOUNTS,
     source: Path = BASE,
@@ -351,10 +239,7 @@ def stage_artifacts(
             data = render_prometheus(data.decode(), contract).encode()
         _write(root / destination, data)
     shipped = json.loads((source / "grafana-narwhal.json").read_text(encoding="utf-8"))
-    dashboard = narwhal_dashboard(shipped, console)
+    dashboard = narwhal_dashboard(shipped)
     _write(root / NARWHAL_DASHBOARD, (json.dumps(dashboard, indent=2) + "\n").encode())
-    _write_targets(root / CONTROL_TARGETS, None if control is None else control.authority)
-    # Prometheus reads this token.
-    _write(root / CONTROL_TOKEN_FILE, ("" if control is None else control.token).encode())
     _write_targets(root / TOOL_TARGETS, tools)
     write_contract(contract, root / "prometheus" / "targets")

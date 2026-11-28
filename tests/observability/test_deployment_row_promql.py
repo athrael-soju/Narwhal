@@ -35,7 +35,7 @@ REBOOT = "1x40 0x20 1x20"
 
 def deployment_panel(title: str, ref: str = "A") -> str:
     """The `ref` query of the Deployment row panel `title`, as the served dashboard runs it."""
-    served = artifacts.narwhal_dashboard(SHIPPED, "http://127.0.0.1:18020/console")
+    served = artifacts.narwhal_dashboard(SHIPPED)
     [panel] = [
         element["spec"]
         for element in served["spec"]["elements"].values()
@@ -388,7 +388,7 @@ if __name__ == "__main__":
 
 
 def served_panel(title: str) -> dict:
-    served = artifacts.narwhal_dashboard(SHIPPED, "http://127.0.0.1:18020/console")
+    served = artifacts.narwhal_dashboard(SHIPPED)
     [panel] = [
         element["spec"]
         for element in served["spec"]["elements"].values()
