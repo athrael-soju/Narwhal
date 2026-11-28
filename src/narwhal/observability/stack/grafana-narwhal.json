@@ -228,7 +228,7 @@
                     "query": {
                       "kind": "prometheus",
                       "spec": {
-                        "expr": "count(ALERTS{alertname=~\"Narwhal.+\",alertstate=\"firing\",severity!=\"info\"}) or vector(0)",
+                        "expr": "count(ALERTS{alertname=~\"Narwhal.+\",alertstate=\"firing\",severity=~\"page|warn\"}) or vector(0)",
                         "instant": true,
                         "legendFormat": "Alerts"
                       }

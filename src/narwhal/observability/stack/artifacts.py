@@ -49,7 +49,7 @@ CONTROL_ANNOTATIONS = (
     {
         "name": "Fleet control actions",
         "iconColor": "#B877D9",
-        "expr": "narwhal_control_action_started_ms",
+        "expr": "narwhal_control_action_started_ms{}",
         "step": "15s",
         "titleFormat": "{{title}}",
         "textFormat": "{{action}} {{outcome}} · session {{session}} #{{seq}}",
@@ -58,7 +58,7 @@ CONTROL_ANNOTATIONS = (
     {
         "name": "Load jobs",
         "iconColor": "#5794F2",
-        "expr": "max by (job, workload) (narwhal_control_load_job_running)",
+        "expr": "max by (job, workload) (narwhal_control_load_job_running{})",
         "step": "5s",
         "titleFormat": "{{job}}",
         "textFormat": "{{workload}}",
@@ -229,8 +229,10 @@ def render_dashboard(source: Mapping[str, Any]) -> dict[str, Any]:
     return cast(dict[str, Any], rendered)
 
 
-# A metric selector of a dashboard query or variable, which the fleet matcher joins.
-_SELECTOR = re.compile(r"\b((?:narwhal_[A-Za-z0-9_:]*)|up|ALERTS)\{")
+# The opening brace of a selector in a dashboard query or variable, which the fleet matcher
+# joins: every selector, so an engine's own series and `{__name__=~...}` are scoped too. A
+# Grafana `${...}` variable or a `{{...}}` legend is not one.
+_SELECTOR = re.compile(r"(?<![$\{])\{(?!\{)(\}?)")
 FLEET_MATCHER = 'fleet=~"$fleet"'
 FLEET_VARIABLE = {
     "kind": "QueryVariable",
@@ -263,7 +265,9 @@ def scope_to_fleet(dashboard: Any) -> Any:
 
     def scoped(value: Any, key: str = "") -> Any:
         if isinstance(value, str) and key in ("expr", "query"):
-            return _SELECTOR.sub(lambda match: f"{match[1]}{{{FLEET_MATCHER},", value)
+            return _SELECTOR.sub(
+                lambda match: f"{{{FLEET_MATCHER}{'}' if match[1] else ','}", value
+            )
         if isinstance(value, list):
             return [scoped(item) for item in value]
         if isinstance(value, dict):
@@ -280,11 +284,12 @@ def scope_to_fleet(dashboard: Any) -> Any:
 def narwhal_dashboard(source: Mapping[str, Any], console: str) -> dict[str, Any]:
     """Return the shipped dashboard scoped to a fleet, with the fleet control markers and a link
     to `console`."""
-    dashboard = scope_to_fleet(render_dashboard(source))
-    spec = dashboard["spec"]
+    rendered = render_dashboard(source)
+    spec = rendered["spec"]
     spec["annotations"] = [*spec["annotations"], *map(_annotation, CONTROL_ANNOTATIONS)]
     spec["links"] = [*spec["links"], _console_link(console)]
-    return dashboard
+    # The markers are scoped with the panels, so a shared Prometheus shows one fleet's.
+    return cast(dict[str, Any], scope_to_fleet(rendered))
 
 
 def _write(target: Path, data: bytes) -> None:

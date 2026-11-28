@@ -37,7 +37,7 @@ The dashboard is about 3,900 pixels tall with every row open. Grafana's image re
 
 ## Selectors
 
-**Fleet** picks the one fleet whose series every panel reads, by the `fleet` label that Prometheus gives each series, and defaults to the first fleet. It offers no All, since the panels that follow the active router and count each series once expect one router pair. The **Router** selector scopes every panel built from router metrics. **Engine detail** narrows the engine table and **Engine role history** to the engines you pick. Both default to All.
+**Fleet** picks the one fleet whose series every panel, alert marker and fleet control marker reads, by the `fleet` label that Prometheus gives each series, and defaults to the first fleet. The engines' own series are scoped too, so two fleets that share an engine ID never add up. It offers no All, since the panels that follow the active router and count each series once expect one router pair. The **Router** selector scopes every panel built from router metrics. **Engine detail** narrows the engine table and **Engine role history** to the engines you pick. Both default to All.
 
 With a [router pair](01-Start-and-Verify.md#monitoring-a-router-pair) selected, the panels that show router state read the [active router](#engines-and-engine-role-history): **Router**, the engine table, **Engine role history**, **Pool assignments**, **Pool pressure**, **Admission in-flight**, **Queue depth** and **Retry credits**. The panels that count requests, including **Requests**, **Latency** and the latency percentiles, add the counts of every selected router. Each router counts only the requests it handled, so the sum counts no request twice across a takeover. What the old router counts after its last successful scrape, as it finishes its open streams, never reaches Prometheus, and the sum leaves it out.
 
@@ -91,7 +91,7 @@ The charts and the headline row colour request outcomes, alerts, status values a
 
 ## Headline row
 
-The **Requests** and **Latency** tables summarise the displayed interval. **Router** shows whether the active router admits traffic, named by its instance, and how many Narwhal alerts are firing now. The count includes `NarwhalWatchdog`, which always fires, as [Monitor](../operate/02-Monitor.md) describes, so a healthy fleet shows 1, in red. When no selected router answered its scrape in the last 15 seconds, **Router** shows each one as Offline.
+The **Requests** and **Latency** tables summarise the displayed interval. **Router** shows whether the active router admits traffic, named by its instance, and how many Narwhal page and warning alerts are firing now, so a healthy fleet shows 0. The count leaves out `NarwhalWatchdog`, which always fires, as [Monitor](../operate/02-Monitor.md) describes. When no selected router answered its scrape in the last 15 seconds, **Router** shows each one as Offline.
 
 | Requests column                    | Shows                                                                          |
 | ---------------------------------- | ------------------------------------------------------------------------------ |
