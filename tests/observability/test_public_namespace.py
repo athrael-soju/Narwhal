@@ -18,6 +18,7 @@ from narwhal.observability.tools import ToolActivity
 from narwhal.runtime.lease import FileLease
 from narwhal.runtime.lifecycle.records import DrainRecord
 from narwhal.runtime.release import PeerRelease
+from narwhal.runtime.witness import StateFile, Witness
 from narwhal.scheduling.scheduler.placement import GlobalScheduler
 from narwhal.serving.app import create_app
 from narwhal.serving.router.routing import NarwhalRouter
@@ -411,7 +412,12 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
         exported = set()
         # A router with a deployment status exports its series, and a sidecar its restarts.
         deployment = "\n".join([*render_deployment({}), *render_restarts({}, {})])
-        exposition = response.text + ToolActivity("preflight").render() + deployment
+        # The lease witness of a router pair on SSH hosts exports its own.
+        with tempfile.TemporaryDirectory() as folder:
+            witness = Witness(StateFile(Path(folder) / "witness.json")).metrics()
+        exposition = "\n".join(
+            (response.text + ToolActivity("preflight").render() + deployment, witness)
+        )
         for name, kind in re.findall(r"^# TYPE (\S+) (\w+)$", exposition, re.M):
             exported.add(name)
             if kind == "histogram":

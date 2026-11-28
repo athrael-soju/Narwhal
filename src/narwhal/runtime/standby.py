@@ -112,10 +112,11 @@ def _cold(lease: RouterLease, max_age_s: float) -> bool:
     handoff stays fresh, so no router of the pair can hold state worth taking over.
 
     A standby applies this while its own handoff is stale, so a pair that stopped together,
-    both as standbys, elects a primary. Only a lease whose `cold_start` is true takes it, a
-    Kubernetes Lease, whose claims are conditional updates: its expiry is this router's own
+    both as standbys, elects a primary. Only a lease whose `cold_start` is true takes it. On a
+    Kubernetes Lease every claim is a conditional update, and its expiry is this router's own
     estimate, from when it first saw the Lease unchanged, so a holder still renewing never
-    reads as cold. A lease file never does; its first start follows `--first-start-primary`.
+    reads as cold. On a witness lease the witness decides every claim, and reports the expiry
+    on its own clock. A lease file never does; its first start follows `--first-start-primary`.
     """
     if not getattr(lease, "cold_start", False):
         return False

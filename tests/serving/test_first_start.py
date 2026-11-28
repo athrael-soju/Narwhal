@@ -175,11 +175,13 @@ class KubernetesLeaseOptionTests(unittest.TestCase):
 
     def test_one_router_takes_one_kind_of_lease(self):
         errors = self.refused("--lease-path", "/l", "--kubernetes-lease", "narwhal-router")
-        self.assertIn("give --lease-path or --kubernetes-lease, not both", errors)
+        self.assertIn("give one of --lease-path, --kubernetes-lease and --lease-url", errors)
 
     def test_a_standby_needs_a_lease_of_either_kind(self):
         errors = self.refused("--standby-of", "http://peer:8000")
-        self.assertIn("--standby-of requires --lease-path or --kubernetes-lease", errors)
+        self.assertIn(
+            "--standby-of requires --lease-path, --kubernetes-lease or --lease-url", errors
+        )
 
     def test_a_kubernetes_lease_needs_whole_seconds_and_a_margin(self):
         for extra, why in (

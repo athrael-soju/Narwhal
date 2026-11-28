@@ -19,6 +19,7 @@ TARGETS_URL_ENV = "NARWHAL_TARGETS_URL"
 FLEET_ENV = "NARWHAL_FLEET_NAME"
 ALERTMANAGER_ENV = "NARWHAL_ALERTMANAGER_URL"
 SIDECAR_URLS_ENV = "NARWHAL_SIDECAR_URLS"
+WITNESS_URL_ENV = "NARWHAL_WITNESS_URL"
 # The fleet label of a stack started without a fleet name.
 DEFAULT_FLEET = "default"
 FLEET_NAME = re.compile(r"[a-z0-9][a-z0-9_.-]{0,62}")
@@ -38,6 +39,8 @@ class TargetContract:
     fleet: str = DEFAULT_FLEET
     # The Alertmanager Prometheus sends alerts to, as scheme, host:port and path, or None.
     alertmanager: tuple[str, str, str] | None = None
+    # The `narwhal-witness` origin a router pair elects its primary through, or None.
+    witness: str | None = None
 
     @property
     def engine_targets_url(self) -> str:
@@ -106,6 +109,7 @@ def load_contract(
     sidecars: Sequence[str] = (),
     fleet: str | None = None,
     alertmanager: str | None = None,
+    witness: str | None = None,
 ) -> TargetContract:
     """Validate the router origins Prometheus scrapes and the origin of the engine targets.
 
@@ -144,6 +148,7 @@ def load_contract(
         tuple(metrics_authority(url) for url in router_urls(sidecars)),
         fleet,
         alertmanager_origin(alertmanager) if alertmanager else None,
+        metrics_authority(witness) if witness else None,
     )
 
 
@@ -151,11 +156,15 @@ def write_contract(
     contract: TargetContract,
     targets_dir: Path = DEFAULT_TARGETS_DIR,
 ) -> None:
-    """Write the router and sidecar discovery documents."""
+    """Write the router, sidecar and witness discovery documents."""
     _write_json(targets_dir / "router.json", [{"targets": list(contract.routers)}])
     _write_json(
         targets_dir / "sidecars.json",
         [{"targets": list(contract.sidecars)}] if contract.sidecars else [],
+    )
+    _write_json(
+        targets_dir / "witness.json",
+        [{"targets": [contract.witness]}] if contract.witness else [],
     )
 
 

@@ -17,6 +17,7 @@ from narwhal.observability.stack.make_targets import (
     ROUTER_URL_ENV,
     SIDECAR_URLS_ENV,
     TARGETS_URL_ENV,
+    WITNESS_URL_ENV,
     TargetContract,
     load_contract,
     router_urls,
@@ -91,6 +92,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         "between origins)",
     )
     parser.add_argument(
+        "--witness-url",
+        default=os.environ.get(WITNESS_URL_ENV) or None,
+        help="narwhal-witness origin Prometheus scrapes for the router pair's lease, when the "
+        f"pair elects its primary through one (default: {WITNESS_URL_ENV})",
+    )
+    parser.add_argument(
         "--fleet-name",
         default=os.environ.get(FLEET_ENV) or DEFAULT_FLEET,
         help=f"the fleet label of every scraped series (default: {FLEET_ENV}, else "
@@ -115,6 +122,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             sidecars=args.sidecar_url or [os.environ.get(SIDECAR_URLS_ENV, "")],
             fleet=args.fleet_name,
             alertmanager=args.alertmanager_url,
+            witness=args.witness_url,
         )
         if problem := compose_problem():
             raise StartupError(problem)

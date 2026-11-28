@@ -1104,7 +1104,9 @@ class RouterAppTests(FleetCase):
         self.addAsyncCleanup(app.state.router.engines.aclose)
         self.assertEqual(built, [(NAME, "router-1", 6, 1.5)])
         self.assertIsInstance(app.state.router.lease, KubernetesLease)
-        with self.assertRaisesRegex(ValueError, "one of lease, lease_path and kubernetes_lease"):
+        with self.assertRaisesRegex(
+            ValueError, "one of lease, lease_path, kubernetes_lease and lease_url"
+        ):
             create_app(self.cfg, kubernetes_lease=NAME, lease_path=self.root / "lease.json")
 
     async def test_a_shutdown_hands_the_lease_to_a_standby_that_watched_it(self):

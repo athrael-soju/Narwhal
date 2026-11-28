@@ -21,6 +21,7 @@ from .runtime.lease import DEFAULT_SAFETY_MARGIN_S, FileLease, LeaseError, Route
 from .runtime.listeners import check_http_bind
 from .runtime.standby import MAX_HANDOFF_AGE_S
 from .serving.app import create_app
+from .serving.control_token import read_token
 
 # uvicorn logs its shutdown steps here.
 server_log = logging.getLogger("uvicorn.error")
@@ -44,7 +45,8 @@ LOG_LEVELS = {
 def _first_start(args: argparse.Namespace) -> bool:
     """Whether a `--first-start-primary` router starts as the primary and claims the lease.
 
-    It does when no lease exists. A lease file that is free, or expired longer ago than the
+    It does when no lease exists. A lease file or witness lease that is free, or expired longer
+    ago than the
     `--standby-max-handoff-age`, does too, since no standby then holds a handoff fresh enough
     to take over. A Kubernetes Lease that exists does not: its holder may have released it
     seconds ago as it stopped, while the other router takes over with its handoff, and a router
@@ -64,6 +66,16 @@ def _first_start(args: argparse.Namespace) -> bool:
                 args.lease_ttl,
                 safety_margin_s=args.lease_safety_margin,
             )
+        elif args.lease_url:
+            from .runtime.witness_lease import WitnessLease
+
+            lease = WitnessLease(
+                args.lease_url,
+                "first-start",
+                args.lease_ttl,
+                read_token(),
+                safety_margin_s=args.lease_safety_margin,
+            )
         else:
             lease = FileLease(
                 Path(args.lease_path),
@@ -73,7 +85,8 @@ def _first_start(args: argparse.Namespace) -> bool:
             )
         record = lease.read()
     except (LeaseError, ValueError):
-        # A missing directory, witness or ServiceAccount, or a lease this version cannot read.
+        # A missing directory, witness file or ServiceAccount, an unreachable witness, or a
+        # lease this version cannot read.
         return False
     if args.kubernetes_lease:
         return record is None
@@ -176,6 +189,13 @@ def serve(argv: list[str] | None = None) -> int:
         "namespace, with the pod's ServiceAccount, instead of a --lease-path file",
     )
     ap.add_argument(
+        "--lease-url",
+        default="",
+        metavar="URL",
+        help="elect the primary through the lease narwhal-witness serves at http://HOST:PORT, "
+        "authenticated with NARWHAL_ROUTER_TOKEN, instead of a --lease-path file",
+    )
+    ap.add_argument(
         "--router-id",
         default="",
         help="stable router name reported with its unique lease holder token",
@@ -199,7 +219,7 @@ def serve(argv: list[str] | None = None) -> int:
         default=DEFAULT_SAFETY_MARGIN_S,
         help="finite nonnegative seconds the holder fences before its lease expires: the "
         "relative clock skew of a lease file, and a positive margin for clock rate and "
-        "scheduling with --kubernetes-lease (default: %(default)s)",
+        "scheduling with --kubernetes-lease or --lease-url (default: %(default)s)",
     )
     ap.add_argument(
         "--deployment-status",
@@ -261,10 +281,13 @@ def serve(argv: list[str] | None = None) -> int:
         ap.error("--standby-takeover-after must be at least 1")
     if args.standby_max_handoff_age <= 0:
         ap.error("--standby-max-handoff-age must be positive")
-    if args.lease_path and args.kubernetes_lease:
-        ap.error("give --lease-path or --kubernetes-lease, not both")
-    if args.standby_of and not (args.lease_path or args.kubernetes_lease):
-        ap.error("--standby-of requires --lease-path or --kubernetes-lease for fenced takeover")
+    if sum(bool(option) for option in (args.lease_path, args.kubernetes_lease, args.lease_url)) > 1:
+        ap.error("give one of --lease-path, --kubernetes-lease and --lease-url")
+    if args.standby_of and not (args.lease_path or args.kubernetes_lease or args.lease_url):
+        ap.error(
+            "--standby-of requires --lease-path, --kubernetes-lease or --lease-url for fenced "
+            "takeover"
+        )
     if args.first_start_primary and not args.standby_of:
         ap.error("--first-start-primary requires --standby-of")
     if args.lease_witness and not args.lease_path:
@@ -283,6 +306,15 @@ def serve(argv: list[str] | None = None) -> int:
             check_settings(args.kubernetes_lease, args.lease_ttl, args.lease_safety_margin)
         except ValueError as exc:
             ap.error(f"--kubernetes-lease: {exc}")
+    if args.lease_url:
+        from .runtime.witness_lease import check_settings as check_witness
+        from .runtime.witness_lease import check_url
+
+        try:
+            check_url(args.lease_url)
+            check_witness(args.lease_ttl, args.lease_safety_margin)
+        except ValueError as exc:
+            ap.error(f"--lease-url: {exc}")
     # A first start claims the lease, and keeps its peer to shadow should another router
     # claim first.
     claim_first = bool(args.first_start_primary and _first_start(args))
@@ -299,6 +331,7 @@ def serve(argv: list[str] | None = None) -> int:
             lease_path=args.lease_path or None,
             lease_witness=args.lease_witness or None,
             kubernetes_lease=args.kubernetes_lease or None,
+            lease_url=args.lease_url or None,
             router_id=args.router_id or f"{socket.gethostname()}:{args.port}",
             lease_ttl_s=args.lease_ttl,
             lease_renew_interval_s=args.lease_renew_interval,

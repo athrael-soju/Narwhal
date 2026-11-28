@@ -119,6 +119,8 @@ Status colours:
 
 **Router roles**, below the tables, gives each selected router a lane with its lease role over the displayed interval, from [`narwhal_router_role`](../telemetry/03-Metrics-and-Control.md#reading-router-lease-gauges): Active in green, Standby in grey, Fenced in maroon, and Down in red while its scrape fails. A second lane for each router shows its `narwhal_router_lease_epoch`. In a takeover, the router that held the lease turns Fenced while it finishes its open streams, then Down, and Standby once it restarts. The other router turns Active at a higher epoch.
 
+**Lease witness**, below it, shows the [`narwhal-witness`](../telemetry/03-Metrics-and-Control.md#reading-the-lease-witness) of a pair started with `--lease-url`. Each router gets a green lane while the witness counts its lease unexpired, and the Witness lane turns red while the witness's scrape fails. The lanes below give the lease epoch, the claims the witness refused in the last minute and the seconds left of a start hold. A fleet without a witness shows `No witness scraped`.
+
 ## Engines and engine role history
 
 The engine table shows each engine the active router lists, with its backend, current role, state and load, 8 engines per page. The active router is the selected router that Prometheus scraped in the last 15 seconds and that reports ready. When no such router reports ready, as during a whole-wave drain, the panels follow the scraped router with the highest `narwhal_router_lease_epoch`, which is the router that holds or last held the lease. Routers that tie, such as routers without fencing, are all followed. When no router was scraped, the table lists the engines Prometheus scrapes.

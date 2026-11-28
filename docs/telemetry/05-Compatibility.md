@@ -32,6 +32,7 @@ Interface versions in this release:
 | Engine attestation | `narwhal.attestation` | 1 | `attestation` |
 | Router state handoff | `narwhal.handoff` | 2 | `handoff` |
 | Router lease | `narwhal.router-lease` | 1 | `lease` |
+| Witness lease state | `narwhal.witness-lease` | 1 | `witness` |
 | Engine lifecycle | `narwhal.lifecycle` | 1 | `lifecycle` |
 | Engine membership | `narwhal.membership` | 1 | `membership` |
 | Request journal | `narwhal.journal` | 1 | `journal` |

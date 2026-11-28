@@ -298,6 +298,8 @@ Import each name from the subpackage module that defines it.
 | `deployment/kubernetes_fleet.py`                                             | Fleet requests: the `fleet-request` annotation and the controller's answers |
 | `runtime/kubernetes_api.py`                                                  | The in-cluster Kubernetes API client, informer and workqueue             |
 | `runtime/kubernetes_lease.py`                                                | The router and controller election on a `coordination.k8s.io` Lease      |
+| `runtime/witness.py`                                                         | `narwhal-witness`: the lease a router pair on SSH hosts elects through    |
+| `runtime/witness_lease.py`                                                   | The router's lease held at `narwhal-witness`                             |
 | `deployment/attestation_contract/evidence.py`                                | Matches the live engine to its checked plan, and reads model dimensions  |
 | `deployment/attestation_contract/document.py`                                | Engine attestation document assembly                                     |
 | `deployment/attestation_contract/capture.py`                                 | One engine's attestation captures, in attempts, and the published one    |
