@@ -1192,6 +1192,10 @@ class Session:
                 elif found[index]["status"] != run_record.PASSED:
                     reasons.append(f"its last attempt is {found[index]['status']}")
                 decisions.append(Decision(name, bool(reasons), tuple(reasons)))
+        engines = ((fleet.get("spec") or {}).get("engines") or {}).get("nodes") or []
+        placed = {f"engine-{n}": str(entry.get("node", "")) for n, entry in enumerate(engines, 1)}
+        if note := target.node_loss_note(placed):
+            notes.append(note)
         if record is not None:
             notes.append(
                 f"the plan reads the run record mirrored in {self.directory}, which narwhal "

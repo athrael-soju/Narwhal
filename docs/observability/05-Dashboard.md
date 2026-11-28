@@ -8,6 +8,8 @@ Use the **Narwhal Orchestrator** dashboard to find where a problem starts. Start
 
 Open the dashboard through the tunnel in [Accessing the dashboard from a workstation](02-Access.md#accessing-the-dashboard-from-a-workstation).
 
+The dashboard is about 3,900 pixels tall with every row open. Grafana's image renderer caps a render at 3,000 pixels, its `BROWSER_MAX_HEIGHT` default, so a render of `/render/d/narwhal-router/narwhal-orchestrator` with a larger `height` stops at the **Deployment** row. Ask for `height=-1`, a full-page capture, which the cap does not apply to, raise `BROWSER_MAX_HEIGHT` on the renderer, or render the rows below as single panels. [Needs verification: a full-page render with `height=-1` through Grafana 13]
+
 ## Walkthrough
 
 [![Dashboard walkthrough title frame.](../assets/observability/walkthrough/thumbnail.png)](../assets/observability/walkthrough/index.html){ .narwhal-walkthrough-trigger }

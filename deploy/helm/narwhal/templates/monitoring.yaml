@@ -89,6 +89,30 @@ spec:
         fsGroup: 65534
         seccompProfile:
           type: RuntimeDefault
+      {{- with .prometheus.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .prometheus.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      affinity:
+        {{- if .prometheus.affinity }}
+        {{- toYaml .prometheus.affinity | nindent 8 }}
+        {{- else }}
+        # Off the routers' nodes where another node can take it, so the node that loses the
+        # active router does not take the alerts about it too.
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: narwhal
+                    app.kubernetes.io/component: router
+        {{- end }}
       containers:
         - name: prometheus
           image: {{ .prometheus.image }}

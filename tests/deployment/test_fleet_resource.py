@@ -789,6 +789,16 @@ class SchemaAgreesWithController(unittest.TestCase):
             self.assertIn(field, walked)
         for field in walked:
             with self.subTest(field):
+                if field == "spec.routers.size":
+                    # A router claim needs its size; routers on emptyDir volumes do not.
+                    claimed = refusals(without(document, field))
+                    self.assertEqual(
+                        claimed,
+                        [f"{fleet_resource.ROUTERS_ENV}: {fleet_resource.ROUTER_CLAIM_SIZE}"],
+                    )
+                    unclaimed = without(document, "spec.routers.storageClassName")
+                    self.assertEqual(refusals(without(unclaimed, field)), [])
+                    continue
                 self.assertEqual(refusals(without(document, field)), [])
 
     def test_a_field_the_controller_needs_is_required_or_defaulted(self):

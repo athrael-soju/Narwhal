@@ -34,7 +34,8 @@ def _time(value: Any) -> TypeGuard[int | float]:
 
 
 def render_deployment(status: dict[str, Any] | None) -> list[str]:
-    """The run's stage states, its times, the fabric edges and the attested engines."""
+    """The run's stage states, its times, the fabric edges, the attested engines and, on
+    Kubernetes, the readiness of each engine's node."""
     if status is None:
         return []
     out = metric_lines(
@@ -98,5 +99,17 @@ def render_deployment(status: dict[str, Any] | None) -> list[str]:
         "When each engine's attestation was last captured",
         "gauge",
         [({"iid": str(e["iid"])}, e["attested_at"]) for e in engines if _time(e["attested_at"])],
+    )
+    # Only a Kubernetes run's status names the nodes its engines run on.
+    nodes = [
+        row
+        for row in status.get("engine_nodes", [])
+        if isinstance(row, dict) and isinstance(row.get("ready"), bool)
+    ]
+    out += metric_lines(
+        "narwhal_deployment_engine_node_ready",
+        "1 while the Kubernetes node each engine runs on is Ready, 0 while it is not",
+        "gauge",
+        [({"iid": str(row["iid"]), "node": str(row["node"])}, int(row["ready"])) for row in nodes],
     )
     return out

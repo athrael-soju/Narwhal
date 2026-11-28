@@ -16,6 +16,9 @@ bundled Prometheus.
 {{- if and $operator (not (.dashboardConfigMap).enabled) }}
 {{- fail "monitoring.serviceMonitors leaves Prometheus to the cluster, and the chart's Grafana reads only the chart's Prometheus; set monitoring.dashboardConfigMap.enabled as well" }}
 {{- end }}
+{{- if and $operator .alertmanagerUrl }}
+{{- fail "monitoring.alertmanagerUrl sets the Alertmanager of the chart's own Prometheus, and monitoring.serviceMonitors leaves Prometheus to the cluster, which sends the PrometheusRule's alerts to the Alertmanager its own configuration names; unset monitoring.alertmanagerUrl" }}
+{{- end }}
 {{- if $operator }}
 {{- $namespace := $.Release.Namespace }}
 {{- $suffix := printf "%s.svc.%s" $namespace $.Values.haproxy.clusterDomain }}

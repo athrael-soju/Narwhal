@@ -240,6 +240,10 @@ def node(name: str, **labels: str) -> dict:
     }
 
 
+# The Ready condition a kubelet that reports in sets on its Node.
+NODE_READY = {"type": "Ready", "status": "True"}
+
+
 # Time.
 
 START = datetime(2026, 11, 27, 10, 0, tzinfo=UTC).timestamp()
@@ -3406,9 +3410,10 @@ class Rig:
         self.store = ObjectStore()
         for name in CLUSTER_NODES:
             document = self.store.create(node(name))
+            document["status"] = {"conditions": [dict(NODE_READY)]}
             if name.startswith("gpu-"):
-                document["status"] = {"allocatable": {GPU: "2", RDMA: "2"}}
-                self.store.put(document)
+                document["status"]["allocatable"] = {GPU: "2", RDMA: "2"}
+            self.store.put(document)
         self.store.define_crd(fleet_resource.crd())
         fleet = fleet_fixtures.fleet()
         fleet["metadata"].pop("uid")

@@ -80,9 +80,6 @@ spec:
       transferBudgetS: "0.5"
       headroom: "1.5"
     testPort: 18515
-  routers:
-    storageClassName: standard
-    size: 1Gi
   controlTokenSecret:
     name: router-token-v1
     key: token
@@ -202,15 +199,15 @@ A field marked Yes is required whenever the field that holds it is set.
 | `spec.fabric.workload.transferBudgetS` | string | Yes | Seconds in which one burst must transfer. At most 16 characters. API server rule: must be greater than 0. |
 | `spec.fabric.workload.headroom` | string | Yes | Multiplier on the required rate. At most 16 characters. API server rule: must be at least 1. |
 | `spec.fabric.testPort` | integer | Yes | The TCP port the fabric test listens on. From 1 to 65535. |
-| `spec.routers` | object | Yes | The router pair. |
-| `spec.routers.storageClassName` | string | Yes | The storage class of each router's volume. At most 253 characters. |
-| `spec.routers.size` | string | Yes | The size of each router's volume. At most 32 characters. |
+| `spec.routers` | object |  | The router pair. API server rule: spec.routers.size is required with spec.routers.storageClassName. |
+| `spec.routers.storageClassName` | string |  | The storage class of a PersistentVolumeClaim for each router's journal and handoff state. Without it, each router keeps them in an emptyDir on its node. At most 253 characters. |
+| `spec.routers.size` | string |  | The size of each router's volume: the claim's request, or the emptyDir's size limit, by default 1Gi. At most 32 characters. |
 | `spec.routers.args` | list of strings |  | More narwhal-serve options, such as --lease-ttl 6. At most 32 items. |
 | `spec.controlTokenSecret` | object | Yes | The Secret that holds the routers' control token, which the routes that change membership, trust or lifecycle require: at least 32 random bytes, as 64 hex digits or 43 base64url characters. Name a new Secret to rotate the token. |
 | `spec.controlTokenSecret.name` | string | Yes | The Secret's name. At most 253 characters. |
 | `spec.controlTokenSecret.key` | string | Yes | The key in the Secret. At most 253 characters. |
 | `spec.haproxy` | object |  | The HAProxy load balancer in front of the routers. |
-| `spec.haproxy.replicas` | integer |  | HAProxy pods. From 1 to 16. Default `1`. |
+| `spec.haproxy.replicas` | integer |  | HAProxy pods. By default, one for each node the engines run on, at most 2. From 1 to 16. |
 | `spec.haproxy.clusterDomain` | string |  | The cluster's DNS domain. At most 253 characters. Default `cluster.local`. |
 | `spec.timeouts` | object |  | Seconds a stage may run. |
 | `spec.timeouts.defaultSeconds` | integer |  | Every stage's limit. From 1 to 604800. |
@@ -227,7 +224,7 @@ The controller writes the status; nothing else may.
 | Field | Type | Description |
 | --- | --- | --- |
 | `status.observedGeneration` | integer | The generation the latest pass started from. At least 0. |
-| `status.conditions` | list of objects | Ready, Reconciling, Stalled, Stopped, and one per stage. At most 24 items. Each item's `type` is unique. |
+| `status.conditions` | list of objects | Ready, Reconciling, Stalled, Stopped, EngineNodesReady, and one per stage. At most 25 items. Each item's `type` is unique. |
 | `status.conditions[].type` | string | The condition's type. At most 316 characters. |
 | `status.conditions[].status` | string | True, False or Unknown. One of `True`, `False`, `Unknown`. |
 | `status.conditions[].observedGeneration` | integer | The generation the condition was set from. At least 0. |

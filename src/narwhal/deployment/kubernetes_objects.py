@@ -40,9 +40,11 @@ from .fleet_resource import (
     CONFIG_SHA256,
     ENGINE_SERVICE,
     GROUP,
+    HAPROXY_REPLICAS,
     KIND,
     MAX_ROUTER_ARGS,
     PLACEMENT_GATE,
+    ROUTER_VOLUME_LIMIT,
 )
 from .launch_engine import engine_set
 from .launch_engine.kubernetes import MODEL_VOLUME_SOURCES
@@ -812,8 +814,40 @@ def haproxy_config(namespace: str, cluster_domain: str) -> str:
     return f"{config}\n{RESOLVERS}"
 
 
+# Seconds an HAProxy pod stays on a node that stopped answering, instead of the default 300:
+# the Service already sends nothing to it once the node is NotReady, and leaving sooner starts
+# its replacement on a live node sooner.
+HAPROXY_EVICTION_SECONDS = 30
+NODE_LOST_TAINTS = ("node.kubernetes.io/unreachable", "node.kubernetes.io/not-ready")
+
+
+def spread(selector: Mapping[str, str]) -> list[dict[str, Any]]:
+    """Pods of `selector` never share a node while another node can take one. On one node they
+    all still schedule, and tainted nodes the pods cannot run on, such as a lost one, do not
+    count."""
+    return [
+        {
+            "maxSkew": 1,
+            "topologyKey": "kubernetes.io/hostname",
+            "whenUnsatisfiable": "DoNotSchedule",
+            "nodeTaintsPolicy": "Honor",
+            "labelSelector": {"matchLabels": dict(selector)},
+        }
+    ]
+
+
+def haproxy_replicas(nodes: Iterable[str]) -> int:
+    """HAProxy pods when the fleet sets none: one for each node the engines run on, at most
+    HAPROXY_REPLICAS, so a single lost node leaves a pod serving."""
+    return max(1, min(HAPROXY_REPLICAS, len(set(nodes))))
+
+
 def haproxy(fleet: Fleet) -> list[dict[str, Any]]:
-    """HAProxy's ConfigMap, Deployment and Service in front of the router pair."""
+    """HAProxy's ConfigMap, Deployment and Service in front of the router pair.
+
+    The pods spread across nodes as the routers do, and leave a lost node after
+    HAPROXY_EVICTION_SECONDS. The chart's PodDisruptionBudget keeps a drain from taking them
+    all at once."""
     if fleet.haproxy_image is None:
         raise ValueError("HAProxy needs its image")
     owner = fleet.owner
@@ -844,6 +878,16 @@ def haproxy(fleet: Fleet) -> list[dict[str, Any]]:
                         "enableServiceLinks": False,
                         "automountServiceAccountToken": False,
                         "securityContext": {"seccompProfile": {"type": RUNTIME_DEFAULT}},
+                        "topologySpreadConstraints": spread(selector),
+                        "tolerations": [
+                            {
+                                "key": taint,
+                                "operator": "Exists",
+                                "effect": "NoExecute",
+                                "tolerationSeconds": HAPROXY_EVICTION_SECONDS,
+                            }
+                            for taint in NODE_LOST_TAINTS
+                        ],
                         "containers": [
                             {
                                 "name": HAPROXY,
@@ -963,8 +1007,8 @@ ROUTER_START = """\
 # Start one router of the pair, router-0 or router-1, with the narwhal-serve arguments after
 # its own. The routers elect the primary through the Kubernetes Lease. On the first install,
 # router-0 finds no handoff at its state path and starts with --first-start-primary: it claims
-# the Lease while the Lease is absent or free, and otherwise shadows the other router. Every
-# other start is a standby of the other router, as a supervisor restarts a router of the pair.
+# the Lease while the Lease is absent, and otherwise shadows the other router. Every other
+# start is a standby of the other router, as a supervisor restarts a router of the pair.
 import json
 import os
 import sys
@@ -1002,11 +1046,17 @@ def _option_problem(argument: str) -> str:
 @dataclass(frozen=True)
 class Routers:
     """The router pair's settings: the fleet file on the state volume, each router's own
-    volume, and more narwhal-serve options."""
+    volume, and more narwhal-serve options.
+
+    With a storage class, each router's volume is a PersistentVolumeClaim of `size`. Without
+    one, it is an emptyDir on the router's node, limited to `size` or ROUTER_VOLUME_LIMIT: the
+    router then writes no network storage, so a node cut off from its storage server still
+    shuts down, and the journal and handoff state last as long as the pod.
+    """
 
     fleet_file: str
-    storage_class: str
-    size: str
+    storage_class: str = ""
+    size: str = ""
     args: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
@@ -1015,8 +1065,11 @@ class Routers:
                 "the routers' fleet file must be a .json path under deploy/ of the state volume, "
                 f"with no hidden or parent part, not {self.fleet_file!r}"
             )
-        _name(self.storage_class, "the routers' storage class")
-        if not isinstance(self.size, str) or not QUANTITY.fullmatch(self.size):
+        if self.storage_class:
+            _name(self.storage_class, "the routers' storage class")
+            if not self.size:
+                raise ValueError("the routers' volume claim needs a size")
+        if self.size and (not isinstance(self.size, str) or not QUANTITY.fullmatch(self.size)):
             raise ValueError(f"the routers' volume size {self.size!r} is not a quantity")
         if not isinstance(self.args, tuple) or len(self.args) > MAX_ROUTER_ARGS:
             raise ValueError(f"the routers take a tuple of at most {MAX_ROUTER_ARGS} options")
@@ -1039,6 +1092,27 @@ class Routers:
             spec.get("size", ""),
             tuple(spec.get("args") or ()),
         )
+
+    def volume(self) -> dict[str, Any] | None:
+        """The router's own volume when it is an emptyDir, or None for a claim."""
+        if self.storage_class:
+            return None
+        return {"name": ROUTER_VOLUME, "emptyDir": {"sizeLimit": self.size or ROUTER_VOLUME_LIMIT}}
+
+    def claims(self) -> list[dict[str, Any]]:
+        """The StatefulSet's volume claim templates: one for a storage class, none otherwise."""
+        if not self.storage_class:
+            return []
+        return [
+            {
+                "metadata": {"name": ROUTER_VOLUME},
+                "spec": {
+                    "accessModes": ["ReadWriteOnce"],
+                    "storageClassName": self.storage_class,
+                    "resources": {"requests": {"storage": self.size}},
+                },
+            }
+        ]
 
 
 # The routers' ServiceAccount, Role and RoleBinding stay in the chart, because the controller
@@ -1160,16 +1234,9 @@ def routers(fleet: Fleet, settings: Routers) -> list[dict[str, Any]]:
             "seccompProfile": {"type": "RuntimeDefault"},
         },
         # On several nodes the two routers never share one, so losing a node leaves a router.
-        # On one node both still schedule. Tainted nodes the routers cannot run on do not count.
-        "topologySpreadConstraints": [
-            {
-                "maxSkew": 1,
-                "topologyKey": "kubernetes.io/hostname",
-                "whenUnsatisfiable": "DoNotSchedule",
-                "nodeTaintsPolicy": "Honor",
-                "labelSelector": {"matchLabels": dict(selector)},
-            }
-        ],
+        # They keep the default eviction from a lost node: the StatefulSet makes no new pod
+        # while the old one may still run there, and the other router takes the Lease anyway.
+        "topologySpreadConstraints": spread(selector),
         "containers": [container],
         "volumes": [
             {
@@ -1177,6 +1244,7 @@ def routers(fleet: Fleet, settings: Routers) -> list[dict[str, Any]]:
                 "persistentVolumeClaim": {"claimName": fleet.state_claim, "readOnly": True},
             },
             token,
+            *([own] if (own := settings.volume()) else []),
             {"name": TMP_VOLUME, "emptyDir": {"sizeLimit": TMP_LIMIT}},
             # Optional: a router started before the first status exports none, and the kubelet
             # brings each new status into the volume without restarting the router.
@@ -1214,16 +1282,7 @@ def routers(fleet: Fleet, settings: Routers) -> list[dict[str, Any]]:
                 "podManagementPolicy": "Parallel",
                 "selector": {"matchLabels": selector},
                 "template": {"metadata": {"labels": dict(selector)}, "spec": spec},
-                "volumeClaimTemplates": [
-                    {
-                        "metadata": {"name": ROUTER_VOLUME},
-                        "spec": {
-                            "accessModes": ["ReadWriteOnce"],
-                            "storageClassName": settings.storage_class,
-                            "resources": {"requests": {"storage": settings.size}},
-                        },
-                    }
-                ],
+                **({"volumeClaimTemplates": claims} if (claims := settings.claims()) else {}),
             },
         },
     ]

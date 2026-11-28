@@ -40,6 +40,18 @@ groups:
           summary: "The engine host of sidecar {{ $labels.instance }} stopped reporting"
           description: "The attestation sidecar does not answer its scrape: the host, its engine or the sidecar is down. After a reboot, run narwhal deploy run to start them again."
 
+      # On Kubernetes, the controller reads each engine's node and gives the routers its
+      # readiness in the deployment status. A router that missed the last status still says
+      # Ready, so the rule takes the lowest value of the routers scraped in the last 30 s.
+      - alert: NarwhalEngineNodeNotReady
+        expr: min by (fleet, iid, node) (narwhal_deployment_engine_node_ready{job="narwhal-router"} and on (fleet, instance) (timestamp(narwhal_deployment_engine_node_ready{job="narwhal-router"}) > time() - 30)) == 0
+        for: 1m
+        labels:
+          severity: page
+        annotations:
+          summary: "Engine {{ $labels.iid }} is on Kubernetes node {{ $labels.node }}, which is not Ready"
+          description: "The engine serves nothing until the node returns: Kubernetes makes no other pod for it while the node may still run it. The fleet's EngineNodesReady condition names the engines left on Ready nodes."
+
       - alert: NarwhalEngineEjected
         expr: narwhal_ejected_instances > 0 and on (fleet, instance) ((narwhal_router_lease_epoch{job="narwhal-router"} and on (fleet, instance) (timestamp(narwhal_router_lease_epoch{job="narwhal-router"}) > time() - 30)) == on (fleet) group_left max by (fleet) ((narwhal_router_lease_epoch{job="narwhal-router"} and on (fleet, instance) (timestamp(narwhal_router_lease_epoch{job="narwhal-router"}) > time() - 30))))
         for: 1m

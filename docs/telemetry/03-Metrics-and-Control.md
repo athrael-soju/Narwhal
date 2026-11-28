@@ -40,7 +40,7 @@ The router exports these series on `/metrics`, grouped by area:
 | Latency | `narwhal_slo_seconds`, `narwhal_ttft_seconds`, `narwhal_tpot_seconds`, `narwhal_seat_seconds` |
 | Lifecycle | `narwhal_engine_draining`, `narwhal_engine_leaving`, `narwhal_engine_ready_to_stop`, `narwhal_engine_lifecycle_state` |
 | Membership | `narwhal_membership_generation`, `narwhal_engine_joins_total`, `narwhal_engine_leaves_total` |
-| Deployment | `narwhal_deployment_info`, `narwhal_deployment_stage_state`, `narwhal_deployment_updated_timestamp_seconds`, `narwhal_deployment_last_passed_timestamp_seconds`, `narwhal_deployment_qualified_timestamp_seconds`, `narwhal_deployment_profiled_timestamp_seconds`, `narwhal_deployment_calibrated_timestamp_seconds`, `narwhal_fabric_edge_measured_gbps`, `narwhal_fabric_edge_budget_gbps`, `narwhal_engine_attestation_generation_info`, `narwhal_engine_attested_timestamp_seconds` |
+| Deployment | `narwhal_deployment_info`, `narwhal_deployment_stage_state`, `narwhal_deployment_updated_timestamp_seconds`, `narwhal_deployment_last_passed_timestamp_seconds`, `narwhal_deployment_qualified_timestamp_seconds`, `narwhal_deployment_profiled_timestamp_seconds`, `narwhal_deployment_calibrated_timestamp_seconds`, `narwhal_fabric_edge_measured_gbps`, `narwhal_fabric_edge_budget_gbps`, `narwhal_engine_attestation_generation_info`, `narwhal_engine_attested_timestamp_seconds`, `narwhal_deployment_engine_node_ready` |
 | Supervision | `narwhal_supervisor_restarts` |
 
 `narwhal_engine_requests_total` counts the requests the router has sent to each engine since the router started or the engine joined, including its verification, readmission and peer release probes. A joining engine's count starts at 0 when the join adds it to the membership, after its join checks. A join's fabric check counts toward each member it pairs with.
@@ -72,6 +72,7 @@ A router started with `--deployment-status PATH` exports the [deployment status]
 | `narwhal_fabric_edge_measured_gbps`, `narwhal_fabric_edge_budget_gbps` | `edge` | The lowest bandwidth fabric qualification measured on the edge, and the highest that one of its KV handoffs needs, in Gbit/s |
 | `narwhal_engine_attestation_generation_info` | `iid`, `generation` | 1 for the binding digest of each engine's attestation |
 | `narwhal_engine_attested_timestamp_seconds` | `iid` | When the attestation was captured |
+| `narwhal_deployment_engine_node_ready` | `iid`, `node` | On Kubernetes, 1 while the node the engine runs on is `Ready`, 0 while it is not or is gone |
 
 Both routers of a pair export the same status, so read these series with `max by` over the routers rather than `sum`. A router that missed the last upload keeps exporting the status before it; keep only the routers whose `narwhal_deployment_updated_timestamp_seconds` is the fleet's newest, as the dashboard does.
 

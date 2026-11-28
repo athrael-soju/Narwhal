@@ -147,7 +147,7 @@ A standby reads the Lease after every poll that reaches the primary, and on each
 
 While the API server is unreachable, no router can renew or claim the Lease. An outage shorter than the holder's deadline changes nothing. A longer one fences the primary, and no router serves until the API server answers and the standby claims the Lease. The standby receives no handoff while it cannot read the Lease, so after an outage longer than `--standby-max-handoff-age` it reports `no fresh handoff`. Once the Lease has stayed expired for that long, the standby claims it as a [cold start](../cli/Serve.md#standby-takeover-and-lease-fencing) and serves without a handoff.
 
-The Lease outlives the routers. A router that stops cleanly frees it, so the next first start claims it. Delete it with `kubectl delete lease narwhal-router` only while no router runs.
+The Lease outlives the routers. A router that stops cleanly frees it. A first start claims only a Lease that does not exist, so a pair that finds the Lease free starts cold, about 36 seconds after its start with the default timings. Delete it with `kubectl delete lease narwhal-router` only while no router runs.
 
 Admission sequence:
 

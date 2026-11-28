@@ -254,7 +254,7 @@ The cluster admin provides:
 
 - Kubernetes 1.30 or later, and `helm` and `kubectl` on the workstation.
 - A GPU device plugin on every engine node, and on several nodes an RDMA device plugin, which hand each engine pod its GPUs and one HCA under the resource names the fleet gives. On each engine node, the RDMA resource must hold only the HCA the engines send KV through, and the engine pods and the fabric Jobs must be able to hold it at once, as [Cluster requirements](Kubernetes.md#cluster-requirements) describes. [An RDMA resource from the generic device plugin](Kubernetes.md#an-rdma-resource-from-the-generic-device-plugin) gives a plugin configuration that does this.
-- A ReadWriteMany storage class for the state volume that keeps the user and group of each file, a storage class for the routers' volumes, and a PersistentVolumeClaim in the namespace that serves the staged checkpoint. [Cluster requirements](Kubernetes.md#cluster-requirements) says what the state volume's storage must honour.
+- A ReadWriteMany storage class for the state volume that keeps the user and group of each file, and a PersistentVolumeClaim in the namespace that serves the staged checkpoint. [Cluster requirements](Kubernetes.md#cluster-requirements) says what the state volume's storage must honour.
 - A network plugin that enforces NetworkPolicy.
 - The engine image, a Narwhal image built from the repository's `Dockerfile`, an HAProxy image, an image with `ib_write_bw` for the fabric Jobs, and Prometheus and Grafana images, in a registry the nodes pull from, each pinned by digest. Narwhal publishes no image. Any image with perftest's `ib_write_bw` and iproute2's `ip` serves for the fabric Jobs, such as one built `FROM ubuntu:24.04` with `apt-get install -y perftest iproute2`. The fabric probe Jobs of `discover` run `ip` from the same image. `make observe` pins Prometheus v3.14.0 and Grafana 13.2.1. The router pair is tested with HAProxy 3.0 (`haproxy:3.0`), pinned by digest in `fleet.images.haproxy`.
 
@@ -348,15 +348,12 @@ fleet:
       transferBudgetS: "1"
       headroom: "1.25"
     testPort: 5201
-  routers:
-    storageClassName: <storage class>
-    size: 1Gi
   controlTokenSecret:
     name: router-token-v1
     key: token
 ```
 
-`images.narwhal` is the Narwhal image the controller runs, and the routers, gate Jobs and sidecars it makes run it too; the fleet names only the engine, HAProxy and fabric images. Each node's `fabricInterface` is the interface on the node that carries KV, since the engine pods run on the host network. Engines on several nodes transfer KV over `ucx_rdma` unless the fleet sets `NARWHAL_TRANSFER_TRANSPORT` to `ucx_tcp`, and `NARWHAL_TRANSFER_NET_DEVICES` names the HCA and port, the HCA the RDMA resource holds on each node; give an engine whose node names its HCA differently its own `NARWHAL_NODE_<n>_TRANSFER_NET_DEVICES` and `NARWHAL_NODE_<n>_TRANSFER_DEVICES` in `launch`, such as `mlx5_1:1` and `'["/dev/infiniband/uverbs1"]'`. Discovery refuses a `ucx_rdma` engine without `NARWHAL_TRANSFER_DEVICES`, although each pod opens the HCA its RDMA resource hands it. `fabric-budget` needs `rdma.gidIndex` and `rdma.roceMode` for each engine; [Fabric qualification inputs](../configuration/04-Deployment-Inputs.md#fabric-qualification-inputs) shows how to read them.
+`images.narwhal` is the Narwhal image the controller runs, and the routers, gate Jobs and sidecars it makes run it too; the fleet names only the engine, HAProxy and fabric images. The routers keep their journal and handoff state on their own nodes, and two engines on two nodes stop serving when either node is lost; [Node loss](Kubernetes.md#node-loss) gives the layout that survives one. Each node's `fabricInterface` is the interface on the node that carries KV, since the engine pods run on the host network. Engines on several nodes transfer KV over `ucx_rdma` unless the fleet sets `NARWHAL_TRANSFER_TRANSPORT` to `ucx_tcp`, and `NARWHAL_TRANSFER_NET_DEVICES` names the HCA and port, the HCA the RDMA resource holds on each node; give an engine whose node names its HCA differently its own `NARWHAL_NODE_<n>_TRANSFER_NET_DEVICES` and `NARWHAL_NODE_<n>_TRANSFER_DEVICES` in `launch`, such as `mlx5_1:1` and `'["/dev/infiniband/uverbs1"]'`. Discovery refuses a `ucx_rdma` engine without `NARWHAL_TRANSFER_DEVICES`, although each pod opens the HCA its RDMA resource hands it. `fabric-budget` needs `rdma.gidIndex` and `rdma.roceMode` for each engine; [Fabric qualification inputs](../configuration/04-Deployment-Inputs.md#fabric-qualification-inputs) shows how to read them.
 
 On nodes whose default container runtime exposes no GPUs, name the GPU RuntimeClass in both places: the chart's `runtimeClassNames` allows it, and `engines.resources.runtimeClassName` uses it. Leave both out where the default runtime exposes the GPUs.
 

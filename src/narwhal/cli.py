@@ -44,11 +44,14 @@ LOG_LEVELS = {
 def _first_start(args: argparse.Namespace) -> bool:
     """Whether a `--first-start-primary` router starts as the primary and claims the lease.
 
-    It does when no lease exists or the lease is free, as a Kubernetes Lease is once its holder
-    released it, or when a lease file expired longer ago than the `--standby-max-handoff-age`,
-    since no standby then holds a handoff fresh enough to take over. A held lease, or one a
-    standby can still take over, makes it the standby of its peer, as does a lease directory
-    without its `--lease-witness` or a Lease it cannot read.
+    It does when no lease exists. A lease file that is free, or expired longer ago than the
+    `--standby-max-handoff-age`, does too, since no standby then holds a handoff fresh enough
+    to take over. A Kubernetes Lease that exists does not: its holder may have released it
+    seconds ago as it stopped, while the other router takes over with its handoff, and a router
+    on an emptyDir volume starts with no state to tell it the pair ran before. A pair that
+    stopped together still elects a primary, through the standby's cold start. A held lease,
+    or one a standby can still take over, makes it the standby of its peer, as does a lease
+    directory without its `--lease-witness` or a Lease it cannot read.
     """
     try:
         lease: RouterLease
@@ -72,6 +75,8 @@ def _first_start(args: argparse.Namespace) -> bool:
     except (LeaseError, ValueError):
         # A missing directory, witness or ServiceAccount, or a lease this version cannot read.
         return False
+    if args.kubernetes_lease:
+        return record is None
     return (
         record is None
         or not record.holder

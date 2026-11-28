@@ -664,8 +664,10 @@ def fleet_document(narwhal_image: str, cluster: Cluster, **changes: Any) -> dict
         *engines["launch"],
         *({"name": f"NARWHAL_NODE_{n}_GPU_IDS", "value": str(n - 1)} for n in (1, 2)),
     ]
-    # kind's default StorageClass gives each router its own volume.
-    spec["routers"] = {"storageClassName": "standard", "size": "64Mi"}
+    # Each router keeps its state in an emptyDir, and HAProxy runs its default count: one pod
+    # on each of the two workers the engines run on.
+    spec["routers"] = {"size": "64Mi"}
+    spec["haproxy"].pop("replicas", None)
     spec["controlTokenSecret"] = dict(CONTROL_SECRET)
     spec["timeouts"] = {"defaultSeconds": 1800}
     spec["until"] = "access"
@@ -969,9 +971,12 @@ def stop(cluster: Cluster, fleet: Fleet, summary: Summary) -> None:
     # Their pods end after them.
     wait_for("the stopped fleet's pods to end", lambda: not remaining(cluster, before), 120, 2)
     claims = {item["metadata"]["name"] for item in cluster.get("pvc")["items"]}
-    kept = {"narwhal-state", *(f"{objects.ROUTER_VOLUME}-{pod}" for pod in objects.ROUTER_PODS)}
+    kept = {"narwhal-state"}
     if not kept <= claims:
         raise Failure(f"the stopped fleet lost claims: {sorted(kept - claims)}")
+    # The routers' volumes are emptyDir volumes, so the router StatefulSet left no claim.
+    if made := sorted(claim for claim in claims if claim.startswith(objects.ROUTER_VOLUME)):
+        raise Failure(f"the routers made claims: {made}")
     summary.passed(
         "stopped",
         deleted=len(before),
@@ -1453,7 +1458,8 @@ def serving_objects(cluster: Cluster, fleet: Fleet) -> list[dict]:
         rdma_resource=spec["engines"]["resources"]["rdma"],
         model_volume=fleet_resource.model_volume(spec["engines"]),
         cluster_domain=spec["haproxy"]["clusterDomain"],
-        haproxy_replicas=spec["haproxy"]["replicas"],
+        haproxy_replicas=spec["haproxy"].get("replicas")
+        or objects.haproxy_replicas(node["node"] for node in spec["engines"]["nodes"]),
     )
     settings = objects.Routers.of(spec["routers"], FLEET_FILE)
     return [*objects.routers(built, settings), *objects.haproxy(built)]
@@ -1691,6 +1697,123 @@ def failover(cluster: Cluster, model: dict, summary: Summary) -> dict:
     return result
 
 
+# A paused worker stops answering, as a node cut off from the cluster: the node lifecycle
+# controller marks it NotReady after its grace period, about 40 s on kind, and taints it, and
+# HAProxy's pod leaves it HAPROXY_EVICTION_SECONDS later.
+NODE_LOSS_S = 180.0
+HEALTH_SCRIPT = """
+import json, sys, time, urllib.request
+url, count = sys.argv[1], int(sys.argv[2])
+answers = []
+for _ in range(count):
+    try:
+        with urllib.request.urlopen(url, timeout=5) as response:
+            answers.append(response.status)
+    except Exception as exc:
+        answers.append(f"{type(exc).__name__}: {exc}")
+    time.sleep(0.25)
+print(json.dumps(answers))
+"""
+
+
+def haproxy_pods(cluster: Cluster) -> dict[str, str]:
+    """The HAProxy pods that are not being deleted, each with its node."""
+    pods = cluster.get("pods", "-l", f"{objects.COMPONENT_LABEL}={objects.HAPROXY}")["items"]
+    return {
+        pod["metadata"]["name"]: pod["spec"].get("nodeName", "")
+        for pod in pods
+        if not pod["metadata"].get("deletionTimestamp")
+    }
+
+
+def ready_endpoints(cluster: Cluster) -> set[str]:
+    """The pods the Service haproxy sends connections to."""
+    slices = cluster.get("endpointslices", "-l", f"kubernetes.io/service-name={objects.HAPROXY}")
+    return {
+        endpoint["targetRef"]["name"]
+        for item in slices["items"]
+        for endpoint in item.get("endpoints") or []
+        if (endpoint.get("conditions") or {}).get("ready") and endpoint.get("targetRef")
+    }
+
+
+def node_ready(cluster: Cluster, node: str) -> bool:
+    conditions = (cluster.get("node", node).get("status") or {}).get("conditions") or []
+    return any(c["type"] == "Ready" and c["status"] == "True" for c in conditions)
+
+
+def node_loss(cluster: Cluster, fleet: Fleet, summary: Summary) -> None:
+    """Pause the worker the controller does not run on, as a node that stops answering. Once
+    Kubernetes marks it NotReady, the Service must send nothing to its HAProxy pod, every
+    request through HAProxy must reach the other pod, the lost pod's replacement must start
+    on the live worker, and the fleet's EngineNodesReady condition must name the node."""
+    held = cluster.get("pod", controller_pod(cluster))["spec"]["nodeName"]
+    [lost] = [worker for worker in cluster.workers if worker != held]
+    pods = haproxy_pods(cluster)
+    if sorted(pods.values()) != sorted(cluster.workers):
+        raise Failure(f"HAProxy does not run one pod on each worker: {pods}")
+    [gone] = [name for name, node in pods.items() if node == lost]
+    url = f"http://{objects.HAPROXY}.{NAMESPACE}.svc.cluster.local:{objects.HAPROXY_PORT}/health"
+    run(["docker", "pause", lost])
+    paused = time.monotonic()
+    try:
+        wait_for(f"{lost} to be NotReady", lambda: not node_ready(cluster, lost), NODE_LOSS_S, 2)
+        not_ready_s = time.monotonic() - paused
+        wait_for(
+            f"the Service haproxy to drop {gone}",
+            lambda: ready_endpoints(cluster) == set(pods) - {gone},
+            NODE_LOSS_S,
+            2,
+        )
+        dropped_s = time.monotonic() - paused
+        job = pod_job(
+            "node-loss-client", fleet.image, ["python3", "-I", "-c", HEALTH_SCRIPT, url, "40"], {}
+        )
+        job["spec"]["template"]["spec"]["nodeName"] = held
+        cluster.apply(job)
+        answers = json.loads(wait_job(cluster, "node-loss-client", 120).strip().splitlines()[-1])
+        if any(answer != 200 for answer in answers):
+            raise Failure(f"HAProxy did not answer every request with {lost} lost: {answers}")
+
+        def replaced() -> str:
+            now = haproxy_pods(cluster)
+            fresh = [name for name, node in now.items() if name not in pods and node == held]
+            if not fresh:
+                return ""
+            pod = cluster.get("pod", fresh[0])
+            ready = [c for c in pod["status"].get("conditions") or [] if c["type"] == "Ready"]
+            return fresh[0] if ready and ready[0]["status"] == "True" else ""
+
+        replacement = wait_for(f"a new HAProxy pod on {held}", replaced, NODE_LOSS_S, 2)
+        replaced_s = time.monotonic() - paused
+
+        def reported() -> str:
+            found = fleet.conditions().get(fleet_resource.ENGINE_NODES_READY) or {}
+            message = str(found.get("message", ""))
+            return message if found.get("status") == "False" and f"node {lost} " in message else ""
+
+        message = wait_for("EngineNodesReady to name the lost node", reported, NODE_LOSS_S, 2)
+    finally:
+        run(["docker", "unpause", lost], check=False)
+    wait_for(f"{lost} to be Ready again", lambda: node_ready(cluster, lost), NODE_LOSS_S, 2)
+    wait_for(
+        "EngineNodesReady to be True again",
+        lambda: fleet.condition(fleet_resource.ENGINE_NODES_READY) == "True",
+        NODE_LOSS_S,
+        2,
+    )
+    summary.passed(
+        "node-loss",
+        lost=lost,
+        not_ready_s=round(not_ready_s, 1),
+        endpoint_dropped_s=round(dropped_s, 1),
+        requests=len(answers),
+        replacement=replacement,
+        replaced_s=round(replaced_s, 1),
+        condition=message,
+    )
+
+
 @contextlib.contextmanager
 def narwhal_image() -> Iterator[str]:
     tag = f"narwhal-e2e:{uuid.uuid4().hex[:12]}"
@@ -1740,6 +1863,7 @@ def main() -> int:
             serve(cluster, fleet, template, document, reference, summary)
             control_routes(cluster, summary)
             result = failover(cluster, model, summary)
+            node_loss(cluster, fleet, summary)
             jobs = edits(cluster, fleet, summary)
             restart(cluster, fleet, jobs, summary)
             stop(cluster, fleet, summary)

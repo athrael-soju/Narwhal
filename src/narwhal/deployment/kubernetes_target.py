@@ -1007,6 +1007,122 @@ def engine_nodes(env: Mapping[str, str]) -> dict[str, str]:
     return dict(sorted(found.items(), key=lambda item: _node(item[0])))
 
 
+# The engines a fleet needs to serve: one prefill and one decode, the routers' default role
+# floors. Engine monitoring moves an engine between roles to fill a floor, so after a node
+# loss the fleet serves while this many engines remain on the other nodes.
+SERVING_ENGINES = 2
+
+
+def node_not_ready(node: Mapping[str, Any] | None) -> str:
+    """Why a Node is not Ready, or "" when it is."""
+    if node is None:
+        return "is gone from the cluster"
+    for condition in (node.get("status") or {}).get("conditions") or []:
+        if condition.get("type") == "Ready":
+            if condition.get("status") == "True":
+                return ""
+            since = condition.get("lastTransitionTime")
+            return f"is Ready {condition.get('status')}" + (f" since {since}" if since else "")
+    return "reports no Ready condition"
+
+
+def node_loss_risks(nodes: Mapping[str, str]) -> list[str]:
+    """For each node whose loss would leave the other nodes fewer than SERVING_ENGINES of the
+    engine roles in `nodes`, what losing it leaves."""
+    held: dict[str, list[str]] = {}
+    for role, node in nodes.items():
+        held.setdefault(node, []).append(role)
+    risks = []
+    for node, roles in sorted(held.items()):
+        left = len(nodes) - len(roles)
+        if left < SERVING_ENGINES:
+            engines = "engine" if left == 1 else "engines"
+            risks.append(f"losing node {node} ({', '.join(roles)}) leaves {left} {engines}")
+    return risks
+
+
+def node_loss_note(nodes: Mapping[str, str]) -> str:
+    """How a node loss can stop the fleet with its engines on `nodes`, or "" when it cannot."""
+    risks = node_loss_risks(nodes)
+    if not risks:
+        return ""
+    return (
+        f"a node loss can stop serving: {'; '.join(risks)}, and the routers need "
+        f"{SERVING_ENGINES}, one prefill and one decode. Keep at least {SERVING_ENGINES} "
+        "engines off any one node"
+    )
+
+
+@dataclass(frozen=True)
+class EngineNodes:
+    """Each engine role's node, and why each of those nodes that is not Ready is not.
+
+    `roles` names each engine role's role in the fleet file, where fleet-limits has written
+    it: the routers start each engine in that role, and may move it later."""
+
+    nodes: dict[str, str]
+    lost: dict[str, str]
+    roles: dict[str, str] = field(default_factory=dict)
+
+    @classmethod
+    def read(
+        cls,
+        get: Callable[[str], Mapping[str, Any] | None],
+        env: Mapping[str, str],
+        roles: Mapping[str, str] | None = None,
+    ) -> EngineNodes:
+        """The engine nodes of `env`, each read once with `get`."""
+        nodes = engine_nodes(env)
+        lost = {}
+        for name in sorted(set(nodes.values())):
+            if why := node_not_ready(get(name)):
+                lost[name] = why
+        return cls(nodes, lost, dict(roles or {}))
+
+    def rows(self) -> list[dict[str, Any]]:
+        """One entry per engine for the deployment status: its iid, node and readiness."""
+        return [
+            {"iid": f"n{_node(role)}", "node": node, "ready": node not in self.lost}
+            for role, node in self.nodes.items()
+        ]
+
+    def condition(self) -> tuple[bool, str, str]:
+        """The fleet's EngineNodesReady condition: its status, reason and message."""
+        if not self.lost:
+            message = "every engine node is Ready"
+            if note := node_loss_note(self.nodes):
+                message += f"; {note}"
+            return True, "NodesReady", message
+        parts = []
+        for name, why in self.lost.items():
+            engines = ", ".join(
+                f"{role} ({self.roles[role]})" if role in self.roles else role
+                for role, node in self.nodes.items()
+                if node == name
+            )
+            parts.append(f"node {name} {why}, with {engines}")
+        left = sum(node not in self.lost for node in self.nodes.values())
+        counts = f"{left} of {len(self.nodes)} engines are on Ready nodes"
+        started = [
+            (role, [engine for engine in self.nodes if self.roles.get(engine) == role])
+            for role in sorted(set(self.roles.values()))
+        ]
+        if started:
+            kept = ", ".join(
+                f"{role} {sum(self.nodes[e] not in self.lost for e in engines)} of {len(engines)}"
+                for role, engines in started
+            )
+            counts += f" (in the roles the fleet file starts them in: {kept})"
+        return (
+            False,
+            "NodeNotReady",
+            f"{'; '.join(parts)}. {counts}, and the routers serve while {SERVING_ENGINES} "
+            "remain, one prefill and one decode. An engine pod stays on its node: Kubernetes "
+            "makes no other while the node may still run it, and the engine serves again when "
+            "its node returns",
+        )
+
+
 # The engines' KV transport, as NARWHAL_TRANSFER_TRANSPORT or NARWHAL_NODE_<n>_TRANSFER_TRANSPORT.
 TRANSPORT = "TRANSFER_TRANSPORT"
 
@@ -1239,8 +1355,8 @@ def inputs(env: Mapping[str, str], *, policy: VolumePolicy | None = None) -> dic
         except ValueError as error:
             problems.append(str(error))
             continue
-        if name == ROUTERS_ENV and not {"storageClassName", "size"} <= set(block):
-            problems.append(f"set {ROUTERS_ENV} to the routers block, with its storage")
+        if name == ROUTERS_ENV and "storageClassName" in block and "size" not in block:
+            problems.append(f"{ROUTERS_ENV}: {fleet_resource.ROUTER_CLAIM_SIZE}")
     for check in (api_key_secret, run_as, sidecar_user, control_token_secret):
         try:
             check(env)
@@ -1559,6 +1675,21 @@ class KubernetesDeployment:
             raise ValueError(f"{key(stage, instance)} has not passed in {self.directory}")
         return self.directory / entry["directory"]
 
+    def start_roles(self) -> dict[str, str]:
+        """Each engine role's role in the fleet file fleet-limits wrote, or {} before it ran.
+        The routers start each engine in it and may move it later."""
+        try:
+            fleet = _json(self.recorded("fleet-limits") / "fleet.json")
+        except (OSError, ValueError):
+            return {}
+        engines = fleet.get("engines") if isinstance(fleet, dict) else None
+        found = {}
+        for engine in engines if isinstance(engines, list) else []:
+            iid = engine.get("iid") if isinstance(engine, dict) else None
+            if isinstance(iid, str) and re.fullmatch(r"n[1-9][0-9]*", iid):
+                found[f"engine-{iid[1:]}"] = str(engine.get("role") or "decode")
+        return found
+
     def stage_env(self) -> dict[str, str]:
         """The environment with the variables discovery derived."""
         config = self.recorded("discover") / "config"
@@ -1740,7 +1871,10 @@ class KubernetesDeployment:
                 rdma_resource=env.get(RDMA_RESOURCE) or None,
                 model_volume=json.loads(env[MODEL_VOLUME]),
                 cluster_domain=str(haproxy.get("clusterDomain", "cluster.local")),
-                haproxy_replicas=int(haproxy.get("replicas", 1)),
+                haproxy_replicas=int(
+                    haproxy.get("replicas")
+                    or kubernetes_objects.haproxy_replicas(engine_nodes(env).values())
+                ),
                 run_as_user=run_as(env)[0],
                 run_as_group=run_as(env)[1],
             )
@@ -3299,7 +3433,8 @@ fi
         engine["first_token_timeout_s"] = round(candidate + values.margin_s, 6)
         engine["first_token_calibration_path"] = f"{work}/first-token-calibration.json"
         fleet["profiles"]["path"] = f"{work}/profiles.json"
-        # Each router keeps its recovery state on its own volume.
+        # Each router keeps its recovery state on its own volume, an emptyDir unless the
+        # fleet names a storage class.
         fleet.setdefault("recovery", {})["state_path"] = f"{ROUTER_HOME}/router-state.json"
         _private(context.directory / "fleet.json", fleet)
         files = {"fleet.json": (context.directory / "fleet.json").read_bytes()}
@@ -3476,13 +3611,16 @@ fi
         """Write the run's `narwhal.deployment-status` beside its record and to the ConfigMap
         the routers mount, as an SSH run uploads it to each router host, and return it. Each
         router exports it on /metrics; the kubelet brings a new one into its volume without
-        restarting it. A run with no record yet writes nothing, and a status the ConfigMap
-        already holds is not written again."""
+        restarting it. The status also says whether each engine's node is Ready. A run with
+        no record yet writes nothing, and a status the ConfigMap already holds is not written
+        again."""
         if not (self.directory / run_record.RECORD).is_file():
             return None
         record = run_record.read(self.directory)
         local = self.directory / deployment_status.LOCAL_NAME
         previous = _json(local) if local.is_file() else None
+        cluster = self.cluster()
+        nodes = EngineNodes.read(lambda name: cluster.get(NODE, name), self.env)
         status = deployment_status.build(
             record,
             self.directory,
@@ -3491,6 +3629,7 @@ fi
             fleet_name,
             TARGET,
             previous,
+            engine_nodes=nodes.rows(),
         )
         if status != previous:
             staged = local.with_name(local.name + ".tmp")
@@ -3498,7 +3637,6 @@ fi
             _private(staged, status)
             staged.replace(local)
         desired = kubernetes_objects.deployment_status(self.fleet(), status)
-        cluster = self.cluster()
         live = cluster.get(CONFIG_MAP, kubernetes_objects.DEPLOYMENT_STATUS)
         if live is None or live.get("data") != desired["data"]:
             self.apply(cluster, desired)

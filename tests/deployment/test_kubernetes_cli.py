@@ -532,6 +532,14 @@ class PlanTests(WorkstationTest):
         self.assertTrue(all(row["runs"] for row in result["data"]["stages"]))
         self.assertFalse(self.run_dir.exists())
 
+    def test_plan_warns_that_two_engines_on_two_nodes_do_not_survive_a_node_loss(self):
+        code, result, _ = self.deploy("plan")
+        self.assertEqual(code, 0, result)
+        [note] = [note for note in result["data"]["notes"] if "node loss" in note]
+        nodes = [entry["node"] for entry in self.fleet_template["spec"]["engines"]["nodes"]]
+        self.assertIn(f"losing node {nodes[0]} (engine-1) leaves 1 engine", note)
+        self.assertIn("Keep at least 2 engines off any one node", note)
+
     def test_plan_reruns_only_what_an_slo_edit_reruns(self):
         self.assertEqual(self.deploy("run")[0], 0)
         jobs = len(self.store.live(JOB, NAMESPACE))

@@ -196,7 +196,7 @@ On a cluster, the [`NarwhalFleet`](../deploy/NarwhalFleet.md) holds the deployme
 | `NARWHAL_CALIBRATION_INPUT_TOKENS`, `NARWHAL_CALIBRATION_SAMPLES`, `NARWHAL_CALIBRATION_OBSERVATION_TIMEOUT_S` | `calibration.inputTokens`, `samples` and `observationTimeoutS` |
 | `NARWHAL_FABRIC_PROMPT_TOKENS`, `NARWHAL_FABRIC_HANDOFFS_PER_S`, `NARWHAL_FABRIC_BURST`, `NARWHAL_FABRIC_TRANSFER_BUDGET_S`, `NARWHAL_FABRIC_HEADROOM` | `fabric.workload.promptTokens`, `handoffsPerS`, `burst`, `transferBudgetS` and `headroom` |
 | `NARWHAL_FABRIC_TEST_PORT` | `fabric.testPort` |
-| `NARWHAL_KUBERNETES_ROUTERS`, `NARWHAL_KUBERNETES_HAPROXY` | `routers` and `haproxy`, each as one JSON object |
+| `NARWHAL_KUBERNETES_ROUTERS`, `NARWHAL_KUBERNETES_HAPROXY` | `routers` and `haproxy`, each as one JSON object, `{}` or unset for their defaults |
 | `NARWHAL_KUBERNETES_CONTROL_TOKEN_SECRET` | `controlTokenSecret`, from `<secret name>/<key>` |
 | `NARWHAL_STAGE_TIMEOUT_SECONDS`, `NARWHAL_STAGE_<STAGE>_TIMEOUT_SECONDS` | `timeouts.defaultSeconds` and `timeouts.stages.<stage>` |
 | Any other engine or launch input, such as `NARWHAL_ENGINE_BACKEND` or `NARWHAL_TRANSFER_TRANSPORT` | One `engines.launch` entry each |
