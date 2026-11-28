@@ -215,7 +215,8 @@ def _engine_records(run: Path, *, every_attempt: bool) -> list[dict]:
 
     The native launcher records each engine before its health checks, failures included. An
     engine's newest launch directory names its current process; `every_attempt` adds the
-    processes of its earlier launch directories in the run.
+    processes of its earlier launch directories in the run. A run that 0.13.0 started has no
+    launch directories and records each engine in `engine-<n>/native-process.json`.
     """
     from . import launch
 
@@ -225,6 +226,11 @@ def _engine_records(run: Path, *, every_attempt: bool) -> list[dict]:
             path = directory / "native-process.json"
             if path.exists():
                 records.append({"name": engine, "identity": _read_identity(path)})
+    if not (run / launch.RECORD).exists():
+        records.extend(
+            {"name": path.parent.name, "identity": _read_identity(path)}
+            for path in sorted(run.glob("engine-*/native-process.json"))
+        )
     return records
 
 
@@ -344,6 +350,8 @@ def up(root: Path, alongside: bool = False) -> dict:
         if not resuming and phase != "stopped":
             raise ValueError("the fleet is already up; run narwhal dev down to stop it")
         spec = read(root / "template.json")
+        # An exported token the router would refuse stops up before any stage starts.
+        launch.router_token(root)
         ports = _launch_checks(root, config, spec)
         if previous is not None and resuming:
             run = Path(previous["run"])

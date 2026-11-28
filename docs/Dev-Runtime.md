@@ -256,7 +256,7 @@ The engines of an instance are `n1` to `n<count>`, and the router listens at `ht
     NARWHAL_ROUTER_TOKEN=$(cat "$instance/router-token")
     ```
 
-    The instance's router takes its [control token](HTTP-API.md#control-token) from `NARWHAL_ROUTER_TOKEN` when `up` runs with one set, and otherwise from `router-token` in the instance directory, which `up` writes once at mode 0600. With a token of your own exported, use it instead.
+    The instance's router takes its [control token](HTTP-API.md#control-token) from `NARWHAL_ROUTER_TOKEN` when `up` runs with one set, and otherwise from `router-token` in the instance directory, which `up` writes once at mode 0600. `up` refuses a set `NARWHAL_ROUTER_TOKEN` that is not a valid token. With a token of your own exported when `up` ran, keep it and leave out the `NARWHAL_ROUTER_TOKEN=` line: the `router-token` file is then missing or holds another token.
 
 2. Save the engine's entry from the run's fleet file:
 

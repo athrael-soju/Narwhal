@@ -473,3 +473,15 @@ class RouterTokenTests(unittest.TestCase):
                 self.assertRaisesRegex(ValueError, "32 random bytes"),
             ):
                 launch.router_token(root)
+
+    def test_an_exported_token_that_is_too_short_is_refused_by_name(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / launch.ROUTER_TOKEN_FILE).write_text(CONTROL_TOKEN + "\n")
+            with (
+                patch.dict(os.environ, {ROUTER_TOKEN_ENV: "short"}),
+                self.assertRaisesRegex(
+                    ValueError, f"{ROUTER_TOKEN_ENV} must hold.*32 random bytes"
+                ),
+            ):
+                launch.router_token(root)

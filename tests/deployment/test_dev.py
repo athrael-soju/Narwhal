@@ -986,6 +986,37 @@ class DevTests(unittest.TestCase):
         self.assertEqual(lifecycle.down(self.root)["status"], "stopped")
         self.assertIsNone(process.poll())
 
+    def test_up_refuses_an_exported_router_token_before_any_stage(self):
+        self.initialize()
+        command = MagicMock()
+        with (
+            contextlib.ExitStack() as stack,
+            patch.dict(os.environ, {"NARWHAL_ROUTER_TOKEN": "short"}),
+            self.assertRaisesRegex(ValueError, "NARWHAL_ROUTER_TOKEN must hold"),
+        ):
+            stubbed_launch(stack, command)
+            lifecycle.up(self.root)
+        command.assert_not_called()
+        self.assertFalse((self.root / "lifecycle.json").exists())
+
+    def test_status_and_down_find_an_engine_that_0_13_0_recorded(self):
+        # 0.13.0 recorded each engine only in run/engine-<n>/native-process.json.
+        self.initialize()
+        process = self.child()
+        run = self.root / "run-0130"
+        (run / "engine-1").mkdir(parents=True)
+        lifecycle.write(
+            run / "engine-1" / "native-process.json",
+            lifecycle.native_engine.process_identity(process.pid),
+        )
+        lifecycle.write(
+            self.root / "lifecycle.json", {"phase": "launched", "run": str(run), "processes": []}
+        )
+        self.assertIn("engine-1", lifecycle.status(self.root)["processes"])
+        self.assertEqual(lifecycle.down(self.root)["status"], "stopped")
+        process.wait(timeout=5)
+        self.assertIsNotNone(process.returncode)
+
     def test_down_waits_for_workers_after_the_leader_exits(self):
         self.initialize()
         with process_group_with_worker() as (leader, _):
