@@ -351,8 +351,8 @@ class Fleet:
     `engine_account` is the engines' ServiceAccount, which the chart makes. `rdma_resource` and
     `model_volume` are the engines' RDMA resource name and model volume source, which fabric
     and discovery gates use. `run_as_user` and `run_as_group` are the non-root IDs the routers
-    and the gates that read the sidecars' evidence run as, the chart's `controller.runAsUser`
-    and `runAsGroup`.
+    and every gate in the Narwhal image run as, the chart's `controller.runAsUser` and
+    `runAsGroup`, never the image's own user.
     """
 
     owner: Owner
@@ -548,10 +548,11 @@ class GateJob:
     gate sees no other part of the volume. Only a gate in the controller's own image mounts
     one: a fabric gate runs the third-party fabric image and a discovery gate the engine image,
     so each mounts only its keep directory, and a fabric gate keeps no capability but IPC_LOCK.
-    An `evidence` gate, one that copies or verifies an attestation sidecar's published
-    attempt, runs as the fleet's `run_as_user` and `run_as_group`: the sidecar's primary group
-    is that group, and shares the attempt with it. A primary group reaches storage that ignores
-    a client's supplementary groups, as an NFS server started with `--manage-gids` does.
+    Every gate in the Narwhal image runs as the fleet's `run_as_user` and `run_as_group`, the
+    controller's, and never as the image's own user, which another user may be given. The
+    attestation sidecars' primary group is that group, and they share their published attempts
+    with it. A primary group reaches storage that ignores a client's supplementary groups, as
+    an NFS server started with `--manage-gids` does.
     """
 
     name: str
@@ -570,7 +571,6 @@ class GateJob:
     service_account: bool = False
     run: str | None = None
     state: Mapping[str, bool] = field(default_factory=dict)
-    evidence: bool = False
 
     def __post_init__(self) -> None:
         _name(self.name, "a Job's name", DNS_LABEL)
@@ -627,10 +627,6 @@ class GateJob:
         if self.state and (self.image is not None or self.kind.startswith("fabric-")):
             raise ValueError(
                 f"{self.name}: only a gate in the controller's own image mounts the state volume"
-            )
-        if self.evidence and not self.state:
-            raise ValueError(
-                f"{self.name}: only a gate that mounts the state volume reads evidence"
             )
 
 
@@ -714,8 +710,9 @@ def job(fleet: Fleet, gate: GateJob) -> dict[str, Any]:
         # The chart's admission policy refuses a pod outside the engines without a seccomp filter.
         "securityContext": {"seccompProfile": {"type": RUNTIME_DEFAULT}},
     }
-    if gate.evidence:
-        # The attestation sidecars share their published attempts with this primary group.
+    if not fabric and gate.image is None:
+        # A gate in the Narwhal image runs as the controller's user and group, the group the
+        # attestation sidecars share their published attempts with, whatever the image sets.
         spec["securityContext"].update(
             runAsUser=fleet.run_as_user, runAsGroup=fleet.run_as_group, runAsNonRoot=True
         )

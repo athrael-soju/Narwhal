@@ -108,7 +108,7 @@
       "type": "integer",
       "minimum": 1,
       "maximum": 2147483647,
-      "description": "The non-root user each engine pod's attestation sidecar runs as, other than controller.runAsUser"
+      "description": "The non-root user each engine pod's attestation sidecar runs as, other than controller.runAsUser and 10001, the Narwhal image's own user"
     },
     "directEngines": {
       "type": "object",

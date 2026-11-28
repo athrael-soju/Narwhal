@@ -212,6 +212,27 @@ def without_state_root(document: dict) -> dict:
     return document
 
 
+# The chart's gates ran as the Narwhal image's own user. The builders pin each gate in that
+# image to the controller's user and group, which `GateTests` checks.
+RUN_AS = ("runAsUser", "runAsGroup", "runAsNonRoot")
+
+
+def without_run_as(document: dict, target: Fleet) -> dict:
+    """A Job without the builders' pin of its pod to `target`'s user and group."""
+    document = copy.deepcopy(document)
+    if document["kind"] == "Job":
+        context = template(document)["securityContext"]
+        if "runAsUser" in context:
+            assert [context[key] for key in RUN_AS] == [
+                target.run_as_user,
+                target.run_as_group,
+                True,
+            ], context
+            for key in RUN_AS:
+                del context[key]
+    return document
+
+
 def by_name(documents: list[dict]) -> dict[tuple[str, str], dict]:
     return {(d["kind"], d["metadata"]["name"]): d for d in documents}
 
@@ -242,7 +263,8 @@ class GoldenTests(unittest.TestCase):
         self.assertEqual(sorted(built), sorted(rendered))
         for key, document in rendered.items():
             with self.subTest(kind=key[0], name=key[1]):
-                ours, chart = spec_only(built[key]), spec_only(without_state_root(document))
+                ours = spec_only(without_run_as(built[key], fleet()))
+                chart = spec_only(without_state_root(document))
                 self.assertEqual(ours, without_state_root(ours))
                 if key[1] in MOVED_KEY:
                     # The chart gave the key to prepare, whose launch checks read it; the
@@ -276,7 +298,10 @@ class GoldenTests(unittest.TestCase):
         self.assertEqual(sorted(built), sorted(rendered))
         for key, document in rendered.items():
             with self.subTest(name=key[1]):
-                self.assertEqual(spec_only(built[key]), spec_only(without_state_root(document)))
+                self.assertEqual(
+                    spec_only(without_run_as(built[key], bare)),
+                    spec_only(without_state_root(document)),
+                )
 
     def test_selectors_keep_the_charts_labels_except_the_release(self):
         rendered = by_name(GOLDEN["rendered"])
@@ -539,25 +564,31 @@ class GateTests(unittest.TestCase):
         self.assertEqual([expand(part, defined) for part in container["command"]][-1], script)
         self.assertEqual(defined["PRICE"], "$$5 $(NARWHAL_GATE_KEEP)")
 
-    def test_an_evidence_gate_reads_through_its_primary_group_not_a_supplementary_one(self):
-        # Storage that ignores a client's supplementary groups, as an NFS server started with
-        # --manage-gids does, still honours the primary group the sidecars share with.
-        pod = {"engines/engine-1/" + "1" * 8: False}
+    def test_every_narwhal_image_gate_runs_as_the_controllers_user_and_group(self):
+        # Not the image's own user, which may be the sidecars' or any other: the sidecars share
+        # their published attempts with this primary group, which storage that ignores a
+        # client's supplementary groups, as an NFS server started with --manage-gids, honours.
         custom = dataclasses.replace(fleet(), run_as_user=2000, run_as_group=3000)
-        spec = template(objects.job(custom, gate(entry("state-1"), state=pod, evidence=True)))
-        self.assertEqual(
-            spec["securityContext"],
-            {
-                "seccompProfile": {"type": "RuntimeDefault"},
-                "runAsUser": 2000,
-                "runAsGroup": 3000,
-                "runAsNonRoot": True,
-            },
-        )
-        plain = template(objects.job(custom, gate(entry("state-1"), state=pod)))
-        self.assertEqual(plain["securityContext"], {"seccompProfile": {"type": "RuntimeDefault"}})
-        with self.assertRaisesRegex(ValueError, "only a gate that mounts the state volume"):
-            gate(entry("state-1"), evidence=True)
+        pinned = {
+            "seccompProfile": {"type": "RuntimeDefault"},
+            "runAsUser": 2000,
+            "runAsGroup": 3000,
+            "runAsNonRoot": True,
+        }
+        for item in INPUTS["gates"]:
+            built = gate(item)
+            spec = template(objects.job(custom, built))
+            narwhal = not built.kind.startswith("fabric-") and built.image is None
+            with self.subTest(item["name"]):
+                self.assertNotIn("supplementalGroups", spec["securityContext"])
+                if narwhal:
+                    self.assertEqual(spec["containers"][0]["image"], custom.narwhal_image)
+                    self.assertEqual(spec["securityContext"], pinned)
+                else:
+                    self.assertNotIn("runAsUser", spec["securityContext"])
+        pod = {"engines/engine-1/" + "1" * 8: False}
+        state = template(objects.job(custom, gate(entry("state-1"), state=pod)))
+        self.assertEqual(state["securityContext"], pinned)
 
     def test_the_runners_gates_get_their_inputs_node_and_identity(self):
         jobs = self.jobs()
@@ -610,9 +641,7 @@ class GateTests(unittest.TestCase):
         # The chart's admission policy refuses a pod outside the engines without one.
         pods = [*self.jobs().values(), template(objects.haproxy(fleet())[1])]
         for spec in pods:
-            self.assertEqual(
-                spec["securityContext"], {"seccompProfile": {"type": "RuntimeDefault"}}
-            )
+            self.assertEqual(spec["securityContext"]["seccompProfile"], {"type": "RuntimeDefault"})
 
     def test_only_a_sidecar_verify_job_gets_a_token(self):
         for name, spec in self.jobs().items():

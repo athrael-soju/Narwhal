@@ -88,7 +88,7 @@ Keep a filled values file in the ignored `config/helm/` directory. `values.schem
 | `state.claimName`, `state.storageClassName`, `state.size` | The state claim, default `narwhal-state`, and its ReadWriteMany storage class and size |
 | `haproxy.clusterDomain` | The cluster's DNS domain in the addresses Prometheus scrapes, default `cluster.local` |
 | `modelVolumeSources`, `modelHostPathPrefixes`, `modelNfsServers`, `modelCsiDrivers` | The model volume allow-lists, under [Who may write the fleet](#who-may-write-the-fleet) |
-| `sidecarUser` | The non-root user each engine pod's attestation sidecar runs as, 10002 by default. It must differ from `controller.runAsUser`. The sidecar's primary group is `controller.runAsGroup`, the group of the gate Jobs that read its published attestation. The controller passes both to the engine pods |
+| `sidecarUser` | The non-root user each engine pod's attestation sidecar runs as, 10002 by default. It must differ from `controller.runAsUser` and from 10001, the Narwhal image's own user. The sidecar's primary group is `controller.runAsGroup`, which the controller, the routers and every gate Job in the Narwhal image run with, and it shares its published attestation with that group. The controller passes both to the engine pods |
 | `runtimeClassNames` | The RuntimeClasses a pod in the namespace may name, such as `["nvidia"]`. Empty by default, which allows only the default runtime |
 | `networkPolicy.enabled` | Admit connections to the routers only from HAProxy, the gate Jobs, the other router and Prometheus, default `true` |
 | `networkPolicy.monitoring` | More NetworkPolicy peers that may reach the routers, such as a cluster Prometheus's namespace |

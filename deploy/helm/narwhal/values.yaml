@@ -22,8 +22,9 @@ controller:
 
 # The non-root user each engine pod's attestation sidecar runs as. The engine runs as root
 # with only IPC_LOCK, so it can neither read the sidecar's token nor rewrite its evidence. It
-# must differ from controller.runAsUser; the sidecar's primary group is controller.runAsGroup,
-# which it shares its published attestation with.
+# must differ from controller.runAsUser and from 10001, the Narwhal image's own user; the
+# sidecar's primary group is controller.runAsGroup, which it shares its published attestation
+# with, and which the controller, the routers and the gate Jobs run with.
 sidecarUser: 10002
 
 # The NarwhalFleet the chart installs, as its spec; `kubectl explain narwhalfleet.spec` describes

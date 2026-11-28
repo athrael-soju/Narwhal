@@ -210,16 +210,19 @@ def run_as(env: Mapping[str, str]) -> tuple[int, int]:
 def sidecar_user(env: Mapping[str, str]) -> int:
     """The non-root user the attestation sidecar runs as, `DEFAULT_SIDECAR_USER` unless set.
 
-    It may not be the user the controller and its gate Jobs run as: that user would read the
-    sidecar's private files, such as an attempt kept private for holding a credential, and
-    could rewrite its evidence.
+    It may be no user another Narwhal process runs as: neither `NARWHAL_KUBERNETES_RUN_AS_USER`,
+    which the controller, the routers and every gate in the Narwhal image run as, nor the
+    image's own user, `DEFAULT_RUN_AS`. That user would read the sidecar's private files, such
+    as an attempt kept private for holding a credential, and could rewrite its evidence. The
+    engine and runtime-check containers run as root, which a non-root sidecar never is.
     """
     user = _non_root(env, SIDECAR_USER_ENV, DEFAULT_SIDECAR_USER, "user")
-    if user == run_as(env)[0]:
+    taken = {run_as(env)[0]: RUN_AS_USER_ENV, DEFAULT_RUN_AS: "the Narwhal image's own user"}
+    if user in taken:
         raise ValueError(
-            f"set {SIDECAR_USER_ENV} to a user other than {RUN_AS_USER_ENV}, {user}: the "
-            "controller and its gate Jobs run as that user, and would read the attestation "
-            "sidecar's private files"
+            f"set {SIDECAR_USER_ENV} to a user other than {user}, {taken[user]}: the "
+            "controller, the routers and the gate Jobs run as a Narwhal user, which would "
+            "read the attestation sidecar's private files"
         )
     return user
 

@@ -210,6 +210,11 @@ class KubernetesLaunchTests(unittest.TestCase):
         for env in (
             {kubernetes.SIDECAR_USER_ENV: str(kubernetes.DEFAULT_RUN_AS)},
             {kubernetes.SIDECAR_USER_ENV: "20001", kubernetes.RUN_AS_USER_ENV: "20001"},
+            # The Narwhal image's own user, though the controller runs as another.
+            {
+                kubernetes.SIDECAR_USER_ENV: str(kubernetes.DEFAULT_RUN_AS),
+                kubernetes.RUN_AS_USER_ENV: "20000",
+            },
         ):
             with self.subTest(env), self.assertRaisesRegex(ValueError, "a user other than"):
                 kubernetes.sidecar_user(env)

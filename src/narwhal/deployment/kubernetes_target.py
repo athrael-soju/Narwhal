@@ -716,8 +716,6 @@ class Gate:
     plain: bool = False
     # The directories of the state volume the gate mounts, by path, and whether it writes each.
     state: Mapping[str, bool] = field(default_factory=dict)
-    # Whether it reads an attestation sidecar's published attempt, with the sidecar's group.
-    evidence: bool = False
 
 
 @dataclass(frozen=True)
@@ -1943,7 +1941,6 @@ class KubernetesDeployment:
             service_account=gate.service_account,
             run=run,
             state=dict(gate.state),
-            evidence=gate.evidence,
         )
 
     def start_gates(
@@ -2913,8 +2910,6 @@ fi
             script,
             {f"{into}/": "/tmp/narwhal-published"},
             state={_on_state(self._pod_dir(role, identity["pod_uid"])): False},
-            # The sidecar shares its published attempt with this Job's primary group alone.
-            evidence=True,
         )
 
     def cache_capture(self, context: StageContext) -> Outcome:
@@ -3153,7 +3148,6 @@ fi
                 _on_state(self._launch_dir(role, identity["pod_uid"])): False,
                 _on_state(self._pod_dir(role, identity["pod_uid"])): False,
             },
-            evidence=True,
         )
 
     # The fleet: finalize, profile, calibrate, limits, preflight.

@@ -2458,30 +2458,40 @@ class WalkthroughTests(KubernetesTest):
         for name in self.rig.files(entry):
             self.assertEqual((local / name).stat().st_mode & 0o777, 0o644, name)
 
-    def test_only_the_gates_that_read_a_sidecars_attempt_run_with_its_primary_group(self):
-        # Storage that ignores a client's supplementary groups, as an NFS server started with
-        # --manage-gids does, honours the primary group the sidecar shares its attempt with.
+    def test_every_narwhal_image_gate_runs_as_the_controllers_user_and_group(self):
+        # The sidecars share their published attempts with that primary group, which storage
+        # that ignores a client's supplementary groups, as an NFS server started with
+        # --manage-gids does, honours. No gate runs as the image's own user.
         groups = {}
         for name, job in self.rig.jobs.items():
-            context = job["job"]["spec"]["template"]["spec"].get("securityContext") or {}
-            groups[name] = (job["entry"], context)
-        readers = {
-            entry["name"]
-            for entry, _ in groups.values()
-            if entry["kind"] == "sidecar-verify"
-            or (entry["kind"] == "state" and "/fleet-limits/" not in entry["keep"])
-        }
-        self.assertTrue(readers)
+            spec = job["job"]["spec"]["template"]["spec"]
+            groups[name] = (job["entry"], spec.get("securityContext") or {}, spec)
         user, group = launch_kubernetes.run_as(self.rig.env)
         sidecar = launch_kubernetes.sidecar_user(self.rig.env)
-        # The sidecar's own user stays apart from the readers', so its private files stay so.
-        self.assertNotEqual(sidecar, user)
-        for name, (_entry, context) in groups.items():
+        self.assertNotIn(sidecar, (user, launch_kubernetes.DEFAULT_RUN_AS))
+        narwhal = set()
+        for name, (entry, context, spec) in groups.items():
+            image = spec["containers"][0]["image"]
             with self.subTest(name):
                 self.assertNotIn("supplementalGroups", context)
-                held = (context.get("runAsUser"), context.get("runAsGroup"))
-                self.assertEqual(held, (user, group) if name in readers else (None, None))
-        for entry, _ in groups.values():
+                if image == self.rig.env[kubernetes_target.SIDECAR_IMAGE_ENV]:
+                    narwhal.add(entry["kind"])
+                    self.assertEqual(
+                        (context.get("runAsUser"), context.get("runAsGroup")), (user, group)
+                    )
+                else:
+                    # A fabric or discovery gate runs a third-party image, and mounts no
+                    # sidecar's directory.
+                    self.assertNotIn("runAsUser", context)
+                    self.assertFalse(
+                        any(
+                            "/engines/" in m.get("subPath", "")
+                            for m in spec["containers"][0]["volumeMounts"]
+                            if m["mountPath"] != "/narwhal-keep"
+                        )
+                    )
+        self.assertTrue({"sidecar-verify", "state", "engine-check"} <= narwhal, narwhal)
+        for entry, *_ in groups.values():
             if entry["kind"] == "sidecar-verify":
                 # It keeps its check in its own scratch directory, and writes no pod directory.
                 self.assertIn("--into /tmp/narwhal-checks", self.script(entry))
