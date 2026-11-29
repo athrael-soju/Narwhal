@@ -370,10 +370,14 @@ class WitnessPairTests(unittest.TestCase):
         self.assertFalse(self.serves("a") or self.serves("b"))
         self.start_witness()
         restarted = time.monotonic()
-        # The fenced primary stays fenced; the standby claims once the witness's copy of the
-        # primary's lease, kept one TTL from its start, expires.
-        took = self.wait_for_takeover("b", restarted)
-        self.assertGreaterEqual(took, TTL_S - 0.5)
+        # The witness keeps the primary's lease one TTL from its start, so the fenced primary
+        # claims its own epoch again and serves, and the standby never does.
+        took = self.wait_for_takeover("a", restarted)
+        self.assertLess(took, TTL_S)
+        time.sleep(2 * TTL_S)
+        self.assertTrue(self.sampler.serving_since("a", restarted + took))
+        self.assertIsNone(self.sampler.first("b", restarted))
+        self.assertIn("serves again", self.processes.log("a"))
 
     # Partitions.
 

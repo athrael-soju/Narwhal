@@ -90,11 +90,17 @@ async def lease_renew_loop(
     A renewal runs in a worker thread, so a slow lease store never stalls serving. The router's
     fence does not wait for it: `valid()` lapses on the lease's own deadline.
 
-    A fenced router never controls the fleet again in this process: its scheduler, lifecycle
-    and recovery state are what it had as the holder, which a standby's takeover does not
-    rebuild. Once the lease store answers a read again, so that a new process can rejoin the
-    pair, the router sets `exit_status` to `LEASE_LOST_EXIT` and calls `on_lost`, which stops
-    the server. The kubelet or systemd starts it again, as the standby of its peer.
+    A renewal that does not land before the renew deadline, as when the lease store stalls,
+    fences the router. Once the store answers a read again, the router claims the lease. When
+    the store still holds this router's own epoch, no other router controlled the fleet in
+    between, so its scheduler, lifecycle and recovery state are still the fleet's, and it
+    serves again at that epoch.
+
+    Otherwise another router may have controlled the fleet, and a fenced router never controls
+    it again in this process: its state is what it had as the holder, which a standby's
+    takeover does not rebuild. It releases a new epoch its claim took, sets `exit_status` to
+    `LEASE_LOST_EXIT` and calls `on_lost`, which stops the server. The kubelet or systemd starts
+    it again, as the standby of its peer.
     """
     lease = router.lease
     if lease is None:
@@ -111,11 +117,25 @@ async def lease_renew_loop(
             router.lease_epoch = lease.epoch
             router.lease_holder = lease.holder
             continue
+        epoch = lease.epoch
         router.standby = True
         router.lease_lost = True
         router.failover_blocked = "lease renewal failed"
-        log.error("router fenced: lease renewal failed for epoch %d", lease.epoch)
-        await _lease_store_answers(lease, interval_s)
+        log.error("router fenced: lease renewal failed for epoch %d", epoch)
+        kept = None
+        while kept is None:
+            await _lease_store_answers(lease, interval_s)
+            kept = await _kept(lease, epoch)
+        if kept:
+            router.lease_lost = False
+            router.failover_blocked = ""
+            router.standby = False
+            log.warning(
+                "router fenced at epoch %d serves again: the lease store answers again and "
+                "still holds this router's epoch, so no other router controlled the fleet",
+                epoch,
+            )
+            continue
         router.exit_status = LEASE_LOST_EXIT
         log.error(
             "router fenced at epoch %d: the lease store answers again; exiting with status %d "
@@ -128,11 +148,30 @@ async def lease_renew_loop(
         return
 
 
+async def _kept(lease: RouterLease, epoch: int) -> bool | None:
+    """Claim the lease again after a fence at `epoch`, and return whether the claim kept that
+    very epoch: the store still held this router's own lease, so no other router held it. A
+    claim that took a new epoch is released, since the holders between are unknown. A claim
+    the store did not answer returns None, to wait for the store again."""
+    try:
+        claimed = await asyncio.to_thread(lease.claim)
+    except (LeaseError, OSError) as exc:
+        log.warning("router fenced: the claim of its own lease failed: %s", exc)
+        return None
+    if claimed and lease.epoch == epoch:
+        return True
+    if claimed:
+        await asyncio.to_thread(lease.release)
+    return False
+
+
 async def _lease_store_answers(lease: RouterLease, interval_s: float) -> None:
-    """Return once a read of the lease succeeds, trying again with backoff from `interval_s`
-    to `STORE_RETRY_MAX_S` between reads."""
+    """Return once a read of the lease succeeds, trying again every `interval_s` for the
+    lease's lifetime, while the store may still hold this router's epoch, and then with
+    backoff to `STORE_RETRY_MAX_S` between reads."""
     delay = interval_s
     waiting = False
+    steady_until = time.monotonic() + float(getattr(lease, "ttl_s", 0.0))
     while True:
         try:
             await asyncio.to_thread(lease.read)
@@ -143,7 +182,8 @@ async def _lease_store_answers(lease: RouterLease, interval_s: float) -> None:
         else:
             return
         await asyncio.sleep(delay)
-        delay = min(delay * 2, max(interval_s, STORE_RETRY_MAX_S))
+        if time.monotonic() >= steady_until:
+            delay = min(delay * 2, max(interval_s, STORE_RETRY_MAX_S))
 
 
 def _fresh(doc: dict[str, Any] | None, max_age_s: float) -> bool:
@@ -326,7 +366,7 @@ async def _shadow(
                     # Shadowing resumed, so the standby can take over again.
                     router.failover_blocked = transient = ""
                 with contextlib.suppress(OSError):
-                    handoff_state.write(router.cfg.state_path, doc)
+                    await handoff_state.publish(router, doc)
 
             if misses >= takeover_after:
                 fresh_handoff = _fresh(doc, max_handoff_age_s)

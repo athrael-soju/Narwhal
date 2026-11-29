@@ -1,8 +1,10 @@
 """Check handoff restoration and journal persistence under storage failures."""
 
+import asyncio
 import copy
 import json
 import tempfile
+import time
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -44,6 +46,39 @@ class HandoffTests(unittest.IsolatedAsyncioTestCase):
             state.write(self.path, {**self.doc, "run": "next"})
         self.assertEqual(self.path.read_bytes(), before)
         self.assertEqual(list(self.root.glob(".*.tmp")), [])
+
+    async def test_a_slow_disk_never_stalls_the_event_loop_or_reorders_handoffs(self):
+        # A new primary answered 429 "router saturated: loop lag 1.49s" while it wrote its
+        # handoff, with an fsync, on the event loop several times a second.
+        written = []
+        real = state.write
+
+        def slow(path, doc):
+            time.sleep(0.5)
+            real(path, doc)
+            written.append(doc["run"])
+
+        ticks = 0
+
+        async def ticking():
+            nonlocal ticks
+            while True:
+                await asyncio.sleep(0.01)
+                ticks += 1
+
+        ticker = asyncio.create_task(ticking())
+        with patch.object(state, "write", side_effect=slow):
+            await state.publish(self.router)
+        ticker.cancel()
+        self.assertGreater(ticks, 20)
+        self.assertEqual(state.load(self.router.cfg.state_path)["run"], self.doc["run"])
+        # A write the event loop took earlier never replaces a later one.
+        handoffs = state.writer(self.router)
+        early, late = handoffs.take(), handoffs.take()
+        handoffs.write(late, {**self.doc, "run": "late"})
+        handoffs.write(early, {**self.doc, "run": "early"})
+        self.assertEqual(state.load(self.router.cfg.state_path)["run"], "late")
+        self.assertEqual(written, [self.doc["run"]])
 
     def test_missing_and_torn_files_return_an_absent_handoff(self):
         """Read recovery treats missing, truncated and invalid-UTF8 files as absent."""

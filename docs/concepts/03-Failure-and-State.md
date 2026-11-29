@@ -158,7 +158,7 @@ An admitted request that fails transiently before it shows any output retries on
 
 ## Durable control-plane state
 
-Each monitoring pass writes a state handoff that records the membership snapshot, engine roles, ejections, lifecycle holds, inference-verification holds with their recorded producers, consolidation risk, counters, and the lease holder. The router replaces the handoff file atomically, so a failed write leaves the previous handoff in place.
+Each monitoring pass writes a state handoff that records the membership snapshot, engine roles, ejections, lifecycle holds, inference-verification holds with their recorded producers, consolidation risk, counters, and the lease holder. The router replaces the handoff file atomically, so a failed write leaves the previous handoff in place. It writes the pass's handoff in a worker thread, so a slow disk does not delay requests, and a later handoff is never replaced by an earlier one.
 
 `narwhal-serve --resume` applies a saved handoff when its schema and engine restart policy match the fleet. A saved [membership](../http-api/07-Handoff-and-Lifecycle.md#membership-in-the-handoff) at generation 1 or higher replaces the fleet file's engines. Without one, the router applies the handoff only if the handoff's engine list matches the fleet file's `engines`. With `engine_contract` configured, the handoff must also hold an accepted process identity for every engine it counts as available. Pinned engines take their configured roles, and saved ejections are probed for readmission at once. A saved inference suspect that another engine covers returns as an ejected engine due for a readmission probe. An engine whose readmission validation was running when the handoff was written resumes as `blocked`.
 

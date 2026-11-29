@@ -369,8 +369,8 @@ async def validate_readmission(
                 raise EngineError("decode", by_id[target].url, 502, "no tokens")
         except Exception as exc:
             detail = f"fabric {source}->{target}: {type(exc).__name__}: {exc}"
-            outcome.fail(source, detail)
-            outcome.fail(target, detail)
+            outcome.fail_fabric(source, detail)
+            outcome.fail_fabric(target, detail)
         else:
             outcome.ok(source, f"fabric produce to {target}")
             outcome.ok(target, f"fabric consume from {source}")

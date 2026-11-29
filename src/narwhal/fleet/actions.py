@@ -142,6 +142,8 @@ def engine_rows(found: Mapping[str, Any]) -> list[dict[str, Any]]:
                 "quarantined": iid in (state.get("quarantined") or []),
                 "leaving": iid in leaving,
                 "error": record.get("error") or None,
+                # Blocked until a new engine process replaces it.
+                "relaunch": bool(record.get("relaunch")),
             }
         )
     return rows
@@ -151,18 +153,29 @@ def differences(
     found: Mapping[str, Any], fleet_engines: Sequence[Mapping[str, Any]]
 ) -> list[dict[str, Any]]:
     """Each engine that differs from the fleet file: a fleet-file engine that is not a member,
-    one the router holds out of placement or ejects, and a member the file does not name."""
+    one the router holds out of placement, ejects or quarantines, and a member the file does
+    not name."""
     rows = {row["engine"]: row for row in engine_rows(found)}
     configured = [str(entry.get("iid")) for entry in fleet_engines]
-    found_rows = []
+    found_rows: list[dict[str, Any]] = []
     for iid in configured:
         row = rows.get(iid)
         if row is None:
             found_rows.append({"engine": iid, "difference": "not_a_member"})
         elif row["state"] != "active":
-            found_rows.append({"engine": iid, "difference": row["state"], "error": row["error"]})
+            found_rows.append(
+                {
+                    "engine": iid,
+                    "difference": row["state"],
+                    "error": row["error"],
+                    **({"relaunch": True} if row["relaunch"] else {}),
+                }
+            )
         elif row["ejected"]:
             found_rows.append({"engine": iid, "difference": "ejected", "error": row["error"]})
+        elif row["quarantined"]:
+            # Out of placement until the router's probe ejects it or its quarantine lapses.
+            found_rows.append({"engine": iid, "difference": "quarantined", "error": row["error"]})
     found_rows += [
         {"engine": iid, "difference": "not_in_fleet_file"} for iid in rows if iid not in configured
     ]

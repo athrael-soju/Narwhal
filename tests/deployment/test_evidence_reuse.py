@@ -15,7 +15,8 @@ from pathlib import Path
 from typing import Any
 
 from narwhal.contracts import ContractVersionError
-from narwhal.deployment import deploy, reuse, run_record
+from narwhal.deployment import cli as deploy_cli
+from narwhal.deployment import deploy, kubernetes_cli, reuse, run_record
 from narwhal.deployment.attestation_contract.document import planned_launch
 from narwhal.deployment.deploy_graph import CAPABILITIES, DEPLOY_GRAPH
 from narwhal.deployment.discovery import build_records, derive_hosts
@@ -28,6 +29,7 @@ from narwhal.deployment.runner import (
     Input,
     Outcome,
     Runner,
+    Spent,
     StageContext,
     StageFailed,
     StaticTopology,
@@ -313,6 +315,42 @@ class ReuseTests(unittest.TestCase):
         self.rig.calls.clear()
         again = self.rig.run("second", reuse_from="first")
         self.assertEqual([d.key for d in again.decisions if d.ran or d.reuse], [])
+
+    def test_a_pass_restarted_after_the_copy_still_reports_the_reuse(self):
+        # A spent launch restarts the pass after profile and calibrate were copied; the new
+        # pass finds both holding, and the run still says it reused them.
+        limits, spent = self.rig.limits, []
+
+        def spends_once(context: StageContext) -> Outcome:
+            if not spent:
+                spent.append(context.attempt)
+                raise Spent("link", "e1-to-e2", "it already started a transfer")
+            return limits(context)
+
+        self.rig.limits = spends_once
+        result = self.rig.run("second", reuse_from="first")
+        self.assertEqual(spent, [1])
+        found = decisions(result)
+        for stage in ("profile", "calibrate"):
+            self.assertFalse(found[stage].ran, stage)
+            self.assertTrue(found[stage].reuse is not None and found[stage].reuse.reusable, stage)
+        self.assertTrue(found["limits"].ran)
+
+    def test_a_cluster_run_names_the_evidence_its_fleet_reused(self):
+        # On Kubernetes the workstation follows the controller's run and reads its mirrored
+        # record, which says which stages copied an earlier run's evidence.
+        self.rig.run("second", reuse_from="first")
+        first = run_record.read(self.root / "first")["run_id"]
+        out = io.StringIO()
+        data = {"fleet": {"stage": "limits", "engines": "2/2"}}
+        followed = kubernetes_cli.Followed("ready", None)
+        with contextlib.redirect_stdout(out):
+            code = deploy_cli._followed(followed, data, self.root / "second", 60.0)
+        self.assertEqual(code, 0)
+        lines = out.getvalue().splitlines()
+        self.assertIn(f"profile: reuses run {first}'s evidence", lines)
+        self.assertIn(f"calibrate: reuses run {first}'s evidence", lines)
+        self.assertEqual(data["reused"], {"profile": first, "calibrate": first})
 
     def test_a_changed_host_fingerprint_reruns_both(self):
         self.rig.gpus["engine-2"] = [{"id": "0", "name": "GPU", "uuid": "GPU-replaced"}]

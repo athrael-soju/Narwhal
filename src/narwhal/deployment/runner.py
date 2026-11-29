@@ -323,6 +323,11 @@ class Decision:
     reuse: ReuseCheck | None = None
 
 
+def _copied(decision: Decision) -> bool:
+    """Whether the decision copied an earlier run's evidence for its stage."""
+    return decision.reuse is not None and decision.reuse.reusable
+
+
 @dataclass(frozen=True)
 class RunResult:
     run_id: str
@@ -752,10 +757,12 @@ class _Run:
                 with _held():
                     self.record.update(lock=None, updated_at=time.time())
                     run_record.write(self.directory, self.record)
-        # A restarted pass decides the stages again; each keeps the decision that ran it.
+        # A restarted pass decides the stages again; each keeps the decision that ran it, or
+        # copied an earlier run's evidence, over a later pass that found it holding.
         decided: dict[str, Decision] = {}
         for decision in self.decisions:
-            if decision.ran or not decided.get(decision.key, decision).ran:
+            earlier = decided.get(decision.key)
+            if decision.ran or earlier is None or not (earlier.ran or _copied(earlier)):
                 decided[decision.key] = decision
         return RunResult(
             self.record["run_id"], tuple(decided.values()), stale, stopped=self.stopped

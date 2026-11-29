@@ -465,6 +465,23 @@ class CaseTableTests(unittest.TestCase):
         self.assertTrue(pair.a.lease.claim())
         self.assertEqual(pair.a.lease.epoch, 1)
 
+    def test_a_primary_fenced_inside_the_witness_ttl_keeps_its_epoch_and_a_later_one_not(self):
+        # After a fence, the router claims again: the same epoch means no other router held
+        # the lease, and the router serves again; a new epoch makes it release and exit.
+        for since, kept in ((TTL - MARGIN / 2, True), (TTL + 1.0, False)):
+            with self.subTest(since_last_renewal=since):
+                pair = self.pair()
+                epoch = pair.a.lease.epoch
+                pair.b.alive = False
+                pair.a.link.cut = True
+                pair.run(30.0, until=lambda pair=pair: pair.a.fenced)
+                self.assertTrue(pair.a.fenced)
+                assert pair.a.last_renewal is not None
+                pair.run(pair.a.last_renewal + since - pair.real.now)
+                pair.a.link.cut = False
+                self.assertTrue(pair.a.lease.claim())
+                self.assertEqual(pair.a.lease.epoch == epoch, kept, pair.events)
+
     def test_a_lost_renewal_reply_keeps_the_last_deadline(self):
         pair = self.pair()
         before = pair.a.lease._valid_until

@@ -67,6 +67,7 @@ from .verification import SuspectVerifier
 
 if TYPE_CHECKING:
     from ...runtime.lease import RouterLease
+    from ...runtime.state import HandoffWriter
 
 log = logging.getLogger("narwhal.router")
 
@@ -100,11 +101,14 @@ class NarwhalRouter:
         self.lease: RouterLease | None = None
         self.lease_epoch = 0
         self.lease_holder = ""
-        # Set once a renewal of the lease this process held failed. Only a new process may
-        # control the fleet again, so the router exits with `exit_status` once it can reach the
-        # lease store, and its supervisor starts it again as the standby.
+        # Set while a renewal of the lease this process held failed. Once it can reach the lease
+        # store, the router serves again when the store still holds its epoch; otherwise only a
+        # new process may control the fleet, so it exits with `exit_status` and its supervisor
+        # starts it again as the standby.
         self.lease_lost = False
         self.exit_status = 0
+        # Orders the handoffs the router writes from its event loop and worker threads.
+        self.handoff_writer: HandoffWriter | None = None
         self._failover_blocked = ""
         self._lifecycle_blocked = ""
         self.first_token_calibration = CalibrationCheck("uncalibrated")

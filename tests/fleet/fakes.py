@@ -33,6 +33,10 @@ class Fleet:
         self.states = dict.fromkeys(self.members, "active")
         self.errors: dict[str, str] = {}
         self.ejected: set[str] = set()
+        # Engines the breaker holds out of placement before its probe ejects them.
+        self.quarantined: set[str] = set()
+        # Blocked engines the router reports need a new process.
+        self.relaunch: set[str] = set()
         self.generation = 1
         # Lifecycle reads that leave a draining engine draining, and the state it ends in.
         self.drain_reads = 0
@@ -63,9 +67,12 @@ class Router:
                 state = fleet.states[iid] = fleet.drain_to
             engines[iid] = {
                 "state": state,
-                "accepts_new": state == "active" and iid not in fleet.ejected,
+                "accepts_new": state == "active"
+                and iid not in fleet.ejected
+                and iid not in fleet.quarantined,
                 "error": fleet.errors.get(iid, ""),
                 "checks": [],
+                "relaunch": iid in fleet.relaunch,
             }
         return {
             "router": {"controls_fleet": self.controls, "ready": self.controls},
@@ -83,7 +90,7 @@ class Router:
             "pools": pools,
             "ejected": sorted(fleet.ejected),
             "draining": sorted(i for i, s in fleet.states.items() if s != "active"),
-            "quarantined": [],
+            "quarantined": sorted(fleet.quarantined),
         }
 
     def membership(self, join: dict[str, Any] | None = None, error: str = "") -> dict[str, Any]:

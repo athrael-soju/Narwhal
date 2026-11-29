@@ -47,6 +47,11 @@ class LifecycleManager:
         # Engines a failed automatic recovery holds out, by when the router tries again. A
         # takeover starts each engine's schedule from the first wait.
         self.retries: dict[str, RecoveryRetry] = {}
+        # Blocked engines whose last validation, under the process the router had accepted,
+        # failed only the KV transfers with their peers. A peer that dropped the engine's
+        # transfer agent, as after a freeze longer than the transport's timeout, keeps failing
+        # them until a new engine process registers a new agent. A takeover finds them again.
+        self.relaunch: set[str] = set()
 
     def begin(
         self, engines: list[str], *, wave: bool, deadline_s: float, restart: bool = True
@@ -101,6 +106,7 @@ class LifecycleManager:
             self._end_leave(iid)
             # An operator's drain takes the engine from automatic recovery.
             self.retries.pop(iid, None)
+            self.relaunch.discard(iid)
             self.records[iid] = DrainRecord(
                 iid=iid,
                 state="draining",
@@ -131,6 +137,7 @@ class LifecycleManager:
         self.records.pop(iid, None)
         self.process_starts.pop(iid, None)
         self.retries.pop(iid, None)
+        self.relaunch.discard(iid)
 
     def held_out(self) -> dict[str, str]:
         """Each member engine the router keeps out of placement, ejected or held by a drain,
@@ -306,6 +313,7 @@ class LifecycleManager:
             self._end_leave(iid)
             record.error = ""
             record.checks = []
+            self.relaunch.discard(iid)
             self._emit("validation_started", iid=iid, wave_id=record.wave_id)
 
     def validation_failed(self, outcome: ValidationOutcome) -> None:
@@ -317,6 +325,10 @@ class LifecycleManager:
             record.checks = list(outcome.checks.get(iid, []))
             failures = outcome.failures.get(iid, [])
             record.error = "; ".join(failures) or "another engine in the wave failed validation"
+            if not record.restart_required and outcome.fabric_only(iid):
+                self.relaunch.add(iid)
+            else:
+                self.relaunch.discard(iid)
             self._emit(
                 "validation_failed",
                 iid=iid,
@@ -332,6 +344,7 @@ class LifecycleManager:
             record = self.records[iid]
             record.state = "active"
             self.retries.pop(iid, None)
+            self.relaunch.discard(iid)
             # Readmission returns a leaving engine to service and ends its leave.
             self._end_leave(iid)
             record.new_process_start = outcome.starts[iid]
@@ -431,6 +444,12 @@ class LifecycleManager:
                 "new_process_start": record.new_process_start if record is not None else None,
                 "checks": list(record.checks) if record is not None else [],
                 "error": record.error if record is not None else "",
+                "relaunch": (
+                    iid in self.relaunch
+                    and record is not None
+                    and record.state == "blocked"
+                    and not record.restart_required
+                ),
             }
         return {
             "router": {

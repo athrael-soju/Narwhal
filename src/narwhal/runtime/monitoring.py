@@ -383,7 +383,7 @@ async def urgent_control_once(router: NarwhalRouter) -> Instance | None:
         flipped = run_controller(router, urgent=True, scheduled=False)
     if flipped is not None:
         with router.monitoring.stage("handoff"):
-            handoff_state.write(router.cfg.state_path, handoff_state.snapshot(router))
+            await handoff_state.publish(router)
     if router.controller.prefill_risk_pending or router.controller.decode_risk_pending:
         router.control_wakeup.set()
     router.dispatcher.notify()
@@ -433,7 +433,7 @@ async def monitor_once(router: NarwhalRouter, *, urgent: bool = False) -> Instan
         )
     # A degraded primary still publishes a handoff every pass.
     with router.monitoring.stage("handoff"):
-        handoff_state.write(router.cfg.state_path, handoff_state.snapshot(router))
+        await handoff_state.publish(router)
     router.monitoring.finish_pass(router.cfg.monitor_failure_limit)
     if router.controller.prefill_risk_pending or router.controller.decode_risk_pending:
         router.control_wakeup.set()

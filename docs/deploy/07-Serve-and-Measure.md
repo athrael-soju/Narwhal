@@ -30,7 +30,7 @@ A fleet without `spec.ssh.standby` runs one router instead, with no router failo
   --host <witness address> --port 8470
 ```
 
-The witness address is that of a router or the load balancer on the same host, as `spec.ssh.router.url`, `spec.ssh.standby.url` or `spec.ssh.loadBalancer.url` give it, else the host part of the host's SSH destination. The state file sits outside every run, so a restarted witness and a later run keep the lease and its epoch.
+The witness address is that of a router or the load balancer on the same host, as `spec.ssh.router.url`, `spec.ssh.standby.url` or `spec.ssh.loadBalancer.url` give it, else the host part of the host's SSH destination. The state file sits in the deployment directory, outside the run, so a restarted witness and a later `run` of the same run directory keep the lease and its epoch. A new run directory installs a new deployment directory, whose witness starts at epoch 0 and waits out its start hold.
 
 The witness must answer `/health` on its host within 60 seconds. Each router host then reads `GET /lease` with a request it signs with the token from its role environment, and the stage fails, naming the host, when one cannot. Open port 8470 on the witness host to both router hosts and to nothing else.
 

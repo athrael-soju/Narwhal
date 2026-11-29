@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import json
 import logging
 import math
 import os
+import threading
 import time
 import uuid
 from collections import Counter
@@ -324,10 +326,61 @@ def _adoption_problem(router: NarwhalRouter, saved: Membership) -> tuple[str, Pr
     return "", store
 
 
+class HandoffWriter:
+    """Write one router's handoffs in the order the event loop took them.
+
+    A write fsyncs the file, which a busy disk can hold for seconds, so the event loop hands
+    the routine writes to worker threads. Each handoff gets a sequence number on the event
+    loop, and a write never replaces a later one, from any thread.
+    """
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self._lock = threading.Lock()
+        self._issued = 0
+        self._written = 0
+
+    def take(self) -> int:
+        """The sequence number of a handoff the event loop takes now."""
+        self._issued += 1
+        return self._issued
+
+    def write(self, sequence: int, doc: dict[str, Any]) -> None:
+        """Write `doc` unless a later handoff was written already."""
+        with self._lock:
+            if sequence <= self._written:
+                return
+            write(self.path, doc)
+            self._written = sequence
+
+
+def writer(router: NarwhalRouter) -> HandoffWriter:
+    """The router's handoff writer, made on first use."""
+    found = getattr(router, "handoff_writer", None)
+    if found is None or found.path != router.cfg.state_path:
+        found = HandoffWriter(router.cfg.state_path)
+        router.handoff_writer = found
+    return found
+
+
+def save(router: NarwhalRouter, doc: dict[str, Any]) -> None:
+    """Write `doc` as the router's handoff now, on the calling thread."""
+    handoffs = writer(router)
+    handoffs.write(handoffs.take(), doc)
+
+
+async def publish(router: NarwhalRouter, doc: dict[str, Any] | None = None) -> None:
+    """Write `doc`, by default the router's snapshot taken now, in a worker thread, so that a
+    slow disk never stalls the event loop."""
+    handoffs = writer(router)
+    sequence = handoffs.take()
+    await asyncio.to_thread(handoffs.write, sequence, snapshot(router) if doc is None else doc)
+
+
 def persist(router: NarwhalRouter) -> None:
     """Write the router's handoff now; log a failure, which the next monitoring pass retries."""
     try:
-        write(router.cfg.state_path, snapshot(router))
+        save(router, snapshot(router))
     except OSError as exc:
         log.warning("handoff write to %s failed: %s", router.cfg.state_path, exc)
 

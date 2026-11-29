@@ -496,6 +496,8 @@ class LifecycleEngineOut(BaseModel):
     new_process_start: float | None
     checks: list[str]
     error: str
+    # The engine stays blocked until a new process replaces it: see the lifecycle docs.
+    relaunch: bool = False
 
 
 class LifecycleViewOut(BaseModel):
