@@ -639,6 +639,25 @@ class DiscoveryTests(unittest.TestCase):
                 self.assertEqual(plan["engine"], "sglang")
                 self.assertIn("--tp-size", plan["args"])
 
+    def test_a_new_run_directory_writes_the_same_launch_records(self):
+        env = environment(Path("/synthetic"))
+        hosts = derive_hosts(env)
+        observations = {f"engine-{i}": observation(address=f"10.0.0.{i}") for i in (1, 2)}
+        # A Kubernetes discover attempt writes inspection/, an SSH one discovery/.
+        for folder in ("inspection", "discovery"):
+            written = []
+            for run in ("uid-1/stages/discover/attempt-1", "uid-2/stages/discover/attempt-2"):
+                out = Path("/state/runs") / run / folder
+                _, launches, sources, _ = build_records(hosts, env, observations, out)
+                # The sources file keeps the full path; the launch record names no run.
+                self.assertEqual(sources["engine-1"]["inspection"], str(out / "engine-1.json"))
+                self.assertEqual(
+                    launches["engines"]["engine-1"]["sources"]["allocation"],
+                    f"{folder}/engine-1.json",
+                )
+                written.append(json.dumps(launches, indent=2))
+            self.assertEqual(written[0], written[1], folder)
+
     def test_env_sets_prefix_caching_cache_events_and_tokenizer(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

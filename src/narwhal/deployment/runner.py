@@ -1012,6 +1012,10 @@ class _Run:
             self.decisions.append(Decision(name, False, tuple(reasons), (), check))
             self._reuse(spec, instance, previous, reasons, check, evidence)
             return False
+        if check is not None and check.mismatches:
+            # The record, and so `status` and a fleet's stage condition, say why reuse failed.
+            blocked = f"reuse of run {check.run_id} blocked: {', '.join(check.mismatches)}"
+            reasons = [*reasons, blocked]
         if first or reasons:
             unobserved = () if reasons else tuple(self.unobserved.pop(name, ()))
             self.decisions.append(Decision(name, bool(reasons), tuple(reasons), unobserved, check))

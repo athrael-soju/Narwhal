@@ -71,7 +71,7 @@ Each launch record holds these allocation and transport fields:
 | `transfer.devices`     | Transport device paths mapped into the container, required for `ucx_rdma`.                                                                                                                         |
 | `transfer.gpu_tls`     | UCX GPU transport. For `ucx_tcp`, `cuda`, the default, or `cuda_copy` on CUDA, and `rocm` on ROCm. For `ucx_rdma`, `cuda_copy` on CUDA and `rocm_copy` on ROCm. |
 | `shared_device`        | Optional allocation that shares one GPU with other engines, with the fields of the fleet's [`shared_device`](01-Fleet-Schema.md#shared-device-allocation). It requires one CUDA GPU and TP size 1. |
-| `sources`              | Allocation, device, transfer and runtime definitions that produced the record.                                                                                                                     |
+| `sources`              | Allocation, device, transfer and runtime definitions that produced the record. Discovery names the inspection file by its output folder and file name, such as `discovery/engine-1.json` in a `discover` attempt, so an unchanged fleet gets the same record in every run. `engine-launch.sources.json` gives the full path. |
 
 `narwhal deploy package` adds the record's `environment`, which sets the visible GPUs and `UCX_NET_DEVICES`. `narwhal deploy install` copies each engine's record into the host's deployment directory as `config/engine-launch.engine-<n>.json`.
 
