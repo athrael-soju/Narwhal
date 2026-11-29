@@ -33,6 +33,8 @@ first-token deadline 1.993s + n1 prefill of 16382 tokens 0.088s + router overhea
 
 `init` also writes `config/helm/fleet-secrets.yaml` at mode 0600: a Secret `router-token-v1` with a new control token and, with `--engine-key`, a Secret `engine-key-v1` with a new engine API key, which the fleet names. It prints neither. Without `--engine-key` the engines run without an API key.
 
+To read the whole file before you run `init`, or to write it by hand, start from the reference layout [`deploy/layouts/kubernetes-one-node`](https://github.com/athrael-soju/Narwhal/tree/main/deploy/layouts/kubernetes-one-node). Its `fleet.yaml` is the file `init --engine-key` writes for a node with two GPUs, with each value that names your site, such as the node's name, its GPU resource and the namespace, left as `CHANGE-ME`, and its `values.yaml` holds the chart values of [Installing the charts](#installing-the-charts). Copy the fleet to `config/helm/fleet.yaml`, and create the Secrets it names yourself: `router-token-v1` with key `token` and `engine-key-v1` with key `key`, each holding 32 random bytes in hex.
+
 ## Setting the placeholders
 
 Each value `init` could not derive holds `CHANGE-ME`, with a `Set:` comment above it. On one node they are:

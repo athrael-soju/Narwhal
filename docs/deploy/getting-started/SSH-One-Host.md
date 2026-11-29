@@ -33,6 +33,8 @@ The context stops at 8,192 because over `ucx_tcp` the first token of a long prom
 
 `init` also writes `config/fleet-secrets.yaml` at mode 0600, which `spec.ssh.secretsFile` names: `routerToken`, a new control token, and with `--engine-key`, `engineKey`, a new engine API key. It prints neither. Without `--engine-key` the engines run without an API key.
 
+To read the whole file before you run `init`, or to write it by hand, start from the reference layout [`deploy/layouts/ssh-one-host/fleet.yaml`](https://github.com/athrael-soju/Narwhal/blob/main/deploy/layouts/ssh-one-host/fleet.yaml). It is the file `init --engine-key` writes for a host with two GPUs, with each value that names your site, such as the host's SSH destination and the router's URL, left as `CHANGE-ME`. Copy it to `config/fleet.yaml`, and write `config/fleet-secrets.yaml` yourself at mode 0600 with `routerToken` and `engineKey`, as [Writing the fleet file](../Getting-Started.md#writing-the-fleet-file) shows for `routerToken`.
+
 ## Setting the placeholders
 
 Each value `init` could not derive holds `CHANGE-ME`, with a `Set:` comment above it. On one host they are:

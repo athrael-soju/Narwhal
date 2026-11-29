@@ -1,0 +1,26 @@
+# The narwhal chart's values for one Kubernetes node, which
+# https://athrael-soju.github.io/Narwhal/deploy/getting-started/Kubernetes-One-Node/ installs the
+# controller with. They hold no fleet, so the controller waits for the fleet in fleet.yaml.
+# Copy them to config/helm/controller.yaml and set each CHANGE-ME. Where the nodes' default
+# container runtime exposes no GPUs, also add runtimeClassNames with the GPU RuntimeClass, and set
+# it in the fleet's spec.engines.resources.runtimeClassName.
+# Every value: deploy/helm/narwhal/values.yaml.
+
+# The volume of the controller's run directories, profiles and calibration.
+state:
+  # Set: a ReadWriteMany storage class
+  storageClassName: "CHANGE-ME"
+  size: "200Gi"
+monitoring:
+  enabled: true
+  prometheus:
+    # Set: the Prometheus image by registry digest
+    image: "CHANGE-ME"
+  grafana:
+    # Set: the Grafana image by registry digest
+    image: "CHANGE-ME"
+    # The Secret of Grafana's admin login, which the page creates.
+    admin:
+      secretName: "grafana-admin"
+      userKey: "user"
+      passwordKey: "password"

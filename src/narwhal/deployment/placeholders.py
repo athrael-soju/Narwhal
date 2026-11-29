@@ -44,8 +44,13 @@ def paths(document: Any, path: str = "") -> Iterator[str]:
             yield from paths(value, f"{path}.{key}" if path else str(key))
     elif isinstance(document, list):
         for index, value in enumerate(document):
-            # A launch entry is named by its variable, as fleet failures name it.
-            if isinstance(value, Mapping) and isinstance(value.get("name"), str):
+            # A launch entry is named by its variable, as fleet failures name it. Another
+            # entry with a name, such as a host's, is named by its index.
+            if (
+                isinstance(value, Mapping)
+                and set(value) <= {"name", "value"}
+                and isinstance(value.get("name"), str)
+            ):
                 if held(value.get("value")):
                     yield f"{path} entry {value['name']}"
                 continue

@@ -1,0 +1,123 @@
+# The reference layout for one Kubernetes node, which
+# https://athrael-soju.github.io/Narwhal/deploy/getting-started/Kubernetes-One-Node/ deploys.
+# It is the fleet narwhal deploy init --target kubernetes --engine-key writes for a cluster with one
+# GPU node that offers two GPUs, with every value that names your site left as CHANGE-ME under a
+# Set: comment. Running init on your own cluster fills in what discovery finds.
+# Copy it to config/helm/fleet.yaml, set each CHANGE-ME, including metadata.namespace, and check it
+# with narwhal deploy plan --target kubernetes --fleet config/helm/fleet.yaml.
+# The fleet names the Secrets router-token-v1, key token, and engine-key-v1, key key, which init
+# writes beside it: create each with 32 random bytes in hex.
+# Every field: https://athrael-soju.github.io/Narwhal/deploy/NarwhalFleet/
+
+apiVersion: "narwhal.example.com/v1alpha1"
+kind: "NarwhalFleet"
+metadata:
+  name: "fleet"
+  namespace: "CHANGE-ME"
+spec:
+  images:
+    # Set: the HAProxy image by registry digest
+    haproxy: "CHANGE-ME"
+    # Set: an image with ib_write_bw and ip, by registry digest
+    fabric: "CHANGE-ME"
+  engines:
+    # Set: the engine image by registry digest
+    image: "CHANGE-ME"
+    model:
+      # Set: the served model name
+      name: "CHANGE-ME"
+      # Set: the checkpoint's model_tree_sha256, which init cannot compute
+      treeSha256: "CHANGE-ME"
+    modelVolume:
+      persistentVolumeClaim:
+        # Set: the PersistentVolumeClaim that serves the staged checkpoint
+        claimName: "CHANGE-ME"
+    resources:
+      # Set: the extended resource the nodes' GPU device plugin offers, the same on every engine node
+      gpu: "CHANGE-ME"
+    ports:
+      # From: documented starting value
+      engine: 8001
+      # From: documented starting value
+      attestation: 9001
+      # From: documented starting value
+      sideChannel: 5601
+      # From: documented starting value
+      ucxTcpPortRange: "20000-20099"
+    # From discovery: two engines on the node, each with half its GPUs.
+    nodes:
+      # Set: the GPU node's name, the same for both engines
+      - node: "CHANGE-ME"
+        # Set: the interface that carries KV on the node, which the API does not show
+        fabricInterface: "CHANGE-ME"
+      # Set: the GPU node's name, the same for both engines
+      - node: "CHANGE-ME"
+        # Set: the interface that carries KV on the node, which the API does not show
+        fabricInterface: "CHANGE-ME"
+        ports:
+          # From: its own port: engines on one node share its host network
+          engine: 8002
+          # From: its own port: engines on one node share its host network
+          attestation: 9002
+          # From: its own port: engines on one node share its host network
+          sideChannel: 5602
+          # From: its own port: engines on one node share its host network
+          ucxTcpPortRange: "20100-20199"
+    # From: the Secret init generated
+    apiKeySecret:
+      name: "engine-key-v1"
+      key: "key"
+    launch:
+      # From: engines on one node send KV over TCP
+      - name: "NARWHAL_TRANSFER_TRANSPORT"
+        value: "ucx_tcp"
+      # From: discovery: the node has 2 GPUs; on a cluster the device plugin picks which, and the IDs set how many
+      - name: "NARWHAL_NODE_1_GPU_IDS"
+        value: "0"
+      # From: discovery: the node has 2 GPUs; on a cluster the device plugin picks which, and the IDs set how many
+      - name: "NARWHAL_NODE_2_GPU_IDS"
+        value: "1"
+      # From: the longest context the launch discovers; give --model to read the model's own; at most 8192 over ucx_tcp, where the KV of a long prompt crosses TCP before its first token
+      - name: "NARWHAL_CONTEXT_LENGTH"
+        value: "8192"
+  slo:
+    # Set: the first-token SLO target, in seconds
+    ttftS: "CHANGE-ME"
+    # Set: the time-per-output-token SLO target, in seconds
+    tpotS: "CHANGE-ME"
+    # From: documented starting value; router-start measures it
+    routerOverheadS: "0.05"
+  # From: documented starting value
+  firstTokenMarginS: "0.1"
+  profiling:
+    # From: the documented starting lengths below the context of 8192 tokens
+    prefillLens: [1024, 1300, 2300, 4096, 4300]
+    # From: the documented starting lengths below the context of 8192 tokens
+    decodeInputLens: [512, 4096]
+    # From: documented starting value
+    warmupRequests: 2
+  calibration:
+    # From: the context of 8192 tokens: 256, half the context, and the longest input that leaves 2 output tokens within the live context, the context itself on vLLM
+    inputTokens: [256, 4096, 8190]
+    # From: documented starting value, the fewest preflight accepts
+    samples: 100
+    # From: documented starting value
+    observationTimeoutS: "20"
+  fabric:
+    workload:
+      # From: documented starting value
+      promptTokens: 1024
+      # From: documented starting value
+      handoffsPerS: "1"
+      # From: documented starting value
+      burst: 1
+      # From: documented starting value
+      transferBudgetS: "1"
+      # From: documented starting value
+      headroom: "1.25"
+    # From: documented starting value
+    testPort: 5201
+  # From: the Secret init generated
+  controlTokenSecret:
+    name: "router-token-v1"
+    key: "token"

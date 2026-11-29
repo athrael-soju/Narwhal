@@ -1,0 +1,175 @@
+# The reference layout for two Kubernetes nodes that survive the loss of one, which
+# https://athrael-soju.github.io/Narwhal/deploy/getting-started/Kubernetes-Two-Nodes/ deploys.
+# It is the fleet narwhal deploy init --target kubernetes --engine-key writes for a cluster with two
+# GPU nodes that offer two GPUs and an RDMA resource each, with every value that names your site
+# left as CHANGE-ME under a Set: comment. Running init on your own cluster fills in what discovery
+# finds.
+# Copy it to config/helm/fleet.yaml, set each CHANGE-ME, including metadata.namespace, and check it
+# with narwhal deploy plan --target kubernetes --fleet config/helm/fleet.yaml.
+# The fleet names the Secrets router-token-v1, key token, and engine-key-v1, key key, which init
+# writes beside it: create each with 32 random bytes in hex.
+# Every field: https://athrael-soju.github.io/Narwhal/deploy/NarwhalFleet/
+
+apiVersion: "narwhal.example.com/v1alpha1"
+kind: "NarwhalFleet"
+metadata:
+  name: "fleet"
+  namespace: "CHANGE-ME"
+spec:
+  images:
+    # Set: the HAProxy image by registry digest
+    haproxy: "CHANGE-ME"
+    # Set: an image with ib_write_bw and ip, by registry digest
+    fabric: "CHANGE-ME"
+  engines:
+    # Set: the engine image by registry digest
+    image: "CHANGE-ME"
+    model:
+      # Set: the served model name
+      name: "CHANGE-ME"
+      # Set: the checkpoint's model_tree_sha256, which init cannot compute
+      treeSha256: "CHANGE-ME"
+    modelVolume:
+      persistentVolumeClaim:
+        # Set: the PersistentVolumeClaim that serves the staged checkpoint
+        claimName: "CHANGE-ME"
+    resources:
+      # Set: the extended resource the nodes' GPU device plugin offers, the same on every engine node
+      gpu: "CHANGE-ME"
+      # Set: the RDMA resource every engine node offers, which must hold only the HCA the engines send KV through
+      rdma: "CHANGE-ME"
+    ports:
+      # From: documented starting value
+      engine: 8001
+      # From: documented starting value
+      attestation: 9001
+      # From: documented starting value
+      sideChannel: 5601
+      # From: documented starting value
+      ucxTcpPortRange: "20000-20099"
+    # From discovery: two engines on each of the two nodes, each with half its GPUs, so the fleet keeps two engines through the loss of either node.
+    nodes:
+      # Set: the first GPU node's name
+      - node: "CHANGE-ME"
+        # Set: the interface that carries KV on the first node, which the API does not show
+        fabricInterface: "CHANGE-ME"
+        rdma:
+          # Set: the HCA port's GID index
+          gidIndex: "CHANGE-ME"
+          # Set: v2, v1 or infiniband
+          roceMode: "CHANGE-ME"
+      # Set: the second GPU node's name
+      - node: "CHANGE-ME"
+        # Set: the interface that carries KV on the second node, which the API does not show
+        fabricInterface: "CHANGE-ME"
+        rdma:
+          # Set: the HCA port's GID index
+          gidIndex: "CHANGE-ME"
+          # Set: v2, v1 or infiniband
+          roceMode: "CHANGE-ME"
+      # Set: the first GPU node's name
+      - node: "CHANGE-ME"
+        # Set: the interface that carries KV on the first node, which the API does not show
+        fabricInterface: "CHANGE-ME"
+        ports:
+          # From: its own port: engines on one node share its host network
+          engine: 8002
+          # From: its own port: engines on one node share its host network
+          attestation: 9002
+          # From: its own port: engines on one node share its host network
+          sideChannel: 5602
+          # From: its own port: engines on one node share its host network
+          ucxTcpPortRange: "20100-20199"
+        rdma:
+          # Set: the HCA port's GID index
+          gidIndex: "CHANGE-ME"
+          # Set: v2, v1 or infiniband
+          roceMode: "CHANGE-ME"
+      # Set: the second GPU node's name
+      - node: "CHANGE-ME"
+        # Set: the interface that carries KV on the second node, which the API does not show
+        fabricInterface: "CHANGE-ME"
+        ports:
+          # From: its own port: engines on one node share its host network
+          engine: 8002
+          # From: its own port: engines on one node share its host network
+          attestation: 9002
+          # From: its own port: engines on one node share its host network
+          sideChannel: 5602
+          # From: its own port: engines on one node share its host network
+          ucxTcpPortRange: "20100-20199"
+        rdma:
+          # Set: the HCA port's GID index
+          gidIndex: "CHANGE-ME"
+          # Set: v2, v1 or infiniband
+          roceMode: "CHANGE-ME"
+    # From: the Secret init generated
+    apiKeySecret:
+      name: "engine-key-v1"
+      key: "key"
+    launch:
+      # From: engines on several nodes send KV over RDMA
+      - name: "NARWHAL_TRANSFER_TRANSPORT"
+        value: "ucx_rdma"
+      # Set: the HCA and port the RDMA resource holds, such as mlx5_0:1
+      - name: "NARWHAL_TRANSFER_NET_DEVICES"
+        value: "CHANGE-ME"
+      # Set: that HCA's verbs device, as a JSON list such as ["/dev/infiniband/uverbs0"]
+      - name: "NARWHAL_TRANSFER_DEVICES"
+        value: "CHANGE-ME"
+      # From: discovery: the first node has 2 GPUs; on a cluster the device plugin picks which, and the IDs set how many
+      - name: "NARWHAL_NODE_1_GPU_IDS"
+        value: "0"
+      # From: discovery: the second node has 2 GPUs; on a cluster the device plugin picks which, and the IDs set how many
+      - name: "NARWHAL_NODE_2_GPU_IDS"
+        value: "0"
+      # From: discovery: the first node has 2 GPUs; on a cluster the device plugin picks which, and the IDs set how many
+      - name: "NARWHAL_NODE_3_GPU_IDS"
+        value: "1"
+      # From: discovery: the second node has 2 GPUs; on a cluster the device plugin picks which, and the IDs set how many
+      - name: "NARWHAL_NODE_4_GPU_IDS"
+        value: "1"
+      # From: the longest context the launch discovers; give --model to read the model's own
+      - name: "NARWHAL_CONTEXT_LENGTH"
+        value: "16384"
+  slo:
+    # Set: the first-token SLO target, in seconds
+    ttftS: "CHANGE-ME"
+    # Set: the time-per-output-token SLO target, in seconds
+    tpotS: "CHANGE-ME"
+    # From: documented starting value; router-start measures it
+    routerOverheadS: "0.05"
+  # From: documented starting value
+  firstTokenMarginS: "0.1"
+  profiling:
+    # From: the documented starting lengths below the context of 16384 tokens
+    prefillLens: [1024, 1300, 2300, 4096, 4300, 8192, 8300, 12300]
+    # From: the documented starting lengths below the context of 16384 tokens
+    decodeInputLens: [512, 4096, 8192]
+    # From: documented starting value
+    warmupRequests: 2
+  calibration:
+    # From: the context of 16384 tokens: 256, half the context, and the longest input that leaves 2 output tokens within the live context, the context itself on vLLM
+    inputTokens: [256, 8192, 16382]
+    # From: documented starting value, the fewest preflight accepts
+    samples: 100
+    # From: documented starting value
+    observationTimeoutS: "20"
+  fabric:
+    workload:
+      # From: documented starting value
+      promptTokens: 1024
+      # From: documented starting value
+      handoffsPerS: "1"
+      # From: documented starting value
+      burst: 1
+      # From: documented starting value
+      transferBudgetS: "1"
+      # From: documented starting value
+      headroom: "1.25"
+    # From: documented starting value
+    testPort: 5201
+  # From: the Secret init generated
+  controlTokenSecret:
+    name: "router-token-v1"
+    key: "token"

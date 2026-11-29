@@ -27,7 +27,11 @@ attested backend. So the controller is tested on the stages it can reach:
 - `narwhal deploy plan|run|status|down --target kubernetes`, as a ServiceAccount holding only
   the workstation's documented role, follows the fleet without changing its spec, copies its
   evidence through an export Job the controller makes, and cannot create a Job itself;
-- deleting the fleet leaves its objects to garbage collection.
+- deleting the fleet leaves its objects to garbage collection;
+- each Kubernetes reference layout of `deploy/layouts`, its site values set to the cluster's
+  workers and fakes, applied with kubectl alone, passes `access` on its nodes and starts
+  `discover`: a discovery Job for each node and an interface probe for each engine, waiting on
+  the model volume. The two-node layout runs four engines, two on each worker.
 
 The serving path runs on two llama.cpp engines that the chart's `directEngines` starts on
 CPUs, as `narwhal dev` starts them on a host. A Job measures their nominal profiles and writes
@@ -91,6 +95,7 @@ from narwhal.deployment.direct_engine_set import direct_values, fleet_engines
 from narwhal.observability.stack.chart_dashboard import chart_dashboard
 from narwhal.serving.control_token import ROUTER_TOKEN_ENV
 from tests.deployment import chart_live, fleet_fixtures
+from tests.deployment import layouts as reference_layouts
 
 CRD_CHART = ROOT / "deploy" / "helm" / "narwhal-crds"
 CHART = ROOT / "deploy" / "helm" / "narwhal"
@@ -497,8 +502,12 @@ def prepare(cluster: Cluster) -> None:
             "stringData": {CONTROL_SECRET["key"]: secrets.token_hex(32)},
         }
     )
-    # One GPU and one HCA for each engine of the worker.
-    devices = {node: str(FLEET_ENGINES.count(index)) for index, node in enumerate(cluster.workers)}
+    offer(cluster, [cluster.workers[worker] for worker in FLEET_ENGINES])
+
+
+def offer(cluster: Cluster, engine_nodes: Sequence[str]) -> None:
+    """One fake GPU and one fake HCA on each worker for each engine of `engine_nodes` there."""
+    devices = {node: str(list(engine_nodes).count(node)) for node in cluster.workers}
     for node in cluster.workers:
         patch = [
             {
@@ -769,13 +778,21 @@ def gate_jobs(cluster: Cluster) -> dict[str, dict]:
     return found
 
 
-def no_duplicates(cluster: Cluster, jobs: dict[str, dict]) -> None:
+def fleet_nodes(cluster: Cluster) -> list[str]:
+    """The worker of each engine of the fleet `fleet_document` writes."""
+    return [cluster.workers[worker] for worker in FLEET_ENGINES]
+
+
+def no_duplicates(
+    cluster: Cluster, jobs: dict[str, dict], engine_nodes: Sequence[str] | None = None
+) -> None:
     """Fail when one gate on one node has more live Jobs than it runs there: an interface probe
     for each engine of the node, and one Job of every other gate."""
     counted: dict[tuple[str, str], list[str]] = {}
     for name, job in jobs.items():
         counted.setdefault((job["gate"], job["node"]), []).append(name)
-    probes = {node: FLEET_ENGINES.count(index) for index, node in enumerate(cluster.workers)}
+    engine_nodes = list(engine_nodes or fleet_nodes(cluster))
+    probes = {node: engine_nodes.count(node) for node in set(engine_nodes)}
     duplicates = {
         f"{gate}@{node}": names
         for (gate, node), names in counted.items()
@@ -785,17 +802,20 @@ def no_duplicates(cluster: Cluster, jobs: dict[str, dict]) -> None:
         raise Failure(f"duplicate gate Jobs: {duplicates}")
 
 
-def discovery_held(cluster: Cluster) -> dict[str, dict] | None:
-    """The discover stage's Jobs once all are made and both discovery pods wait for their
+def discovery_held(
+    cluster: Cluster, engine_nodes: Sequence[str] | None = None
+) -> dict[str, dict] | None:
+    """The discover stage's Jobs once all are made and every discovery pod waits for its
     model volume."""
+    engine_nodes = list(engine_nodes or fleet_nodes(cluster))
     jobs = gate_jobs(cluster)
     discovery = [name for name, job in jobs.items() if job["gate"] == "discovery"]
     probes = [name for name, job in jobs.items() if job["gate"] == "fabric-probe"]
     # The stage starts one discovery Job for each node, which takes every GPU of the node, and
     # an interface probe for each engine. Two discovery Jobs on the first worker could not
     # both run: the kubelet would refuse the second.
-    nodes = len(set(FLEET_ENGINES))
-    if len(discovery) != nodes or len(probes) != len(FLEET_ENGINES):
+    nodes = len(set(engine_nodes))
+    if len(discovery) != nodes or len(probes) != len(engine_nodes):
         return None
     waiting = 0
     for pod in cluster.get("pods", "-l", GATE_SELECTOR)["items"]:
@@ -1305,6 +1325,101 @@ def delete(cluster: Cluster, fleet: Fleet, summary: Summary) -> None:
         fleet_deleted_s=deleted_s,
         gc_s=round(time.monotonic() - started, 1),
     )
+
+
+# The reference layouts.
+
+
+def layout_document(layout: reference_layouts.Layout, image: str, cluster: Cluster) -> dict:
+    """The layout's fleet with every placeholder set to what the kind cluster offers, run until
+    discover, the last stage kind can start."""
+    template = json.loads(TEMPLATE.read_text())
+    settings = {
+        "metadata.namespace": NAMESPACE,
+        "spec.images.haproxy": HAPROXY_IMAGE,
+        "spec.images.fabric": image,
+        "spec.engines.image": image,
+        "spec.engines.model.name": template["model"]["served_name"],
+        "spec.engines.model.treeSha256": hashlib.sha256(layout.name.encode()).hexdigest(),
+        "spec.engines.modelVolume.persistentVolumeClaim.claimName": FLEET_MODEL_CLAIM,
+        "spec.engines.resources.gpu": GPU,
+        "spec.engines.resources.rdma": RDMA,
+        "spec.engines.nodes[].fabricInterface": "eth0",
+        "spec.engines.nodes[].rdma.gidIndex": 0,
+        "spec.engines.nodes[].rdma.roceMode": "v2",
+        "spec.slo.ttftS": "4",
+        "spec.slo.tpotS": "0.1",
+        "NARWHAL_TRANSFER_NET_DEVICES": "hca0:1",
+        "NARWHAL_TRANSFER_DEVICES": '["/dev/infiniband/uverbs0"]',
+        **reference_layouts.machine_settings(layout, cluster.workers),
+    }
+    document: dict = reference_layouts.fill(reference_layouts.document(layout), settings)
+    document["spec"]["until"] = "discover"
+    return document
+
+
+def layouts(cluster: Cluster, image: str, summary: Summary) -> None:
+    """Apply each Kubernetes reference layout as its page does, with kubectl alone, and follow
+    it as far as kind can: access passes on the layout's nodes, and discover starts one
+    discovery Job for each node and an interface probe for each engine, which wait for the
+    model volume. Deleting it leaves its objects to garbage collection."""
+    for layout in reference_layouts.KUBERNETES:
+        document = layout_document(layout, image, cluster)
+        spec = document["spec"]
+        # The engine key's Secret the layout names, sent on stdin; prepare made the control
+        # token's.
+        secret = spec["engines"]["apiKeySecret"]
+        cluster.apply(
+            {
+                "apiVersion": "v1",
+                "kind": "Secret",
+                "metadata": {"name": secret["name"]},
+                "type": "Opaque",
+                "stringData": {secret["key"]: secrets.token_hex(32)},
+            }
+        )
+        if spec["controlTokenSecret"] != CONTROL_SECRET:
+            raise Failure(f"{layout.name} names a control token Secret prepare did not make")
+        engine_nodes = [entry["node"] for entry in spec["engines"]["nodes"]]
+        offer(cluster, engine_nodes)
+        path = cluster.work / f"{layout.name}.json"
+        path.write_text(json.dumps(document))
+        cluster.kubectl(
+            "apply", "--server-side", "--field-manager", GITOPS_MANAGER, "-f", str(path)
+        )
+        fleet = Fleet(cluster, image)
+        fleet.uid = fleet.get()["metadata"]["uid"]
+
+        def started(fleet: Fleet = fleet, nodes: list[str] = engine_nodes) -> Any:
+            fleet.not_stalled()
+            stages = (fleet.get().get("status") or {}).get("stages") or {}
+            if not (stages.get("access") or {}).get("lastPassedTime"):
+                return None
+            return discovery_held(cluster, nodes)
+
+        jobs = wait_for(f"{layout.name} to pass access and start discover", started, 240, 2)
+        no_duplicates(cluster, jobs, engine_nodes)
+        access = fleet.stage("access")
+        if access.get("status") != "passed":
+            raise Failure(f"{layout.name}: the run record holds access as {access}")
+        before = owned(cluster, fleet.uid)
+        cluster.kubectl(
+            "delete", "narwhalfleet", fleet_resource.NAME, "--wait=true", "--timeout=60s"
+        )
+        wait_for(
+            f"garbage collection of {layout.name}'s objects",
+            lambda before=before: not remaining(cluster, before),
+            180,
+            2,
+        )
+        summary.passed(
+            f"layout-{layout.name}",
+            engines=len(engine_nodes),
+            nodes={node: engine_nodes.count(node) for node in sorted(set(engine_nodes))},
+            jobs=sorted(f"{job['gate']}@{job['node']}" for job in jobs.values()),
+            access="passed",
+            garbage_collected=len(before),
+        )
 
 
 # The serving path.
@@ -2383,6 +2498,7 @@ def main() -> int:
             # Garbage collection takes the serving objects too.
             apply_serving(cluster, fleet)
             delete(cluster, fleet, summary)
+            layouts(cluster, reference, summary)
             print(
                 json.dumps(
                     {
