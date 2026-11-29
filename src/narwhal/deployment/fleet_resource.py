@@ -1764,10 +1764,6 @@ def spec_env(fleet: Mapping[str, Any], *, state_claim: str, policy: VolumePolicy
     `policy` the admin's model volume allow-lists. A field the fleet leaves out
     gives no variable, so `inputs()` names it. `VARIABLE_FACTS` gives each variable's fact.
 
-    The fleet replaces the chart values file, and the controller builds its objects from the
-    installed package rather than a chart directory, so no `NARWHAL_KUBERNETES_VALUES` or
-    `NARWHAL_KUBERNETES_CHART` comes from a fleet.
-
     Raises `ValueError` for a fleet with another name, a launch input the fleet refuses, a
     model volume `check_model_volume` refuses, a control token in the engine key's Secret key,
     or a control character in any value.

@@ -186,14 +186,12 @@ class BuildTests(unittest.TestCase):
         for name in (fleet_resource.HAPROXY_IMAGE_ENV, "NARWHAL_TTFT_S"):
             env.pop(name)
         env["NARWHAL_NODE_2_ENGINE_IMAGE"] = "registry.example/other@sha256:" + "d" * 64
-        env["NARWHAL_KUBERNETES_VALUES"] = "values.json"
         env["NARWHAL_NODE_1_URL"] = "http://elsewhere:8100"
         env["NARWHAL_PROFILE_PREFILL_LENS"] = "256,many"
         with self.assertRaises(InputError) as caught:
             kubernetes_cli.build(env, until="monitoring")
         problems = "\n".join(caught.exception.problems)
         self.assertIn("NARWHAL_NODE_2_ENGINE_IMAGE", problems)
-        self.assertIn("unset NARWHAL_KUBERNETES_VALUES", problems)
         self.assertIn("NARWHAL_PROFILE_PREFILL_LENS must be whole numbers", problems)
         self.assertIn("--until monitoring", problems)
         env = workstation_env(fleet_fixtures.fleet())

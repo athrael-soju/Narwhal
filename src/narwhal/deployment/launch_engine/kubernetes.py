@@ -41,6 +41,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from ...contracts import API_GROUP
 from ...engines.pod_identity import SERVICE_ACCOUNT
 from .. import stages
 from . import checkpoint as checkpoint_module
@@ -104,7 +105,7 @@ LAUNCH_FILES = ("launch.json", "container.env")
 # The pod annotation that holds checked.json, the check of this pod's records. The fleet
 # controller sets it once engine-check passes; the chart's admission policy refuses it from
 # anyone else.
-CHECKED_ANNOTATION = "narwhal.example.com/checked-launch"
+CHECKED_ANNOTATION = f"{API_GROUP}/checked-launch"
 DOWNWARD_ENV = (
     (POD_ADDRESS_ENV, "status.podIP"),
     (pod.POD_UID_ENV, "metadata.uid"),

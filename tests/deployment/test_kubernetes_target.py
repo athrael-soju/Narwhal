@@ -2272,11 +2272,6 @@ class InputTests(KubernetesTest):
         self.assertEqual(kubernetes_target.fact_of("NARWHAL_ROUTER_URL"), "router")
         self.assertEqual(kubernetes_target.fact_of("NARWHAL_RDMA_GID_INDEX"), "fabric_test")
         self.assertIsNone(kubernetes_target.fact_of("NARWHAL_STAGE_PROFILE_TIMEOUT_SECONDS"))
-        # The Helm inputs the target read before the fleet are refused, not recorded.
-        for name in kubernetes_target.RETIRED:
-            with self.subTest(name), self.assertRaises(kubernetes_target.InputError) as raised:
-                kubernetes_target.inputs({**self.rig.env, name: "/tmp/values.json"})
-            self.assertIn(f"unset {name}", raised.exception.problems[0])
 
     def test_the_admins_volume_policy_refuses_a_model_volume_it_does_not_allow(self):
         host = {

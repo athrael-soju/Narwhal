@@ -370,13 +370,6 @@ MAPPING: tuple[Row, ...] = (
     Row(fleet_resource.ROUTERS_ENV, fleet_resource.ROUTERS_ENV, "spec.routers", "kubernetes"),
     Row(fleet_resource.HAPROXY_ENV, fleet_resource.HAPROXY_ENV, "spec.haproxy", "kubernetes"),
     Row(
-        r"NARWHAL_KUBERNETES_(VALUES|CHART|RELEASE)|NARWHAL_HELM",
-        "NARWHAL_KUBERNETES_VALUES, NARWHAL_KUBERNETES_CHART, NARWHAL_KUBERNETES_RELEASE, "
-        "NARWHAL_HELM",
-        "none: the fleet holds what they gave",
-        "kubernetes",
-    ),
-    Row(
         "NARWHAL_KUBERNETES_SIDECAR_IMAGE",
         "NARWHAL_KUBERNETES_SIDECAR_IMAGE",
         "none: the sidecars run the controller's image, the narwhal chart's images.narwhal",

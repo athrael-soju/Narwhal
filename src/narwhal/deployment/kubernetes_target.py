@@ -315,13 +315,6 @@ _NOT_INPUTS = re.compile(
     r"|STAGE_CLEANUP_GRACE_SECONDS|STAGE_KILL_GRACE_SECONDS|TRIAL_.*)"
 )
 _ROUTER_INPUTS = ("NARWHAL_ROUTER_URL",)
-# The Helm inputs the target read before the NarwhalFleet held its settings.
-RETIRED = (
-    "NARWHAL_KUBERNETES_VALUES",
-    "NARWHAL_KUBERNETES_CHART",
-    "NARWHAL_KUBERNETES_RELEASE",
-    "NARWHAL_HELM",
-)
 
 # The key check: its Job reports the HMAC of the engine API key under the fleet's salt, which
 # the run directory keeps in CREDENTIAL_FILE with the last HMAC.
@@ -1511,11 +1504,6 @@ def inputs(env: Mapping[str, str], *, policy: VolumePolicy | None = None) -> dic
         problems.extend(error.problems)
     if not DNS_LABEL.fullmatch(env.get(NAMESPACE, "")):
         problems.append(f"set {NAMESPACE} to the namespace the fleet runs in")
-    problems.extend(
-        f"unset {name}; the NarwhalFleet now holds the settings it gave"
-        for name in RETIRED
-        if name in env
-    )
     if not UID.fullmatch(env.get(FLEET_UID, "")):
         problems.append(f"set {FLEET_UID} to the uid of the NarwhalFleet this run deploys")
     problems.extend(

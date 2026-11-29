@@ -104,7 +104,6 @@ Each variable maps to one field:
 | `NARWHAL_KUBERNETES_MODEL_TOKEN_SECRET` | `spec.engines.model.fetch.tokenSecret` |
 | `NARWHAL_KUBERNETES_ROUTERS` | `spec.routers` |
 | `NARWHAL_KUBERNETES_HAPROXY` | `spec.haproxy` |
-| `NARWHAL_KUBERNETES_VALUES`, `NARWHAL_KUBERNETES_CHART`, `NARWHAL_KUBERNETES_RELEASE`, `NARWHAL_HELM` | Nothing: the fleet holds what they gave |
 | `NARWHAL_KUBERNETES_SIDECAR_IMAGE` | Nothing: the sidecars run the controller's image, the narwhal chart's `images.narwhal` |
 | `NARWHAL_TTFT_S` | `spec.slo.ttftS` |
 | `NARWHAL_TPOT_S` | `spec.slo.tpotS` |

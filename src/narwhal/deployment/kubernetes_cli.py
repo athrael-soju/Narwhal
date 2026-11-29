@@ -421,11 +421,6 @@ def build(env: Mapping[str, str], *, until: str | None = None) -> Built:
     as `kubernetes_target.inputs()` finds them in the fleet the controller would read.
     """
     problems: list[str] = []
-    problems.extend(
-        f"unset {name}; the NarwhalFleet now holds the settings it gave"
-        for name in target.RETIRED
-        if name in env
-    )
     for check in (api_key_secret, target.control_token_secret, target.model_token_secret):
         try:
             check(env)
@@ -566,7 +561,7 @@ def build(env: Mapping[str, str], *, until: str | None = None) -> Built:
             continue
         if name in consumed or _PER_ENGINE.fullmatch(name) or target.fact_of(name) is None:
             continue
-        if name in target.RETIRED or name in (API_KEY_ENV, ROUTER_TOKEN_ENV):
+        if name in (API_KEY_ENV, ROUTER_TOKEN_ENV):
             continue
         if _SHARED.fullmatch(name):
             shared = name.split("_", 3)[3]

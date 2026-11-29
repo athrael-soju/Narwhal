@@ -468,7 +468,6 @@ class ChartTests(Rendering, unittest.TestCase):
         self.assertEqual(
             settings,
             {
-                "release": "fleet",
                 "stateClaim": "fleet-state",
                 "engineServiceAccount": ENGINE_ACCOUNT,
                 "sidecarUser": 10002,
