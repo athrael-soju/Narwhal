@@ -39,9 +39,17 @@ def _node(role: str) -> int:
     return int(role.removeprefix("engine-"))
 
 
-def static_inputs(role: str, launch: Mapping[str, Any]) -> tuple[dict, Path]:
-    """The launch inputs that decide a role's cache, and the discovery record they come from."""
+def static_inputs(
+    role: str, launch: Mapping[str, Any], base: Path | None = None
+) -> tuple[dict, Path]:
+    """The launch inputs that decide a role's cache, and the discovery record they come from.
+
+    Discovery names the record relative to its output's parent, the discover attempt, which
+    holds the launch record in `config/`; `base` is that directory.
+    """
     source = Path(launch["sources"]["runtime"])
+    if base is not None and not source.is_absolute():
+        source = base / source
     try:
         observed = json.loads(source.read_text())
     except (OSError, ValueError) as error:
@@ -165,7 +173,7 @@ def derive(
     for role in sorted(launches, key=_node):
         launch = launches[role]
         engine = launcher(launch["runtime"].get("backend"))
-        inputs, source = static_inputs(role, launch)
+        inputs, source = static_inputs(role, launch, launch_config.resolve().parent.parent)
         packaged = packaged_launch(role, package, launch)
         geometry, path = _geometry(role, engine, inputs, layouts, transfers, digest(packaged))
         engines[role] = {

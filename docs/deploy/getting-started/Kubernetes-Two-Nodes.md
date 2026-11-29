@@ -43,13 +43,13 @@ To read the whole file before you run `init`, or to write it by hand, start from
 
 Add `--transport ucx_tcp` to send KV over TCP instead. `init` then writes no RDMA resource, `rdma` blocks or transfer device entries, and caps the context at 8,192 tokens with calibration lengths `[256, 4096, 8190]`, as on [one node](Kubernetes-One-Node.md). To change a file `init` already wrote for RDMA, set `NARWHAL_TRANSFER_TRANSPORT` to `ucx_tcp` and delete `engines.resources.rdma`, each node's `rdma` block and the `NARWHAL_TRANSFER_NET_DEVICES` and `NARWHAL_TRANSFER_DEVICES` entries; then run `plan --model` and follow its calibration advice.
 
-That file keeps the context at 16,384 tokens and the calibration lengths at `[256, 8192, 16382]`, which can be too long for TCP. With a small model, two GPUs for each engine and a 2 s TTFT target, `plan` warned:
+That file keeps the context at 16,384 tokens and the calibration lengths at `[256, 8192, 16382]`. Over TCP the first token of a long prompt waits for its KV, so run `plan --model` before you apply it. With a small model, two GPUs for each engine and a 2 s TTFT target, `plan` printed:
 
 ```text
-narwhal: deploy plan: warning: the first-token budget may not fit slo.ttft_s 2.000s: the estimate first-token deadline 1.948s + prefill of 16382 tokens 0.196s + router overhead 0.050s = 2.194s is within its 25% margin of it. The longest calibration length the estimate fits is 14394; end spec.calibration.inputTokens there, or raise spec.slo.ttftS
+Note: the first-token budget estimate first-token deadline 1.564s + prefill of 16382 tokens 0.196s + router overhead 0.050s = 1.810s fits slo.ttft_s 2.000s
 ```
 
-At the 8,190 tokens `--transport ucx_tcp` writes, it estimated 1.419 s.
+Preflight measured 1.682 s on that fleet. At the 8,190 tokens `--transport ucx_tcp` writes, `plan` estimated 1.377 s.
 
 ## Setting the placeholders
 

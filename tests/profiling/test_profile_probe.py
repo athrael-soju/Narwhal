@@ -1299,6 +1299,114 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
             )
         self.assertEqual(calls, [64] * 4 + [64] * 4 + [192] * 4)
 
+    async def test_a_slowdown_through_consecutive_prefills_moves_one_sample_of_each_length(self):
+        def answer(request):
+            body = json.loads(request.content)
+            n = int(body["prompt"].removeprefix("p"))
+            return httpx.Response(
+                200,
+                json={
+                    "usage": {"prompt_tokens": n, "completion_tokens": 1},
+                    "choices": [{"finish_reason": "length"}],
+                },
+            )
+
+        clock = {"now": 0.0, "calls": 0}
+        order: list[int] = []
+
+        def monotonic():
+            # Each request reads the clock before and after; the second to fourth requests
+            # run 50 ms slow.
+            clock["calls"] += 1
+            if clock["calls"] % 2 == 0:
+                request = clock["calls"] // 2
+                n = order[request - 1]
+                clock["now"] += n / 10_000 + (0.05 if 2 <= request <= 4 else 0.0)
+            return clock["now"]
+
+        async def prompt(client, url, model, target, *args, **kwargs):
+            return f"p{target}", target
+
+        real_post = httpx.AsyncClient.post
+
+        async def post(self, url, *, json=None, **kwargs):
+            order.append(int(json["prompt"].removeprefix("p")))
+            return await real_post(self, url, json=json, **kwargs)
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
+            with (
+                patch.object(prefill_probe, "make_prompt", side_effect=prompt),
+                patch.object(prefill_probe, "time", SimpleNamespace(monotonic=monotonic)),
+                patch.object(httpx.AsyncClient, "post", post),
+                redirect_stdout(io.StringIO()),
+            ):
+                samples = await probe_prefill(
+                    client, "http://e", "stub", DIALECT, lens=(100, 200, 300), repeats=3
+                )
+        self.assertEqual(order, [100, 200, 300] * 3)
+        medians = {
+            n: sorted(elapsed for length, elapsed in samples if length == n)[1]
+            for n in (100, 200, 300)
+        }
+        for n, median in medians.items():
+            self.assertAlmostEqual(median, n / 10_000)
+
+    async def test_a_step_in_the_engines_pace_stays_out_of_the_decode_cells(self):
+        """Each repeat is a pass over every cell, and a cell over its pass's level does not
+        carry a step that holds from the middle of a pass to the end of the sweep."""
+        calls: list[tuple[int, int]] = []
+
+        def base(input_len, size):
+            return 0.010 + 1e-4 * size + 1e-8 * size * input_len
+
+        async def cohort(client, url, model, prompt, input_len, size, tokens, dialect):
+            calls.append((input_len, size))
+            # Three warm-up cohorts, nine in the first pass, then a step 8% slower from the
+            # fifth cohort of the second pass on.
+            level = 1.08 if len(calls) > 3 + 9 + 4 else 1.0
+            gap = base(input_len, size) * level
+            return [(float(size), float(size * input_len), gap)] * (2 * size), {"cohort": size}
+
+        evidence: list[dict[str, object]] = []
+        with (
+            patch.object(decode_probe, "make_prompt", side_effect=lambda *a, **k: ("p", a[3])),
+            patch.object(decode_probe, "_decode_cohort", side_effect=cohort),
+            redirect_stdout(io.StringIO()),
+        ):
+            samples = await probe_decode(
+                None,
+                "http://e",
+                "stub",
+                DIALECT,
+                concurrency=(1, 4, 8),
+                input_lens=(512, 4096, 8192),
+                tokens=64,
+                repeats=3,
+                evidence=evidence,
+            )
+        # Every pass visits every cell before the next pass starts.
+        self.assertEqual(calls[3:12], calls[12:21])
+        self.assertEqual(calls[12:21], calls[21:30])
+        ratios = [gap / base(int(kv / requests), int(requests)) for requests, kv, gap in samples]
+        for ratio in ratios:
+            self.assertAlmostEqual(ratio, ratios[0], places=9)
+        self.assertEqual(
+            sorted({row["repeat"] for row in evidence}), [0, 1, 2], "each replicate is a pass"
+        )
+        self.assertTrue(all("pass_level" in row for row in evidence))
+
+    def test_pass_levels_follow_the_cells_of_each_pass(self):
+        gaps = {
+            (512, 1): [0.010, 0.0108, 0.010],
+            (512, 4): [0.011, 0.01188, 0.011],
+            # One slowed cohort moves its cell's pass and not the level.
+            (4096, 1): [0.010, 0.0108, 0.015],
+        }
+        levels = decode_probe.pass_levels(gaps)
+        self.assertEqual([round(level, 6) for level in levels], [1.0, 1.08, 1.0])
+        self.assertEqual(decode_probe.pass_levels({(512, 1): [0.01, 0.02]}), [1.0, 1.0])
+        self.assertEqual(decode_probe.pass_levels({}), [])
+
     async def test_decode_sweep_uses_total_service_time_when_tokens_burst(self):
 
         async def burst(client, url, model, prompt, input_len, state, observed, tokens, dialect):

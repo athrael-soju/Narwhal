@@ -117,6 +117,16 @@
       },
       {
         "body": {
+          "model": "test-model",
+          "prompt": "<48 words sha256:1c7371156f4328fd>"
+        },
+        "engine": "e0",
+        "headers": {},
+        "method": "POST",
+        "path": "/tokenize"
+      },
+      {
+        "body": {
           "cache_salt": "<salt 43 chars #1>",
           "ignore_eos": true,
           "max_tokens": 1,
@@ -138,7 +148,7 @@
           "max_tokens": 1,
           "min_tokens": 1,
           "model": "test-model",
-          "prompt": "<32 words sha256:a610b894b6f5cb95>",
+          "prompt": "<48 words sha256:1c7371156f4328fd>",
           "stream": false,
           "temperature": 0.0
         },
@@ -149,22 +159,12 @@
       },
       {
         "body": {
-          "model": "test-model",
-          "prompt": "<48 words sha256:1c7371156f4328fd>"
-        },
-        "engine": "e0",
-        "headers": {},
-        "method": "POST",
-        "path": "/tokenize"
-      },
-      {
-        "body": {
           "cache_salt": "<salt 43 chars #3>",
           "ignore_eos": true,
           "max_tokens": 1,
           "min_tokens": 1,
           "model": "test-model",
-          "prompt": "<48 words sha256:1c7371156f4328fd>",
+          "prompt": "<32 words sha256:a610b894b6f5cb95>",
           "stream": false,
           "temperature": 0.0
         },

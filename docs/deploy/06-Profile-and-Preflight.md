@@ -157,7 +157,7 @@ first-token deadline 2.100s + n3 prefill of 4096 tokens 0.412s + router overhead
 
 `narwhal deploy plan --model PATH` estimates the three terms of the `slo` gate before any engine runs, from the model's `config.json` at `PATH`, the calibration lengths, the KV transport and the router overhead, and prices them at the longest calibration length:
 
-- The deadline follows calibration's rule: 1.2 times a decode leg's first token, plus 0.5 s, plus `NARWHAL_FIRST_TOKEN_MARGIN_S`. The first token waits for the input's KV, at two bytes for each key and value element of every layer, priced at 0.05 s plus 0.75 GB/s over `ucx_tcp` and 0.05 s plus 10 GB/s over `ucx_rdma`. The slowest transport of any engine counts. Engine pods on one node and on two nodes measured the same `ucx_tcp` pace, so UCX's TCP path sets it, not the interface speed.
+- The deadline follows calibration's rule: 1.2 times a decode leg's first token, plus 0.5 s, plus `NARWHAL_FIRST_TOKEN_MARGIN_S`. The first token waits for the input's KV, at two bytes for each key and value element of every layer, priced at 0.3 s plus 1.6 GB/s over `ucx_tcp` and 0.05 s plus 10 GB/s over `ucx_rdma`. The slowest transport of any engine counts. Engine pods on one node and on two nodes measured the same `ucx_tcp` pace, so UCX's TCP path sets it, not the interface speed.
 - The prefill is the input's floating-point operations, two for each active weight per token plus the causal attention, at 100 TFLOP/s on each GPU of the engine with the fewest.
 - The router overhead is `NARWHAL_ROUTER_OVERHEAD_S`.
 
@@ -165,16 +165,19 @@ Each rate leans slow, so the estimate leans high, and preflight's measured budge
 
 | Layout | Longest length | Estimate | Measured | Measured / estimate |
 | --- | ---: | ---: | ---: | ---: |
-| One node, two engines, `ucx_tcp` | 8,190 | 1.419 s | 1.154 s | 0.81 |
-| Two nodes, four engines, `ucx_tcp` | 8,190 | 1.419 s | 1.264 s | 0.89 |
-| One node, two engines, `ucx_tcp` | 16,382 | 2.194 s | 2.130 s | 0.97 |
+| One node, two engines, `ucx_tcp` | 8,190 | 1.377 s | 1.154 s | 0.84 |
+| Two nodes, four engines, `ucx_tcp` | 8,190 | 1.377 s | 1.264 s | 0.92 |
+| Two nodes, four engines, `ucx_tcp` | 4,096 | 1.185 s | 1.135 s | 0.96 |
+| Two nodes, four engines, `ucx_tcp` | 14,394 | 1.699 s | 1.608 s | 0.95 |
+| One node, two engines, `ucx_tcp` | 16,382 | 1.810 s | 1.554 s | 0.86 |
+| Two nodes, four engines, `ucx_tcp` | 16,382 | 1.810 s | 1.682 s | 0.93 |
 | Two nodes, four engines, `ucx_rdma` | 16,382 | 1.002 s | 0.829 s | 0.83 |
 | Two nodes, two engines, `ucx_rdma` | 16,382 | 1.002 s | 0.840 s | 0.84 |
 
 `plan` exits 1 when even that lower end exceeds `NARWHAL_TTFT_S`. The message names the term that does not fit, the deadline or the prefill, and the longest calibration length the estimate fits:
 
 ```text
-narwhal: deploy plan: the first-token budget cannot fit slo.ttft_s 2.000s: the estimate first-token deadline 1.948s + prefill of 16382 tokens 0.618s + router overhead 0.050s = 2.617s is above it by more than its 25% margin. The first-token deadline does not fit: the KV of 16382 tokens crosses ucx_tcp before the first token. The longest calibration length the estimate fits is 11554; end NARWHAL_CALIBRATION_INPUT_TOKENS there, or raise NARWHAL_TTFT_S
+narwhal: deploy plan: the first-token budget cannot fit slo.ttft_s 1.750s: the estimate first-token deadline 1.564s + prefill of 16382 tokens 0.618s + router overhead 0.050s = 2.232s is above it by more than its 25% margin. The first-token deadline does not fit: the KV of 16382 tokens crosses ucx_tcp before the first token. The longest calibration length the estimate fits is 10717; end NARWHAL_CALIBRATION_INPUT_TOKENS there, or raise NARWHAL_TTFT_S
 ```
 
 When the estimate exceeds the target but its lower end does not, `plan` warns and goes on. Without `--model`, `plan` prints a note that it made no estimate. On Kubernetes the message names the fleet's fields, such as `spec.calibration.inputTokens`. The prefill term is small on these layouts. A fast GPU prefills well above 100 TFLOP/s, so with a large model, whose prefill dominates, the estimate can lie more than 25% above the measured budget.

@@ -115,6 +115,31 @@ class CacheGroupTests(unittest.TestCase):
         )
         self.assertEqual(document["engines"]["engine-10"]["group"], group["id"])
 
+    def test_a_runtime_source_relative_to_the_discover_attempt_is_read_from_it(self):
+        # Discovery names each inspection file relative to the discover attempt, whose
+        # `config/` holds the launch record, and the controller runs from another directory.
+        self.launch_config()
+        attempt = self.root / "discover" / "attempt-1"
+        (attempt / "config").mkdir(parents=True)
+        (attempt / "inspection").mkdir()
+        for role, engine in self.engines.items():
+            observed = Path(engine["sources"]["runtime"]).read_bytes()
+            (attempt / "inspection" / f"{role}.json").write_bytes(observed)
+            engine["sources"]["runtime"] = f"inspection/{role}.json"
+        moved = attempt / "config" / "engine-launch.json"
+        moved.write_text(
+            json.dumps(
+                {"schema": "narwhal.engine-launch", "schema_version": 1, "engines": self.engines}
+            )
+        )
+        document = derive(moved, self.layouts(), {}, self.package, self.root / "groups")
+        source = attempt / "inspection" / "engine-1.json"
+        self.assertEqual(document["engines"]["engine-1"]["runtime_source"], str(source))
+        self.assertEqual(
+            document["engines"]["engine-1"]["runtime_source_sha256"],
+            hashlib.sha256(source.read_bytes()).hexdigest(),
+        )
+
     def test_static_inputs_and_live_geometry_each_split_a_group(self):
         self.engines["engine-3"]["tensor_parallel_size"] = 1
         self.engines["engine-3"]["gpu_ids"] = ["0"]
