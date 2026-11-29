@@ -6,25 +6,30 @@ renders the same configuration as the chart and `tools/measurement/takeover_chec
 
 from __future__ import annotations
 
+import json
 import re
 from importlib import resources
 
 CONFIG = "haproxy.cfg"
 # The container's configuration path in the official HAProxy image.
 CONTAINER_CONFIG = "/usr/local/etc/haproxy/haproxy.cfg"
+# The file that lists SERVING_ROUTES. The chart links it as files/serving-routes.json and
+# renders the Gateway API HTTPRoute's matches from it, so HAProxy and a Gateway forward the
+# same routes.
+ROUTES = "serving-routes.json"
+
+
+def _serving_routes() -> tuple[tuple[str, str], ...]:
+    document = json.loads(resources.files(__package__).joinpath(ROUTES).read_text())
+    return tuple((route["method"], route["path"]) for route in document["routes"])
+
+
 # The routes HAProxy forwards to the active router, on SSH hosts and in the chart: the
 # completion routes, what a client or an external load balancer reads about the fleet, and the
 # engine targets Prometheus reads. Every other route, such as /narwhal/state, /metrics or a
 # membership or lifecycle action, answers 404 there; the stages, the other router and
 # monitoring reach it at a router's own address.
-SERVING_ROUTES = (
-    ("POST", "/v1/completions"),
-    ("POST", "/v1/chat/completions"),
-    ("GET", "/v1/models"),
-    ("GET", "/health"),
-    ("GET", "/ready"),
-    ("GET", "/narwhal/targets"),
-)
+SERVING_ROUTES = _serving_routes()
 
 
 def shipped() -> str:

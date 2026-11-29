@@ -62,10 +62,20 @@ dev = [
   # The packaging tests build the wheel and sdist without an isolated environment.
   "setuptools>=77",
   "twine>=5",
+  # The endpoint picker's tests run its gRPC service.
+  "narwhal-inference[gateway]",
 ]
 docs = [
   "mkdocs-material==9.7.7",
   "mkdocs-glightbox==0.5.2",
+]
+# The endpoint picker of the Gateway API Inference Extension: gRPC, its health service, and the
+# Envoy ext_proc protos that gRPC generates from envoyproxy/data-plane-api as xds-protos.
+gateway = [
+  "grpcio>=1.85.1",
+  "grpcio-health-checking>=1.85.1",
+  "protobuf>=7.36.2",
+  "xds-protos>=1.85.1",
 ]
 
 [project.scripts]
@@ -116,7 +126,7 @@ narwhal = ["py.typed", "fleet.example.json"]
   "grafana/provisioning/dashboards/narwhal.yml",
   "grafana/provisioning/datasources/prometheus.yml",
 ]
-"narwhal.deployment" = ["haproxy.cfg"]
+"narwhal.deployment" = ["haproxy.cfg", "serving-routes.json"]
 "narwhal.backends.vllm" = ["icon.png"]
 "narwhal.backends.sglang" = ["icon.png"]
 "narwhal.backends.llamacpp" = ["icon.png"]
@@ -155,4 +165,9 @@ warn_redundant_casts = true
 # PyYAML ships no type hints; the fleet file readers check every value they take from it.
 [[tool.mypy.overrides]]
 module = ["yaml"]
+ignore_missing_imports = true
+
+# gRPC, its health service and the generated Envoy protos ship no type information.
+[[tool.mypy.overrides]]
+module = ["grpc", "grpc.*", "grpc_health.*", "envoy.*", "google.protobuf.*"]
 ignore_missing_imports = true

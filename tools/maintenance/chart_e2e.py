@@ -39,6 +39,17 @@ routers run on separate workers and refuse `POST /narwhal/engines` without the c
 deletes the router pod that holds the router Lease: every request must succeed, and none may
 wait longer than the 10 seconds HAProxy holds a request while no router is in rotation.
 
+The gateway checks then install the pinned Gateway API and Inference Extension CRDs, Istio with
+the Inference Extension on, and one Gateway, and upgrade the release into each `gateway.mode`.
+Through the HTTPRoute to HAProxy and through the InferencePool, completions are served, the
+serving routes answer and `/narwhal/state`, `/narwhal/handoff`, `POST /narwhal/engines`,
+`POST /narwhal/lifecycle/drain`, `/metrics` and `POST /health` get 404; a pod of the fleet's
+namespace cannot reach the endpoint picker. Under a stream through the InferencePool the test
+deletes the Lease holder's pod: the picker holds the requests that find no ready holder,
+completions resume within the takeover window, every request is tallied as served or as the new
+holder's `not_ready` 503, none gets the picker's 503 or reaches a standby, and the picker never
+picks the deleted router again. The release then returns to its values.
+
 The cluster, its volumes and the Narwhal image it builds are removed at the end, unless
 `--keep` is given.
 """
@@ -69,6 +80,7 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(1, str(ROOT))
 sys.path.insert(2, str(ROOT / "tools" / "maintenance"))
 
+import gateway_crds
 import operator_schemas
 
 from narwhal.config.loading import load as load_fleet
@@ -1705,6 +1717,459 @@ def failover(cluster: Cluster, model: dict, summary: Summary) -> dict:
     return result
 
 
+# The Gateway API: the pinned CRDs, Istio as the Gateway implementation, one Gateway, and the
+# chart's HTTPRoute in each gateway.mode.
+ISTIO_VERSION = "1.32.0"
+ISTIO_PILOT_IMAGE = (
+    "docker.io/istio/pilot@sha256:5383df363d976589a51ab438831f82e9b5303dfc42128f2fb1f493b3f6acca78"
+)
+ISTIO_PROXY_IMAGE = (
+    "docker.io/istio/proxyv2@sha256:"
+    "b8d47c6d8d6e4b3fee7ae1e6f44339ec13091c24dc07f113a35efb0141a688d0"
+)
+GATEWAY_NAMESPACE = "gateway"
+GATEWAY_NAME = "inference"
+# Istio names a Gateway's Service <gateway>-<class>.
+GATEWAY_URL = f"http://{GATEWAY_NAME}-istio.{GATEWAY_NAMESPACE}.svc.cluster.local"
+GATEWAY_PEERS = [
+    {
+        "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": GATEWAY_NAMESPACE}},
+        "podSelector": {"matchLabels": {"gateway.networking.k8s.io/gateway-name": GATEWAY_NAME}},
+    }
+]
+PICKER = f"{RELEASE}-endpoint-picker"
+PICKER_SELECTOR = f"{objects.COMPONENT_LABEL}=endpoint-picker"
+# Sent through the Gateway from a pod of the fleet's namespace: the status of each route, and
+# whether a pod that is not the Gateway's reaches the endpoint picker.
+GATEWAY_PROBE = """
+import json, socket, sys, time, urllib.error, urllib.request
+base, model, picker = sys.argv[1], sys.argv[2], sys.argv[3]
+def call(method, path, body=None):
+    data = json.dumps(body).encode() if body is not None else (b"{}" if method == "POST" else None)
+    request = urllib.request.Request(base + path, data, {"content-type": "application/json"},
+                                     method=method)
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            return response.status
+    except urllib.error.HTTPError as exc:
+        if exc.code != 404:
+            bodies[path] = exc.read().decode(errors="replace")[:300]
+        return exc.code
+    except OSError as exc:
+        bodies[path] = f"{type(exc).__name__}: {exc}"
+        return 0
+bodies = {}
+deadline = time.time() + 180
+while call("GET", "/v1/models") != 200 and time.time() < deadline:
+    time.sleep(1)
+completion = {"model": model, "prompt": "The capital of France is", "max_tokens": 8,
+              "temperature": 0}
+chat = {"model": model, "messages": [{"role": "user", "content": "Hi"}], "max_tokens": 8}
+found = {
+    "completion": call("POST", "/v1/completions", completion),
+    "chat": call("POST", "/v1/chat/completions", chat),
+    "models": call("GET", "/v1/models"),
+    "health": call("GET", "/health"),
+    "ready": call("GET", "/ready"),
+    "targets": call("GET", "/narwhal/targets"),
+    "state": call("GET", "/narwhal/state"),
+    "handoff": call("GET", "/narwhal/handoff"),
+    "engines": call("POST", "/narwhal/engines"),
+    "drain": call("POST", "/narwhal/lifecycle/drain"),
+    "metrics": call("GET", "/metrics"),
+    "post_health": call("POST", "/health"),
+}
+if picker:
+    try:
+        socket.create_connection((picker, 9002), timeout=3).close()
+        found["picker_from_fleet_namespace"] = "reached"
+    except OSError as exc:
+        found["picker_from_fleet_namespace"] = type(exc).__name__
+print(json.dumps(bodies))
+print(json.dumps(found))
+"""
+ROUTE_STATUSES = {
+    "completion": 200,
+    "chat": 200,
+    "models": 200,
+    "health": 200,
+    "ready": 200,
+    "targets": 200,
+    "state": 404,
+    "handoff": 404,
+    "engines": 404,
+    "drain": 404,
+    "metrics": 404,
+    "post_health": 404,
+}
+# The 503 a request through the InferencePool may still get while the Lease moves: the new
+# holder's own while it finishes taking over, which the picker cannot see. The picker holds a
+# request while no ready router holds the Lease, so its `no_router` is a failure here, and so is
+# a standby's `standby`.
+TAKEOVER_CODES = ('"code":"not_ready"', '"code": "not_ready"')
+PICKER_METRICS = (
+    "import urllib.request; print(urllib.request.urlopen("
+    "'http://127.0.0.1:9090/metrics', timeout=3).read().decode())"
+)
+
+
+def admin(cluster: Cluster, *args: str, **kw: Any) -> str:
+    """kubectl without the fleet's namespace, for cluster objects and other namespaces."""
+    return run([*cluster.kubectl_argv()[:3], *args], capture=True, **kw)
+
+
+def conditions(item: dict) -> list[dict[str, dict]]:
+    """Each parent's conditions in a route's or a pool's status, by type."""
+    return [
+        {c["type"]: c for c in parent.get("conditions") or []}
+        for parent in (item.get("status") or {}).get("parents") or []
+    ]
+
+
+def accepted(item: dict) -> bool:
+    found = conditions(item)
+    return bool(found) and all(
+        parent.get(kind, {}).get("status") == "True"
+        for parent in found
+        for kind in ("Accepted", "ResolvedRefs")
+    )
+
+
+def install_gateway(cluster: Cluster, summary: Summary) -> None:
+    """The pinned Gateway API and Inference Extension CRDs, Istio with the Inference Extension
+    on and no retries, and a Gateway every namespace's routes may attach to."""
+    bundles = gateway_crds.install(SCHEMAS)
+    for bundle in bundles:
+        admin(cluster, "apply", "--server-side", "-f", str(bundle))
+    admin(cluster, "wait", "--for=condition=Established", "crd", "--all", "--timeout=60s")
+    # The gateway's Envoy retries a request on its fallback load balancer, which may pick any
+    # pod of the pool; without retries it sends each request only to the picked router.
+    operator = {
+        "apiVersion": "install.istio.io/v1alpha1",
+        "kind": "IstioOperator",
+        "spec": {
+            "profile": "minimal",
+            "meshConfig": {"defaultHttpRetryPolicy": {"attempts": 0}},
+            "values": {
+                "pilot": {
+                    "image": ISTIO_PILOT_IMAGE,
+                    "env": {"ENABLE_GATEWAY_API_INFERENCE_EXTENSION": "true"},
+                },
+                "global": {"proxy": {"image": ISTIO_PROXY_IMAGE}},
+            },
+        },
+    }
+    path = cluster.work / "istio.json"
+    path.write_text(json.dumps(operator))
+    run(
+        [
+            str(cluster.tools / "istioctl"),
+            "install",
+            "--kubeconfig",
+            str(cluster.kubeconfig),
+            "-y",
+            "-f",
+            str(path),
+        ],
+        capture=True,
+    )
+    admin(cluster, "create", "namespace", GATEWAY_NAMESPACE)
+    gateway = {
+        "apiVersion": "gateway.networking.k8s.io/v1",
+        "kind": "Gateway",
+        "metadata": {
+            "name": GATEWAY_NAME,
+            "namespace": GATEWAY_NAMESPACE,
+            # kind has no load balancer; clients reach the Gateway inside the cluster.
+            "annotations": {"networking.istio.io/service-type": "ClusterIP"},
+        },
+        "spec": {
+            "gatewayClassName": "istio",
+            "listeners": [
+                {
+                    "name": "http",
+                    "port": 80,
+                    "protocol": "HTTP",
+                    "allowedRoutes": {"namespaces": {"from": "All"}},
+                }
+            ],
+        },
+    }
+    admin(cluster, "apply", "-f", "-", input=json.dumps(gateway))
+
+    def programmed() -> bool:
+        item = json.loads(
+            admin(cluster, "get", "gateway", GATEWAY_NAME, "-n", GATEWAY_NAMESPACE, "-o", "json")
+        )
+        found = {c["type"]: c["status"] for c in (item.get("status") or {}).get("conditions", [])}
+        return found.get("Programmed") == "True"
+
+    wait_for("the Gateway to be programmed", programmed, 300, 2)
+    summary.passed(
+        "gateway-install",
+        gateway_api=gateway_crds.GATEWAY_API_VERSION,
+        inference_extension=gateway_crds.INFERENCE_EXTENSION_VERSION,
+        istio=ISTIO_VERSION,
+    )
+
+
+def upgrade(cluster: Cluster, document: dict) -> None:
+    path = cluster.work / "values.json"
+    path.write_text(json.dumps(document))
+    cluster.helm("upgrade", RELEASE, str(CHART), "--namespace", NAMESPACE, "-f", str(path))
+
+
+def gateway_values(document: dict, mode: str) -> dict:
+    values = copy.deepcopy(document)
+    values["gateway"] = {
+        "mode": mode,
+        "parentRefs": [{"name": GATEWAY_NAME, "namespace": GATEWAY_NAMESPACE}],
+        "peers": copy.deepcopy(GATEWAY_PEERS),
+    }
+    return values
+
+
+def probe_gateway(cluster: Cluster, image: str, model: dict, name: str, picker: str) -> dict:
+    job = pod_job(
+        name,
+        image,
+        ["python3", "-I", "-c", GATEWAY_PROBE, GATEWAY_URL, model["served_name"], picker],
+        {},
+    )
+    cluster.apply(job)
+    *_, bodies, found = wait_job(cluster, name, 300).strip().splitlines()
+    print(json.dumps({"probe": name, "failed_bodies": json.loads(bodies)}), flush=True)
+    return json.loads(found)
+
+
+def picker_counts(cluster: Cluster) -> dict[str, float]:
+    """The endpoint picker pods' metrics, summed over the pods."""
+    total: dict[str, float] = {}
+    pods = cluster.get("pods", "-l", PICKER_SELECTOR)["items"]
+    for pod in pods:
+        if pod["metadata"].get("deletionTimestamp"):
+            continue
+        text = cluster.kubectl(
+            "exec", pod["metadata"]["name"], "--", "python3", "-I", "-c", PICKER_METRICS
+        )
+        for line in text.splitlines():
+            if line and not line.startswith("#"):
+                key, _, value = line.rpartition(" ")
+                total[key] = total.get(key, 0.0) + float(value)
+    return total
+
+
+def picks(counts: dict[str, float], router: str) -> float:
+    return counts.get(f'narwhal_endpoint_picker_picks_total{{router="{router}"}}', 0.0)
+
+
+def gateway_routes(cluster: Cluster, document: dict, model: dict, summary: Summary) -> None:
+    """The HTTPRoute mode: the Gateway forwards the serving routes to HAProxy, and answers 404
+    to every control and state route."""
+    image = cluster.get("pod", objects.ROUTER_PODS[0])["spec"]["containers"][0]["image"]
+    upgrade(cluster, gateway_values(document, "httpRoute"))
+    wait_for(
+        "the HTTPRoute to be accepted",
+        lambda: accepted(cluster.get("httproute", RELEASE)),
+        180,
+        2,
+    )
+    found = probe_gateway(cluster, image, model, "gateway-route-probe", "")
+    if found != ROUTE_STATUSES:
+        raise Failure(f"through the HTTPRoute to HAProxy: {found}, not {ROUTE_STATUSES}")
+    summary.passed("gateway-http-route", backend=objects.HAPROXY, statuses=found)
+
+
+def gateway_pool(cluster: Cluster, document: dict, model: dict, summary: Summary) -> None:
+    """The InferencePool mode: the endpoint picker sends every request to the Lease holder, the
+    route filter holds, and only the Gateway reaches the picker."""
+    image = cluster.get("pod", objects.ROUTER_PODS[0])["spec"]["containers"][0]["image"]
+    upgrade(cluster, gateway_values(document, "inferencePool"))
+    cluster.kubectl("rollout", "status", f"deployment/{PICKER}", "--timeout=180s")
+    for kind in ("httproute", "inferencepool"):
+        wait_for(
+            f"the {kind} to be accepted",
+            lambda kind=kind: accepted(cluster.get(kind, RELEASE)),
+            180,
+            2,
+        )
+    holder = active_router(cluster)
+    if holder is None:
+        raise Failure("no single router answers /ready with 200 before the InferencePool checks")
+    [standby] = [pod for pod in objects.ROUTER_PODS if pod != holder]
+    picker = f"{PICKER}.{NAMESPACE}.svc.cluster.local"
+    found = probe_gateway(cluster, image, model, "gateway-pool-probe", picker)
+    reached = found.pop("picker_from_fleet_namespace")
+    if found != ROUTE_STATUSES:
+        logs = cluster.kubectl("logs", f"deployment/{PICKER}", "--tail=40", check=False)
+        raise Failure(
+            f"through the InferencePool: {found}, not {ROUTE_STATUSES}; the picker logged "
+            f"{logs[-3000:]}; its metrics {picker_counts(cluster)}"
+        )
+    # The picker's NetworkPolicy admits only the Gateway's pods.
+    if reached == "reached":
+        raise Failure("a pod of the fleet's namespace reached the endpoint picker")
+    counts = picker_counts(cluster)
+    if picks(counts, holder) < 1 or picks(counts, standby):
+        raise Failure(f"the picker did not pick only {holder}: {counts}")
+    summary.passed(
+        "gateway-inference-pool",
+        holder=holder,
+        picks={pod: picks(counts, pod) for pod in objects.ROUTER_PODS},
+        statuses=found,
+        picker_from_fleet_namespace=reached,
+    )
+
+
+def gateway_failover(cluster: Cluster, model: dict, summary: Summary) -> None:
+    """Stream completions through the InferencePool and delete the Lease holder's pod: the
+    picks move to the new holder within the takeover window, every request is tallied, and no
+    request reaches a standby."""
+    holder = active_router(cluster)
+    if holder is None:
+        raise Failure("no single router answers /ready with 200 before the gateway failover")
+    [standby] = [pod for pod in objects.ROUTER_PODS if pod != holder]
+    image = cluster.get("pod", standby)["spec"]["containers"][0]["image"]
+    name = "gateway-client"
+    cluster.apply(
+        pod_job(
+            name,
+            image,
+            [
+                "python3",
+                "-I",
+                "-c",
+                CLIENT_SCRIPT,
+                f"{GATEWAY_URL}/v1/completions",
+                model["served_name"],
+                "120",
+                str(STREAM_BEFORE_S + STREAM_AFTER_S),
+                str(STREAM_LOOPS),
+            ],
+            {},
+        )
+    )
+    pod = wait_for(
+        "the gateway client pod",
+        lambda: cluster.kubectl(
+            "get",
+            "pods",
+            "-l",
+            f"job-name={name}",
+            "-o",
+            "jsonpath={.items[0].metadata.name}",
+            check=False,
+        ).strip(),
+        120,
+    )
+    wait_for(
+        "the gateway client pod to run",
+        lambda: (
+            cluster.kubectl(
+                "get", "pod", pod, "-o", "jsonpath={.status.phase}", check=False
+            ).strip()
+            in ("Running", "Succeeded", "Failed")
+        ),
+        300,
+    )
+    # Followed only for the first completion, which starts the clock; the whole log is read once
+    # the Job ends.
+    log = subprocess.Popen(
+        [*cluster.kubectl_argv(), "logs", "-f", pod], stdout=subprocess.PIPE, text=True
+    )
+    assert log.stdout is not None
+    first = json.loads(log.stdout.readline() or "{}")
+    log.terminate()
+    log.wait(timeout=30)
+    if not first.get("ready"):
+        raise Failure(f"no completion through the InferencePool: {first}")
+    time.sleep(STREAM_BEFORE_S)
+    deleted_at = time.time()
+    cluster.kubectl("delete", "pod", holder, "--wait=false")
+    # The deleted pod is not ready from its deletion on, so the picker stops picking it.
+    time.sleep(1)
+    before = picker_counts(cluster)
+    status = wait_for("the gateway client Job to finish", lambda: job_status(cluster, name), 180)
+    records = []
+    for line in cluster.kubectl("logs", pod).splitlines():
+        with contextlib.suppress(json.JSONDecodeError):
+            records.append(json.loads(line))
+    records = [r for r in records if isinstance(r, dict)]
+    done = any(r.get("done") for r in records)
+    lines = [r for r in records if "status" in r and "ready" not in r]
+    if not done or status != "succeeded":
+        raise Failure(f"the gateway client stream is incomplete: done {done}, Job {status}")
+    new_holder = wait_for("the standby to hold the lease", lambda: active_router(cluster), 60)
+    if new_holder != standby:
+        raise Failure(f"{new_holder} holds the lease after deleting {holder}, not {standby}")
+    wait_for(
+        f"the replaced {holder} to stand by", lambda: router_ready(cluster, holder) == 503, 180
+    )
+    after = picker_counts(cluster)
+    served = [r for r in lines if r["status"] == 200]
+    held = [
+        r
+        for r in lines
+        if r["status"] == 503 and any(code in r["error"] for code in TAKEOVER_CODES)
+    ]
+    other = [r for r in lines if r not in served and r not in held]
+    ends = sorted(r["end"] for r in served)
+    gap = max((b - a for a, b in itertools.pairwise(ends)), default=float("inf"))
+    result = {
+        "requests": len(lines),
+        "served": len(served),
+        "takeover_503": len(held),
+        "slowest_s": round(max(r["end"] - r["start"] for r in lines), 3),
+        "held": after.get("narwhal_endpoint_picker_held_total", 0.0),
+        "other": len(other),
+        "deleted": holder,
+        "new_holder": new_holder,
+        "gap_s": round(gap, 3),
+        "window_s": TAKEOVER_WINDOW_S,
+        "picks_of_deleted_after": picks(after, holder) - picks(before, holder),
+        "picks_of_new_holder": picks(after, new_holder),
+        "lease_changes": after.get("narwhal_endpoint_picker_lease_changes_total", 0.0),
+    }
+    if other:
+        raise Failure(
+            f"{len(other)} requests through the InferencePool failed otherwise: {other[:5]}"
+        )
+    if not [end for end in ends if end >= deleted_at]:
+        raise Failure("no request completed through the InferencePool after the deletion")
+    # A request held for the whole window still needs the time it takes to serve.
+    if gap > TAKEOVER_WINDOW_S or result["slowest_s"] > TAKEOVER_WINDOW_S + SERVE_ALLOWANCE_S:
+        raise Failure(f"the InferencePool stopped completions for {gap:.1f} s: {result}")
+    if result["picks_of_deleted_after"] or not result["picks_of_new_holder"]:
+        raise Failure(f"the picks did not move to {new_holder} alone: {result}")
+    if not result["lease_changes"]:
+        raise Failure(f"the picker saw no Lease change: {result}")
+    summary.passed("gateway-failover", **result)
+
+
+def job_status(cluster: Cluster, name: str) -> str | None:
+    status = cluster.get("job", name)["status"]
+    if status.get("succeeded"):
+        return "succeeded"
+    if status.get("failed"):
+        return "failed"
+    return None
+
+
+def gateways(cluster: Cluster, document: dict, model: dict, summary: Summary) -> None:
+    """Both gateway modes on the running fleet, then the release as it was."""
+    install_gateway(cluster, summary)
+    gateway_routes(cluster, document, model, summary)
+    gateway_pool(cluster, document, model, summary)
+    gateway_failover(cluster, model, summary)
+    upgrade(cluster, document)
+    wait_for(
+        "the endpoint picker to go",
+        lambda: not cluster.get("pods", "-l", PICKER_SELECTOR)["items"],
+        120,
+        2,
+    )
+
+
 # A paused worker stops answering, as a node cut off from the cluster: the node lifecycle
 # controller marks it NotReady after its grace period, about 40 s on kind, and taints it, and
 # HAProxy's pod leaves it HAPROXY_EVICTION_SECONDS later.
@@ -1849,7 +2314,7 @@ def main() -> int:
     )
     parser.add_argument("--keep", action="store_true", help="keep the cluster for inspection")
     args = parser.parse_args()
-    for name in ("kind", "kubectl", "helm"):
+    for name in ("kind", "kubectl", "helm", "istioctl"):
         if not (args.tools / name).is_file():
             raise SystemExit(f"{args.tools / name} is missing; run make chart-e2e-tools")
     template = json.loads(TEMPLATE.read_text())
@@ -1871,6 +2336,7 @@ def main() -> int:
             serve(cluster, fleet, template, document, reference, summary)
             control_routes(cluster, summary)
             result = failover(cluster, model, summary)
+            gateways(cluster, document, model, summary)
             node_loss(cluster, fleet, summary)
             jobs = edits(cluster, fleet, summary)
             restart(cluster, fleet, jobs, summary)

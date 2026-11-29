@@ -21,6 +21,7 @@ include deploy/helm/narwhal/files/observability/grafana-dashboards.yml
 include deploy/helm/narwhal/files/observability/grafana-datasources.yml
 include deploy/helm/narwhal/files/observability/prometheus-alerts.yml
 include deploy/helm/narwhal/files/observability/prometheus.yml
+include deploy/helm/narwhal/files/serving-routes.json
 include deploy/helm/narwhal/templates/_fleet.tpl deploy/helm/narwhal/templates/_group.tpl
 include deploy/helm/narwhal/templates/_helpers.tpl deploy/helm/narwhal/templates/access.yaml
 include deploy/helm/narwhal/templates/admission-policy.yaml
@@ -29,6 +30,7 @@ include deploy/helm/narwhal/templates/controller.yaml
 include deploy/helm/narwhal/templates/direct-engines.yaml
 include deploy/helm/narwhal/templates/disruption-budget.yaml
 include deploy/helm/narwhal/templates/fleet.yaml deploy/helm/narwhal/templates/monitoring.yaml
+include deploy/helm/narwhal/templates/gateway.yaml
 include deploy/helm/narwhal/templates/network-policy.yaml
 include deploy/helm/narwhal/templates/router-access.yaml
 include deploy/helm/narwhal/templates/storage.yaml

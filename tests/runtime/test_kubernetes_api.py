@@ -176,6 +176,17 @@ class WatchTests(unittest.TestCase):
         self.assertEqual(params["timeoutSeconds"], "300")
         self.assertEqual(params["labelSelector"], "app=x")
         self.assertGreater(rig.requests[0].extensions["timeout"]["read"], 300)
+        self.assertNotIn("fieldSelector", params)
+
+    def test_a_watch_of_one_object_selects_it_by_name(self):
+        rig = Rig(lambda request: stream(bookmark("9")))
+
+        list(rig.client.watch(k.LEASE, resource_version="7", fields={"metadata.name": "lock"}))
+
+        self.assertEqual(rig.requests[0].url.path, LEASES)
+        self.assertEqual(rig.requests[0].url.params["fieldSelector"], "metadata.name=lock")
+        with self.assertRaises(ValueError):
+            list(rig.client.watch(k.LEASE, resource_version="7", fields={"metadata.name": "a,b"}))
 
     def test_an_expired_resource_version_raises_gone_as_an_event_or_a_response(self):
         expired = {"type": "ERROR", "object": {"kind": "Status", "code": 410, "reason": "Expired"}}

@@ -9,6 +9,7 @@ The chart runs the fleet controller for one namespace, and what the controller d
 - a NetworkPolicy in front of the controller's routers
 - Prometheus and Grafana, when `monitoring.enabled` is set, or the monitors, alert rules and dashboard for [the cluster's own](#the-clusters-prometheus-and-grafana)
 - a `NarwhalFleet`, when `fleet` is set
+- an `HTTPRoute`, and for an `InferencePool` the endpoint picker, when [`gateway.mode`](#gateway) is set
 - or [direct engines](#direct-engines) that run on CPUs without attestation
 
 [Deploying on Kubernetes](https://athrael-soju.github.io/Narwhal/deploy/Kubernetes/) takes a fleet through the controller from install to recovery. [Applying the fleet](https://athrael-soju.github.io/Narwhal/deploy/Kubernetes/#applying-the-fleet) gives a complete values file, and the getting-started pages for [one node](https://athrael-soju.github.io/Narwhal/deploy/getting-started/Kubernetes-One-Node/) and [two or more nodes](https://athrael-soju.github.io/Narwhal/deploy/getting-started/Kubernetes-Two-Nodes/) start a first fleet from `narwhal deploy init`. Install the [CRD chart](../narwhal-crds/README.md) first. The controller builds the engines, the gate Jobs, the router pair and HAProxy from the namespace's `NarwhalFleet` and owns them through owner references, so the chart renders none of them. The cluster needs Kubernetes 1.30 or later, the GPU and RDMA device plugins the fleet names, and a ReadWriteMany storage class for the state claim. Install each release in a namespace of its own, which runs nothing else: see [Who may write the fleet](#who-may-write-the-fleet).
@@ -97,6 +98,7 @@ Keep a filled values file in the ignored `config/helm/` directory. `values.schem
 | `networkPolicy.enabled` | Admit connections to the routers only from HAProxy, the gate Jobs, the other router and Prometheus, default `true` |
 | `networkPolicy.monitoring` | More NetworkPolicy peers that may reach the routers, such as a cluster Prometheus's namespace |
 | `monitoring` | Prometheus and Grafana, under [Monitoring](#monitoring) |
+| `gateway` | A Gateway API `HTTPRoute` or `InferencePool`, under [Gateway](#gateway) |
 
 ## Volumes
 
@@ -113,7 +115,28 @@ The controller runs the router pair, `router-0` and `router-1` in the headless S
 
 The routers elect the primary through the Lease `narwhal-router`, as [Electing the primary on Kubernetes](../../../docs/operate/01-Start-Routers.md#electing-the-primary-on-kubernetes) describes. The chart makes their ServiceAccount, Role and RoleBinding `narwhal-router`, because the controller holds no RBAC verbs. The Role grants `get` and `update` on that Lease and `create` on Leases, since RBAC cannot limit a create to one name. Only the router container mounts the ServiceAccount's token. Each router runs as UID 10001 on a read-only root filesystem and writes only its own volume at `/narwhal-router`, an emptyDir unless the fleet's `routers.storageClassName` names a class for a claim, and a `/tmp` scratch directory. [Router volumes](../../../docs/deploy/Kubernetes.md#router-volumes) says why a claim must not be an NFS share mounted `hard`.
 
-The controller runs HAProxy in front of the routers, one pod for each node the engines run on, up to two, unless the fleet's `haproxy.replicas` sets a count. The pods spread over nodes, and the chart's PodDisruptionBudget keeps a drain from taking both at once. HAProxy forwards only `POST /v1/completions`, `POST /v1/chat/completions`, `GET /v1/models`, `GET /health`, `GET /ready` and `GET /narwhal/targets`, and answers 404 to every other route. The NetworkPolicy `<release>-routers` admits connections to the routers' port 8000 only from HAProxy, the gate Jobs, the other router, the chart's Prometheus and the peers in `networkPolicy.monitoring`, so the control routes are reachable only from those. A NetworkPolicy matches pods by label and cannot check who made a pod; [Who may write the fleet](#who-may-write-the-fleet) states which labels the admission policy reserves. A NetworkPolicy needs a network plugin that enforces it.
+The controller runs HAProxy in front of the routers, one pod for each node the engines run on, up to two, unless the fleet's `haproxy.replicas` sets a count. The pods spread over nodes, and the chart's PodDisruptionBudget keeps a drain from taking both at once. HAProxy forwards only `POST /v1/completions`, `POST /v1/chat/completions`, `GET /v1/models`, `GET /health`, `GET /ready` and `GET /narwhal/targets`, and answers 404 to every other route. The NetworkPolicy `<release>-routers` admits connections to the routers' port 8000 only from HAProxy, the gate Jobs, the other router, the chart's Prometheus and the peers in `networkPolicy.monitoring`, and with `gateway.mode: inferencePool` from `gateway.peers`, so the control routes are reachable only from those. A NetworkPolicy matches pods by label and cannot check who made a pod; [Who may write the fleet](#who-may-write-the-fleet) states which labels the admission policy reserves. A NetworkPolicy needs a network plugin that enforces it.
+
+## Gateway
+
+`gateway.mode` serves the fleet through a Gateway API Gateway the cluster already runs. Both modes render the `HTTPRoute` `<release>`, attached to the Gateways in `gateway.parentRefs`, whose matches are the routes HAProxy forwards, by method and exact path. The chart reads them from `files/serving-routes.json`, a link to `src/narwhal/deployment/serving-routes.json`, from which `narwhal.deployment.balancer` renders HAProxy's route filter. Every other path, `/narwhal/*` among them, gets 404 at the Gateway.
+
+- `httpRoute`: the route's backend is the Service `haproxy`.
+- `inferencePool`: the route's backend is the `InferencePool` `<release>` (`inference.networking.k8s.io/v1`), which selects the router pods on port 8000. Its endpoint picker, the Deployment and Service `<release>-endpoint-picker`, sends each request to the router that holds the Lease `narwhal-router`, while that router's pod is Ready. While none is, it holds the request for up to `gateway.endpointPicker.holdSeconds`, then answers 503. The pool's `failureMode` is `FailClose`. The picker runs `python -m narwhal.gateway.cli` from `images.narwhal` as UID 10001 on a read-only root filesystem, with no capabilities and no Secret. Its Role grants get and watch on the Lease and on the pods `router-0` and `router-1`, by name. Its NetworkPolicy admits `gateway.peers` to its gRPC port, 9002, and monitoring to its metrics port, 9090, and the routers' NetworkPolicy admits `gateway.peers` to port 8000. With `monitoring.serviceMonitors.enabled`, the PodMonitor `<release>-endpoint-picker` scrapes it.
+
+Tested with Istio 1.32.0 on the Gateway API v1.7.0 standard-channel CRDs and the Inference Extension v1.6.2 `InferencePool` CRD. [Serving through a Gateway](https://athrael-soju.github.io/Narwhal/deploy/Kubernetes/#serving-through-a-gateway) gives the setup of each mode and routing by model name.
+
+| Value | Meaning |
+| --- | --- |
+| `gateway.mode` | `""` (default), `httpRoute` or `inferencePool` |
+| `gateway.parentRefs` | The route's `parentRefs`, such as `[{"name": "inference", "namespace": "gateway"}]`. Required with a mode |
+| `gateway.hostnames` | The route's hostnames. Empty matches every hostname of the listener |
+| `gateway.headers` | Header matches every route also needs, such as `[{"name": "X-Gateway-Model-Name", "value": "<model>"}]` |
+| `gateway.peers` | NetworkPolicy peers that select the Gateway's pods. Required with `inferencePool` while `networkPolicy.enabled` is set |
+| `gateway.endpointPicker.replicas` | The picker's pods, default 2 |
+| `gateway.endpointPicker.leaseSafetyMargin` | The routers' `--lease-safety-margin`, default 1. The picker stops picking a holder whose Lease it has not seen renewed for the Lease's duration less this margin |
+| `gateway.endpointPicker.holdSeconds` | Seconds the picker holds a request while no ready router holds the Lease before it answers 503, default 10, the window HAProxy holds a request for |
+| `gateway.endpointPicker.resources`, `nodeSelector`, `tolerations` | The picker pods' resources and placement |
 
 ## Monitoring
 

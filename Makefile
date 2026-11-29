@@ -117,11 +117,13 @@ observe: $(BOOTSTRAP)
 
 # The Helm charts. The main chart is rendered for the synthetic fleet of the chart tests, with
 # the bundled Prometheus and Grafana and with the cluster's, and validated against the
-# Kubernetes API schemas of CHART_KUBE_VERSION and the pinned Prometheus Operator CRDs that
-# tools/maintenance/operator_schemas.py writes. kubeconform has no schema for a
-# CustomResourceDefinition, so the CRD chart's test compares its rendered CRD with the one
-# fleet_resource defines. It has none for the NarwhalFleet either, which helm checks against
-# the same schema in the chart's values.schema.json.
+# Kubernetes API schemas of CHART_KUBE_VERSION, the pinned Prometheus Operator CRDs that
+# tools/maintenance/operator_schemas.py writes, and the pinned Gateway API and Inference
+# Extension CRDs that tools/maintenance/gateway_crds.py writes, for the release behind a Gateway
+# in each mode. kubeconform has no schema for a CustomResourceDefinition, so the CRD chart's
+# test compares its rendered CRD with the one fleet_resource defines. It has none for the
+# NarwhalFleet either, which helm checks against the same schema in the chart's
+# values.schema.json.
 CHART := deploy/helm/narwhal
 CRD_CHART := deploy/helm/narwhal-crds
 CHART_TOOLS := local/bin
@@ -140,9 +142,11 @@ chart-check: $(BOOTSTRAP) chart-tools
 	$(HELM) template narwhal-crds $(CRD_CHART) --kube-version $(CHART_KUBE_VERSION) \
 	  > $(CHART_OUT)/crds.manifests.yaml
 	$(VENV_PYTHON) tools/maintenance/operator_schemas.py $(CHART_SCHEMAS)
+	$(VENV_PYTHON) tools/maintenance/gateway_crds.py $(CHART_SCHEMAS)
 	$(VENV_PYTHON) -m tests.deployment.chart_fixtures $(CHART_OUT)/values.json \
-	  $(CHART_OUT)/direct-values.json $(CHART_OUT)/cluster-values.json
-	for fleet in values direct-values cluster-values; do \
+	  $(CHART_OUT)/direct-values.json $(CHART_OUT)/cluster-values.json \
+	  $(CHART_OUT)/route-values.json $(CHART_OUT)/pool-values.json
+	for fleet in values direct-values cluster-values route-values pool-values; do \
 	  $(HELM) lint --strict $(CHART) --namespace example -f $(CHART_OUT)/$$fleet.json && \
 	  $(HELM) template narwhal $(CHART) --namespace example --kube-version $(CHART_KUBE_VERSION) \
 	    -f $(CHART_OUT)/$$fleet.json > $(CHART_OUT)/$$fleet.manifests.yaml && \
