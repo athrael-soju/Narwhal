@@ -184,7 +184,7 @@ def main(argv=None):
             return 0
         status = lifecycle.status(root)
         if status["status"] != "ready":
-            raise ValueError("run dev up and dev verify before replay")
+            raise ValueError("run narwhal deploy run --target local before replay")
         run = Path(status["run"])
         effective = check_config(run / "fleet.json", template)
         out.mkdir(mode=0o700, parents=True, exist_ok=False)

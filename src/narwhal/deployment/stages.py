@@ -329,7 +329,7 @@ def run(
         "evidence": str(evidence),
         "stdout": str(stdout_path),
         "stderr": str(stderr_path),
-        "recovery": "inspect stage evidence and use dev status/down for an owned instance",
+        "recovery": "check narwhal deploy status, or stop the fleet with narwhal deploy down",
     }
     started = time.monotonic()
     failure: type[StageTimeout] | type[StageCancelled] | None = None
