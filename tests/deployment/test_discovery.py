@@ -17,6 +17,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from narwhal.backends.sglang import discovery as sglang_discovery
+from narwhal.deployment import fleet_resource
 from narwhal.deployment.discovery import (
     PROBE,
     build_records,
@@ -382,12 +383,21 @@ class DiscoveryTests(unittest.TestCase):
             with self.subTest(change.__name__), self.assertRaisesRegex(ValueError, message):
                 records(change)
         env["NARWHAL_NODE_1_GGUF_PLUGIN_EXTENSION_SHA256"] = "not-a-digest"
-        with self.assertRaisesRegex(ValueError, "engine-1: set GGUF_PLUGIN_PYTHON_SHA256"):
+        with self.assertRaisesRegex(
+            ValueError,
+            "engine-1: set the spec.engines.launch entry NARWHAL_GGUF_PLUGIN_PYTHON_SHA256 and ",
+        ):
             records()
         del env["NARWHAL_NODE_1_GGUF_PLUGIN_EXTENSION_SHA256"]
         del env["NARWHAL_GGUF_PLUGIN_PYTHON_SHA256"]
-        with self.assertRaisesRegex(ValueError, "engine-1: set GGUF_PLUGIN_PYTHON_SHA256"):
+        with self.assertRaisesRegex(
+            ValueError,
+            "engine-1: set the spec.engines.launch entry NARWHAL_GGUF_PLUGIN_PYTHON_SHA256 and ",
+        ) as raised:
             records()
+        # A Kubernetes stage failure goes through fleet_terms, which leaves named entries alone.
+        refusal = str(raised.exception)
+        self.assertEqual(fleet_resource.fleet_terms(refusal), refusal)
         gguf_environment(env)
         env["NARWHAL_MODEL_SHA256"] = "7" * 64
         with self.assertRaisesRegex(ValueError, "engine-1: model-file hash differs"):
@@ -518,7 +528,10 @@ class DiscoveryTests(unittest.TestCase):
                 "--language-model-only", launches["engines"]["engine-1"]["runtime"]["extra_args"]
             )
         env["NARWHAL_LANGUAGE_MODEL_ONLY"] = "no"
-        with self.assertRaisesRegex(ValueError, "engine-1: set LANGUAGE_MODEL_ONLY to true"):
+        with self.assertRaisesRegex(
+            ValueError,
+            "engine-1: set the spec.engines.launch entry NARWHAL_LANGUAGE_MODEL_ONLY to true",
+        ):
             build_records(hosts, env, observations, Path("/synthetic"))
         env["NARWHAL_LANGUAGE_MODEL_ONLY"] = "true"
         env["NARWHAL_NODE_1_LANGUAGE_MODEL_ONLY"] = "true"
@@ -677,7 +690,9 @@ class DiscoveryTests(unittest.TestCase):
             self.assertEqual((two["kv_events"], two["tokenizer"]), (False, "/tokenizer"))
             self.assertNotIn("prefix_caching", two)
             env["NARWHAL_KV_EVENTS"] = "no"
-            with self.assertRaisesRegex(ValueError, "set KV_EVENTS to true or false"):
+            with self.assertRaisesRegex(
+                ValueError, "set the spec.engines.launch entry NARWHAL_KV_EVENTS to true or false"
+            ):
                 build_records(hosts, env, observations, root)
 
     def test_trtllm_discovery_refuses_cache_events(self):
@@ -689,7 +704,9 @@ class DiscoveryTests(unittest.TestCase):
             observed = sglang_observation(f"10.0.0.{i}")
             observed.update(packages={"tensorrt_llm": "1.4.0rc3", "torch": "2.12.0"})
             observations[f"engine-{i}"] = observed
-        with self.assertRaisesRegex(ValueError, "set NARWHAL_KV_EVENTS to false in .env"):
+        with self.assertRaisesRegex(
+            ValueError, "set the spec.engines.launch entry NARWHAL_KV_EVENTS to false"
+        ):
             build_records(hosts, env, observations, Path("/synthetic"))
 
     def test_sglang_engines_need_the_mooncake_connector_and_graph_memory(self):
@@ -702,7 +719,10 @@ class DiscoveryTests(unittest.TestCase):
                 build_records(hosts, env, observations, Path("/synthetic"))
         env["NARWHAL_ENGINE_CONNECTOR"] = "mooncake"
         del env["NARWHAL_DECODE_CUDA_GRAPH_MEMORY_GB"]
-        with self.assertRaisesRegex(ValueError, "engine-1: set DECODE_CUDA_GRAPH_MEMORY_GB"):
+        with self.assertRaisesRegex(
+            ValueError,
+            "engine-1: set the spec.engines.launch entry NARWHAL_DECODE_CUDA_GRAPH_MEMORY_GB",
+        ):
             build_records(hosts, env, observations, Path("/synthetic"))
 
     def test_switching_sglang_engines_cache_ssm_state_without_the_extra_buffer(self):

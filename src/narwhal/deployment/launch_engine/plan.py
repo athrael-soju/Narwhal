@@ -115,7 +115,9 @@ def discovered_settings(
 ) -> tuple[str, int, list, dict, dict]:
     dtype = setting("MODEL_DTYPE", observed.get("model_dtype") or "bfloat16")
     if dtype not in {"bfloat16", "float16"}:
-        raise ValueError("set MODEL_DTYPE to bfloat16 or float16 in .env")
+        raise ValueError(
+            "set the spec.engines.launch entry NARWHAL_MODEL_DTYPE to bfloat16 or float16"
+        )
     max_len = min(
         int(observed.get("max_model_len") or MAX_DISCOVERED_CONTEXT), MAX_DISCOVERED_CONTEXT
     )
@@ -132,13 +134,15 @@ def discovered_settings(
 
 
 def discovered_launch_settings(setting: Callable[[str, str], str]) -> dict:
-    """Return the optional runtime fields that .env sets."""
+    """Return the optional runtime fields that the fleet's spec.engines.launch entries set."""
     fields: dict = {}
     for name in ("PREFIX_CACHING", "KV_EVENTS"):
         raw = setting(name, "")
         if raw:
             if raw not in ("true", "false"):
-                raise ValueError(f"set {name} to true or false in .env")
+                raise ValueError(
+                    f"set the spec.engines.launch entry NARWHAL_{name} to true or false"
+                )
             fields[name.lower()] = raw == "true"
     tokenizer = setting("TOKENIZER", "")
     if tokenizer:

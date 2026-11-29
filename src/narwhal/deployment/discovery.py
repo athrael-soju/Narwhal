@@ -471,7 +471,7 @@ def build_records(
     product, count, tp = shapes.pop()
     model = env.get("NARWHAL_ENGINE_MODEL_NAME")
     if not model:
-        raise ValueError("Set NARWHAL_ENGINE_MODEL_NAME in .env")
+        raise ValueError("set spec.engines.model.name")
     fleet = {
         "schema": "narwhal.fleet",
         "schema_version": 2,
@@ -578,7 +578,9 @@ def discover(env: Mapping[str, str], out: Path) -> Path:
             selected = {name: value(env, node, field) for name, field in fields.items()}
             if not all(selected.values()):
                 raise ValueError(
-                    f"{role}: set image, model, run directory and fabric interface in .env"
+                    f"{role}: set the engine image, model directory, run directory and fabric "
+                    "interface: spec.engines.image, spec.ssh.modelDir, spec.ssh.runDir and "
+                    "spec.engines.fabricInterface"
                 )
             if not re.fullmatch(r"(?:sha256:|[^\s]+@sha256:)[0-9a-f]{64}", selected["image"]):
                 raise ValueError(f"{role}: pin ENGINE_IMAGE to an image ID or registry digest")

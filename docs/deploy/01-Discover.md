@@ -4,7 +4,7 @@ description: Freeze the deployment inputs and discover the hosts of a Narwhal fl
 
 # Discover the deployment
 
-The first gate runs up to three stages. `access` logs in to every host. `model` runs when `.env` names a model source: it fetches the checkpoint and stages it on every engine host. `discover` inspects each engine host's GPUs, engine image and checkpoint, and writes the host inventory, the launch records, the fleet and the derived variables that every later stage reads. None of them installs Narwhal on a host.
+The first gate runs up to three stages. `access` logs in to every host. `model` runs when `spec.engines.model.fetch` names a model source: it fetches the checkpoint and stages it on every engine host. `discover` inspects each engine host's GPUs, engine image and checkpoint, and writes the host inventory, the launch records, the fleet and the derived variables that every later stage reads. None of them installs Narwhal on a host.
 
 Before the first `narwhal deploy run`, write the fleet file, its secrets file and the known-hosts file, and load the engine image on every engine host. Get the checkpoint there in one of two ways: name its source in `spec.engines.model.fetch` and let `model` fetch it, as in [Fetching the checkpoint](#fetching-the-checkpoint), or stage it by hand, as in [Staging and identifying the checkpoint](#staging-and-identifying-the-checkpoint). Narwhal checks the image but never copies it.
 
@@ -300,7 +300,7 @@ A failed remote command prints `<host-id>: blocked at <operation>; inspect <log>
 
 If an input is missing, set the field the message names.
 
-If the message says that the host key differs from `NARWHAL_SSH_KNOWN_HOSTS` or is missing from it, which means the `spec.ssh.knownHosts` file:
+If the message says that the host key differs from the `spec.ssh.knownHosts` file or is missing from it:
 
 1. Verify the destination and fingerprint independently, such as through the provider console.
 2. Add or replace the entry in that file.
