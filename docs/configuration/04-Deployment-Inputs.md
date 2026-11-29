@@ -201,7 +201,6 @@ Export fails when:
 | `NARWHAL_KUBERNETES_GPU_RESOURCE` | The GPU device plugin's extended resource name, `<domain>/<name>`, such as `gpu.example.com/gpu` |
 | `NARWHAL_KUBERNETES_RDMA_RESOURCE` | The RDMA device plugin's extended resource name, which hands each engine pod one HCA. On each engine node it must hold only the HCA that `NARWHAL_TRANSFER_NET_DEVICES` names, as [Cluster requirements](../deploy/Kubernetes.md#cluster-requirements) describes |
 | `NARWHAL_KUBERNETES_MODEL_VOLUME` | A JSON volume source that serves the staged checkpoint, with one of `persistentVolumeClaim`, `hostPath`, `nfs` or `csi`, such as `{"persistentVolumeClaim": {"claimName": "models", "readOnly": true}}` |
-| `NARWHAL_KUBERNETES_STATE_CLAIM` | The name of the state PersistentVolumeClaim, which the controller and its gate Jobs mount. `prepare` no longer reads it: the engine pod keeps its records in an emptyDir |
 | `NARWHAL_KUBERNETES_API_KEY_SECRET` | `<secret name>/<key>` of the Secret that holds `NARWHAL_ENGINE_API_KEY`. Required when `NARWHAL_ENGINE_API_KEY` is set, and refused when it is not |
 | `NARWHAL_KUBERNETES_SERVICE_ACCOUNT` | The service account the engine pod's attestation sidecar runs as. `kubernetes.json` holds it with a Role and RoleBinding that grant `get` on pods in its namespace. On a cluster it is the narwhal chart's `<release>-engine`, which no fleet sets |
 | `NARWHAL_KUBERNETES_SIDECAR_IMAGE` | The Narwhal image the attestation sidecar runs, as a registry digest, `<repository>@sha256:<hex>` |

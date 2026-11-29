@@ -151,7 +151,7 @@ The specification sets:
 | Credential | The engine credential from the Secret that `NARWHAL_KUBERNETES_API_KEY_SECRET` names |
 | Security context | `IPC_LOCK` added to `runtime-check` and `engine`, so they can lock the memory that RDMA registers, as the container backend's unlimited `memlock` allows. On ROCm, also seccomp `Unconfined`, as the container backend runs ROCm engines. The sidecar runs as `NARWHAL_KUBERNETES_SIDECAR_USER`, 10002 by default, with every capability dropped |
 
-The state claim mounts at the subdirectory `engines/<role>/<pod UID>`, writable for the init containers and the sidecar and read-only for `engine`. The sidecar also mounts `engines/<role>/launches/<pod UID>` read-only at `/narwhal-launch`.
+The pod mounts no part of the state claim. Its records stay in the emptyDir at `/narwhal-state`, writable for the init containers and the sidecar and read-only for `engine`, and the sidecar serves them on [`GET /v1/pod-evidence`](Attest.md#routes).
 
 ### Allocated HCA
 
@@ -165,7 +165,7 @@ The runtime probe has `NARWHAL_STAGE_POD_RUNTIME_CHECK_TIMEOUT_SECONDS` to finis
 
 ### Checking the records
 
-Copy the pod's directory `engines/<role>/<pod UID>/` from the state volume, and pass the copy to `check` as `--pod-evidence`. `check` refuses records that:
+Copy the pod's records from its sidecar with `python -m narwhal.deployment.attestation_contract.cli fetch --run <launch directory> --into <directory>`, and pass that directory to `check` as `--pod-evidence`. `check` refuses records that:
 
 - name no pod UID or another plan, or come from two pods or two nodes
 - list delivered files other than the plan's
