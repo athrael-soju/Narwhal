@@ -41,24 +41,30 @@ def transfer_series(metrics: str) -> dict[str, dict[str, float]]:
     return series
 
 
-def transfer_payload(before: str, after: str) -> tuple[int, int]:
-    """Return the bytes per handoff summed over TP ranks, and the handoff count."""
+def transfer_payload(before: str, after: str, sent: int) -> tuple[int, int]:
+    """Return the bytes per handoff summed over TP ranks, and the handoff count.
+
+    Every rank must record exactly the `sent` handoffs between the snapshots. Any other
+    transfer from the prefill engine in the window would be averaged into the payload.
+    """
     start, end = transfer_series(before), transfer_series(after)
     if not end:
         raise ValueError(f"the metrics hold no {SERIES} series")
     payload = 0.0
-    handoffs = set()
     for labels, totals in end.items():
         previous = start.get(labels, {"sum": 0.0, "count": 0.0})
         count = totals.get("count", 0.0) - previous.get("count", 0.0)
         mib = totals.get("sum", 0.0) - previous.get("sum", 0.0)
         if count < 1 or mib <= 0:
             raise ValueError(f"no KV transfer recorded between the snapshots for {labels or '{}'}")
-        handoffs.add(count)
+        if count != sent:
+            raise ValueError(
+                f"the prefill engine recorded {count:g} KV transfers for {labels or '{}'} "
+                f"while the tool sent {sent} handoffs; other traffic reached the engines, so "
+                "measure again once both engines are idle"
+            )
         payload += mib / count
-    if len(handoffs) != 1:
-        raise ValueError("TP ranks recorded different handoff counts between the snapshots")
-    return math.ceil(payload * 1024 * 1024), int(handoffs.pop())
+    return math.ceil(payload * 1024 * 1024), sent
 
 
 def measure(args: argparse.Namespace) -> dict:
@@ -92,17 +98,36 @@ def measure(args: argparse.Namespace) -> dict:
         raise ValueError("--prefill must select an engine serving the prefill role")
     state = scheduler(args.decode)
     found = state.get("disaggregation_mode")
+    if found not in ("prefill", "decode"):
+        raise ValueError(
+            f"--decode must select an engine serving the prefill or decode role, not {found!r}"
+        )
     memory = state.get("decode_cuda_graph_memory_gb") or json.loads(args.launch_config.read_text())[
         "runtime"
     ].get("decode_cuda_graph_memory_gb")
-    if found == "decode":
-        switch(args.decode, "prefill")
-    switch(args.decode, "decode", float(memory) if memory else None)
+    decode_memory = float(memory) if memory else None
+
+    def restore() -> str | None:
+        """Return the peer to the role it was found in, or say why it is left in another."""
+        try:
+            if scheduler(args.decode).get("disaggregation_mode") != found:
+                switch(args.decode, found, decode_memory if found == "decode" else None)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+            return f"{args.decode} is left out of the {found} role it was found in: {error}"
+        return None
+
     try:
-        return send_handoffs(args, call)
-    finally:
-        if found == "prefill":
+        if found == "decode":
             switch(args.decode, "prefill")
+        switch(args.decode, "decode", decode_memory)
+        record = send_handoffs(args, call)
+    except BaseException as error:
+        if (problem := restore()) is not None:
+            raise ValueError(f"{problem}; the measurement failed first: {error}") from error
+        raise
+    if (problem := restore()) is not None:
+        raise ValueError(problem)
+    return record
 
 
 def send_handoffs(args: argparse.Namespace, call: Call) -> dict:
@@ -129,7 +154,7 @@ def send_handoffs(args: argparse.Namespace, call: Call) -> dict:
     for name, data in (("before.prom", before), ("after.prom", after)):
         with (args.out_dir / name).open("xb") as stream:
             stream.write(data)
-    payload, handoffs = transfer_payload(before.decode(), after.decode())
+    payload, handoffs = transfer_payload(before.decode(), after.decode(), args.handoffs)
     record = {
         "schema": SCHEMA,
         "schema_version": 1,

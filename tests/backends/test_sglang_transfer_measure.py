@@ -1,5 +1,6 @@
 """The SGLang transfer measurement tool sizes fabric budgets from measured KV handoffs."""
 
+import argparse
 import contextlib
 import hashlib
 import io
@@ -12,8 +13,10 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import patch
 
 from narwhal.backends import load
+from narwhal.backends.sglang import transfer_measure
 from narwhal.backends.sglang.transfer_measure import main, transfer_payload
 from narwhal.deployment.fabric_budget import TRANSFER_SCHEMA
 from narwhal.deployment.launch_engine.backend import transfer_measurement
@@ -49,15 +52,104 @@ class TransferMeasurementTests(unittest.TestCase):
 
         before = metrics((1.0, 1), (1.0, 1))
         after = metrics((7.0, 5), (5.0, 5))
-        self.assertEqual(transfer_payload(before, after), (math.ceil(2.5 * 1024 * 1024), 4))
-        self.assertEqual(transfer_payload("", metrics((3.0, 2), (3.0, 2)))[1], 2)
+        self.assertEqual(transfer_payload(before, after, 4), (math.ceil(2.5 * 1024 * 1024), 4))
+        self.assertEqual(transfer_payload("", metrics((3.0, 2), (3.0, 2)), 2)[1], 2)
         for start, end in (
             (before, "sglang:num_running_reqs 0\n"),
             (before, before),
             (before, metrics((7.0, 5), (5.0, 4))),
         ):
             with self.subTest(end=end), self.assertRaises(ValueError):
-                transfer_payload(start, end)
+                transfer_payload(start, end, 4)
+
+    def test_transfers_the_tool_did_not_send_refuse_the_measurement(self):
+        series = "sglang:kv_transfer_total_mb"
+
+        def metrics(mib: float, count: int) -> str:
+            return f'{series}_sum{{tp_rank="0"}} {mib}\n{series}_count{{tp_rank="0"}} {count}\n'
+
+        # Eight handoffs of 10 MiB, and three other transfers of 100 MiB in the window.
+        before, after = metrics(0, 0), metrics(8 * 10 + 3 * 100, 11)
+        with self.assertRaisesRegex(ValueError, r"recorded 11 KV transfers .* sent 8 handoffs"):
+            transfer_payload(before, after, 8)
+        self.assertEqual(transfer_payload(before, metrics(80, 8), 8), (10 * 1024 * 1024, 8))
+
+    def test_measure_returns_the_peer_to_its_role_on_every_path(self):
+        cases = (
+            # Found in decode; the switch back to decode is refused once, then accepted.
+            ("decode", {"decode": 1}, "deferred releases pending", "decode"),
+            # Found in decode; the peer refuses every switch back to decode.
+            ("decode", {"decode": 9}, "is left out of the decode role", "prefill"),
+            # Found in prefill; the switch to decode is refused, so the peer never left prefill.
+            ("prefill", {"decode": 1}, "refused the switch to decode", "prefill"),
+            # Found in prefill; the measurement fails and the peer is switched back to prefill.
+            ("prefill", {}, "hold no sglang:kv_transfer_total_mb series", "prefill"),
+        )
+        for found, refusals, message, ends in cases:
+            with self.subTest(found=found, refusals=refusals):
+                roles = self._measure_with_refusals(found, dict(refusals), message)
+                self.assertEqual(roles["http://d"], ends)
+                self.assertEqual(roles["http://p"], "prefill")
+
+    def test_measure_refuses_a_peer_in_no_known_role_before_switching_it(self):
+        roles = self._measure_with_refusals(None, {}, "prefill or decode role, not None")
+        self.assertIsNone(roles["http://d"])
+
+    def _measure_with_refusals(
+        self, found: str | None, refusals: dict[str, int], message: str
+    ) -> dict[str, str | None]:
+        roles: dict[str, str | None] = {"http://d": found, "http://p": "prefill"}
+
+        class Response:
+            def __init__(self, data: bytes) -> None:
+                self.data = data
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self) -> bytes:
+                return self.data
+
+        def urlopen(request, timeout):
+            base, _, path = request.full_url.rpartition("/")
+            if path == "server_info":
+                state = {} if roles[base] is None else {"disaggregation_mode": roles[base]}
+                return Response(json.dumps({"internal_states": [state]}).encode())
+            if path == "pd_role_switch":
+                role = json.loads(request.data)["new_role"]
+                if base == "http://d" and refusals.get(role, 0) > 0:
+                    refusals[role] -= 1
+                    return Response(b'{"success": false, "message": "deferred releases pending"}')
+                roles[base] = role
+                return Response(b'{"success": true}')
+            if path == "metrics":
+                return Response(b"")
+            return Response(b"{}")
+
+        with tempfile.TemporaryDirectory() as folder:
+            launch = Path(folder) / "launch.json"
+            launch.write_text(json.dumps({"runtime": {"decode_cuda_graph_memory_gb": 4.0}}))
+            args = argparse.Namespace(
+                prefill="http://p",
+                decode="http://d",
+                bootstrap_host="prefill.invalid",
+                bootstrap_port=8998,
+                model="model",
+                launch_config=launch,
+                prompt_tokens=8,
+                handoffs=2,
+                api_key_env="NARWHAL_TEST_UNSET_KEY",
+                out_dir=Path(folder) / "out",
+            )
+            with (
+                patch.object(transfer_measure, "urlopen", side_effect=urlopen),
+                self.assertRaisesRegex(ValueError, message),
+            ):
+                transfer_measure.measure(args)
+        return roles
 
     def test_measure_transfer_sends_cold_paired_legs_and_saves_the_snapshots(self):
         for found, switches in (
