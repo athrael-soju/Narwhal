@@ -238,6 +238,8 @@ GATE_CONTAINER = kubernetes_objects.GATE
 PLACEMENT_GATE = fleet_resource.PLACEMENT_GATE
 # The label the Job controller gives each pod of a Job.
 JOB_NAME_LABEL = "batch.kubernetes.io/job-name"
+# The label the Job controller gives each pod of a Job: the Job's uid, which no client chooses.
+CONTROLLER_UID_LABEL = "batch.kubernetes.io/controller-uid"
 
 # Seconds each Job may run, and how long the runner waits on the cluster around it.
 JOB_SECONDS = {
@@ -357,6 +359,11 @@ class GateFailed(remote.StepFailed):
 
 class GateOutputError(ValueError):
     """A gate Job's log holds no complete set of returned files."""
+
+
+class JobReplaced(ValueError):
+    """A Job under a gate's name is not the one its attempt created: another client deleted
+    that Job and made this one under its name, so its log is no evidence of the gate."""
 
 
 class NodeLost(Interrupted):
@@ -1920,6 +1927,9 @@ class KubernetesDeployment:
         self._fleet: kubernetes_objects.Fleet | None = None
         # The Jobs each running attempt started, in order, by stage instance and attempt.
         self._jobs: dict[tuple[str, str, int], list[str]] = {}
+        # The uid of each gate Job this process created or adopted, by name: the gate reads
+        # that Job alone, whatever holds its name later.
+        self._uids: dict[str, str] = {}
         # The key check's salt and HMAC, until the run directory can keep them.
         self._credential: dict[str, str] | None = None
         self.state_root = state_root
@@ -2306,22 +2316,33 @@ class KubernetesDeployment:
                 if attempt + 1 == WRITE_TRIES:
                     raise
 
-    def create_job(self, cluster: Cluster, job: Mapping[str, Any]) -> bool:
+    def create_job(
+        self, cluster: Cluster, job: Mapping[str, Any], *, recorded: str | None = None
+    ) -> bool:
         """Create a gate Job, or adopt the one of its name: returns whether it was adopted.
 
-        The name follows from the fleet and the attempt, so a Job of that name that the fleet
-        controls and whose spec digest matches is this attempt's own, started before the runner
-        restarted. One another owner controls is refused, as its log is not this gate's. One
-        the fleet controls with another digest, which another run directory, a replay that took
-        another path or an older Narwhal made, is deleted with its uid as precondition and the
-        Job created again, as is one already being deleted once it is gone.
+        The Job is bound to the uid the API gave it, and the gate reads that Job alone.
+        `recorded` is the uid the attempt recorded for the name before the runner restarted:
+        the Job of that uid is adopted, and one of another uid is refused with `JobReplaced`,
+        as another client deleted the attempt's Job and made it under the name. Its owner
+        reference and digest annotation prove nothing, since that client can copy both.
+
+        A Job of the name the attempt recorded no uid for is deleted with its uid as
+        precondition and the Job created again, unless this call's own create may have made
+        it, when a reply was lost: one the fleet controls whose spec digest matches is then
+        the one it made. So is a Job the fleet controls with another digest, which another run
+        directory, a replay that took another path or an older Narwhal made, and one already
+        being deleted is waited out. One another owner controls is refused, as its log is not
+        this gate's.
         """
         name = job["metadata"]["name"]
+        self._uids.pop(name, None)
+        unknown = False
         for attempt in range(WRITE_TRIES):
             try:
-                cluster.create(JOB, job)
-                return False
+                created = cluster.create(JOB, job)
             except (Conflict, OutcomeUnknown) as error:
+                unknown = unknown or isinstance(error, OutcomeUnknown)
                 live = cluster.get(JOB, name)
                 if live is None:
                     if isinstance(error, Conflict) or attempt + 1 == WRITE_TRIES:
@@ -2332,19 +2353,54 @@ class KubernetesDeployment:
                         f"Job {name} exists and another owner controls it; this fleet's gate "
                         "cannot run under its name, so remove it"
                     ) from None
+                uid = str(live["metadata"].get("uid") or "")
                 if (live.get("metadata") or {}).get("deletionTimestamp"):
                     self._gone(cluster, name)
+                    recorded = None
                     continue
+                if recorded is not None and uid != recorded:
+                    raise JobReplaced(
+                        f"Job {name} was replaced: its uid is {uid}, not {recorded}, the uid of "
+                        "the Job this attempt created, so another client made it under the "
+                        "name. It is not adopted and its log is not read; the next attempt "
+                        "deletes it and runs the gate again"
+                    ) from None
                 if not _same_gate(live, job):
                     self.announce(f"Job {name} is another run's or attempt's; replacing it")
                     self.remove(cluster, JOB, name)
                     self._gone(cluster, name)
+                    recorded = None
                     continue
-                if isinstance(error, Conflict):
+                if recorded is None and not unknown:
+                    self.announce(
+                        f"Job {name} is none this attempt recorded creating; replacing it"
+                    )
+                    self.remove(cluster, JOB, name)
+                    self._gone(cluster, name)
+                    continue
+                self._uids[name] = uid
+                if recorded is not None:
                     self.announce(f"adopted Job {name}")
                     return True
                 return False
+            self._uids[name] = str(created["metadata"]["uid"])
+            return False
         raise ValueError(f"Job {name} could not be created after {WRITE_TRIES} tries")
+
+    def replaced(self, name: str, job: Mapping[str, Any]) -> str:
+        """Why the Job read under `name` is not the gate Job this process created or adopted
+        there, or "" when it is."""
+        bound = self._uids.get(name)
+        uid = str((job.get("metadata") or {}).get("uid") or "")
+        if bound is None:
+            return f"Job {name} is no Job this attempt created, so its log is not read"
+        if uid != bound:
+            return (
+                f"Job {name} was replaced: its uid is {uid}, not {bound}, the uid of the Job "
+                "this attempt created, so another client made it under the name. Its log is "
+                "not read; the next attempt deletes it and runs the gate again"
+            )
+        return ""
 
     def _gone(self, cluster: Cluster, name: str) -> None:
         """Wait until the Job of `name` and its pods are deleted. A background delete removes
@@ -2388,6 +2444,7 @@ class KubernetesDeployment:
         cluster = self.cluster()
         found = False
         where = key(previous["stage"], previous["instance"])
+        uids = previous.get("job_uids") or {}
         for name in previous.get("jobs") or []:
             live = cluster.get(JOB, name)
             if live is None or (live.get("metadata") or {}).get("deletionTimestamp"):
@@ -2397,6 +2454,10 @@ class KubernetesDeployment:
                     f"Job {name}, which {where} recorded, exists and another owner controls it; "
                     "remove it"
                 )
+            if name in uids and live["metadata"].get("uid") != uids[name]:
+                # Not the attempt's Job: the attempt resumes and fails on it, naming it.
+                found = True
+                continue
             if _finished(live) and not self.job_pods(cluster, live):
                 self.announce(
                     f"{where}: Job {name} finished and no pod of it is left to read; attempt "
@@ -2513,6 +2574,8 @@ class KubernetesDeployment:
         record = getattr(context, "record_jobs", None)
         if record is not None:
             record(names)
+        recorded: Mapping[str, str] = getattr(context, "job_uids", None) or {}
+        record_uid = getattr(context, "record_job_uid", None)
         for name, inputs, document in built:
             if isinstance(context, _LiveContext):
                 # A live check never adopts a Job: one under its name is an earlier check's.
@@ -2520,16 +2583,25 @@ class KubernetesDeployment:
                 self._gone(cluster, name)
             if inputs is not None:
                 self.apply(cluster, inputs)
-            self.create_job(cluster, document)
+            self.create_job(cluster, document, recorded=recorded.get(name))
+            if record_uid is not None:
+                record_uid(name, self._uids[name])
         return names
 
     def job_pods(self, cluster: Cluster, job: Mapping[str, Any]) -> list[dict[str, Any]]:
-        """The Job's own pods, newest last."""
+        """The Job's own pods, newest last: those the Job controller labelled with the Job's
+        uid and that the Job of that uid controls. A pod of a Job made later under the name
+        is none of them."""
         uid = job["metadata"].get("uid")
+        if not uid:
+            return []
         pods = [
             pod
-            for pod in cluster.list(POD, {JOB_NAME_LABEL: job["metadata"]["name"]})
-            if any(r.get("uid") == uid for r in pod["metadata"].get("ownerReferences") or [])
+            for pod in cluster.list(POD, {CONTROLLER_UID_LABEL: uid})
+            if any(
+                r.get("uid") == uid and r.get("controller") is True
+                for r in pod["metadata"].get("ownerReferences") or []
+            )
         ]
         return sorted(pods, key=lambda pod: pod["metadata"].get("creationTimestamp", ""))
 
@@ -2604,7 +2676,9 @@ class KubernetesDeployment:
         """Wait for one gate Job, keep its log, and return its output and files.
 
         A cancelled stage deletes its Jobs. A Job whose pod will never run fails at once and
-        is deleted, so its pod holds nothing on its node.
+        is deleted, so its pod holds nothing on its node. Each read must find the Job of the
+        uid the attempt created or adopted under `name`: one of another uid fails the gate,
+        and its log is never read.
         """
         cluster = self.cluster(context)
         here = where or gate.node or "cluster"
@@ -2619,6 +2693,8 @@ class KubernetesDeployment:
                 raise GateFailed(
                     here, f"Job {name}", 4, "the Job is gone before it finished", context.directory
                 )
+            if replaced := self.replaced(name, job):
+                raise GateFailed(here, f"Job {name}", 4, replaced, context.directory)
             conditions = _conditions(job)
             done = [c for t, c in conditions.items() if t in ("Complete", "Failed")]
             if any(c.get("status") == "True" for c in done):
@@ -4592,14 +4668,19 @@ test "$status" -eq 0 ||
         deadline = deployment.clock() + JOB_SECONDS["fabric-server"]
         while True:
             job = cluster.get(JOB, server_name) or {}
-            if job and "narwhal-listening" in deployment.job_log(cluster, job, finished=False):
+            replaced = bool(job) and bool(deployment.replaced(server_name, job))
+            if (
+                job
+                and not replaced
+                and "narwhal-listening" in deployment.job_log(cluster, job, finished=False)
+            ):
                 break
             finished = any(
                 c.get("status") == "True" for t, c in _conditions(job).items() if t != "Suspended"
             )
             lost = deployment.node_lost(cluster, server_gate.node or "")
-            if not job or finished or lost or deployment.clock() > deadline:
-                # On a lost node it raises NodeLost.
+            if not job or replaced or finished or lost or deployment.clock() > deadline:
+                # On a lost node it raises NodeLost, and on a replaced Job GateFailed.
                 deployment.finish_gate(context, server_gate, server_name, where)
                 raise GateFailed(
                     sample.destination.host.id,

@@ -176,16 +176,19 @@ def read(directory: Path) -> dict[str, Any]:
     """Read and validate the run record; the result carries no schema fields.
 
     A stage of a record before version 4 reads with `reused` null, as the current version
-    writes a stage that ran.
+    writes a stage that ran, and one before version 5 with `job_uids` empty, as for an attempt
+    that bound no Job.
     """
     path = directory / RECORD
     document = read_json(path, DEPLOYMENT_RUN)
     body = {name: value for name, value in document.items() if name not in _SCHEMA_FIELDS}
     version = validate_document(document, DEPLOYMENT_RUN)
     validate(body, path, version=version)
-    if version < _REUSE_VERSION:
-        for entry in body["stages"].values():
+    for entry in body["stages"].values():
+        if version < _REUSE_VERSION:
             entry["reused"] = None
+        if version < _JOB_UIDS_VERSION:
+            entry["job_uids"] = {}
     return body
 
 
@@ -256,6 +259,7 @@ _STAGE = (
     "failure",
     "invalidation",
     "jobs",
+    "job_uids",
     "stale_jobs",
     "reasons",
     "observed_at",
@@ -263,6 +267,8 @@ _STAGE = (
 )
 # The first version whose stages record the earlier run whose evidence they reused.
 _REUSE_VERSION = 4
+# The first version whose stages record the uid of each Job their attempt created.
+_JOB_UIDS_VERSION = 5
 _OWNER = ("pid", "boot_id", "start_ticks", "hostname", "user", "argv")
 
 
@@ -271,7 +277,7 @@ def validate(body: Mapping[str, Any], path: Path, *, version: int | None = None)
 
     `version` is the record's, the current one by default. Version 3 keeps every digest of an
     input and of an output keyed; version 2 kept them unkeyed. Version 4 adds each stage's
-    `reused`.
+    `reused`, and version 5 its `job_uids`.
     """
     version = current(DEPLOYMENT_RUN) if version is None else version
     keyed_digests = version >= 3
@@ -307,7 +313,11 @@ def validate(body: Mapping[str, Any], path: Path, *, version: int | None = None)
         )
     check(body["until"] is None or _text(body["until"]), "until must be null or a stage")
     check(isinstance(body["stages"], dict), "stages must be an object")
-    fields = set(_STAGE) if version >= _REUSE_VERSION else set(_STAGE) - {"reused"}
+    fields = set(_STAGE)
+    if version < _REUSE_VERSION:
+        fields.discard("reused")
+    if version < _JOB_UIDS_VERSION:
+        fields.discard("job_uids")
     for name, stage in body["stages"].items():
         _validate_stage(name, stage, check, keyed_digests, set(body["inputs"]), fields)
 
@@ -417,6 +427,14 @@ def _validate_stage(
             and len(set(jobs)) == len(jobs)
             and all(bool(JOB.fullmatch(job)) for job in jobs),
             f"{where}.{field} must list distinct Job names",
+        )
+    if "job_uids" in fields:
+        uids = stage["job_uids"]
+        check(
+            isinstance(uids, dict)
+            and set(uids) <= set(stage["jobs"])
+            and all(_text(uid) for uid in uids.values()),
+            f"{where}.job_uids must map Jobs the attempt names to their uids",
         )
     check(
         _strings(stage["reasons"]) and all(_text(reason) for reason in stage["reasons"]),

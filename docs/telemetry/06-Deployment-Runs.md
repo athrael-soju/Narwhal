@@ -10,7 +10,7 @@ A run directory holds:
 
 | Path | Contents |
 | --- | --- |
-| `run.json` | The run record, `narwhal.deployment-run` version 4, at mode 0600 |
+| `run.json` | The run record, `narwhal.deployment-run` version 5, at mode 0600 |
 | `run.lock` | The lock one runner holds while it uses the directory |
 | `run.salt` | 32 random bytes at mode 0600 that key the record's digests of inputs and files. The first run makes it, and a runner refuses one of another size, owner or mode |
 | `stages/<stage>/attempt-<n>/` | The files attempt `n` of a stage that runs once per run wrote |
@@ -21,6 +21,8 @@ Inputs and the files an attempt writes can hold credentials, such as the engine 
 A version 2 record keeps unkeyed `sha256:` digests and an output `sha256`. The runner reads it, and the next time it writes the record it makes `run.salt`, keys those digests in place and writes the current version. A keyed digest of an old value equals the keyed digest of the same value now, so no stage reruns for the upgrade. A release that writes version 2 refuses a version 3 record as newer than its build.
 
 Version 4 is additive: it adds each stage's `reused`. The runner reads a version 3 record with `reused` set to `null` on every stage, reruns nothing for it, and writes version 4. A release that writes version 3 refuses a version 4 record as newer than its build.
+
+Version 5 is additive too: it adds each stage's `job_uids`. The runner reads a version 4 record with `job_uids` empty on every stage and writes version 5. An interrupted attempt read that way adopts none of its Jobs: it deletes each one and creates it again. A release that writes version 4 refuses a version 5 record as newer than its build.
 
 Each attempt writes into a new directory, so a rerun never meets a file an earlier attempt left. The runner replaces `run.json` by writing a temporary file, flushing it to disk and renaming it over the record, so a crash leaves either the old record or the new one. The next runner removes a temporary file a crash left.
 
@@ -42,7 +44,7 @@ An interrupted stage runs a new attempt, unless its action can take over the wor
 
 | Field | Content |
 | --- | --- |
-| `schema`, `schema_version` | `narwhal.deployment-run` and `4` |
+| `schema`, `schema_version` | `narwhal.deployment-run` and `5` |
 | `run_id` | 32 hexadecimal characters, fixed for the life of the run directory |
 | `target` | `dev`, `ssh` or `kubernetes`. A runner for another target refuses the directory |
 | `narwhal_version` | Narwhal version of the last runner |
@@ -73,6 +75,7 @@ Each stage record:
 | `started_at`, `ended_at` | Unix seconds. A running stage has no `ended_at` |
 | `invalidation` | Why an `invalidated` stage must rerun, such as `output of engine-check[engine-1] changed`, or `null` |
 | `jobs` | Names of the Kubernetes Jobs the attempt creates, each written to the record before its Job is created. A resumed attempt keeps them. Empty when the attempt creates no Job |
+| `job_uids` | The `metadata.uid` of each Job in `jobs` the attempt created, by name, written as soon as the API returns it. A resumed attempt adopts only the Job of the recorded uid and fails on another Job under the name, since anyone who may create Jobs can copy its owner reference and annotations but not its uid. A Job with no recorded uid is deleted and created again |
 | `stale_jobs` | Jobs of earlier attempts of this stage that no attempt has deleted yet. A new attempt takes over the earlier attempt's `jobs` and `stale_jobs`, and drops each name only once its Job is deleted, so a crash at any point leaves every Job named |
 | `reasons` | Why the attempt ran, such as `no attempt yet`, `slo changed` or `attempt 1 interrupted`. A resumed attempt keeps the reasons it first ran for |
 | `observed_at` | Unix seconds at which each live product, such as a process identity or a route, was last found to hold. The runner checks a live product again on every run unless the target gives that fact a maximum age and this observation is younger |

@@ -688,12 +688,15 @@ class ApiClient:
         labels: Mapping[str, str] | None = None,
         fields: Mapping[str, str] | None = None,
         timeout_s: float = WATCH_TIMEOUT_S,
+        read_timeout_s: float | None = None,
     ) -> Iterator[WatchEvent]:
         """Events after `resource_version`, with bookmarks, until the server ends the request.
 
         `fields` selects by field, such as `{"metadata.name": name}` for one object, which an
         RBAC rule restricted to that name authorizes. A 410, as a response or as an `ERROR`
-        event, raises `Gone`.
+        event, raises `Gone`. The server ends the watch after `timeout_s`. A connection that
+        sends nothing for `read_timeout_s`, `timeout_s` and a margin by default, raises
+        `Unavailable`: a half-open connection gives no other sign.
         """
         if not resource_version:
             raise ValueError("a watch starts from the resourceVersion of a list")
@@ -709,7 +712,8 @@ class ApiClient:
         field_selector = _selector(fields)
         if field_selector:
             params["fieldSelector"] = field_selector
-        timeout = httpx.Timeout(self._timeout.connect, read=timeout_s + WATCH_READ_MARGIN_S)
+        read = timeout_s + WATCH_READ_MARGIN_S if read_timeout_s is None else read_timeout_s
+        timeout = httpx.Timeout(self._timeout.connect, read=read)
         path = kind.path(self._namespace(kind, namespace))
         with _translate(), self._http.stream("GET", path, params=params, timeout=timeout) as reply:
             if not reply.is_success:

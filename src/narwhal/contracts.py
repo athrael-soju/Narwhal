@@ -69,7 +69,8 @@ CONTRACTS: dict[str, Contract] = {
     DIAGNOSTIC_BUNDLE: Contract("narwhal.diagnostic-bundle"),
     # Version 3 keys the digests of inputs and outputs; a version 2 record is keyed on read.
     # Version 4 adds each stage's `reused`, which reads as null from an older record.
-    DEPLOYMENT_RUN: Contract("narwhal.deployment-run", 4, older=(2, 3)),
+    # Version 5 adds each stage's `job_uids`, which reads as empty from an older record.
+    DEPLOYMENT_RUN: Contract("narwhal.deployment-run", 5, older=(2, 3, 4)),
     DEPLOYMENT_STATUS: Contract("narwhal.deployment-status"),
     TRIAL: Contract("narwhal.capacity-trial"),
 }

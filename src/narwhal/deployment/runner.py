@@ -444,6 +444,16 @@ class StageContext:
         """
         self._run.record_jobs(key(self.stage, self.instance), names)
 
+    def record_job_uid(self, name: str, uid: str) -> None:
+        """Record the uid of a Job this attempt created, once the API returns it, so a resumed
+        attempt adopts that Job alone, not another made under its name since."""
+        self._run.record_job_uid(key(self.stage, self.instance), name, uid)
+
+    @property
+    def job_uids(self) -> dict[str, str]:
+        """The uid of each Job this attempt recorded creating."""
+        return dict(self._run.record["stages"][key(self.stage, self.instance)]["job_uids"])
+
     @property
     def stale_jobs(self) -> tuple[str, ...]:
         """Jobs of earlier attempts that no attempt has confirmed deleted yet."""
@@ -1340,6 +1350,7 @@ class _Run:
             # names the Jobs of earlier ones until its action confirms them deleted, so no
             # crash point loses a Job name.
             "jobs": list(previous["jobs"]) if resume and previous else [],
+            "job_uids": dict(previous["job_uids"]) if resume and previous else {},
             "stale_jobs": (
                 []
                 if previous is None
@@ -1579,6 +1590,19 @@ class _Run:
             return
         with _held():
             entry["jobs"].extend(added)
+            run_record.write(self.directory, self.record)
+
+    def record_job_uid(self, name: str, job: str, uid: str) -> None:
+        """Record the uid of a Job a running attempt named and created, and write the record."""
+        entry = self.record["stages"][name]
+        if entry["status"] != RUNNING:
+            raise ValueError(f"{name} is not running, so it creates no Job")
+        if job not in entry["jobs"]:
+            raise ValueError(f"{name}: Job {job} is not one this attempt recorded")
+        if entry["job_uids"].get(job) == uid:
+            return
+        with _held():
+            entry["job_uids"][job] = uid
             run_record.write(self.directory, self.record)
 
     def jobs_deleted(self, name: str, jobs: Sequence[str]) -> None:

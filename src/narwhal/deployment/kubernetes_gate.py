@@ -62,9 +62,15 @@ def unpack(archive: Path, into: Path) -> None:
 
 
 def pack(files: dict[str, bytes], modes: dict[str, int] | None = None) -> bytes:
-    """A gzip tar of `files`, by their relative paths, for a gate's inputs ConfigMap."""
+    """A gzip tar of `files`, by their relative paths, for a gate's inputs ConfigMap.
+
+    The same files give the same bytes, the gzip header's time included, so a Job built again
+    after a restart has the digest of the one it adopts."""
     buffer = io.BytesIO()
-    with tarfile.open(fileobj=buffer, mode="w:gz", format=tarfile.PAX_FORMAT) as tar:
+    with (
+        gzip.GzipFile(fileobj=buffer, mode="wb", mtime=0) as zipped,
+        tarfile.open(fileobj=zipped, mode="w", format=tarfile.PAX_FORMAT) as tar,
+    ):
         for name, data in sorted(files.items()):
             info = tarfile.TarInfo(name)
             info.size = len(data)

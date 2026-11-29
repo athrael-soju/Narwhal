@@ -1111,18 +1111,18 @@ class RunRecordTests(unittest.TestCase):
     def test_the_record_carries_its_contract_and_is_listed_in_the_manifest(self):
         document = json.loads((self.directory / "run.json").read_text())
         self.assertEqual(
-            (document["schema"], document["schema_version"]), ("narwhal.deployment-run", 4)
+            (document["schema"], document["schema_version"]), ("narwhal.deployment-run", 5)
         )
         listed = manifest()["contracts"]["deployment_run"]
         self.assertEqual(
             (listed["schema"], listed["write"], listed["read"]),
-            ("narwhal.deployment-run", 4, [2, 3, 4]),
+            ("narwhal.deployment-run", 5, [2, 3, 4, 5]),
         )
 
     def test_a_record_of_another_version_or_shape_is_refused(self):
         path = self.directory / "run.json"
         document = json.loads(path.read_text())
-        for version, relation in ((1, "not readable by"), (5, "newer than")):
+        for version, relation in ((1, "not readable by"), (6, "newer than")):
             path.write_text(json.dumps({**document, "schema_version": version}))
             with (
                 self.subTest(version=version),
@@ -1141,7 +1141,7 @@ class RunRecordTests(unittest.TestCase):
         with self.assertRaisesRegex(ContractVersionError, "outputs"):
             run_record.read(self.directory)
 
-    def test_a_version_4_record_round_trips(self):
+    def test_a_version_5_record_round_trips(self):
         path = self.directory / "run.json"
         before = json.loads(path.read_text())
         record = run_record.read(self.directory)
@@ -1153,7 +1153,7 @@ class RunRecordTests(unittest.TestCase):
         path = self.directory / "run.json"
         document = json.loads(path.read_text())
         for entry in document["stages"].values():
-            del entry["reused"]
+            del entry["reused"], entry["job_uids"]
         path.write_text(json.dumps({**document, "schema_version": 3}))
         with self.assertRaisesRegex(ContractVersionError, "fields"):
             run_record.validate(
@@ -1164,7 +1164,32 @@ class RunRecordTests(unittest.TestCase):
         self.assertEqual({entry["reused"] for entry in record["stages"].values()}, {None})
         result = runner_harness.runner(self.directory).run(runner_harness.INPUTS)
         self.assertEqual([decision.key for decision in result.decisions if decision.ran], [])
-        self.assertEqual(json.loads(path.read_text())["schema_version"], 4)
+        self.assertEqual(json.loads(path.read_text())["schema_version"], 5)
+
+    def test_a_version_4_record_reads_with_no_job_uids_and_reruns_nothing(self):
+        path = self.directory / "run.json"
+        document = json.loads(path.read_text())
+        for entry in document["stages"].values():
+            del entry["job_uids"]
+        path.write_text(json.dumps({**document, "schema_version": 4}))
+        record = run_record.read(self.directory)
+        self.assertEqual(
+            [entry["job_uids"] for entry in record["stages"].values()], [{}] * len(record["stages"])
+        )
+        result = runner_harness.runner(self.directory).run(runner_harness.INPUTS)
+        self.assertEqual([decision.key for decision in result.decisions if decision.ran], [])
+        self.assertEqual(json.loads(path.read_text())["schema_version"], 5)
+
+    def test_job_uids_name_only_jobs_the_attempt_names(self):
+        path = self.directory / "run.json"
+        document = json.loads(path.read_text())
+        for uids in ({"gate-a": "uid-a"}, {"gate-a": ""}, ["uid-a"]):
+            changed = json.loads(json.dumps(document))
+            changed["stages"]["third"]["jobs"] = ["gate-b"]
+            changed["stages"]["third"]["job_uids"] = uids
+            path.write_text(json.dumps(changed))
+            with self.subTest(uids=uids), self.assertRaisesRegex(ContractVersionError, "job_uids"):
+                run_record.read(self.directory)
 
     def test_a_version_2_record_reads_and_is_keyed_when_written(self):
         path = self.directory / "run.json"
@@ -1173,7 +1198,7 @@ class RunRecordTests(unittest.TestCase):
         for value in old["inputs"].values():
             value["digest"] = "sha256:" + "1" * 64
         for entry in old["stages"].values():
-            del entry["reused"]
+            del entry["reused"], entry["job_uids"]
             for name in set(entry["input_digests"]) & set(old["inputs"]):
                 entry["input_digests"][name] = "sha256:" + "1" * 64
             entry["outputs"] = [
@@ -1195,11 +1220,14 @@ class RunRecordTests(unittest.TestCase):
             run_record.validate(record, path, version=2)
         read = run_record.read(self.directory)
         self.assertEqual({entry.pop("reused") for entry in read["stages"].values()}, {None})
+        self.assertEqual(
+            [entry.pop("job_uids") for entry in read["stages"].values()], [{}] * len(read["stages"])
+        )
         self.assertEqual(read, old)
         (self.directory / run_record.SALT).unlink()
         run_record.write(self.directory, run_record.read(self.directory))
         written = json.loads(path.read_text())
-        self.assertEqual(written["schema_version"], 4)
+        self.assertEqual(written["schema_version"], 5)
         secret = run_record.find_salt(self.directory)
         self.assertEqual(
             {value["digest"] for value in written["inputs"].values()},
