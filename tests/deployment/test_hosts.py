@@ -28,6 +28,7 @@ from narwhal.deployment.hosts import (
     RemoteTimeout,
     bounded,
     load_hosts,
+    replace_private,
     stage_limit,
 )
 from narwhal.deployment.launch_engine import checkpoint
@@ -173,12 +174,15 @@ class SshTests(unittest.TestCase):
         tools = self.root / "bin"
         tools.mkdir(exist_ok=True)
         fake = tools / "ssh"
-        fake.write_text(
-            "#!/bin/sh\n"
-            'if test -n "${SSH_ASKPASS:-}"; then\n'
-            f'  test "$("$SSH_ASKPASS" password:)" = {shlex.quote(PASSWORD)} || exit 255\n'
-            "fi\n"
-            "for last; do :; done\n" + body + "\n"
+        replace_private(
+            fake,
+            (
+                "#!/bin/sh\n"
+                'if test -n "${SSH_ASKPASS:-}"; then\n'
+                f'  test "$("$SSH_ASKPASS" password:)" = {shlex.quote(PASSWORD)} || exit 255\n'
+                "fi\n"
+                "for last; do :; done\n" + body + "\n"
+            ).encode(),
         )
         fake.chmod(0o700)
         return patch.dict(os.environ, {"PATH": f"{tools}:{os.environ['PATH']}"})
@@ -403,7 +407,7 @@ class SshTests(unittest.TestCase):
         tools = self.root / "sshd-bin"
         tools.mkdir(exist_ok=True)
         fake = tools / "ssh"
-        fake.write_text(SSHD_LIKE % (PASSWORD + "\n").encode())
+        replace_private(fake, (SSHD_LIKE % (PASSWORD + "\n").encode()).encode())
         fake.chmod(0o700)
         # The "host" keeps its command records in a home of its own.
         home = self.root / "host-home"
