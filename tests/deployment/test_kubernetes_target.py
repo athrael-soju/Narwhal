@@ -20,6 +20,7 @@ import unittest
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from types import SimpleNamespace
+from typing import cast
 from unittest.mock import patch
 
 from narwhal.deployment import cli as deploy_cli
@@ -1517,6 +1518,110 @@ class AdoptionTests(KubernetesTest):
         self.assertEqual(len(waits), 3)
         self.assertEqual(pods(job), [])
 
+    def test_a_gate_job_swapped_under_its_name_fails_the_stage_and_is_not_read(self):
+        # Another client replaces the running profile Job with its own under the name. Its
+        # owner reference and digest match, so only the uid tells it apart.
+        self.rig.hold = {"profile"}
+        swapped: dict[str, dict] = {}
+
+        def replace() -> None:
+            if not swapped and (running := active(self.rig, "profile")):
+                name = running[0]["metadata"]["name"]
+                swapped["job"] = swap(self.rig, name)
+                self.rig.hold = set()
+
+        self.rig.on_tick = replace
+        code, result = self.deploy("run")
+        self.rig.on_tick = None
+        self.assertEqual(code, 4, result)
+        self.assertEqual(result["data"]["failed_stage"], "profile")
+        forged = swapped["job"]
+        name = forged["metadata"]["name"]
+        message = result["errors"][0]["message"]
+        self.assertIn(f"Job {name} was replaced", message)
+        self.assertIn(forged["metadata"]["uid"], message)
+        entry = self.record()["stages"]["profile"]
+        self.assertNotEqual(entry["job_uids"][name], forged["metadata"]["uid"])
+        directory = self.run / entry["directory"]
+        self.assertFalse((directory / "host" / "profiles.json").exists())
+        # The forged Job stays for inspection until the next attempt deletes it.
+        self.assertIsNotNone(self.rig.store.get(JOB, NAMESPACE, name))
+        code, result = self.deploy("run")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(self.record()["stages"]["profile"]["attempt"], 2)
+        self.assertIsNone(self.rig.store._objects[JOB].get((NAMESPACE, name)))
+
+    def test_a_gate_job_swapped_while_no_runner_ran_is_not_adopted(self):
+        self.rig.hold = {"profile"}
+        self.crash_when("profile")
+        self.crashed()
+        entry = self.record()["stages"]["profile"]
+        [name] = entry["jobs"]
+        created = self.rig.store.get(JOB, NAMESPACE, name)["metadata"]["uid"]
+        self.assertEqual(entry["job_uids"], {name: created})
+        forged = swap(self.rig, name)
+        self.rig.hold = set()
+        code, result = self.deploy("run")
+        self.assertEqual(code, 4, result)
+        self.assertEqual(result["data"]["failed_stage"], "profile")
+        message = result["errors"][0]["message"]
+        self.assertIn(f"Job {name} was replaced", message)
+        self.assertIn(forged["metadata"]["uid"], message)
+        self.assertEqual(
+            self.rig.store.get(JOB, NAMESPACE, name)["metadata"]["uid"], forged["metadata"]["uid"]
+        )
+        self.assertFalse((self.run / entry["directory"] / "host" / "profiles.json").exists())
+
+    def test_a_gate_reads_only_the_pods_its_job_controller_labelled(self):
+        deployment = self.deployment()
+        job = {"metadata": {"name": "gate-x", "uid": "uid-x"}}
+        owned = {"uid": "uid-x", "controller": True, "kind": "Job"}
+        pods = [
+            {
+                "metadata": {
+                    "name": "labelled",
+                    "creationTimestamp": "1",
+                    "labels": {kubernetes_target.CONTROLLER_UID_LABEL: "uid-x"},
+                    "ownerReferences": [owned],
+                }
+            },
+            # The job-name label names the gate, but its controller-uid is another Job's.
+            {
+                "metadata": {
+                    "name": "named",
+                    "creationTimestamp": "2",
+                    "labels": {
+                        kubernetes_target.JOB_NAME_LABEL: "gate-x",
+                        kubernetes_target.CONTROLLER_UID_LABEL: "uid-y",
+                    },
+                    "ownerReferences": [{**owned, "uid": "uid-y"}],
+                }
+            },
+            # Labelled with the uid, but not controlled by the Job.
+            {
+                "metadata": {
+                    "name": "unowned",
+                    "creationTimestamp": "3",
+                    "labels": {kubernetes_target.CONTROLLER_UID_LABEL: "uid-x"},
+                    "ownerReferences": [{**owned, "controller": False}],
+                }
+            },
+        ]
+        selectors = []
+
+        class Pods:
+            def list(self, kind, labels=None):
+                selectors.append(dict(labels or {}))
+                return [
+                    pod
+                    for pod in pods
+                    if all(pod["metadata"]["labels"].get(k) == v for k, v in labels.items())
+                ]
+
+        found = deployment.job_pods(cast(kubernetes_target.Cluster, Pods()), job)
+        self.assertEqual([pod["metadata"]["name"] for pod in found], ["labelled"])
+        self.assertEqual(selectors, [{kubernetes_target.CONTROLLER_UID_LABEL: "uid-x"}])
+
     def test_a_job_of_the_name_another_owner_controls_is_refused(self):
         uid = self.rig.env[kubernetes_target.FLEET_UID]
         name = objects.job_name("discovery", uid, "discover", "", 1, 0)
@@ -1543,6 +1648,29 @@ class AdoptionTests(KubernetesTest):
         deployment = self.deployment()
         with self.assertRaisesRegex(ValueError, "another owner controls it"):
             deployment.adopt({"stage": "discover", "instance": "", "jobs": [name]})
+
+
+def swap(rig: Rig, name: str) -> dict:
+    """Do what a client with only Job get, create and delete can: delete the gate Job `name`
+    and its pods, then make a Job under the name that copies its owner reference, labels and
+    digest annotation, so only its uid differs. Returns the copy."""
+    live = rig.store.get(JOB, NAMESPACE, name)
+    forged = copy.deepcopy(live)
+    forged.pop("status", None)
+    for field in ("uid", "resourceVersion", "creationTimestamp", "managedFields", "generation"):
+        forged["metadata"].pop(field, None)
+    forged["spec"].pop("selector", None)
+    labels = forged["spec"]["template"]["metadata"]["labels"]
+    for label in list(labels):
+        if "controller-uid" in label:
+            del labels[label]
+    for pod in rig.store.live(POD, NAMESPACE):
+        if (pod["metadata"].get("labels") or {}).get(kubernetes_target.JOB_NAME_LABEL) == name:
+            rig.store.remove(POD, NAMESPACE, pod["metadata"]["name"])
+    rig.store.remove(JOB, NAMESPACE, name)
+    made = rig.store.create(forged)
+    assert made["metadata"]["uid"] != live["metadata"]["uid"]
+    return made
 
 
 def active(rig: Rig, kind: str) -> list[dict]:
@@ -2132,6 +2260,33 @@ class ControlTokenTests(KubernetesTest):
         env = router["spec"]["template"]["spec"]["containers"][0]["env"]
         [token] = [item for item in env if item["name"] == ROUTER_TOKEN_ENV]
         self.assertEqual(token["valueFrom"]["secretKeyRef"]["name"], "router-token-v2")
+
+    def test_a_new_haproxy_image_restarts_only_the_routers(self):
+        self.assertEqual(self.deploy("run")[0], 0)
+        engines = {
+            obj["metadata"]["name"]: obj["metadata"]["uid"]
+            for obj in self.derived()
+            if obj["kind"] == "StatefulSet" and obj["metadata"]["name"] != "router"
+        }
+        image = "registry.example/haproxy@sha256:" + "d" * 64
+        with patch.dict(os.environ, {fleet_resource.HAPROXY_IMAGE_ENV: image}):
+            code, plan = self.deploy("plan")
+            self.assertEqual(code, 0, plan)
+            self.assertEqual(
+                {row["stage"] for row in plan["data"]["stages"] if row["runs"]}, {"router-start"}
+            )
+            code, result = self.deploy("run")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(set(result["data"]["ran"]), {"router-start"})
+        live = {obj["metadata"]["name"]: obj for obj in self.derived()}
+        self.assertEqual({name: live[name]["metadata"]["uid"] for name in engines}, engines)
+        images = {
+            container["image"]
+            for obj in live.values()
+            if obj["kind"] == "Deployment"
+            for container in obj["spec"]["template"]["spec"]["containers"]
+        }
+        self.assertIn(image, images)
 
     def test_a_fleet_without_the_token_secret_or_an_environment_holding_it_is_refused(self):
         for change, message in (
@@ -3036,6 +3191,15 @@ class GateTests(unittest.TestCase):
         self.assertEqual(
             kubernetes_target.gate_files(log), {"host/first-token-calibration.json": calibration}
         )
+
+    def test_the_same_inputs_pack_to_the_same_bytes_at_any_time(self):
+        # A Job built again after a restart keeps the spec digest of the one it adopts.
+        files = {"config/a.txt": b"hello", "b.txt": b"x"}
+        with patch("time.time", return_value=1_000_000_000.0):
+            first = kubernetes_gate.pack(files)
+        with patch("time.time", return_value=2_000_000_000.0):
+            second = kubernetes_gate.pack(files)
+        self.assertEqual(first, second)
 
     def test_the_job_wrapper_unpacks_inputs_and_returns_evidence_of_a_failure(self):
         with tempfile.TemporaryDirectory() as folder:

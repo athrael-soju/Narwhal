@@ -1905,6 +1905,9 @@ VARIABLE_FACTS: tuple[tuple[str, str | None], ...] = (
     (CONTROL_TOKEN_SECRET_ENV, "control_credential"),
     (ROUTERS_ENV, "router"),
     (HAPROXY_ENV, "router"),
+    # Only router-start runs HAProxy; the fabric image stays under discovery, whose interface
+    # probe runs it.
+    (HAPROXY_IMAGE_ENV, "router"),
     (fabric.TEST_PORT, "fabric_test"),
     (r"NARWHAL_(NODE_[1-9][0-9]*_)?RDMA_(GID_INDEX|ROCE_MODE)", "fabric_test"),
     *((name, "fabric_workload") for _, name, _ in fabric.WORKLOAD),

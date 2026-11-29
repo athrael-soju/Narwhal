@@ -9,6 +9,7 @@ import ssl
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -177,6 +178,52 @@ class WatchTests(unittest.TestCase):
         self.assertEqual(params["labelSelector"], "app=x")
         self.assertGreater(rig.requests[0].extensions["timeout"]["read"], 300)
         self.assertNotIn("fieldSelector", params)
+
+    def test_a_watch_that_goes_silent_ends_after_its_read_timeout(self):
+        # A half-open connection: the server sends one event, then nothing, and never ends
+        # the watch. Only the read timeout ends it.
+        release = threading.Event()
+        self.addCleanup(release.set)
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Transfer-Encoding", "chunked")
+                self.end_headers()
+                line = json.dumps(event("MODIFIED", "lock", "8")).encode() + b"\n"
+                self.wfile.write(b"%x\r\n%s\r\n" % (len(line), line))
+                self.wfile.flush()
+                release.wait(30)
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        server.daemon_threads = True
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        client = k.ApiClient(
+            k.Connection(f"http://127.0.0.1:{server.server_address[1]}", NAMESPACE),
+            field_manager="narwhal-controller",
+            backoff=k.Backoff(attempts=1),
+        )
+        self.addCleanup(client.close)
+        seen = []
+        started = time.monotonic()
+        with self.assertRaisesRegex(k.Unavailable, "ReadTimeout"):
+            seen.extend(
+                found.type
+                for found in client.watch(
+                    k.LEASE, resource_version="7", timeout_s=300, read_timeout_s=0.5
+                )
+            )
+        self.assertEqual(seen, ["MODIFIED"])
+        self.assertLess(time.monotonic() - started, 10)
 
     def test_a_watch_of_one_object_selects_it_by_name(self):
         rig = Rig(lambda request: stream(bookmark("9")))

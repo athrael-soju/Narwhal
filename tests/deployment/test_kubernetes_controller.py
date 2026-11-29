@@ -1530,6 +1530,30 @@ class LeaseTests(ControllerTest):
             "controller-b",
         )
 
+    def test_a_restarted_controller_adopts_the_job_of_the_uid_its_record_names(self):
+        # The uid survives the restart in the run record, so the new controller adopts the
+        # Job the killed one created, and that Job alone.
+        ttl = kubernetes_controller.LEASE_SECONDS
+        first = self.leader("controller-a", ttl=ttl)
+        self.rig.hold = {"profile"}
+        saved = self.crash_at(first, "profile")
+        self.left_behind(saved)
+        entry = self.record()["stages"]["profile"]
+        [name] = entry["jobs"]
+        uid = self.store.get(JOB, NAMESPACE, name)["metadata"]["uid"]
+        self.assertEqual(entry["job_uids"], {name: uid})
+        second = self.controller("controller-b", ttl=ttl)
+        second.elect()
+        self.store.clock.advance(ttl)
+        self.rig.hold = set()
+        self.ready(second)
+        entry = self.record()["stages"]["profile"]
+        self.assertEqual((entry["status"], entry["attempt"]), ("passed", 1))
+        self.assertEqual(entry["job_uids"], {name: uid})
+        self.assertEqual(self.rig.kinds.count("profile"), 1)
+        # The passed attempt deleted the Job it adopted, by that uid.
+        self.assertIn((name, uid), self.rig.preconditions)
+
     def test_a_restarted_controller_adopts_every_job_of_a_multi_job_stage(self):
         ttl = kubernetes_controller.LEASE_SECONDS
         first = self.leader("controller-a", ttl=ttl)

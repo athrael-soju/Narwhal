@@ -70,6 +70,7 @@ def ssh_run(
             "invalidation": None,
             "reused": None,
             "jobs": [],
+            "job_uids": {},
             "stale_jobs": [],
             "reasons": ["no attempt yet"],
             "observed_at": {},

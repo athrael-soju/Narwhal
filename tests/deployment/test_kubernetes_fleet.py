@@ -22,6 +22,7 @@ from narwhal.deployment import (
     kubernetes_controller,
     kubernetes_fleet,
     kubernetes_target,
+    runner,
 )
 from narwhal.deployment.fleet_resource import CLI_MANAGER
 from narwhal.deployment.host_http import fleet as host_fleet
@@ -344,6 +345,33 @@ class ControllerTests(FleetRequestTest):
         self.acting.fleet_once()
         self.assertEqual(len(self.answers()), 1)
         self.assertEqual(self.commands, [])
+
+    def test_a_request_whose_job_is_interrupted_is_answered_with_why(self):
+        # The router-check Job ends unread, as when its pod is gone or the API stays down past
+        # its limit: the request is answered, not left in flight until the workstation's timeout.
+        for verb, engines, error in (
+            ("drain", ["n1"], runner.Interrupted("Job x finished and no pod of it is left")),
+            ("status", [], runner.Cancelled("fleet was cancelled")),
+        ):
+            with self.subTest(verb=verb):
+                self.store.clock.advance(kubernetes_fleet.REQUEST_INTERVAL_SECONDS)
+                nonce = uuid.uuid4().hex
+                body = {"nonce": nonce, "verb": verb, **({"engines": engines} if engines else {})}
+                self.annotate({kubernetes_fleet.FLEET_REQUEST: json.dumps(body)})
+                self.acting.pump()
+
+                def interrupted(*args: Any, error: Exception = error) -> Any:
+                    raise error
+
+                with patch.object(
+                    kubernetes_target.KubernetesDeployment, "fleet_request", interrupted
+                ):
+                    self.acting.fleet_once()
+                [answer] = [a for a in self.answers() if a["nonce"] == nonce]
+                self.assertEqual(answer["verb"], verb)
+                self.assertIn("router-check Job was interrupted", answer["error"])
+                self.assertIn(str(error), answer["error"])
+                self.assertEqual("whether the router ran" in answer["error"], verb == "drain")
 
     def test_a_request_on_a_fleet_with_a_lost_node_is_answered(self):
         # A node loss stalled the controller's passes once; a fleet request must not wait on

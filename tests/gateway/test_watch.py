@@ -118,5 +118,64 @@ class NamedWatchTests(unittest.TestCase):
         self.assertEqual(picker.pick().endpoint, endpoint("router-0"))
 
 
+class HalfOpenTests(unittest.TestCase):
+    """A Lease watch whose connection goes half-open hears nothing and raises nothing."""
+
+    def test_a_silent_lease_watch_is_read_again_within_the_hold_window(self):
+        now = [0.0]
+        picker = p.Picker(PODS, 8000, clock=lambda: now[0])
+        for name in PODS:
+            picker.observe_pod(name, pod(name))
+        stop = threading.Event()
+        picked = []
+
+        class HalfOpen:
+            """Renewals arrive while the connection lives; the first one dies after one."""
+
+            def __init__(self):
+                self.gets = [lease("router-0", version="10"), lease("router-0", version="20")]
+                self.silences = []
+
+            def get(self, kind, name, *, namespace=None):
+                return self.gets.pop(0)
+
+            def watch(self, kind, *, resource_version, fields=None, **options):
+                self.silences.append(options.get("read_timeout_s"))
+                if len(self.silences) == 1:
+                    yield k.WatchEvent("MODIFIED", lease("router-0", version="11"))
+                    # The connection goes half-open: nothing arrives until the client's read
+                    # timeout, the server's own 300 s and a margin when there is none.
+                    now[0] += options.get("read_timeout_s") or k.WATCH_TIMEOUT_S + 30
+                    raise k.Unavailable(0, "Unavailable", "ReadTimeout: timed out")
+                # The next renewal, a second later, on a new connection.
+                now[0] += 1
+                yield k.WatchEvent("MODIFIED", lease("router-0", version="21"))
+                picked.append((now[0], picker.pick().endpoint))
+                stop.set()
+
+        client = HalfOpen()
+        [watch, *_] = w.watches(lambda: client, picker, "narwhal-router")
+        watch._backoff = k.Backoff(base_s=0.001, cap_s=0.001)
+        with self.assertLogs("narwhal.gateway.watch", "WARNING"):
+            watch.run(stop)
+        # The silence ends at the Lease's 5 s less the 1 s margin, when the picker would stop
+        # picking the holder anyway; a request held from then is answered within 10 s.
+        self.assertEqual(client.silences, [4.0, 4.0])
+        [(at, found)] = picked
+        self.assertEqual(found, endpoint("router-0"))
+        self.assertLess(at - 4.0, 10.0)
+
+    def test_only_a_lease_with_a_duration_bounds_its_silence(self):
+        self.assertEqual(w.lease_silence(lease("router-0", duration=15), 1.0), 14.0)
+        self.assertEqual(w.lease_silence(lease("router-0", duration=1), 1.0), w.MIN_SILENCE_S)
+        self.assertIsNone(w.lease_silence(lease("router-0", duration=0), 1.0))
+        self.assertIsNone(w.lease_silence({"metadata": {}}, 1.0))
+
+    def test_a_router_pod_watch_waits_for_its_server_to_end_it(self):
+        picker = p.Picker(PODS, 8000)
+        _, *pods = w.watches(lambda: None, picker, "narwhal-router")
+        self.assertEqual([watch._silence for watch in pods], [None, None])
+
+
 if __name__ == "__main__":
     unittest.main()

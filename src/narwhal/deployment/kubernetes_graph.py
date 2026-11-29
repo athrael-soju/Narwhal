@@ -151,8 +151,8 @@ FACTS = (
         INPUT,
         WORKSTATION,
         "Engine node, model volume, image, checkpoint, launch policy or transport",
-        "The fleet's `images`, and its `engines` fields other than `apiKeySecret` and each node's "
-        "`rdma`",
+        "The fleet's `images` other than `haproxy`, and its `engines` fields other than "
+        "`apiKeySecret` and each node's `rdma`",
         (Rerun("discover", onward=True),),
     ),
     # The tree in the volume is the fleet's treeSha256; the Job keeps one that still matches.
@@ -213,7 +213,7 @@ FACTS = (
         INPUT,
         WORKSTATION,
         "Router settings",
-        "The fleet's `routers` and `haproxy`",
+        "The fleet's `routers`, `haproxy` and `images.haproxy`",
         _reruns("router-start"),
     ),
     # A prepared launch is a product: its pod's records, not a host directory, show it ran.

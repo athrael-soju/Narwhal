@@ -1096,7 +1096,7 @@ class DeployTests(unittest.TestCase):
             for name, value in unkeyed.items()
         }
         for entry in record["stages"].values():
-            del entry["reused"]
+            del entry["reused"], entry["job_uids"]
             digests = entry["input_digests"]
             for name in set(digests) & set(unkeyed):
                 digests[name] = unkeyed[name].digest
@@ -1115,7 +1115,7 @@ class DeployTests(unittest.TestCase):
         (self.run / run_record.SALT).unlink()
         self.assertEqual(self.ran(self.keyed_run("stub-key-1")), set())
         written = json.loads((self.run / "run.json").read_text())
-        self.assertEqual(written["schema_version"], 4)
+        self.assertEqual(written["schema_version"], 5)
         text = (self.run / "run.json").read_text()
         for value in unkeyed.values():
             self.assertNotIn(value.digest, text)

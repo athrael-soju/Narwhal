@@ -166,7 +166,7 @@ from .run_record import (
     TIMEOUT,
     RunLocked,
 )
-from .runner import StageFailed, Stop, check_directory
+from .runner import Cancelled, Interrupted, StageFailed, Stop, check_directory
 
 log = logging.getLogger("narwhal.kubernetes_controller")
 
@@ -1190,6 +1190,20 @@ class Controller:
                     fleet, kubernetes_fleet.refused(request.nonce, request.verb, _message(message))
                 )
                 return True
+            except (Interrupted, Cancelled) as exc:
+                # The Job ended unread, as in an API outage past its limit or with its pod gone:
+                # the router may have acted on the request, so the answer says so instead of
+                # leaving the request in flight until the workstation's timeout.
+                message = f"the router-check Job was interrupted ({exc})"
+                if request.verb != "status":
+                    message += (
+                        f"; whether the router ran the {request.verb} is unknown, so check with "
+                        "narwhal fleet status before you repeat it"
+                    )
+                self._fleet_answer(
+                    fleet, kubernetes_fleet.refused(request.nonce, request.verb, _message(message))
+                )
+                return True
             job = kubernetes_objects.job_name("router-check", uid, "fleet", request.nonce, 0, 0)
             document = {
                 **document,
@@ -1356,10 +1370,22 @@ class Controller:
         try:
             created = self.writer.create(kubernetes_target.JOB, document)
         except Conflict:
+            # The export reads only the Job of the uid this create returns. A Job already under
+            # the name is none the controller made: the request's nonce is single-use, and an
+            # export Job the controller made before a restart answers it as running before it
+            # gets here. Anyone who reads the fleet can derive the name and make that Job, so
+            # it is refused, never read or imported.
             found = self.client.get(kubernetes_target.JOB, name)
             if found is None:
                 raise
-            created = found
+            uid = (found.get("metadata") or {}).get("uid") or "unknown"
+            message = (
+                f"export Job {name} (uid {uid}) already exists and the controller did not "
+                "create it, so nothing of it is read or imported; delete it, then export again"
+            )
+            log.warning("export request %s refused: %s", request.nonce, message)
+            self._answer(fleet, {"nonce": request.nonce, "error": message[:1024]})
+            return True
         log.info("export Job %s for request %s: %d attempts", name, request.nonce, len(attempts))
         self._answer(
             fleet, {"nonce": request.nonce, "job": name, "uid": created["metadata"]["uid"]}

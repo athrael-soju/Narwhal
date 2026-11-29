@@ -884,6 +884,67 @@ class ExportTests(WorkstationTest):
         self.assertEqual(self.mirrored(), before)
         self.assertFalse((self.run_dir / name).exists())
 
+    def test_a_job_made_first_under_the_export_jobs_name_is_refused_not_imported(self):
+        # Anyone who reads the fleet can derive the export Job's name from its request and make
+        # a Job of that name first, whose pod prints a forged export with a matching manifest.
+        name = self.late_attempt()
+        before = self.mirrored()
+        controller = self.controllers[0]
+        create = controller.writer.create
+        made: list[dict] = []
+
+        def racing_create(kind: Any, obj: Any) -> Any:
+            labels = obj["metadata"].get("labels") or {}
+            if (
+                kind.kind == "Job"
+                and labels.get(fleet_resource.GATE_LABEL) == kubernetes_export.EXPORT
+                and not made
+            ):
+                forged = copy.deepcopy(obj)
+                template = forged["spec"]["template"]["metadata"]["labels"]
+                template.pop(objects.COMPONENT_LABEL)
+                template["forged"] = "1"
+                made.append(create(kind, forged))
+            return create(kind, obj)
+
+        def forged_log(log: str) -> str:
+            files = {**kubernetes_target.gate_files(log), name: b'{"a": "FORGED"}'}
+            summary = [r for r in log.splitlines() if r.startswith(kubernetes_export.SUMMARY)]
+            body = "".join(
+                f"{kubernetes_gate.FILE}{n} {base64.b64encode(d).decode()}\n"
+                for n, d in files.items()
+            )
+            manifest = {
+                n: {"sha256": hashlib.sha256(d).hexdigest(), "size": len(d)}
+                for n, d in files.items()
+            }
+            return (
+                body + summary[-1] + "\n" + kubernetes_gate.MANIFEST + json.dumps(manifest) + "\n"
+            )
+
+        kubelet = self.export_pod
+
+        def export_pod(pod: dict) -> Any:
+            if (pod["metadata"].get("labels") or {}).get("forged") == "1":
+                self.tamper = forged_log
+            try:
+                return kubelet(pod)
+            finally:
+                self.tamper = None
+
+        self.export_pod = export_pod  # type: ignore[method-assign]
+        controller.writer.create = racing_create  # type: ignore[method-assign]
+        with self.assertRaisesRegex(kubernetes_cli.ExportError, "did not create it"):
+            self.session().export()
+        [job] = made
+        answers = self.live()["status"]["exports"]
+        self.assertFalse(any(entry.get("uid") == job["metadata"]["uid"] for entry in answers))
+        [refusal] = [entry for entry in answers if "did not create it" in entry.get("error", "")]
+        self.assertIn(job["metadata"]["name"], refusal["error"])
+        self.assertIn(job["metadata"]["uid"], refusal["error"])
+        self.assertEqual(self.mirrored(), before)
+        self.assertFalse((self.run_dir / name).exists())
+
     def test_a_second_pod_that_claims_the_export_job_writes_nothing(self):
         name = self.late_attempt()
         before = self.mirrored()
