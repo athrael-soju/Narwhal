@@ -390,7 +390,7 @@ class ReadinessTests(unittest.TestCase):
             }
         )
         with self.assertRaisesRegex(
-            observe_services.StartupError, "expected prom/prometheus:v3.14.0"
+            observe_services.StartupError, "expected prom/prometheus:v3.16.0"
         ):
             observe_readiness.wait_ready(self.services, stack, get=_healthy_get)
 

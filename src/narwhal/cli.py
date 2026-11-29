@@ -252,9 +252,10 @@ def serve(argv: list[str] | None = None) -> int:
         level=LOG_LEVELS[args.log_level],
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
-    # httpx logs one INFO line per engine leg.
+    # httpx logs one INFO line per engine leg, and httpx2 one per Kubernetes Lease request.
     if LOG_LEVELS[args.log_level] != "DEBUG":
-        logging.getLogger("httpx").setLevel(logging.WARNING)
+        for name in ("httpx", "httpx2"):
+            logging.getLogger(name).setLevel(logging.WARNING)
     if (error := _port_in_use(args.port, args.host)) is not None:
         return failure("narwhal-serve", f"bind {args.host}:{args.port}", OSError(error), 1)
 

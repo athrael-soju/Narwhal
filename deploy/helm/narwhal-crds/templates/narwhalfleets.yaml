@@ -11,7 +11,7 @@ metadata:
     helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
   annotations:
     "helm.sh/resource-policy": "keep"
-    "narwhal.example.com/schema-sha256": "c6dae4866e2e796bdef7242169f9c1ade2ad604d7c83f99e9cde17cbe3f8d8d9"
+    "narwhal.example.com/schema-sha256": "0445ff67bcb870293ddbef39a5d12969d248442751a6bccc366c0a08258e57e2"
 spec:
   group: "narwhal.example.com"
   names:
@@ -54,7 +54,7 @@ spec:
                       description: "The HAProxy image of a router pair, by registry digest, or on SSH hosts by image ID"
                       maxLength: 512
                       pattern: "^(sha256:[0-9a-f]{64}|[^\\s@\\x00-\\x1f\\x7f-\\x9f]+@sha256:[0-9a-f]{64})$"
-                      default: "haproxy:3.2-alpine@sha256:7816a9801a6846b912bc37e48529808e2fa87c3c47992441940f68e393ebcfeb"
+                      default: "haproxy:3.4-alpine@sha256:8aa6458a9d22a8364a2d2ee9ce93de0cc4a2789e3cf63f0b44adc972863724d7"
                     fabric:
                       type: "string"
                       description: "The image the fabric Jobs run iperf3 and ib_write_bw from, by registry digest"

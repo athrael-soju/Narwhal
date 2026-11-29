@@ -209,7 +209,9 @@ class DryRunOfflineTests(unittest.TestCase):
     def test_the_registry_listens_on_loopback_only(self) -> None:
         source = Path(release_dry_run.__file__).read_text()
         self.assertIn('"--publish", "127.0.0.1::5000"', source)
-        self.assertRegex(release_dry_run.REGISTRY_IMAGE, r"^registry:2@sha256:[0-9a-f]{64}$")
+        self.assertRegex(
+            release_dry_run.REGISTRY_IMAGE, r"^registry:3\.\d+\.\d+@sha256:[0-9a-f]{64}$"
+        )
 
 
 class ReleaseToolPinTests(unittest.TestCase):

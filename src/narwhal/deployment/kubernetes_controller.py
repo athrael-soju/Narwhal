@@ -105,7 +105,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Protocol
 
-import httpx
+import httpx2
 
 from narwhal.runtime import kubernetes_api, kubernetes_lease
 from narwhal.runtime.kubernetes_api import (
@@ -401,13 +401,13 @@ class LeaseLost(BaseException):
     before the request leaves it."""
 
 
-class FencedTransport(httpx.BaseTransport):
+class FencedTransport(httpx2.BaseTransport):
     """Sends a request that writes only while `allowed()` holds, checked as each attempt is
     sent, retries included. A refused write calls `lost()`, which ends the process."""
 
     def __init__(
         self,
-        inner: httpx.BaseTransport,
+        inner: httpx2.BaseTransport,
         allowed: Callable[[], bool],
         lost: Callable[[], Any],
     ) -> None:
@@ -415,7 +415,7 @@ class FencedTransport(httpx.BaseTransport):
         self._allowed = allowed
         self._lost = lost
 
-    def handle_request(self, request: httpx.Request) -> httpx.Response:
+    def handle_request(self, request: httpx2.Request) -> httpx2.Response:
         if request.method != "GET" and not self._allowed():
             log.error("%s %s refused: the controller Lease is lost", request.method, request.url)
             self._lost()
@@ -435,11 +435,11 @@ def fenced_client(
     *,
     timeout_s: float,
     lost: Callable[[], Any],
-    transport: httpx.BaseTransport | None = None,
+    transport: httpx2.BaseTransport | None = None,
     sleep: Callable[[float], None] = time.sleep,
 ) -> ApiClient:
     """An API client, as the controller's field manager, whose writes the Lease fences."""
-    inner = transport or httpx.HTTPTransport(
+    inner = transport or httpx2.HTTPTransport(
         verify=connection.ssl_context if connection.ssl_context is not None else True,
         trust_env=False,
     )
@@ -2127,8 +2127,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--state", type=Path, default=STATE)
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
-    # httpx logs each request at INFO, every poll of a running Job; its warnings stay.
-    logging.getLogger("httpx").setLevel(logging.WARNING)
+    # httpx2 and httpx log each request at INFO, every poll of a running Job; warnings stay.
+    for name in ("httpx", "httpx2"):
+        logging.getLogger(name).setLevel(logging.WARNING)
     settings = Settings.load(args.settings).backed_by(read_state_exports(args.state))
     holder = os.environ.get(POD_NAME_ENV, "")
     if not holder:

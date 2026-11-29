@@ -22,7 +22,7 @@ class Chart(unittest.TestCase):
         project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
         self.assertEqual(chart["version"], project["version"])
         self.assertEqual(chart["appVersion"], project["version"])
-        self.assertEqual(chart["kubeVersion"], ">=1.30.0-0")
+        self.assertEqual(chart["kubeVersion"], ">=1.35.0-0")
 
     def test_release_please_bumps_the_chart(self):
         config = (ROOT / "release-please-config.json").read_text()

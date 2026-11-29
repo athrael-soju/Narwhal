@@ -29,7 +29,7 @@ from functools import cache
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
-import httpx
+import httpx2
 from lightkube import ApiError as LightkubeApiError
 from lightkube import Client as LightkubeClient
 from lightkube import ConfigError as LightkubeConfigError
@@ -155,17 +155,17 @@ def _status_error(status: Mapping[str, Any], fallback: int = 0) -> KubernetesErr
 
 @contextmanager
 def _translate() -> Iterator[None]:
-    """Raise this module's errors for lightkube's and httpx's."""
+    """Raise this module's errors for lightkube's and httpx2's."""
     try:
         yield
     except LightkubeApiError as exc:
         status = exc.status
         code = status.code or (exc.response.status_code if exc.response is not None else 0)
         raise _error(code, status.reason or "", status.message or "no message") from exc
-    except httpx.HTTPStatusError as exc:
+    except httpx2.HTTPStatusError as exc:
         response = exc.response
         raise _error(response.status_code, response.reason_phrase, response.text[:200]) from exc
-    except httpx.TransportError as exc:
+    except httpx2.TransportError as exc:
         raise Unavailable(0, "Unavailable", f"{type(exc).__name__}: {exc}") from exc
     except NotReadyError as exc:
         raise KubernetesError(0, "InvalidResponse", str(exc)) from exc
@@ -310,7 +310,7 @@ class Backoff:
         return delay * (1.0 - self.jitter * rng())
 
 
-def _retry_after(response: httpx.Response) -> float | None:
+def _retry_after(response: httpx2.Response) -> float | None:
     value = response.headers.get("retry-after", "").strip()
     return float(value) if value.isdigit() else None
 
@@ -324,16 +324,16 @@ def _tls_failure(exc: BaseException) -> bool:
     return False
 
 
-def _retry_error(request: httpx.Request, exc: httpx.TransportError) -> bool:
+def _retry_error(request: httpx2.Request, exc: httpx2.TransportError) -> bool:
     """Retry a request that never reached the server, and a GET whatever happened."""
     if _tls_failure(exc):
         return False
-    if isinstance(exc, httpx.ConnectError | httpx.ConnectTimeout | httpx.PoolTimeout):
+    if isinstance(exc, httpx2.ConnectError | httpx2.ConnectTimeout | httpx2.PoolTimeout):
         return True
     return request.method == "GET"
 
 
-def _retry_status(request: httpx.Request, response: httpx.Response) -> bool:
+def _retry_status(request: httpx2.Request, response: httpx2.Response) -> bool:
     """Retry a 429 always: priority and fairness rejects it before it runs. A read retries a 5xx.
 
     A write never retries a 5xx, even with Retry-After: the API server sends a 504 with
@@ -342,7 +342,7 @@ def _retry_status(request: httpx.Request, response: httpx.Response) -> bool:
     return response.status_code == 429 or request.method == "GET"
 
 
-def _unknown(request: httpx.Request, cause: str) -> OutcomeUnknown:
+def _unknown(request: httpx2.Request, cause: str) -> OutcomeUnknown:
     return OutcomeUnknown(
         0,
         "OutcomeUnknown",
@@ -350,18 +350,18 @@ def _unknown(request: httpx.Request, cause: str) -> OutcomeUnknown:
     )
 
 
-def _origin(url: httpx.URL) -> tuple[str, str, int | None]:
+def _origin(url: httpx2.URL) -> tuple[str, str, int | None]:
     port = url.port or (443 if url.scheme == "https" else 80)
     return url.scheme, url.host, port
 
 
-class _Transport(httpx.BaseTransport):
+class _Transport(httpx2.BaseTransport):
     """Adds the token for the API server only, re-reads it on a 401, and retries."""
 
     def __init__(
         self,
-        inner: httpx.BaseTransport,
-        server: httpx.URL,
+        inner: httpx2.BaseTransport,
+        server: httpx2.URL,
         token: ServiceAccountToken | None,
         backoff: Backoff,
         sleep: Callable[[float], None],
@@ -372,7 +372,7 @@ class _Transport(httpx.BaseTransport):
         self._backoff = backoff
         self._sleep = sleep
 
-    def handle_request(self, request: httpx.Request) -> httpx.Response:
+    def handle_request(self, request: httpx2.Request) -> httpx2.Response:
         # The token goes only to the API server's own origin.
         token = self._token if _origin(request.url) == self._origin else None
         request.headers.pop("authorization", None)
@@ -383,7 +383,7 @@ class _Transport(httpx.BaseTransport):
                 request.headers["authorization"] = f"Bearer {token.value()}"
             try:
                 response = self._inner.handle_request(request)
-            except httpx.TransportError as exc:
+            except httpx2.TransportError as exc:
                 failures += 1
                 retry = _retry_error(request, exc)
                 if not retry and request.method != "GET" and not _tls_failure(exc):
@@ -567,24 +567,24 @@ class ApiClient:
         field_manager: str,
         backoff: Backoff | None = None,
         timeout_s: float = 10.0,
-        transport: httpx.BaseTransport | None = None,
+        transport: httpx2.BaseTransport | None = None,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         if not field_manager or len(field_manager) > FIELD_MANAGER_MAX:
             raise ValueError(f"field manager must have 1 to {FIELD_MANAGER_MAX} characters")
         if not _DNS_LABEL.fullmatch(connection.namespace):
             raise ValueError(f"namespace {connection.namespace!r} is not a DNS label")
-        server = httpx.URL(connection.server)
+        server = httpx2.URL(connection.server)
         if connection.token is not None and server.scheme != "https":
             raise ValueError("a ServiceAccount token is sent only over https")
         self.namespace = connection.namespace
         self.field_manager = field_manager
-        inner = transport or httpx.HTTPTransport(
+        inner = transport or httpx2.HTTPTransport(
             verify=connection.ssl_context if connection.ssl_context is not None else True,
             trust_env=False,
         )
         self._transport = _Transport(inner, server, connection.token, backoff or Backoff(), sleep)
-        self._timeout = httpx.Timeout(timeout_s)
+        self._timeout = httpx2.Timeout(timeout_s)
         config = KubeConfig.from_one(
             cluster=ClusterEntry(server=connection.server), user=User(), namespace=self.namespace
         )
@@ -596,7 +596,7 @@ class ApiClient:
             trust_env=False,
             transport=self._transport,
         )
-        self._http = httpx.Client(
+        self._http = httpx2.Client(
             base_url=connection.server,
             transport=self._transport,
             timeout=self._timeout,
@@ -669,7 +669,11 @@ class ApiClient:
                         labels=dict(labels) if labels else None,
                         fields=dict(fields) if fields else None,
                     )
-                    items = [dict(item) for item in pages]
+                    # The API server leaves kind and apiVersion off a list's items.
+                    items = [
+                        {"apiVersion": kind.api_version, "kind": kind.kind, **item}
+                        for item in pages
+                    ]
                     version = pages.resourceVersion
             except Gone:
                 if restart + 1 == LIST_RESTARTS:
@@ -713,7 +717,7 @@ class ApiClient:
         if field_selector:
             params["fieldSelector"] = field_selector
         read = timeout_s + WATCH_READ_MARGIN_S if read_timeout_s is None else read_timeout_s
-        timeout = httpx.Timeout(self._timeout.connect, read=read)
+        timeout = httpx2.Timeout(self._timeout.connect, read=read)
         path = kind.path(self._namespace(kind, namespace))
         with _translate(), self._http.stream("GET", path, params=params, timeout=timeout) as reply:
             if not reply.is_success:
@@ -873,7 +877,7 @@ class ApiClient:
         return bytes(data)
 
 
-def _response_error(response: httpx.Response) -> KubernetesError:
+def _response_error(response: httpx2.Response) -> KubernetesError:
     try:
         status = response.json()
     except ValueError:

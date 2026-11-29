@@ -12,13 +12,13 @@
 # UID and GID 10001, needs write access to the journal and state paths in the
 # runs mount. The Helm chart's pods run as the same IDs.
 
-FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS build
+FROM python:3.15-slim-trixie@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e AS build
 WORKDIR /src
 COPY . .
 RUN pip install --no-cache-dir -c constraints-dev.txt build setuptools \
  && python -m build --wheel --no-isolation
 
-FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+FROM python:3.15-slim-trixie@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
 RUN groupadd --system --gid 10001 narwhal \
  && useradd --system --uid 10001 --gid 10001 --create-home narwhal
 COPY --from=build /src/dist/*.whl /src/constraints-dev.txt /tmp/

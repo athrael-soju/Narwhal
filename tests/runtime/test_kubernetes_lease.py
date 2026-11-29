@@ -17,6 +17,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import httpx
+import httpx2
 
 from narwhal.runtime import kubernetes_api as k
 from narwhal.runtime import kubernetes_lease, state
@@ -55,12 +56,12 @@ class Router:
         self.before_write: Callable[[], None] | None = None
         self.after_write: Callable[[], None] | None = None
         # Returns "lost" to drop a request, "unanswered" to apply it and lose the reply.
-        self.fault: Callable[[httpx.Request], str] = lambda request: ""
+        self.fault: Callable[[httpx2.Request], str] = lambda request: ""
         self.client = k.ApiClient(
             k.Connection(SERVER, NS),
             field_manager="narwhal-router",
             backoff=k.Backoff(base_s=0.1, cap_s=0.5, attempts=2, jitter=0.0),
-            transport=httpx.MockTransport(self.handle),
+            transport=httpx2.MockTransport(self.handle),
             sleep=lambda seconds: None,
         )
         self.lease = KubernetesLease(
@@ -74,21 +75,21 @@ class Router:
             monotonic_clock=lambda: offset + time.now,
         )
 
-    def handle(self, request: httpx.Request) -> httpx.Response:
+    def handle(self, request: httpx2.Request) -> httpx2.Response:
         if self.down:
-            raise httpx.ConnectError("API server unreachable", request=request)
+            raise httpx2.ConnectError("API server unreachable", request=request)
         if request.method in ("PUT", "POST") and self.before_write is not None:
             hook, self.before_write = self.before_write, None
             hook()
         fault = self.fault(request)
         if fault == "lost":
-            raise httpx.ConnectError("connection refused", request=request)
+            raise httpx2.ConnectError("connection refused", request=request)
         response = self.store.handle(request)
         if request.method in ("PUT", "POST") and self.after_write is not None:
             hook, self.after_write = self.after_write, None
             hook()
         if fault == "unanswered":
-            return httpx.Response(504, json={"kind": "Status", "code": 504, "reason": "Timeout"})
+            return httpx2.Response(504, json={"kind": "Status", "code": 504, "reason": "Timeout"})
         return response
 
 
@@ -418,7 +419,7 @@ class LostReplyWaitTests(LeaseCase):
     """A claim that must wait one duration keeps that wait when its reply and re-read are lost."""
 
     def lose_reply_then_reads(self, router: Router) -> None:
-        def landed_then_down(request: httpx.Request) -> str:
+        def landed_then_down(request: httpx2.Request) -> str:
             if request.method in ("PUT", "POST"):
                 router.fault = lambda request: "lost"
                 return "unanswered"
@@ -607,7 +608,7 @@ class OutcomeUnknownTests(LeaseCase):
         b.lease.read()
         self.step(TTL + 0.1)
 
-        def landed_then_down(request: httpx.Request) -> str:
+        def landed_then_down(request: httpx2.Request) -> str:
             if request.method == "PUT":
                 b.fault = lambda request: "lost"
                 return "unanswered"
@@ -751,7 +752,7 @@ class ChaosTests(LeaseCase):
         takeovers = 0
         holder_before = ""
 
-        def faults(request: httpx.Request) -> str:
+        def faults(request: httpx2.Request) -> str:
             roll = rng.random()
             return "lost" if roll < 0.05 else "unanswered" if roll < 0.1 else ""
 

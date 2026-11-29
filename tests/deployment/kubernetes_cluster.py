@@ -46,7 +46,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-import httpx
+import httpx2
 
 from narwhal.deployment import (
     fleet_resource,
@@ -1304,8 +1304,8 @@ _CUSTOM_PATCHES = (
 _GENERATE = "bcdfghjklmnpqrstvwxz2456789"
 
 
-class StoreTransport(httpx.MockTransport):
-    """An httpx transport onto one store. lightkube deep-copies the transport it is given, and
+class StoreTransport(httpx2.MockTransport):
+    """An httpx2 transport onto one store. lightkube deep-copies the transport it is given, and
     a copy must still reach the same store."""
 
     def __deepcopy__(self, memo: dict) -> StoreTransport:
@@ -1352,7 +1352,7 @@ class ObjectStore:
         self.deletes: list[Deletion] = []
         self.validators: dict[Kind, list[Callable[[dict, dict | None], None]]] = {}
         self.kubelet: Callable[[dict], Outcome] = default_kubelet
-        self.version = "v1.31.0"
+        self.version = "v1.37.3"
         # A Job delete that does not send Background fails the test: the API default for Jobs
         # orphans their pods.
         self.strict_job_deletes = True
@@ -2961,29 +2961,29 @@ class ObjectStore:
     # HTTP.
 
     def transport(self) -> StoreTransport:
-        """The store as an API server behind an httpx transport, for lightkube's `Client`."""
+        """The store as an API server behind an httpx2 transport, for lightkube's `Client`."""
         return StoreTransport(self.handle)
 
-    def handle(self, request: httpx.Request) -> httpx.Response:
+    def handle(self, request: httpx2.Request) -> httpx2.Response:
         with self._lock:
             self.last_warnings = []
             try:
                 response = self._serve(request)
             except ApiError as error:
-                response = httpx.Response(error.code, json=error.status())
+                response = httpx2.Response(error.code, json=error.status())
             # The API server's warnings, such as the unknown fields it pruned.
             warnings = [("Warning", f"299 - {json.dumps(text)}") for text in self.last_warnings]
             if not warnings:
                 return response
             headers = [*response.headers.multi_items(), *warnings]
-            return httpx.Response(response.status_code, headers=headers, content=response.content)
+            return httpx2.Response(response.status_code, headers=headers, content=response.content)
 
-    def _serve(self, request: httpx.Request) -> httpx.Response:
+    def _serve(self, request: httpx2.Request) -> httpx2.Response:
         parts = [part for part in request.url.path.split("/") if part]
         params = request.url.params
         if parts == ["version"]:
             major, minor = self.version.lstrip("v").split(".")[:2]
-            return httpx.Response(
+            return httpx2.Response(
                 200, json={"major": major, "minor": minor, "gitVersion": self.version}
             )
         if parts[:1] == ["api"] and len(parts) >= 2:
@@ -3030,7 +3030,7 @@ class ObjectStore:
                         raise
                     events = [{"type": "ERROR", "object": error.status()}]
                 body = "".join(json.dumps(event) + "\n" for event in events)
-                return httpx.Response(
+                return httpx2.Response(
                     200, content=body.encode(), headers={"Content-Type": "application/json"}
                 )
             limit = params.get("limit")
@@ -3042,7 +3042,7 @@ class ObjectStore:
                 limit=int(limit) if limit else None,
                 continue_=params.get("continue"),
             )
-            return httpx.Response(200, json=listed)
+            return httpx2.Response(200, json=listed)
         if name is None and method != "POST":
             raise ApiError(405, f"{method} is not supported on a collection")
         if name is not None and sub not in ("", "status", "log"):
@@ -3051,9 +3051,9 @@ class ObjectStore:
             if kind != POD or method != "GET":
                 raise ApiError(404, "the server could not find the requested resource")
             text = self.logs(namespace or "", name, params.get("container"))
-            return httpx.Response(200, text=text)
+            return httpx2.Response(200, text=text)
         if method == "GET":
-            return httpx.Response(200, json=self.get(kind, namespace, name or ""))
+            return httpx2.Response(200, json=self.get(kind, namespace, name or ""))
         if method == "DELETE":
             options = json.loads(request.content) if request.content else {}
             policy = options.get("propagationPolicy") or params.get("propagationPolicy")
@@ -3069,11 +3069,11 @@ class ObjectStore:
                 dry_run=dry_run,
             )
             if result["metadata"].get("deletionTimestamp"):
-                return httpx.Response(200, json=result)
+                return httpx2.Response(200, json=result)
             details = {"name": name, "kind": kind.plural, "uid": result["metadata"]["uid"]}
             if kind.group:
                 details["group"] = kind.group
-            return httpx.Response(
+            return httpx2.Response(
                 200,
                 json={
                     "kind": "Status",
@@ -3107,11 +3107,11 @@ class ObjectStore:
                 raise ApiError(
                     400, f"the object's kind {body.get('kind')!r} does not match {kind.kind!r}"
                 )
-            return httpx.Response(
+            return httpx2.Response(
                 201, json=self.create(body, field_manager=manager, dry_run=dry_run)
             )
         if method == "PUT":
-            return httpx.Response(
+            return httpx2.Response(
                 200,
                 json=self.replace(body, field_manager=manager, subresource=sub, dry_run=dry_run),
             )
@@ -3131,7 +3131,7 @@ class ObjectStore:
                     subresource=sub,
                     dry_run=dry_run,
                 )
-                return httpx.Response(200, json=result)
+                return httpx2.Response(200, json=result)
             types = {
                 "application/json-patch+json": "json",
                 "application/merge-patch+json": "merge",
@@ -3153,15 +3153,15 @@ class ObjectStore:
                 subresource=sub,
                 dry_run=dry_run,
             )
-            return httpx.Response(200, json=result)
+            return httpx2.Response(200, json=result)
         raise ApiError(405, f"{method} is not supported")
 
 
-def _content_type(request: httpx.Request) -> str:
+def _content_type(request: httpx2.Request) -> str:
     return request.headers.get("content-type", "").split(";")[0].strip()
 
 
-def _body(request: httpx.Request) -> Any:
+def _body(request: httpx2.Request) -> Any:
     text = request.content.decode() if request.content else "{}"
     try:
         return json.loads(text)
@@ -3565,11 +3565,11 @@ class Rig:
     def settle(self) -> None:
         self.store.settle()
 
-    def _handle(self, request: httpx.Request) -> httpx.Response:
+    def _handle(self, request: httpx2.Request) -> httpx2.Response:
         if self.store.clock() < self.outage_until:
             # The API server is down: the load balancer in front of it answers.
             self.calls["refused in the outage"] += 1
-            return httpx.Response(503, text="no healthy upstream")
+            return httpx2.Response(503, text="no healthy upstream")
         self._before(request)
         self.store.settle()
         self._elect()
@@ -3614,7 +3614,7 @@ class Rig:
             }
         )
 
-    def _before(self, request: httpx.Request) -> None:
+    def _before(self, request: httpx2.Request) -> None:
         """Out-of-band changes the test asked for, made just before the request they race."""
         for role, elsewhere in list(self.misplace.items()):
             pod = self.store._objects[POD].get((NAMESPACE, role))
@@ -4006,7 +4006,7 @@ class Rig:
         return [_Observation(_Sample("a-to-b"), self.routes.setdefault(edge.name, "route-1"))]
 
 
-def _rbac(request: httpx.Request) -> tuple[str, str, str]:
+def _rbac(request: httpx2.Request) -> tuple[str, str, str]:
     """The RBAC verb, API group and resource a request needs, as the API server authorizes it."""
     parts = [part for part in request.url.path.split("/") if part]
     group = "" if parts[:1] == ["api"] else parts[1]

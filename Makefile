@@ -137,7 +137,7 @@ CRD_CHART := deploy/helm/narwhal-crds
 CHART_TOOLS := local/bin
 CHART_SCHEMAS := local/schemas
 CHART_OUT := runs/chart
-CHART_KUBE_VERSION ?= 1.31.0
+CHART_KUBE_VERSION ?= 1.35.0
 HELM ?= $(CHART_TOOLS)/helm
 KUBECONFORM ?= $(CHART_TOOLS)/kubeconform
 
@@ -175,7 +175,7 @@ chart-e2e-tools:
 chart-e2e: $(BOOTSTRAP) chart-e2e-tools
 	$(VENV_PYTHON) tools/maintenance/chart_e2e.py --tools $(CHART_TOOLS)
 
-# The release workflow's image and chart publishing, rehearsed against a registry:2 container on
+# The release workflow's image and chart publishing, rehearsed against a registry:3 container on
 # a loopback port with a throwaway cosign key. Needs Docker; writes nothing to a public registry
 # or transparency log, and removes the registry, the keys and the image tag at the end.
 RELEASE_TOOLS ?= $(CHART_TOOLS)

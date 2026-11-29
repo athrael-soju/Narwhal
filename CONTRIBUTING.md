@@ -88,7 +88,7 @@ On the GitHub-hosted runners, the suite covers:
 
 - `make check`
 - `make chart-check`
-- the unit suite and installed-wheel checks on Python 3.11, 3.12, and 3.13
+- the unit suite and installed-wheel checks on Python 3.11 through 3.15
 - the documentation build and unit suite from an extracted source distribution on Python 3.12
 
 The wheel checks exercise console commands, package data, and HTTP routes outside the checkout.
@@ -473,7 +473,7 @@ Rehearse the publishing before a release that changes it:
 make release-dry-run
 ```
 
-It installs the pinned helm, cosign and syft into `local/bin` (`RELEASE_TOOLS` overrides the directory), builds the image from the working tree, and packages the charts with `tools/maintenance/release_artifacts.py` as the workflow does. It pushes all three to a `registry:2` container on a loopback port, signs them and attaches the SBOM with a cosign key pair generated into a temporary directory, and checks that `cosign verify` accepts each signature with that key and refuses it with another. Last, it pulls the narwhal chart back and checks that `images.narwhal` names the pushed digest. cosign signs without the signing config or the transparency log, and cosign, syft and helm run behind a closed loopback proxy, so nothing reaches a public registry, Fulcio or Rekor. Docker still pulls the base image and `registry:2` when they are not cached. The run needs Docker and removes the registry, the keys and the image tag at the end. `tests/maintenance/test_release_workflow.py` checks the workflow file: the release gate on every publishing job, the jobs that hold `id-token: write`, the action pins, and that the documented certificate identity matches the workflow's path.
+It installs the pinned helm, cosign and syft into `local/bin` (`RELEASE_TOOLS` overrides the directory), builds the image from the working tree, and packages the charts with `tools/maintenance/release_artifacts.py` as the workflow does. It pushes all three to a `registry:3` container on a loopback port, signs them and attaches the SBOM with a cosign key pair generated into a temporary directory, and checks that `cosign verify` accepts each signature with that key and refuses it with another. Last, it pulls the narwhal chart back and checks that `images.narwhal` names the pushed digest. cosign signs without the signing config or the transparency log, and cosign, syft and helm run behind a closed loopback proxy, so nothing reaches a public registry, Fulcio or Rekor. Docker still pulls the base image and `registry:2` when they are not cached. The run needs Docker and removes the registry, the keys and the image tag at the end. `tests/maintenance/test_release_workflow.py` checks the workflow file: the release gate on every publishing job, the jobs that hold `id-token: write`, the action pins, and that the documented certificate identity matches the workflow's path.
 
 ## Documentation publishing
 

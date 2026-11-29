@@ -2,7 +2,7 @@
 
 `make release-dry-run` runs this. It builds the controller image from the working tree,
 packages both charts with `release_artifacts.py` as the release workflow does, and pushes all
-three to a `registry:2` container that listens on a loopback port. It generates a cosign key
+three to a `registry:3` container that listens on a loopback port. It generates a cosign key
 pair in a temporary directory, writes the image's SBOM with syft, signs the image and both
 charts, attaches the SBOM as a signed attestation, and checks that `cosign verify` accepts each
 signature with the throwaway key and refuses it with another. It then pulls the narwhal chart
@@ -12,7 +12,7 @@ Nothing reaches a public registry or the Sigstore services. cosign signs with th
 the signing config and the transparency log, and verifies without them, and cosign, syft and helm
 run with HTTPS_PROXY and HTTP_PROXY set to a closed loopback port, so a request to any host but
 the local registry fails the run. Only docker reads from Docker Hub: the Dockerfile's base image
-and `registry:2`, each pinned by digest, when they are not cached.
+and `registry:3`, each pinned by digest, when they are not cached.
 
 The registry container, the image tag, the keys and every file are removed at the end. It
 prints one JSON line per check and fails on the first one that does not hold.
@@ -41,7 +41,7 @@ sys.path.insert(0, str(ROOT / "tools" / "maintenance"))
 import release_artifacts
 
 REGISTRY_IMAGE = (
-    "registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373"
+    "registry:3.1.2@sha256:82f6ff4a7f982960c8aa51617fea3aabc485df6e55cce80d22deb1de36f1bc3c"
 )
 SOURCE = "https://github.com/athrael-soju/Narwhal"
 # A closed loopback port: a proxied request fails at once. Go programs never proxy loopback.

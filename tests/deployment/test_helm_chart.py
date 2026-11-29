@@ -1203,7 +1203,7 @@ class ChartTests(Rendering, unittest.TestCase):
             "admin": ("grafana", "admin", None),
             "unrendered placeholders": ("grafana", "dashboard", source),
             "is not JSON": ("grafana", "dashboard", "{"),
-            "@sha256": ("grafana", "image", "grafana/grafana:13.2.1"),
+            "@sha256": ("grafana", "image", "grafana/grafana:13.3.2"),
         }
         for message, (part, field, value) in cases.items():
             with self.subTest(message):
