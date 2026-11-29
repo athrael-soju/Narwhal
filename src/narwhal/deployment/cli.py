@@ -493,9 +493,10 @@ def _init_options(action: argparse.ArgumentParser) -> None:
         "--transport",
         choices=(deploy_init.TCP, deploy_init.RDMA),
         help="how the engines send KV, which init writes as the launch entry "
-        f"NARWHAL_TRANSFER_TRANSPORT; with {deploy_init.TCP} it writes no RDMA fields and caps "
-        f"the context at {deploy_init.TCP_CONTEXT} tokens (default: {deploy_init.RDMA} across "
-        f"several nodes or hosts, {deploy_init.TCP} on one or when a host has no HCA)",
+        f"NARWHAL_TRANSFER_TRANSPORT; with {deploy_init.TCP} it caps the context at "
+        f"{deploy_init.TCP_CONTEXT} tokens (default: none written, and discover derives "
+        f"{deploy_init.RDMA} when the engines span machines that each have an HCA, else "
+        f"{deploy_init.TCP})",
     )
 
 

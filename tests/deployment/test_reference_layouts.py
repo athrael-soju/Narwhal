@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import secrets
 import shutil
 import unittest
@@ -94,6 +93,7 @@ class LayoutFileTests(unittest.TestCase):
                         f"spec.ssh.hosts[{index}].name",
                         f"spec.ssh.hosts[{index}].destination",
                         "spec.ssh.lease.witnessHost",
+                        *(f"spec.engines.nodes[{n}].node" for n in range(len(layout.engines))),
                     }
                     self.assertEqual(shipped["spec.ssh.lease.witnessHost"], layouts.WITNESS)
                 self.assertEqual(differs, site | witness)
@@ -115,17 +115,17 @@ class LayoutFileTests(unittest.TestCase):
                 with self.subTest(layout=layout.name, file=name):
                     self.assertEqual([fake for fake in layouts.FAKES if fake in text], [])
 
-    def test_init_places_the_engines_as_each_layout_says(self):
-        two_nodes = layouts.BY_NAME["kubernetes-two-nodes"]
+    def test_discover_places_the_engines_as_each_layout_says(self):
+        for layout in layouts.LAYOUTS:
+            with self.subTest(layout=layout.name):
+                self.assertEqual(layouts.engine_machines(layout), layout.engines)
+                engines = layouts.document(layout)["spec"]["engines"]
+                # init writes no topology; only the witness layout lists its engines.
+                self.assertEqual("nodes" in engines, layout.witness)
+                self.assertNotIn("ports", engines)
         # Engines alternate between the nodes, so each node keeps two through the other's loss.
-        self.assertEqual(two_nodes.engines, (0, 1, 0, 1))
-        nodes = layouts.document(two_nodes)["spec"]["engines"]["nodes"]
-        self.assertEqual(len(nodes), 4)
-        self.assertEqual(
-            [n.get("ports", {}).get("engine") for n in nodes], [None, None, 8002, 8002]
-        )
+        self.assertEqual(layouts.BY_NAME["kubernetes-two-nodes"].engines, (0, 1, 0, 1))
         one_node = layouts.document(layouts.BY_NAME["kubernetes-one-node"])["spec"]["engines"]
-        self.assertEqual(one_node["nodes"][1]["ports"]["engine"], 8002)
         self.assertNotIn("rdma", one_node["resources"])
 
     def test_the_two_host_layout_names_its_witness_and_survives_either_router_host(self):
@@ -195,22 +195,21 @@ class KubernetesLayoutTests(InitRig):
                 path.write_text(yaml.safe_dump(filled))
                 code, result, err = self.plan_file(path)
                 self.assertEqual(code, 0, (result, err))
+                # The layout names no engines, which discover derives, so plan has none to
+                # judge against a node loss.
                 notes = [note for note in result["data"]["notes"] if "node loss" in note]
-                if layout.name == "kubernetes-two-nodes":
-                    self.assertEqual(notes, [])
-                else:
-                    self.assertTrue(notes, result["data"]["notes"])
+                self.assertEqual(notes, [])
 
     def test_plan_names_each_site_value_left_unset(self):
         layout = layouts.BY_NAME["kubernetes-two-nodes"]
         settings = layouts.synthetic(layout)
-        unset = {**settings, "spec.engines.nodes[2].node": PLACEHOLDER}
+        unset = {**settings, "spec.engines.resources.rdma": PLACEHOLDER}
         path = self.work / "unset.yaml"
         path.write_text(yaml.safe_dump(layouts.fill(layouts.document(layout), unset)))
         code, result, _ = self.plan_file(path)
         self.assertEqual(code, 2)
         self.assertIn(
-            "spec.engines.nodes[2].node still holds CHANGE-ME", result["errors"][0]["message"]
+            "spec.engines.resources.rdma still holds CHANGE-ME", result["errors"][0]["message"]
         )
 
     def test_each_layouts_chart_values_with_its_fleet_meet_the_chart_schema(self):
@@ -259,11 +258,6 @@ class SshLayoutTests(unittest.TestCase):
             "spec.engines.image": self.env["NARWHAL_ENGINE_IMAGE"],
             "spec.engines.model.name": "served-model",
             "spec.engines.model.treeSha256": self.env["NARWHAL_MODEL_TREE_SHA256"],
-            "spec.engines.nodes[].fabricInterface": "fabric0",
-            "spec.engines.nodes[].rdma.gidIndex": 0,
-            "spec.engines.nodes[].rdma.roceMode": "infiniband",
-            "NARWHAL_TRANSFER_NET_DEVICES": "hca0:1",
-            "NARWHAL_TRANSFER_DEVICES": '["/dev/infiniband/uverbs0"]',
             "spec.ssh.hosts[0].destination": "deploy@h1",
             "spec.ssh.hosts[1].destination": "deploy@h2",
             "spec.ssh.hosts[2].destination": "deploy@h3",
@@ -300,9 +294,9 @@ class SshLayoutTests(unittest.TestCase):
         messages = " ".join(error["message"] for error in result["errors"])
         for path in ("spec.ssh.hosts[2].destination", "spec.ssh.standby.url", "spec.slo.ttftS"):
             self.assertIn(path, messages)
-        self.assertTrue(
-            re.search(r"spec\.engines\.launch entry NARWHAL_TRANSFER_DEVICES", messages)
-        )
+        # discover derives the fabric, so no fabric value is left for the operator.
+        self.assertNotIn("TRANSFER_DEVICES", messages)
+        self.assertNotIn("fabricInterface", messages)
 
 
 if __name__ == "__main__":

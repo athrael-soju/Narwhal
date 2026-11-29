@@ -1035,13 +1035,13 @@
             },
             "fabricInterface": {
               "type": "string",
-              "description": "The network interface that carries every engine's KV transfers, unless its entry of nodes sets its own",
+              "description": "The network interface that carries every engine's KV transfers, unless its entry of nodes sets its own. Without either, discover derives each engine's: the chosen HCA's interface for ucx_rdma, else the default route's",
               "maxLength": 15,
               "pattern": "^[A-Za-z0-9_.@-]{1,15}$"
             },
             "rdma": {
               "type": "object",
-              "description": "The RDMA port settings of every ucx_rdma engine, unless its entry of nodes sets its own",
+              "description": "The RDMA port settings of every ucx_rdma engine, unless its entry of nodes sets its own. Without either, discover derives each engine's from its HCA port",
               "properties": {
                 "gidIndex": {
                   "type": "integer",
@@ -1095,10 +1095,10 @@
             },
             "nodes": {
               "type": "array",
-              "description": "The engines, one entry each",
+              "description": "The engines, one entry each, in place of the engines discover derives from the hosts or nodes. Without it, every host in ssh.hosts, or every Ready, schedulable node with the GPU resource, runs the fewest engines each that give the fleet two, and on Kubernetes keep two through the loss of any one node where their GPUs allow, each engine with an equal share of the GPUs",
               "items": {
                 "type": "object",
-                "description": "One engine, in role order, so the first entry is engine-1: the host or node it runs on. Two engines may share a host or node, each with its own ports.",
+                "description": "One engine, in role order, so the first entry is engine-1: the host or node it runs on, and any value it overrides of those discover derives. Two engines may share a host or node, each with its own ports.",
                 "properties": {
                   "node": {
                     "type": "string",
@@ -1108,13 +1108,13 @@
                   },
                   "fabricInterface": {
                     "type": "string",
-                    "description": "The network interface that carries this engine's KV transfers, in place of engines.fabricInterface",
+                    "description": "The network interface that carries this engine's KV transfers, in place of engines.fabricInterface and the one discover derives",
                     "maxLength": 15,
                     "pattern": "^[A-Za-z0-9_.@-]{1,15}$"
                   },
                   "rdma": {
                     "type": "object",
-                    "description": "This engine's RDMA port settings, in place of engines.rdma",
+                    "description": "This engine's RDMA port settings, in place of engines.rdma and those discover derives",
                     "properties": {
                       "gidIndex": {
                         "type": "integer",
@@ -1230,8 +1230,7 @@
           "required": [
             "image",
             "model",
-            "modelVolume",
-            "nodes"
+            "modelVolume"
           ],
           "additionalProperties": false
         },
@@ -2337,7 +2336,7 @@
                 "properties": {
                   "engine": {
                     "type": "integer",
-                    "description": "The engine's number: 1 for the first entry of engines.nodes",
+                    "description": "The engine's number, from 1, as discover or engines.nodes numbers them",
                     "minimum": 1,
                     "maximum": 64
                   },

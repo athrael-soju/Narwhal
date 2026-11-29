@@ -11,7 +11,7 @@ metadata:
     helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
   annotations:
     "helm.sh/resource-policy": "keep"
-    "narwhal.example.com/schema-sha256": "34d4f1def3df98a67e48b6b747c527f144e63bf56a4988550a5a927192081dfc"
+    "narwhal.example.com/schema-sha256": "c6dae4866e2e796bdef7242169f9c1ade2ad604d7c83f99e9cde17cbe3f8d8d9"
 spec:
   group: "narwhal.example.com"
   names:
@@ -289,12 +289,12 @@ spec:
                           message: "gpu and rdma must name two resources"
                     fabricInterface:
                       type: "string"
-                      description: "The network interface that carries every engine's KV transfers, unless its entry of nodes sets its own"
+                      description: "The network interface that carries every engine's KV transfers, unless its entry of nodes sets its own. Without either, discover derives each engine's: the chosen HCA's interface for ucx_rdma, else the default route's"
                       maxLength: 15
                       pattern: "^[A-Za-z0-9_.@-]{1,15}$"
                     rdma:
                       type: "object"
-                      description: "The RDMA port settings of every ucx_rdma engine, unless its entry of nodes sets its own"
+                      description: "The RDMA port settings of every ucx_rdma engine, unless its entry of nodes sets its own. Without either, discover derives each engine's from its HCA port"
                       properties:
                         gidIndex:
                           type: "integer"
@@ -340,10 +340,10 @@ spec:
                           message: "the engine, attestation and side channel ports must lie outside the UCX TCP port range"
                     nodes:
                       type: "array"
-                      description: "The engines, one entry each"
+                      description: "The engines, one entry each, in place of the engines discover derives from the hosts or nodes. Without it, every host in ssh.hosts, or every Ready, schedulable node with the GPU resource, runs the fewest engines each that give the fleet two, and on Kubernetes keep two through the loss of any one node where their GPUs allow, each engine with an equal share of the GPUs"
                       items:
                         type: "object"
-                        description: "One engine, in role order, so the first entry is engine-1: the host or node it runs on. Two engines may share a host or node, each with its own ports."
+                        description: "One engine, in role order, so the first entry is engine-1: the host or node it runs on, and any value it overrides of those discover derives. Two engines may share a host or node, each with its own ports."
                         properties:
                           node:
                             type: "string"
@@ -352,12 +352,12 @@ spec:
                             pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
                           fabricInterface:
                             type: "string"
-                            description: "The network interface that carries this engine's KV transfers, in place of engines.fabricInterface"
+                            description: "The network interface that carries this engine's KV transfers, in place of engines.fabricInterface and the one discover derives"
                             maxLength: 15
                             pattern: "^[A-Za-z0-9_.@-]{1,15}$"
                           rdma:
                             type: "object"
-                            description: "This engine's RDMA port settings, in place of engines.rdma"
+                            description: "This engine's RDMA port settings, in place of engines.rdma and those discover derives"
                             properties:
                               gidIndex:
                                 type: "integer"
@@ -453,10 +453,6 @@ spec:
                   required:
                     - "image"
                     - "model"
-                    - "nodes"
-                  x-kubernetes-validations:
-                    - rule: "has(self.fabricInterface) || self.nodes.all(n, has(n.fabricInterface))"
-                      message: "set engines.fabricInterface, or fabricInterface in every entry of engines.nodes"
                 slo:
                   type: "object"
                   description: "The fleet's service-level objective, in seconds"
@@ -1375,7 +1371,7 @@ spec:
                         properties:
                           engine:
                             type: "integer"
-                            description: "The engine's number: 1 for the first entry of engines.nodes"
+                            description: "The engine's number, from 1, as discover or engines.nodes numbers them"
                             minimum: 1
                             maximum: 64
                           modelDir:

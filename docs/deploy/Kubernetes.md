@@ -156,32 +156,9 @@ Then give the controller the fleet in one of these ways. Each holds the same `sp
         gpu: <GPU resource name>
         rdma: <RDMA resource name>
         runtimeClassName: <GPU RuntimeClass>
-      ports:
-        engine: 8001
-        attestation: 9001
-        sideChannel: 5601
-        ucxTcpPortRange: 20000-20099
-      nodes:
-        - node: <node-a>
-          fabricInterface: <interface>
-          rdma:
-            gidIndex: <GID index>
-            roceMode: <v2, v1 or infiniband>
-        - node: <node-b>
-          fabricInterface: <interface>
-          rdma:
-            gidIndex: <GID index>
-            roceMode: <v2, v1 or infiniband>
       apiKeySecret:
         name: engine-key-v1
         key: key
-      launch:
-        - name: NARWHAL_TRANSFER_TRANSPORT
-          value: ucx_rdma
-        - name: NARWHAL_TRANSFER_NET_DEVICES
-          value: mlx5_0:1
-        - name: NARWHAL_TRANSFER_DEVICES
-          value: '["/dev/infiniband/uverbs0"]'
     slo:
       ttftS: "<seconds>"
       tpotS: "<seconds>"
@@ -368,7 +345,7 @@ The controller also puts each engine node's readiness in the deployment status, 
 
 While an engine node is not `Ready`, the fleet is not `Ready` either, even when every stage passed: `Ready` is `False` and `Reconciling` `True`, both with reason `EngineNodeNotReady` and the `EngineNodesReady` message, and `ENGINES` counts only the engines on `Ready` nodes. `status.serving` stays true while the routers serve on the engines left. The controller keeps reconciling every 60 seconds and runs nothing on the lost node: it does not observe the fabric routes to it, and a gate Job or engine start pinned there ends at once as an interrupted attempt that the next pass retries, instead of waiting out its time limit. Once the node is `Ready` again, the next pass observes its routes and the fleet turns `Ready`, unless the routers still hold its engines out of placement, as [Held engines](#held-engines) describes.
 
-The fleet keeps serving through the loss of one node only while the other nodes hold at least two engines. The routers need one prefill and one decode engine. Two engines on two nodes do not survive a node loss. Three engines on three nodes do, and so do four on two nodes, two on each: engines may share a node, each with its own ports in `spec.engines.nodes`.
+The fleet keeps serving through the loss of one node only while the other nodes hold at least two engines. The routers need one prefill and one decode engine. The layout `discover` derives places enough engines on each node for that, where every node has a GPU for each of them; engines that share a node take their own ports and GPUs.
 
 Discovery spreads the roles the fleet file starts the engines in. With four engines or more on two nodes or more, it starts two prefill engines, the first engine of each of the two nodes that hold the most engines, and every other engine as decode, so each role starts on two nodes and one node's loss leaves an engine of each. Four engines on two nodes start as one prefill and one decode on each node. A smaller fleet starts its first engine as prefill and the rest as decode, so some node holds every engine of one role. When that node is lost, [engine monitoring](../configuration/02-Serving-and-Role-Control.md#role-floors) refills the empty role: each router ejects the lost engines after `recovery.eject_after` failed calls, and on its next monitoring pass, `controller.monitor_interval_s` later, moves one eligible engine of the other role into the empty one, skipping the cooldown, and the per-engine dwell for a prefill shortfall. An engine backend with fixed roles cannot move an engine, so a role that starts on one node does not survive that node there. `narwhal deploy plan --target kubernetes` prints a note for each node whose loss would leave fewer than two engines, or no engine that starts in some role, and the `EngineNodesReady` message says the same while every node is `Ready`.
 
@@ -687,6 +664,7 @@ spec:
 | Namespace or fleet, such as a fleet deleted and made again | The fleet's namespace and uid. It names the run, so reuse from an earlier run leaves it out | `access` and every stage after it |
 | Engine node, model volume, image, checkpoint, launch policy or transport | The fleet's `images` other than `haproxy`, and its `engines` fields other than `apiKeySecret` and each node's `rdma` | `discover` and every stage after it |
 | Model source, revision or endpoint, or the checkpoint's digest | The fleet's `engines.model.fetch` fields other than `tokenSecret`, and `engines.model.treeSha256` | `model` on runs with a model source and every stage after it |
+| Topology discover derived | Each engine's node, GPU IDs, ports, fabric interface, transport, HCA port, GID index and RoCE mode, and the source of each derived value | `engine-prepare` and every stage after it |
 | Narwhal release | The SHA-256 of the installed package's Python files, which build every object | `discover` and every stage after it |
 | Engine API key Secret, or the key in it | `engines.apiKeySecret`, and an HMAC of the key under the fleet's salt from a key-check Job, never the key itself | `engine-prepare`, `router-start` |
 | Router control token Secret, or the token in it | `controlTokenSecret`, and an HMAC of the token under the fleet's salt from a key-check Job, never the token itself | `router-start` |
@@ -717,11 +695,11 @@ A Job or pod that cannot run fails its stage at once: a container whose configur
 
 ### Checking cluster access
 
-`access` checks that the namespace holds the fleet the pass runs for, by uid, and that each engine's node exists and offers at least one GPU and one HCA under the fleet's resource names. It fails naming each missing node or resource, and `access.json` holds the namespace, the fleet and each node's allocatable resources. Fix the node or `spec.engines.nodes`.
+`access` checks that the namespace holds the fleet the pass runs for, by uid. When `spec.engines.nodes` names the engines' nodes, it checks that each exists and offers at least one GPU and one HCA under the fleet's resource names, and fails naming each missing node or resource. Otherwise it takes every Ready, schedulable node that offers `spec.engines.resources.gpu`, and fails when there is none. `access.json` holds the namespace, the fleet and, under `inventory`, each of these nodes with its allocatable resources: the inventory `discover` derives the [engine topology](../configuration/04-Deployment-Inputs.md#engine-topology) from.
 
 ### Fetching the checkpoint into the model volume
 
-`model` runs when `spec.engines.model.fetch` names a source, before `discover`. It runs one `model-fetch` Job, or one on each engine node when the model volume is a `hostPath`, which each node holds apart. The Job runs the controller's image as the controller's user, with no ServiceAccount token and the `RuntimeDefault` seccomp profile, like the other gate Jobs in that image. It mounts the model volume read-write at `/model`, and reads the token, when `tokenSecret` names one, from that Secret as `NARWHAL_MODEL_TOKEN`; the controller never reads the token.
+`model` runs when `spec.engines.model.fetch` names a source, before `discover`. It runs one `model-fetch` Job, or one on each node of the inventory `access` recorded when the model volume is a `hostPath`, which each node holds apart. The Job runs the controller's image as the controller's user, with no ServiceAccount token and the `RuntimeDefault` seccomp profile, like the other gate Jobs in that image. It mounts the model volume read-write at `/model`, and reads the token, when `tokenSecret` names one, from that Secret as `NARWHAL_MODEL_TOKEN`; the controller never reads the token.
 
 ```yaml
 engines:
@@ -744,15 +722,15 @@ The stage runs again, with `discover` and every stage after it, when a `fetch` f
 
 ### Discovering the engine nodes
 
-`discover` first stops any engines that run, whose pods hold the GPUs it inspects, then runs one discovery Job on each engine node. The Job runs the engine image with every GPU the node offers and the model volume. It reads the GPU inventory, the image's packages and environment, and the model configuration, and hashes the checkpoint, for every engine of the node. A probe Job for each engine, on the host network, reads its fabric interface's addresses. The controller then builds the fleet, the launch records and the role files as `package` does for SSH hosts, which splits a node's GPUs between its engines by `NARWHAL_NODE_<n>_GPU_IDS`.
+`discover` first lays out the engines on the inventory `access` recorded, each with an equal share of its node's GPUs, unless `spec.engines.nodes` places them, as [Engine topology](../configuration/04-Deployment-Inputs.md#engine-topology) describes. It then stops any engines that run, whose pods hold the GPUs it inspects, and runs one discovery Job on each engine node. The Job runs the engine image with every GPU the node offers and the model volume. It reads the GPU inventory, the image's packages and environment, and the model configuration, and hashes the checkpoint, for every engine of the node. A probe Job for each engine, on the host network, lists the node's addresses, default routes and HCA ports, from which `discover` derives each engine's fabric interface, HCA port, GID index, RoCE mode and transport where the fleet sets none. The controller then builds the fleet, the launch records and the role files as `package` does for SSH hosts, which splits a node's GPUs between its engines by `NARWHAL_NODE_<n>_GPU_IDS`.
 
-A Job that ran another image than `spec.engines.image`, or a checkpoint whose tree digest differs from `spec.engines.model.treeSha256`, fails the stage. `inspection/` holds each engine's records and each Job's log.
+A Job that ran another image than `spec.engines.image`, or a checkpoint whose tree digest differs from `spec.engines.model.treeSha256`, fails the stage. `inspection/` holds each engine's records, each Job's log and `topology.json`, the derived topology with the source of each value, which the run record keeps as the `topology` product of `discover`. The derived variables are in `config/topology.env`. A node that joins or leaves the cluster changes the topology at the next `discover`, which runs when a discovery input changes.
 
-Engine pods run on the host network and take every GPU the fleet gives them, so each GPU node runs the engines of one fleet only. Pin the fleet's engines with `spec.engines.nodes`, and give no other fleet, in any namespace, those nodes. The controller sees only its own namespace, so `discover` checks the node once the fleet's own engines are gone: it fails the stage when the kubelet refuses the discovery Job for want of GPUs another workload holds, or when the probe Job finds a port of the engine, or of its UCX TCP port range, already listening on the node.
+Engine pods run on the host network and take every GPU the fleet gives them, so each GPU node runs the engines of one fleet only. Without `spec.engines.nodes`, every Ready, schedulable GPU node runs the fleet's engines, so on a shared cluster pin the fleet's engines with `spec.engines.nodes`, and give no other fleet, in any namespace, those nodes. The controller sees only its own namespace, so `discover` checks the node once the fleet's own engines are gone: it fails the stage when the kubelet refuses the discovery Job for want of GPUs another workload holds, or when the probe Job finds a port of the engine, or of its UCX TCP port range, already listening on the node.
 
 ### Preparing the engine pods
 
-`engine-prepare` runs [`narwhal-engine prepare --backend kubernetes`](../cli/Engine.md#kubernetes-plans) for each engine, in a Job on its node with the model volume, and returns the launch directory to `launch/`. A failure there is a failed prepare: its message names the input to fix. Every engine of a fleet must transfer KV over `ucx_rdma`, so the fleet's `engines.launch` sets `NARWHAL_TRANSFER_TRANSPORT=ucx_rdma` and `NARWHAL_TRANSFER_NET_DEVICES=<hca>:<port>`, and each pod checks that the HCA its RDMA resource hands it is that one. Discovery refuses a `ucx_rdma` engine without `NARWHAL_TRANSFER_DEVICES`, the device paths the launch record keeps, although each pod opens the devices the device plugin gives it.
+`engine-prepare` runs [`narwhal-engine prepare --backend kubernetes`](../cli/Engine.md#kubernetes-plans) for each engine, in a Job on its node with the model volume, and returns the launch directory to `launch/`. A failure there is a failed prepare: its message names the input to fix. Every engine of a fleet transfers KV over one transport. Over `ucx_rdma`, each pod checks that the HCA its RDMA resource hands it is the one `NARWHAL_TRANSFER_NET_DEVICES` names, which `discover` derives or `engines.launch` sets. Discovery refuses a `ucx_rdma` engine without `NARWHAL_TRANSFER_DEVICES`, the device paths the launch record keeps, although each pod opens the devices the device plugin gives it.
 
 ### Applying the engines
 

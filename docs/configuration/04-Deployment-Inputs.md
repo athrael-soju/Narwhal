@@ -51,7 +51,7 @@ The control token is a credential, and `plan` refuses one equal to `engineKey`, 
 | Field | Value |
 | --- | --- |
 | `spec.ssh.hosts` | Each host's `name` and SSH `destination`: an alias, `user@host`, or `ssh://user@host:port` for a port other than 22. Each host must run an engine, a router, the load balancer or the lease witness |
-| `spec.engines.nodes[].node` | The host each engine runs on, by name. Engines that name one host share it |
+| `spec.engines.nodes[].node` | Optional. The host each engine runs on, by name. Engines that name one host share it. Without it, `discover` places the engines on every host of `spec.ssh.hosts`, as [Engine topology](#engine-topology) describes |
 | `spec.ssh.router.host` | Optional host of the primary router. It defaults to engine 1's host |
 | `spec.ssh.standby.host`, `spec.ssh.loadBalancer.host`, `spec.ssh.lease.witnessHost` | The hosts of the [router pair](#router-pair)'s standby, load balancer and lease witness |
 
@@ -68,7 +68,7 @@ Discovery reads these, and each engine's role environment carries the engine val
 | `spec.ssh.modelDir` | The checkpoint directory on each engine host, which the engine mounts read-only at `/model` |
 | `spec.engines.model.file`, `spec.engines.model.fileSha256` | For a [GGUF model](../deploy/01-Discover.md#staging-a-gguf-model-on-vllm), the `.gguf` file below the model directory, and an optional SHA-256 that discovery checks it against |
 | `spec.ssh.runDir` | An existing directory on each engine host |
-| `spec.engines.fabricInterface` | The interface that carries KV, whose global address gives the engine and attestation URLs |
+| `spec.engines.fabricInterface` | Optional. The interface that carries KV, whose global address gives the engine and attestation URLs. Without it, `discover` derives each engine's |
 | `spec.engines.ports.engine`, `spec.engines.ports.attestation` | The engine's HTTP port and its attestation sidecar's port |
 | `spec.engines.ports.sideChannel` | The vLLM NIXL side channel, SGLang bootstrap server or TensorRT-LLM transfer port |
 | `spec.engines.ports.ucxTcpPortRange` | `LOW-HIGH`, the ports UCX TCP listeners take |
@@ -77,6 +77,23 @@ Discovery reads these, and each engine's role environment carries the engine val
 | `spec.slo.ttftS`, `spec.slo.tpotS` | The fleet's initial latency targets, which `fleet-limits` later sets as the SLO |
 
 Engine `n` without ports of its own or shared takes engine port `8000+n`, attestation port `9000+n`, side-channel port `5600+n` and the UCX TCP ports from `20000+100(n-1)`.
+
+### Engine topology
+
+`discover` derives the fleet's engine topology from the inventory on every run: on SSH hosts from a read-only inspection of each engine host, and on Kubernetes from the Ready, schedulable nodes that offer `spec.engines.resources.gpu` and the interface probe Job it runs on each. A value the fleet sets takes precedence over the derived one, whether `spec.engines.nodes[]`, a field of `spec.engines` that every engine shares, or a `NARWHAL_NODE_<n>_<name>` or `NARWHAL_<name>` entry of `spec.engines.launch`. So leave these out unless a derived value is wrong.
+
+| Value | Derived as |
+| --- | --- |
+| The engines and their hosts or nodes | Each machine runs the fewest engines that give the fleet two. On Kubernetes it runs the fewest that keep two through the loss of any one node, where every node has a GPU for each. Engine `n` takes the `n`-th place in that order, the first engine of every machine before any second one. `spec.engines.nodes[]` places the engines instead |
+| `NARWHAL_NODE_<n>_GPU_IDS` | An equal share of its machine's GPUs: the GPUs of the machine with the fewest per engine, divided evenly. On Kubernetes the device plugin picks which GPUs, and the count sets how many |
+| The ports | The defaults above, by engine number |
+| `NARWHAL_TRANSFER_TRANSPORT` | `ucx_rdma` when the engines span machines that each have an ACTIVE HCA port with a verbs device, and on Kubernetes when the fleet names `spec.engines.resources.rdma`; `ucx_tcp` otherwise |
+| `NARWHAL_NODE_<n>_TRANSFER_NET_DEVICES`, `NARWHAL_NODE_<n>_TRANSFER_DEVICES` | Over `ucx_rdma`, the first ACTIVE HCA port with a verbs device on the engine's machine, preferring one whose interface has a global address, and that HCA's verbs device |
+| `spec.engines.nodes[].fabricInterface` | Over `ucx_rdma`, the chosen HCA's interface, else the default route's, when it has one global address. On an interface with both an IPv4 and an IPv6 global address, the address of the default route's IP version, or the route's source address when it names one |
+| `spec.engines.nodes[].rdma` | The GID index and RoCE mode of the chosen HCA port: `infiniband` and index 0 on an InfiniBand port, else `v2` and the RoCE v2 GID on the fabric interface |
+| The engine and attestation URLs on Kubernetes | The engine's headless Service name at its ports |
+
+`discover` writes the topology, with the source of each derived value, to `topology.json` in its attempt directory, and records it as its `topology` product in the [run record](../telemetry/06-Deployment-Runs.md). A changed topology reruns every stage after `discover`. Without `spec.engines.nodes`, every host of `spec.ssh.hosts` runs engines, so a host that should run only the lease witness needs the engines listed in `spec.engines.nodes`.
 
 Discovery writes each engine's `NARWHAL_NODE_<n>_IP`, `NARWHAL_NODE_<n>_URL` and `NARWHAL_NODE_<n>_ATTESTATION_URL`, its observed image ID as `NARWHAL_NODE_<n>_ENGINE_IMAGE`, and its model digests as `NARWHAL_NODE_<n>_MODEL_CONFIG_SHA256` and `NARWHAL_NODE_<n>_MODEL_SHA256` to `deployment.env`, which `package` reads.
 
@@ -215,7 +232,7 @@ On a cluster, the same [`NarwhalFleet`](../deploy/NarwhalFleet.md) file holds th
 
 A cluster fleet needs `metadata.namespace`, `spec.engines.modelVolume`, `spec.controlTokenSecret` and `spec.images.fabric`, which SSH hosts do not read, and names its engine and HAProxy images by registry digest. The engine key and the control token stay in the Secrets that `spec.engines.apiKeySecret` and `spec.controlTokenSecret` name. On a cluster, the routers, gate Jobs and attestation sidecars run the controller's own image, the narwhal chart's `images.narwhal`.
 
-Engine pods and fabric Jobs run on the node's host network, so the controller refuses a fleet in which two engines on one node share a port or overlapping UCX TCP port ranges, an engine's port lies in its own UCX TCP port range, or an engine port holds `fabric.testPort`. Run one fleet on each GPU node. Engines on one node also take their own GPUs, with `NARWHAL_NODE_<n>_GPU_IDS` in `engines.launch` as on SSH hosts; the device plugin chooses which GPUs each pod gets, so the IDs set how many. The fleet refuses a launch name that another field sets, or that names a credential. A failure names the fleet field, such as `spec.engines.nodes[0].rdma.gidIndex`, or the `spec.engines.launch` entry `NARWHAL_TRANSFER_DEVICES`.
+Engine pods and fabric Jobs run on the node's host network, so the controller refuses a fleet in which two engines on one node share a port or overlapping UCX TCP port ranges, an engine's port lies in its own UCX TCP port range, or an engine port holds `fabric.testPort`. Run one fleet on each GPU node. Engines on one node also take their own GPUs, with the `NARWHAL_NODE_<n>_GPU_IDS` that `discover` derives or `engines.launch` sets, as on SSH hosts; the device plugin chooses which GPUs each pod gets, so the IDs set how many. The fleet refuses a launch name that another field sets, or that names a credential. A failure names the fleet field, such as `spec.engines.nodes[0].rdma.gidIndex`, or the `spec.engines.launch` entry `NARWHAL_TRANSFER_DEVICES`.
 
 `NARWHAL_KUBERNETES_CONTEXT` and `NARWHAL_KUBECTL` in the workstation's environment choose the kubeconfig context and the `kubectl` executable, and `NARWHAL_KUBERNETES_STATE_CLAIM` names the state claim; none of them is a fleet field.
 
@@ -382,7 +399,7 @@ Role names:
 - `router`, the primary router, assigned once
 - `standby-router`, the standby router of a pair, on another host than `router`
 - `load-balancer`, the HAProxy host of a pair
-- `engine-<n>`, where `<n>` is the engine's position in `spec.engines.nodes`, starting at 1
+- `engine-<n>`, where `<n>` is the engine's number, its position in `spec.engines.nodes` or in the [topology](#engine-topology) `discover` derives, starting at 1
 
 The [example inventory](https://github.com/athrael-soju/Narwhal/blob/main/config/hosts.example.json) assigns `router` and `engine-1` to one machine and `engine-2` to another.
 

@@ -16,6 +16,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from ..types import RoleModel
+from . import topology
 from .engine_launch import load_launches
 from .hosts import SSH, Host, load_hosts, parallel, write_private
 from .launch_engine import checkpoint as checkpoint_manifest
@@ -23,6 +24,7 @@ from .launch_engine.accelerators import driver_identity, gpu_inventory, hca_coun
 from .launch_engine.backend import ModelFormats, engine_backend
 from .launch_engine.plan import conv_state_layers, model_context_length
 from .role_env import select_values, write_environment
+from .topology import PROBE as TOPOLOGY_PROBE
 
 # The remote probe applies the launcher's own convolutional-state rule and GPU inventory.
 PROBE = (
@@ -524,6 +526,35 @@ def expected_tree(env: Mapping[str, str], node: int) -> str:
     return expected
 
 
+def derive_topology(env: Mapping[str, str], hosts: Sequence[Host], ssh: SSH) -> topology.Derived:
+    """The topology of the engine hosts, from a read-only inspection of each: every variable
+    the fleet leaves to discover, with its source. The engines' places come from `env`."""
+    engine_hosts = [host for host in hosts if any(r.startswith("engine-") for r in host.roles)]
+    script = "python3 -c " + shlex.quote(TOPOLOGY_PROBE) + " " + shlex.quote('{"model_dir": ""}')
+
+    def probe(host: Host) -> dict:
+        found: dict = json.loads(
+            ssh.run(host, "discover", "inspect GPUs, interfaces and HCAs", script)
+        )
+        return found
+
+    observed = {host.id: found for host, found in parallel(ssh, probe, engine_hosts, 6)}
+    machines = [topology.host_machine(h.id, observed[h.id], True) for h in engine_hosts]
+    places = {
+        int(role.split("-")[1]): index
+        for index, host in enumerate(engine_hosts)
+        for role in host.roles
+        if role.startswith("engine-")
+    }
+    if sorted(places) != list(range(1, len(places) + 1)):
+        raise ValueError("number the engines' NARWHAL_NODE_<n>_SSH from 1, with no gap")
+    engines = topology.assign(machines, [places[n] for n in sorted(places)])
+    if topology.transport(env, machines, engines)[0] != topology.RDMA:
+        for machine, host in zip(machines, engine_hosts, strict=True):
+            topology.network(machine, observed[host.id], False)
+    return topology.derive(env, machines, engines)
+
+
 def discover(env: Mapping[str, str], out: Path) -> Path:
     """Inspect every host and write the generated configuration; return deployment.env."""
     hosts = derive_hosts(env)
@@ -559,12 +590,16 @@ def discover(env: Mapping[str, str], out: Path) -> Path:
     env = {**env, **{name: str(path) for name, path in paths.items()}}
     out.mkdir(mode=0o700, parents=True)
     ssh = SSH(env, out / "logs")
+    for host in hosts:
+        ssh.run(host, "access", "management access", "hostname")
+        print(f"{host.id}: host key matched the known-hosts file; SSH login verified", flush=True)
+    found = derive_topology(env, hosts, ssh)
+    write_private(out / "topology.json", (json.dumps(found.record(), indent=2) + "\n").encode())
+    env = {**env, **found.values}
     observations = {}
     checkpoint_jobs: dict[tuple[str, str], tuple[Host, Path, list[str]]] = {}
     model_files = {}
     for host in hosts:
-        ssh.run(host, "access", "management access", "hostname")
-        print(f"{host.id}: host key matched the known-hosts file; SSH login verified", flush=True)
         for role in host.roles:
             if not role.startswith("engine-"):
                 continue
@@ -576,11 +611,16 @@ def discover(env: Mapping[str, str], out: Path) -> Path:
                 "interface": "FABRIC_INTERFACE",
             }
             selected = {name: value(env, node, field) for name, field in fields.items()}
+            if not selected["interface"]:
+                raise ValueError(
+                    f"{role}: discovery found no single global address on the HCA's or the "
+                    f"default route's interface of {host.id}; set the interface that carries "
+                    "its KV in spec.engines.fabricInterface or its entry of spec.engines.nodes"
+                )
             if not all(selected.values()):
                 raise ValueError(
-                    f"{role}: set the engine image, model directory, run directory and fabric "
-                    "interface: spec.engines.image, spec.ssh.modelDir, spec.ssh.runDir and "
-                    "spec.engines.fabricInterface"
+                    f"{role}: set the engine image, model directory and run directory: "
+                    "spec.engines.image, spec.ssh.modelDir and spec.ssh.runDir"
                 )
             if not re.fullmatch(r"(?:sha256:|[^\s]+@sha256:)[0-9a-f]{64}", selected["image"]):
                 raise ValueError(f"{role}: pin ENGINE_IMAGE to an image ID or registry digest")
@@ -681,6 +721,7 @@ def discover(env: Mapping[str, str], out: Path) -> Path:
                 f"NARWHAL_MODEL_TREE_SHA256; inspect {out / f'{role}-checkpoint.json'}"
             )
     fleet, launches, sources, derived = build_records(hosts, env, observations, out)
+    derived.update(found.values)
     derived.update({name: str(path) for name, path in paths.items()})
     role_env = {
         r: select_values("engine", int(r.split("-")[1]), fleet, {**env, **derived})

@@ -35,48 +35,11 @@ spec:
     resources:
       # Set: the extended resource the nodes' GPU device plugin offers, the same on every engine node
       gpu: "CHANGE-ME"
-    ports:
-      # From: documented starting value
-      engine: 8001
-      # From: documented starting value
-      attestation: 9001
-      # From: documented starting value
-      sideChannel: 5601
-      # From: documented starting value
-      ucxTcpPortRange: "20000-20099"
-    # From discovery: two engines on the node, each with half its GPUs.
-    nodes:
-      # Set: the GPU node's name, the same for both engines
-      - node: "CHANGE-ME"
-        # Set: the interface that carries KV on the node, which the API does not show
-        fabricInterface: "CHANGE-ME"
-      # Set: the GPU node's name, the same for both engines
-      - node: "CHANGE-ME"
-        # Set: the interface that carries KV on the node, which the API does not show
-        fabricInterface: "CHANGE-ME"
-        ports:
-          # From: its own port: engines on one node share its host network
-          engine: 8002
-          # From: its own port: engines on one node share its host network
-          attestation: 9002
-          # From: its own port: engines on one node share its host network
-          sideChannel: 5602
-          # From: its own port: engines on one node share its host network
-          ucxTcpPortRange: "20100-20199"
     # From: the Secret init generated
     apiKeySecret:
       name: "engine-key-v1"
       key: "key"
     launch:
-      # From: engines on one node send KV over TCP
-      - name: "NARWHAL_TRANSFER_TRANSPORT"
-        value: "ucx_tcp"
-      # From: discovery: the node has 2 GPUs; on a cluster the device plugin picks which, and the IDs set how many
-      - name: "NARWHAL_NODE_1_GPU_IDS"
-        value: "0"
-      # From: discovery: the node has 2 GPUs; on a cluster the device plugin picks which, and the IDs set how many
-      - name: "NARWHAL_NODE_2_GPU_IDS"
-        value: "1"
       # From: the longest context the launch discovers; give --model to read the model's own; at most 8192 over ucx_tcp, where the KV of a long prompt crosses TCP before its first token
       - name: "NARWHAL_CONTEXT_LENGTH"
         value: "8192"

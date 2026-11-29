@@ -27,7 +27,7 @@ from typing import Any
 from ..contracts import API_GROUP as GROUP
 from ..observability.stack.make_targets import DEFAULT_FLEET
 from ..profiling.calibration import MIN_SAMPLES_PER_GROUP
-from . import fabric, model_fetch, router_settings
+from . import fabric, model_fetch, router_settings, topology
 from .deploy import CALIBRATION, MARGIN, PROFILE, SLO
 from .deploy_graph import DEPLOY_GRAPH
 from .hosts import STAGE_LIMITS
@@ -479,19 +479,13 @@ PORTS_IN_RANGE = (
 )
 
 
-# The default ports of engine n, the first engine being 1, where neither engines.ports nor the
-# engine's own entry sets one: engines that share a host or node never take each other's.
-DEFAULT_PORT_BASES = {"engine": 8000, "attestation": 9000, "sideChannel": 5600}
-DEFAULT_UCX_BASE = 20000
-DEFAULT_UCX_SPAN = 100
-
-
 def default_ports(engine: int) -> dict[str, Any]:
-    """The ports engine `engine` (from 1) takes where no field sets them."""
-    low = DEFAULT_UCX_BASE + DEFAULT_UCX_SPAN * (engine - 1)
+    """The ports engine `engine` (from 1) takes where neither engines.ports nor the engine's own
+    entry sets one: engines that share a host or node never take each other's."""
+    found = topology.default_ports(engine)
     return {
-        **{name: base + engine for name, base in DEFAULT_PORT_BASES.items()},
-        "ucxTcpPortRange": f"{low}-{low + DEFAULT_UCX_SPAN - 1}",
+        key: found[name] if key == "ucxTcpPortRange" else int(found[name])
+        for key, name in PORT_FIELDS
     }
 
 
@@ -613,8 +607,9 @@ def _rdma(description: str) -> dict:
 
 
 _NODE = _object(
-    "One engine, in role order, so the first entry is engine-1: the host or node it runs on. "
-    "Two engines may share a host or node, each with its own ports.",
+    "One engine, in role order, so the first entry is engine-1: the host or node it runs on, "
+    "and any value it overrides of those discover derives. Two engines may share a host or "
+    "node, each with its own ports.",
     {
         "node": _string(
             "On SSH hosts, the name of the engine's host in spec.ssh.hosts; on Kubernetes, the "
@@ -624,11 +619,13 @@ _NODE = _object(
         ),
         "fabricInterface": _string(
             "The network interface that carries this engine's KV transfers, in place of "
-            "engines.fabricInterface",
+            "engines.fabricInterface and the one discover derives",
             15,
             pattern=_FABRIC_INTERFACE,
         ),
-        "rdma": _rdma("This engine's RDMA port settings, in place of engines.rdma"),
+        "rdma": _rdma(
+            "This engine's RDMA port settings, in place of engines.rdma and those discover derives"
+        ),
         "ports": _ports(
             "This engine's ports in place of engines.ports. Engines that share a host or node "
             "need ports no other engine there uses: engine pods run on the node's host network, "
@@ -713,19 +710,29 @@ _ENGINES = _object(
         ),
         "fabricInterface": _string(
             "The network interface that carries every engine's KV transfers, unless its entry "
-            "of nodes sets its own",
+            "of nodes sets its own. Without either, discover derives each engine's: the chosen "
+            "HCA's interface for ucx_rdma, else the default route's",
             15,
             pattern=_FABRIC_INTERFACE,
         ),
         "rdma": _rdma(
             "The RDMA port settings of every ucx_rdma engine, unless its entry of nodes sets its "
-            "own"
+            "own. Without either, discover derives each engine's from its HCA port"
         ),
         "ports": _ports(
             "The ports every engine serves on, unless its entry of nodes sets its own. "
             + _PORT_DEFAULTS
         ),
-        "nodes": _array("The engines, one entry each", _NODE, MAX_ENGINES, min_items=2),
+        "nodes": _array(
+            "The engines, one entry each, in place of the engines discover derives from the "
+            "hosts or nodes. Without it, every host in ssh.hosts, or every Ready, schedulable "
+            "node with the GPU resource, runs the fewest engines each that give the fleet two, "
+            "and on Kubernetes keep two through the loss of any one node where their GPUs "
+            "allow, each engine with an equal share of the GPUs",
+            _NODE,
+            MAX_ENGINES,
+            min_items=2,
+        ),
         "apiKeySecret": _object(
             "The Secret that holds the engines' API key. Name a new Secret to rotate the key.",
             {
@@ -736,13 +743,7 @@ _ENGINES = _object(
         ),
         "launch": _LAUNCH,
     },
-    required=["image", "model", "nodes"],
-    rules=[
-        _rule(
-            "has(self.fabricInterface) || self.nodes.all(n, has(n.fabricInterface))",
-            "set engines.fabricInterface, or fabricInterface in every entry of engines.nodes",
-        )
-    ],
+    required=["image", "model"],
 )
 
 _IMAGES = _object(
@@ -937,7 +938,9 @@ def _role_host(description: str, *, url: str, required: Sequence[str] = ("url",)
 _SSH_ENGINE = _object(
     "One engine's own settings on its host, by engine number",
     {
-        "engine": _integer("The engine's number: 1 for the first entry of engines.nodes", 1, 64),
+        "engine": _integer(
+            "The engine's number, from 1, as discover or engines.nodes numbers them", 1, 64
+        ),
         "modelDir": _path("The checkpoint directory on this engine's host"),
         "runDir": _path("An existing directory on this engine's host"),
         "address": _string(

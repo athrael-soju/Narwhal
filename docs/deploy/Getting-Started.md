@@ -86,7 +86,7 @@ A router pair also needs Docker on the load balancer's host, which is the primar
 
 ## Writing the fleet file
 
-`narwhal deploy` reads every input from one [NarwhalFleet](NarwhalFleet.md) file, and the secrets from a second file the first one names. Keep both in the ignored `config/` directory. A source checkout holds `config/fleet.example.yaml` to copy. Every field the reference does not mark required has a default, which it states. For one host with two engines, each on its own GPU, write `config/fleet.yaml`:
+`narwhal deploy` reads every input from one [NarwhalFleet](NarwhalFleet.md) file, and the secrets from a second file the first one names. Keep both in the ignored `config/` directory. A source checkout holds `config/fleet.example.yaml` to copy. Every field the reference does not mark required has a default, which it states. The engine topology is no field you need to write: `discover` derives the engines, their GPUs, ports, fabric interface, HCA port and transport from the hosts, as [Engine topology](../configuration/04-Deployment-Inputs.md#engine-topology) describes. For one host, on which it derives two engines, each with half the GPUs, write `config/fleet.yaml`:
 
 ```yaml
 apiVersion: narwhal.example.com/v1alpha1
@@ -103,15 +103,6 @@ spec:
       fetch:
         source: hf://<owner>/<name>
         revision: <full commit hash>
-    fabricInterface: <interface>
-    nodes:
-      - node: host-a
-      - node: host-a
-    launch:
-      - name: NARWHAL_NODE_1_GPU_IDS
-        value: "0"
-      - name: NARWHAL_NODE_2_GPU_IDS
-        value: "1"
   slo:
     ttftS: "<seconds>"
     tpotS: "<seconds>"
@@ -145,7 +136,7 @@ printf 'routerToken: %s\n' "$(python -c 'import secrets; print(secrets.token_hex
 
 `narwhal deploy` refuses a secrets file that is not a regular file you own, or that other users can read or write. It also takes `engineKey`, the engine API key, `modelToken`, the access token of a private `spec.engines.model.fetch` source, and `sshPasswords`, a map from a host's name to its SSH password. Without a password, a host's connection uses a key or the SSH agent. No secret goes in the fleet file.
 
-Engine `n`, counted from 1 in `nodes`, takes engine port `8000+n`, attestation port `9000+n`, side-channel port `5600+n` and the UCX TCP ports from `20000+100(n-1)`, so engines on one host never share a port. Set `spec.engines.ports`, or `ports` in an entry of `nodes`, to choose others. The fabric workload, profiling and calibration take the defaults the reference lists; the file above changes only the calibration lengths, for a live context of 16,384 tokens.
+Engine `n`, counted from 1, takes engine port `8000+n`, attestation port `9000+n`, side-channel port `5600+n` and the UCX TCP ports from `20000+100(n-1)`, so engines on one host never share a port. Set `spec.engines.ports`, or `ports` in an entry of `nodes`, to choose others. The fabric workload, profiling and calibration take the defaults the reference lists; the file above changes only the calibration lengths, for a live context of 16,384 tokens.
 
 The profiling and calibration lengths suit engines whose live context is 16,384 tokens; [Profile engines and run preflight](06-Profile-and-Preflight.md) explains how to choose them, and [Setting production SLOs](../measure/02-Targets-and-Freeze.md#setting-production-slos) the SLO targets. The default prefill lengths, `spec.profiling.prefillLens`, start at 1,024 tokens because a small model on a fast GPU can show a step in prefill time below that, which fails the prefill fit. Change them when the prompts you serve fall outside 1,024 to 12,300 tokens, or when the engines' live context is shorter, since the sweep drops the lengths that do not fit. If `profile` fails with a prefill fit error, change the lengths as [Profiling idle engines](06-Profile-and-Preflight.md#profiling-idle-engines) describes. A fleet on one host has no fabric edges to measure, and preflight checks the transfers between its engines.
 
@@ -153,22 +144,10 @@ The longest calibration length must leave two output tokens within each engine's
 
 The default router overhead, `spec.slo.routerOverheadS` of 0.05 s, and first-token margin, `spec.firstTokenMarginS` of 0.1 s, are starting values. `router-start` measures the overhead in five rounds and fails when the median round exceeds `spec.slo.routerOverheadS`. Preflight's [`slo` gate](../cli/Check.md#the-slo-gate) fails when the calibrated first-token deadline plus the margin, the slowest prefill of the longest calibrated input and the overhead add up to more than `spec.slo.ttftS`. [When the first-token budget fails](06-Profile-and-Preflight.md#when-the-first-token-budget-fails) says what to change.
 
-For several hosts, give each engine its own host and add the standby router and the load balancer. Engines on different hosts can keep one set of ports:
+For several hosts, list them and add the standby router and the load balancer. `discover` places an engine on each host:
 
 ```yaml
 spec:
-  engines:
-    ports:
-      engine: 8001
-      attestation: 9001
-      sideChannel: 5601
-      ucxTcpPortRange: 20000-20099
-    nodes:
-      - node: host-a
-      - node: host-b
-    launch:
-      - name: NARWHAL_GPU_IDS
-        value: "0"
   ssh:
     hosts:
       - name: host-a
@@ -184,9 +163,9 @@ spec:
       url: http://<host-a address>:8080
 ```
 
-Without GPU IDs, each engine takes every GPU on its host, with tensor parallelism set to that count. `NARWHAL_GPU_IDS` of `0` gives each engine the host's first GPU. The primary router runs on `spec.ssh.router.host`, which defaults to engine 1's host, and HAProxy on the same host unless `spec.ssh.loadBalancer.host` names another. HAProxy runs `spec.images.haproxy`, which defaults to the image the shipped `haproxy.cfg` is tested with. The routers elect their primary through `narwhal-witness`, which runs on `spec.ssh.lease.witnessHost`, or on the load balancer's host when that is unset. The pair keeps serving while the load balancer's host, the witness's host and one router host remain, so this pair survives the loss of `host-b` but not of `host-a`. To survive the loss of either router host, put the load balancer on a third host with `spec.ssh.loadBalancer.host`; the witness follows it there. A lease file on shared storage replaces the witness, as [Router pair](../configuration/04-Deployment-Inputs.md#router-pair) shows, but the load balancer's host is still needed. `init` on two hosts leaves `witnessHost` as `CHANGE-ME` instead, as [Two or more SSH hosts](getting-started/SSH-Two-Hosts.md#setting-the-placeholders) describes. Leave out `spec.ssh.standby` and the pair's fields for one router on several hosts.
+Each engine takes its derived share of its host's GPUs, every GPU here, with tensor parallelism set to that count. A `spec.engines.launch` entry `NARWHAL_GPU_IDS` of `0` gives each engine the host's first GPU instead. The primary router runs on `spec.ssh.router.host`, which defaults to engine 1's host, and HAProxy on the same host unless `spec.ssh.loadBalancer.host` names another. HAProxy runs `spec.images.haproxy`, which defaults to the image the shipped `haproxy.cfg` is tested with. The routers elect their primary through `narwhal-witness`, which runs on `spec.ssh.lease.witnessHost`, or on the load balancer's host when that is unset. The pair keeps serving while the load balancer's host, the witness's host and one router host remain, so this pair survives the loss of `host-b` but not of `host-a`. To survive the loss of either router host, put the load balancer on a third host with `spec.ssh.loadBalancer.host`; the witness follows it there. A lease file on shared storage replaces the witness, as [Router pair](../configuration/04-Deployment-Inputs.md#router-pair) shows, but the load balancer's host is still needed. `init` on two hosts leaves `witnessHost` as `CHANGE-ME` instead, as [Two or more SSH hosts](getting-started/SSH-Two-Hosts.md#setting-the-placeholders) describes. Leave out `spec.ssh.standby` and the pair's fields for one router on several hosts.
 
-For KV over RDMA, also name each engine's HCA port and devices, and the GID index and RoCE mode. For example, with engine 1 on port 1 of `mlx5_0` and engine 2 on port 1 of `mlx5_1`, on an InfiniBand link:
+For KV over RDMA, `discover` takes on each host the first ACTIVE HCA port with a verbs device, its interface, GID index and RoCE mode. To choose them yourself, name each engine's HCA port and devices, and the GID index and RoCE mode. For example, with engine 1 on port 1 of `mlx5_0` and engine 2 on port 1 of `mlx5_1`, on an InfiniBand link:
 
 ```yaml
 spec:

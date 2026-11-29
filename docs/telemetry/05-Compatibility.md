@@ -41,7 +41,7 @@ Interface versions in this release:
 | Command result | `narwhal.command-result` | 1 | `command_result` |
 | Contract manifest | `narwhal.contract-manifest` | 1 | `cli` |
 | Diagnostic bundle | `narwhal.diagnostic-bundle` | 1 | `diagnostic_bundle` |
-| Deployment run record | `narwhal.deployment-run` | 5 | `deployment_run` |
+| Deployment run record | `narwhal.deployment-run` | 6 | `deployment_run` |
 | Deployment status | `narwhal.deployment-status` | 1 | `deployment_status` |
 | Capacity trial definition | `narwhal.capacity-trial` | 1 | `trial` |
 

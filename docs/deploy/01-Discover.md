@@ -12,7 +12,7 @@ Before the first `narwhal deploy run`, write the fleet file, its secrets file an
 
 `narwhal deploy` reads its inputs from one [NarwhalFleet](NarwhalFleet.md) file, which every subcommand takes with `--fleet`, and its secrets from the file that `spec.ssh.secretsFile` names. Keep both in the ignored `config/` directory, such as `config/fleet.yaml` and `config/fleet-secrets.yaml`. A source checkout holds `config/fleet.example.yaml` and its secrets, `config/fleet-secrets.example.yaml`, to start from, and [Getting started](Getting-Started.md#writing-the-fleet-file) walks through one.
 
-Give each engine an entry of `spec.engines.nodes` whose `node` names a host of `spec.ssh.hosts`. Discovery requires at least two engines with the same GPU product, GPU count and TP size. Engines may share a host: give each one its own GPUs with a `NARWHAL_NODE_<n>_GPU_IDS` entry in `spec.engines.launch`, where `<n>` is the engine's position in `nodes`, starting at 1. The primary router runs on `spec.ssh.router.host`, which defaults to engine 1's host.
+`discover` derives the engines from `spec.ssh.hosts`: every host runs the fewest engines that give the fleet two, each with an equal share of the host's GPUs, as [Engine topology](../configuration/04-Deployment-Inputs.md#engine-topology) describes. To place the engines yourself, give each one an entry of `spec.engines.nodes` whose `node` names a host of `spec.ssh.hosts`; engine `<n>` is the `<n>`-th entry, starting at 1. Discovery requires at least two engines with the same GPU product, GPU count and TP size. The primary router runs on `spec.ssh.router.host`, which defaults to engine 1's host.
 
 A host's `destination` is `user@host`, `ssh://user@host:port`, or an OpenSSH alias carrying the username, port, and identity. `narwhal deploy` ignores a jump host in your SSH config; set `spec.ssh.jump` instead, as in [Jump host](../configuration/04-Deployment-Inputs.md#jump-host). Engines and routers that name one host share its entry and credential.
 
@@ -20,7 +20,7 @@ For password authentication, put the host's password under `sshPasswords` in the
 
 Set `spec.ssh.knownHosts` to a known-hosts file that holds the key of every destination and of the jump host. Collect each key from a source you trust, such as the provider console, and check its fingerprint before you add it. Every `narwhal deploy` command checks each host's key against this file before it logs in, and never adds or changes a key in it.
 
-Default service URLs use the global address on the engine's fabric interface, `spec.engines.fabricInterface` or its own in `spec.engines.nodes`. The engine listens at `http://<address>:<engine port>`, and the attestation service at `http://<address>:<attestation port>/v1/attestation`.
+Default service URLs use the global address on the engine's fabric interface: the one `discover` derives, or `spec.engines.fabricInterface` or the engine's own in `spec.engines.nodes`. The engine listens at `http://<address>:<engine port>`, and the attestation service at `http://<address>:<attestation port>/v1/attestation`.
 
 Overrides for one engine, in its entry of `spec.ssh.engines`, where `engine` is its number:
 
@@ -192,7 +192,7 @@ Build the image once, then copy it to the engine hosts:
 
 `access` runs once for each host of the inventory. It logs in once and keeps the host's `hostname` output in `hostname.txt`, in `stages/access/<host-id>/attempt-<n>/` of the run directory. Its inputs are the SSH destinations and roles, which hosts have a password, `spec.ssh.jump` and the SHA-256 of the `spec.ssh.knownHosts` file, so a change to any of them repeats it.
 
-`discover` runs once on the workstation after every `access` passes. It logs in to every host, inspects the GPUs, the engine image and the checkpoint on each engine host, checks each checkpoint against `spec.engines.model.treeSha256`, and writes its output to `stages/discover/attempt-<n>/`: the generated configuration in `config/` and the inspection records in `discovery/`, both listed under [Discovery output](#discovery-output). Every later stage reads these files, never the ones in your `config/` directory. Its inputs are every field of the fleet that no later stage claims, which [Deployment run inputs](../configuration/04-Deployment-Inputs.md#deployment-run-inputs) describes, so a change to the hardware, model, image, checkpoint, launch policy, route or transport repeats discovery and every stage after it.
+`discover` runs once on the workstation after every `access` passes. It logs in to every host and inspects each engine host twice, read-only. The first inspection lists the GPUs with `nvidia-smi` or `rocminfo`, the interfaces and default routes with `ip`, and the HCA ports in `/sys/class/infiniband`, from which `discover` derives the [engine topology](../configuration/04-Deployment-Inputs.md#engine-topology) the fleet leaves out. The second inspects the GPUs, the engine image and the checkpoint, checks each checkpoint against `spec.engines.model.treeSha256`, and writes its output to `stages/discover/attempt-<n>/`: the generated configuration in `config/` and the inspection records in `discovery/`, both listed under [Discovery output](#discovery-output). Every later stage reads these files, never the ones in your `config/` directory. Its inputs are every field of the fleet that no later stage claims, which [Deployment run inputs](../configuration/04-Deployment-Inputs.md#deployment-run-inputs) describes, so a change to the hardware, model, image, checkpoint, launch policy, route or transport repeats discovery and every stage after it.
 
 Each engine host needs:
 
@@ -227,13 +227,14 @@ Discovery writes the generated configuration at mode 0600, in `config/` of the `
 | `engine-launch.local.json`          | GPU allocation, image and model metadata, transfer devices, launch policy                                          |
 | `engine-launch.sources.json`        | Inspection and policy records for each role                                                                        |
 | `fleet.json`                        | Model, measured hardware and TP shape, engine URL references, initial roles, initial latency targets, profile path |
-| `deployment.env`                    | Generated paths, fabric addresses, engine and attestation URLs, per-engine image and model-file hash values        |
+| `deployment.env`                    | Generated paths, fabric addresses, engine and attestation URLs, per-engine image and model-file hash values, and the topology variables discovery derived |
 
 The inspection records, in `discovery/` at mode 0700:
 
 | File                                                         | Content                                                                                                                                                                                                                                                                       |
 | ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `engine-<n>.json`                                            | GPU products and device mappings, the GPU driver, CUDA or ROCm version and HCA firmware under `drivers`, image identity and package versions, model-config hash and dtype, custom-code, convolutional-state and `multimodal` flags, fabric interface addresses, image runtime environment, and for a GGUF model `model_file` and `model_file_sha256` |
+| `topology.json`                                              | Each engine's host, slot, GPU IDs, ports, fabric interface, transport, HCA port, GID index and RoCE mode, and the source of each value discovery derived. The run record keeps it as the `topology` product of `discover`                                                       |
 | `engine-<n>-checkpoint.json`                                 | Path, size, and SHA-256 of every checkpoint file, the exclusion policy, and `model_tree_sha256`                                                                                                                                                                               |
 | `logs/`                                                      | SSH command logs                                                                                                                                                                                                                                                              |
 | `engine-<n>-inputs.json`, `engine-launch.json`, `hosts.json` | Probe inputs and the candidate launch and host records                                                                                                                                                                                                                        |
@@ -241,13 +242,13 @@ The inspection records, in `discovery/` at mode 0700:
 
 ## Confirming the launch policy
 
-A GPU host with one engine role gives that engine every detected GPU, with tensor parallelism set to that count. For several engine roles on one GPU host, declare disjoint `NARWHAL_NODE_<n>_GPU_IDS` lists as `spec.engines.launch` entries. Every replica must have the same accelerator product, GPU count, and TP size.
+Each engine takes the GPU IDs `discover` derives, an equal share of its host's GPUs, with tensor parallelism set to that count. A `NARWHAL_GPU_IDS` or `NARWHAL_NODE_<n>_GPU_IDS` entry in `spec.engines.launch` replaces them; engines that share a host need disjoint lists. Every replica must have the same accelerator product, GPU count, and TP size.
 
 Default serving policy:
 
 | Setting                | Default                                                        |
 | ---------------------- | -------------------------------------------------------------- |
-| Transfer               | TCP on the engine's fabric interface                           |
+| Transfer               | The transport `discover` derives, on the engine's fabric interface |
 | Model dtype            | The checkpoint's dtype, otherwise bfloat16                     |
 | KV dtype               | automatic                                                      |
 | Requested cache block  | 128 tokens                                                     |

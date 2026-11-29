@@ -102,6 +102,7 @@ ROWS = {
     "model": {"all": ("model",)},
     "staged_model": {"all": ("model", *ORDER[2:])},
     "revision": {"all": ORDER[3:]},
+    "topology": {"all": ORDER[3:]},
     "slo": {"all": ("fleet-limits", *SERVING)},
     "deadline_margin": {"all": ("fleet-limits", *SERVING)},
     "profiling": {"all": ("profile", "fleet-limits", *SERVING)},
@@ -492,10 +493,15 @@ class RunnerTests(unittest.TestCase):
             producer = DEPLOY_GRAPH.producer(fact)
             engine = instances(producer)[0]
             with self.subTest(fact=fact, engine=engine):
-                # An engine restart reruns the producer, which then reports a changed value.
-                restart = expected("engine_identity", engine)
+                if producer == "discover":
+                    # A discovery input reruns discover, which then reports a changed topology.
+                    restart = expected("discovery")
+                    self.fleet.inputs["discovery"] = Input.value(fact + "-changed", "test")
+                else:
+                    # An engine restart reruns the producer, which then reports a changed value.
+                    restart = expected("engine_identity", engine)
+                    self.fleet.live[("engine_identity", engine)] = {"restarted": fact}
                 self.assertIn(key(producer, engine), restart)
-                self.fleet.live[("engine_identity", engine)] = {"restarted": fact}
                 self.fleet.products[(fact, engine)] = {"generation": fact}
                 result = self.fleet.run(self.directory)
                 self.assertEqual(ran(result), restart | expected(fact, engine))
@@ -1111,18 +1117,18 @@ class RunRecordTests(unittest.TestCase):
     def test_the_record_carries_its_contract_and_is_listed_in_the_manifest(self):
         document = json.loads((self.directory / "run.json").read_text())
         self.assertEqual(
-            (document["schema"], document["schema_version"]), ("narwhal.deployment-run", 5)
+            (document["schema"], document["schema_version"]), ("narwhal.deployment-run", 6)
         )
         listed = manifest()["contracts"]["deployment_run"]
         self.assertEqual(
             (listed["schema"], listed["write"], listed["read"]),
-            ("narwhal.deployment-run", 5, [2, 3, 4, 5]),
+            ("narwhal.deployment-run", 6, [2, 3, 4, 5, 6]),
         )
 
     def test_a_record_of_another_version_or_shape_is_refused(self):
         path = self.directory / "run.json"
         document = json.loads(path.read_text())
-        for version, relation in ((1, "not readable by"), (6, "newer than")):
+        for version, relation in ((1, "not readable by"), (7, "newer than")):
             path.write_text(json.dumps({**document, "schema_version": version}))
             with (
                 self.subTest(version=version),
@@ -1164,7 +1170,7 @@ class RunRecordTests(unittest.TestCase):
         self.assertEqual({entry["reused"] for entry in record["stages"].values()}, {None})
         result = runner_harness.runner(self.directory).run(runner_harness.INPUTS)
         self.assertEqual([decision.key for decision in result.decisions if decision.ran], [])
-        self.assertEqual(json.loads(path.read_text())["schema_version"], 5)
+        self.assertEqual(json.loads(path.read_text())["schema_version"], 6)
 
     def test_a_version_4_record_reads_with_no_job_uids_and_reruns_nothing(self):
         path = self.directory / "run.json"
@@ -1178,7 +1184,7 @@ class RunRecordTests(unittest.TestCase):
         )
         result = runner_harness.runner(self.directory).run(runner_harness.INPUTS)
         self.assertEqual([decision.key for decision in result.decisions if decision.ran], [])
-        self.assertEqual(json.loads(path.read_text())["schema_version"], 5)
+        self.assertEqual(json.loads(path.read_text())["schema_version"], 6)
 
     def test_job_uids_name_only_jobs_the_attempt_names(self):
         path = self.directory / "run.json"
@@ -1227,7 +1233,7 @@ class RunRecordTests(unittest.TestCase):
         (self.directory / run_record.SALT).unlink()
         run_record.write(self.directory, run_record.read(self.directory))
         written = json.loads(path.read_text())
-        self.assertEqual(written["schema_version"], 5)
+        self.assertEqual(written["schema_version"], 6)
         secret = run_record.find_salt(self.directory)
         self.assertEqual(
             {value["digest"] for value in written["inputs"].values()},

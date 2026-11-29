@@ -201,7 +201,7 @@ Target names which target reads a field: SSH hosts, Kubernetes, or both. A field
 | `spec.images` | object | Both |  | The third-party images the fleet runs besides the engine's. The routers, gate Jobs and attestation sidecars run the controller's own image on Kubernetes, which the narwhal chart's images.narwhal pins. Default `{}`. |
 | `spec.images.haproxy` | string | Both |  | The HAProxy image of a router pair, by registry digest, or on SSH hosts by image ID. At most 512 characters. Default `haproxy:3.2-alpine@sha256:7816a9801a6846b912bc37e48529808e2fa87c3c47992441940f68e393ebcfeb`. |
 | `spec.images.fabric` | string | Kubernetes | Kubernetes | The image the fabric Jobs run iperf3 and ib_write_bw from, by registry digest. At most 512 characters. |
-| `spec.engines` | object | Both | Yes | The engines. API server rule: set engines.fabricInterface, or fabricInterface in every entry of engines.nodes. |
+| `spec.engines` | object | Both | Yes | The engines. |
 | `spec.engines.image` | string | Both | Yes | The engine image: on SSH hosts its image ID, sha256:<hex>, or a registry digest; on Kubernetes a registry digest, <repository>@sha256:<hex>. At most 512 characters. |
 | `spec.engines.model` | object | Both | Yes | The checkpoint the engines serve. API server rule: set file and fileSha256 together. |
 | `spec.engines.model.name` | string | Both | Yes | The served model name. 1 to 256 characters. |
@@ -235,8 +235,8 @@ Target names which target reads a field: SSH hosts, Kubernetes, or both. A field
 | `spec.engines.resources.gpu` | string | Kubernetes |  | The GPU device plugin's extended resource name, <domain>/<name>. At most 316 characters. Default `nvidia.com/gpu`. API server rule: the kubernetes.io and k8s.io domains are reserved. |
 | `spec.engines.resources.rdma` | string | Kubernetes |  | The RDMA device plugin's extended resource name, which ucx_rdma engines need. On each engine node it holds only the HCA the engine's NARWHAL_TRANSFER_NET_DEVICES names, shared by the engine pods and the fabric Jobs. At most 316 characters. API server rule: the kubernetes.io and k8s.io domains are reserved. |
 | `spec.engines.resources.runtimeClassName` | string | Kubernetes |  | The RuntimeClass of nodes whose default container runtime exposes no GPUs. At most 253 characters. |
-| `spec.engines.fabricInterface` | string | Both |  | The network interface that carries every engine's KV transfers, unless its entry of nodes sets its own. At most 15 characters. |
-| `spec.engines.rdma` | object | Both |  | The RDMA port settings of every ucx_rdma engine, unless its entry of nodes sets its own. |
+| `spec.engines.fabricInterface` | string | Both |  | The network interface that carries every engine's KV transfers, unless its entry of nodes sets its own. Without either, discover derives each engine's: the chosen HCA's interface for ucx_rdma, else the default route's. At most 15 characters. |
+| `spec.engines.rdma` | object | Both |  | The RDMA port settings of every ucx_rdma engine, unless its entry of nodes sets its own. Without either, discover derives each engine's from its HCA port. |
 | `spec.engines.rdma.gidIndex` | integer | Both |  | The GID index of the HCA port. From 0 to 255. |
 | `spec.engines.rdma.roceMode` | string | Both |  | v2 or v1 for RoCE, or infiniband for a native InfiniBand port. One of `v2`, `v1`, `infiniband`. |
 | `spec.engines.ports` | object | Both |  | The ports every engine serves on, unless its entry of nodes sets its own. Engine n, the first being 1, takes by default engine port 8000+n, attestation port 9000+n, side channel port 5600+n and the UCX TCP ports from 20000+100(n-1) for 100 ports, so engines that share a host never share a port. API server rule: the engine, attestation and side channel ports must differ. API server rule: the engine, attestation and side channel ports must lie outside the UCX TCP port range. |
@@ -244,10 +244,10 @@ Target names which target reads a field: SSH hosts, Kubernetes, or both. A field
 | `spec.engines.ports.attestation` | integer | Both |  | The attestation sidecar's HTTP port. From 1 to 65535. |
 | `spec.engines.ports.sideChannel` | integer | Both |  | The port the engine's KV connector listens on for its peers' handshakes. From 1 to 65535. |
 | `spec.engines.ports.ucxTcpPortRange` | string | Both |  | LOW-HIGH, the ports UCX TCP listeners take. At most 11 characters. |
-| `spec.engines.nodes` | list of objects | Both | Yes | The engines, one entry each. 2 to 64 items. |
+| `spec.engines.nodes` | list of objects | Both |  | The engines, one entry each, in place of the engines discover derives from the hosts or nodes. Without it, every host in ssh.hosts, or every Ready, schedulable node with the GPU resource, runs the fewest engines each that give the fleet two, and on Kubernetes keep two through the loss of any one node where their GPUs allow, each engine with an equal share of the GPUs. 2 to 64 items. |
 | `spec.engines.nodes[].node` | string | Both | Yes | On SSH hosts, the name of the engine's host in spec.ssh.hosts; on Kubernetes, the node its pod runs on. At most 253 characters. |
-| `spec.engines.nodes[].fabricInterface` | string | Both |  | The network interface that carries this engine's KV transfers, in place of engines.fabricInterface. At most 15 characters. |
-| `spec.engines.nodes[].rdma` | object | Both |  | This engine's RDMA port settings, in place of engines.rdma. |
+| `spec.engines.nodes[].fabricInterface` | string | Both |  | The network interface that carries this engine's KV transfers, in place of engines.fabricInterface and the one discover derives. At most 15 characters. |
+| `spec.engines.nodes[].rdma` | object | Both |  | This engine's RDMA port settings, in place of engines.rdma and those discover derives. |
 | `spec.engines.nodes[].rdma.gidIndex` | integer | Both |  | The GID index of the HCA port. From 0 to 255. |
 | `spec.engines.nodes[].rdma.roceMode` | string | Both |  | v2 or v1 for RoCE, or infiniband for a native InfiniBand port. One of `v2`, `v1`, `infiniband`. |
 | `spec.engines.nodes[].ports` | object | Both |  | This engine's ports in place of engines.ports. Engines that share a host or node need ports no other engine there uses: engine pods run on the node's host network, and the controller checks them. API server rule: the engine, attestation and side channel ports must differ. API server rule: the engine, attestation and side channel ports must lie outside the UCX TCP port range. |
@@ -392,7 +392,7 @@ Target names which target reads a field: SSH hosts, Kubernetes, or both. A field
 | `spec.ssh.runDir` | string | SSH |  | An existing directory on each engine host. Required unless every engine sets its own in spec.ssh.engines. 1 to 4096 characters. |
 | `spec.ssh.modelCache` | string | SSH |  | The workstation directory the model stage fetches spec.engines.model.fetch into before it streams the tree to each engine host. Defaults to runs/models. 1 to 4096 characters. |
 | `spec.ssh.engines` | list of objects | SSH |  | Settings of single engines on their hosts. At most 64 items. Each item's `engine` is unique. |
-| `spec.ssh.engines[].engine` | integer | SSH | Yes | The engine's number: 1 for the first entry of engines.nodes. From 1 to 64. |
+| `spec.ssh.engines[].engine` | integer | SSH | Yes | The engine's number, from 1, as discover or engines.nodes numbers them. From 1 to 64. |
 | `spec.ssh.engines[].modelDir` | string | SSH |  | The checkpoint directory on this engine's host. 1 to 4096 characters. |
 | `spec.ssh.engines[].runDir` | string | SSH |  | An existing directory on this engine's host. 1 to 4096 characters. |
 | `spec.ssh.engines[].address` | string | SSH |  | The fabric address, when the interface has several global addresses. At most 45 characters. |

@@ -23,9 +23,9 @@ narwhal deploy init --target kubernetes --model models/<model> --engine-key \
   --namespace narwhal --out config/helm/fleet.yaml
 ```
 
-On a cluster with other GPU nodes, add `--hosts <node>`. Without it, `init` takes every Ready, schedulable GPU node and writes the [two-node layout](Kubernetes-Two-Nodes.md).
+On a cluster with other GPU nodes, add `--hosts <node>`, which `init` writes as `engines.nodes`. Without it, `discover` derives the engines from every Ready, schedulable GPU node, as in the [two-node layout](Kubernetes-Two-Nodes.md).
 
-`init` reads the cluster's Node objects with `kubectl get nodes`, and changes nothing in the cluster. On a node with two GPUs it writes two engines on that node, `NARWHAL_NODE_1_GPU_IDS` `0` and `NARWHAL_NODE_2_GPU_IDS` `1`, and gives the second engine its own ports, since engine pods run on the node's host network. It sets `NARWHAL_TRANSFER_TRANSPORT` to `ucx_tcp`, the context to the model's or 8,192 tokens, whichever is shorter, and the calibration lengths to fit it, `[256, 4096, 8190]` at 8,192. It prints each value with its source, and each placeholder it left.
+`init` reads the cluster's Node objects with `kubectl get nodes`, and changes nothing in the cluster. It writes no engine topology: `discover` derives it on every run, as [Engine topology](../../configuration/04-Deployment-Inputs.md#engine-topology) describes. On a node with two GPUs that gives two engines on the node, one GPU each, each with its own default ports, since engine pods run on the node's host network, and `ucx_tcp` between them. `init` prints that topology, sets the context to the model's or 8,192 tokens, whichever is shorter, and the calibration lengths to fit it, `[256, 4096, 8190]` at 8,192. It prints each value with its source, and each placeholder it left.
 
 The context stops at 8,192 because over `ucx_tcp` the first token of a long prompt waits for its KV to cross TCP. For a small model with one GPU for each engine and a 2 s TTFT target, `plan --model` estimates 1.442 s at 8,190 tokens. At 16,382 tokens it warns:
 
@@ -47,7 +47,6 @@ Each value `init` could not derive holds `CHANGE-ME`, with a `Set:` comment abov
 - `engines.model.treeSha256`: the checkpoint's digest, which the `model` stage also checks a fetched tree against, computed on a node that sees it, as [Staging and identifying the checkpoint](../01-Discover.md#staging-and-identifying-the-checkpoint) shows for a host.
 - With a fetched model, `engines.model.fetch.revision`, the full commit hash of a `hf://` source. A private or gated source also needs `engines.model.fetch.tokenSecret`, a Secret that holds its token, as [Fetching the checkpoint into the model volume](../Kubernetes.md#fetching-the-checkpoint-into-the-model-volume) describes, and the claim must be writable by the controller's user, `controller.runAsUser`.
 - `engines.modelVolume.persistentVolumeClaim.claimName`: the claim that serves the checkpoint. To serve it from a directory on the node instead, replace `persistentVolumeClaim` with `hostPath`, and set the narwhal chart's `modelVolumeSources: [hostPath]` and `modelHostPathPrefixes` to a list with a directory that holds it, such as `[/models]`. An `nfs` volume takes `modelNfsServers` and `modelNfsPathPrefixes`, and a `csi` volume `modelCsiDrivers`, the same way, as the [chart's README](https://github.com/athrael-soju/Narwhal/tree/main/deploy/helm/narwhal) describes.
-- `engines.nodes[].fabricInterface`: the node's interface that carries KV, the same for both engines.
 - `slo.ttftS` and `slo.tpotS`: the SLO targets, as [Setting production SLOs](../../measure/02-Targets-and-Freeze.md#setting-production-slos) describes.
 
 On a node whose default container runtime exposes no GPUs, also set `engines.resources.runtimeClassName` to the GPU RuntimeClass.

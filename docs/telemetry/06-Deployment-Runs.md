@@ -10,7 +10,7 @@ A run directory holds:
 
 | Path | Contents |
 | --- | --- |
-| `run.json` | The run record, `narwhal.deployment-run` version 5, at mode 0600 |
+| `run.json` | The run record, `narwhal.deployment-run` version 6, at mode 0600 |
 | `run.lock` | The lock one runner holds while it uses the directory |
 | `run.salt` | 32 random bytes at mode 0600 that key the record's digests of inputs and files. The first run makes it, and a runner refuses one of another size, owner or mode |
 | `stages/<stage>/attempt-<n>/` | The files attempt `n` of a stage that runs once per run wrote |
@@ -23,6 +23,8 @@ A version 2 record keeps unkeyed `sha256:` digests and an output `sha256`. The r
 Version 4 is additive: it adds each stage's `reused`. The runner reads a version 3 record with `reused` set to `null` on every stage, reruns nothing for it, and writes version 4. A release that writes version 3 refuses a version 4 record as newer than its build.
 
 Version 5 is additive too: it adds each stage's `job_uids`. The runner reads a version 4 record with `job_uids` empty on every stage and writes version 5. An interrupted attempt read that way adopts none of its Jobs: it deletes each one and creates it again. A release that writes version 4 refuses a version 5 record as newer than its build.
+
+Version 6 makes the engine topology a `discover` output: the topology fields a fleet leaves out no longer enter the `discovery` input, and `discover` records the topology it derived as its `topology` product. The runner reads a version 5 record, and since its digests and discover's definition differ, discover and every stage after it run once. A release that writes version 5 refuses a version 6 record as newer than its build.
 
 Each attempt writes into a new directory, so a rerun never meets a file an earlier attempt left. The runner replaces `run.json` by writing a temporary file, flushing it to disk and renaming it over the record, so a crash leaves either the old record or the new one. The next runner removes a temporary file a crash left.
 
@@ -44,7 +46,7 @@ An interrupted stage runs a new attempt, unless its action can take over the wor
 
 | Field | Content |
 | --- | --- |
-| `schema`, `schema_version` | `narwhal.deployment-run` and `5` |
+| `schema`, `schema_version` | `narwhal.deployment-run` and `6` |
 | `run_id` | 32 hexadecimal characters, fixed for the life of the run directory |
 | `target` | `dev`, `ssh` or `kubernetes`. A runner for another target refuses the directory |
 | `narwhal_version` | Narwhal version of the last runner |

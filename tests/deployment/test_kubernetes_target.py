@@ -33,6 +33,7 @@ from narwhal.deployment.launch_engine import kubernetes as launch_kubernetes
 from narwhal.deployment.runner import Stop
 from narwhal.serving.control_token import ROUTER_TOKEN_ENV
 from tests.deployment import fleet_files
+from tests.deployment import kubernetes_cluster as cluster_kinds
 from tests.deployment.kubernetes_cluster import (
     CONFIG_MAP,
     CONTROL_SECRET,
@@ -2316,19 +2317,18 @@ class TransportTests(unittest.TestCase):
         self.assertNotIn("NARWHAL_TRANSFER_TRANSPORT", env)
         self.assertEqual(self.problems(self.env(("gpu-a", "gpu-a"))), [])
 
-    def test_engines_on_several_nodes_take_ucx_rdma_unless_the_fleet_names_ucx_tcp(self):
+    def test_the_fleet_names_the_transport_or_discover_derives_it(self):
         several = self.env(("gpu-a", "gpu-b"))
-        env = kubernetes_target.target_env(several)
-        self.assertEqual(env["NARWHAL_TRANSFER_TRANSPORT"], "ucx_rdma")
+        # discover derives the transport from the interface probes, so the inputs name none.
+        self.assertNotIn("NARWHAL_TRANSFER_TRANSPORT", kubernetes_target.target_env(several))
+        self.assertEqual(self.problems(several), [])
+        named = {**several, "NARWHAL_TRANSFER_TRANSPORT": "ucx_rdma"}
         self.assertEqual(
-            self.problems(several),
+            self.problems(named),
             [f"set {kubernetes_target.RDMA_RESOURCE}; the ucx_rdma engine pods request its HCA"],
         )
         rdma = {kubernetes_target.RDMA_RESOURCE: "rdma.example.com/hca"}
-        self.assertEqual(self.problems({**several, **rdma}), [])
-        tcp = {**several, "NARWHAL_TRANSFER_TRANSPORT": "ucx_tcp"}
-        self.assertEqual(kubernetes_target.target_env(tcp)["NARWHAL_TRANSFER_TRANSPORT"], "ucx_tcp")
-        self.assertEqual(self.problems(tcp), [])
+        self.assertEqual(self.problems({**named, **rdma}), [])
 
     def test_every_engine_takes_one_transport_the_pods_can_run(self):
         mixed = self.env(
@@ -2589,6 +2589,71 @@ class ColocatedTests(KubernetesTest):
             kubernetes_target.InputError, "engine port holds NARWHAL_FABRIC_TEST_PORT 5201"
         ):
             kubernetes_target.inputs(self.rig.env)
+
+
+class DerivedTopologyTests(KubernetesTest):
+    """A fleet that names no nodes: discover derives the engines from the Ready GPU nodes and
+    each engine's values from its node's interface probe, and a named value takes precedence."""
+
+    def without_nodes(self, launch: list[dict] | None = None, **engines: object) -> None:
+        fleet = copy.deepcopy(self.rig.fleet)
+        fleet["spec"]["engines"].pop("nodes")
+        # Engines that share a node need the default ports, one set each; the stub's probe
+        # lists no address, so the fleet names the interface.
+        fleet["spec"]["engines"].pop("ports", None)
+        fleet["spec"]["engines"]["fabricInterface"] = "fabric0"
+        fleet["spec"]["engines"].update(engines)
+        if launch is not None:
+            fleet["spec"]["engines"]["launch"] = launch
+        self.rig.fleet = self.rig.store.put(fleet)
+        self.rig.env = kubernetes_target.settings_env(self.rig.fleet, self.rig.settings)
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(patch.dict(os.environ, self.rig.env, clear=True))
+
+    def topology(self) -> dict:
+        return self.record()["stages"]["discover"]["products"]["topology"]
+
+    def test_three_gpu_nodes_run_one_engine_each_with_every_gpu(self):
+        self.without_nodes()
+        code, result = self.deploy("run", "--until", "discover")
+        self.assertEqual(code, 0, result)
+        engines = self.topology()["engines"]
+        self.assertEqual([e["machine"] for e in engines], ["gpu-a", "gpu-b", "gpu-c"])
+        self.assertEqual([e["gpu_ids"] for e in engines], ["0,1"] * 3)
+        self.assertEqual([e["engine_port"] for e in engines], ["8001", "8002", "8003"])
+        derived = self.topology()["derived"]
+        self.assertIn("NARWHAL_NODE_3_KUBERNETES_NODE", derived)
+        self.assertIn("NARWHAL_NODE_3_URL", derived)
+        # The fleet names its transport and interface, which take precedence.
+        self.assertNotIn("NARWHAL_TRANSFER_TRANSPORT", derived)
+        self.assertNotIn("NARWHAL_NODE_1_FABRIC_INTERFACE", derived)
+        self.assertEqual(self.deployment().engines(), ["engine-1", "engine-2", "engine-3"])
+        self.assertEqual(self.deployment().node("engine-3"), "gpu-c")
+        [probe, *_] = self.entries("fabric-probe")
+        self.assertIn("narwhal-hca-port", probe["command"][-1])
+
+    def test_one_gpu_node_runs_two_engines_each_with_half_its_gpus(self):
+        for name in ("gpu-b", "gpu-c"):
+            cordoned = copy.deepcopy(self.rig.store.get(cluster_kinds.NODE, None, name))
+            cordoned["spec"] = {"unschedulable": True}
+            self.rig.store.put(cordoned)
+        self.without_nodes()
+        code, result = self.deploy("run", "--until", "discover")
+        self.assertEqual(code, 0, result)
+        engines = self.topology()["engines"]
+        self.assertEqual(
+            [(e["machine"], e["gpu_ids"]) for e in engines], [("gpu-a", "0"), ("gpu-a", "1")]
+        )
+        # Engines that share a node take their own ports.
+        self.assertEqual([e["engine_port"] for e in engines], ["8001", "8002"])
+
+    def test_named_nodes_place_the_engines(self):
+        code, result = self.deploy("run", "--until", "discover")
+        self.assertEqual(code, 0, result)
+        engines = self.topology()["engines"]
+        self.assertEqual([e["machine"] for e in engines], list(NODES.values()))
+        self.assertNotIn("NARWHAL_NODE_1_KUBERNETES_NODE", self.topology()["derived"])
 
 
 class ReleaseTests(KubernetesTest):
@@ -3766,7 +3831,7 @@ class InterfaceProbeTests(unittest.TestCase):
                 else:
                     path.write_text("#!/bin/sh\n" + body)
                     path.chmod(stat.S_IRWXU)
-            script = kubernetes_target.interface_script("fabric0", self.IMAGE, hca_ports)
+            script = kubernetes_target.interface_script(self.IMAGE, hca_ports)
             return subprocess.run(
                 ["/bin/sh", "-c", "set -eu\n" + script],
                 env={"PATH": str(bin_dir)},

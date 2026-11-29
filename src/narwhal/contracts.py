@@ -70,7 +70,9 @@ CONTRACTS: dict[str, Contract] = {
     # Version 3 keys the digests of inputs and outputs; a version 2 record is keyed on read.
     # Version 4 adds each stage's `reused`, which reads as null from an older record.
     # Version 5 adds each stage's `job_uids`, which reads as empty from an older record.
-    DEPLOYMENT_RUN: Contract("narwhal.deployment-run", 5, older=(2, 3, 4)),
+    # Version 6 makes the topology a `discover` output, its `topology` product, so the input
+    # digests of a version 5 record differ and its discover runs again with every later stage.
+    DEPLOYMENT_RUN: Contract("narwhal.deployment-run", 6, older=(2, 3, 4, 5)),
     DEPLOYMENT_STATUS: Contract("narwhal.deployment-status"),
     TRIAL: Contract("narwhal.capacity-trial"),
 }
