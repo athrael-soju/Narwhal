@@ -1234,6 +1234,16 @@ class StatusTests(WorkstationTest):
         self.assertFalse(self.run_dir.exists())
 
 
+class DownWithoutARunTests(WorkstationTest):
+    def test_down_of_a_run_directory_that_does_not_exist_names_it(self):
+        code, result, err = self.deploy("down")
+        self.assertEqual((code, result["status"]), (2, "invalid_input"), (result, err))
+        message = result["errors"][0]["message"]
+        self.assertIn(f"{self.run_dir} does not exist", message)
+        self.assertNotIn("Errno", message)
+        self.assertFalse(self.run_dir.exists())
+
+
 class DownTests(WorkstationTest):
     def setUp(self):
         super().setUp()
