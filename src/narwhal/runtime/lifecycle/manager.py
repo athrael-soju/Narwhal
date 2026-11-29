@@ -6,7 +6,7 @@ import asyncio
 import math
 import time
 import uuid
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any
 
 from ...contracts import LIFECYCLE, versioned
@@ -14,6 +14,21 @@ from .records import DrainRecord, LifecycleError, MembershipCounts, ValidationOu
 
 if TYPE_CHECKING:
     from ...serving.router.routing import NarwhalRouter
+
+
+# The waits before each automatic recovery an engine that failed its recovery validation gets
+# again, from its first failure; the last repeats for as long as the engine stays held.
+RECOVERY_RETRY_S = (5.0, 10.0, 20.0, 40.0, 60.0)
+# The longest reason `held_out` gives for one engine.
+HELD_REASON_MAX = 300
+
+
+@dataclass
+class RecoveryRetry:
+    """When an engine held out by a failed automatic recovery is validated again."""
+
+    attempts: int
+    due_at: float
 
 
 class LifecycleManager:
@@ -29,6 +44,9 @@ class LifecycleManager:
         self.process_starts: dict[str, float] = {}
         self.identities_ready = router.cfg.engine_contract is None
         self.membership_counts = MembershipCounts()
+        # Engines a failed automatic recovery holds out, by when the router tries again. A
+        # takeover starts each engine's schedule from the first wait.
+        self.retries: dict[str, RecoveryRetry] = {}
 
     def begin(
         self, engines: list[str], *, wave: bool, deadline_s: float, restart: bool = True
@@ -81,6 +99,8 @@ class LifecycleManager:
             )
             self.router.scheduler.drain(iid)
             self._end_leave(iid)
+            # An operator's drain takes the engine from automatic recovery.
+            self.retries.pop(iid, None)
             self.records[iid] = DrainRecord(
                 iid=iid,
                 state="draining",
@@ -110,6 +130,63 @@ class LifecycleManager:
         """Drop the record and process identity of an engine that left the fleet."""
         self.records.pop(iid, None)
         self.process_starts.pop(iid, None)
+        self.retries.pop(iid, None)
+
+    def held_out(self) -> dict[str, str]:
+        """Each member engine the router keeps out of placement, ejected or held by a drain,
+        a restart or a recovery, with why, for the fleet controller to report."""
+        held = {}
+        for iid in self.router.membership.ids:
+            record = self.records.get(iid)
+            if record is not None and record.state != "active":
+                reason = record.state + (f": {record.error}" if record.error else "")
+            elif iid in self.router.scheduler.ejected:
+                reason = "ejected"
+            else:
+                continue
+            held[iid] = reason[:HELD_REASON_MAX]
+        return held
+
+    def recovery_held(self, iid: str) -> bool:
+        """Whether a failed automatic recovery holds the ejected engine `iid` out: its record
+        is blocked, outside a whole wave, with no restart asked for."""
+        record = self.records.get(iid)
+        return (
+            record is not None
+            and record.state == "blocked"
+            and not record.restart_required
+            and not record.wave_id
+            and iid in self.router.scheduler.ejected
+        )
+
+    def retry_later(self, iid: str) -> float:
+        """Schedule the next automatic recovery of `iid`, held out by a failed one, unless it
+        has one; return the seconds until it is due."""
+        now = self.router._clock()
+        retry = self.retries.setdefault(iid, RecoveryRetry(0, now + RECOVERY_RETRY_S[0]))
+        return max(0.0, retry.due_at - now)
+
+    def due_retries(self) -> list[str]:
+        """The engines held out by a failed automatic recovery whose next try is due, each
+        with its following try scheduled. Engines no longer held lose their schedule."""
+        now = self.router._clock()
+        for iid in list(self.retries):
+            if not self.recovery_held(iid):
+                del self.retries[iid]
+        due = []
+        for iid in sorted(self.records):
+            if not self.recovery_held(iid):
+                continue
+            if iid not in self.retries:
+                # Held by a recovery an earlier holder of the lease ran.
+                self.retry_later(iid)
+            retry = self.retries[iid]
+            if retry.due_at > now:
+                continue
+            retry.attempts += 1
+            retry.due_at = now + RECOVERY_RETRY_S[min(retry.attempts, len(RECOVERY_RETRY_S) - 1)]
+            due.append(iid)
+        return due
 
     def record_old_identity(self, iid: str, process_start: float | None, error: str = "") -> None:
         """Bind a drain to the process the supervisor is allowed to stop."""
@@ -151,7 +228,8 @@ class LifecycleManager:
         if self.router.cfg.engine_restart_policy == "whole_wave":
             self.require_restart_wave("engine recovery requires a managed whole-wave restart")
             return False
-        # A failed automatic recovery waits for an operator without holding other engines.
+        # A failed automatic recovery holds no other engine, and an individual recovery tries
+        # the engine it held again.
         held = {
             name
             for name, rec in self.records.items()
@@ -160,7 +238,7 @@ class LifecycleManager:
                 rec.state == "blocked"
                 and not rec.restart_required
                 and not rec.wave_id
-                and name not in engines
+                and (name not in engines or not wave)
             )
         }
         configured = set(self.router.membership.ids)
@@ -253,6 +331,7 @@ class LifecycleManager:
         for iid in engines:
             record = self.records[iid]
             record.state = "active"
+            self.retries.pop(iid, None)
             # Readmission returns a leaving engine to service and ends its leave.
             self._end_leave(iid)
             record.new_process_start = outcome.starts[iid]

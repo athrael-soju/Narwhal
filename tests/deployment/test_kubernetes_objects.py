@@ -1466,6 +1466,17 @@ class RouterTests(unittest.TestCase):
         del built[files]
         self.assertEqual(sorted(built), [("Service", "routers"), ("StatefulSet", "router")])
         self.assertEqual(sorted(built), sorted(rendered))
+        # The chart's router had no readiness probe; its pod stayed Ready while it was fenced.
+        [router] = template(built[("StatefulSet", "router")])["containers"]
+        self.assertEqual(
+            router.pop("readinessProbe"),
+            {
+                "httpGet": {"path": "/health", "port": "http"},
+                "periodSeconds": 2,
+                "timeoutSeconds": 2,
+                "failureThreshold": 3,
+            },
+        )
         for key, document in rendered.items():
             with self.subTest(kind=key[0], name=key[1]):
                 self.assertEqual(without_release(built[key]), without_release(document))

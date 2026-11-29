@@ -185,7 +185,12 @@ class LifecycleValidationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.manager.start_recovery_validation(["e0"]))
         self.manager.validation_failed(ValidationOutcome(failures={"e0": ["sidecar down"]}))
         self.assertEqual(self.manager.records["e0"].state, "blocked")
-        self.assertFalse(self.manager.start_recovery_validation(["e0"]))
+        # Its own automatic retry runs again, and fails the same way here.
+        self.assertTrue(self.manager.start_recovery_validation(["e0"]))
+        self.manager.validation_failed(ValidationOutcome(failures={"e0": ["sidecar down"]}))
+        self.assertEqual(self.manager.records["e0"].state, "blocked")
+        # A whole wave still waits for it.
+        self.assertFalse(self.manager.recovery_held("e3"))
         self.router.scheduler.eject("e3", "liveness")
         self.assertTrue(self.manager.start_recovery_validation(["e3"]))
         self.assertEqual(self.manager.records["e3"].state, "validating")

@@ -27,6 +27,7 @@ them.
 from __future__ import annotations
 
 import copy
+import json
 import logging
 import math
 import re
@@ -50,6 +51,10 @@ BACKOFF = k.Backoff(base_s=0.1, cap_s=0.5, attempts=2)
 MAX_DURATION_S = 2**31 - 1
 # The annotation a release writes, `<epoch>/<holder>`, and every claim removes.
 RELEASED = f"{API_GROUP}/released-by"
+# The engines the holder keeps out of placement, written with each claim and renewal as
+# `{"epoch": <leaseTransitions>, "engines": {<iid>: <why>}}`, for the fleet controller to
+# report. No router reads it, and a release removes it.
+HELD = f"{API_GROUP}/held-engines"
 # Recent renewTime stamps this process wrote, each with the time before which that write may
 # not serve, to recognise its own write after a lost reply without dropping its wait.
 STAMPS_KEPT = 32
@@ -93,6 +98,26 @@ def check_settings(name: str, ttl_s: float, safety_margin_s: float) -> None:
             "a Kubernetes Lease's safety margin must be positive and less than the ttl: it "
             "separates the holder's renew deadline from the lease duration"
         )
+
+
+def held_engines(lease: Mapping[str, Any] | None) -> dict[str, str]:
+    """The engines the Lease's holder keeps out of placement, by why, from its `HELD`
+    annotation. A free Lease, or a value another epoch wrote, holds none."""
+    meta = (lease or {}).get("metadata") or {}
+    spec = (lease or {}).get("spec") or {}
+    raw = (meta.get("annotations") or {}).get(HELD)
+    if not spec.get("holderIdentity") or not isinstance(raw, str):
+        return {}
+    try:
+        value = json.loads(raw)
+    except ValueError:
+        return {}
+    if not isinstance(value, dict) or value.get("epoch") != spec.get("leaseTransitions"):
+        return {}
+    engines = value.get("engines")
+    if not isinstance(engines, dict):
+        return {}
+    return {str(iid): str(why) for iid, why in engines.items()}
 
 
 def _micro_time(microseconds: int) -> str:
@@ -146,6 +171,8 @@ class KubernetesLease:
         self._released: tuple[str, str] | None = None
         self._stamp_us = 0
         self._stamps: OrderedDict[str, float] = OrderedDict()
+        # The engines this router, while it holds the Lease, keeps out of placement, by why.
+        self.held: dict[str, str] = {}
 
     @classmethod
     def in_cluster(
@@ -327,6 +354,7 @@ class KubernetesLease:
             annotations.pop(RELEASED, None)
         acquired = (body.get("spec") or {}).get("holderIdentity") != self.holder
         body["spec"] = {**(body.get("spec") or {}), **self._spec(epoch, stamp, acquired=acquired)}
+        self._annotate(body, epoch)
         sent = self._monotonic_clock()
         try:
             written = self._client.replace(k.LEASE, body)
@@ -366,6 +394,7 @@ class KubernetesLease:
                     **(body.get("spec") or {}),
                     **self._spec(self.epoch, stamp, acquired=False),
                 }
+                self._annotate(body, self.epoch)
                 sent = self._monotonic_clock()
                 try:
                     written = self._client.replace(k.LEASE, body)
@@ -418,6 +447,7 @@ class KubernetesLease:
                 spec["renewTime"] = self._next_stamp()
                 annotations = body.setdefault("metadata", {}).setdefault("annotations", {})
                 annotations[RELEASED] = f"{self.epoch}/{self.holder}"
+                annotations.pop(HELD, None)
                 try:
                     self._observe(self._client.replace(k.LEASE, body))
                     return
@@ -442,6 +472,18 @@ class KubernetesLease:
         if acquired:
             spec["acquireTime"] = stamp
         return spec
+
+    def _annotate(self, body: dict[str, Any], epoch: int) -> None:
+        """Write `held` into the Lease `body` that holds `epoch`, or remove a stale value."""
+        annotations = body.setdefault("metadata", {}).setdefault("annotations", {})
+        if not isinstance(annotations, dict):
+            return
+        if self.held:
+            annotations[HELD] = json.dumps(
+                {"epoch": epoch, "engines": dict(self.held)}, sort_keys=True, separators=(",", ":")
+            )
+        else:
+            annotations.pop(HELD, None)
 
     def _hold(self, written: dict[str, Any], epoch: int, sent: float, not_before: float) -> None:
         self._object = written

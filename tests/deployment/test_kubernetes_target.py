@@ -1167,6 +1167,26 @@ class NodeLossTests(KubernetesTest):
         # NodeLost interrupts: the fleet retries, and never stalls on a lost node.
         self.assertTrue(issubclass(kubernetes_target.NodeLost, kubernetes_target.Interrupted))
 
+    def test_a_live_check_in_a_later_pass_replaces_the_log_its_job_name_left(self):
+        # Each controller pass builds a new deployment, which numbers its live Jobs from the
+        # first again, so the first probe of every pass takes the name of the last pass's
+        # first probe. Its log was created exclusively, and every pass after the first failed
+        # with FileExistsError once the routes to a returned node were observed again.
+        self.assertEqual(self.deploy("run")[0], 0)
+        gate = kubernetes_target.Gate(
+            "fabric-probe", "gpu-b-probe", ["sh", "-c", "true"], node="gpu-b", plain=True
+        )
+        first = self.deployment().gate(kubernetes_target._LiveContext(self.run), gate)
+        self.rig.listening["gpu-b"] = (8001,)
+        again = self.deployment().gate(kubernetes_target._LiveContext(self.run), gate)
+        self.assertEqual(again.name, first.name)
+        self.assertEqual(again.log, first.log)
+        self.assertEqual(again.log.read_text(), again.output)
+        self.assertNotEqual(again.output, first.output)
+        self.assertEqual(oct(again.log.stat().st_mode & 0o777), "0o600")
+        # Nothing is left beside the log but the logs themselves.
+        self.assertEqual([p.name for p in again.log.parent.glob(".*")], [])
+
     def test_an_engine_whose_node_is_lost_retries_and_starts_once_the_node_returns(self):
         self.assertEqual(self.deploy("run")[0], 0)
         self.set_ready("gpu-b", "Unknown")

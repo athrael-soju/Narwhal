@@ -316,6 +316,49 @@ class ReleaseTests(LeaseCase):
         self.assertTrue(b.lease.valid())
 
 
+class HeldEnginesTests(LeaseCase):
+    def test_the_holder_names_the_engines_it_holds_out_for_its_own_epoch_only(self):
+        # The fleet controller reads them, so its Ready and engine count leave them out.
+        a, b = self.router("a", 0.0), self.router("b", 77.0)
+        self.holding(a)
+        self.assertEqual(kubernetes_lease.held_engines(self.stored()), {})
+        a.lease.held = {"n2": "blocked: fabric n2->n1: decode leg failed (504)"}
+        self.assertTrue(a.lease.renew())
+        self.assertEqual(
+            kubernetes_lease.held_engines(self.stored()),
+            {"n2": "blocked: fabric n2->n1: decode leg failed (504)"},
+        )
+        # A new holder's claim carries its own value, never the old holder's.
+        self.step(TTL + 1, b.lease.read)
+        self.step(TTL + 1, b.lease.read)
+        self.assertTrue(b.lease.claim())
+        self.assertEqual(kubernetes_lease.held_engines(self.stored()), {})
+        b.lease.held = {"n4": "ejected"}
+        self.assertTrue(b.lease.renew())
+        self.assertEqual(kubernetes_lease.held_engines(self.stored()), {"n4": "ejected"})
+        b.lease.held = {}
+        self.assertTrue(b.lease.renew())
+        self.assertNotIn(kubernetes_lease.HELD, self.stored()["metadata"].get("annotations", {}))
+        b.lease.held = {"n4": "ejected"}
+        self.assertTrue(b.lease.renew())
+        b.lease.release()
+        self.assertEqual(kubernetes_lease.held_engines(self.stored()), {})
+        self.assertNotIn(kubernetes_lease.HELD, self.stored()["metadata"].get("annotations", {}))
+
+    def test_a_value_of_another_epoch_or_a_malformed_one_holds_nothing(self):
+        def lease(value, epoch=3, holder="a"):
+            return {
+                "metadata": {"annotations": {kubernetes_lease.HELD: value}},
+                "spec": {"holderIdentity": holder, "leaseTransitions": epoch},
+            }
+
+        good = '{"epoch":3,"engines":{"n2":"ejected"}}'
+        self.assertEqual(kubernetes_lease.held_engines(lease(good)), {"n2": "ejected"})
+        for case in (lease(good, epoch=4), lease(good, holder=""), lease("{"), lease("[]"), None):
+            with self.subTest(case=case):
+                self.assertEqual(kubernetes_lease.held_engines(case), {})
+
+
 class EditTests(LeaseCase):
     """Writes by something other than the routers never let two of them serve."""
 

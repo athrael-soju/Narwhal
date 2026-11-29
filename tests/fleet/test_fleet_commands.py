@@ -249,6 +249,35 @@ class StatusTests(FleetCommandTest):
         self.assertEqual(result["data"]["differences"], [])
         self.assertIn("is not ready: no available engines", result["errors"][0]["message"])
 
+    def test_a_pair_whose_other_router_cannot_take_over_is_degraded_and_names_it(self):
+        # A router that lost its lease answered /ready with 503 for ten minutes, and status
+        # reported the pair healthy with no router left to take over.
+        router = self.pair.routers[ROUTER_A]
+        handle = router.handle
+        answers = {
+            "lease renewal failed": (503, {"control_ready": False}),
+            "no fresh handoff": (503, {"control_ready": False}),
+            "no answer": None,
+        }
+        for reason, answer in answers.items():
+
+            def fenced(request: httpx.Request, answer=answer, reason=reason) -> httpx.Response:
+                if request.url.path == "/ready":
+                    if answer is None:
+                        raise httpx.ConnectError("refused", request=request)
+                    status, body = answer
+                    return httpx.Response(status, json={**body, "reason": reason})
+                return handle(request)
+
+            with self.subTest(reason), patch.object(router, "handle", fenced):
+                code, result, err = self.fleet_command("status", "--run", str(self.run_dir))
+                self.assertEqual((code, result["status"]), (3, "degraded"))
+                self.assertEqual(result["data"]["differences"], [])
+                message = result["errors"][0]["message"]
+                self.assertIn("no router stands by to take over", message)
+                self.assertIn(f"{ROUTER_A} is {reason}", message)
+                self.assertIn(message, err)
+
     def test_status_needs_no_control_token(self):
         code, _, _ = self.fleet_command("status", "--router", ROUTER_A, "--router", ROUTER_B)
         self.assertEqual(code, 0)

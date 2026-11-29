@@ -6,6 +6,7 @@ import json
 import math
 import os
 import re
+import secrets
 import select
 import shlex
 import shutil
@@ -152,6 +153,21 @@ def write_private(path: Path, data: bytes) -> None:
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "wb") as stream:
         stream.write(data)
+
+
+def replace_private(path: Path, data: bytes) -> None:
+    """Write `data` to `path` as `write_private` does, replacing any file already there.
+
+    The data goes to a new private file beside `path` first, which then takes its name in one
+    rename. A symbolic link at `path` is replaced, never followed.
+    """
+    pending = path.with_name(f".{path.name}.{os.getpid()}.{secrets.token_hex(8)}")
+    write_private(pending, data)
+    try:
+        os.replace(pending, path)
+    except BaseException:
+        pending.unlink(missing_ok=True)
+        raise
 
 
 def stage_limit(env: Mapping[str, str], stage: str) -> float:

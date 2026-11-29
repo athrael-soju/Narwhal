@@ -99,6 +99,11 @@ class NarwhalRouter:
         self.lease: RouterLease | None = None
         self.lease_epoch = 0
         self.lease_holder = ""
+        # Set once a renewal of the lease this process held failed. Only a new process may
+        # control the fleet again, so the router exits with `exit_status` once it can reach the
+        # lease store, and its supervisor starts it again as the standby.
+        self.lease_lost = False
+        self.exit_status = 0
         self._failover_blocked = ""
         self._lifecycle_blocked = ""
         self.first_token_calibration = CalibrationCheck("uncalibrated")

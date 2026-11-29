@@ -361,6 +361,80 @@ class MonitoringPassTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.router.lifecycle.records["e0"].state, "blocked")
             self.assertIn("e0", self.router.scheduler.ejected)
 
+    async def test_a_failed_automatic_recovery_is_tried_again_with_backoff_until_it_passes(self):
+        # Two engines that came back with their node failed one fabric check 8 s after the
+        # node returned, and stayed held out, with no retry, until an operator reset them.
+        self.router.cfg.engine_contract = fleet(
+            self.router.cfg.profiles_path.parent
+        ).engine_contract
+        now = [1000.0]
+        self.router._clock = lambda: now[0]
+        self.router.scheduler.eject("e0", "liveness")
+        failed = ValidationOutcome(
+            failures={"e0": ["fabric e0->e3: EngineError: decode leg failed (504)"]}
+        )
+        validate = AsyncMock(side_effect=[failed, failed, ValidationOutcome(starts={"e0": 101})])
+        healthy = AsyncMock(return_value=True)
+        with (
+            patch.object(self.router.engines, "healthy", new=healthy),
+            patch.object(monitoring, "attested", new=answering),
+            patch.object(monitoring, "validate_readmission", new=validate),
+            self.assertLogs("narwhal.monitoring_loop", level="INFO") as logged,
+        ):
+            self.assertEqual(await readmit(self.router, 0), [])
+            self.assertEqual(self.router.lifecycle.records["e0"].state, "blocked")
+            # What the router's Lease tells the fleet controller.
+            self.assertEqual(
+                self.router.lifecycle.held_out(),
+                {"e0": "blocked: fabric e0->e3: EngineError: decode leg failed (504)"},
+            )
+            # 5 s after the failure, then 10 s after the first retry.
+            for step, tries in ((4.9, 1), (0.1, 2), (9.9, 2), (0.1, 3)):
+                now[0] += step
+                back = await readmit(self.router, 0)
+                self.assertEqual(validate.await_count, tries, step)
+        self.assertEqual(back, ["e0"])
+        self.assertEqual(self.router.lifecycle.records["e0"].state, "active")
+        self.assertNotIn("e0", self.router.scheduler.draining)
+        self.assertEqual(self.router.lifecycle.retries, {})
+        self.assertEqual(self.router.lifecycle.held_out(), {})
+        held = [r.getMessage() for r in logged.records if r.getMessage().startswith("held")]
+        self.assertEqual(len(held), 2, held)
+        self.assertIn("decode leg failed (504); trying again in 5s", held[0])
+        self.assertIn("trying again in 10s", held[1])
+
+    async def test_retries_wait_up_to_a_minute_and_stop_with_an_operator_drain(self):
+        self.router.cfg.engine_contract = fleet(
+            self.router.cfg.profiles_path.parent
+        ).engine_contract
+        now = [1000.0]
+        self.router._clock = lambda: now[0]
+        self.router.scheduler.eject("e0", "liveness")
+        failed = ValidationOutcome(failures={"e0": ["fabric check failed"]})
+        validate = AsyncMock(return_value=failed)
+        times = []
+        with (
+            patch.object(self.router.engines, "healthy", new=AsyncMock(return_value=True)),
+            patch.object(monitoring, "attested", new=answering),
+            patch.object(monitoring, "validate_readmission", new=validate),
+            self.assertLogs("narwhal.monitoring_loop", level="WARNING"),
+        ):
+            await readmit(self.router, 0)
+            while validate.await_count < 8:
+                now[0] += 1.0
+                before = validate.await_count
+                await readmit(self.router, 0)
+                if validate.await_count > before:
+                    times.append(now[0] - 1000.0)
+        gaps = [later - earlier for earlier, later in zip([0.0, *times], times, strict=False)]
+        self.assertEqual(gaps, [5.0, 10.0, 20.0, 40.0, 60.0, 60.0, 60.0])
+        # An operator's drain takes the engine from automatic recovery.
+        self.router.lifecycle.records.pop("e0")
+        self.router.scheduler.draining.discard("e0")
+        self.router.lifecycle.begin(["e0"], wave=False, deadline_s=60, restart=False)
+        self.assertEqual(self.router.lifecycle.retries, {})
+        self.assertEqual(self.router.lifecycle.due_retries(), [])
+
     async def test_full_outage_recovery_waits_for_every_peer_and_readmits_atomically(self):
         """Recovery from a total outage waits for every engine to pass health and wave checks."""
         self.router.cfg.engine_contract = fleet(

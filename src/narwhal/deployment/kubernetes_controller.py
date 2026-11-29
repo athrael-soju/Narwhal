@@ -198,6 +198,8 @@ WRITE_TIMEOUT_SECONDS = 1.2
 MESSAGE_MAX = 32768
 # How a reconcile waits for work while it holds the Lease.
 WORK_WAIT_SECONDS = 1.0
+# How often the log says how many passes found the fleet as the last line said.
+HEARTBEAT_SECONDS = 600.0
 
 VALIDATING_ADMISSION_POLICY = Kind(
     "admissionregistration.k8s.io",
@@ -225,6 +227,8 @@ NAME_REFUSED = "NameRefused"
 ENGINES_STOPPED = "EnginesStopped"
 # Ready's and Reconciling's reason while every stage passed but an engine node is not Ready.
 ENGINE_NODE_NOT_READY = "EngineNodeNotReady"
+# Ready's reason while every stage passed but the routers hold engines out of placement.
+ENGINES_HELD = "EnginesHeld"
 
 # The reason of a passed stage whose evidence a pass copied from an earlier run.
 REUSED = "Reused"
@@ -548,12 +552,21 @@ def progress(
 def _on_ready_nodes(engines: str, record: Mapping[str, Any] | None, nodes: EngineNodes) -> str:
     """`status.engines`, "<passed>/<total>", without the engines that passed `engine-check` on
     a node that is not Ready now: they hold no capacity until it returns."""
-    lost = {role for role, node in nodes.nodes.items() if node in nodes.lost}
-    if not lost:
+    return _without(
+        engines, record, {role for role, node in nodes.nodes.items() if node in nodes.lost}
+    )
+
+
+def _without(engines: str, record: Mapping[str, Any] | None, roles: set[str]) -> str:
+    """`status.engines`, "<passed>/<total>", less the engine `roles` that passed
+    `engine-check`, such as those the routers hold out of placement."""
+    if not roles:
         return engines
     passed, _, total = engines.partition("/")
     gone = sum(
-        entry["stage"] == "engine-check" and entry["instance"] in lost and entry["status"] == PASSED
+        entry["stage"] == "engine-check"
+        and entry["instance"] in roles
+        and entry["status"] == PASSED
         for entry in ((record or {}).get("stages") or {}).values()
     )
     return f"{max(int(passed) - gone, 0)}/{total}"
@@ -750,6 +763,38 @@ class _Outcome:
     stopped: bool = False
 
 
+def _outcome_line(outcome: _Outcome) -> tuple[int, str]:
+    """The log level and text of a pass's outcome."""
+    if outcome.stalled is not None:
+        return logging.WARNING, f"stalled: {outcome.stalled[1]}"
+    if outcome.stopped:
+        return logging.INFO, "the fleet is stopped"
+    if outcome.stopping:
+        return logging.INFO, "the fleet stops"
+    if outcome.retrying:
+        return logging.WARNING, f"retrying: {outcome.retrying}"
+    return logging.INFO, "passed"
+
+
+@dataclass
+class _Said:
+    """What the controller last logged of a fleet's passes, when, and how many passes said
+    the same since."""
+
+    lines: tuple[str, ...]
+    at: float
+    quiet: int = 0
+
+
+@dataclass
+class _PassNotes:
+    """What one reconcile found to log: whether it ran a stage, and the routes it held."""
+
+    started: float
+    ran: bool = False
+    notes: list[str] = field(default_factory=list)
+
+
 def _stage_failed(message: str) -> _Outcome:
     """A failed stage's stall. One whose failure stopped the engines reports it as Ready's
     reason, since the fleet then serves nothing."""
@@ -830,6 +875,13 @@ class Controller:
         self._previous: dict[str, list[str]] = {}
         # The engine nodes each fleet's last reconcile read, by fleet uid.
         self._nodes: dict[str, EngineNodes] = {}
+        # The engines the routers' Lease holder kept out of placement at the last reconcile,
+        # by why, by fleet uid.
+        self._held: dict[str, dict[str, str]] = {}
+        # What the log last said of each fleet's passes, by fleet uid, and what the running
+        # reconcile has to say.
+        self._said: dict[str, _Said] = {}
+        self._notes = _PassNotes(0.0)
         # Export requests not yet answered, by fleet key, and the value last taken of each.
         self._export_pending: dict[str, dict[str, Any]] = {}
         self._export_seen: dict[str, str] = {}
@@ -1397,19 +1449,55 @@ class Controller:
                 and ready.get("observedGeneration") == generation
             ):
                 self._ready.setdefault(uid, generation)
+        self._notes = _PassNotes(self._clock())
         self._read_nodes(fleet)
         try:
             outcome = self._reconcile(fleet)
         except Exception as exc:
-            log.exception("reconcile of %s failed; trying again", object_key)
-            self.queue.add_rate_limited(object_key)
             outcome = _Outcome(retrying=f"{type(exc).__name__}: {exc}")
+            if self._changed(uid, outcome):
+                log.exception("reconcile of %s failed; trying again", object_key)
+            self.queue.add_rate_limited(object_key)
         else:
             if outcome.retrying:
                 self.queue.add_rate_limited(object_key)
             else:
                 self.queue.forget(object_key)
         self._publish(fleet, outcome)
+        self._log_pass(fleet, outcome)
+
+    def _lines(self, outcome: _Outcome) -> tuple[str, ...]:
+        return (_outcome_line(outcome)[1], *self._notes.notes)
+
+    def _changed(self, uid: str, outcome: _Outcome) -> bool:
+        """Whether this reconcile has something to say the last logged pass did not."""
+        said = self._said.get(uid)
+        return said is None or said.lines != self._lines(outcome)
+
+    def _log_pass(self, fleet: Mapping[str, Any], outcome: _Outcome) -> None:
+        """Log the reconcile's outcome and the routes it held when it ran a stage or found
+        something the last logged pass did not; otherwise count it, and every
+        `HEARTBEAT_SECONDS` say how many passes found the same."""
+        uid, now = _uid(fleet), self._monotonic()
+        lines = self._lines(outcome)
+        said = self._said.get(uid)
+        if self._notes.ran or said is None or said.lines != lines:
+            level, text = _outcome_line(outcome)
+            since = datetime.fromtimestamp(self._notes.started, UTC).strftime("%H:%M:%S")
+            log.log(level, "pass of generation %d from %s: %s", _generation(fleet), since, text)
+            for note in self._notes.notes:
+                log.info("%s", note)
+            self._said[uid] = _Said(lines, now)
+            return
+        said.quiet += 1
+        if now - said.at >= HEARTBEAT_SECONDS:
+            log.info(
+                "%d passes of generation %d since the last line, each: %s",
+                said.quiet,
+                _generation(fleet),
+                "; ".join(lines),
+            )
+            said.at, said.quiet = now, 0
 
     def _read_nodes(self, fleet: Mapping[str, Any]) -> None:
         """Read whether each engine's node is Ready, for the EngineNodesReady condition. A
@@ -1422,12 +1510,39 @@ class Controller:
             if (directory / run_record.RECORD).is_file():
                 check_directory(directory)
                 roles = self._deployment(directory, env).start_roles()
-            self._nodes[uid] = EngineNodes.read(
-                lambda name: self.client.get(NODE, name), env, roles
-            )
+            nodes = EngineNodes.read(lambda name: self.client.get(NODE, name), env, roles)
         except (InputError, KubernetesError, OSError, ValueError, KeyError) as exc:
             log.warning("the engine nodes were not read: %s", exc)
             self._nodes.pop(uid, None)
+        else:
+            before = self._nodes.get(uid)
+            for name, why in nodes.lost.items():
+                if before is None or name not in before.lost:
+                    engines = ", ".join(r for r, node in nodes.nodes.items() if node == name)
+                    log.warning(
+                        "engine node %s %s; %s serve nothing until it returns", name, why, engines
+                    )
+            for name in before.lost if before is not None else ():
+                if name not in nodes.lost:
+                    log.info("engine node %s is Ready again", name)
+            self._nodes[uid] = nodes
+        try:
+            lease = self.client.get(kubernetes_api.LEASE, kubernetes_objects.ROUTER_LEASE)
+        except KubernetesError as exc:
+            log.warning("the routers' Lease was not read: %s", exc)
+            self._held.pop(uid, None)
+        else:
+            held = kubernetes_lease.held_engines(lease)
+            if held != self._held.get(uid, {}):
+                if held:
+                    log.warning(
+                        "the routers hold %s out of placement: %s",
+                        ", ".join(sorted(held)),
+                        "; ".join(f"{iid} {why}" for iid, why in sorted(held.items())),
+                    )
+                else:
+                    log.info("the routers hold no engine out of placement")
+            self._held[uid] = held
 
     def _blocked(self, fleet: Mapping[str, Any]) -> tuple[str, str] | None:
         """Why no pass may run for the fleet as it stands, or None."""
@@ -1488,7 +1603,6 @@ class Controller:
             self._stop(directory, uid)
             return _Outcome(stopped=True)
         if blocked := self._blocked(fleet):
-            log.warning("fleet stalled: %s: %s", *blocked)
             return _Outcome(stalled=blocked)
         _private_dirs(directory.parent)
         source = spec.get("reuseFrom")
@@ -1571,6 +1685,9 @@ class Controller:
         deployment.key_check = self._key_check_due(directory, fleet)
 
         def announce(line: str) -> None:
+            if not self._notes.ran:
+                self._notes.ran = True
+                log.info("pass of generation %d started", generation)
             log.info("%s", line)
             self._publish(fleet, _Outcome(), directory=directory)
 
@@ -1607,6 +1724,7 @@ class Controller:
                         },
                     )
                 self._deployment_status(deployment)
+                self._notes.notes = list(deployment.notes)
         except StageFailed as exc:
             entry = exc.record
             if entry["status"] in (FAILED, TIMEOUT):
@@ -1621,15 +1739,12 @@ class Controller:
                         "message": message,
                     },
                 )
-                log.warning("stalled: %s", message)
                 return _stage_failed(message)
             # An interrupted attempt is adopted by the next pass, and never stalls the fleet.
-            log.info("retrying: %s", exc)
             return _Outcome(retrying=str(exc))
         except RunLocked as exc:
             return _Outcome(retrying=str(exc))
         except InputError as exc:
-            log.warning("stalled: the fleet's inputs are refused: %s", "; ".join(exc.problems))
             return _Outcome(stalled=(INPUT_REFUSED, "; ".join(exc.problems)))
         finally:
             with self._lock:
@@ -1703,6 +1818,14 @@ class Controller:
         # with less than it was built for until the node returns.
         nodes = self._nodes.get(uid)
         degraded = ready and nodes is not None and bool(nodes.lost)
+        # The engines the routers keep out of placement on Ready nodes, such as one whose
+        # recovery failed after its node returned: the fleet serves without them.
+        lost = {
+            row["iid"] for row in (nodes.rows() if nodes is not None else []) if not row["ready"]
+        }
+        held = {
+            iid: why for iid, why in sorted((self._held.get(uid) or {}).items()) if iid not in lost
+        }
         if outcome.stalled is not None:
             stalled = _condition(STALLED, True, *outcome.stalled)
             reconciling = _condition(RECONCILING, False, "Stalled", "the fleet waits for an edit")
@@ -1719,6 +1842,13 @@ class Controller:
             )
             reconciling = _condition(RECONCILING, True, ENGINE_NODE_NOT_READY, message)
             ready_condition = _condition(READY, False, ENGINE_NODE_NOT_READY, message)
+        elif ready and held:
+            stalled = _condition(STALLED, False, "Ready", "every stage passed")
+            reconciling = _condition(RECONCILING, False, "Ready", "every stage passed")
+            message = f"the routers hold {', '.join(held)} out of placement: " + "; ".join(
+                f"{iid} {why}" for iid, why in held.items()
+            )
+            ready_condition = _condition(READY, False, ENGINES_HELD, message)
         elif ready:
             stalled = _condition(STALLED, False, "Ready", "every stage passed")
             reconciling = _condition(RECONCILING, False, "Ready", "every stage passed")
@@ -1752,6 +1882,8 @@ class Controller:
         if nodes is not None:
             node_conditions.append(_condition(ENGINE_NODES_READY, *nodes.condition()))
             engines_count = _on_ready_nodes(found.engines, record, nodes)
+        if held:
+            engines_count = _without(engines_count, record, {f"engine-{iid[1:]}" for iid in held})
         now = _time(self._clock())
         conditions = _timed(
             [
