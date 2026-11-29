@@ -1026,10 +1026,15 @@ class _Run:
 
     def _resumes(self, spec: Stage, instance: str, previous: Mapping[str, Any] | None) -> bool:
         """Whether an interrupted attempt resumes: its action adopted its work, and it started
-        from the stage definition and the digests this pass would start a new attempt from."""
+        from the stage definition and the digests this pass would start a new attempt from.
+
+        An attempt that recorded no Job never resumes. A copy of reused evidence records none,
+        so an interrupted copy starts again in a new directory: a resumed attempt's action
+        clears its directory as partial output, and the copy is no output of that action."""
         return (
             previous is not None
             and previous["status"] == INTERRUPTED
+            and bool(previous["jobs"])
             and key(spec.name, instance) in self.adopted
             and previous["definition"] == self.graph.definition(spec.name)
             and previous["input_digests"] == self._digests(spec, instance, starting=True)

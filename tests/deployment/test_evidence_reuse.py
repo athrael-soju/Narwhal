@@ -16,7 +16,14 @@ from narwhal.deployment import deploy, run_record
 from narwhal.deployment.deploy_graph import CAPABILITIES, DEPLOY_GRAPH
 from narwhal.deployment.graph import INPUT, LIVE, PRODUCT, Fact, Rerun, Scope, Stage, StageGraph
 from narwhal.deployment.kubernetes_graph import KUBERNETES_GRAPH
-from narwhal.deployment.runner import Input, Outcome, Runner, StageContext, StaticTopology
+from narwhal.deployment.runner import (
+    Adoptable,
+    Input,
+    Outcome,
+    Runner,
+    StageContext,
+    StaticTopology,
+)
 
 ENGINES = ("engine-1", "engine-2")
 EDGES = ("e1-to-e2", "e2-to-e1")
@@ -357,6 +364,39 @@ class ReuseTests(unittest.TestCase):
         self.rig.values["slo"] = {"ttft_s": 9}
         self.assert_reruns(set(), "")
         self.assertEqual(self.rig.calls["limits"], 1)
+
+    def test_an_interrupted_copy_is_copied_again_and_never_cleared_as_partial_output(self):
+        self.rig.run("second", reuse_from="first")
+        second = self.root / "second"
+        copied = tree(second / "stages/profile/attempt-1")
+        # The runner ended while it copied, leaving the attempt running, with no Job.
+        record = run_record.read(second)
+        record["stages"]["profile"].update(
+            status=run_record.RUNNING, ended_at=None, outputs=[], products={}, reused=None
+        )
+        run_record.write(second, record)
+        resumed = []
+        measure = self.rig.profile
+
+        def profile(context: StageContext) -> Outcome:
+            # As a Kubernetes action does, a resumed attempt clears its directory first.
+            if context.resumed:
+                resumed.append(context.attempt)
+                for path in context.directory.iterdir():
+                    shutil.rmtree(path) if path.is_dir() else path.unlink()
+            return measure(context)
+
+        self.rig.profile = Adoptable(profile, lambda previous: True)  # type: ignore[method-assign]
+        self.rig.calls.clear()
+        found = decisions(self.rig.run("second", reuse_from="first"))
+        self.assertEqual(resumed, [])
+        self.assertNotIn("profile", self.rig.calls)
+        entry = run_record.read(second)["stages"]["profile"]
+        self.assertEqual((entry["status"], entry["attempt"]), (run_record.PASSED, 2))
+        self.assertIsNotNone(entry["reused"])
+        check = found["profile"].reuse
+        assert check is not None and check.reusable
+        self.assertEqual(tree(second / "stages/profile/attempt-1"), copied)
 
     def test_a_source_file_that_changed_reruns_its_stage(self):
         record = run_record.read(self.root / "first")

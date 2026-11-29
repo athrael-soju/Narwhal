@@ -16,7 +16,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from narwhal.deployment import fleet_resource, kubernetes_controller, kubernetes_target
+from narwhal.deployment import fleet_resource, kubernetes_controller, kubernetes_target, run_record
 from narwhal.deployment import kubernetes_objects as objects
 from narwhal.deployment.kubernetes_controller import (
     VALIDATING_ADMISSION_POLICY,
@@ -794,7 +794,9 @@ class EditTests(ControllerTest):
         self.assertNotEqual(self.directory(), old)
         self.assertEqual(self.condition(fleet_resource.READY)["status"], "True", self.status())
 
-    def test_a_fleet_made_again_reuses_the_profiles_and_calibration_it_names(self):
+    def made_again(self) -> tuple[Controller, str, dict, int]:
+        """Make a ready fleet again with `spec.reuseFrom` naming it, and reconcile; return the
+        controller, the earlier fleet's uid and run record, and the Jobs made before."""
         controller = self.ready()
         old_uid = self.fleet()["metadata"]["uid"]
         old = json.loads((self.directory() / "run.json").read_text())
@@ -810,6 +812,20 @@ class EditTests(ControllerTest):
         self.rig.fleet = self.store.create(fresh, field_manager="helm")
         jobs = len(self.rig.kinds)
         self.work(controller)
+        return controller, old_uid, old, jobs
+
+    def reused_files(self) -> dict[str, bytes]:
+        """The bytes of every file the reused profile and calibrate attempts hold."""
+        found = {}
+        for stage in ("profile", "calibrate"):
+            attempt = self.directory() / self.record()["stages"][stage]["directory"]
+            for path in sorted(attempt.rglob("*")):
+                if path.is_file():
+                    found[str(path.relative_to(self.directory()))] = path.read_bytes()
+        return found
+
+    def test_a_fleet_made_again_reuses_the_profiles_and_calibration_it_names(self):
+        _, old_uid, old, jobs = self.made_again()
         self.assertEqual(self.condition(fleet_resource.READY)["status"], "True", self.status())
         ran = self.rig.kinds[jobs:]
         self.assertNotIn("profile", ran)
@@ -828,6 +844,38 @@ class EditTests(ControllerTest):
         self.assertIn(old_uid, self.status()["previousRuns"])
         self.assertIn("attest-capture", {e["stage"] for e in record["stages"].values()})
         self.assertIsNone(record["stages"]["attest-capture[engine-1]"]["reused"])
+
+    def test_reused_evidence_is_never_cleared_as_partial_output(self):
+        controller, _, old, _ = self.made_again()
+        copied = self.reused_files()
+        self.assertTrue(copied)
+        # A pass that runs preflight again, whose Job clears its own outputs first, leaves the
+        # copies alone.
+        self.edit({"slo": {"ttftS": "5"}})
+        jobs = len(self.rig.kinds)
+        self.work(controller)
+        self.assertIn("preflight", self.rig.kinds[jobs:])
+        self.assertEqual(self.reused_files(), copied)
+        # A controller that ended while it copied left the attempt running, with no Job: the
+        # next pass copies again into a new attempt instead of resuming into that directory.
+        record = run_record.read(self.directory())
+        first = record["stages"]["profile"]["directory"]
+        record["stages"]["profile"].update(
+            status=run_record.RUNNING, ended_at=None, outputs=[], products={}, reused=None
+        )
+        run_record.write(self.directory(), record)
+        self.edit({"slo": {"ttftS": "6"}})
+        jobs = len(self.rig.kinds)
+        self.work(controller)
+        self.assertNotIn("profile", self.rig.kinds[jobs:])
+        entry = self.record()["stages"]["profile"]
+        self.assertEqual((entry["status"], entry["attempt"]), (run_record.PASSED, 2))
+        self.assertEqual(entry["reused"]["run_id"], old["run_id"])
+        kept = {name: data for name, data in copied.items() if name.startswith(first + "/")}
+        self.assertTrue(kept)
+        for name, data in kept.items():
+            self.assertEqual((self.directory() / name).read_bytes(), data, name)
+        self.assertEqual(self.condition(fleet_resource.READY)["status"], "True", self.status())
 
     def test_a_reuse_source_is_kept_by_pruning(self):
         parent = self.state / "runs" / NAMESPACE
