@@ -44,6 +44,7 @@ from tests.deployment.kubernetes_cluster import (
     SERVICE,
     STATEFUL_SET,
     ApiError,
+    Exit,
     Kind,
     Rig,
     entry_of,
@@ -978,6 +979,21 @@ class EditTests(ControllerTest):
         fleet = (self.directory() / limits / "fleet.json").read_text()
         self.assertNotIn(old["run_id"], fleet)
         self.assertIn(f"/deploy/{record['run_id']}/{limits}/profiles.json", fleet)
+
+    def test_a_gate_that_failed_in_a_tool_names_its_error_in_the_stage_condition(self):
+        missing = "/narwhal-state/deploy/run/stages/calibrate/attempt-1/first-token.json"
+        self.rig.outcomes["state"] = Exit(
+            1,
+            f"cp: cannot stat '{missing}': No such file or directory\n"
+            "narwhal-gate: sh exited with status 1\n",
+        )
+        self.work(self.leader())
+        condition = self.condition(fleet_resource.stage_condition("fleet-limits"))
+        self.assertEqual(condition["reason"], "Failed")
+        self.assertIn(
+            f"cp: cannot stat '{missing}': No such file or directory (sh exited with status 1)",
+            condition["message"],
+        )
 
     def test_reused_evidence_is_never_cleared_as_partial_output(self):
         controller, _, old, _ = self.made_again()

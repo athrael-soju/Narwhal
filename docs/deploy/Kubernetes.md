@@ -250,7 +250,7 @@ The controller writes the status only when a condition or count changes. `status
 
 | `Stalled` reason | Cause | What clears it |
 | --- | --- | --- |
-| `StageFailed` | A stage failed or exceeded its time limit. The message names the stage instance and its failure, and ends `engines stopped for discovery; the fleet is not serving` when `discover` failed after it stopped the engines | An edit of the spec, or a new `requested-at` value |
+| `StageFailed` | A stage failed or exceeded its time limit. The message names the stage instance and its failure. For a gate Job whose shell stopped at a tool's error, such as `cp: cannot stat ...`, that is the tool's last error line from the Job log, up to 300 characters with credentials redacted, followed by `(sh exited with status <n>)`. The message ends `engines stopped for discovery; the fleet is not serving` when `discover` failed after it stopped the engines | An edit of the spec, or a new `requested-at` value |
 | `InputRefused` | An input is missing or malformed, or outside the cluster admin's allow-lists for model volumes and RuntimeClasses. The message names each problem | An edit that fixes it |
 | `SchemaStale` | The installed CRD holds another schema than the one the controller was built with | Upgrading `narwhal-crds` to the narwhal chart's version |
 | `AdmissionPolicyMissing` | The namespace's admission policy or its binding is missing, or the binding does not deny | Installing or upgrading the narwhal chart |

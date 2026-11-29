@@ -44,6 +44,7 @@ from tests.deployment.kubernetes_cluster import (
     SECRET,
     SERVICE,
     STATEFUL_SET,
+    Exit,
     Reject,
     Rig,
     Wait,
@@ -763,6 +764,27 @@ class KubernetesDeployTests(KubernetesTest):
         name = failed["metadata"]["name"]
         self.assertIn(("Job", name, "Background"), deletions(self.rig))
         self.assertEqual(self.record()["stages"]["engine-check[engine-1]"]["stale_jobs"], [])
+
+    def test_a_gate_that_failed_in_a_tool_names_the_tools_error_line(self):
+        missing = "/narwhal-state/deploy/run/stages/calibrate/attempt-1/x.json"
+        self.rig.outcomes["state"] = Exit(
+            1,
+            f"cp: cannot stat '{missing}': No such file or directory\n"
+            "curl: (7) Failed to connect: NARWHAL_ENGINE_API_KEY=key-from-the-secret\n"
+            "narwhal-file-gz state/fleet.json H4sI\n"
+            'narwhal-manifest {"state/fleet.json": {}}\n'
+            "narwhal-gate: sh exited with status 1\n",
+        )
+        code, result = self.deploy("run")
+        self.assertEqual(code, 1, result)
+        [error] = result["errors"]
+        self.assertIn(
+            "Failed to connect: NARWHAL_ENGINE_API_KEY=[REDACTED] (sh exited with status 1)",
+            error["message"],
+        )
+        code, result = self.deploy("status")
+        self.assertNotIn("key-from-the-secret", json.dumps(result))
+        self.assertIn("NARWHAL_ENGINE_API_KEY=[REDACTED]", json.dumps(result))
 
     def test_a_truncated_job_log_fails_its_stage(self):
         self.rig.truncate_kind = "prepare"
@@ -3435,6 +3457,30 @@ class FailureReportTests(unittest.TestCase):
             "sh exited with status 4",
         )
         self.assertIsNone(kubernetes_target.failure_cause("noise\n"))
+
+    def test_a_tool_that_failed_is_named_by_its_last_error_line_bounded(self):
+        output = (
+            "copying the calibration\n"
+            "cp: cannot stat '/narwhal-state/deploy/r/x.json': No such file or directory\n"
+            "narwhal-file-gz state/fleet.json H4sI\n"
+            'narwhal-manifest {"state/fleet.json": {}}\n'
+            "narwhal-gate: sh exited with status 1\n"
+        )
+        self.assertEqual(
+            kubernetes_target.failure_cause(output),
+            "cp: cannot stat '/narwhal-state/deploy/r/x.json': No such file or directory "
+            "(sh exited with status 1)",
+        )
+        long = "tar: error: " + "x" * 1000 + "\nnarwhal-gate: sh exited with status 2\n"
+        cause = kubernetes_target.failure_cause(long)
+        assert cause is not None
+        self.assertTrue(cause.endswith("... (sh exited with status 2)"), cause)
+        self.assertLessEqual(len(cause), kubernetes_target.TOOL_LINE_CHARS + 30)
+        secret = "wget: unable to fetch https://user:hunter2@host/x?token=abc\n"
+        cause = kubernetes_target.failure_cause(secret + "narwhal-gate: sh exited with status 1")
+        assert cause is not None
+        self.assertNotIn("hunter2", cause)
+        self.assertNotIn("abc", cause)
 
     def test_a_failed_profile_names_its_fit_error_not_the_wrappers_exit(self):
         # `narwhal-profile` names its failure first, then the gate returns its files.
