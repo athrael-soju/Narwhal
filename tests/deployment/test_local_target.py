@@ -26,6 +26,7 @@ from narwhal.dev import direct, downloads, launch, lifecycle, target
 from narwhal.dev.cli import RETIRED, main
 from narwhal.dev.template import _read_template
 
+from . import fleet_fixtures
 from .test_dev_direct import MODEL_BYTES, Simulated, free_port_base
 
 INSTALLED = "direct-ernie45-03b-v1.json"
@@ -388,6 +389,68 @@ class LocalRunTests(LocalFleet):
         code, result = self.deploy("down", "--delete")
         self.assertEqual((code, result["data"]["status"]), (0, "removed"), result)
         self.assertFalse(self.run_dir.exists())
+
+    def test_down_delete_removes_a_run_directory_that_init_wrote(self):
+        self.write()
+        (self.run_dir / "assets").mkdir()
+        (self.run_dir / "assets" / "model.gguf").write_bytes(MODEL_BYTES)
+        code, result = self.deploy("down", "--delete")
+        self.assertEqual((code, result["data"]["status"]), (0, "removed"), result)
+        self.assertFalse(self.run_dir.exists())
+
+    def foreign_config(self, document):
+        """A `config` directory as the SSH and Kubernetes pages have init write it."""
+        config = self.folder / "config"
+        config.mkdir()
+        (config / target.FLEET_FILE).write_text(yaml.safe_dump(document))
+        (config / "fleet.secrets").write_text("NARWHAL_ROUTER_TOKEN=secret\n")
+        (config / "ssh.known_hosts").write_text("h1 ssh-ed25519 AAAA\n")
+        return config, sorted(path.name for path in config.iterdir())
+
+    def test_down_delete_refuses_a_directory_with_another_targets_fleet_file(self):
+        ssh = fleet_fixtures.fleet()
+        ssh["spec"]["ssh"] = fleet_fixtures.ssh_section()
+        for name, document, field in (
+            ("ssh", ssh, "spec.ssh"),
+            ("kubernetes", fleet_fixtures.fleet(), "spec.images"),
+        ):
+            with self.subTest(target=name):
+                config, held = self.foreign_config(document)
+                code, result = run_cli(
+                    "deploy", "down", "--target", "local", "--run", str(config), "--delete"
+                )
+                self.assertEqual(code, 4, result)
+                message = result["errors"][0]["message"]
+                self.assertIn(f"it sets {field}, which the local target does not use", message)
+                self.assertIn("was not deleted", message)
+                self.assertEqual(sorted(path.name for path in config.iterdir()), held)
+                for path in config.iterdir():
+                    path.unlink()
+                config.rmdir()
+
+    def test_down_delete_refuses_a_run_directory_holding_files_init_did_not_write(self):
+        self.write()
+        (self.run_dir / "fleet.secrets").write_text("NARWHAL_ROUTER_TOKEN=secret\n")
+        (self.run_dir / "notes").mkdir()
+        code, result = self.deploy("down", "--delete")
+        self.assertEqual(code, 4, result)
+        self.assertIn(
+            "holds fleet.secrets, notes, which narwhal deploy init --target local did not write",
+            result["errors"][0]["message"],
+        )
+        self.assertEqual(
+            sorted(path.name for path in self.run_dir.iterdir()),
+            ["fleet.secrets", target.FLEET_FILE, "notes"],
+        )
+
+    def test_down_delete_refuses_a_prepared_directory_with_another_targets_fleet_file(self):
+        ssh = fleet_fixtures.fleet()
+        ssh["spec"]["ssh"] = fleet_fixtures.ssh_section()
+        (self.run_dir / target.FLEET_FILE).write_text(yaml.safe_dump(ssh))
+        (self.run_dir / "instance.json").write_text("{}")
+        with self.assertRaisesRegex(ValueError, "it sets spec.ssh"):
+            target.down(self.run_dir, delete=True)
+        self.assertTrue((self.run_dir / "instance.json").is_file())
 
 
 class RetiredDevCommandTests(unittest.TestCase):
