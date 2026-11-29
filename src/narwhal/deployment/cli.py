@@ -1,5 +1,5 @@
-"""`narwhal deploy`: discover, reach, package and install a fleet on SSH hosts, or apply and
-follow a Kubernetes cluster's `NarwhalFleet`."""
+"""`narwhal deploy`: discover, reach, package and install a fleet on SSH hosts, apply and
+follow a Kubernetes cluster's `NarwhalFleet`, or run a fleet on this workstation."""
 
 from __future__ import annotations
 
@@ -12,11 +12,13 @@ import re
 import sys
 import uuid
 from collections.abc import Mapping, Sequence
+from importlib import metadata
 from pathlib import Path
 from typing import Any
 
 from .. import command_results as results
 from ..cli_errors import failure
+from ..dev import target as local_target
 from ..observability.stack.start.stack import compose_problem
 from . import (
     cache_groups,
@@ -32,6 +34,7 @@ from . import (
     kubernetes_target,
     remote,
     run_record,
+    stages,
     supervision,
 )
 from . import deploy as stage_run
@@ -63,7 +66,9 @@ DESCRIPTIONS = {
     "init": "Inspect the SSH hosts read-only, or read the cluster's nodes, and the model's "
     "config.json with --model, and write a commented NarwhalFleet with every value they give and "
     "a CHANGE-ME placeholder for each value they do not, ready for plan once each is set, with a "
-    "generated router token, and engine key with --engine-key, in a secrets file beside it.",
+    "generated router token, and engine key with --engine-key, in a secrets file beside it. With "
+    "--target local, write a NarwhalFleet that names a dev template into the run directory and "
+    "download the engine build, model and tokenizer files the template pins.",
     "plan": "Check every deployment input and each host's systemd user manager, then print "
     "each stage up to the monitoring stack, or the capacity trial with --trial, and whether run "
     "would run or skip it, and why.",
@@ -104,6 +109,11 @@ FILE_ACTIONS = tuple(
     name for name in DESCRIPTIONS if name not in ("init", "cache-groups", "convert-env")
 )
 # The subcommands run alone after discover, which read the variables it derived.
+# The stage commands, which also run a fleet on this workstation with --target local, from the
+# fleet file init writes into the run directory.
+STAGE_ACTIONS = ("plan", "run", "status", "down")
+LOCAL_RUN = local_target.DEFAULT_RUN
+LOCAL_FLEET = local_target.FLEET_FILE
 # The stage commands that, on Kubernetes, attach to the fleet the cluster already holds, which
 # Helm, kubectl or a GitOps tool may have applied, so they need no fleet file there.
 ATTACH_ACTIONS = ("status", "down")
@@ -168,13 +178,18 @@ def add_commands(commands: Any) -> None:
             action.add_argument(
                 "--fleet",
                 type=Path,
-                required=not attaches,
+                required=name not in STAGE_ACTIONS,
                 metavar="FILE",
                 help=f"the fleet file: a {fleet_resource.KIND} manifest in YAML, such as "
                 "init or convert-env writes"
                 + (
                     "; with --target kubernetes, optional, since the cluster holds the fleet"
                     if attaches
+                    else ""
+                )
+                + (
+                    f"; with --target local, {LOCAL_FLEET} in the run directory by default"
+                    if name in STAGE_ACTIONS
                     else ""
                 ),
             )
@@ -215,17 +230,24 @@ def add_commands(commands: Any) -> None:
             action.add_argument(
                 "--run",
                 type=Path,
-                required=True,
-                help="run directory that holds the run record; run creates it",
+                help="run directory that holds the run record; run creates it (required, but "
+                f"{LOCAL_RUN} by default with --target local)",
             )
             action.add_argument(
                 "--target",
-                choices=("ssh", "kubernetes"),
+                choices=("ssh", "kubernetes", "local"),
                 default="ssh",
-                help="where the fleet runs: SSH hosts, or a Kubernetes cluster, whose "
-                "NarwhalFleet the run applies and whose controller it follows (default: "
-                "%(default)s)",
+                help="where the fleet runs: SSH hosts, a Kubernetes cluster, whose "
+                "NarwhalFleet the run applies and whose controller it follows, or this "
+                "workstation, from a dev template (default: %(default)s)",
             )
+            if name == "run":
+                action.add_argument(
+                    "--alongside",
+                    action="store_true",
+                    help="with --target local, start this fleet while another local fleet is "
+                    "up; each fleet takes its own memory",
+                )
             if name in ("run", "down"):
                 action.add_argument(
                     "--timeout",
@@ -239,7 +261,8 @@ def add_commands(commands: Any) -> None:
                 action.add_argument(
                     "--delete",
                     action="store_true",
-                    help="with --target kubernetes, delete the NarwhalFleet once it stopped",
+                    help="with --target kubernetes, delete the NarwhalFleet once it stopped; "
+                    "with --target local, delete the run directory with its downloads and logs",
                 )
             if name == "plan":
                 action.add_argument(
@@ -372,17 +395,48 @@ def add_commands(commands: Any) -> None:
 def _init_options(action: argparse.ArgumentParser) -> None:
     action.add_argument(
         "--target",
-        choices=("ssh", "kubernetes"),
+        choices=("ssh", "kubernetes", "local"),
         required=True,
-        help="where the fleet runs: SSH hosts, which init inspects read-only, or a Kubernetes "
-        "cluster, whose Node objects it reads",
+        help="where the fleet runs: SSH hosts, which init inspects read-only, a Kubernetes "
+        "cluster, whose Node objects it reads, or this workstation",
     )
     action.add_argument(
         "--out",
         type=Path,
-        required=True,
         help="the NarwhalFleet file to write; init also writes FILE's -secrets file beside it, "
-        "and refuses to overwrite either",
+        "and refuses to overwrite either (required with --target ssh or kubernetes)",
+    )
+    action.add_argument(
+        "--run",
+        type=Path,
+        help=f"with --target local, the run directory to write {LOCAL_FLEET} and the downloads "
+        f"into (default: {LOCAL_RUN})",
+    )
+    action.add_argument(
+        "--template",
+        metavar="NAME",
+        help="with --target local, the installed dev template, by file name, or a template "
+        "file's path (default: direct-ernie45-03b-v1.json)",
+    )
+    action.add_argument(
+        "--engine-count",
+        type=int,
+        metavar="N",
+        help="with --target local, engines, 2 to 8, written as spec.local.engineCount "
+        "(default: the template's)",
+    )
+    action.add_argument(
+        "--port-base",
+        type=int,
+        metavar="PORT",
+        help="with --target local, the router's port, written as spec.local.portBase "
+        "(default: the template's, 18000 in the installed templates)",
+    )
+    action.add_argument(
+        "--accelerator",
+        metavar="BUILD",
+        help="with --target local and a template whose engines start directly, the engine "
+        "build to download: auto, none for the CPU, or a build the template pins (default: auto)",
     )
     action.add_argument(
         "--hosts",
@@ -410,7 +464,8 @@ def _init_options(action: argparse.ArgumentParser) -> None:
         metavar="PATH",
         help="the model directory, or its config.json, on the workstation, or with --target "
         "ssh on the engine hosts; init reads the context length from it and names the served "
-        "model after the directory",
+        "model after the directory. With --target local, the GGUF file or checkpoint directory "
+        "matching the template's checksums, written as spec.local.model",
     )
     action.add_argument(
         "--engine-key",
@@ -432,6 +487,19 @@ def _init_options(action: argparse.ArgumentParser) -> None:
 
 
 def _init(args: argparse.Namespace, env: dict[str, str]) -> int:
+    local = [
+        option
+        for option in ("run", "template", "engine_count", "port_base", "accelerator")
+        if getattr(args, option) is not None
+    ]
+    if local:
+        _invalid(
+            [f"--{option.replace('_', '-')} applies to --target local only" for option in local]
+        )
+        return 2
+    if args.out is None:
+        _invalid(["--out: name the NarwhalFleet file to write"])
+        return 2
     if args.target == "ssh":
         refused = []
         if args.namespace:
@@ -1063,6 +1131,197 @@ def _down(args: argparse.Namespace, env: dict[str, str]) -> int:
     return 0
 
 
+# `init`, `plan`, `run`, `status` and `down` on this workstation: the dev runtime runs the
+# stage graph of a dev template in this process, in a run directory that is its instance.
+
+
+def _local(args: argparse.Namespace) -> int:
+    """One stage command, or init, with --target local."""
+    directory = (args.run or LOCAL_RUN).expanduser().absolute()
+    try:
+        if args.action == "init":
+            return _local_init(args, directory)
+        if args.action in ("plan", "run"):
+            path = (args.fleet or directory / LOCAL_FLEET).expanduser().absolute()
+            results.add_artifact("fleet", path)
+            fleet = local_target.load(path)
+            return (_local_plan if args.action == "plan" else _local_run)(args, fleet, directory)
+        if args.action == "status":
+            return _local_status(directory)
+        return _local_down(args, directory)
+    except stage_run.InputError as error:
+        _invalid(error.problems)
+        return 2
+    except metadata.PackageNotFoundError as error:
+        results.record_error("runtime_package_missing", str(error), stage="runtime-package")
+        results.set_status("invalid_input")
+        print(f"narwhal: deploy {args.action}: runtime package missing: {error}", file=sys.stderr)
+        return 2
+
+
+def _local_init(args: argparse.Namespace, directory: Path) -> int:
+    refused = [
+        f"--{option.replace('_', '-')} does not apply to --target local"
+        for option in ("out", "hosts", "known_hosts", "jump", "engine_key", "backend", "namespace")
+        if getattr(args, option)
+    ]
+    if refused:
+        _invalid(refused)
+        return 2
+    fields: dict[str, Any] = {}
+    for option, field in (
+        ("engine_count", "engineCount"),
+        ("port_base", "portBase"),
+        ("accelerator", "accelerator"),
+        ("model", "model"),
+    ):
+        if getattr(args, option) is not None:
+            fields[field] = getattr(args, option)
+    if "model" in fields:
+        fields["model"] = str(Path(fields["model"]).expanduser().absolute())
+    template = args.template
+    if template is not None and "/" in template:
+        # A template file named on the command line is the caller's, not the run directory's.
+        template = str(Path(template).expanduser().absolute())
+    results.add_artifact("fleet", directory / LOCAL_FLEET)
+    written = local_target.init(directory, template_name=template, local=fields)
+    results.set_data(written)
+    verb = "Wrote" if written["status"] == "written" else "Kept"
+    print(f"{verb} {written['fleet']}: template {written['template']}")
+    for name in written["downloaded"]:
+        print(f"  downloaded {name}")
+    run = "" if directory == LOCAL_RUN.absolute() else f" --run {directory}"
+    print(f"Then: narwhal deploy plan --target local{run}")
+    return 0
+
+
+def _local_plan(args: argparse.Namespace, fleet: Any, directory: Path) -> int:
+    planned = local_target.plan(fleet, directory)
+    notes: list[str] = []
+    if planned.result is not None:
+        rows = _decisions(planned.result.decisions)
+        notes.extend(planned.result.notes)
+    else:
+        reason = (
+            "no fleet is up, so run starts a new one"
+            if planned.instance == "reused"
+            else f"run writes the instance from {fleet.path} first"
+        )
+        rows = []
+        for stage in planned.stages:
+            rows.append({"stage": stage, "runs": True, "reasons": [reason]})
+            print(f"{stage}: runs; {reason}")
+    if planned.instance != "reused":
+        notes.append(
+            "run downloads the files the template pins that the run directory and the Hugging "
+            "Face cache lack, then checks the host against the template"
+        )
+    for note in notes:
+        print(f"Note: {note}")
+    results.set_data(
+        {
+            "run": str(directory),
+            "fleet": str(fleet.path),
+            "instance": planned.instance,
+            "stages": rows,
+            "hosts": {},
+            "notes": notes,
+        }
+    )
+    if planned.problems:
+        for problem in planned.problems:
+            results.record_error("gate_failed", problem, stage="plan")
+            print(f"narwhal: deploy plan: {problem}", file=sys.stderr)
+        results.set_status("failed_gate")
+        return 1
+    return 0
+
+
+def _local_run(args: argparse.Namespace, fleet: Any, directory: Path) -> int:
+    try:
+        result = local_target.run(fleet, directory, alongside=args.alongside)
+    except Exception as error:
+        # The dev runtime names the graph stage a run failed at.
+        stage = getattr(error, "run_stage", None)
+        if not isinstance(stage, str):
+            raise
+        # The verify stage's routed checks are the run's gate; any other stage failed to act.
+        gate = stage == "verify" and not isinstance(error, stages.StageTimeout)
+        status, code = ("failed_gate", "gate_failed") if gate else ("error", "operation_failed")
+        context = None
+        if isinstance(error, stages.StageTimeout):
+            # The helper that ran out of time, and the evidence its cleanup kept.
+            code, context = "stage_timeout", {"helper": error.stage, **error.context}
+        results.set_data({"run": str(directory), "failed_stage": stage})
+        results.record_error(code, str(error) or type(error).__name__, stage=stage, context=context)
+        results.set_status(status)
+        print(f"narwhal: deploy run: {stage} failed: {error}", file=sys.stderr)
+        print(
+            "Recovery: repair the cause and run again; run resumes at that stage",
+            file=sys.stderr,
+        )
+        return 1 if gate else 4
+    results.add_artifact(
+        "run_record", Path(result["run"]) / local_target.launch.RECORD / run_record.RECORD
+    )
+    results.set_data({**result, "fleet": str(fleet.path)})
+    for name in result["downloaded"]:
+        print(f"downloaded {name}")
+    print(f"The fleet is ready at {result['router']}; run {result['run']}.")
+    return 0
+
+
+def _local_status(directory: Path) -> int:
+    found = local_target.status(directory)
+    record = found.pop("record")
+    checks = found.pop("checks")
+    print(f"{directory}: {found['status']}")
+    for problem in found.get("problems", []):
+        print(f"  {problem}")
+    rows: list[dict[str, Any]] = []
+    stopped: list[dict[str, Any]] = []
+    if record is not None:
+        rows, stopped = _stage_rows(
+            record, Path(found["run"]) / local_target.launch.RECORD, stage_run
+        )
+    live = _live_rows(checks)
+    results.set_data(
+        {
+            **found,
+            "state": found["status"],
+            # The run directory, and the directory of the fleet generation it runs.
+            "run": str(directory),
+            "generation": found.get("run"),
+            "run_id": record["run_id"] if record else None,
+            "stages": rows,
+            "live": live,
+        }
+    )
+    if stopped and found["status"] != "stopped":
+        _stopped_stages(stopped)
+        return 1
+    if found["status"] == "degraded":
+        results.set_status("degraded")
+        return 3
+    return 0
+
+
+def _local_down(args: argparse.Namespace, directory: Path) -> int:
+    try:
+        found = local_target.down(directory, delete=args.delete)
+    except ValueError as error:
+        results.record_error("operation_failed", str(error), stage="down")
+        results.set_status("error")
+        results.set_data({"run": str(directory)})
+        print(f"narwhal: deploy down: {error}", file=sys.stderr)
+        return 4
+    for name in found["stopped"]:
+        print(f"{name}: stopped")
+    print(f"{directory}: {found['status']}")
+    results.set_data({**found, "run": str(directory)})
+    return 0
+
+
 # `plan`, `run`, `status` and `down` on a Kubernetes cluster: the fleet controller runs the
 # stage graph, and the workstation applies the NarwhalFleet, follows it and copies evidence.
 
@@ -1559,6 +1818,16 @@ STAGE_COMMANDS: dict[str, Any] = {"plan": _plan, "run": _run, "status": _status,
 
 def _check_options(args: argparse.Namespace) -> None:
     """Refuse the options of another target."""
+    if args.target == "local":
+        for option in ("timeout", "namespace", "until", "trial", "model", "reuse_from"):
+            if getattr(args, option, None):
+                name = option.replace("_", "-")
+                raise ValueError(f"--{name} does not apply to --target local")
+        return
+    if args.run is None:
+        raise ValueError("--run: name the run directory that holds the run record")
+    if getattr(args, "alongside", False):
+        raise ValueError("--alongside starts a fleet beside another; use it with --target local")
     if args.action in ("plan", "run"):
         _check_trial(args)
     if args.target != "kubernetes":
@@ -1612,6 +1881,9 @@ def _environment(args: argparse.Namespace, environ: Mapping[str, str]) -> dict[s
         env[kubernetes_target.NAMESPACE] = namespace
         return env
     if args.action in FILE_ACTIONS:
+        if args.fleet is None:
+            _invalid([f"--fleet: name the fleet file, a {fleet_resource.KIND} in YAML"])
+            return None
         try:
             loaded = fleet_spec.load(args.fleet, target=target, environ=environ)
             args.fleet_document = loaded.document
@@ -1673,7 +1945,13 @@ def _dispatch(args: argparse.Namespace, environ: Mapping[str, str]) -> int:
     if args.action == "convert-env":
         return _convert(args)
     if args.action in STAGE_COMMANDS:
-        _check_options(args)
+        try:
+            _check_options(args)
+        except ValueError as error:
+            _invalid([str(error)])
+            return 2
+    if getattr(args, "target", None) == "local" and args.action in (*STAGE_COMMANDS, "init"):
+        return _local(args)
     found = _environment(args, environ)
     if found is None:
         return 2

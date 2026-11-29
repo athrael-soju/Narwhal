@@ -186,7 +186,7 @@ Each area of the Python package lives in one package or module:
 | Fleet preflight and KV transfer checks                                              | `diagnostics/`                                        |
 | Prometheus metrics and request journals                                             | `observability/`                                      |
 | Config models, JSON loading, validation, and serialization                          | `config/`                                             |
-| Narwhal dev templates and the local instance lifecycle                              | `dev/`                                                |
+| Dev templates, the `narwhal deploy --target local` fleet, and `narwhal dev ask`, `watch` and `demo` | `dev/` |
 | Engine launch plans and checks, stage runs, process supervision, attestation capture, and `narwhal deploy` | `deployment/` |
 | `narwhal fleet`: the router pair client, the fleet actions and their action log    | `fleet/`                                              |
 | Engine backend registry and backend implementations                                 | `backends/`, `backends/<name>/`                       |
@@ -257,7 +257,7 @@ Import each name from the subpackage module that defines it.
 | `observability/metrics/render.py`                                            | Section order of the metrics document                                    |
 | `deployment/graph.py`                                                        | Stage graphs: stages, facts and rerun rules                              |
 | `deployment/deploy_graph.py`                                                 | The fleet deployment stage graph                                         |
-| `deployment/dev_graph.py`                                                    | The `narwhal dev up` stage graphs                                        |
+| `deployment/dev_graph.py`                                                    | The `narwhal deploy --target local` stage graphs                         |
 | `deployment/run_record.py`                                                   | Run record contract and the run directory lock                           |
 | `deployment/runner.py`                                                       | Stage runner: skips, reruns, attempts and cancellation                   |
 | `deployment/hosts.py`                                                        | Host inventory, SSH with pinned host keys, and remote command time limits |

@@ -1,5 +1,5 @@
 ---
-description: Launch and verify four Qwen3.5-0.8B engines on one RTX 5090 with Narwhal dev.
+description: Launch and verify four Qwen3.5-0.8B engines on one RTX 5090 with narwhal deploy --target local.
 ---
 
 # RTX 5090 reference for Narwhal dev
@@ -19,7 +19,7 @@ The reference runs with these settings:
 | Active sequences per engine | 4 |
 | vLLM memory fraction per engine | 0.1 |
 | Device share for all four engines | Up to 0.5 |
-| Free VRAM required by `narwhal dev init` | Half the total VRAM plus 2,048 MiB |
+| Free VRAM required by `narwhal deploy run --target local` | Half the total VRAM plus 2,048 MiB |
 
 ## Selecting the RTX 5090 template
 
@@ -43,18 +43,23 @@ The template pins:
 
 1. Run `ip -brief -4 address`.
 2. Find the Linux network interface that carries a single IPv4 address.
-3. Replace `eth0` with that interface name in these commands:
+3. Write the fleet file:
 
     ```bash
-    narwhal dev init --interface eth0 --template runs/rtx5090-template.json
-    narwhal dev up
-    narwhal dev verify
-    narwhal dev status
+    narwhal deploy init --target local --template runs/rtx5090-template.json
     ```
 
-`up` profiles the engines and starts the router. `verify` checks the 12 eligible directed KV transfers and one routed arithmetic request, and reports `ready`.
+4. When the interface is not `eth0`, add `interface: <name>` under `spec.local` in `runs/dev/fleet.yaml`.
+5. Start the fleet and check it:
 
-Run later lifecycle commands in the virtual environment that ran `init`.
+    ```bash
+    narwhal deploy run --target local
+    narwhal deploy status --target local
+    ```
+
+`run` profiles the engines, starts the router and ends with the `verify` stage, which checks the 12 eligible directed KV transfers and one routed arithmetic request. `run` then reports `ready`.
+
+Run later commands in the virtual environment that ran `run` first.
 
 Default ports:
 
@@ -65,7 +70,7 @@ Default ports:
 | Attestation | 18201 and up |
 | NIXL side channel | 5701 and up |
 
-[`narwhal dev init --port-base` and `--instance`](../cli/Dev.md#options) select another port layout or instance.
+`spec.local.portBase` in the fleet file selects another [port layout](../cli/Dev.md#ports), and `--run` another run directory.
 
 Send a routed chat completion:
 
@@ -85,17 +90,17 @@ The `role_cycle` in the reference template fixes the token pool, random seeds, a
 
 Replay prerequisites:
 
-- a verified instance that starts with two prefill and two decode engines (2P:2D)
+- a `ready` fleet that starts with two prefill and two decode engines (2P:2D)
 - an active role controller
 - the matching Narwhal checkout as the working directory
-- the instance's virtual environment as the active environment
+- the fleet's virtual environment as the active environment
 
-Run the replay and stop the instance:
+Run the replay and stop the fleet:
 
 ```bash
-python -m tools.measurement.dev_cycle --instance runs/dev --dry-run
-python -m tools.measurement.dev_cycle --instance runs/dev
-narwhal dev down --instance runs/dev
+python -m tools.measurement.dev_cycle --run runs/dev --dry-run
+python -m tools.measurement.dev_cycle --run runs/dev
+narwhal deploy down --target local --run runs/dev
 ```
 
 The replay moves through the split sequence 2P:2D, 1P:3D, 2P:2D, 3P:1D, 2P:2D and takes about two minutes. It runs three phases:
@@ -112,7 +117,7 @@ The replay passes when:
 - every Decode and Prefill steady request meets the template's time to first token (TTFT) and time per output token (TPOT) budgets
 - every Prefill burst request completes or returns an HTTP 429 response that cites the TTFT budget
 
-The replay writes its records to a `cycle-*` directory beneath the instance. `--out DIR` writes them to `DIR`, a fresh directory.
+The replay writes its records to a `cycle-*` directory in the run directory. `--out DIR` writes them to `DIR`, a fresh directory.
 
 `summary.json` holds the observed splits, per-phase latency, and the acceptance result. Its `grafana_range` holds timestamps for the dashboard's `from` and `to` URL parameters. The other record files hold the template, effective fleet, source hashes, request rows, and router state.
 
@@ -154,10 +159,10 @@ The reference template sets these profiling, SLO and role-control values:
 | Demand window for ordinary moves | 30 seconds |
 | Confirmations for ordinary moves | 3 |
 
-Fill one 30-second demand window with representative traffic between `verify` and any assessment of role changes.
+Fill one 30-second demand window with representative traffic between `run` reporting `ready` and any assessment of role changes.
 
 To change the engine count, model, context length, or memory fractions:
 
-1. Edit the exported `runs/rtx5090-template.json`.
-2. Initialize a fresh instance from that file.
-3. Run `up` and `verify` on the target GPU.
+1. Run `narwhal deploy down --target local`.
+2. For the engine count or the memory fractions, set `spec.local.engineCount` or `spec.local.memory` in `runs/dev/fleet.yaml`. For the model or the context length, edit the exported `runs/rtx5090-template.json` and set `spec.local.templateSha256` to its new SHA-256, which `plan` and `run` name when they refuse the old one.
+3. Run `narwhal deploy run --target local` on the target GPU.

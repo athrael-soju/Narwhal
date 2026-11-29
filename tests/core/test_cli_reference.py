@@ -124,6 +124,9 @@ class CliReferenceTests(unittest.TestCase):
                             self.assertTrue(child.description)
                             if command == "narwhal-engine":
                                 self.assertRegex(child.description, r"container|native")
+                            elif child.description.startswith("Retired."):
+                                # A retired narwhal dev subcommand names its replacement.
+                                self.assertIn("narwhal deploy", child.description)
                             elif name in {"init", "up", "verify", "status", "down"}:
                                 self.assertRegex(
                                     child.description,

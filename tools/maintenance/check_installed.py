@@ -112,7 +112,8 @@ def check_command_results():
         (["narwhal-check", "--unknown-option"], 2, "invalid_input"),
         (["narwhal-profile"], 2, "invalid_input"),
         (["narwhal-engine", "check", "--run", "missing-instance"], 2, "invalid_input"),
-        (["narwhal", "dev", "status", "--instance", "missing-instance"], 2, "invalid_input"),
+        (["narwhal", "dev", "ask", "--run", "missing-run", "hello"], 2, "invalid_input"),
+        (["narwhal", "dev", "up"], 2, "invalid_input"),
     ]
     for argv, code, status in cases:
         completed = subprocess.run(
@@ -387,18 +388,23 @@ def main(argv=None):
     ):
         packaged = importlib.resources.files("narwhal.dev").joinpath(name)
         assert packaged.read_bytes() == (args.source_root / "src/narwhal/dev" / name).read_bytes()
-    for command in ("init", "up", "verify", "status", "down"):
-        subprocess.run(
-            ["narwhal", "dev", command, "--help"], check=True, timeout=30, capture_output=True
-        )
+    for command in (["dev", "ask"], ["dev", "watch"], ["dev", "demo"], ["deploy", "run"]):
+        subprocess.run(["narwhal", *command, "--help"], check=True, timeout=30, capture_output=True)
     with tempfile.TemporaryDirectory() as folder:
         result = subprocess.run(
-            ["narwhal", "dev", "status", "--instance", str(Path(folder) / "missing")],
+            ["narwhal", "dev", "ask", "--run", str(Path(folder) / "missing"), "hello"],
             capture_output=True,
             text=True,
             timeout=30,
         )
-        assert result.returncode == 2 and "no instance here" in result.stderr
+        assert result.returncode == 2 and "no fleet here" in result.stderr
+        result = subprocess.run(
+            ["narwhal", "deploy", "status", "--target", "local", "--run", folder],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert result.returncode == 0 and "stopped" in result.stdout
     for module in ("narwhal.benchmarking", "narwhal.diagnostics.qualification", "narwhal.fleet"):
         assert importlib.util.find_spec(module) is None, module
     check_offline_config()

@@ -1,9 +1,10 @@
-"""`narwhal dev up` as stages of the dev stage graphs, run by the deployment stage runner.
+"""`narwhal deploy run --target local` as stages of the dev stage graphs, run by the deployment
+stage runner.
 
-Each `up` run directory holds the runner's own directory, `launch`, beside the files of the
-running fleet: the router's fleet file, its journal and state, and the memory samples. A stage
-that passes keeps the processes it started, and a stage that fails or is interrupted stops
-them first, so the next `up` resumes at the stage that did not pass.
+Each run directory of an instance holds the runner's own directory, `launch`, beside the files
+of the running fleet: the router's fleet file, its journal and state, and the memory samples. A
+stage that passes keeps the processes it started, and a stage that fails or is interrupted stops
+them first, so the next run resumes at the stage that did not pass.
 """
 
 from __future__ import annotations
@@ -24,6 +25,8 @@ from urllib.parse import urlsplit
 import httpx
 
 from narwhal import provenance
+from narwhal.backends import DEFAULT_BACKEND
+from narwhal.backends import load as load_backend
 from narwhal.config import FleetConfig
 from narwhal.deployment import native_engine
 from narwhal.deployment.attestation_contract.capture import PUBLISHED, published_attempt
@@ -41,10 +44,12 @@ from narwhal.deployment.run_record import key
 from narwhal.deployment.runner import (
     HelpersSurvived,
     Input,
+    LiveCheck,
     Outcome,
     RunCancelled,
     RunLocked,
     Runner,
+    RunResult,
     StageContext,
     StageFailed,
     StaticTopology,
@@ -59,14 +64,20 @@ from narwhal.serving.control_token import ROUTER_TOKEN_ENV, token_problem
 from . import direct, lifecycle
 from .template import _check_free_ports, starts_directly
 
-# The runner's directory inside an `up` run directory.
+# The runner's directory inside an instance's run directory.
 RECORD = "launch"
+# The fields of a recorded process identity.
+_IDENTITY = ("pid", "boot_id", "start_ticks")
 # Discarded requests each engine on its own GPU serves in each role before profiling.
 WARMUP_REQUESTS = 8
 # How long a started sidecar or router has to answer its health route.
 HEALTH_SECONDS = 30
 # How long a router of directly started engines has to report itself ready.
 READY_TIMEOUT_S = 60
+# How long the verify stage waits for each routed request.
+VERIFY_TIMEOUT_S = 120.0
+# The routed request that verifies engines that start directly: any text passes.
+DIRECT_VERIFY_BODY = {"prompt": "The capital of France is", "max_tokens": 8, "temperature": 0}
 SUPERVISOR = ProcessGroups()
 
 
@@ -231,13 +242,14 @@ class _Launch:
     def graph(self) -> StageGraph:
         return DIRECT_GRAPH if self.direct else LAUNCHED_GRAPH
 
-    def execute(self) -> None:
+    def runner(self) -> Runner:
         actions: dict[str, Callable[[StageContext], Outcome | None]] = (
             {
                 "package": self.package,
                 "engine-start": self.start_direct_engines,
                 "profile": self.profile_direct,
                 "router-start": self.start_router,
+                "verify": self.verify,
             }
             if self.direct
             else {
@@ -250,18 +262,20 @@ class _Launch:
                 "finalize-fleet": self.finalize,
                 "profile": self.profile,
                 "router-start": self.start_router,
+                "verify": self.verify,
             }
         )
         probes = {
             "engine_identity": self.engines_running,
             "router_identity": self.process_running,
+            "verification": self.verification_holds,
             **(
                 {}
                 if self.direct
                 else {"launch": self.launch_usable, "sidecar_identity": self.process_running}
             ),
         }
-        runner = Runner(
+        return Runner(
             self.graph,
             self.run / RECORD,
             target="dev",
@@ -270,14 +284,19 @@ class _Launch:
             topology=StaticTopology({ENGINE: self.engines}),
             probes=probes,
         )
+
+    def execute(self) -> None:
+        runner = self.runner()
         try:
             result = runner.run(self.inputs())
         except (StageFailed, RunCancelled) as error:
             _report_stale(error.stale_lock)
-            # The stage's own error is what `up` reports; the run record keeps the stage.
+            # The stage's own error is what the run reports, naming the stage it failed in.
             cause = error.__cause__
             if cause is None:
                 raise
+            with contextlib.suppress(AttributeError):
+                setattr(cause, "run_stage", error.key)  # noqa: B010 - any exception type
             raise cause from cause.__cause__
         except (HelpersSurvived, RunLocked) as error:
             _report_stale(getattr(error, "stale_lock", None))
@@ -322,6 +341,17 @@ class _Launch:
 
     def process_running(self, instance: str, recorded: Any) -> Any:
         return recorded if _running(recorded) else None
+
+    def verification_holds(self, instance: str, recorded: Any) -> Any:
+        """A verification holds while its router runs, answers `/ready` and its evidence stays."""
+        if not _running(recorded["router"]) or not Path(recorded["evidence"]).is_dir():
+            return None
+        try:
+            with httpx.Client(timeout=5, trust_env=False) as client:
+                ready = client.get(self.config["router_url"] + "/ready").status_code == 200
+        except httpx.HTTPError:
+            ready = False
+        return recorded if ready else None
 
     def engines_running(self, instance: str, recorded: Any) -> Any:
         return recorded if all(map(_running, recorded.values())) else None
@@ -426,7 +456,8 @@ class _Launch:
     def package(self, context: StageContext) -> None:
         """Write the run's fleet file and, for launched engines, each engine's launch record."""
         fleet = lifecycle.read(self.root / "fleet.json")
-        fleet["recovery"] = {"state_path": str(self.run / "router-state.json")}
+        # The fleet file's recovery settings stay; the router keeps its state in the run.
+        fleet.setdefault("recovery", {})["state_path"] = str(self.run / "router-state.json")
         if not self.direct:
             fleet.pop("engine_contract", None)
             variable = _key_variable(fleet)
@@ -474,6 +505,88 @@ class _Launch:
         return Outcome(
             {"router_identity": dict(outcome.processes[0])}, outcome.processes, outcome.live
         )
+
+    def verify(self, context: StageContext) -> Outcome:
+        """Check the running fleet with routed requests, and keep the evidence in the attempt."""
+        evidence = context.directory
+        fleet = lifecycle.read(self.run / "fleet.json")
+        router = self.config["router_url"]
+        with httpx.Client(timeout=VERIFY_TIMEOUT_S, trust_env=False) as client:
+            if self.direct:
+                client.get(router + "/ready").raise_for_status()
+                reply = client.post(
+                    router + "/v1/completions", json={"model": fleet["model"], **DIRECT_VERIFY_BODY}
+                )
+                reply.raise_for_status()
+                choices = reply.json().get("choices")
+                text = choices[0].get("text") if isinstance(choices, list) and choices else None
+                if not isinstance(text, str) or not text.strip():
+                    raise ValueError("the routed request returned no text")
+                lifecycle.write(evidence / "routed.json", {"reply": text, "time": time.time()})
+            else:
+                lifecycle._run(
+                    evidence,
+                    "narwhal.diagnostics.check.cli",
+                    [
+                        "--fleet",
+                        str(self.run / "fleet.json"),
+                        "--evidence-out",
+                        str(evidence / "kv.json"),
+                    ],
+                    "preflight",
+                )
+                self._arithmetic(client, fleet, evidence)
+                # Each engine serves its metrics on its backend's route.
+                engine_metrics = load_backend(
+                    fleet.get("engine", {}).get("backend", DEFAULT_BACKEND)
+                ).metrics.path
+                for name, url in [
+                    ("router", router + "/metrics"),
+                    *[(e["iid"], e["url"] + engine_metrics) for e in fleet["engines"]],
+                ]:
+                    metrics = client.get(url)
+                    metrics.raise_for_status()
+                    (evidence / f"{name}-metrics.txt").write_text(metrics.text)
+                client.get(router + "/ready").raise_for_status()
+        router_identity = context.product("router_identity")
+        return Outcome(
+            {
+                "verification": {
+                    "router": {name: router_identity[name] for name in _IDENTITY},
+                    "evidence": str(evidence),
+                }
+            }
+        )
+
+    def _arithmetic(self, client: httpx.Client, fleet: dict, evidence: Path) -> None:
+        """A routed `2 + 3` must return `5`."""
+        payload = {
+            "model": fleet["model"],
+            "temperature": 0,
+            "max_tokens": 32,
+            "messages": [{"role": "user", "content": "Reply with only the number: 2 + 3 = ?"}],
+        }
+        response = client.post(self.config["router_url"] + "/v1/chat/completions", json=payload)
+        response.raise_for_status()
+        result = response.json()
+        completion = evidence / "completion.json"
+        lifecycle.write(completion, result)
+        try:
+            content = result["choices"][0]["message"]["content"]
+        except (KeyError, IndexError, TypeError) as exc:
+            raise lifecycle.LifecycleOperationError(
+                "routed completion requires choices[0].message.content as a string; "
+                f"inspect {completion}"
+            ) from exc
+        if not isinstance(content, str):
+            raise lifecycle.LifecycleOperationError(
+                "routed completion requires choices[0].message.content as a string; "
+                f"inspect {completion}"
+            )
+        if content.strip() != "5":
+            raise lifecycle.LifecycleOperationError(
+                f"routed arithmetic canary expected 5; inspect {completion}"
+            )
 
     # Stages of launched engines.
 
@@ -543,8 +656,8 @@ class _Launch:
             # A start that passed before this `up` recorded it left every engine running.
             if not all(started) or not all(map(_engine_running, runs)):
                 raise ValueError(
-                    "the engines of an interrupted start no longer all run; run narwhal dev up "
-                    "again to start them from fresh launch directories"
+                    "the engines of an interrupted start no longer all run; run narwhal deploy "
+                    "run --target local again to start them from fresh launch directories"
                 )
         else:
             # Engines from earlier launch directories of this run give way to the new ones.
@@ -700,10 +813,35 @@ class _Launch:
 
 
 def run(root: Path, run: Path, config: dict, spec: dict, state: dict, resuming: bool) -> None:
-    """Run the instance's stage graph in `run`, resuming the stages an earlier `up` left."""
+    """Run the instance's stage graph in `run`, skipping the stages whose results still hold."""
     _Launch(root, run, config, spec, state, resuming).execute()
+
+
+def planned(root: Path, run: Path, config: dict, spec: dict, state: dict) -> RunResult:
+    """What a run in `run` would do, read-only: every live fact is checked again."""
+    launch = _Launch(root, run, config, spec, state, False)
+    return launch.runner().plan(launch.inputs())
+
+
+def inspected(
+    root: Path, run: Path, config: dict, spec: dict, state: dict
+) -> tuple[dict[str, Any], tuple[LiveCheck, ...]]:
+    """The run record of `run`, and each live fact of its passed stages as it holds now."""
+    return _Launch(root, run, config, spec, state, False).runner().inspect(refresh=False)
+
+
+def verification(run: Path) -> str | None:
+    """The evidence directory of the run's passed `verify` stage, or None."""
+    from narwhal.deployment import run_record
+
+    if not (run / RECORD / run_record.RECORD).is_file():
+        return None
+    entry = run_record.read(run / RECORD)["stages"].get("verify")
+    if entry is None or entry["status"] != run_record.PASSED:
+        return None
+    return str(entry["products"]["verification"]["evidence"])
 
 
 def _report_stale(stale: Mapping[str, Any] | None) -> None:
     if stale is not None:
-        print(f"narwhal: dev up: {stale_notice(stale)}", file=sys.stderr, flush=True)
+        print(f"narwhal: deploy run: {stale_notice(stale)}", file=sys.stderr, flush=True)

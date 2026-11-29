@@ -13,6 +13,7 @@ import unittest
 from dataclasses import replace
 from importlib import metadata
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import httpx
@@ -24,7 +25,7 @@ from narwhal.config import FleetConfig
 from narwhal.deployment import run_record, stages, supervision
 from narwhal.deployment.launch_engine.plan import option
 from narwhal.deployment.supervision import ProcessGroup
-from narwhal.dev import launch, lifecycle, template
+from narwhal.dev import ask, launch, lifecycle, template
 from narwhal.dev.cli import main
 from narwhal.profiling.probe.sweep import Sweep, bounded_sweep
 
@@ -39,6 +40,24 @@ def launch_directory(run, number, attempt=1):
     """Engine `number`'s launch directory in an up run, as its prepare attempt writes it."""
     engine = f"engine-{number}"
     return run / "launch" / "stages" / "engine-prepare" / engine / f"attempt-{attempt}" / engine
+
+
+def routed(content="5", paths=None):
+    """Answer every request with a chat completion holding `content`, so the verify stage's
+    routed canary, metrics and readiness checks pass when `content` is 5. `paths` collects each
+    request's port and path."""
+    client = httpx.Client
+
+    def reply(request):
+        if paths is not None:
+            paths.append((request.url.port, request.url.path))
+        return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
+
+    return patch.object(
+        launch.httpx,
+        "Client",
+        side_effect=lambda **kwargs: client(transport=httpx.MockTransport(reply)),
+    )
 
 
 def stubbed_launch(stack, command):
@@ -70,7 +89,7 @@ def stubbed_launch(stack, command):
 
 
 class DevTests(unittest.TestCase):
-    def test_removed_plugin_reports_runtime_package_and_instance(self):
+    def test_removed_plugin_stops_up_naming_the_runtime_package(self):
         self.initialize()
         spec = lifecycle.read(self.root / "template.json")
         spec["runtime"]["gguf_plugin_python_sha256"] = "a" * 64
@@ -81,14 +100,10 @@ class DevTests(unittest.TestCase):
                 "distribution",
                 side_effect=metadata.PackageNotFoundError("vllm-gguf-plugin"),
             ),
-            contextlib.redirect_stdout(io.StringIO()) as stdout,
-            contextlib.redirect_stderr(io.StringIO()) as stderr,
+            self.assertRaisesRegex(metadata.PackageNotFoundError, "vllm-gguf-plugin"),
         ):
-            self.assertEqual(main(["dev", "up", "--instance", str(self.root)]), 2)
-        self.assertEqual(stdout.getvalue(), "")
-        for text in ("narwhal: dev up", str(self.root), "vllm-gguf-plugin"):
-            self.assertIn(text, stderr.getvalue())
-        self.assertNotIn("Traceback", stderr.getvalue())
+            lifecycle.up(self.root)
+        self.assertFalse((self.root / "lifecycle.json").exists())
 
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
@@ -269,23 +284,15 @@ class DevTests(unittest.TestCase):
         self.assertEqual(
             (shared["gpu_memory_utilization"], shared["device_allowance"]), (0.1257, 0.3067)
         )
-        # A repeated init with the same values reuses the instance, and another value conflicts.
-        self.small(32607, engine_memory_mib=4096, device_memory_mib=10000)
-        with self.assertRaisesRegex(ValueError, "conflicts with --engine-memory-mib"):
-            self.small(32607, engine_memory_mib=2048, device_memory_mib=10000)
         shutil.rmtree(self.root)
         shared = self.small(32607, gpu_memory_utilization=0.2, device_allowance=0.5)
         self.assertEqual((shared["gpu_memory_utilization"], shared["device_allowance"]), (0.2, 0.5))
         self.assertNotIn(
             "engine_memory_mib", lifecycle.read(self.root / "template.json")["allocation"]
         )
-        # The same command a second time reuses the instance, and the other kind conflicts.
-        self.small(32607, gpu_memory_utilization=0.2, device_allowance=0.5)
-        with self.assertRaisesRegex(ValueError, "conflicts with .*--engine-memory-mib"):
-            self.small(32607, engine_memory_mib=2867, device_memory_mib=7168)
         shutil.rmtree(self.root)
         for overrides, message in (
-            ({"gpu_memory_utilization": 0.2}, "needs both --gpu-memory-utilization and"),
+            ({"gpu_memory_utilization": 0.2}, "needs both gpu_memory_utilization and"),
             (
                 {"engine_memory_mib": 2000, "device_allowance": 0.5},
                 "by fractions of the GPU or in MiB",
@@ -299,9 +306,8 @@ class DevTests(unittest.TestCase):
         self.initialize(engine_memory_mib=3000, device_memory_mib=14000)
         shared = lifecycle.read(self.root / "engine-launch.json")["engines"]["engine-1"]
         self.assertEqual(shared["shared_device"]["gpu_memory_utilization"], 0.0921)
-        self.initialize(engine_memory_mib=3000, device_memory_mib=14000)
         shutil.rmtree(self.root)
-        with self.assertRaisesRegex(ValueError, "needs both --engine-memory-mib and"):
+        with self.assertRaisesRegex(ValueError, "needs both engine_memory_mib and"):
             self.initialize(engine_memory_mib=3000)
 
     def test_a_template_sets_the_engine_ready_window(self):
@@ -576,19 +582,18 @@ class DevTests(unittest.TestCase):
         self.assertNotIn("--colocated", command.call_args.args[2])
         self.assertEqual((run / "profiles.json").read_text(), '{"profiles": []}')
 
-    def test_up_keeps_profile_progress_on_stderr_and_json_on_stdout(self):
+    def test_up_keeps_profile_progress_on_stderr_and_ends_verified(self):
         self.initialize()
         command = MagicMock()
         with (
             contextlib.ExitStack() as stack,
-            contextlib.redirect_stdout(io.StringIO()) as output,
+            routed(),
             contextlib.redirect_stderr(io.StringIO()) as progress,
         ):
             stubbed_launch(stack, command)
-            self.assertEqual(main(["dev", "up", "--instance", str(self.root)]), 0)
+            result = lifecycle.up(self.root)
 
-        result = json.loads(output.getvalue())
-        self.assertEqual(result["status"], "launched")
+        self.assertEqual(result["status"], "ready")
         self.assertEqual(Path(result["run"]).parent, self.root)
         self.assertEqual(result["router"], lifecycle.instance(self.root)["router_url"])
         self.assertEqual(
@@ -604,7 +609,7 @@ class DevTests(unittest.TestCase):
             [f"engine-{number}" for number in (1, 2, 3, 4)]
             + ["native-start-shared"]
             + [f"attest-{number}" for number in (1, 2, 3, 4)]
-            + ["profile-1p3d", "profile-2p2d", "profile-3p1d", "profile-merge"],
+            + ["profile-1p3d", "profile-2p2d", "profile-3p1d", "profile-merge", "preflight"],
         )
         run = Path(result["run"])
         self.assertEqual(
@@ -628,6 +633,16 @@ class DevTests(unittest.TestCase):
         )
         self.assertEqual(start[start.index("--ready-seconds") + 1], "180")
         self.assertEqual(budgets["engine-1"], {})
+        # The verify stage recorded KV evidence against the run's fleet file, in its attempt.
+        evidence = run / "launch/stages/verify/attempt-1"
+        preflight = next(c for c in command.call_args_list if c.args[3] == "preflight")
+        self.assertEqual(preflight.args[0], evidence)
+        self.assertEqual(
+            preflight.args[2],
+            ["--fleet", str(run / "fleet.json"), "--evidence-out", str(evidence / "kv.json")],
+        )
+        state = lifecycle.read(self.root / "lifecycle.json")
+        self.assertEqual((state["phase"], state["verification"]), ("ready", str(evidence)))
 
     def test_an_interrupted_up_resumes_at_the_stage_it_left(self):
         self.initialize()
@@ -661,16 +676,17 @@ class DevTests(unittest.TestCase):
             command.reset_mock()
             command.side_effect = helper
             progress = stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
+            stack.enter_context(routed())
             self.assertEqual(lifecycle.up(self.root)["run"], state["run"])
         self.assertEqual(
             [call.args[3] for call in command.call_args_list],
-            ["profile-1p3d", "profile-2p2d", "profile-3p1d", "profile-merge"],
+            ["profile-1p3d", "profile-2p2d", "profile-3p1d", "profile-merge", "preflight"],
         )
         self.assertEqual(progress.getvalue().splitlines()[0], f"resuming {state['run']} at profile")
         record = run_record.read(Path(state["run"]) / launch.RECORD)
         self.assertEqual(record["stages"]["profile"]["attempt"], 2)
         self.assertEqual(record["stages"]["engine-start"]["attempt"], 1)
-        self.assertEqual(lifecycle.read(self.root / "lifecycle.json")["phase"], "launched")
+        self.assertEqual(lifecycle.read(self.root / "lifecycle.json")["phase"], "ready")
 
     def test_reference_sweep_fits_engine_context_and_concurrency(self):
         profile = self.spec["profile"]
@@ -689,144 +705,19 @@ class DevTests(unittest.TestCase):
             bounded.decode_concurrency, (*sweep.decode_concurrency, runtime["max_num_seqs"])
         )
 
-    def test_repeated_init_preserves_the_existing_instance(self):
-        self.initialize()
-        path = self.root / "fleet.json"
-        path.write_text("operator edit")
-        with patch.object(template, "_gpu_rows", side_effect=AssertionError("should preserve")):
-            template.materialize(
-                self.root,
-                model_dir=self.model,
-                model_path=self.gguf,
-                fabric_interface="lo",
-                template=self.spec,
-            )
-        self.assertEqual(path.read_text(), "operator edit")
-
-    def test_an_instance_missing_a_port_field_needs_a_fresh_init(self):
+    def test_an_instance_missing_a_port_field_is_refused(self):
         self.initialize()
         path = self.root / "instance.json"
         record = json.loads(path.read_text())
         record["ports"]["earlier_first"] = record["ports"].pop("side_channel_first")
         path.write_text(json.dumps(record))
         with self.assertRaisesRegex(ValueError, "has no ports.side_channel_first"):
-            template.materialize(self.root, template=self.spec)
+            lifecycle.instance(self.root)
 
-    def test_cli_reuse_reports_all_conflicts_and_preserves_operator_edits(self):
+    def test_an_instance_is_written_once(self):
         self.initialize()
-        (self.root / "fleet.json").write_text("operator fleet edit")
-        (self.root / "notes.txt").write_text("operator notes")
-        before = {path.name: path.read_bytes() for path in self.root.iterdir()}
-        with (
-            contextlib.redirect_stdout(io.StringIO()) as output,
-            contextlib.redirect_stderr(io.StringIO()) as errors,
-            patch.object(template, "_gpu_rows", side_effect=AssertionError("reuse is local")),
-        ):
-            result = main(
-                [
-                    "dev",
-                    "init",
-                    "--instance",
-                    str(self.root),
-                    "--engine-count",
-                    "2",
-                    "--port-base",
-                    "19000",
-                ]
-            )
-        self.assertEqual(result, 2)
-        self.assertEqual(output.getvalue(), "")
-        self.assertIn("--engine-count", errors.getvalue())
-        self.assertIn("--port-base", errors.getvalue())
-        self.assertIn("narwhal dev init --instance <new-directory>", errors.getvalue())
-        self.assertEqual({path.name: path.read_bytes() for path in self.root.iterdir()}, before)
-
-    def test_cli_reuse_checks_every_explicit_setting(self):
-        self.initialize()
-        changed = lifecycle.read(self.root / "template.json")
-        changed["runtime"]["max_model_len"] += 1
-        template_path = self.parent / "changed-template.json"
-        template_path.write_text(json.dumps(changed))
-        for flag, value, detail in (
-            ("--model", str(self.parent / "other.gguf"), "--model"),
-            ("--model-dir", str(self.parent / "other-model"), "--model-dir"),
-            ("--gpu", "GPU-other", "--gpu"),
-            ("--interface", "eth0", "--interface"),
-            ("--gpu-memory-utilization", "0.11", "--gpu-memory-utilization"),
-            ("--device-allowance", "0.6", "--device-allowance"),
-            ("--template", str(template_path), "--template runtime.max_model_len"),
-        ):
-            with (
-                self.subTest(flag=flag),
-                contextlib.redirect_stdout(io.StringIO()) as output,
-                contextlib.redirect_stderr(io.StringIO()) as errors,
-            ):
-                self.assertEqual(
-                    main(["dev", "init", "--instance", str(self.root), flag, value]), 2
-                )
-                self.assertIn(detail, errors.getvalue())
-                self.assertEqual(output.getvalue(), "")
-
-    def test_cli_matching_and_omitted_settings_reuse_custom_instance(self):
-        self.initialize(engine_count=2, port_base=19000, device_allowance=0.4)
-        (self.root / "fleet.json").write_text("operator fleet edit")
-        before = {path.name: path.read_bytes() for path in self.root.iterdir()}
-        matching = [
-            "--model",
-            str(self.gguf),
-            "--model-dir",
-            str(self.model),
-            "--interface",
-            "lo",
-            "--gpu",
-            "GPU-test",
-            "--engine-count",
-            "2",
-            "--port-base",
-            "19000",
-            "--gpu-memory-utilization",
-            "0.1",
-            "--device-allowance",
-            "0.4",
-            "--template",
-            str(self.root / "template.json"),
-        ]
-        for flags in ([], matching, matching):
-            with (
-                self.subTest(flags=flags),
-                patch.object(
-                    template, "default_template", side_effect=AssertionError("use saved settings")
-                ),
-                patch.object(template, "_gpu_rows", side_effect=AssertionError("reuse is local")),
-                contextlib.redirect_stdout(io.StringIO()) as output,
-                contextlib.redirect_stderr(io.StringIO()) as errors,
-            ):
-                self.assertEqual(main(["dev", "init", "--instance", str(self.root), *flags]), 0)
-            self.assertEqual(
-                json.loads(output.getvalue()), {"status": "reused", "instance": str(self.root)}
-            )
-            self.assertEqual(errors.getvalue(), "")
-            self.assertEqual({path.name: path.read_bytes() for path in self.root.iterdir()}, before)
-
-    def test_materialize_rejects_conflicting_explicit_settings(self):
-        self.initialize()
-        with self.assertRaisesRegex(ValueError, "--engine-count"):
-            template.materialize(self.root, engine_count=2)
-        self.spec["allocation"]["engine_count"] = 2
-        with self.assertRaisesRegex(ValueError, "--template allocation.engine_count"):
+        with self.assertRaisesRegex(ValueError, "already holds an instance"):
             self.initialize()
-
-    def test_init_help_explains_reuse_and_configuration_changes(self):
-        with (
-            contextlib.redirect_stdout(io.StringIO()) as output,
-            self.assertRaises(SystemExit) as exit,
-        ):
-            main(["dev", "init", "--help"])
-        self.assertEqual(exit.exception.code, 0)
-        help_text = " ".join(output.getvalue().split())
-        self.assertIn("report reused", help_text)
-        self.assertIn("Reuse preserves operator edits", help_text)
-        self.assertIn("select a fresh directory with --instance", help_text)
 
     def test_invalid_memory_and_overlapping_ports_reject_init(self):
         self.spec["allocation"]["device_allowance"] = 0.3
@@ -1132,42 +1023,19 @@ class DevTests(unittest.TestCase):
         self.assertEqual(lifecycle.status(self.root)["status"], "stopped")
         self.assertEqual(lifecycle.down(self.root)["status"], "stopped")
 
-    def test_verification_timeout_retains_attempt_and_degraded_status(self):
-        self.initialize()
-        run = self.root / "run-test"
-        run.mkdir()
-        (run / "fleet.json").write_bytes((self.root / "fleet.json").read_bytes())
-        lifecycle.write(
-            self.root / "lifecycle.json",
-            {
-                "run": str(run),
-                "phase": "ready",
-                "processes": [],
-                "verification": "old-evidence",
-            },
-        )
+    def test_a_verification_timeout_keeps_its_evidence(self):
+        run = self.launched_instance()
 
         def preflight(path, module, args, stage):
             self.timeout_helper(path, stage)
 
         with (
             patch.object(lifecycle, "_run", side_effect=preflight),
-            patch.object(lifecycle, "memory_samples", return_value=contextlib.nullcontext()),
             self.assertRaises(stages.StageTimeout),
         ):
-            lifecycle.verify(self.root)
-        state = lifecycle.read(self.root / "lifecycle.json")
-        self.assertEqual(state["phase"], "degraded")
-        self.assertNotIn("verification", state)
-        self.assertTrue(Path(state["failed_verification"]).exists())
-        transport = httpx.MockTransport(lambda request: httpx.Response(200, json={}))
-        with patch.object(
-            lifecycle.httpx, "Client", return_value=httpx.Client(transport=transport)
-        ):
-            result = lifecycle.status(self.root)
-        self.assertEqual(result["status"], "degraded")
-        self.assertTrue(any("preflight exhausted" in problem for problem in result["problems"]))
-        self.assertEqual(lifecycle.down(self.root)["status"], "stopped")
+            self.verify_stage(run)
+        log = run / "launch/stages/verify/attempt-1/preflight.log"
+        self.assertIn("retained output", log.read_text())
 
     def launched_instance(self):
         self.initialize()
@@ -1186,69 +1054,46 @@ class DevTests(unittest.TestCase):
         )
         return run
 
-    def test_failed_canary_survives_status_until_successful_verification(self):
-        run = self.launched_instance()
-        answer = "4"
-        transport = httpx.MockTransport(
-            lambda request: httpx.Response(
-                200, json={"choices": [{"message": {"content": answer}}]}
-            )
+    def verify_stage(self, run, attempt=1):
+        """Run the verify stage's action alone against the instance's router."""
+        stage = launch._Launch(
+            self.root,
+            run,
+            lifecycle.instance(self.root),
+            lifecycle.read(self.root / "template.json"),
+            lifecycle.read(self.root / "lifecycle.json"),
+            False,
         )
-        client = httpx.Client
+        evidence = run / "launch/stages/verify" / f"attempt-{attempt}"
+        evidence.mkdir(parents=True)
+        router = {"name": "router", "kind": "process_group", **synthetic_identity(9)}
+        context = SimpleNamespace(directory=evidence, product=lambda fact: router)
+        return stage.verify(context)
+
+    def test_the_routed_canary_must_answer_5(self):
+        run = self.launched_instance()
         with (
-            patch.object(lifecycle.native_engine, "owns_process", return_value=True),
-            patch.object(lifecycle, "memory_samples", return_value=contextlib.nullcontext()),
-            patch.object(lifecycle, "_run") as preflight,
-            patch.object(
-                lifecycle.httpx, "Client", side_effect=lambda **kwargs: client(transport=transport)
+            patch.object(lifecycle, "_run"),
+            routed("4"),
+            self.assertRaisesRegex(
+                lifecycle.LifecycleOperationError, "routed arithmetic canary expected 5"
             ),
-            patch.object(lifecycle, "verify_directed_kv_evidence", return_value=[]),
-            contextlib.redirect_stderr(io.StringIO()) as errors,
         ):
-            with contextlib.redirect_stdout(io.StringIO()) as output:
-                self.assertEqual(
-                    main(["dev", "verify", "--instance", str(self.root), "--format", "json"]), 4
-                )
-            self.assertEqual(json.loads(output.getvalue())["status"], "error")
-            self.assertEqual(main(["dev", "verify", "--instance", str(self.root)]), 1)
-            state = lifecycle.read(self.root / "lifecycle.json")
-            self.assertEqual(state["phase"], "degraded")
-            failure = state["verification_failure"]
-            self.assertIn("routed arithmetic canary expected 5", errors.getvalue())
-            self.assertIn("routed arithmetic canary expected 5", failure["reason"])
-            evidence = Path(failure["evidence"])
-            self.assertEqual(evidence.parent, run)
-            self.assertEqual(lifecycle.read(evidence / "failure.json"), failure)
-            self.assertEqual(
-                lifecycle.read(evidence / "completion.json")["choices"][0]["message"]["content"],
-                "4",
-            )
-            for _ in range(2):
-                with contextlib.redirect_stdout(io.StringIO()) as output:
-                    self.assertEqual(main(["dev", "status", "--instance", str(self.root)]), 1)
-                result = json.loads(output.getvalue())
-                self.assertEqual(result["status"], "degraded")
-                self.assertEqual(result["verification_failure"], failure)
-                self.assertEqual(result["problems"], [f"verification failed: {failure['reason']}"])
-
-            def inspect_retry(*args):
-                result = lifecycle.status(self.root)
-                self.assertEqual(result["status"], "degraded")
-                self.assertEqual(result["verification_failure"], failure)
-
-            preflight.side_effect = inspect_retry
-            answer = "5"
-            with contextlib.redirect_stdout(io.StringIO()) as output:
-                self.assertEqual(main(["dev", "verify", "--instance", str(self.root)]), 0)
-            result = json.loads(output.getvalue())
-            self.assertEqual(result["status"], "ready")
-            self.assertEqual(result["problems"], [])
-            self.assertNotIn("verification_failure", result)
-            state = lifecycle.read(self.root / "lifecycle.json")
-            self.assertEqual(state["phase"], "ready")
-            self.assertNotIn("verification_failure", state)
-            self.assertNotEqual(state["verification"], str(evidence))
-            self.assertEqual(lifecycle.read(evidence / "failure.json"), failure)
+            self.verify_stage(run)
+        evidence = run / "launch/stages/verify/attempt-1"
+        self.assertEqual(
+            lifecycle.read(evidence / "completion.json")["choices"][0]["message"]["content"],
+            "4",
+        )
+        with patch.object(lifecycle, "_run"), routed("5"):
+            outcome = self.verify_stage(run, attempt=2)
+        self.assertEqual(
+            outcome.products["verification"],
+            {
+                "router": synthetic_identity(9),
+                "evidence": str(run / "launch/stages/verify/attempt-2"),
+            },
+        )
 
     def test_verification_reads_engine_metrics_from_the_backend_route(self):
         run = self.launched_instance()
@@ -1256,25 +1101,8 @@ class DevTests(unittest.TestCase):
         fleet["engine"]["backend"] = "trtllm"
         (run / "fleet.json").write_text(json.dumps(fleet))
         paths = []
-
-        def reply(request):
-            paths.append((request.url.port, request.url.path))
-            return httpx.Response(200, json={"choices": [{"message": {"content": "5"}}]})
-
-        client = httpx.Client
-        with (
-            patch.object(lifecycle.native_engine, "owns_process", return_value=True),
-            patch.object(lifecycle, "memory_samples", return_value=contextlib.nullcontext()),
-            patch.object(lifecycle, "_run"),
-            patch.object(
-                lifecycle.httpx,
-                "Client",
-                side_effect=lambda **kwargs: client(transport=httpx.MockTransport(reply)),
-            ),
-            patch.object(lifecycle, "verify_directed_kv_evidence", return_value=[]),
-            contextlib.redirect_stdout(io.StringIO()),
-        ):
-            self.assertEqual(main(["dev", "verify", "--instance", str(self.root)]), 0)
+        with patch.object(lifecycle, "_run"), routed(paths=paths):
+            self.verify_stage(run)
         engines = {httpx.URL(e["url"]).port for e in fleet["engines"]}
         self.assertEqual(
             {path for port, path in paths if port in engines and "metrics" in path},
@@ -1282,6 +1110,7 @@ class DevTests(unittest.TestCase):
         )
         router = httpx.URL(lifecycle.read(self.root / "instance.json")["router_url"]).port
         self.assertIn((router, "/metrics"), paths)
+        self.assertIn((router, "/ready"), paths)
 
     def test_subprocess_failure_retains_diagnostic_after_progress(self):
         run = self.launched_instance()
@@ -1304,56 +1133,39 @@ class DevTests(unittest.TestCase):
 
         with (
             patch.dict(os.environ, {"PYTHONPATH": str(self.parent), "PYTHONUNBUFFERED": ""}),
-            patch.object(lifecycle, "memory_samples", return_value=contextlib.nullcontext()),
             patch.object(lifecycle, "_run", side_effect=preflight),
-            contextlib.redirect_stdout(io.StringIO()) as stdout,
-            contextlib.redirect_stderr(io.StringIO()) as stderr,
+            self.assertRaises(lifecycle.LifecycleOperationError) as failed,
         ):
-            self.assertEqual(main(["dev", "verify", "--instance", str(self.root)]), 1)
-        self.assertEqual(stdout.getvalue(), "")
-        state = lifecycle.read(self.root / "lifecycle.json")
-        self.assertEqual(state["phase"], "degraded")
-        failure = state["verification_failure"]
-        evidence = Path(failure["evidence"])
+            self.verify_stage(run)
+        evidence = run / "launch/stages/verify/attempt-1"
         log = evidence / "preflight.log"
         lines = log.read_text().splitlines()
         stage = lifecycle.read(next(evidence.glob("preflight.log.*.stage.json")))
         self.assertEqual(Path(stage["stdout"]).read_text().splitlines(), ["profile"])
         self.assertIn("Expecting property name enclosed in double quotes", lines[-1])
         for detail in ("preflight exited 2", str(profile), lines[-1], str(log)):
-            self.assertIn(detail, failure["reason"])
-            self.assertIn(detail, stderr.getvalue())
-        self.assertEqual(lifecycle.read(evidence / "failure.json"), failure)
+            self.assertIn(detail, str(failed.exception))
 
-    def test_completed_teardown_resolves_failed_verification(self):
-        run = self.launched_instance()
-        state = lifecycle.read(self.root / "lifecycle.json")
-        failure = {"reason": "failed qualification", "evidence": str(run / "verify-test")}
-        state.update(phase="degraded", verification_failure=failure)
-        lifecycle.write(self.root / "lifecycle.json", state)
+    def test_a_failed_teardown_degrades_until_a_down_completes(self):
+        self.launched_instance()
         with (
             patch.object(lifecycle.native_engine, "group_members", return_value={1: {}}),
             patch.object(lifecycle.native_engine, "terminate", side_effect=ValueError("owned")),
-            contextlib.redirect_stderr(io.StringIO()),
+            self.assertRaisesRegex(ValueError, "require operator inspection"),
         ):
-            self.assertEqual(main(["dev", "down", "--instance", str(self.root)]), 1)
-        state = lifecycle.read(self.root / "lifecycle.json")
-        self.assertEqual(state["phase"], "degraded")
-        self.assertEqual(state["verification_failure"], failure)
+            lifecycle.down(self.root)
+        self.assertEqual(lifecycle.read(self.root / "lifecycle.json")["phase"], "degraded")
         with (
             patch.object(lifecycle.native_engine, "group_members", return_value={}),
             patch.object(lifecycle.native_engine, "owns_process", return_value=False),
-            contextlib.redirect_stdout(io.StringIO()) as output,
         ):
-            self.assertEqual(main(["dev", "down", "--instance", str(self.root)]), 0)
-        self.assertEqual(json.loads(output.getvalue())["status"], "stopped")
-        self.assertNotIn("verification_failure", lifecycle.read(self.root / "lifecycle.json"))
+            self.assertEqual(lifecycle.down(self.root)["status"], "stopped")
+        self.assertEqual(lifecycle.read(self.root / "lifecycle.json")["phase"], "stopped")
 
     def test_new_instance_status_and_down_are_stopped(self):
         self.initialize()
         for operation in (lifecycle.status, lifecycle.down, lifecycle.down):
             self.assertEqual(operation(self.root)["status"], "stopped")
-        self.assertEqual(main(["dev", "status", "--instance", str(self.root)]), 0)
 
     def test_malformed_lifecycle_reports_its_path_and_field_before_operating(self):
         self.initialize()
@@ -1370,89 +1182,57 @@ class DevTests(unittest.TestCase):
                 {"run": str(self.root), "phase": "degraded", "processes": [], "failure": []},
                 "failure",
             ),
-            (
-                {
-                    "run": str(self.root),
-                    "phase": "degraded",
-                    "processes": [],
-                    "failed_verification": 123,
-                },
-                "failed_verification",
-            ),
         ):
             lifecycle.write(path, document)
             original = path.read_bytes()
-            for action in ("up", "verify", "status", "down"):
+            for operation in (lifecycle.up, lifecycle.status, lifecycle.down):
                 with (
-                    self.subTest(document=document, action=action),
-                    contextlib.redirect_stdout(io.StringIO()) as stdout,
-                    contextlib.redirect_stderr(io.StringIO()) as stderr,
+                    self.subTest(document=document, operation=operation.__name__),
+                    self.assertRaises(lifecycle.LifecycleDocumentError) as failed,
                 ):
-                    self.assertEqual(main(["dev", action, "--instance", str(self.root)]), 2)
-                self.assertEqual(stdout.getvalue(), "")
-                for text in (f"narwhal: dev {action}", str(path), field):
-                    self.assertIn(text, stderr.getvalue())
-                self.assertNotIn("Traceback", stderr.getvalue())
+                    operation(self.root)
+                for text in (str(path), field):
+                    self.assertIn(text, str(failed.exception))
                 self.assertEqual(path.read_bytes(), original)
 
-    def test_malformed_completion_retains_failure_and_degraded_status(self):
+    def test_a_malformed_completion_fails_verification_and_keeps_it(self):
         run = self.launched_instance()
         client = httpx.Client
-        for result in ({}, [], {"choices": []}, {"choices": [{"message": {"content": None}}]}):
+        for attempt, result in enumerate(
+            ({}, [], {"choices": []}, {"choices": [{"message": {"content": None}}]}), 1
+        ):
             transport = httpx.MockTransport(
                 lambda request, body=result: httpx.Response(200, json=body)
             )
             with (
                 self.subTest(result=result),
-                patch.object(lifecycle.native_engine, "owns_process", return_value=True),
-                patch.object(lifecycle, "memory_samples", return_value=contextlib.nullcontext()),
                 patch.object(lifecycle, "_run"),
                 patch.object(
-                    lifecycle.httpx,
+                    launch.httpx,
                     "Client",
                     side_effect=lambda transport=transport, **kwargs: client(transport=transport),
                 ),
-                contextlib.redirect_stdout(io.StringIO()) as stdout,
-                contextlib.redirect_stderr(io.StringIO()) as stderr,
+                self.assertRaises(lifecycle.LifecycleOperationError) as failed,
             ):
-                self.assertEqual(main(["dev", "verify", "--instance", str(self.root)]), 1)
-                self.assertEqual(stdout.getvalue(), "")
-                state = lifecycle.read(self.root / "lifecycle.json")
-                self.assertEqual(state["phase"], "degraded")
-                failure = state["verification_failure"]
-                evidence = Path(failure["evidence"])
-                self.assertEqual(evidence.parent, run)
-                self.assertEqual(json.loads((evidence / "completion.json").read_text()), result)
-                self.assertEqual(lifecycle.read(evidence / "failure.json"), failure)
-                self.assertIn("choices[0].message.content", failure["reason"])
-                self.assertIn(str(evidence / "completion.json"), stderr.getvalue())
-                self.assertNotIn("Traceback", stderr.getvalue())
-                with contextlib.redirect_stdout(io.StringIO()) as status:
-                    self.assertEqual(main(["dev", "status", "--instance", str(self.root)]), 1)
-                current = json.loads(status.getvalue())
-                self.assertEqual(current["status"], "degraded")
-                self.assertEqual(current["verification_failure"], failure)
+                self.verify_stage(run, attempt=attempt)
+            completion = run / "launch/stages/verify" / f"attempt-{attempt}" / "completion.json"
+            self.assertEqual(json.loads(completion.read_text()), result)
+            self.assertIn("choices[0].message.content", str(failed.exception))
+            self.assertIn(str(completion), str(failed.exception))
 
     def test_unexpected_lifecycle_code_error_propagates(self):
         self.initialize()
         with (
-            patch.object(lifecycle, "status", side_effect=RuntimeError("implementation")),
+            patch.object(ask, "run", side_effect=RuntimeError("implementation")),
             self.assertRaisesRegex(RuntimeError, "implementation"),
         ):
-            main(["dev", "status", "--instance", str(self.root)])
+            main(["dev", "ask", "--run", str(self.root), "x"])
 
-    def test_malformed_saved_template_retains_the_input_error_diagnostic(self):
+    def test_a_malformed_saved_template_stops_up_naming_its_field(self):
         self.initialize()
         lifecycle.write(self.root / "template.json", {})
-        with (
-            contextlib.redirect_stdout(io.StringIO()) as stdout,
-            contextlib.redirect_stderr(io.StringIO()) as stderr,
-        ):
-            self.assertEqual(main(["dev", "up", "--instance", str(self.root)]), 2)
-        self.assertEqual(stdout.getvalue(), "")
-        for text in ("narwhal: dev up", str(self.root), "runtime"):
-            self.assertIn(text, stderr.getvalue())
-        self.assertNotIn("Traceback", stderr.getvalue())
+        with self.assertRaisesRegex(KeyError, "runtime"):
+            lifecycle.up(self.root)
 
     def test_malformed_process_identities_fail_before_native_inspection(self):
         run = self.launched_instance()
@@ -1485,20 +1265,19 @@ class DevTests(unittest.TestCase):
                     path = identity_path
                     context = f"identity.{field}"
                 original = path.read_bytes()
-                for action in ("status", "down"):
+                for operation in (lifecycle.status, lifecycle.down):
                     with (
-                        self.subTest(location=location, identity=identity, action=action),
+                        self.subTest(
+                            location=location, identity=identity, operation=operation.__name__
+                        ),
                         patch.object(lifecycle.native_engine, "owns_process") as owns,
                         patch.object(lifecycle.native_engine, "group_members") as groups,
                         patch.object(lifecycle.native_engine, "terminate") as terminate,
-                        contextlib.redirect_stdout(io.StringIO()) as stdout,
-                        contextlib.redirect_stderr(io.StringIO()) as stderr,
+                        self.assertRaises(lifecycle.LifecycleDocumentError) as failed,
                     ):
-                        self.assertEqual(main(["dev", action, "--instance", str(self.root)]), 2)
-                    self.assertEqual(stdout.getvalue(), "")
-                    for text in (f"narwhal: dev {action}", str(path), context):
-                        self.assertIn(text, stderr.getvalue())
-                    self.assertNotIn("Traceback", stderr.getvalue())
+                        operation(self.root)
+                    for text in (str(path), context):
+                        self.assertIn(text, str(failed.exception))
                     self.assertEqual(path.read_bytes(), original)
                     owns.assert_not_called()
                     groups.assert_not_called()

@@ -28,7 +28,7 @@ description: Reference for the narwhal command and the six narwhal-* commands in
 
     ---
 
-    Set up, launch, verify, exercise and stop a local development fleet.
+    Exercise a development fleet that `narwhal deploy --target local` runs on this workstation.
 
 -   [`narwhal deploy`](cli/Deploy.md)
 
@@ -94,8 +94,8 @@ These commands add exit codes for specific cases:
 
 | Command | Exit code | Case | Reference |
 | --- | :--: | --- | --- |
-| `narwhal dev` | `1` | The instance reports `degraded`. | [narwhal dev output and exit codes](cli/Dev.md#output-and-exit-codes) |
-| `narwhal dev setup`, `narwhal dev init` | `2` | A download or an initialization check fails. | [narwhal dev output and exit codes](cli/Dev.md#output-and-exit-codes) |
+| `narwhal dev` | `1` | An `ask` request, or a request of `ask --repeat` or `demo`, fails. | [narwhal dev output and exit codes](cli/Dev.md#output-and-exit-codes) |
+| `narwhal dev` | `2` | A retired subcommand, such as `narwhal dev up`, names its replacement. | [Retired subcommands](cli/Dev.md#retired-subcommands) |
 | `narwhal deploy` | `2` | An output directory already exists, the fleet file is invalid or an `.env`, or `plan` or `run` finds a deployment variable in the environment. | [narwhal deploy output and exit codes](cli/Deploy.md#output-and-exit-codes) |
 | `narwhal deploy status` | `1` | The last run stopped at a failed or timed-out stage. | [narwhal deploy output and exit codes](cli/Deploy.md#output-and-exit-codes) |
 | `narwhal deploy status` | `3` | A recorded process is gone or changed, or a fabric route changed. | [narwhal deploy output and exit codes](cli/Deploy.md#output-and-exit-codes) |

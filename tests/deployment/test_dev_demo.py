@@ -1,3 +1,4 @@
+import contextlib
 import io
 import json
 import threading
@@ -5,7 +6,7 @@ from unittest.mock import patch
 
 import httpx
 
-from narwhal.dev import cli, demo, lifecycle
+from narwhal.dev import cli, demo, lifecycle, target
 from tests.deployment.test_dev_ask import chat_stream
 from tests.deployment.test_dev_direct import DirectInstance
 from tests.deployment.test_dev_watch import STATE, metrics
@@ -93,26 +94,59 @@ class DemoTests(DirectInstance):
         with self.assertRaisesRegex(ValueError, "requires a launched instance"):
             demo.run(self.root)
         with self.assertRaises(SystemExit) as stopped:
-            cli._main(["dev", "demo", "--instance", str(self.root), "--concurrency", "0"])
+            cli._main(["dev", "demo", "--run", str(self.root), "--concurrency", "0"])
         self.assertEqual(stopped.exception.code, 2)
 
-    def test_the_command_starts_a_stopped_fleet_and_fails_on_failed_requests(self):
-        self.state("stopped")
-        outcome = {"status": "completed", "failed": 2, "requests": 9}
+    def demo_command(self, *flags, prepared=True):
+        """Run the command with the local target faked; return the code and the fakes."""
+        outcome = {"status": "completed", "failed": self.failed, "requests": 9}
+        fleet = object()
         with (
-            patch.object(lifecycle, "up") as up,
+            patch.object(target, "init") as init,
+            patch.object(target, "load", return_value=fleet),
+            patch.object(target, "prepared", return_value=prepared),
+            patch.object(target, "run") as started,
             patch.object(demo, "run", return_value=outcome) as ran,
+            contextlib.redirect_stderr(io.StringIO()) as errors,
         ):
-            code = cli._main(["dev", "demo", "--instance", str(self.root), "--phase-seconds", "5"])
-        up.assert_called_once()
+            code = cli._main(["dev", "demo", "--run", str(self.root), *flags])
+        return code, init, started, ran, errors.getvalue()
+
+    def test_the_command_writes_the_fleet_file_starts_the_fleet_and_fails_on_failed_requests(
+        self,
+    ):
+        self.state("stopped")
+        self.failed = 2
+        code, init, started, ran, errors = self.demo_command(
+            "--phase-seconds", "5", "--engine-count", "3", "--accelerator", "none"
+        )
+        init.assert_called_once_with(
+            self.root, template_name=None, local={"accelerator": "none", "engineCount": 3}
+        )
+        started.assert_called_once()
+        self.assertEqual(started.call_args.args[1], self.root)
         self.assertEqual(ran.call_args.kwargs["seconds"], 5.0)
         self.assertEqual(code, 1)
-        self.state("launched")
-        outcome["failed"] = 0
-        with (
-            patch.object(lifecycle, "up") as up,
-            patch.object(demo, "run", return_value=outcome),
-        ):
-            code = cli._main(["dev", "demo", "--instance", str(self.root)])
-        up.assert_not_called()
+        self.assertIn("starting the fleet", errors)
+
+    def test_the_command_exercises_a_fleet_that_is_up(self):
+        (self.root / target.FLEET_FILE).write_text("written by init")
+        self.failed = 0
+        code, init, started, _, _ = self.demo_command()
+        init.assert_not_called()
+        started.assert_not_called()
         self.assertEqual(code, 0)
+        # A fleet file that changed since the instance was prepared starts the fleet again.
+        code, _, started, _, _ = self.demo_command(prepared=False)
+        started.assert_called_once()
+        self.assertEqual(code, 0)
+
+    def test_the_command_leaves_an_existing_fleet_file_to_its_own_settings(self):
+        (self.root / target.FLEET_FILE).write_text("written by init")
+        self.failed = 0
+        code, init, started, ran, errors = self.demo_command("--engine-count", "3")
+        self.assertEqual(code, 2)
+        self.assertIn("already sets the fleet", errors)
+        init.assert_not_called()
+        started.assert_not_called()
+        ran.assert_not_called()

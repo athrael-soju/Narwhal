@@ -1426,7 +1426,7 @@ def layouts(cluster: Cluster, image: str, summary: Summary) -> None:
 
 
 def fleet_file(spec: dict, engines: dict) -> dict:
-    """The fleet of the direct engines, as `narwhal dev init` writes it for a host."""
+    """The fleet of the direct engines, as the local target writes it for a host."""
     document = {
         "schema": "narwhal.fleet",
         "schema_version": 2,
