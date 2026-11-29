@@ -1,10 +1,11 @@
 """Synthetic Kubernetes engine launches, the engine values a fleet of them takes, and the chart
 values `make chart-check` renders the chart with.
 
-`python -m tests.deployment.chart_fixtures <values.json> <direct-values.json> <cluster-values.json>`
-writes those values: a release that installs a fleet of attested engines, a release of engines
-that start directly, and the first release with its monitoring left to the cluster's
-Prometheus Operator and Grafana.
+`python -m tests.deployment.chart_fixtures <values.json> <direct-values.json> <cluster-values.json>
+<route-values.json> <pool-values.json>` writes those values: a release that installs a fleet of
+attested engines, a release of engines that start directly, the first release with its
+monitoring left to the cluster's Prometheus Operator and Grafana, the first release behind a
+Gateway's HTTPRoute, and the third registered as an InferencePool.
 """
 
 from __future__ import annotations
@@ -168,7 +169,30 @@ def cluster_monitoring(**overrides: object) -> dict:
     return document
 
 
+# The Gateway the chart's HTTPRoute attaches to, and the NetworkPolicy peers of its pods.
+GATEWAY = {"name": "inference", "namespace": "gateway"}
+GATEWAY_PEERS = [
+    {
+        "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "gateway"}},
+        "podSelector": {"matchLabels": {"gateway.networking.k8s.io/gateway-name": "inference"}},
+    }
+]
+
+
+def gateway(mode: str, base: dict | None = None, **settings: object) -> dict:
+    """Complete chart values of `base`, `values()` by default, behind the Gateway `GATEWAY` in
+    `mode`."""
+    document = copy.deepcopy(base) if base is not None else values()
+    document["gateway"] = {"mode": mode, "parentRefs": [dict(GATEWAY)], **settings}
+    if mode == "inferencePool":
+        document["gateway"].setdefault("peers", copy.deepcopy(GATEWAY_PEERS))
+    return document
+
+
 if __name__ == "__main__":
     Path(sys.argv[1]).write_text(json.dumps(values(), indent=2) + "\n")
     Path(sys.argv[2]).write_text(json.dumps(direct_example(), indent=2) + "\n")
     Path(sys.argv[3]).write_text(json.dumps(cluster_monitoring(), indent=2) + "\n")
+    Path(sys.argv[4]).write_text(json.dumps(gateway("httpRoute"), indent=2) + "\n")
+    pool = gateway("inferencePool", cluster_monitoring())
+    Path(sys.argv[5]).write_text(json.dumps(pool, indent=2) + "\n")

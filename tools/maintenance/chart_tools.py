@@ -3,8 +3,8 @@
 `python tools/maintenance/chart_tools.py <directory>` downloads each tool's release archive for
 this machine, checks it against the SHA-256 pinned here, and writes the binary into the
 directory. A binary already there is kept only while its own SHA-256 equals the pinned one.
-With `--e2e` it also installs the kind and kubectl that `make chart-e2e` runs, and with
-`--release` the cosign and syft that `make release-dry-run` and the release workflow run.
+With `--e2e` it also installs the kind, kubectl and istioctl that `make chart-e2e` runs, and
+with `--release` the cosign and syft that `make release-dry-run` and the release workflow run.
 """
 
 from __future__ import annotations
@@ -51,7 +51,8 @@ TOOLS = {
         },
     },
 }
-# The tools of `make chart-e2e`, released as plain binaries: the download is the binary.
+# The tools of `make chart-e2e`: kind and kubectl are released as plain binaries, so the download
+# is the binary, and istioctl as an archive.
 E2E_TOOLS = {
     "kind": {
         "version": "v0.33.0",
@@ -70,6 +71,21 @@ E2E_TOOLS = {
         "binary_sha256": {
             "amd64": "6129359f4e1f3848a5572ccb0b26cf28b8ca08cef38c95a765b2f64a2c961a2f",
             "arm64": "922df28df248cc00a9e025f947704f1d1482de64ece54cfe57e61f19eaf1eef3",
+        },
+    },
+    # Installs Istio, the Gateway implementation of the gateway checks.
+    "istioctl": {
+        "version": "1.32.0",
+        "url": "https://github.com/istio/istio/releases/download/{version}/"
+        "istioctl-{version}-linux-{arch}.tar.gz",
+        "member": "istioctl",
+        "sha256": {
+            "amd64": "4771175dec92527cd90ddc7edb3b3abcb32ca2f3bc32b31aa31e0b12ad36f897",
+            "arm64": "6ddfad272f4faa34ef5177e568b7473de2b17ac0464668aea93bf8a450fbbc8a",
+        },
+        "binary_sha256": {
+            "amd64": "b9c08a274c4ea60dd2e3ba4634f131347687d31b8a27d21e7ceed4a513b1352e",
+            "arm64": "7b18345df0c6d83a206df7b22c821fc008fdb6269ec871eb1589889d0f123bde",
         },
     },
 }

@@ -823,7 +823,11 @@ class ChartTests(Rendering, unittest.TestCase):
         variables = {v["name"]: v["expression"] for v in document["spec"]["variables"]}
         reserved = set(re.findall(r"'([a-z-]+)': \[", variables["kinds"]))
         self.assertEqual(reserved, {"engine", "router", "gate", "haproxy"})
-        for values in (self.values, chart_fixtures.direct_example()):
+        for values in (
+            self.values,
+            chart_fixtures.direct_example(),
+            chart_fixtures.gateway("inferencePool"),
+        ):
             rendered = self.render(values)
             for workload, template in pod_templates(rendered):
                 with self.subTest(workload):
@@ -850,7 +854,11 @@ class ChartTests(Rendering, unittest.TestCase):
         self.assertIn("(a == 'IPC_LOCK' && variables.hostNetworkAllowed)", rule)
 
     def test_every_pod_the_chart_runs_passes_the_policy_s_seccomp_rule(self):
-        for values in (self.values, chart_fixtures.direct_example()):
+        for values in (
+            self.values,
+            chart_fixtures.direct_example(),
+            chart_fixtures.gateway("inferencePool"),
+        ):
             for workload, template in pod_templates(self.render(values)):
                 with self.subTest(workload):
                     self.assertEqual(

@@ -2488,6 +2488,140 @@
       "required": [
         "enabled"
       ]
+    },
+    "gateway": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Serve the fleet through a Gateway API Gateway the cluster runs",
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": [
+            "",
+            "httpRoute",
+            "inferencePool"
+          ],
+          "description": "httpRoute sends the HTTPRoute's requests to the Service haproxy; inferencePool registers the routers as an InferencePool whose endpoint picker sends each request to the Lease holder"
+        },
+        "parentRefs": {
+          "type": "array",
+          "description": "The Gateways or listeners the HTTPRoute attaches to, as HTTPRoute parentRefs",
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "required": [
+              "name"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
+        "hostnames": {
+          "type": "array",
+          "description": "The HTTPRoute's hostnames",
+          "maxItems": 16,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "headers": {
+          "type": "array",
+          "description": "HTTPRoute header matches every route also needs, such as the model-name header",
+          "maxItems": 15,
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "value"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "value": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "peers": {
+          "type": "array",
+          "description": "NetworkPolicy peers that select the Gateway's pods; with inferencePool they alone reach the endpoint picker, and they reach the routers",
+          "items": {
+            "type": "object",
+            "minProperties": 1
+          }
+        },
+        "endpointPicker": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "The endpoint picker of inferencePool",
+          "properties": {
+            "replicas": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "The picker's pods"
+            },
+            "leaseSafetyMargin": {
+              "type": "number",
+              "minimum": 0,
+              "description": "The routers' --lease-safety-margin, in seconds"
+            },
+            "holdSeconds": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 60,
+              "description": "Seconds the picker holds a request while no ready router holds the Lease"
+            },
+            "resources": {
+              "type": "object",
+              "description": "The picker container's resources"
+            },
+            "nodeSelector": {
+              "type": "object",
+              "description": "The picker pods' node selector"
+            },
+            "tolerations": {
+              "type": "array",
+              "description": "The picker pods' tolerations"
+            }
+          },
+          "required": [
+            "replicas",
+            "leaseSafetyMargin",
+            "holdSeconds"
+          ]
+        }
+      },
+      "required": [
+        "mode"
+      ],
+      "if": {
+        "properties": {
+          "mode": {
+            "enum": [
+              "httpRoute",
+              "inferencePool"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "parentRefs": {
+            "minItems": 1
+          }
+        },
+        "required": [
+          "parentRefs"
+        ]
+      }
     }
   },
   "required": [

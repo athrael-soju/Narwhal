@@ -87,6 +87,8 @@ class ImagePinTests(unittest.TestCase):
             "chart_e2e.ENGINE_IMAGE": chart_e2e.ENGINE_IMAGE,
             "chart_e2e.HAPROXY_IMAGE": chart_e2e.HAPROXY_IMAGE,
             "release_dry_run.REGISTRY_IMAGE": release_dry_run.REGISTRY_IMAGE,
+            "chart_e2e.ISTIO_PILOT_IMAGE": chart_e2e.ISTIO_PILOT_IMAGE,
+            "chart_e2e.ISTIO_PROXY_IMAGE": chart_e2e.ISTIO_PROXY_IMAGE,
             "devcontainer": json.loads((ROOT / ".devcontainer/devcontainer.json").read_text())[
                 "image"
             ],

@@ -68,13 +68,50 @@ modelCsiDrivers: []
 runtimeClassNames: []
 
 # The NetworkPolicy that admits connections to the routers only from HAProxy, the gate Jobs,
-# the other router and monitoring. HAProxy forwards only the serving routes, so only those
-# reach the control routes.
+# the other router and monitoring, and with gateway.mode inferencePool from gateway.peers.
+# HAProxy and the Gateway's HTTPRoute forward only the serving routes, so only those reach the
+# control routes.
 networkPolicy:
   enabled: true
   # More NetworkPolicy peers that may scrape the routers, such as a cluster Prometheus:
   # [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "monitoring"}}}].
   monitoring: []
+
+# Serve the fleet through a Gateway API Gateway the cluster already runs. Without a mode, clients
+# reach the fleet through the Service haproxy. Each mode attaches an HTTPRoute that matches only
+# the routes HAProxy forwards, so every other path, /narwhal/* among them, gets 404 there.
+gateway:
+  # "httpRoute" sends the route's requests to the Service haproxy. "inferencePool" registers the
+  # routers as an InferencePool of the Gateway API Inference Extension, whose endpoint picker
+  # sends each request to the router that holds the router Lease.
+  mode: ""
+  # The Gateways, or their listeners, the HTTPRoute attaches to, as its parentRefs, such as
+  # [{"name": "inference", "namespace": "gateway"}]. Required with a mode.
+  parentRefs: []
+  # The HTTPRoute's hostnames. Empty matches every hostname of the listener.
+  hostnames: []
+  # HTTPRoute header matches every route also needs, such as
+  # [{"name": "X-Gateway-Model-Name", "value": "<served model>"}] for a Gateway that routes by
+  # model name to several pools.
+  headers: []
+  # NetworkPolicy peers that select the Gateway's pods, such as
+  # [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "gateway"}},
+  #   "podSelector": {"matchLabels": {"gateway.networking.k8s.io/gateway-name": "inference"}}}].
+  # With inferencePool, they alone reach the endpoint picker, and they reach the routers.
+  # Required with inferencePool while networkPolicy.enabled is set.
+  peers: []
+  # The endpoint picker of inferencePool.
+  endpointPicker:
+    replicas: 2
+    # The routers' --lease-safety-margin. The picker stops picking a holder whose Lease it has
+    # not seen renewed for the Lease's duration less this margin.
+    leaseSafetyMargin: 1
+    # Seconds the picker holds a request while no ready router holds the Lease, before it
+    # answers 503: the takeover window HAProxy holds a request for.
+    holdSeconds: 10
+    resources: {}
+    nodeSelector: {}
+    tolerations: []
 
 # Prometheus and Grafana, from the configuration files `make observe` uses. Prometheus scrapes
 # both routers and finds the engines through the load balancer's /narwhal/targets.

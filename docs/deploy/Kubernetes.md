@@ -64,7 +64,7 @@ helm install narwhal oci://ghcr.io/athrael-soju/charts/narwhal --version <versio
 
 The CRD is cluster-wide, but Helm keeps each release's record in the namespace `--namespace` names. Give the CRD chart a namespace of its own, so its record outlives every fleet's namespace. The CRD chart keeps the CRD on `helm uninstall`, and `helm upgrade` updates it. Upgrade it to the narwhal chart's version first: a controller whose schema differs from the installed CRD's stalls with reason `SchemaStale` and starts nothing. The [narwhal chart's README](https://github.com/athrael-soju/Narwhal/blob/main/deploy/helm/narwhal/README.md) lists its values, and [One Kubernetes node](getting-started/Kubernetes-One-Node.md#installing-the-charts) gives a values file for a fleet you apply yourself.
 
-The chart creates the controller, its RBAC, the namespace's admission policy, the engines' ServiceAccount, the routers' ServiceAccount and Lease Role, the routers' NetworkPolicy, the state claim and the monitoring, and the fleet when `fleet` is set. It renders no engine, Job, router or HAProxy object.
+The chart creates the controller, its RBAC, the namespace's admission policy, the engines' ServiceAccount, the routers' ServiceAccount and Lease Role, the routers' NetworkPolicy, the state claim and the monitoring, the fleet when `fleet` is set, and the Gateway API objects of [Serving through a Gateway](#serving-through-a-gateway) when `gateway.mode` is set. It renders no engine, Job, router or HAProxy object.
 
 ### Verifying a release
 
@@ -415,6 +415,148 @@ Cluster health stays with the cluster's own monitoring. Narwhal's Prometheus scr
 
 The chart's Prometheus avoids the routers' nodes where another node can take it, so the node that holds the active router does not take the alerts about its loss down with it. `monitoring.prometheus.nodeSelector`, `tolerations` and `affinity` place it elsewhere; an `affinity` replaces that default. Without `monitoring.prometheus.storage`, a Prometheus that moves to another node starts with no samples.
 
+## Serving through a Gateway
+
+Without a gateway, clients reach the fleet through the Service `haproxy`. If the cluster runs a [Gateway API](https://gateway-api.sigs.k8s.io/) Gateway, `gateway.mode` attaches the fleet to it in one of two ways:
+
+- `httpRoute`: an `HTTPRoute` sends requests to the Service `haproxy`, which forwards them to the router in rotation and holds a request for up to 10 seconds while the routers take over.
+- `inferencePool`: the router pods form an `InferencePool` of the [Gateway API Inference Extension](https://gateway-api-inference-extension.sigs.k8s.io/), and the chart's endpoint picker sends each request straight to the router that holds the router Lease.
+
+Both modes attach the same `HTTPRoute`, named after the release, to the Gateways in `gateway.parentRefs`. Its matches are exactly the routes HAProxy forwards: `POST /v1/completions`, `POST /v1/chat/completions`, `GET /v1/models`, `GET /health`, `GET /ready` and `GET /narwhal/targets`, each by method and exact path. The chart reads them from `src/narwhal/deployment/serving-routes.json`, the file HAProxy's route filter is rendered from, so the two cannot drift. Any other request, such as `GET /narwhal/state`, `POST /narwhal/engines` or `GET /metrics`, matches no rule and gets 404 from the Gateway. The Gateway still owns TLS, client authentication and rate limits, as an ingress in front of HAProxy does.
+
+Tested with [Istio](https://istio.io/) 1.32.0 as the Gateway implementation, on the [Gateway API v1.7.0](https://github.com/kubernetes-sigs/gateway-api/releases/tag/v1.7.0) standard-channel CRDs and the `inference.networking.k8s.io/v1` `InferencePool` CRD of [Inference Extension v1.6.2](https://github.com/kubernetes-sigs/gateway-api-inference-extension/releases/tag/v1.6.2). `make chart-e2e` installs all three on kind and serves completions through each mode.
+
+### Attaching an HTTPRoute
+
+Install the Gateway API CRDs and a Gateway implementation, then create a Gateway whose listener admits routes from the fleet's namespace. With Istio:
+
+```bash
+kubectl apply --server-side -f https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.7.0/standard-install.yaml
+istioctl install -y --set profile=minimal
+kubectl create namespace gateway
+kubectl apply -f - <<'YAML'
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: inference
+  namespace: gateway
+spec:
+  gatewayClassName: istio
+  listeners:
+    - name: http
+      port: 80
+      protocol: HTTP
+      allowedRoutes:
+        namespaces:
+          from: All
+YAML
+```
+
+Then point the release at it:
+
+```yaml
+gateway:
+  mode: httpRoute
+  parentRefs:
+    - name: inference
+      namespace: gateway
+```
+
+`kubectl get httproute narwhal --namespace <namespace>` shows the route `Accepted` once the Gateway has taken it. `gateway.hostnames` limits it to some hostnames of the listener.
+
+### Registering an InferencePool
+
+With `gateway.mode: inferencePool`, the chart also renders the `InferencePool` `<release>`, which selects the two router pods on port 8000, and the endpoint picker `<release>-endpoint-picker` that the pool's `endpointPickerRef` names. The `HTTPRoute`'s backend is the pool. Install the `InferencePool` CRD as well, and turn the Inference Extension on in the Gateway implementation:
+
+```bash
+kubectl apply --server-side -f https://github.com/kubernetes-sigs/gateway-api-inference-extension/releases/download/v1.6.2/v1-manifests.yaml
+istioctl install -y --set profile=minimal \
+  --set values.pilot.env.ENABLE_GATEWAY_API_INFERENCE_EXTENSION=true \
+  --set meshConfig.defaultHttpRetryPolicy.attempts=0
+```
+
+```yaml
+gateway:
+  mode: inferencePool
+  parentRefs:
+    - name: inference
+      namespace: gateway
+  peers:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: gateway
+      podSelector:
+        matchLabels:
+          gateway.networking.k8s.io/gateway-name: inference
+```
+
+`gateway.peers` selects the Gateway's pods. The routers' NetworkPolicy admits them to port 8000, since the Gateway connects to the routers directly in this mode, and the picker's NetworkPolicy admits only them to its gRPC port. The chart refuses `inferencePool` without peers while `networkPolicy.enabled` is set.
+
+The Gateway asks the picker about each request over the Envoy `ext_proc` gRPC stream the [endpoint picker protocol](https://github.com/kubernetes-sigs/gateway-api-inference-extension/blob/v1.6.2/docs/proposals/004-endpoint-picker-protocol/README.md) defines, on port 9002. The picker answers with the Lease holder's `ip:port` in the `x-gateway-destination-endpoint` header and in the `envoy.lb` dynamic metadata, and passes the bodies back unchanged. It picks the holder only while:
+
+- the Lease `narwhal-router` names it, and the picker saw the Lease renewed within its `leaseDurationSeconds` less `gateway.endpointPicker.leaseSafetyMargin`, 4 seconds with the defaults, which is when a holder that stopped renewing fences itself;
+- the holder's pod is Ready, is not being deleted, and runs the same router container as when the picker first saw it hold the Lease. A router container that restarts comes back as the other router's standby while the Lease still names its pod.
+
+Otherwise it holds the request, looking again every 50 ms, for up to `gateway.endpointPicker.holdSeconds`, 10 seconds by default, the window HAProxy holds a request for. A request that still finds no ready holder gets a 503 that carries `retry-after: 1` and a JSON error whose `code` is `no_router` and whose `reason` says why. The picker never sends a request to the standby. When the active router's pod is deleted, the picker stops picking it at once, holds the requests that arrive meanwhile, and sends them to the other router as soon as that router takes the Lease, inside the [takeover window](../operate/01-Start-Routers.md#electing-the-primary-on-kubernetes). The Gateway must wait that long for the picker's answer: Istio's `ext_proc` message timeout is 1000 seconds. The picker sees the Lease and the pods, not the router's own readiness, so a new holder that has the Lease but has not finished taking over answers a request itself, with its `not_ready` 503 and `retry-after: 1`, where HAProxy would hold the request until `/ready` passes.
+
+Turn off the Gateway's retries for this route, as `meshConfig.defaultHttpRetryPolicy.attempts=0` does for Istio. Istio sends a retry, and any request whose picked endpoint has left the pool, to another pod of the pool, which may be the standby. The pool's `failureMode` is `FailClose` for the same reason: while the Gateway cannot reach the picker, it answers with an error instead of choosing a router itself.
+
+The picker runs `python -m narwhal.gateway.cli` from `images.narwhal`, which needs the image built from the repository's `Dockerfile`: it installs the `gateway` extra, gRPC and the Envoy protos of [`xds-protos`](https://pypi.org/project/xds-protos/). Two replicas run by default, `gateway.endpointPicker.replicas`, and each reads the Lease and the pods itself. Its gRPC health service answers `readiness` once it has read the Lease and both router pods, and `liveness` while it runs. It serves Prometheus metrics on port 9090 at `/metrics`:
+
+| Metric | Meaning |
+| --- | --- |
+| `narwhal_endpoint_picker_picks_total{router}` | Requests sent to the Lease holder, by router pod |
+| `narwhal_endpoint_picker_no_router_total{reason}` | Requests answered with 503: `no_lease`, `released`, `lease_unconfirmed`, `lease_stale`, `holder_unknown`, `holder_not_ready`, `holder_restarted` or `holder_outside_subset` |
+| `narwhal_endpoint_picker_lease_changes_total` | Changes of the Lease's holder or epoch the picker saw |
+| `narwhal_endpoint_picker_held_total` | Requests the picker held while no ready router held the Lease, whether they then went to a router or got the 503 |
+| `narwhal_endpoint_picker_synced` | 1 once the picker has read the Lease and both router pods |
+
+With `monitoring.serviceMonitors.enabled`, the PodMonitor `<release>-endpoint-picker` has the cluster's Prometheus scrape each picker pod under the job `endpoint-picker`, with the `fleet` label; admit the Prometheus namespace in `networkPolicy.monitoring`, which the picker's NetworkPolicy admits to the metrics port. The chart's own Prometheus runs the configuration of `make observe` and does not scrape the picker.
+
+### Routing by model name across pools
+
+One Gateway can front a Narwhal fleet and other inference pools, and choose by the model a request names. The model is in the JSON body, which `HTTPRoute` matches cannot read, so a body-based router in front of the routes copies it into the `X-Gateway-Model-Name` header; the Inference Extension's body-based router now ships with [llm-d](https://github.com/llm-d). `gateway.headers` adds a header match to every route of the fleet:
+
+```yaml
+gateway:
+  mode: inferencePool
+  parentRefs:
+    - name: inference
+      namespace: gateway
+  headers:
+    - name: X-Gateway-Model-Name
+      value: <served model>
+```
+
+Other pools attach their own routes to the same Gateway, each matching its own model:
+
+```yaml
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: other-model
+  namespace: <other namespace>
+spec:
+  parentRefs:
+    - name: inference
+      namespace: gateway
+  rules:
+    - matches:
+        - path:
+            type: Exact
+            value: /v1/chat/completions
+          method: POST
+          headers:
+            - name: X-Gateway-Model-Name
+              value: <other model>
+      backendRefs:
+        - group: inference.networking.k8s.io
+          kind: InferencePool
+          name: <other pool>
+```
+
+A request for the Narwhal model reaches the fleet's pool, one for the other model reaches the other pool, and one that names neither gets 404. With `gateway.headers`, every route of the fleet needs the header, `GET /v1/models` and `GET /health` too, which carry no body; reach those through the Service `haproxy` or a route without the header. `make chart-e2e` runs no body-based router, so this example is not part of the tested setup.
+
 ## Security and access
 
 Each identity holds only what it uses.
@@ -442,6 +584,8 @@ kubectl create rolebinding fleet-editors --namespace <namespace> \
 
 **The routers** run as the ServiceAccount `narwhal-router`. Its Role grants get and update on the Lease `narwhal-router`, and create on Leases, because RBAC cannot limit a create to one name. A compromised router could create a Lease under a name nothing uses yet, but cannot read, renew, take over or delete one. Only the router container mounts the token, a projected token that lasts an hour. The routers run as UID 10001 on a read-only root filesystem with no capabilities.
 
+**The endpoint picker**, with `gateway.mode: inferencePool`, runs as the ServiceAccount `<release>-endpoint-picker`. Its Role grants get and watch on the Lease `narwhal-router` and on the pods `router-0` and `router-1`, by name, and nothing else; it watches each with a `metadata.name` field selector, which RBAC requires for a watch restricted to names. Only the picker container mounts the token, a projected token that lasts an hour. It runs as UID 10001 on a read-only root filesystem with no capabilities, and holds neither the engine key nor the routers' control token.
+
 **The engines' ServiceAccount** `<release>-engine` may get the namespace's pods and nothing else. The attestation sidecars and the `sidecar-verify` Jobs run as it, to bind each engine process to its pod. No other gate Job mounts a token.
 
 Write access to a `NarwhalFleet` is close to write access to the namespace's nodes. Whoever writes the fleet chooses the engine image, and that image receives the engine API key. The controller starts it in host-network engine pods with `IPC_LOCK` on the nodes the fleet names, starts the fleet's fabric image in host-network Jobs, and hands the engines and routers the Secrets that `apiKeySecret` and `controlTokenSecret` name. That amounts to read access to every Secret in the namespace. The fleet does not choose the code that writes the state volume: the routers, the gate Jobs, the export Jobs and the attestation sidecars run the controller's own image, the chart's `images.narwhal`, and the engine and fabric images mount only their own directories of the volume.
@@ -454,6 +598,7 @@ What the chart cannot close:
 - Anyone who can create pods or Jobs in the namespace can mount its Secrets, the engine key's among them, as volumes: the admission policy allows Secret volumes. The workstation's role creates neither.
 - Attestations carry no signature. The router trusts the attestation an engine's attestation URL serves once it matches the engine's contract, so a process that serves a copy of it from that address, such as another host-network workload on the node once the sidecar stops, receives the engine key.
 - Anyone who can create pods in the namespace can give a pod the label the routers' NetworkPolicy admits for the chart's Prometheus. With the cluster's Prometheus, admitted through `networkPolicy.monitoring`, the NetworkPolicy leaves that label out.
+- With `gateway.mode: inferencePool`, anyone who can create pods in the namespace can give a pod the endpoint picker's labels, and the picker's Service then sends it a share of the Gateway's `ext_proc` streams. Such a pod sees each request's headers and can answer in the picker's place. The Gateway sends the streams in plaintext gRPC, inside the cluster network.
 
 Run each fleet in a namespace of its own, which runs nothing else.
 
