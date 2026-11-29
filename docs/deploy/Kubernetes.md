@@ -311,7 +311,7 @@ The fleet has no finalizer. Deleting it, directly or with `helm uninstall` of a 
 - the admission policy `<namespace>-narwhal` and its binding, which `helm uninstall` keeps
 - the CRD, which the CRD chart keeps
 
-A fleet made again under the name starts a new run directory, finds the routers' handoff state on any router claims, and finds the old router Lease, which expires because nobody renews it. Delete the router claims and the Lease by hand to start the pair cold.
+A fleet made again under the name starts a new run directory, finds the routers' handoff state on any router claims, and finds the old router Lease, which expires because nobody renews it. To start the pair cold, delete the router claims and the Lease by hand, then run `helm upgrade` on the release, which makes the Lease again. The routers may only get and update their Lease, not create it, so neither router can hold it until the upgrade does.
 
 If the fleet is gone for good after `helm uninstall`, delete the state claim, or the whole namespace. Its run directories hold the salts that key the run records' digests and the key check's HMACs, and the admission policy is all that keeps other pods from mounting it. Once the namespace runs no fleet, delete the namespace, which takes the claims, the Leases and the Secrets with it, then the cluster-wide admission policy and its binding:
 

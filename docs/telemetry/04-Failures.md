@@ -119,7 +119,7 @@ Ejection `cause` values:
 | `health_probe` | A health verification probe failed on a covered engine. |
 | `inference_probe` | An inference verification probe failed on a covered engine. |
 | `drift` | Decode drift stayed outside the engine's band on a covered engine. |
-| `process_identity` | The engine's process identity changed or could not be read, or, under an `engine_contract`, its `/health` refused a connection. |
+| `process_identity` | The engine's process identity changed or could not be read. |
 | `profile_generation` | The loaded profiles do not match the live process generation. |
 | `role_switch` | On SGLang with engine-side role switching, the engine's role switch failed. |
 
@@ -134,6 +134,7 @@ Hold-end `cause` values:
 | `lifecycle` | Lifecycle readmission validated the engine. |
 | `ejected` | The engine was ejected. |
 | `drained` | An operator drain removed the engine from placement. |
+| `unattested` | Under an `engine_contract`, the engine's `/health` refused a connection, so it left placement until it attests again. |
 | `uncovered` | No other live engine places the engine's roles. |
 
 Readmission `evidence` values are `health`, `verification`, and `lifecycle`. An ejected [inference suspect](../concepts/03-Failure-and-State.md#failure-evidence) returns only on `verification` or `lifecycle`.

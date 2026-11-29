@@ -14,11 +14,12 @@ Each step takes its arguments after its name:
 - `runtime-check <seconds> <probe arguments>` runs the runtime probe within that budget, with
   UCX_NET_DEVICES set to the HCA the device plugin allocated, and records its output with the
   verdict on it that `narwhal-engine check` gives.
-- `serve <engine arguments>` judges the recorded probe output again, and replaces itself with
-  the engine once both records pass for this launch plan, this pod and this HCA. Before it
-  does, it opens a directory for its process in the engine volume, named by the process ID
-  and start ticks, records the backend's inspections there, and copies the engine's output,
-  with each credential redacted, to the container's output and the directory's startup.log.
+- `serve <credential variables> <engine arguments>` judges the recorded probe output again,
+  and replaces itself with the engine once both records pass for this launch plan, this pod
+  and this HCA. Before it does, it opens a directory for its process in the engine volume,
+  named by the process ID and start ticks, records the backend's inspections there, and
+  copies the engine's output, with the value of each comma-separated credential variable
+  redacted, to the container's output and the directory's startup.log.
   The attestation sidecar reads that directory.
 
 The records land in the pod's own directory, which the attestation sidecar serves to the
@@ -31,9 +32,11 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 from types import ModuleType
 
@@ -378,15 +381,10 @@ def inspect(plan: dict, plan_sha256: str, device: dict, directory: Path) -> None
 
 
 # Copies its input to its output and to the file it names, which it creates.
-# The variables that can hold a credential in an engine container: each backend launcher's
-# API key variable, and the routers' control token. The pod steps import only the standard
-# library, so they keep their own copy of the names.
-CREDENTIAL_VARIABLES = (
-    "NARWHAL_ROUTER_TOKEN",
-    "NARWHAL_SGLANG_API_KEY",
-    "NARWHAL_TRTLLM_API_KEY",
-    "VLLM_API_KEY",
-)
+# The serve step's first argument names the variables that can hold a credential in the
+# engine container, comma-separated: the plan's engine launcher's API key variable and the
+# routers' control token. The pod spec passes them, so the pod steps name no engine.
+VARIABLE = re.compile(r"[A-Z_][A-Z0-9_]*")
 # The copy replaces each credential, as its value and as Python and JSON quote it, wherever it
 # appears. A chunk that ends in what could start one holds that tail until the next chunk.
 TEE = """import json, os, sys
@@ -422,24 +420,26 @@ emit(pending)
 """
 
 
-def tee_command(path: Path) -> list[str]:
+def tee_command(path: Path, variables: Sequence[str]) -> list[str]:
     """The copy's command. It names the credential variables and reads their values from the
     environment it inherits, so its argument list holds no credential."""
-    return [sys.executable, "-I", "-B", "-c", TEE, str(path), *CREDENTIAL_VARIABLES]
+    return [sys.executable, "-I", "-B", "-c", TEE, str(path), *variables]
 
 
-def tee(path: Path) -> None:
+def tee(path: Path, variables: Sequence[str]) -> None:
     """Send this process's output, and the engine's once it replaces this process, both to
     the container's output and to `path`, with each credential the container holds redacted."""
     reader, writer = os.pipe()
-    subprocess.Popen(tee_command(path), stdin=reader)
+    subprocess.Popen(tee_command(path, variables), stdin=reader)
     os.close(reader)
     for target in (1, 2):
         os.dup2(writer, target)
     os.close(writer)
 
 
-def serve(arguments: list[str]) -> int:
+def serve(variables: list[str], arguments: list[str]) -> int:
+    if not all(VARIABLE.fullmatch(name) for name in variables):
+        return fail("the credential variables must be environment variable names")
     plan, plan_sha256 = launch_plan()
     if arguments != plan["args"]:
         return fail("the engine arguments differ from the launch plan")
@@ -470,7 +470,7 @@ def serve(arguments: list[str]) -> int:
         )
     sys.stdout.flush()
     sys.stderr.flush()
-    tee(directory / STARTUP_LOG)
+    tee(directory / STARTUP_LOG, variables)
     # The engine keeps this process, so its process ID is the one the container started.
     os.execv(sys.executable, ["python3", *arguments])
 
@@ -480,10 +480,11 @@ def main(argv: list[str]) -> int:
         return checkpoint(int(argv[1]))
     if argv[:1] == ["runtime-check"] and len(argv) > 2:
         return runtime_check(float(argv[1]), argv[2:])
-    if argv[:1] == ["serve"] and len(argv) > 1:
-        return serve(argv[1:])
+    if argv[:1] == ["serve"] and len(argv) > 2:
+        return serve(argv[1].split(","), argv[2:])
     return fail(
-        "usage: pod.py checkpoint <user> | runtime-check <seconds> <probe> | serve <engine>"
+        "usage: pod.py checkpoint <user> | runtime-check <seconds> <probe> | "
+        "serve <credential variables> <engine>"
     )
 
 

@@ -43,6 +43,7 @@ from urllib.parse import urlsplit
 
 from ...contracts import API_GROUP
 from ...engines.pod_identity import SERVICE_ACCOUNT
+from ...serving.control_token import ROUTER_TOKEN_ENV
 from .. import stages
 from . import checkpoint as checkpoint_module
 from . import pod
@@ -406,6 +407,12 @@ def pod_env(run: Path, plan: dict) -> list[dict]:
     return env + sorted(values, key=lambda item: item["name"])
 
 
+def credential_variables(plan: dict) -> str:
+    """The variables the serve step redacts from the engine's output, comma-separated: the
+    plan's engine launcher's API key variable and the routers' control token."""
+    return ",".join(sorted({plan_launcher(plan).api_key_env, ROUTER_TOKEN_ENV}))
+
+
 def pod_spec(run: Path, plan: dict, probe: list[str], maps: tuple[str, str, str]) -> dict:
     settings = plan["kubernetes"]
     pins = json.dumps(delivered_files(plan, digest(run / "launch.json")), sort_keys=True)
@@ -507,7 +514,7 @@ def pod_spec(run: Path, plan: dict, probe: list[str], maps: tuple[str, str, str]
             {
                 "name": "engine",
                 "image": plan["image"],
-                "command": command("serve", *plan["args"]),
+                "command": command("serve", credential_variables(plan), *plan["args"]),
                 "env": env,
                 "ports": [
                     {"name": "http", "containerPort": urlsplit(plan["endpoint"]).port},

@@ -1138,6 +1138,48 @@ class ExportTests(WorkstationTest):
             [j["metadata"]["name"] for j in self.running_export_jobs()], [running["job"]]
         )
 
+    def test_a_stray_export_labelled_job_holds_no_export_off(self):
+        # Anyone who may create Jobs can make a suspended one with the export label and the
+        # fleet as owner; its pod template has no component label, so admission lets it in.
+        fleet = self.live()
+        self.store.create(
+            {
+                "apiVersion": "batch/v1",
+                "kind": "Job",
+                "metadata": {
+                    "name": "stray-export",
+                    "namespace": NAMESPACE,
+                    "labels": {fleet_resource.GATE_LABEL: kubernetes_export.EXPORT},
+                    "ownerReferences": [
+                        {
+                            "apiVersion": fleet["apiVersion"],
+                            "kind": fleet["kind"],
+                            "name": fleet["metadata"]["name"],
+                            "uid": fleet["metadata"]["uid"],
+                        }
+                    ],
+                },
+                "spec": {
+                    "suspend": True,
+                    "template": {
+                        "spec": {
+                            "restartPolicy": "Never",
+                            "containers": [{"name": "stray", "image": "busybox"}],
+                        }
+                    },
+                },
+            }
+        )
+        self.store.clock.advance(kubernetes_export.EXPORT_INTERVAL_SECONDS)
+        self.request_export("c" * 32)
+        self.work(self.controllers[0])
+        [answer] = [a for a in self.status()["exports"] if a["nonce"] == "c" * 32]
+        self.assertNotEqual(answer.get("error"), kubernetes_export.RUNNING)
+        self.assertTrue(answer["job"])
+        self.store.settle()
+        live = {job["metadata"]["name"] for job in self.live_export_jobs()}
+        self.assertNotIn("stray-export", live)
+
     def test_the_controller_deletes_the_export_jobs_of_the_answers_it_drops(self):
         made = []
         for n in range(kubernetes_export.KEPT_ANSWERS + 3):

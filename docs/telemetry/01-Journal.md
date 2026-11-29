@@ -282,7 +282,7 @@ An `engine_lifecycle` event carries `action`, `at` (Unix wall-clock seconds) and
 | `drain_complete` | The engine has no resident work and a recorded process start. | `iid`, `wave_id` |
 | `drain_deadline_exceeded` | Resident requests remain after the drain deadline. | `iid`, `resident`, `wave_id` |
 | `wave_ready_to_stop` | Every wave member is drained. | `engines`, `wave_id` |
-| `process_excluded` | An identity check finds a changed or unreadable process, or a health probe finds the connection refused under an `engine_contract`, and ejects the engine. `observed_process_start` is null when the router read none. | `iid`, `reason`, `previous_process_start`, `observed_process_start` |
+| `process_excluded` | An identity check finds a changed or unreadable process and ejects the engine, or a health probe finds the connection refused under an `engine_contract` and holds the engine out of placement until it attests again. `observed_process_start` is null when the router read none. | `iid`, `reason`, `previous_process_start`, `observed_process_start` |
 | `restart_required` | The router holds the whole fleet until an operator restarts the wave. | `wave_id`, `reason` |
 | `recovery_validation_started` | Automatic recovery starts validating an ejected engine. | `iid`, `wave_id` |
 | `validation_started` | Readmission validation starts for a drained engine. | `iid`, `wave_id` |

@@ -1946,6 +1946,9 @@ class Deployment:
         starts, the stage waits out a lease that expired so recently that a standby may still
         take it over. The stage never removes a lease. Each start ends with
         the router overhead measured on the router that controls the fleet.
+
+        A standby that runs with other lease options than the primary's stops before the
+        primary starts, and starts again in its own instance after it.
         """
         values = settings(self.env)
         host = self.host(context.instance)
@@ -1968,6 +1971,8 @@ class Deployment:
         # What the router's command line takes from the router pair settings.
         unit_settings = {"url": url, "standby_of": peer, "lease": lease_options}
         state = {"fleet_sha256": _digest(fleet), "engines": engines, "settings": unit_settings}
+        if primary:
+            self._stop_other_lease_standby(context, ssh, lease_options)
         previous = context.previous
         if previous is not None and previous["status"] == PASSED:
             kept = self._readmit(context, host, units, previous, state, url)
@@ -2053,6 +2058,39 @@ class Deployment:
         self._measure(context, host, env, manifest["remote_dir"], (url, peer), values)
         identity = {"host": host.id, **unit.record()}
         return Outcome({"router_identity": identity}, ({"name": "router", **identity},))
+
+    def _stop_other_lease_standby(
+        self, context: StageContext, ssh: SSH, lease_options: Sequence[str]
+    ) -> None:
+        """Stop the standby router when it runs with other lease options than `lease_options`.
+
+        Such a standby watches a lease the new primary never holds. While the primary restarts,
+        the old lease ages out, and the standby would take it over and serve beside the new
+        primary until its own instance restarts it. A standby whose record keeps no lease
+        options counts as one on other options. Its instance starts it again on the run's.
+        """
+        standby = self.owner("standby-router")
+        record = context.sibling(standby.id)
+        if record is None or not record.get("directory"):
+            return
+        earlier = self.directory / record["directory"] / "router.json"
+        settings_before = _json(earlier).get("settings") if earlier.is_file() else None
+        if isinstance(settings_before, dict) and settings_before.get("lease") == list(
+            lease_options
+        ):
+            return
+        units = self.supervisor(ssh, standby, context.stage, context.run_id)
+        stopped = False
+        for process in record.get("processes", []):
+            if process.get("name") == "router":
+                with contextlib.suppress(supervision.IdentityMismatch):
+                    stopped |= units.stop(supervision.identity_from_record(process))  # type: ignore[arg-type]
+        # The unit name carries the run ID, so a loaded unit of the name is this run's standby.
+        if units.discard("router") or stopped:
+            self.announce(
+                f"router-start: {standby.id}'s standby router runs on other lease options; "
+                "stopped it so it cannot take over the old lease while the primary starts"
+            )
 
     @staticmethod
     def _router_stop_timeout(fleet: Path) -> int:

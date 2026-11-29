@@ -308,8 +308,7 @@ async def sweep_liveness(router: NarwhalRouter) -> list[str]:
         *(router.engines.healthy(router.monitor.instances[iid].url) for iid in live),
         return_exceptions=True,
     )
-    # On a fleet with an engine contract, a refused connection ejects the engine at once.
-    gone = [iid for iid in live if iid in router.scheduler.ejected]
+    gone = []
     for iid, ok in zip(live, answers, strict=True):
         if (
             iid in router.scheduler.ejected

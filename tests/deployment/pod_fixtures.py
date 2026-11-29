@@ -182,7 +182,7 @@ class EnginePod:
             patch.dict(os.environ, self.environment(name), clear=True),
             patch("os.execv", side_effect=execv),
             # The step would send this process's output to the startup log as well.
-            patch.object(pod, "tee", side_effect=self.logs.append),
+            patch.object(pod, "tee", side_effect=lambda path, variables: self.logs.append(path)),
             contextlib.redirect_stdout(io.StringIO()),
             contextlib.redirect_stderr(self.stderr),
         ):

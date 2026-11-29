@@ -161,7 +161,10 @@ class SuspectVerifier:
             self.router.scheduler.record_answer(iid, "health")
             log.info("suspect %s passed health verification; health failure classes cleared", iid)
             return
-        if iid in self.router.scheduler.ejected:
+        if (
+            iid in self.router.scheduler.ejected
+            or iid in self.router.scheduler.availability.unattested
+        ):
             # A refused connection already took it out of placement until it attests again.
             return
         if not self.router.scheduler.role_covered_without(iid):
