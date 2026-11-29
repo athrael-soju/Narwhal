@@ -356,7 +356,7 @@ Keep evaluation builders, generators, deployment-specific datasets, experiment c
 | ----------------------------------------- | ------------------------------------------------------------------------------------------------ |
 | Local profiles, journals, and run outputs | `runs/`                                                                                          |
 | Working fleet configurations              | `config/fleet.json` or the ignored `config/fleet.*.json` pattern                                 |
-| `narwhal deploy` fleet files and secrets  | The ignored `config/fleet.yaml`, `config/fleet.*.yaml` and `config/*.secrets` patterns           |
+| `narwhal deploy` fleet files and secrets  | The ignored `config/fleet.yaml`, `config/fleet.*.yaml` and `config/*-secrets.*` patterns         |
 | Live engine addresses and site paths      | Those ignored files, or node URLs from the ignored fleet file through the documented endpoint syntax |
 | `narwhal fleet` action logs               | `fleet/actions.jsonl` in the run directory under `runs/`                                         |
 | Benchmark plans and evidence output       | `runs/`                                                            |

@@ -10,7 +10,7 @@ Before the first `narwhal deploy run`, write the fleet file, its secrets file an
 
 ## Writing the fleet file
 
-`narwhal deploy` reads its inputs from one [NarwhalFleet](NarwhalFleet.md) file, which every subcommand takes with `--fleet`, and its secrets from the file that `spec.ssh.secretsFile` names. Keep both in the ignored `config/` directory, such as `config/fleet.yaml` and `config/fleet-secrets.yaml`. A source checkout holds `config/fleet.example.yaml` to start from, and [Getting started](Getting-Started.md#writing-the-fleet-file) walks through one.
+`narwhal deploy` reads its inputs from one [NarwhalFleet](NarwhalFleet.md) file, which every subcommand takes with `--fleet`, and its secrets from the file that `spec.ssh.secretsFile` names. Keep both in the ignored `config/` directory, such as `config/fleet.yaml` and `config/fleet-secrets.yaml`. A source checkout holds `config/fleet.example.yaml` and its secrets, `config/fleet-secrets.example.yaml`, to start from, and [Getting started](Getting-Started.md#writing-the-fleet-file) walks through one.
 
 Give each engine an entry of `spec.engines.nodes` whose `node` names a host of `spec.ssh.hosts`. Discovery requires at least two engines with the same GPU product, GPU count and TP size. Engines may share a host: give each one its own GPUs with a `NARWHAL_NODE_<n>_GPU_IDS` entry in `spec.engines.launch`, where `<n>` is the engine's position in `nodes`, starting at 1. The primary router runs on `spec.ssh.router.host`, which defaults to engine 1's host.
 

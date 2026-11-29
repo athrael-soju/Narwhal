@@ -108,7 +108,7 @@ def fleet_file(directory: Path) -> Path:
     0600 holding the control token."""
     document = yaml.safe_load((ROOT / "config/fleet.example.yaml").read_text())
     ssh = document["spec"]["ssh"]
-    secrets = directory / "fleet.secrets"
+    secrets = directory / "fleet-secrets.yaml"
     write_private(secrets, f'routerToken: "{TOKEN}"\n'.encode())
     ssh["secretsFile"] = str(secrets)
     ssh["router"]["url"] = ROUTER_A

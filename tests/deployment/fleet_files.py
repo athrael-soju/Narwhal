@@ -29,7 +29,7 @@ def write(
 ) -> tuple[Path, fleet_convert.Converted]:
     """Write the fleet file, and on SSH hosts its secrets file, that `env` describes."""
     directory.mkdir(parents=True, exist_ok=True)
-    secrets = directory / "fleet.secrets"
+    secrets = directory / "fleet-secrets.yaml"
     secrets.unlink(missing_ok=True)
     converted = fleet_convert.convert(
         {name: value for name, value in env.items() if name.startswith("NARWHAL_")},

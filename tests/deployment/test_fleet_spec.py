@@ -28,6 +28,7 @@ from narwhal.deployment import (
     router_settings,
 )
 from narwhal.deployment.deploy import InputError
+from narwhal.deployment.deploy_init import secrets_path
 from narwhal.deployment.hosts import write_private
 from narwhal.dev import cli
 from narwhal.serving.control_token import ROUTER_TOKEN_ENV
@@ -122,7 +123,7 @@ class Conversion(unittest.TestCase):
         self.env["NARWHAL_NODE_1_SSH_PASSWORD"] = "host-password"
 
     def test_a_converted_env_gives_back_its_inputs_and_digests(self):
-        converted = fleet_convert.convert(self.env, secrets_file="fleet.secrets")
+        converted = fleet_convert.convert(self.env, secrets_file="fleet-secrets.yaml")
         self.assertEqual(converted.notes, [])
         given = fleet_spec.ssh_env(converted.fleet, converted.secrets)
         self.assertEqual(given, self.env)
@@ -182,7 +183,7 @@ class Conversion(unittest.TestCase):
     def test_convert_env_prints_the_fleet_and_writes_the_secrets_privately(self):
         env_file = self.root / ".env"
         env_file.write_text("".join(f"{k}='{v}'\n" for k, v in sorted(self.env.items())))
-        secrets = self.root / "fleet.secrets"
+        secrets = self.root / "fleet-secrets.yaml"
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = cli.main(["deploy", "convert-env", str(env_file), "--secrets", str(secrets)])
@@ -193,6 +194,19 @@ class Conversion(unittest.TestCase):
         self.assertNotIn(CONTROL_TOKEN, out.getvalue())
         self.assertEqual(stat.S_IMODE(secrets.stat().st_mode), 0o600)
         self.assertEqual(yaml.safe_load(secrets.read_text())["routerToken"], CONTROL_TOKEN)
+
+    def test_convert_env_without_secrets_names_the_file_init_writes(self):
+        env_file = self.root / ".env"
+        env_file.write_text("".join(f"{k}='{v}'\n" for k, v in sorted(self.env.items())))
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli.main(["deploy", "convert-env", str(env_file)])
+        self.assertEqual(code, 0, err.getvalue())
+        named = secrets_path(Path("config/fleet.yaml")).as_posix()
+        self.assertEqual(named, "config/fleet-secrets.yaml")
+        self.assertEqual(yaml.safe_load(out.getvalue())["spec"]["ssh"]["secretsFile"], named)
+        self.assertIn(f"write them to {named} at mode 0600", err.getvalue())
+        self.assertNotIn(CONTROL_TOKEN, out.getvalue() + err.getvalue())
 
     def test_a_kubernetes_env_converts_to_the_fleet_it_described(self):
         from tests.deployment.test_kubernetes_cli import workstation_env

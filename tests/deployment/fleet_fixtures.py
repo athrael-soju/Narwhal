@@ -151,7 +151,7 @@ def ssh_section(*, full: bool = False) -> dict:
     """The `spec.ssh` of a router pair on two hosts; with `full`, every optional field too."""
     section: dict = {
         "knownHosts": "config/ssh.known_hosts",
-        "secretsFile": "config/fleet.secrets",
+        "secretsFile": "config/fleet-secrets.yaml",
         "hosts": [
             {"name": "node-1", "destination": "deploy@h1"},
             {"name": "node-2", "destination": "deploy@h2"},

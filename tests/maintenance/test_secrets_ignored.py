@@ -20,7 +20,7 @@ OUTPUTS = (
     "config/helm/fleet-two-nodes.yaml",
 )
 
-TRACKED = ("config/fleet.example.yaml", "config/fleet.secrets.example")
+TRACKED = ("config/fleet.example.yaml", "config/fleet-secrets.example.yaml")
 
 
 def ignored(path: str) -> bool:

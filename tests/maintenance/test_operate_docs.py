@@ -124,7 +124,7 @@ class ControlTokenDocsTests(unittest.TestCase):
         self.assertIn(ROUTER_TOKEN_ENV, required)
         example = yaml.safe_load((ROOT / "config/fleet.example.yaml").read_text())
         self.assertEqual(fleet_spec.check_document(example, target="ssh"), [])
-        secrets = yaml.safe_load((ROOT / "config/fleet.secrets.example").read_text())
+        secrets = yaml.safe_load((ROOT / "config/fleet-secrets.example.yaml").read_text())
         self.assertEqual(set(secrets), {"routerToken"})
         env = fleet_spec.ssh_env(example, {"routerToken": "0" * 64})
         self.assertEqual(required - set(env), set())
