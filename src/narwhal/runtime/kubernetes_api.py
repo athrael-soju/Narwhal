@@ -686,11 +686,14 @@ class ApiClient:
         resource_version: str,
         namespace: str | None = None,
         labels: Mapping[str, str] | None = None,
+        fields: Mapping[str, str] | None = None,
         timeout_s: float = WATCH_TIMEOUT_S,
     ) -> Iterator[WatchEvent]:
         """Events after `resource_version`, with bookmarks, until the server ends the request.
 
-        A 410, as a response or as an `ERROR` event, raises `Gone`.
+        `fields` selects by field, such as `{"metadata.name": name}` for one object, which an
+        RBAC rule restricted to that name authorizes. A 410, as a response or as an `ERROR`
+        event, raises `Gone`.
         """
         if not resource_version:
             raise ValueError("a watch starts from the resourceVersion of a list")
@@ -703,6 +706,9 @@ class ApiClient:
         selector = _selector(labels)
         if selector:
             params["labelSelector"] = selector
+        field_selector = _selector(fields)
+        if field_selector:
+            params["fieldSelector"] = field_selector
         timeout = httpx.Timeout(self._timeout.connect, read=timeout_s + WATCH_READ_MARGIN_S)
         path = kind.path(self._namespace(kind, namespace))
         with _translate(), self._http.stream("GET", path, params=params, timeout=timeout) as reply:

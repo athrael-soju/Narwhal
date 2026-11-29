@@ -155,6 +155,11 @@ class NarwhalImageTests(unittest.TestCase):
                 if not child.marker or child.marker.evaluate({"extra": ""}):
                     pending.append(child)
         self.assertIn("pydantic-core", seen)
+        # The image installs the gateway extra, whose packages the constraints pin as well.
+        self.assertIn('"${wheel}[gateway]"', (ROOT / "Dockerfile").read_text())
+        for item in project["project"]["optional-dependencies"]["gateway"]:
+            parsed = Requirement(item)
+            self.assertIn(pins.get(canonicalize_name(parsed.name)), parsed.specifier, item)
 
     def test_runtime_runs_as_uid_10001(self) -> None:
         self.assertIn("useradd --system --uid 10001 --gid 10001", self.text)

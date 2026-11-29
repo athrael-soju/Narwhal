@@ -1,6 +1,7 @@
-# The build stage creates a wheel. The runtime image installs the wheel and
-# its dependencies at the versions constraints-dev.txt pins, then runs as the
-# narwhal user. Both stages start from the same base image digest.
+# The build stage creates a wheel. The runtime image installs the wheel, with
+# the gateway extra the chart's endpoint picker runs, and its dependencies at
+# the versions constraints-dev.txt pins, then runs as the narwhal user. Both
+# stages start from the same base image digest.
 #
 #   docker build -t narwhal .
 #   docker run --rm -p 8000:8000 -v "$PWD/config:/config:ro" \
@@ -21,7 +22,8 @@ FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0
 RUN groupadd --system --gid 10001 narwhal \
  && useradd --system --uid 10001 --gid 10001 --create-home narwhal
 COPY --from=build /src/dist/*.whl /src/constraints-dev.txt /tmp/
-RUN pip install --no-cache-dir -c /tmp/constraints-dev.txt /tmp/*.whl \
+RUN wheel="$(ls /tmp/*.whl)" \
+ && pip install --no-cache-dir -c /tmp/constraints-dev.txt "${wheel}[gateway]" \
  && rm /tmp/*.whl /tmp/constraints-dev.txt
 USER 10001:10001
 WORKDIR /home/narwhal

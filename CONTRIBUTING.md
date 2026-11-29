@@ -190,6 +190,7 @@ Each area of the Python package lives in one package or module:
 | Engine launch plans and checks, stage runs, process supervision, attestation capture, and `narwhal deploy` | `deployment/` |
 | `narwhal fleet`: the router pair client, the fleet actions and their action log    | `fleet/`                                              |
 | Engine backend registry and backend implementations                                 | `backends/`, `backends/<name>/`                       |
+| The Gateway API Inference Extension endpoint picker                                 | `gateway/`                                            |
 | Command results, CLI error rendering, and shared command options                    | `command_results.py`, `cli_errors.py`, `cli_support.py` |
 | Serving entry point, versioned document contracts, build identity, and shared types | `cli.py`, `contracts.py`, `provenance.py`, `types.py` |
 
