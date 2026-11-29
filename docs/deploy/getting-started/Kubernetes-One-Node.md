@@ -27,11 +27,13 @@ On a cluster with other GPU nodes, add `--hosts <node>`. Without it, `init` take
 
 `init` reads the cluster's Node objects with `kubectl get nodes`, and changes nothing in the cluster. On a node with two GPUs it writes two engines on that node, `NARWHAL_NODE_1_GPU_IDS` `0` and `NARWHAL_NODE_2_GPU_IDS` `1`, and gives the second engine its own ports, since engine pods run on the node's host network. It sets `NARWHAL_TRANSFER_TRANSPORT` to `ucx_tcp`, the context to the model's or 8,192 tokens, whichever is shorter, and the calibration lengths to fit it, `[256, 4096, 8190]` at 8,192. It prints each value with its source, and each placeholder it left.
 
-The context stops at 8,192 because over `ucx_tcp` the first token of a long prompt waits for its KV to cross TCP. With calibration lengths up to 16,382 tokens, a small model on one node calibrated a first-token deadline of about 1.9 s, and preflight's `slo` gate failed a 2 s TTFT target:
+The context stops at 8,192 because over `ucx_tcp` the first token of a long prompt waits for its KV to cross TCP. For a small model with one GPU for each engine and a 2 s TTFT target, `plan --model` estimates 1.442 s at 8,190 tokens. At 16,382 tokens it warns:
 
 ```text
-first-token deadline 1.993s + n1 prefill of 16382 tokens 0.088s + router overhead 0.050s = 2.130s exceeds slo.ttft_s 2.000s
+narwhal: deploy plan: warning: the first-token budget may not fit slo.ttft_s 2.000s: the estimate first-token deadline 1.564s + prefill of 16382 tokens 0.392s + router overhead 0.050s = 2.006s is within its 25% margin of it. The longest calibration length the estimate fits is 16310; end spec.calibration.inputTokens there, or raise spec.slo.ttftS
 ```
+
+With two GPUs for each engine, on a node with four, the same model fits: `plan` estimated 1.810 s and preflight measured 1.554 s. To serve a longer context over TCP, raise the `spec.engines.launch` entry `NARWHAL_CONTEXT_LENGTH` and the longest of `spec.calibration.inputTokens` together and run `plan --model` before you apply the fleet.
 
 `init` also writes `config/helm/fleet-secrets.yaml` at mode 0600: a Secret `router-token-v1` with a new control token and, with `--engine-key`, a Secret `engine-key-v1` with a new engine API key, which the fleet names. It prints neither. Without `--engine-key` the engines run without an API key.
 
