@@ -395,8 +395,8 @@ def _median_evidence(
 
     A slowdown that holds the whole cohort for part of one replicate moves that replicate's
     mean, and the median of three leaves it out. Keeping one replicate's intervals holds the
-    sample sidecar, which the routers' ConfigMap carries on Kubernetes, at one replicate's
-    size whatever the repeat count.
+    sample sidecar, which preflight's profile check reads, at one replicate's size whatever
+    the repeat count.
     """
     kept = sorted(range(len(replicates)), key=lambda i: replicates[i][2])[
         (len(replicates) - 1) // 2

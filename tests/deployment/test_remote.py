@@ -1,6 +1,7 @@
 """Host steps, uploads, the SSH supervision runner and the host HTTP checks of `narwhal deploy`."""
 
 import base64
+import gzip
 import hashlib
 import http.server
 import io
@@ -402,6 +403,23 @@ class DigestTests(unittest.TestCase):
         self.assertEqual(
             hashlib.sha256(remote.files(line)["a/b.bin"]).digest(), hashlib.sha256(data).digest()
         )
+
+    def test_a_compressed_file_arrives_whole_and_bounded(self):
+        data = b"calibration attempt\n" * 50_000
+        packed = base64.b64encode(gzip.compress(data, mtime=0)).decode()
+        self.assertEqual(remote.files(f"{remote.FILE_GZ}c.json {packed}"), {"c.json": data})
+        # A stream that expands past the limit, or carries more after it, is refused.
+        with (
+            patch.object(remote, "FILE_GZ_LIMIT", len(data) - 1),
+            self.assertRaisesRegex(ValueError, "c.json in an unreadable form"),
+        ):
+            remote.files(f"{remote.FILE_GZ}c.json {packed}")
+        trailing = base64.b64encode(gzip.compress(data) + b"x").decode()
+        with self.assertRaisesRegex(ValueError, "unreadable form"):
+            remote.files(f"{remote.FILE_GZ}c.json {trailing}")
+        cut = base64.b64encode(gzip.compress(data)[:-8]).decode()
+        with self.assertRaisesRegex(ValueError, "unreadable form"):
+            remote.files(f"{remote.FILE_GZ}c.json {cut}")
 
 
 if __name__ == "__main__":

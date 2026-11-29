@@ -1,29 +1,35 @@
 """Render a Kubernetes launch plan into its engine pod, and check the pod's records.
 
-`prepare --backend kubernetes` writes `kubernetes.json`: two immutable ConfigMaps, one with the
-launch's hook files and one with the pod steps, the engine pod's specification, and the service
-account, Role and RoleBinding its attestation sidecar reads the pod with. The pod runs every
-engine step in the unmodified engine image. An init container hashes the served model, a second
-one runs the runtime probe and judges its output as the offline check does, and the engine
-container starts once both pass. `check` reads the records they leave on the state volume,
-judges the probe output again and writes checked.json.
+`prepare --backend kubernetes` writes `kubernetes.json`: three immutable ConfigMaps, one with
+the launch's hook files, one with the pod steps and one with the launch plan and environment
+file for the attestation sidecar, the engine pod's specification, and the service account,
+Role and RoleBinding its attestation sidecar reads the pod with. The pod runs every engine step
+in the unmodified engine image. An init container hashes the served model, a second one runs
+the runtime probe and judges its output as the offline check does, and the engine container
+starts once both pass. `check` reads the records they leave in the pod's own directory, an
+emptyDir the sidecar serves, judges the probe output again and writes checked.json.
+
+The pod mounts no PersistentVolumeClaim but the model's: a pod that mounts an NFS share can
+keep its node from shutting down once the node loses the server. Its records and the
+sidecar's evidence stay in the emptyDir EVIDENCE_VOLUME, which lasts as long as the pod, and
+the gate Jobs read them through the sidecar's EVIDENCE_PATH. The check of the pod reaches the
+sidecar in the pod's CHECKED_ANNOTATION, which only the fleet controller may set.
 
 The attestation sidecar runs in the Narwhal image beside the engine container. The pod shares
-its process namespace, so the sidecar binds the engine process to its container, and it reads
-the launch directory that checked its pod from the state volume. It runs as its own non-root
-user, `NARWHAL_KUBERNETES_SIDECAR_USER`, which differs from the user the controller and its
-gate Jobs run as, `NARWHAL_KUBERNETES_RUN_AS_USER`. Its primary group is theirs,
-`NARWHAL_KUBERNETES_RUN_AS_GROUP`: it shares the attempt it publishes with that group, which
-storage that ignores a client's supplementary groups still honours, and keeps everything else
-private to its user. The engine and runtime-check containers run as root, user and group 0,
-whatever the engine image sets, and keep only IPC_LOCK, under the RuntimeDefault seccomp
-profile unless the launch runs unconfined, so the engine can neither reach the sidecar's
-files, token or key through /proc nor rewrite the evidence the sidecar writes. The checkpoint
-init container hands the pod's directory of the state volume to the sidecar's user.
+its process namespace, so the sidecar binds the engine process to its container. It runs as
+its own non-root user, `NARWHAL_KUBERNETES_SIDECAR_USER`, which differs from the user the
+controller and its gate Jobs run as, `NARWHAL_KUBERNETES_RUN_AS_USER`, with their group,
+`NARWHAL_KUBERNETES_RUN_AS_GROUP`, as its primary group, and keeps everything it does not
+publish private to its user. The engine and runtime-check containers run as root, user and
+group 0, whatever the engine image sets, and keep only IPC_LOCK, under the RuntimeDefault
+seccomp profile unless the launch runs unconfined, so the engine can neither reach the
+sidecar's files, token or key through /proc nor rewrite the evidence the sidecar writes. The
+checkpoint init container hands the pod's directory to the sidecar's user.
 
 The engine API key stays in its Secret. The launch names the Secret, and the pod spec gives the
 key to the containers that call the engine, the engine and the sidecar, by `secretKeyRef`, so
-no file of the launch directory, which the state volume and the run directory keep, holds it.
+no file of the launch directory, which the run directory keeps, holds it. With a key, the
+sidecar serves its evidence only to a caller that sends it.
 """
 
 from __future__ import annotations
@@ -57,7 +63,6 @@ from .runtime import digest, write_once, write_private
 GPU_RESOURCE_ENV = "NARWHAL_KUBERNETES_GPU_RESOURCE"
 RDMA_RESOURCE_ENV = "NARWHAL_KUBERNETES_RDMA_RESOURCE"
 MODEL_VOLUME_ENV = "NARWHAL_KUBERNETES_MODEL_VOLUME"
-STATE_CLAIM_ENV = "NARWHAL_KUBERNETES_STATE_CLAIM"
 API_KEY_SECRET_ENV = "NARWHAL_KUBERNETES_API_KEY_SECRET"
 SERVICE_ACCOUNT_ENV = "NARWHAL_KUBERNETES_SERVICE_ACCOUNT"
 SIDECAR_IMAGE_ENV = "NARWHAL_KUBERNETES_SIDECAR_IMAGE"
@@ -88,11 +93,18 @@ RUNTIME_CHECK_STAGE = "pod-runtime-check"
 MANIFESTS = "kubernetes.json"
 # The pod's records, copied into the launch directory by pod UID.
 POD_RECORDS = "pods"
-# Each launch directory that checked one of the role's pods lies on the state volume at
-# engines/<role>/launches/<pod UID>, beside the pod's own directory engines/<role>/<pod UID>.
-LAUNCHES = "launches"
-# Where the attestation sidecar mounts its pod's launch directory.
+# The pod's own directory, at the pod steps' STATE in each container: an emptyDir, which the
+# checkpoint step hands to the sidecar's user.
+EVIDENCE_VOLUME = "narwhal-evidence"
+# The ConfigMap volume of the launch plan and environment file, which the sidecar mounts here
+# and completes with the check of its pod, CHECKED_ANNOTATION.
+LAUNCH_VOLUME = "narwhal-launch"
 LAUNCH_MOUNT = Path("/narwhal-launch")
+LAUNCH_FILES = ("launch.json", "container.env")
+# The pod annotation that holds checked.json, the check of this pod's records. The fleet
+# controller sets it once engine-check passes; the chart's admission policy refuses it from
+# anyone else.
+CHECKED_ANNOTATION = "narwhal.example.com/checked-launch"
 DOWNWARD_ENV = (
     (POD_ADDRESS_ENV, "status.podIP"),
     (pod.POD_UID_ENV, "metadata.uid"),
@@ -265,9 +277,6 @@ def pod_settings(env: dict[str, str], record: dict, plan: dict) -> dict:
     rdma = None if tcp else resource_name(env, RDMA_RESOURCE_ENV)
     if gpu == rdma:
         raise ValueError(f"{GPU_RESOURCE_ENV} and {RDMA_RESOURCE_ENV} must name two resources")
-    claim = env.get(STATE_CLAIM_ENV, "")
-    if not re.fullmatch(DNS_SUBDOMAIN, claim):
-        raise ValueError(f"set {STATE_CLAIM_ENV} to the state PersistentVolumeClaim's name")
     account = env.get(SERVICE_ACCOUNT_ENV, "")
     if not re.fullmatch(DNS_SUBDOMAIN, account):
         raise ValueError(
@@ -294,7 +303,6 @@ def pod_settings(env: dict[str, str], record: dict, plan: dict) -> dict:
         # The UCX devices a ucx_tcp engine sends KV through: its node's fabric interface.
         **({"net_devices": record["transfer"]["net_devices"]} if tcp else {}),
         "model_volume": model_volume(env),
-        "state_claim": claim,
         "service_account": account,
         "sidecar_image": sidecar_image(env),
         "sidecar_user": sidecar_user(env),
@@ -371,7 +379,7 @@ def pod_env(run: Path, plan: dict) -> list[dict]:
     return env + sorted(values, key=lambda item: item["name"])
 
 
-def pod_spec(run: Path, plan: dict, probe: list[str], maps: tuple[str, str]) -> dict:
+def pod_spec(run: Path, plan: dict, probe: list[str], maps: tuple[str, str, str]) -> dict:
     settings = plan["kubernetes"]
     pins = json.dumps(delivered_files(plan, digest(run / "launch.json")), sort_keys=True)
 
@@ -382,9 +390,8 @@ def pod_spec(run: Path, plan: dict, probe: list[str], maps: tuple[str, str]) -> 
 
     def state(read_only: bool) -> dict:
         return {
-            "name": "narwhal-state",
+            "name": EVIDENCE_VOLUME,
             "mountPath": str(pod.STATE),
-            "subPathExpr": f"engines/{plan['role']}/$({pod.POD_UID_ENV})",
             **({"readOnly": True} if read_only else {}),
         }
 
@@ -428,7 +435,7 @@ def pod_spec(run: Path, plan: dict, probe: list[str], maps: tuple[str, str]) -> 
             "seccompProfile": {"type": profile},
         }
     }
-    hooks_map, steps_map = maps
+    hooks_map, steps_map, launch_map = maps
     return {
         "hostNetwork": True,
         "dnsPolicy": "ClusterFirstWithHostNet",
@@ -444,8 +451,8 @@ def pod_spec(run: Path, plan: dict, probe: list[str], maps: tuple[str, str]) -> 
             {
                 "name": "checkpoint",
                 "image": plan["image"],
-                # It runs as root with CHOWN and FOWNER alone, to hand the pod's directory of
-                # the state volume to the sidecar's user.
+                # It runs as root with CHOWN and FOWNER alone, to hand the pod's own directory
+                # to the sidecar's user.
                 "command": command("checkpoint", str(settings["sidecar_user"])),
                 "env": env[: len(DOWNWARD_ENV)],
                 "volumeMounts": [*delivered, state(False)],
@@ -489,10 +496,9 @@ def pod_spec(run: Path, plan: dict, probe: list[str], maps: tuple[str, str]) -> 
             {"name": "narwhal-hooks", "configMap": {"name": hooks_map, "defaultMode": 0o444}},
             {"name": "narwhal-pod", "configMap": {"name": steps_map, "defaultMode": 0o444}},
             {"name": "model", **settings["model_volume"]},
-            {
-                "name": "narwhal-state",
-                "persistentVolumeClaim": {"claimName": settings["state_claim"]},
-            },
+            {"name": LAUNCH_VOLUME, "configMap": {"name": launch_map, "defaultMode": 0o444}},
+            # The pod's records and the sidecar's evidence last as long as the pod.
+            {"name": EVIDENCE_VOLUME, "emptyDir": {}},
             {"name": "cache", "emptyDir": {}},
             {"name": "shm", "emptyDir": {"medium": "Memory"}},
             *([{"name": "kv-events", "emptyDir": {}}] if plan["kv_events"] is not None else []),
@@ -547,19 +553,15 @@ def sidecar_env(plan: dict) -> list[dict]:
 def sidecar(plan: dict, mounts: list[dict]) -> dict:
     """Return the attestation sidecar container, which runs in the Narwhal image.
 
-    It mounts the launch directory that checked its pod read-only, writes its attestation in
-    the pod's directory of the state volume, and reads the engine process's directory in the
-    engine volume. It runs as its own non-root user, with no capabilities, and with the gate
-    Jobs' group as its primary group, which it shares the attempt it publishes with.
+    It mounts the launch plan and environment file read-only, completes them with the check
+    of its pod from the pod's CHECKED_ANNOTATION, writes its attestation in the pod's
+    directory, and reads the engine process's directory in the engine volume. It runs as its
+    own non-root user, with no capabilities, and with the gate Jobs' group as its primary
+    group.
     """
     user = plan["kubernetes"]["sidecar_user"]
     group = plan["kubernetes"]["sidecar_group"]
-    launch = {
-        "name": "narwhal-state",
-        "mountPath": str(LAUNCH_MOUNT),
-        "subPathExpr": f"engines/{plan['role']}/{LAUNCHES}/$({pod.POD_UID_ENV})",
-        "readOnly": True,
-    }
+    launch = {"name": LAUNCH_VOLUME, "mountPath": str(LAUNCH_MOUNT), "readOnly": True}
     account = {"name": "narwhal-api", "mountPath": str(SERVICE_ACCOUNT), "readOnly": True}
     return {
         "name": SIDECAR,
@@ -628,11 +630,22 @@ def write_manifests(run: Path, plan: dict, probe: list[str]) -> None:
         observed = {name: hashlib.sha256(text.encode()).hexdigest() for name, text in data.items()}
         if observed != pinned[root]:
             raise ValueError(f"the files for {root} differ from the launch plan")
+    # The sidecar checks the plan against the hook copy, and the environment file against the
+    # plan's digest of it.
+    launch = {name: (run / name).read_text() for name in LAUNCH_FILES}
     # The pod-step ConfigMap's name follows its content, so engines of one release share it.
-    maps = (f"{plan['name']}-hooks", f"narwhal-pod-{json_digest(steps)[:12]}")
+    maps = (
+        f"{plan['name']}-hooks",
+        f"narwhal-pod-{json_digest(steps)[:12]}",
+        f"{plan['name']}-launch",
+    )
     manifests = {
         "plan_sha256": plan_sha256,
-        "configMaps": [config_map(maps[0], hooks), config_map(maps[1], steps)],
+        "configMaps": [
+            config_map(maps[0], hooks),
+            config_map(maps[1], steps),
+            config_map(maps[2], launch),
+        ],
         "podSpec": pod_spec(run, plan, probe, maps),
         **access_objects(plan),
     }
@@ -650,7 +663,8 @@ def read_record(path: Path) -> tuple[str, dict]:
 def check(run: Path, plan: dict, evidence: Path) -> None:
     """Check an engine pod's records against its plan, and write checked.json.
 
-    `evidence` holds the records of one pod, as its directory on the state volume holds them.
+    `evidence` holds the records of one pod, as the pod's own directory holds them and its
+    sidecar serves them.
     A failed init container runs again in the same pod and replaces its record, so the check
     keeps each record of this plan it reads under pods/<pod UID>/, named by its SHA-256. The
     check reads records, not the pod: it accepts the records of a pod that ran this plan and

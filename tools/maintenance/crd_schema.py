@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from narwhal.deployment import fleet_resource, kubernetes_objects
-from narwhal.deployment.launch_engine.kubernetes import MODEL_VOLUME_SOURCES
+from narwhal.deployment.launch_engine.kubernetes import CHECKED_ANNOTATION, MODEL_VOLUME_SOURCES
 
 ROOT = Path(__file__).resolve().parents[2]
 CRD_CHART = ROOT / "deploy/helm/narwhal-crds"
@@ -126,8 +126,9 @@ def _define(name: str, value: str) -> str:
 
 def fleet_template() -> str:
     """The `narwhal.fleet.*` templates: the fleet's API version, kind and name, the CRD and
-    controller Lease names, the gate label, and the model volume rules of
-    `fleet_resource.check_model_volume`, for the chart's fleet, RBAC and admission policy.
+    controller Lease names, the gate label, the engine pods' checked-launch annotation, and the
+    model volume rules of `fleet_resource.check_model_volume`, for the chart's fleet, RBAC and
+    admission policy.
 
     Each pattern is a CEL raw string, so it must hold no single quote."""
     patterns = {
@@ -147,6 +148,7 @@ def fleet_template() -> str:
         "narwhal.fleet.crdName": fleet_resource.CRD_NAME,
         "narwhal.fleet.controllerLease": fleet_resource.CONTROLLER_LEASE,
         "narwhal.fleet.gateLabel": fleet_resource.GATE_LABEL,
+        "narwhal.fleet.checkedAnnotation": CHECKED_ANNOTATION,
         "narwhal.fleet.modelVolume": kubernetes_objects.MODEL_VOLUME,
         # JSON lists, which are CEL list literals too.
         "narwhal.fleet.modelVolumeSources": json.dumps(list(MODEL_VOLUME_SOURCES)),

@@ -89,8 +89,12 @@ class EnginePod:
             for container in [*spec["initContainers"], *spec["containers"]]
         }
         data = {item["metadata"]["name"]: item["data"] for item in self.manifests["configMaps"]}
+        # Each ConfigMap volume where a container mounts it; the sidecar alone mounts its
+        # launch files.
         mounts = {
-            item["name"]: item["mountPath"] for item in self.containers["engine"]["volumeMounts"]
+            item["name"]: item["mountPath"]
+            for container in reversed(self.containers.values())
+            for item in container["volumeMounts"]
         }
         for volume in spec["volumes"]:
             if "configMap" in volume:

@@ -15,6 +15,7 @@ import re
 import shlex
 import subprocess
 import tempfile
+import zlib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -22,6 +23,11 @@ from pathlib import Path, PurePosixPath
 from .hosts import HOST_CAUSE, SSH, Host, write_private
 
 FILE = "narwhal-file "
+# A file returned gzip-compressed, as a Kubernetes gate Job returns its files, so evidence that
+# grows with the engines, such as a first-token calibration, fits the Job's log.
+FILE_GZ = "narwhal-file-gz "
+# The most a compressed file may expand to; a returned file is evidence, not a model.
+FILE_GZ_LIMIT = 1024 * 1024 * 1024
 STATUS = "narwhal-status "
 LAST = "narwhal-last "
 STREAM = "narwhal-stream "
@@ -66,18 +72,32 @@ cd {shlex.quote(remote_dir)}
     return script
 
 
+def _gunzip(data: bytes) -> bytes:
+    """`data` decompressed, refused past FILE_GZ_LIMIT or with anything after its stream."""
+    inflater = zlib.decompressobj(wbits=31)
+    found = inflater.decompress(data, FILE_GZ_LIMIT + 1)
+    if len(found) > FILE_GZ_LIMIT or inflater.unconsumed_tail:
+        raise ValueError("it expands past the limit")
+    if not inflater.eof or inflater.unused_data:
+        raise ValueError("its gzip stream is incomplete or followed by more data")
+    return found
+
+
 def files(output: str) -> dict[str, bytes]:
-    """The files a step returned, by their path relative to the attempt directory."""
+    """The files a step returned, by their path relative to the attempt directory, from
+    FILE lines and gzip-compressed FILE_GZ lines."""
     found = {}
     for line in output.splitlines():
-        if not line.startswith(FILE):
+        prefix = next((p for p in (FILE, FILE_GZ) if line.startswith(p)), None)
+        if prefix is None:
             continue
-        name, _, data = line[len(FILE) :].partition(" ")
+        name, _, data = line[len(prefix) :].partition(" ")
         if not _RELATIVE.fullmatch(name) or ".." in PurePosixPath(name).parts:
             raise ValueError(f"the host returned a file with the unsafe name {name!r}")
         try:
-            found[name] = base64.b64decode(data, validate=True)
-        except binascii.Error:
+            content = base64.b64decode(data, validate=True)
+            found[name] = _gunzip(content) if prefix == FILE_GZ else content
+        except (binascii.Error, ValueError, zlib.error):
             raise ValueError(f"the host returned {name} in an unreadable form") from None
     return found
 

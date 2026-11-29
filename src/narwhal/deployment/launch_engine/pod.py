@@ -7,7 +7,7 @@ file against its SHA-256 in the launch's pod specification.
 
 Each step takes its arguments after its name:
 
-- `checkpoint <sidecar user>` hands the pod's directory of the state volume to the attestation
+- `checkpoint <sidecar user>` hands the pod's own directory, an emptyDir, to the attestation
   sidecar's user, then hashes the model files the pod serves and records the tree digest. The
   directory keeps its group, root, so the runtime check, which runs as root without
   CAP_DAC_OVERRIDE, still writes its record there.
@@ -20,8 +20,8 @@ Each step takes its arguments after its name:
   and start ticks, records the backend's inspections there, and copies the engine's output to
   the directory's startup.log. The attestation sidecar reads that directory.
 
-The records land in the pod's own directory of the state volume, where `narwhal-engine check`
-reads them.
+The records land in the pod's own directory, which the attestation sidecar serves to the
+engine-check Job, where `narwhal-engine check` reads them.
 """
 
 from __future__ import annotations
@@ -191,8 +191,8 @@ def fail(message: str) -> int:
 
 
 def hand_over(user: int) -> None:
-    """Give the pod's directory of the state volume to the sidecar's user. The directory keeps
-    its group, root's as the kubelet makes it, and lets that group write."""
+    """Give the pod's own directory to the sidecar's user. The directory keeps its group,
+    root's as the kubelet makes it, and lets that group write."""
     directory = local(STATE)
     os.chown(directory, user, -1)
     directory.chmod(0o775)

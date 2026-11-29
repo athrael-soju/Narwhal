@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import contextlib
 import dataclasses
+import hmac
 import json
 import math
 import os
@@ -22,7 +23,7 @@ from uuid import uuid4
 
 import httpx
 import uvicorn
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import Response
 
 from ..backends import DEFAULT_BACKEND
@@ -50,6 +51,9 @@ ATTESTATION_PATH = "/v1/attestation"
 PROCESS_PATH = "/v1/process"
 RESIDENCY_PATH = "/v1/residency"
 HCA_PATH = "/v1/hca"
+# A Kubernetes engine pod's records and published attestation, which its sidecar serves to the
+# gate Jobs, since the pod keeps them in an emptyDir no Job mounts.
+EVIDENCE_PATH = "/v1/pod-evidence"
 # The kernel's RDMA device tree, and the file that identifies the running host boot.
 INFINIBAND = Path("/sys/class/infiniband")
 BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
@@ -681,9 +685,12 @@ def build_app(
     supervised: Callable[[], dict[str, int]] | None = None,
     kubelet: Callable[[], dict[str, int]] | None = None,
     headers: Mapping[str, str] | None = None,
+    evidence: Callable[[], dict[str, Any]] | None = None,
 ) -> FastAPI:
     """Return the sidecar app. `headers`, the engine's authorization header, goes with every
-    request the sidecar sends the engine, and never to a sidecar."""
+    request the sidecar sends the engine, and never to a sidecar. With `evidence`, a pod's
+    sidecar serves the pod's evidence on EVIDENCE_PATH, to a caller that sends `headers` when
+    the engine has a key."""
     app = FastAPI(title="narwhal-engine-attestation")
     # Each sidecar process serves its own epoch.
     epoch = uuid4().hex
@@ -736,6 +743,18 @@ def build_app(
     async def attestation() -> dict[str, Any]:
         identity = await current_identity()
         return make_attestation(document, identity)
+
+    if evidence is not None:
+        key = next((v for k, v in (headers or {}).items() if k.lower() == "authorization"), "")
+
+        @app.get(EVIDENCE_PATH)
+        async def pod_evidence(request: Request) -> dict[str, Any]:
+            if key and not hmac.compare_digest(request.headers.get("authorization", ""), key):
+                raise HTTPException(status_code=401, detail="send the engine's API key")
+            try:
+                return await asyncio.to_thread(evidence)
+            except (OSError, ValueError) as exc:
+                raise HTTPException(status_code=503, detail=f"evidence unreadable: {exc}") from exc
 
     @app.get(HCA_PATH)
     async def hca_counters() -> dict[str, Any]:
@@ -812,10 +831,16 @@ def watch_process(process: Callable[[], float]) -> None:
     threading.Thread(target=watch, name="engine-process-watch", daemon=True).start()
 
 
-def main(argv: list[str] | None = None, *, engine_headers: Mapping[str, str] | None = None) -> int:
+def main(
+    argv: list[str] | None = None,
+    *,
+    engine_headers: Mapping[str, str] | None = None,
+    evidence: Callable[[], dict[str, Any]] | None = None,
+) -> int:
     """Run the sidecar. `engine_headers`, the engine's authorization header, goes with every
     request to the engine; the contract tool passes its launch's. Without it, the header holds
-    the key in the variable `--engine-key-env` names."""
+    the key in the variable `--engine-key-env` names. `evidence` is a pod sidecar's evidence,
+    which `build_app` serves."""
     parser = argparse.ArgumentParser(description=__doc__)
     add_version_argument(parser)
     parser.add_argument("--document", required=True, help="attestation document JSON")
@@ -962,6 +987,7 @@ def main(argv: list[str] | None = None, *, engine_headers: Mapping[str, str] | N
                 supervised=restarts.supervisor("sidecar"),
                 kubelet=_kubelet(args.pod),
                 headers=headers,
+                evidence=evidence,
             ),
             host=args.host,
             port=args.port,

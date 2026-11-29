@@ -55,6 +55,7 @@ from narwhal.deployment import (
     kubernetes_target,
 )
 from narwhal.deployment.hosts import Host, write_private
+from narwhal.deployment.launch_engine import kubernetes as launch_kubernetes
 from narwhal.deployment.launch_engine.backend import launcher
 from narwhal.deployment.role_env import helpers, write_environment
 from narwhal.runtime.kubernetes_api import ApiClient, Connection
@@ -3227,6 +3228,9 @@ SIDECAR_USER = 10002
 # The gate kinds whose commands call an engine's API.
 ENGINE_CALLERS = {
     "key-check",
+    # They read an engine pod's evidence from its attestation sidecar, with the engine's key.
+    "engine-check",
+    "pod-evidence",
     "transfer-measure",
     "sidecar-verify",
     "finalize-fleet",
@@ -3745,7 +3749,14 @@ class Rig:
                 files["launch/launch.json"] = json.dumps({"entry": entry["name"]}).encode()
                 files["launch/kubernetes.json"] = b"{}"
             elif name == "checked.json":
-                files[name] = b'{"identity": {}}'
+                # The check names the pod whose records the sidecar served: the live pod.
+                pod = self.pods.get(_role(self, entry)) or {}
+                uid = pod.get("metadata", {}).get("uid")
+                files[name] = json.dumps({"identity": {}, "pod_uid": uid}).encode()
+            elif name == f"{launch_kubernetes.POD_RECORDS}/":
+                pod = self.pods.get(_role(self, entry)) or {}
+                uid = pod.get("metadata", {}).get("uid")
+                files[f"{name}{uid}/checkpoint-0.json"] = b"{}"
             elif name in ("published/", "attestation/"):
                 files[f"{name}engine-attestation.json"] = b'{"launch": {"plan": "p"}}'
                 layout = self.layouts.get(_role(self, entry), "HND")
@@ -3878,7 +3889,6 @@ class Rig:
             "gpus": 1,
             "rdmaResource": RDMA,
             "modelVolume": json.loads(self.env["NARWHAL_KUBERNETES_MODEL_VOLUME"]),
-            "stateClaim": STATE_CLAIM,
             "serviceName": "engines",
             "namespace": NAMESPACE,
             "sidecarImage": NARWHAL_IMAGE,

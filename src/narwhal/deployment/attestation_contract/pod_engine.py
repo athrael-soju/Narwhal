@@ -1,7 +1,7 @@
 """The engine container of a Kubernetes pod, as the attestation sidecar in that pod reads it.
 
-The sidecar mounts the launch directory that checked its pod read-only, its pod's directory of
-the state volume at the pod steps' STATE, the engine volume at ENGINE and the model at MODEL.
+The sidecar mounts its launch files read-only, its pod's own directory, an emptyDir, at the
+pod steps' STATE, the engine volume at ENGINE and the model at MODEL.
 It binds the engine to its container through the pod's shared process namespace and the
 Kubernetes API (`narwhal.engines.pod_identity`), and reads what the engine container's serve
 step recorded in the engine process's directory of the engine volume.

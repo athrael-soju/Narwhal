@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from narwhal.backends import load as load_backend
+from narwhal.deployment import fleet_resource
 from narwhal.deployment.engine_launch import selected_launch
 from narwhal.deployment.launch_engine import cli as engine_cli
 from narwhal.deployment.launch_engine import kubernetes, pod
@@ -100,6 +101,27 @@ class KubernetesLaunchTests(unittest.TestCase):
         )
         self.assertEqual(engine.manifests["plan_sha256"], plan_digest(run))
 
+    def test_the_engine_pod_mounts_no_claim_but_the_models(self):
+        # A pod that mounts an NFS share, read-only or not, can keep its node from shutting
+        # down once the node loses the server: the pod's last unmount waits for it. The pod's
+        # records and the sidecar's evidence stay in an emptyDir the sidecar serves.
+        run, plan = self.prepared()
+        spec = json.loads((run / "kubernetes.json").read_text())["podSpec"]
+        volumes = {volume["name"]: volume for volume in spec["volumes"]}
+        self.assertEqual(
+            [name for name, volume in volumes.items() if "persistentVolumeClaim" in volume],
+            ["model"],
+        )
+        self.assertEqual(volumes[kubernetes.EVIDENCE_VOLUME]["emptyDir"], {})
+        for container in [*spec["initContainers"], *spec["containers"]]:
+            for mount in container["volumeMounts"]:
+                with self.subTest(container=container["name"], mount=mount["name"]):
+                    self.assertNotIn("subPath", mount)
+                    if mount["name"] == kubernetes.EVIDENCE_VOLUME:
+                        self.assertEqual(mount["mountPath"], str(pod.STATE))
+        self.assertNotIn("state_claim", plan["kubernetes"])
+        self.assertEqual(kubernetes.CHECKED_ANNOTATION, fleet_resource.qualified("checked-launch"))
+
     def test_prepare_refuses_inputs_a_pod_cannot_run(self):
         image = "sha256:" + "e" * 64
         cases = {
@@ -107,7 +129,6 @@ class KubernetesLaunchTests(unittest.TestCase):
             "extended resource name": {"NARWHAL_KUBERNETES_GPU_RESOURCE": "nvidia"},
             "two resources": {"NARWHAL_KUBERNETES_RDMA_RESOURCE": "gpu.example.com/gpu"},
             "JSON volume source": {"NARWHAL_KUBERNETES_MODEL_VOLUME": '{"emptyDir": {}}'},
-            "PersistentVolumeClaim's name": {"NARWHAL_KUBERNETES_STATE_CLAIM": "State_Claim"},
             "<secret name>/<key>": {"NARWHAL_KUBERNETES_API_KEY_SECRET": "credential"},
             "unset NARWHAL_ENGINE_API_KEY": {"NARWHAL_ENGINE_API_KEY": "engine-only-secret"},
             "service account the attestation sidecar": {"NARWHAL_KUBERNETES_SERVICE_ACCOUNT": ""},
@@ -157,12 +178,12 @@ class KubernetesLaunchTests(unittest.TestCase):
         )
         checkpoint = next(c for c in spec["initContainers"] if c["name"] == "checkpoint")
         self.assertEqual(checkpoint["command"][-2:], ["checkpoint", "10002"])
-        run, _ = self.prepared(
+        other, _ = self.prepared(
             "sidecar-user",
             NARWHAL_KUBERNETES_SIDECAR_USER="20001",
             NARWHAL_KUBERNETES_RUN_AS_GROUP="30000",
         )
-        spec = json.loads((run / "kubernetes.json").read_text())["podSpec"]
+        spec = json.loads((other / "kubernetes.json").read_text())["podSpec"]
         context = spec["containers"][1]["securityContext"]
         self.assertEqual((context["runAsUser"], context["runAsGroup"]), (20001, 30000))
         self.assertEqual(spec["initContainers"][0]["command"][-1], "20001")
@@ -177,10 +198,24 @@ class KubernetesLaunchTests(unittest.TestCase):
         mounts = {mount["mountPath"]: mount for mount in sidecar["volumeMounts"]}
         launch = mounts[str(kubernetes.LAUNCH_MOUNT)]
         self.assertEqual(
-            (launch["subPathExpr"], launch["readOnly"]),
-            (f"engines/{plan['role']}/launches/$(NARWHAL_POD_UID)", True),
+            launch,
+            {"name": kubernetes.LAUNCH_VOLUME, "mountPath": "/narwhal-launch", "readOnly": True},
         )
+        # The sidecar's launch files: the plan, checked against the hook copy, and the
+        # environment file, checked against the plan's digest of it. The check of the pod
+        # comes later, in the pod's annotation.
+        [launch_map] = [
+            item
+            for item in manifests["configMaps"]
+            if item["metadata"]["name"] == f"{plan['name']}-launch"
+        ]
+        self.assertEqual(
+            launch_map["data"],
+            {name: (run / name).read_text() for name in ("launch.json", "container.env")},
+        )
+        self.assertTrue(launch_map["immutable"])
         self.assertNotIn("readOnly", mounts[str(pod.STATE)])
+        self.assertNotIn("subPathExpr", mounts[str(pod.STATE)])
         self.assertEqual(mounts[str(pod.ENGINE)]["name"], "narwhal-engine")
         # Only the sidecar holds the service account's token.
         self.assertTrue(mounts["/var/run/secrets/kubernetes.io/serviceaccount"]["readOnly"])

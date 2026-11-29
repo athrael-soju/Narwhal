@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import base64
 import copy
+import gzip
 import hashlib
 import json
 import re
@@ -84,6 +85,7 @@ GATE_KINDS = (
     "prepare",
     "engine-check",
     "state",
+    "pod-evidence",
     "fabric-probe",
     "transfer-measure",
     "fabric-server",
@@ -100,8 +102,12 @@ GATE_KINDS = (
 # The gates that call engines get the key. Preparing a launch names the key's Secret and calls
 # no engine, so no launch file holds the key.
 # A key check holds the key to report its HMAC, which shows an edit of the Secret in place.
+# An engine pod's sidecar serves the pod's evidence only to a caller with the key, so the
+# gates that read it, engine-check, pod-evidence and sidecar-verify, get it too.
 CREDENTIAL_KINDS = (
     "key-check",
+    "engine-check",
+    "pod-evidence",
     "transfer-measure",
     "sidecar-verify",
     "finalize-fleet",
@@ -129,7 +135,7 @@ STATE_MOUNT = "/narwhal-state"
 INPUT_MOUNT = "/narwhal-input"
 MODEL_MOUNT = "/model"
 INPUT_VOLUME = "narwhal-input"
-STATE_VOLUME = engine_set.STATE_VOLUME
+STATE_VOLUME = "narwhal-state"
 MODEL_VOLUME = engine_set.MODEL_VOLUME
 # A ConfigMap holds at most 1 MiB.
 INPUTS_BYTES = 1024 * 1024
@@ -443,13 +449,14 @@ def engines(
 
     `values` are `engine_set.statefulset_values` of every engine's launch. With `placement`, which
     must name a node for every engine role, each pod waits at the placement scheduling gate
-    until the target pins it to that node.
+    until the target pins it to that node. The pods mount no claim but the model's: an engine
+    pod that mounted an NFS share could keep its node from shutting down once the node lost the
+    server, so the state volume stays with the controller and its gate Jobs.
     """
     owner = fleet.owner
     engine_set.check(
         values,
         namespace=owner.namespace,
-        state_claim=fleet.state_claim,
         narwhal_image=fleet.narwhal_image,
         api_key_secret=fleet.api_key.reference() if fleet.api_key else None,
     )
@@ -472,6 +479,12 @@ def engines(
         )
     service = ENGINE_SERVICE
     spec = engine_pod(values)
+    if claimed := [
+        volume["name"]
+        for volume in spec["volumes"]
+        if "persistentVolumeClaim" in volume and volume["name"] != MODEL_VOLUME
+    ]:
+        raise ValueError(f"the engine pods mount the claims of {', '.join(claimed)}")
     account = spec.get("serviceAccountName")
     if account != fleet.engine_account:
         raise ValueError(
@@ -970,10 +983,50 @@ TMP_LIMIT = "64Mi"
 DEPLOYMENT_STATUS = "deployment-status"
 DEPLOYMENT_STATUS_KEY = "deployment-status.json"
 DEPLOYMENT_STATUS_MOUNT = "/narwhal-deployment"
-# The fleet file, profiles and calibration fleet-limits wrote, which the routers read from a
-# ConfigMap of this prefix and the content's digest, never from the state volume.
+# The fleet file, profiles and calibration fleet-limits wrote, which the routers read from
+# ConfigMaps of this prefix, the content's digest and an index, never from the state volume.
+# Each file travels gzip-compressed, split into parts of at most ROUTER_PART_BYTES, as
+# binaryData keys `<file>.gz.<n>`, so a calibration that grows with the square of the engine
+# count still fits. The router pod's init container joins and checks them.
 ROUTER_FLEET_MAP = "router-fleet"
 ROUTER_FLEET_VOLUME = "router-fleet"
+ROUTER_PACKED_VOLUME = "router-fleet-packed"
+ROUTER_PACKED_MOUNT = "/narwhal-router-packed"
+ROUTER_UNPACKED_MOUNT = "/narwhal-router-fleet"
+ROUTER_UNPACK = "unpack"
+ROUTER_PART_BYTES = 1000 * 1024
+# The most ConfigMaps one fleet file's set takes: 16 MiB of compressed files.
+ROUTER_FLEET_MAPS = 16
+# Joins each file's parts, checks the file against the SHA-256 the pod template pins, and
+# writes it where the router reads it: python3 -I -c ROUTER_UNPACK_SCRIPT <pins> <from> <to>.
+ROUTER_UNPACK_SCRIPT = """\
+import gzip, hashlib, json, os, sys
+pins, source, target = json.loads(sys.argv[1]), sys.argv[2], sys.argv[3]
+parts = {}
+for key in sorted(os.listdir(source)):
+    if key.startswith(".."):
+        continue
+    name, separator, index = key.rpartition(".gz.")
+    if not separator or name not in pins or not index.isdigit():
+        sys.exit(f"narwhal: {source}/{key} is no part of a file the pod pins")
+    parts.setdefault(name, {})[int(index)] = key
+for name, pinned in sorted(pins.items()):
+    found = parts.get(name, {})
+    if not found or sorted(found) != list(range(len(found))):
+        sys.exit(f"narwhal: {source} lacks parts of {name}")
+    packed = b""
+    for index in range(len(found)):
+        with open(os.path.join(source, found[index]), "rb") as stream:
+            packed += stream.read()
+    data = gzip.decompress(packed)
+    if hashlib.sha256(data).hexdigest() != pinned:
+        sys.exit(f"narwhal: {name} differs from the SHA-256 the pod pins")
+    path = os.path.join(target, name)
+    with open(path + ".pending", "wb") as stream:
+        stream.write(data)
+    os.chmod(path + ".pending", 0o444)
+    os.replace(path + ".pending", path)
+"""
 # A fleet file on the state volume: in an attempt's work directory under deploy/, where the
 # routers find the ConfigMap mounted, with no hidden or parent part.
 ROUTER_FLEET = re.compile(
@@ -1079,9 +1132,9 @@ class Routers:
     its directory, each router's own volume, and more narwhal-serve options.
 
     `files` holds the fleet file and the profiles and calibration it names beside it, by file
-    name. The routers read them from a ConfigMap mounted where they lie on the state volume, so
-    a router pod mounts no network storage: a router exits, and its node shuts down, even when
-    the node has lost its storage server.
+    name. The routers read them from ConfigMaps, unpacked where they lie on the state volume,
+    so a router pod mounts no network storage: a router exits, and its node shuts down, even
+    when the node has lost its storage server.
 
     With a storage class, each router's volume is a PersistentVolumeClaim of `size`. Without
     one, it is an emptyDir on the router's node, limited to `size` or ROUTER_VOLUME_LIMIT: the
@@ -1136,13 +1189,49 @@ class Routers:
         )
 
     def fleet_map(self) -> str:
-        """The name of the ConfigMap that holds `files`: a new content gets a new name, so a
-        running router never sees its files change, and the StatefulSet rolls its pods."""
+        """The name the ConfigMaps that hold `files` start with: a new content gets a new
+        name, so a running router never sees its files change, and the StatefulSet rolls its
+        pods."""
         digest = hashlib.sha256()
         for name in sorted(self.files):
             digest.update(hashlib.sha256(name.encode()).digest())
             digest.update(hashlib.sha256(self.files[name]).digest())
         return f"{ROUTER_FLEET_MAP}-{digest.hexdigest()[:12]}"
+
+    def pins(self) -> dict[str, str]:
+        """The SHA-256 of each file, which the router pod's init container checks."""
+        return {name: hashlib.sha256(self.files[name]).hexdigest() for name in sorted(self.files)}
+
+    def packed(self) -> list[dict[str, bytes]]:
+        """The binaryData of each ConfigMap: every file gzip-compressed and split into parts of
+        at most ROUTER_PART_BYTES, the parts in file and part order, each map filled up to a
+        ConfigMap's 1 MiB before the next starts."""
+        maps: list[dict[str, bytes]] = [{}]
+        used = 0
+        for name in sorted(self.files):
+            # No timestamp, so the same files give the same parts and names.
+            compressed = gzip.compress(self.files[name], compresslevel=9, mtime=0)
+            for index, start in enumerate(range(0, len(compressed), ROUTER_PART_BYTES)):
+                key = f"{name}.gz.{index}"
+                part = compressed[start : start + ROUTER_PART_BYTES]
+                if maps[-1] and used + len(key) + len(part) > INPUTS_BYTES:
+                    maps.append({})
+                    used = 0
+                maps[-1][key] = part
+                used += len(key) + len(part)
+        if len(maps) > ROUTER_FLEET_MAPS:
+            raise ValueError(
+                f"the routers' fleet file, profiles and calibration take {len(maps)} ConfigMaps "
+                f"of 1 MiB compressed, more than {ROUTER_FLEET_MAPS} ({self.fleet_map()}); "
+                "calibrate fewer input lengths or samples"
+            )
+        return maps
+
+    def unpacked_limit(self) -> str:
+        """The size limit of the emptyDir the files are unpacked to: their size, rounded up to
+        a MiB, and a MiB more."""
+        total = sum(len(content) for content in self.files.values())
+        return f"{-(-total // (1024 * 1024)) + 1}Mi"
 
     def volume(self) -> dict[str, Any] | None:
         """The router's own volume when it is an emptyDir, or None for a claim."""
@@ -1166,27 +1255,53 @@ class Routers:
         ]
 
 
-def router_fleet(fleet: Fleet, settings: Routers) -> dict[str, Any]:
-    """The ConfigMap that gives the routers the fleet file and the files beside it."""
-    name = settings.fleet_map()
-    try:
-        data = {key: settings.files[key].decode() for key in sorted(settings.files)}
-    except UnicodeDecodeError as error:
-        raise ValueError(f"the routers' files are JSON, so UTF-8 text ({name}): {error}") from None
-    if sum(len(key) + len(value.encode()) for key, value in data.items()) > INPUTS_BYTES:
-        raise ValueError(
-            f"the routers' fleet file and profiles exceed a ConfigMap's 1 MiB ({name})"
+def router_fleet(fleet: Fleet, settings: Routers) -> list[dict[str, Any]]:
+    """The ConfigMaps that give the routers the fleet file and the files beside it, packed as
+    `Routers.packed` describes, named `<fleet_map>-<n>`."""
+    base = settings.fleet_map()
+    return [
+        _finished(
+            {
+                "apiVersion": "v1",
+                "kind": "ConfigMap",
+                "metadata": metadata(fleet.owner, f"{base}-{index}", ROUTER),
+                "binaryData": {
+                    key: base64.b64encode(part).decode() for key, part in sorted(data.items())
+                },
+                # A new fleet file gets new ConfigMaps, so none is ever changed in place.
+                "immutable": True,
+            }
         )
-    return _finished(
-        {
-            "apiVersion": "v1",
-            "kind": "ConfigMap",
-            "metadata": metadata(fleet.owner, name, ROUTER),
-            "data": data,
-            # A new fleet file gets a new ConfigMap, so none is ever changed in place.
-            "immutable": True,
-        }
-    )
+        for index, data in enumerate(settings.packed())
+    ]
+
+
+def router_unpack(fleet: Fleet, settings: Routers) -> dict[str, Any]:
+    """The router pod's init container, which unpacks the routers' files from their
+    ConfigMaps into the emptyDir the router reads them from, and checks each against the
+    SHA-256 the template pins, so the router reads exactly the files preflight checked."""
+    return {
+        "name": ROUTER_UNPACK,
+        "image": fleet.narwhal_image,
+        "command": [
+            "python3",
+            "-I",
+            "-c",
+            ROUTER_UNPACK_SCRIPT,
+            engine_set.escape(json.dumps(settings.pins(), sort_keys=True)),
+            ROUTER_PACKED_MOUNT,
+            ROUTER_UNPACKED_MOUNT,
+        ],
+        "securityContext": {
+            "allowPrivilegeEscalation": False,
+            "readOnlyRootFilesystem": True,
+            "capabilities": {"drop": ["ALL"]},
+        },
+        "volumeMounts": [
+            {"name": ROUTER_PACKED_VOLUME, "mountPath": ROUTER_PACKED_MOUNT, "readOnly": True},
+            {"name": ROUTER_FLEET_VOLUME, "mountPath": ROUTER_UNPACKED_MOUNT},
+        ],
+    }
 
 
 # The routers' ServiceAccount, Role and RoleBinding stay in the chart, because the controller
@@ -1194,7 +1309,7 @@ def router_fleet(fleet: Fleet, settings: Routers) -> dict[str, Any]:
 # for permissions it holds itself, so building them here would need get and update on the
 # router Lease, with which the controller could take that Lease over.
 def routers(fleet: Fleet, settings: Routers) -> list[dict[str, Any]]:
-    """The ConfigMap of the routers' fleet file, and the router pair's headless Service and
+    """The ConfigMaps of the routers' fleet file, and the router pair's headless Service and
     StatefulSet.
 
     The pods run as ROUTER_ACCOUNT and elect the primary through ROUTER_LEASE. Only the router
@@ -1204,13 +1319,15 @@ def routers(fleet: Fleet, settings: Routers) -> list[dict[str, Any]]:
     Each router runs as the fleet's non-root user on a read-only root filesystem, with no
     capability and the runtime's default seccomp filter. It writes only its own volume at
     ROUTER_HOME (the journal and its handoff state) and the scratch directory at TMP_MOUNT.
-    It mounts no PersistentVolumeClaim but its own: the fleet file comes from a ConfigMap.
+    It mounts no PersistentVolumeClaim but its own: the fleet file comes from ConfigMaps, which
+    the init container ROUTER_UNPACK unpacks into an emptyDir.
     """
     owner = fleet.owner
     domain = f"{ROUTER_SERVICE}.{owner.namespace}.svc.{fleet.cluster_domain}"
     # The fleet file names its profiles and calibration beside it, in the same directory.
     folder = settings.fleet_file.rpartition("/")[0]
     selector = labels(ROUTER)
+    packed = router_fleet(fleet, settings)
     command = [
         "python3",
         "-I",
@@ -1258,7 +1375,7 @@ def routers(fleet: Fleet, settings: Routers) -> list[dict[str, Any]]:
         },
         "volumeMounts": [
             # Where fleet-limits wrote the files on the state volume, so the router reads the
-            # paths the fleet file names, as preflight checked them.
+            # paths the fleet file names, as preflight checked them, unpacked from ConfigMaps.
             {
                 "name": ROUTER_FLEET_VOLUME,
                 "mountPath": f"{STATE_MOUNT}/{folder}",
@@ -1313,11 +1430,21 @@ def routers(fleet: Fleet, settings: Routers) -> list[dict[str, Any]]:
         # They keep the default eviction from a lost node: the StatefulSet makes no new pod
         # while the old one may still run there, and the other router takes the Lease anyway.
         "topologySpreadConstraints": spread(selector),
+        "initContainers": [router_unpack(fleet, settings)],
         "containers": [container],
         "volumes": [
             {
+                "name": ROUTER_PACKED_VOLUME,
+                "projected": {
+                    "defaultMode": 0o444,
+                    "sources": [
+                        {"configMap": {"name": document["metadata"]["name"]}} for document in packed
+                    ],
+                },
+            },
+            {
                 "name": ROUTER_FLEET_VOLUME,
-                "configMap": {"name": settings.fleet_map(), "defaultMode": 0o444},
+                "emptyDir": {"sizeLimit": settings.unpacked_limit()},
             },
             token,
             *([own] if (own := settings.volume()) else []),
@@ -1335,7 +1462,7 @@ def routers(fleet: Fleet, settings: Routers) -> list[dict[str, Any]]:
         ],
     }
     documents = [
-        router_fleet(fleet, settings),
+        *packed,
         {
             "apiVersion": "v1",
             "kind": "Service",

@@ -186,7 +186,7 @@ Signed attestations, which would close this gap, are not implemented yet.
 
 ## Attesting an engine pod
 
-A [Kubernetes engine pod](../cli/Engine.md#kubernetes-plans) runs its attestation sidecar as its `attestation` container. You do not run `capture` or `serve`. Once `narwhal-engine check` has passed on the pod's records, copy that launch directory to the state volume at `engines/<role>/launches/<pod UID>/`, where the sidecar mounts it read-only. Until it is there, the sidecar logs `waiting for /narwhal-launch, the launch directory that checks this pod's records`.
+A [Kubernetes engine pod](../cli/Engine.md#kubernetes-plans) runs its attestation sidecar as its `attestation` container. You do not run `capture` or `serve`. The sidecar serves the pod's records on `GET /v1/pod-evidence` of its attestation port, to callers that send the engine API key. Once `narwhal-engine check` has passed on them, write its `checked.json` to the pod's `narwhal.example.com/checked-launch` annotation; the fleet controller does this at `engine-check`, and the chart's admission policy lets no one else. Until the annotation is there, the sidecar logs that it waits for it.
 
 The sidecar then waits for the engine to answer `/health`, and captures the engine container's attestation unless that container already published one. It binds the engine through the pod's shared process namespace and the Kubernetes API: the engine container's first process, its start ticks and the container ID in its cgroup path must match the pod's `containerStatuses` entry for `engine`. The first process is the earliest-started process of the container whose parent lies outside the pod's process namespace, so a `kubectl exec` session in the engine container does not count. That process must not have started more than 2 seconds after the container's `startedAt`; a later one means the engine process has ended, and the sidecar waits for the engine again. The attestation reads the image ID the pod status reports, and keeps the `{image_id, container_id}` binding a container engine's attestation has. The sidecar refuses the engine when the pod specification names another image for `engine` than the checked `planned_image`, or when the digest in the pod status's `imageID` is not the `@sha256:` digest of `planned_image`.
 
@@ -200,14 +200,23 @@ The captures differ from a container's:
 - `startup-log` copies the `startup.log` of the engine process's directory in the engine volume.
 - The vLLM inspections read the output the `engine` container recorded in `inspections.json` before the engine started, and refuse output of other arguments. The live cache layout is the `cache-layout.json` the cache capture hook wrote in that directory.
 
-Each engine container's attempts and published attempt lie under `containers/<container ID>/` of the pod's directory of the state volume. When the engine process ends, the sidecar stops. The kubelet restarts the engine container and the sidecar, and the sidecar captures the new container's attestation before it serves.
+Each engine container's attempts and published attempt lie under `containers/<container ID>/` of the pod's emptyDir at `/narwhal-state`. The sidecar serves the published attempt, or the record of why it published none, on `/v1/pod-evidence`. When the engine process ends, the sidecar stops. The kubelet restarts the engine container and the sidecar, and the sidecar captures the new container's attestation before it serves.
 
 Verify from the sidecar container, which holds the service account token:
 
 ```bash
 kubectl exec <pod> -c attestation -- python3 -I -m narwhal.deployment.attestation_contract.cli \
-  verify --run /narwhal-launch --pod-evidence /narwhal-state
+  verify --run /narwhal-state/launch --pod-evidence /narwhal-state
 ```
+
+A gate Job copies the pod's evidence with `fetch`, which asks the sidecar named by the plan's `attestation_url` until the evidence it waits for is there, then writes it laid out as the pod's own directory:
+
+```bash
+python -m narwhal.deployment.attestation_contract.cli fetch --run <launch> --into <copy> \
+  [--published <container ID>] [--seconds 900]
+```
+
+Without `--published` it waits for the checkpoint and runtime-check records; with it, for that engine container's published attempt, and fails with the sidecar's reason when the capture was refused. `check` and `verify` then take the copy as `--pod-evidence`.
 
 `verify` reads the pod through the Kubernetes API, takes the attestation of the engine container that runs now, and refuses when that container has published none, when the pod is no longer the checked pod, or when the container ID, image ID or start differs from the identity its attestation binds. It also refuses a served attestation whose `launch.image_id` or process start differs from that identity. It writes its `attestation-check-XXXXXX` directory beside the container's attempts.
 

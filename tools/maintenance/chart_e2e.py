@@ -1448,6 +1448,16 @@ def fleet_file(spec: dict, engines: dict) -> dict:
     return document
 
 
+def gate_job(name: str, *arguments: Any) -> dict:
+    """`pod_job` labelled as a gate Job of the controller's, as the admission policy lets only
+    those mount the state claim."""
+    job = pod_job(name, *arguments)
+    labels = objects.labels(objects.GATE, gate="state")
+    job["metadata"]["labels"] = labels
+    job["spec"]["template"]["metadata"] = {"labels": labels}
+    return job
+
+
 def pod_job(
     name: str,
     image: str,
@@ -1607,26 +1617,71 @@ def serving_objects(cluster: Cluster, fleet: Fleet) -> list[dict]:
     return [*objects.routers(built, settings), *objects.haproxy(built)]
 
 
-def no_shared_claims(cluster: Cluster, pods: list[dict]) -> list[str]:
-    """Fail unless no router pod mounts a ReadWriteMany claim, as the state claim is: a router
-    whose node lost an NFS server mounted `hard` would hang the node's shutdown as it exits.
-    Return the claims they mount, which may only be their own ReadWriteOnce ones."""
-    claims = {
+# The long-running pods that keep a ReadWriteMany claim, by component, and why: the controller
+# holds every run directory on the state claim, and direct engines hand KV over through slot
+# files on their shared claim. docs/deploy/Kubernetes.md#storage-on-a-lost-node says to mount
+# both soft. No other long-running pod (engine, sidecar, router, HAProxy, endpoint picker,
+# Prometheus or Grafana) mounts one: a pod whose node lost an NFS server mounted `hard` would
+# hang the node's shutdown as it exits.
+KEPT_CLAIMS = {"controller": "narwhal-state", "direct-engine": "narwhal-engine-shared"}
+WORKLOADS = ("Deployment", "StatefulSet", "DaemonSet", "ReplicaSet")
+
+
+def _pod_spec(document: dict) -> dict:
+    spec = document.get("spec") or {}
+    return (spec.get("template") or {}).get("spec") or {} if "template" in spec else spec
+
+
+def shared_claims(documents: list[dict], access: dict[str, list[str]]) -> dict[str, list[str]]:
+    """Fail if a long-running pod, or a workload that makes one, mounts a ReadWriteMany claim
+    other than the one KEPT_CLAIMS lets its component keep. `access` holds each claim's access
+    modes; an unknown claim counts as ReadWriteMany. Return the claims each one mounts."""
+    found: dict[str, list[str]] = {}
+    for document in documents:
+        kind = document["kind"]
+        metadata = document["metadata"]
+        owners = {ref["kind"] for ref in metadata.get("ownerReferences") or []}
+        if kind not in (*WORKLOADS, "Pod") or (kind == "Pod" and "Job" in owners):
+            continue
+        labels = (document.get("spec", {}).get("template", {}).get("metadata") or metadata).get(
+            "labels"
+        ) or {}
+        component = labels.get(objects.COMPONENT_LABEL, "")
+        claims = sorted(
+            volume["persistentVolumeClaim"]["claimName"]
+            for volume in _pod_spec(document).get("volumes") or []
+            if "persistentVolumeClaim" in volume
+        )
+        for claim in claims:
+            shared = "ReadWriteMany" in access.get(claim, ["ReadWriteMany"])
+            if shared and KEPT_CLAIMS.get(component) != claim:
+                raise Failure(
+                    f"{kind.lower()} {metadata['name']} ({component or 'no component'}) mounts "
+                    f"the ReadWriteMany claim {claim}"
+                )
+        if claims:
+            found[f"{kind.lower()}/{metadata['name']}"] = claims
+    return found
+
+
+def claim_access(cluster: Cluster) -> dict[str, list[str]]:
+    return {
         item["metadata"]["name"]: item["spec"].get("accessModes") or []
         for item in cluster.get("persistentvolumeclaims")["items"]
     }
-    found = []
-    for pod in pods:
-        for volume in pod["spec"].get("volumes") or []:
-            claim = (volume.get("persistentVolumeClaim") or {}).get("claimName")
-            if claim is None:
-                continue
-            if "ReadWriteMany" in claims.get(claim, ["ReadWriteMany"]):
-                raise Failure(
-                    f"router pod {pod['metadata']['name']} mounts the ReadWriteMany claim {claim}"
-                )
-            found.append(claim)
-    return sorted(found)
+
+
+def no_shared_claims(cluster: Cluster, rendered: list[dict]) -> dict[str, dict[str, list[str]]]:
+    """`shared_claims` of the `rendered` workloads and of every live pod and workload in the
+    namespace, gate Jobs' pods aside."""
+    access = claim_access(cluster)
+    # Each item of a list carries its kind.
+    live = [
+        item
+        for kind in ("pods", "deployments", "statefulsets", "daemonsets", "replicasets")
+        for item in cluster.get(kind)["items"]
+    ]
+    return {"rendered": shared_claims(rendered, access), "live": shared_claims(live, access)}
 
 
 def apply_serving(cluster: Cluster, fleet: Fleet) -> None:
@@ -1651,7 +1706,7 @@ def serve(
     cluster.kubectl("wait", "--for=condition=Ready", "pod", "-l", selector, "--timeout=600s")
     profiled = fleet_file(template, document["directEngines"])
     # It stands in for the controller's gate Jobs, which alone may mount the state claim, so
-    # it is sent as the controller.
+    # it carries their labels and is sent as the controller.
     cluster.kubectl(
         "create",
         "--as",
@@ -1659,7 +1714,7 @@ def serve(
         "-f",
         "-",
         input=json.dumps(
-            pod_job(
+            gate_job(
                 "profile",
                 reference,
                 [
@@ -1677,6 +1732,8 @@ def serve(
         ),
     )
     lines = wait_job(cluster, "profile", 600).strip().splitlines()
+    # It carries a gate Job's labels, so it goes before the checks that count the gate Jobs.
+    cluster.kubectl("delete", "job", "profile", "--cascade=foreground", "--wait=true")
     [files] = [line.split(" ", 1)[1] for line in lines if line.startswith("router-files ")]
     fleet.router_files = {
         name: base64.b64decode(value) for name, value in json.loads(files).items()
@@ -1689,7 +1746,8 @@ def serve(
     nodes = {pod["metadata"]["name"]: pod["spec"].get("nodeName") for pod in routers}
     if len(set(nodes.values())) != len(objects.ROUTER_PODS):
         raise Failure(f"the routers share a node: {nodes}")
-    claimed = no_shared_claims(cluster, routers)
+    # The chart's workloads, the serving objects router-start builds, and everything running.
+    claimed = no_shared_claims(cluster, [*manifests(cluster), *serving_objects(cluster, fleet)])
     owners = {
         f"{kind}/{name}": [
             ref["uid"] for ref in cluster.get(kind, name)["metadata"].get("ownerReferences") or []
@@ -1708,7 +1766,7 @@ def serve(
         engines=ENGINES,
         profile=profile,
         router_nodes=nodes,
-        router_claims=claimed,
+        claims=claimed,
         owned_by_fleet=True,
         sent_as=CONTROLLER_ACCOUNT,
     )

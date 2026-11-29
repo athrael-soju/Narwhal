@@ -1644,6 +1644,21 @@ class LongRunningPodTests(Rendering, unittest.TestCase):
                     ] in ("prometheus", "grafana"):
                         self.assertEqual(document["spec"]["accessModes"], ["ReadWriteOnce"])
 
+    def test_the_engines_the_controller_builds_mount_no_claim_but_the_models(self):
+        # The engine pods keep their records and the sidecar's evidence in an emptyDir, which
+        # the sidecar serves to the gate Jobs, and take its launch files from a ConfigMap.
+        from tests.deployment.test_kubernetes_objects import INPUTS, fleet
+
+        documents = objects.engines(fleet(), INPUTS["engines"])
+        self.assertEqual({key: c for key, c in self.held(documents).items() if c}, {})
+        [statefulset] = [d for d in documents if d["kind"] == "StatefulSet"]
+        volumes = statefulset["spec"]["template"]["spec"]["volumes"]
+        self.assertEqual(
+            [v["name"] for v in volumes if "persistentVolumeClaim" in v],
+            [v["name"] for v in volumes if v["name"] == "model" and "persistentVolumeClaim" in v],
+        )
+        self.assertNotIn("narwhal-state", json.dumps(volumes))
+
     def test_the_routers_and_haproxy_the_controller_builds_mount_no_claim(self):
         from tests.deployment.test_kubernetes_objects import router_fleet, router_settings
 

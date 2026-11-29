@@ -51,7 +51,7 @@ from tests.deployment.kubernetes_cluster import (
     instance_of,
     unpack,
 )
-from tests.deployment.test_kubernetes_objects import policy_refusals
+from tests.deployment.test_kubernetes_objects import policy_refusals, unpacked
 
 ENGINES = tuple(NODES)
 EDGES = ("gpu-a-to-gpu-b", "gpu-b-to-gpu-a")
@@ -62,8 +62,9 @@ JOBS = [
     *("discovery", "fabric-probe") * 2,
     *("prepare",) * 2,
     *("engine-check",) * 2,
-    *("state",) * 2,
-    *("state",) * 2,
+    # cache-capture, then attest-capture, each reading what an engine pod's sidecar serves.
+    *("pod-evidence",) * 2,
+    *("pod-evidence",) * 2,
     *("sidecar-verify",) * 2,
     "finalize-fleet",
     "profile",
@@ -283,12 +284,12 @@ class KubernetesDeployTests(KubernetesTest):
         check = self.run / record["stages"]["engine-check[engine-1]"]["directory"]
         self.assertTrue((check / "checked.json").is_file())
         self.assertTrue(any((check / "logs").glob("engine-check-*.log")))
-        # The engine check writes the launch directory where the pod's sidecar waits for it.
-        uid = self.rig.pods["engine-1"]["metadata"]["uid"]
-        [entry] = [e for e in self.entries("engine-check") if instance_of(e) == "engine-1"]
-        self.assertIn(f"/narwhal-state/engines/engine-1/launches/{uid}", entry["command"][-1])
-        # The sidecar runs as another user and reads the launch, which holds no key.
-        self.assertIn('chmod -R u=rwX,go=rX "$stage"', entry["command"][-1])
+        # The engine check hands the pod its check in the annotation the sidecar waits for.
+        pod = self.rig.pods["engine-1"]
+        checked = (check / "checked.json").read_text()
+        self.assertEqual(
+            pod["metadata"]["annotations"][launch_kubernetes.CHECKED_ANNOTATION], checked
+        )
         self.assertTrue(all(entry["serviceAccount"] for entry in self.entries("sidecar-verify")))
         # Every Job keeps its output in its attempt's directory on the state volume; the key
         # check, which runs before any attempt, keeps its own.
@@ -1864,7 +1865,16 @@ class CredentialTests(KubernetesTest):
         }
         self.assertEqual(
             keyed,
-            {"key-check", "sidecar-verify", "finalize-fleet", "profile", "calibrate", "preflight"},
+            {
+                "key-check",
+                "engine-check",
+                "pod-evidence",
+                "sidecar-verify",
+                "finalize-fleet",
+                "profile",
+                "calibrate",
+                "preflight",
+            },
         )
         for job in self.rig.jobs.values():
             for item in job["entry"]["env"].values():
@@ -1899,16 +1909,22 @@ class CredentialTests(KubernetesTest):
                 for path, mount in mounts.items():
                     # Each by its own subPath, at the same path: never the volume's root.
                     self.assertEqual(path, f"/narwhal-state/{mount['subPath']}")
-                    self.assertRegex(mount["subPath"], r"^(deploy|engines)/[^/]")
+                    self.assertRegex(mount["subPath"], r"^deploy/[^/]")
                     if not mount.get("readOnly") and mount["subPath"] != work:
                         outside.add(job["entry"]["kind"])
                 for path in named:
                     self.assertTrue(
                         any(path == m or path.startswith(m + "/") for m in mounts), path
                     )
-        # An engine check stages its launch beside the launch's directory; every other Job,
-        # a sidecar check among them, writes only its own work directory.
-        self.assertEqual(outside, {"engine-check"})
+        # Every Job writes only its own work directory; the engine checks and the captures read
+        # an engine pod's evidence from its sidecar, and mount none of it.
+        self.assertEqual(outside, set())
+        for kind in ("engine-check", "pod-evidence", "sidecar-verify"):
+            for entry in self.entries(kind):
+                [job] = [j for j in self.rig.jobs.values() if j["entry"] is entry]
+                [container] = job["job"]["spec"]["template"]["spec"]["containers"]
+                mounts = [m for m in container["volumeMounts"] if m["name"] == "narwhal-state"]
+                self.assertEqual([m["mountPath"] for m in mounts], ["/narwhal-keep"], kind)
         # The routers mount no state at all: their fleet file's directory is a ConfigMap of
         # the files fleet-limits wrote there, at the same path.
         [router] = [w for w in self.rig.workloads if w["metadata"]["name"] == "router"]
@@ -1920,12 +1936,16 @@ class CredentialTests(KubernetesTest):
         fleet = container["command"][container["command"].index("--fleet") + 1]
         self.assertEqual(files["mountPath"], fleet.rpartition("/")[0])
         self.assertIs(files["readOnly"], True)
-        [volume] = [v for v in spec["volumes"] if v["name"] == objects.ROUTER_FLEET_VOLUME]
-        held = self.rig.store.get(CONFIG_MAP, NAMESPACE, volume["configMap"]["name"])
+        # The packed ConfigMaps hold exactly the files fleet-limits checked.
+        [packed] = [v for v in spec["volumes"] if v["name"] == objects.ROUTER_PACKED_VOLUME]
+        held = [
+            self.rig.store.get(CONFIG_MAP, NAMESPACE, source["configMap"]["name"])
+            for source in packed["projected"]["sources"]
+        ]
         limits = self.run / self.record()["stages"]["fleet-limits"]["directory"]
         self.assertEqual(
-            held["data"],
-            {name: (limits / name).read_text() for name in kubernetes_target.ROUTER_FILES},
+            unpacked(held),
+            {name: (limits / name).read_bytes() for name in kubernetes_target.ROUTER_FILES},
         )
         self.assertEqual(container["image"], NARWHAL_IMAGE)
 
@@ -2948,6 +2968,15 @@ class GateTests(unittest.TestCase):
         dropped = "\n".join(line for line in log.splitlines() if " dir/b " not in line)
         with self.assertRaisesRegex(ValueError, "missing"):
             kubernetes_target.gate_files(dropped)
+        # Each file travels gzip-compressed, so a calibration of many engines fits the log, and
+        # the manifest checks it as the gate wrote it.
+        calibration = json.dumps([{"ttft_s": 0.1 * n} for n in range(20_000)]).encode()
+        log = emitted({"host/first-token-calibration.json": calibration})
+        self.assertLess(len(log), len(calibration) / 4)
+        self.assertTrue(log.startswith(kubernetes_gate.FILE_GZ))
+        self.assertEqual(
+            kubernetes_target.gate_files(log), {"host/first-token-calibration.json": calibration}
+        )
 
     def test_the_job_wrapper_unpacks_inputs_and_returns_evidence_of_a_failure(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -3116,44 +3145,79 @@ class WalkthroughTests(KubernetesTest):
     def script(self, entry: dict) -> str:
         return entry["command"][-1]
 
-    def engine_check(self, made: bool) -> tuple[Path, subprocess.CompletedProcess]:
+    def test_engine_check_checks_the_records_the_sidecar_serves_in_a_copy_of_the_launch(self):
         [entry] = [e for e in self.entries("engine-check") if instance_of(e) == "engine-1"]
         script = self.script(entry)
-        target = Path(re.search(r"^target=(\S+)$", script, re.M)[1])
-        local = self.state / target.relative_to("/narwhal-state")
+        # The Job mounts no state: it reads the pod's records through the sidecar.
+        self.assertNotIn("/narwhal-state", script)
+        self.inputs = self.scratch / "narwhal-in"
         self.inputs.mkdir()
         (self.inputs / "launch.json").write_text('{"plan": 1}\n')
-        (self.inputs / "hook").mkdir()
-        (self.inputs / "hook" / "launch_engine.py").write_text("pass\n")
-        if made:
-            # The kubelet makes the sidecar's subPath directory once the pod starts.
-            local.mkdir(parents=True)
         tools = self.scratch / "bin"
-        tool(tools, "narwhal-engine", 'echo "{}" > "$3/checked.json"\n')
-        return local, run_script(
-            script, {"/narwhal-state": self.state, "/tmp/narwhal-in": self.inputs}, tools
+        log = self.scratch / "calls"
+        tool(tools, "python", f'echo "python $*" >> {log}\nmkdir -p "$7"\n')
+        tool(
+            tools, "narwhal-engine", f'echo "engine $*" >> {log}\necho "{{}}" > "$3/checked.json"\n'
         )
+        result = run_script(script, {"/tmp": self.scratch}, tools)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        fetch, check = log.read_text().splitlines()
+        copy = f"{self.scratch}/narwhal-pod"
+        self.assertTrue(fetch.startswith("python -m narwhal.deployment.attestation_contract.cli"))
+        self.assertIn(f"fetch --run {self.inputs} --into {copy}", fetch)
+        self.assertEqual(
+            check, f"engine check --run {self.scratch}/narwhal-check --pod-evidence {copy}"
+        )
+        # The check writes a copy of the launch, never the inputs the ConfigMap gave.
+        self.assertFalse((self.inputs / "checked.json").exists())
+        self.assertTrue((self.scratch / "narwhal-check" / "checked.json").exists())
 
-    def test_engine_check_hands_the_launch_to_the_directory_the_sidecar_mounts(self):
-        for made in (True, False):
-            with self.subTest(kubelet_made_it=made):
-                if self.inputs.exists():
-                    shutil.rmtree(self.state, ignore_errors=True)
-                    shutil.rmtree(self.inputs)
-                before = None
-                local, result = self.engine_check(made)
-                if made:
-                    before = local.stat().st_ino
-                self.assertEqual(result.returncode, 0, result.stderr)
-                # The sidecar's mount holds the directory the kubelet made, and reads it.
-                self.assertEqual(
-                    sorted(p.name for p in local.iterdir()), ["checked.json", "hook", "launch.json"]
-                )
-                if made:
-                    self.assertEqual(local.stat().st_ino, before)
-                # The staging directory is gone, and was named by the shell's PID: the
-                # kubelet passed `$$` through as written.
-                self.assertEqual(sorted(p.name for p in local.parent.iterdir()), [local.name])
+    def test_the_controller_gives_each_engine_pod_its_check_only_while_it_runs(self):
+        for role in ENGINES:
+            pod = self.rig.store.get(POD, NAMESPACE, role)
+            checked = self.run / self.record()["stages"][f"engine-check[{role}]"]["directory"]
+            self.assertEqual(
+                pod["metadata"]["annotations"][launch_kubernetes.CHECKED_ANNOTATION],
+                (checked / "checked.json").read_text(),
+            )
+        patched: list = []
+
+        class Cluster:
+            def __init__(self, uid: str, annotations: dict | None) -> None:
+                self.pod = {"metadata": {"uid": uid, "annotations": annotations}}
+
+            def get(self, kind, name):
+                return self.pod
+
+            def patch(self, kind, name, operations):
+                patched.append(operations)
+
+        give = kubernetes_target.KubernetesDeployment._give_check
+        give(None, Cluster("u1", None), "engine-1", "u1", "{}")
+        give(None, Cluster("u1", {"a": "b"}), "engine-1", "u1", "{}")
+        self.assertEqual(patched[0][0], {"op": "test", "path": "/metadata/uid", "value": "u1"})
+        self.assertEqual(
+            patched[0][1],
+            {
+                "op": "add",
+                "path": "/metadata/annotations",
+                "value": {launch_kubernetes.CHECKED_ANNOTATION: "{}"},
+            },
+        )
+        self.assertEqual(
+            patched[1][1]["path"], "/metadata/annotations/narwhal.example.com~1checked-launch"
+        )
+        # A pod already holding the check is left alone, and a replaced pod gets none.
+        give(
+            None,
+            Cluster("u1", {launch_kubernetes.CHECKED_ANNOTATION: "{}"}),
+            "engine-1",
+            "u1",
+            "{}",
+        )
+        self.assertEqual(len(patched), 2)
+        with self.assertRaisesRegex(kubernetes_target.GateFailed, "no longer the checked pod"):
+            give(None, Cluster("u2", None), "engine-1", "u1", "{}")
 
     def test_fleet_limits_changes_the_mode_of_its_own_files_alone(self):
         [entry] = [e for e in self.entries("state") if "/fleet-limits/" in e["keep"]]
@@ -3168,11 +3232,30 @@ class WalkthroughTests(KubernetesTest):
         for name, data in self.rig.files(entry).items():
             (self.inputs / name).write_bytes(data)
             (self.inputs / name).chmod(0o600)
+        # The calibration and profiles it copies from calibrate's and profile's work
+        # directories on the state volume, as those gates left them.
+        limits = self.run / self.record()["stages"]["fleet-limits"]["directory"]
+        sources = re.findall(r"^cp (/narwhal-state/\S+) \S+/(\S+)$", script, re.M)
+        self.assertEqual(
+            sorted(name for _, name in sources), sorted(kubernetes_target.LIMITS_FILES[1:])
+        )
+        for source, name in sources:
+            copy = self.state / Path(source).relative_to("/narwhal-state")
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            copy.write_bytes((limits / name).read_bytes())
         result = run_script(
             script, {"/narwhal-state": self.state, "/tmp/narwhal-in": self.inputs}, self.scratch
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((local / "jobs").stat().st_mode & 0o7777, 0o755)
+        # A copy that differs from the one the attempt checked, and the routers load, fails.
+        source, name = sources[0]
+        (self.state / Path(source).relative_to("/narwhal-state")).write_text("{}")
+        result = run_script(
+            script, {"/narwhal-state": self.state, "/tmp/narwhal-in": self.inputs}, self.scratch
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(name, result.stdout + result.stderr)
         for name in self.rig.files(entry):
             self.assertEqual((local / name).stat().st_mode & 0o777, 0o644, name)
 
@@ -3339,37 +3422,6 @@ class FailureReportTests(unittest.TestCase):
             kubernetes_target.failure_cause(output),
             "PermissionError: [Errno 13] Permission denied: '/narwhal-state/engines/x'",
         )
-
-    @unittest.skipIf(os.geteuid() == 0, "root reads a directory without permission")
-    def test_a_capture_the_storage_refuses_names_the_path_and_the_likely_cause(self):
-        with tempfile.TemporaryDirectory() as folder:
-            home = Path(folder) / "containers" / "c1"
-            home.mkdir(parents=True)
-            home.parent.chmod(0)
-            try:
-                ran = subprocess.run(
-                    [
-                        sys.executable,
-                        "-c",
-                        kubernetes_target._PUBLISHED,
-                        str(home),
-                        str(Path(folder) / "out"),
-                        "5",
-                    ],
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                    timeout=60,
-                )
-            finally:
-                home.parent.chmod(0o700)
-        self.assertEqual(ran.returncode, 1)
-        self.assertNotIn("Traceback", ran.stderr)
-        cause = kubernetes_target.failure_cause(ran.stderr)
-        assert cause is not None
-        self.assertIn(f"{home / 'published-attestation.json'}: permission denied", cause)
-        self.assertIn(f"user {os.getuid()} in group {os.getgid()}", cause)
-        self.assertIn("The attestation sidecar shares its evidence with that group", cause)
 
     def test_unreadable_gate_json_names_the_gates_last_lines(self):
         output = "sh: 2: ip: not found\nnarwhal-interfaces \nnarwhal-port-in-use 0035\n"
