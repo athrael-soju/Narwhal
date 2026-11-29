@@ -120,6 +120,11 @@ ATTACH_ACTIONS = ("status", "down")
 DERIVED_ACTIONS = ("package", "install", "transfer-measure", "fabric", "shell", "tunnel")
 
 
+def _own(managers: list[str]) -> str:
+    """The field managers as the subject of "own": "helm (Update) owns", "a and b own"."""
+    return f"{', '.join(managers)} {'owns' if len(managers) == 1 else 'own'}"
+
+
 def forward_ports(value: str) -> tuple[int, int]:
     """Parse LOCAL_PORT:REMOTE_PORT into a port pair."""
     if not re.fullmatch(r"[0-9]{1,5}:[0-9]{1,5}", value):
@@ -1413,7 +1418,7 @@ def _cluster_plan(args: argparse.Namespace, env: dict[str, str]) -> int:
     fleet = built.fleet
     if managers:
         notes.append(
-            f"{', '.join(managers)} own the fleet's spec, so run follows the fleet without "
+            f"{_own(managers)} the fleet's spec, so run follows the fleet without "
             "applying the workstation's inputs"
         )
         fleet = live
@@ -1467,7 +1472,7 @@ def _cluster_run(args: argparse.Namespace, env: dict[str, str]) -> int:
         stale = None
         if managers:
             print(
-                f"Note: {', '.join(managers)} own the fleet's spec; following the fleet without "
+                f"Note: {_own(managers)} the fleet's spec; following the fleet without "
                 "applying the workstation's inputs"
             )
         else:
@@ -1760,7 +1765,7 @@ def _cluster_down(args: argparse.Namespace, env: dict[str, str]) -> int:
         managers = kubernetes_cli.spec_managers(live)
         if managers:
             raise ValueError(
-                f"down changed nothing: {', '.join(managers)} own the fleet's spec; set "
+                f"down changed nothing: {_own(managers)} the fleet's spec; set "
                 "spec.stopped through them"
             )
         processes = _recorded_processes(session)

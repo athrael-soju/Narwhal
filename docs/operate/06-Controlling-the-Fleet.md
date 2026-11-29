@@ -8,8 +8,8 @@ description: Drain, readmit and reset engines of a deployed fleet with narwhal f
 
 ```bash
 narwhal fleet status --fleet config/fleet.yaml --run runs/deploy/first-deploy
-narwhal fleet drain engine-2 --fleet config/fleet.yaml --run runs/deploy/first-deploy --deadline 120 --wait
-narwhal fleet readmit engine-2 --fleet config/fleet.yaml --run runs/deploy/first-deploy
+narwhal fleet drain n2 --fleet config/fleet.yaml --run runs/deploy/first-deploy --deadline 120 --wait
+narwhal fleet readmit n2 --fleet config/fleet.yaml --run runs/deploy/first-deploy
 ```
 
 On a Kubernetes cluster, add `--target kubernetes` and name the namespace. The controller runs the request, so the workstation needs no route to the routers. [`narwhal fleet`](../cli/Fleet.md) lists the options, the exit codes and the action log.

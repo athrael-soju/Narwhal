@@ -3201,7 +3201,9 @@ def kubernetes_node_kind():
 class InterfaceProbeTests(unittest.TestCase):
     IMAGE = "registry.example/fabric@sha256:" + "a" * 64
 
-    def run_probe(self, tools: Mapping[str, str | None]) -> subprocess.CompletedProcess[str]:
+    def run_probe(
+        self, tools: Mapping[str, str | None], hca_ports: tuple[str, ...] = ()
+    ) -> subprocess.CompletedProcess[str]:
         """Run the interface probe with only `tools` on the PATH: each a script's body, or
         None for the system's own tool."""
         with tempfile.TemporaryDirectory() as folder:
@@ -3215,7 +3217,7 @@ class InterfaceProbeTests(unittest.TestCase):
                 else:
                     path.write_text("#!/bin/sh\n" + body)
                     path.chmod(stat.S_IRWXU)
-            script = kubernetes_target.interface_script("fabric0", self.IMAGE)
+            script = kubernetes_target.interface_script("fabric0", self.IMAGE, hca_ports)
             return subprocess.run(
                 ["/bin/sh", "-c", "set -eu\n" + script],
                 env={"PATH": str(bin_dir)},
@@ -3246,6 +3248,23 @@ class InterfaceProbeTests(unittest.TestCase):
         self.assertEqual(ran.returncode, 0, ran.stderr)
         self.assertIn('narwhal-interfaces [{"ifname":"fabric0"}]\n', ran.stdout)
         self.assertTrue(ran.stdout.endswith(f"{kubernetes_target.LISTENING_DONE}\n"))
+
+    def test_the_probe_reads_each_hca_counter_or_says_why_it_cannot(self):
+        # The probe runs on the node's host network, where the node's counters are; one that
+        # is missing, as on a node that runs as a container, is reported and does not stop it.
+        ran = self.run_probe(
+            {"tr": None, "cat": None, "ip": "echo '[]'\n"}, ("narwhal-test-hca:1",)
+        )
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        found = kubernetes_target.hca_readings(ran.stdout)
+        self.assertEqual(list(found), ["narwhal-test-hca:1"])
+        self.assertIn(
+            "/sys/class/infiniband/narwhal-test-hca/ports/1/counters/port_xmit_data",
+            found["narwhal-test-hca:1"],
+        )
+        self.assertEqual(
+            kubernetes_target.hca_readings("narwhal-hca mlx5_0:1 123\n"), {"mlx5_0:1": None}
+        )
 
 
 if __name__ == "__main__":

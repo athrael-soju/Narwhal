@@ -263,6 +263,17 @@ async def _send(
     return {**change, "outcome": REFUSED, "error": reason}
 
 
+def _name_members(change: dict[str, Any], found: Mapping[str, Any] | None) -> dict[str, Any]:
+    """A refused change for an engine the fleet does not hold, with the engine IDs it does
+    hold, such as `n2` where a pod or role name such as `engine-2` was given."""
+    if change["outcome"] != REFUSED or found is None:
+        return change
+    members = [row["engine"] for row in engine_rows(found)]
+    if change["engine"] in members:
+        return change
+    return {**change, "error": f"{change['error']}; the fleet's engines are {', '.join(members)}"}
+
+
 def _worst(outcomes: Sequence[str]) -> str:
     order = (OK, DEGRADED, REFUSED, FAILED)
     return max(outcomes, key=order.index, default=OK)
@@ -291,7 +302,9 @@ async def drain(
         change = await _send(
             client, "POST", DRAIN_PATH, {"engines": [iid], **body}, timeout_s=timeout_s, iid=iid
         )
-        change = {"action": "drain", **change, "before": _engine_state(before, iid)}
+        change = _name_members(
+            {"action": "drain", **change, "before": _engine_state(before, iid)}, before
+        )
         changes.append(change)
         if change["outcome"] != OK:
             break
@@ -360,7 +373,11 @@ async def readmit(
         change = await _send(
             client, "POST", READMIT_PATH, {"engines": [iid]}, timeout_s=timeout_s, iid=iid
         )
-        changes.append({"action": "readmit", **change, "before": _engine_state(before, iid)})
+        changes.append(
+            _name_members(
+                {"action": "readmit", **change, "before": _engine_state(before, iid)}, before
+            )
+        )
         if change["outcome"] != OK:
             break
     changes += [

@@ -324,6 +324,18 @@ class DrainTests(FleetCommandTest):
         self.assertEqual(result["data"]["changes"][1]["error"], "one engine must stay")
         self.assertEqual(len(self.pair.posts()), 2)
 
+    def test_a_name_the_fleet_does_not_hold_is_refused_with_the_engine_ids_it_does(self):
+        # An engine pod's role name, as the docs once showed it, is no engine ID.
+        for verb in ("drain", "readmit"):
+            with self.subTest(verb):
+                code, result, err = self.fleet_command(verb, "engine-2", "--run", str(self.run_dir))
+                self.assertEqual((code, result["status"]), (1, "failed_gate"))
+                [change] = result["data"]["changes"]
+                self.assertEqual(
+                    change["error"], "unknown engine engine-2; the fleet's engines are e0, e1, e2"
+                )
+                self.assertIn("the fleet's engines are e0, e1, e2", err)
+
     def test_wait_follows_the_drain_until_the_engine_is_drained(self):
         self.fleet.drain_reads = 3
         code, result, _ = self.fleet_command("drain", "e1", "--run", str(self.run_dir), "--wait")

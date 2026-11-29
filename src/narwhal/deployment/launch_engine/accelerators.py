@@ -134,6 +134,31 @@ def hca_inventory() -> "list[dict]":
     return ports
 
 
+def hca_counter_errors(ports: "list[str]", infiniband: str = "/sys/class/infiniband") -> "dict":
+    """Return each `<hca>:<port>` of `ports` with the reason its transmit counter is
+    unreadable, or None when the counter reads as a number.
+
+    Preflight reads this counter to check that KV between `ucx_rdma` engines of one host
+    crossed the HCA. A node in a network namespace other than its kernel's initial one, such
+    as a node that runs as a container, lists its HCAs without counters. Discovery runs this
+    function's source on engine hosts with the host's Python, so it imports only the standard
+    library, inside the function.
+    """
+    from pathlib import Path
+
+    found: dict = {}
+    for entry in ports:
+        device, _, port = entry.partition(":")
+        path = Path(infiniband) / device / "ports" / (port or "1") / "counters" / "port_xmit_data"
+        try:
+            int(path.read_text().strip())
+        except (OSError, ValueError) as error:
+            found[entry] = f"{path}: {error}"
+        else:
+            found[entry] = None
+    return found
+
+
 def driver_identity(
     command: "Callable[[list[str]], str]", infiniband: str = "/sys/class/infiniband"
 ) -> "dict":

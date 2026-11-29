@@ -30,6 +30,7 @@ from narwhal.deployment.discovery import (
 from narwhal.deployment.engine_launch import load_launches
 from narwhal.deployment.hosts import load_hosts
 from narwhal.deployment.install import package
+from narwhal.deployment.launch_engine.accelerators import hca_counter_errors
 from narwhal.deployment.launch_engine.plan import build, conv_state_layers
 from narwhal.deployment.role_env import select_values
 from narwhal.serving.control_token import ROUTER_TOKEN_ENV
@@ -411,6 +412,56 @@ class DiscoveryTests(unittest.TestCase):
             [(engine["iid"], engine["role"]) for engine in fleet["engines"]],
             [("n1", "prefill"), ("n2", "decode"), ("n3", "prefill"), ("n4", "decode")],
         )
+
+    def test_rdma_engines_that_share_a_host_need_its_hca_counters(self):
+        # Preflight checks their same-host KV on the HCA's transmit counter, ten minutes in;
+        # discovery refuses first.
+        env = environment(Path("/synthetic"))
+        for node, host, gpus in ((1, 1, "0"), (2, 1, "1"), (3, 2, "0")):
+            env[f"NARWHAL_NODE_{node}_SSH"] = f"test@host{host}.invalid"
+            env[f"NARWHAL_NODE_{node}_SSH_PASSWORD"] = "private-test-password"
+            env[f"NARWHAL_NODE_{node}_GPU_IDS"] = gpus
+        env.update(
+            NARWHAL_TRANSFER_TRANSPORT="ucx_rdma",
+            NARWHAL_TRANSFER_NET_DEVICES="mlx5_0:1",
+            NARWHAL_TRANSFER_DEVICES='["/dev/infiniband/uverbs0"]',
+        )
+        hosts = derive_hosts(env)
+        missing = "/sys/class/infiniband/mlx5_0/ports/1/counters/port_xmit_data: missing"
+
+        def records(counters):
+            observations = {
+                f"engine-{i}": {
+                    **observation(address=f"10.0.0.{i}"),
+                    "hca_counters": counters.get(i, {"mlx5_0:1": None}),
+                }
+                for i in range(1, 4)
+            }
+            return build_records(hosts, env, observations, Path("/synthetic"))
+
+        records({})
+        with self.assertRaisesRegex(
+            ValueError,
+            "engine-1: HCA mlx5_0:1 counters on node-1 are unreadable .*missing.*, "
+            "and its ucx_rdma KV with engine-2 on the same host needs them.*send KV over "
+            "ucx_tcp there",
+        ):
+            records({1: {"mlx5_0:1": missing}})
+        # Engine 3 is alone on its host, so its KV always leaves the host.
+        records({3: {"mlx5_0:1": missing}})
+        # A discovery from before the check recorded no readings.
+        records({1: {}, 2: {}})
+        env["NARWHAL_TRANSFER_TRANSPORT"] = "ucx_tcp"
+        records({1: {"mlx5_0:1": missing}})
+
+    def test_the_counter_probe_reads_each_port_or_says_why_it_cannot(self):
+        with tempfile.TemporaryDirectory() as folder:
+            counters = Path(folder, "mlx5_0", "ports", "1", "counters")
+            counters.mkdir(parents=True)
+            (counters / "port_xmit_data").write_text("42\n")
+            found = hca_counter_errors(["mlx5_0:1", "mlx5_4:1"], folder)
+        self.assertIsNone(found["mlx5_0:1"])
+        self.assertIn("mlx5_4/ports/1/counters/port_xmit_data", found["mlx5_4:1"])
 
     def test_start_roles_put_each_role_on_two_nodes_where_the_layout_allows(self):
         self.assertEqual(

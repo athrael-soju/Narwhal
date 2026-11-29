@@ -8,10 +8,12 @@ description: Subcommands, options, action log and exit codes of narwhal fleet on
 
 ```bash
 narwhal fleet status --fleet config/fleet.yaml --run runs/deploy/first-deploy
-narwhal fleet drain engine-2 --fleet config/fleet.yaml --run runs/deploy/first-deploy --wait
-narwhal fleet readmit engine-2 --fleet config/fleet.yaml --run runs/deploy/first-deploy
+narwhal fleet drain n2 --fleet config/fleet.yaml --run runs/deploy/first-deploy --wait
+narwhal fleet readmit n2 --fleet config/fleet.yaml --run runs/deploy/first-deploy
 narwhal fleet reset --fleet config/fleet.yaml --run runs/deploy/first-deploy
 ```
+
+`drain` and `readmit` take engine IDs as the routers know them and `status` lists them: `n1`, `n2` and so on, for the fleet file's roles `engine-1`, `engine-2`, which also name the engine pods on Kubernetes. A router refuses a name the fleet does not hold, and the refusal lists the IDs it does.
 
 Each subcommand reads state from either router of a pair, finds the lease holder, and sends an action to that router only. A standby answers fleet reads with `503`, and so does a router that lost the lease between the read and the action. `narwhal fleet` never retries an action at the other router: it reports the refusal, and you run the command again.
 
@@ -25,7 +27,7 @@ The workstation calls the routers itself. `--fleet` is the same [NarwhalFleet](.
 
 ```bash
 narwhal fleet status --router http://127.0.0.1:18000 --router http://127.0.0.1:18001
-NARWHAL_ROUTER_TOKEN=... narwhal fleet drain engine-2 --router http://127.0.0.1:18000
+NARWHAL_ROUTER_TOKEN=... narwhal fleet drain n2 --router http://127.0.0.1:18000
 ```
 
 ## On a Kubernetes cluster
@@ -34,7 +36,7 @@ With `--target kubernetes`, the workstation never reaches a router. It sets the 
 
 ```bash
 narwhal fleet status --target kubernetes --namespace <namespace>
-narwhal fleet drain engine-2 --target kubernetes --fleet config/helm/fleet.yaml
+narwhal fleet drain n2 --target kubernetes --fleet config/helm/fleet.yaml
 ```
 
 Name the fleet with `--fleet`, whose `metadata.namespace` gives the namespace, with `--namespace`, or with a `--run` directory that `narwhal deploy run --target kubernetes` made. The controller takes one request per fleet every 5 seconds and runs one at a time. A request that arrives while another runs is answered `a fleet request is running; retry`, and the workstation asks again under a new nonce until `--timeout`. `status.fleetRequests` keeps the last four answers. A result larger than 32 KiB is replaced by an error that points at the action log.
