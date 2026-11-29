@@ -1430,8 +1430,12 @@ class Controller:
         self, fleet: Mapping[str, Any], answers: Sequence[Mapping[str, Any]]
     ) -> bool:
         """Whether one of the fleet's export Jobs still runs, found by the export gate label
-        and the fleet's uid among its owners. Deletes each that will deliver nothing more: an
-        ended one no answer names, and one whose answer is an error."""
+        and the fleet's uid among its owners, and named by its uid in an answer. Deletes each
+        that will deliver nothing more: one no answer names, and a running one whose answer is
+        an error.
+
+        Anyone who may create Jobs can make one with the label and the owner, so a Job no answer
+        names is no export the controller runs, and never holds the next request off."""
         uid = _uid(fleet)
         by_uid = {str(entry["uid"]): entry for entry in answers if entry.get("uid")}
         running = False
@@ -1450,9 +1454,9 @@ class Controller:
             if kubernetes_export.finished(job):
                 if entry is None:
                     self._delete_export_job(metadata)
-            elif entry is not None and entry.get("error"):
+            elif entry is None or entry.get("error"):
                 self._delete_export_job(metadata)
-            elif entry is None or kubernetes_export.in_flight(entry):
+            elif kubernetes_export.in_flight(entry):
                 running = True
         return running
 
