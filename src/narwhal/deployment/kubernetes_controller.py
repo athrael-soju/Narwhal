@@ -135,6 +135,7 @@ from . import (
     stages,
 )
 from .deploy import InputError
+from .deploy_graph import ENGINE
 from .fleet_resource import (
     CONTROLLER_LEASE,
     ENGINE_NODES_READY,
@@ -497,7 +498,12 @@ def progress(
         statuses = {entry["status"] for entry in found}
         worst = next(status for status in _PRECEDENCE if status in statuses)
         passed = [entry for entry in found if entry["status"] == PASSED]
-        count: dict[str, Any] = {"passed": len(passed), "total": len(found)}
+        total = len(found)
+        if KUBERNETES_GRAPH.stages[stage].scope == ENGINE:
+            # The record holds an engine's instance once it starts, but an engine stage runs
+            # for every engine: its capability is the backend's, which every engine shares.
+            total = max(total, engines)
+        count: dict[str, Any] = {"passed": len(passed), "total": total}
         if passed:
             count["lastPassedTime"] = _time(max(entry["ended_at"] for entry in passed))
         counts[stage] = count

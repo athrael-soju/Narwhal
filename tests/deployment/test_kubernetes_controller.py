@@ -1695,6 +1695,31 @@ class ReplayTests(ControllerTest):
                 )
 
 
+class ProgressTests(unittest.TestCase):
+    @staticmethod
+    def entry(stage: str, instance: str, status: str) -> dict:
+        return {
+            "stage": stage,
+            "instance": instance,
+            "status": status,
+            "reasons": [],
+            "started_at": 1.0,
+            "ended_at": 2.0,
+        }
+
+    def test_an_engine_stage_counts_every_engine_before_each_starts(self):
+        record = {
+            "stages": {
+                "access": self.entry("access", "", run_record.PASSED),
+                "engine-start/engine-1": self.entry("engine-start", "engine-1", "running"),
+            }
+        }
+        found = kubernetes_controller.progress(record, until=None, engines=2)
+        self.assertEqual(found.stages["engine-start"], {"passed": 0, "total": 2})
+        # A run stage runs once, whatever the engine count.
+        self.assertEqual(found.stages["access"]["total"], 1)
+
+
 IMAGE = "registry.example/narwhal@sha256:" + "a" * 64
 
 
