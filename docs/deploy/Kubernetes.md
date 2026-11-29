@@ -284,7 +284,7 @@ The fleet has no finalizer. Deleting it, directly or with `helm uninstall` of a 
 
 - the state claim, which the chart keeps, with every run directory
 - with `spec.routers.storageClassName`, the router claims `router-state-router-0` and `router-state-router-1`, with the routers' journals and handoff state
-- the routers' Lease `narwhal-router` and the controller's Lease `controller.narwhal.example.com`
+- the routers' Lease `narwhal-router`, which the chart keeps, and the controller's Lease `controller.narwhal.example.com`
 - the admission policy `<namespace>-narwhal` and its binding, which `helm uninstall` keeps
 - the CRD, which the CRD chart keeps
 

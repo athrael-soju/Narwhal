@@ -46,3 +46,7 @@ metadata:
   name: {{ $name }}
   labels:
     {{- include "narwhal.labels" (dict "root" . "component" "router") | nindent 4 }}
+  annotations:
+    # helm uninstall leaves it, as it leaves the state claim, so a new install's routers carry
+    # its epoch on instead of starting again from 0.
+    helm.sh/resource-policy: keep
