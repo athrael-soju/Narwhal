@@ -104,7 +104,6 @@ Each variable maps to one field:
 | `NARWHAL_KUBERNETES_MODEL_TOKEN_SECRET` | `spec.engines.model.fetch.tokenSecret` |
 | `NARWHAL_KUBERNETES_ROUTERS` | `spec.routers` |
 | `NARWHAL_KUBERNETES_HAPROXY` | `spec.haproxy` |
-| `NARWHAL_KUBERNETES_VALUES`, `NARWHAL_KUBERNETES_CHART`, `NARWHAL_KUBERNETES_RELEASE`, `NARWHAL_HELM` | Nothing: the fleet holds what they gave |
 | `NARWHAL_KUBERNETES_SIDECAR_IMAGE` | Nothing: the sidecars run the controller's image, the narwhal chart's `images.narwhal` |
 | `NARWHAL_TTFT_S` | `spec.slo.ttftS` |
 | `NARWHAL_TPOT_S` | `spec.slo.tpotS` |
@@ -134,7 +133,7 @@ Each variable maps to one field:
 
 ## Retiring the fleet control service
 
-This release removes the fleet control service, its console and its configuration. This is a breaking change: `python -m narwhal.fleet_control.cli` no longer exists, the monitoring stack has no `fleet-control` scrape job, and the dashboard has no **Fleet control** link. Stop the service and its tunnel forward, and delete its private `config/fleet-control.*.json` once you no longer need it. Each capability has a replacement:
+This release removes the fleet control service, its console and its configuration. This is a breaking change: `python -m tools.fleet_control.cli` no longer exists, the monitoring stack has no `fleet-control` scrape job, and the dashboard has no **Fleet control** link. Stop the service and its tunnel forward, and delete its private `config/fleet-control.*.json` once you no longer need it. Each capability has a replacement:
 
 | Retired | Replacement |
 | --- | --- |
@@ -190,7 +189,7 @@ A 0.13.0 fleet cannot be upgraded in place. This release removes `tools/deployme
 
 These changes also affect scripts written against 0.13.0:
 
-- The `tunnel` stage is now the `trial` stage, and the capacity trial reads a `narwhal.capacity-trial` file. `make observe` runs the monitoring stack from the wheel.
+- `tools/measurement/load_trial.py` is now `python -m narwhal.deployment.load_trial`, with the same `prepare` and `run` commands, and `narwhal deploy run --trial` runs the capacity trial as its `trial` stage from a `narwhal.capacity-trial` file. `make observe` runs the monitoring stack from the wheel.
 - The gate commands of 0.13.0 are gone: `narwhal deploy fabric` takes `--groups`, `narwhal deploy cache-groups` takes `--run`, attestation capture is `python -m narwhal.deployment.attestation_contract.cli capture --run <ENGINE_RUN>`, and `narwhal-engine probe` reads the served model name from the plan. Engine hosts no longer receive `fabric_budget.py`, so their role environments carry no `NARWHAL_FABRIC_BUDGET_TOOL` or `NARWHAL_FABRIC_BUDGET_SHA256`.
 - A `narwhal deploy` stage's host script exits 4 when a host precondition fails. `narwhal-engine` keeps its 0.13.0 exit statuses.
 - A `ucx_rdma` launch record refuses `transfer.gpu_tls: cuda` and sets `UCX_SHM_DEVICES` itself, so `runtime.environment` cannot set it. A `ucx_rdma` record that leaves `transfer.gpu_tls` unset now takes `cuda_copy`, or `rocm_copy` on ROCm, where 0.13.0 took `cuda` or `rocm`.
@@ -198,7 +197,7 @@ These changes also affect scripts written against 0.13.0:
 
 To roll back, run `narwhal deploy down` and start the fleet from the rollback set with the 0.13.0 procedure. A 0.13.0 router refuses the new fleet file with `unknown slo key 'router_overhead_s'`, so use the 0.13.0 fleet file.
 
-On Kubernetes, the 0.13.0 chart's Helm-driven path and shared-volume lease are replaced by the [NarwhalFleet](../deploy/Kubernetes.md) controller and a Lease. The chart refuses the old values by name. Delete router volumes an older image wrote, so the pair starts cold.
+0.13.0 has no Kubernetes deployment. Start a cluster fleet from [Deploying on Kubernetes](../deploy/Kubernetes.md).
 
 For a workstation's fleet, follow [Moving a dev instance to the local target](#moving-a-dev-instance-to-the-local-target). A run keeps stage logs, launch directories, profiles and slot files under `launch/stages/` in its run directory, and writes `router-token` once. A failed run leaves the processes of the stages that passed running and reports `failed`.
 

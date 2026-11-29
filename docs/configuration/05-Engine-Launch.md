@@ -38,21 +38,15 @@ A fleet you write by hand can hold a single engine, with both [role floors](02-S
 
 Keep per-site fleet files private, as [Configuration provenance and publication](06-Fabric-and-Operations.md#configuration-provenance-and-publication) describes.
 
-For the profiling, preflight and serving commands:
-
-1. Load `.env` and `config/deployment.env`.
-2. Pass `--fleet "$NARWHAL_FLEET"`.
+Run the profiling, preflight and serving commands by hand in the [installed router-role shell](../deploy/02-Install.md#opening-installed-role-shells), whose role environment sets `NARWHAL_FLEET`, and pass `--fleet "$NARWHAL_FLEET"`.
 
 ## Engine launch records
 
-`NARWHAL_LAUNCH_CONFIG` selects the launch-record file on the management workstation, `config/engine-launch.local.json` by default. Discovery writes one launch record per `engine-<n>` role from the detected GPUs and their device paths, the image's package versions, the model configuration, and the [launch policy](../deploy/01-Discover.md#confirming-the-launch-policy) in `.env`. It writes `engine-launch.sources.json` beside the file, mapping each role to its inspection file and policy source.
+Discovery writes the launch records to `engine-launch.local.json` in its configuration directory: `config/` of the `discover` attempt under `narwhal deploy run`, or the `--config` directory, `config` by default, when `discover` runs alone. It writes one launch record per `engine-<n>` role from the detected GPUs and their device paths, the image's package versions, the model configuration, and the [launch policy](../deploy/01-Discover.md#confirming-the-launch-policy) in the fleet's `spec.engines.launch` entries. It writes `engine-launch.sources.json` beside the file, mapping each role to its inspection file and policy source.
 
 The [launch-record example](https://github.com/athrael-soju/Narwhal/blob/main/config/engine-launch.example.json) shows a complete record.
 
-To change GPU allocation or runtime policy:
-
-1. Change the launch-policy input in `.env`.
-2. Move the previous generated files aside, then rerun discovery with a new `--out` directory.
+To change GPU allocation or runtime policy, change the `spec.engines.launch` entry and run `narwhal deploy run` again: a changed entry reruns `discover` and every stage after it. When you run `discover` alone, move the previous generated files aside first, then rerun it with a new `--out` directory.
 
 ### Allocation and transport fields
 

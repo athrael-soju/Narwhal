@@ -18,7 +18,7 @@ To open a monitoring tunnel:
     narwhal deploy tunnel --fleet config/fleet.yaml --hosts "$H" --forward 13000:3000 --forward 19090:9090
     ```
 
-    Without `--hosts`, the command reads `NARWHAL_HOSTS`, else `config/hosts.local.json`.
+    Without `--hosts`, the command reads `hosts.local.json` in the `--config` directory, `config` by default.
 
 3. Keep the tunnel terminal open.
 

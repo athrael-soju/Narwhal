@@ -3470,7 +3470,7 @@ class Rig:
             )
         # The controller's settings, as the narwhal chart writes controller.json.
         self.settings = {
-            "release": "narwhal",
+            "fleet": "narwhal",
             "stateClaim": STATE_CLAIM,
             "engineServiceAccount": ENGINE_ACCOUNT,
             "sidecarUser": SIDECAR_USER,

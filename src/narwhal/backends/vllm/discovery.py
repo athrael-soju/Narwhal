@@ -38,7 +38,9 @@ def runtime(observed: dict, setting: Callable[[str, str], str]) -> dict:
     launch = discovered_launch_settings(setting)
     text_only = setting("LANGUAGE_MODEL_ONLY", "")
     if text_only not in ("", "true", "false"):
-        raise ValueError("set LANGUAGE_MODEL_ONLY to true or false in .env")
+        raise ValueError(
+            "set the spec.engines.launch entry NARWHAL_LANGUAGE_MODEL_ONLY to true or false"
+        )
     if observed.get("model_file"):
         if not observed["model_file"].endswith(".gguf"):
             raise ValueError("set NARWHAL_MODEL_PATH to a .gguf file")
@@ -54,8 +56,9 @@ def runtime(observed: dict, setting: Callable[[str, str], str]) -> dict:
             pinned = setting(name.upper(), "")
             if not re.fullmatch(r"[0-9a-f]{64}", pinned):
                 raise ValueError(
-                    "set GGUF_PLUGIN_PYTHON_SHA256 and GGUF_PLUGIN_EXTENSION_SHA256 in .env "
-                    "to the SHA-256 digests of the qualified GGUF plugin"
+                    "set the spec.engines.launch entry NARWHAL_GGUF_PLUGIN_PYTHON_SHA256 and the "
+                    "spec.engines.launch entry NARWHAL_GGUF_PLUGIN_EXTENSION_SHA256 to the SHA-256 "
+                    "digests of the qualified GGUF plugin"
                 )
             launch[name] = pinned
     return {

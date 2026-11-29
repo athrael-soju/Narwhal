@@ -315,7 +315,7 @@ class Settings:
         ids = [values.get(name, 0) for name in ("runAsUser", "runAsGroup")]
         if not all(type(n) is int and 0 <= n < 2**31 for n in ids):
             problems.append("runAsUser and runAsGroup must be user and group IDs")
-        fleet = values.get("fleet", values.get("release", ""))
+        fleet = values.get("fleet", "")
         if not isinstance(fleet, str):
             problems.append("fleet must be a string")
         if problems:

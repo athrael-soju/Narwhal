@@ -866,7 +866,7 @@ def _plan(args: argparse.Namespace, env: dict[str, str]) -> int:
     if inputs is None:
         return 2
     # Before any host: the estimate needs only the inputs and the model's configuration.
-    estimated = _estimate(args, env)
+    estimated = _estimate(args, env, lambda n: _ESTIMATE_FIELDS.get(n, n))
     if estimated.code is not None:
         return estimated.code
     problems = {}

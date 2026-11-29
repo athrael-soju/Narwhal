@@ -90,7 +90,7 @@ The stage never removes the lease. It reads the lease's holder and expiry on the
 
 ```bash
 .venv/bin/narwhal-serve --fleet <fleet-limits attempt>/fleet.json --host <host> --port <port> \
-  --journal <attempt>/journal.jsonl --lease-path "$NARWHAL_LEASE_PATH" \
+  --journal <attempt>/journal.jsonl --lease-path <spec.ssh.lease.path> \
   --lease-witness <lease directory>/.narwhal-lease-witness --router-id <host-id> \
   --standby-of <other router's URL> --deployment-status runs/deployment/deployment-status.json
 ```
@@ -115,7 +115,7 @@ When an engine restarts and the routers still run on an unchanged fleet, the rou
 
 The `load-balancer` stage renders [`deploy/ha/haproxy.cfg`](https://github.com/athrael-soju/Narwhal/blob/main/deploy/ha/haproxy.cfg), which the wheel carries, with `bind` set to the `spec.ssh.loadBalancer.url` address and the two `server` lines set to the routers' origins. On the load balancer's host, it checks the file with `haproxy -c`, then starts `spec.images.haproxy` as the container `narwhal-<run-id>-load-balancer`, with host networking and Docker's `on-failure` restart policy. HAProxy reads the file from the attempt directory as the deployment user.
 
-The stage passes when `/ready` answers HTTP 200 through HAProxy within 180 seconds. It keeps `haproxy.cfg` and the health, readiness and completion responses through HAProxy under `router/`, the routes HAProxy forwards. A container that fails to start keeps its last 200 log lines in `haproxy.log` in the attempt directory on its host, and a running container's logs are in `docker logs narwhal-<run-id>-load-balancer`. A container that starts but does not answer `/ready` within 180 seconds is removed without keeping its logs. Clients and the capacity trial use `NARWHAL_LOAD_BALANCER_URL`.
+The stage passes when `/ready` answers HTTP 200 through HAProxy within 180 seconds. It keeps `haproxy.cfg` and the health, readiness and completion responses through HAProxy under `router/`, the routes HAProxy forwards. A container that fails to start keeps its last 200 log lines in `haproxy.log` in the attempt directory on its host, and a running container's logs are in `docker logs narwhal-<run-id>-load-balancer`. A container that starts but does not answer `/ready` within 180 seconds is removed without keeping its logs. Clients and the capacity trial use `spec.ssh.loadBalancer.url`.
 
 ## Starting the monitoring stack
 
@@ -123,8 +123,8 @@ The `monitoring` stage starts the [monitoring stack](../observability/01-Start-a
 
 ```bash
 .venv/bin/python -m narwhal.observability.stack.start.cli \
-  --router-url "$NARWHAL_ROUTER_URL" --router-url "$NARWHAL_STANDBY_ROUTER_URL" \
-  --targets-url "$NARWHAL_LOAD_BALANCER_URL" \
+  --router-url "$NARWHAL_ROUTER_URL" --router-url <spec.ssh.standby.url> \
+  --targets-url <spec.ssh.loadBalancer.url> \
   --sidecar-url http://<engine-1 sidecar host>:<port> --sidecar-url http://<engine-2 sidecar host>:<port>
 ```
 

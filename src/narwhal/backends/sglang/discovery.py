@@ -53,7 +53,10 @@ def runtime(observed: dict, setting: Callable[[str, str], str], connector: str) 
         record["max_sequences"] = int(sequences)
     memory = setting("DECODE_CUDA_GRAPH_MEMORY_GB", "")
     if not memory:
-        raise ValueError(f"set DECODE_CUDA_GRAPH_MEMORY_GB in .env for {connector} engines")
+        raise ValueError(
+            "set the spec.engines.launch entry NARWHAL_DECODE_CUDA_GRAPH_MEMORY_GB for "
+            f"{connector} engines"
+        )
     record["decode_cuda_graph_memory_gb"] = float(memory)
     return {**record, "environment": environment, "extra_args": args}
 

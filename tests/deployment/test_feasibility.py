@@ -217,7 +217,9 @@ class SshPlanTests(unittest.TestCase):
         self.assertEqual((code, result["status"]), (1, "failed_gate"), result)
         [error] = result["errors"]
         self.assertIn("The first-token deadline does not fit", error["message"])
-        self.assertIn("end NARWHAL_CALIBRATION_INPUT_TOKENS there", error["message"])
+        self.assertIn(
+            "end spec.calibration.inputTokens there, or raise spec.slo.ttftS", error["message"]
+        )
         self.assertEqual(error["context"]["verdict"], "exceeds")
         checked.assert_not_called()
         self.assertFalse(self.run.exists())

@@ -12,7 +12,6 @@ Jobs also run as, and the Narwhal image's own. */ -}}
 {{- $name := include "narwhal.controller" . }}
 {{- $lease := include "narwhal.fleet.controllerLease" . }}
 {{- $settings := dict
-  "release" .Release.Name
   "stateClaim" (include "narwhal.stateClaim" .)
   "engineServiceAccount" (include "narwhal.engineAccount" .)
   "sidecarUser" .Values.sidecarUser

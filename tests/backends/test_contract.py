@@ -365,7 +365,11 @@ class BackendContract(Launched, unittest.IsolatedAsyncioTestCase):
         launcher, fixture = self.launcher, self.fixtures
         observed = {"packages": fixture.image_packages, "image_environment": {}}
         for name, value, message in (
-            ("MODEL_DTYPE", "float32", "set MODEL_DTYPE to bfloat16 or float16 in .env"),
+            (
+                "MODEL_DTYPE",
+                "float32",
+                "set the spec.engines.launch entry NARWHAL_MODEL_DTYPE to bfloat16 or float16",
+            ),
             ("ENGINE_ARGS", "{}", "ENGINE_ARGS must be a JSON array"),
             ("ENGINE_ENV", "[]", "ENGINE_ENV must be a JSON object"),
         ):
