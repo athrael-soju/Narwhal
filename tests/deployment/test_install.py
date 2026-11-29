@@ -15,7 +15,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from narwhal.deployment.cli import forward_ports
-from narwhal.deployment.hosts import HOST_CAUSE, Host, RemoteError, SignalStop
+from narwhal.deployment.hosts import HOST_CAUSE, Host, RemoteError, SignalStop, replace_private
 from narwhal.deployment.install import (
     check_hardware,
     install,
@@ -132,7 +132,7 @@ class PackageTests(unittest.TestCase):
             {"id": h.id, "ssh_env": h.ssh_env, "password_env": h.password_env, "roles": h.roles}
             for h in self.hosts
         ]
-        path.write_text(json.dumps({"hosts": entries}))
+        replace_private(path, json.dumps({"hosts": entries}).encode())
         return path
 
     def package_run(self, backend=None, hardware=SYNTHETIC_HARDWARE):

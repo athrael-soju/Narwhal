@@ -8,11 +8,13 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from narwhal.backends import load as load_backend
+from narwhal.backends import names as backend_names
 from narwhal.deployment import fleet_resource
 from narwhal.deployment.engine_launch import selected_launch
 from narwhal.deployment.launch_engine import cli as engine_cli
@@ -25,6 +27,7 @@ from narwhal.deployment.launch_engine.plan import (
     plan_launcher,
     read_env,
 )
+from narwhal.serving.control_token import ROUTER_TOKEN_ENV
 from tests.backends.contract import fixtures, launch_record, prepared
 from tests.deployment.fixtures import launch_document, launcher_inputs
 from tests.deployment.pod_fixtures import (
@@ -778,6 +781,61 @@ class KubernetesLaunchTests(unittest.TestCase):
         code, error = run_cli("check", "--run", str(container), "--pod-evidence", str(engine.state))
         self.assertEqual(code, 1)
         self.assertIn("this plan runs its check on this host", error)
+
+
+class StartupLogTests(unittest.TestCase):
+    """The engine's output, which reaches the container's log and its startup.log."""
+
+    KEY = "engine-only-secret-0123456789"
+    TOKEN = "router-only-token-9876543210"
+
+    def copy(self, *writes: bytes) -> tuple[bytes, bytes, list[str]]:
+        """Run the serve step's copy over `writes`, sent apart, with the engine's credentials."""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        log = Path(folder.name) / pod.STARTUP_LOG
+        command = pod.tee_command(log)
+        env = {"PATH": os.environ["PATH"], "VLLM_API_KEY": self.KEY, ROUTER_TOKEN_ENV: self.TOKEN}
+        with subprocess.Popen(
+            command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env
+        ) as process:
+            assert process.stdin is not None and process.stdout is not None
+            for data in writes:
+                process.stdin.write(data)
+                process.stdin.flush()
+                time.sleep(0.1)
+            process.stdin.close()
+            output = process.stdout.read()
+        self.assertEqual(process.returncode, 0)
+        return output, log.read_bytes(), command
+
+    def test_the_copy_redacts_the_containers_credentials_from_both_outputs(self):
+        half = len(self.KEY) // 2
+        output, log, command = self.copy(
+            b"non-default args: {'model': 'm'}\n",
+            f"ServerArgs(model='m', api_key='{self.KEY[:half]}".encode(),
+            f"{self.KEY[half:]}', token={self.TOKEN!r})\n".encode(),
+            f'{{"api_key": "{self.KEY}"}}\nends with {self.KEY[:6]}'.encode(),
+        )
+        expected = (
+            b"non-default args: {'model': 'm'}\n"
+            b"ServerArgs(model='m', api_key='[REDACTED]', token='[REDACTED]')\n"
+            b'{"api_key": "[REDACTED]"}\n'
+            b"ends with " + self.KEY[:6].encode()
+        )
+        self.assertEqual(output, expected)
+        self.assertEqual(log, expected)
+        self.assertFalse(any(self.KEY in part or self.TOKEN in part for part in command))
+
+    def test_the_copy_names_every_engine_launchers_credential(self):
+        self.assertIn(ROUTER_TOKEN_ENV, pod.CREDENTIAL_VARIABLES)
+        for name in backend_names():
+            try:
+                engine = load_backend(name).engine_launcher()
+            except ValueError:
+                continue
+            with self.subTest(backend=name):
+                self.assertIn(engine.api_key_env, pod.CREDENTIAL_VARIABLES)
 
 
 class RdmaTransportTests(unittest.TestCase):

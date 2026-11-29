@@ -14,6 +14,7 @@ from narwhal.deployment.attestation_contract import capture as capture_module
 from narwhal.deployment.attestation_contract import pod_engine, sidecar
 from narwhal.deployment.attestation_contract.capture import CaptureFailed, published_attempt
 from narwhal.deployment.attestation_contract.document import attested
+from narwhal.deployment.hosts import replace_private
 from narwhal.deployment.launch_engine import kubernetes, pod
 from narwhal.deployment.launch_engine.check import read_checked
 from narwhal.deployment.launch_engine.plan import API_KEY_ENV
@@ -247,7 +248,7 @@ class PodCaptureTests(unittest.TestCase):
         # An engine may print its own arguments as it starts, its key among them.
         directory = self.pod.path(pod.ENGINE) / ENGINE_PROCESS
         printed = f"ServerArgs(model='m', api_key='{SECRET_VALUE}')\n"
-        (directory / pod.STARTUP_LOG).write_text(self.fixtures.startup_log + printed)
+        replace_private(directory / pod.STARTUP_LOG, (self.fixtures.startup_log + printed).encode())
         document = self.capture()
         log = (document.parent / "startup.log").read_text()
         self.assertNotIn(SECRET_VALUE, log)
@@ -265,7 +266,7 @@ class PodCaptureTests(unittest.TestCase):
             # The engine's startup log names its key, and the redaction misses it.
             directory = self.pod.path(pod.ENGINE) / ENGINE_PROCESS
             log = self.fixtures.startup_log + f"api_key={SECRET_VALUE}\n"
-            (directory / pod.STARTUP_LOG).write_text(log)
+            replace_private(directory / pod.STARTUP_LOG, log.encode())
             self.capture()
         self.assertFalse((home / capture_module.PUBLISHED).exists())
         [attempt] = (home / capture_module.ATTEMPTS).iterdir()

@@ -17,8 +17,9 @@ Each step takes its arguments after its name:
 - `serve <engine arguments>` judges the recorded probe output again, and replaces itself with
   the engine once both records pass for this launch plan, this pod and this HCA. Before it
   does, it opens a directory for its process in the engine volume, named by the process ID
-  and start ticks, records the backend's inspections there, and copies the engine's output to
-  the directory's startup.log. The attestation sidecar reads that directory.
+  and start ticks, records the backend's inspections there, and copies the engine's output,
+  with each credential redacted, to the container's output and the directory's startup.log.
+  The attestation sidecar reads that directory.
 
 The records land in the pod's own directory, which the attestation sidecar serves to the
 engine-check Job, where `narwhal-engine check` reads them.
@@ -319,7 +320,8 @@ def process_name() -> str:
 def process_directory() -> Path:
     """Open this process's directory in the engine volume, and remove earlier processes' ones.
 
-    The engine's user writes the directory, and the sidecar reads it as the same user.
+    The engine's user writes the directory, and the sidecar, which runs as its own user, reads
+    it.
     """
     root = local(ENGINE)
     name = process_name()
@@ -376,21 +378,61 @@ def inspect(plan: dict, plan_sha256: str, device: dict, directory: Path) -> None
 
 
 # Copies its input to its output and to the file it names, which it creates.
-TEE = """import os, sys
+# The variables that can hold a credential in an engine container: each backend launcher's
+# API key variable, and the routers' control token. The pod steps import only the standard
+# library, so they keep their own copy of the names.
+CREDENTIAL_VARIABLES = (
+    "NARWHAL_ROUTER_TOKEN",
+    "NARWHAL_SGLANG_API_KEY",
+    "NARWHAL_TRTLLM_API_KEY",
+    "VLLM_API_KEY",
+)
+# The copy replaces each credential, as its value and as Python and JSON quote it, wherever it
+# appears. A chunk that ends in what could start one holds that tail until the next chunk.
+TEE = """import json, os, sys
 log = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
-while chunk := os.read(0, 65536):
+values = [value for value in map(os.environ.get, sys.argv[2:]) if value]
+forms = {form for value in values for form in (value, repr(value)[1:-1], json.dumps(value)[1:-1])}
+secrets = sorted((form.encode() for form in forms), key=len, reverse=True)
+
+
+def held(data):
+    for size in range(min(max(map(len, secrets), default=1) - 1, len(data)), 0, -1):
+        if any(secret.startswith(data[-size:]) for secret in secrets):
+            return size
+    return 0
+
+
+def emit(data):
     for target in (1, log):
-        view = memoryview(chunk)
+        view = memoryview(data)
         while view:
             view = view[os.write(target, view):]
+
+
+pending = b""
+while chunk := os.read(0, 65536):
+    pending += chunk
+    for secret in secrets:
+        pending = pending.replace(secret, b"[REDACTED]")
+    keep = held(pending)
+    emit(pending[: len(pending) - keep])
+    pending = pending[len(pending) - keep :]
+emit(pending)
 """
+
+
+def tee_command(path: Path) -> list[str]:
+    """The copy's command. It names the credential variables and reads their values from the
+    environment it inherits, so its argument list holds no credential."""
+    return [sys.executable, "-I", "-B", "-c", TEE, str(path), *CREDENTIAL_VARIABLES]
 
 
 def tee(path: Path) -> None:
     """Send this process's output, and the engine's once it replaces this process, both to
-    the container's output and to `path`."""
+    the container's output and to `path`, with each credential the container holds redacted."""
     reader, writer = os.pipe()
-    subprocess.Popen([sys.executable, "-I", "-B", "-c", TEE, str(path)], stdin=reader)
+    subprocess.Popen(tee_command(path), stdin=reader)
     os.close(reader)
     for target in (1, 2):
         os.dup2(writer, target)
