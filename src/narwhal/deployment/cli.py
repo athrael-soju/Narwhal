@@ -1534,12 +1534,25 @@ def _cluster_run(args: argparse.Namespace, env: dict[str, str]) -> int:
     return _followed(followed, data, directory, timeout)
 
 
+def _reused(directory: Path) -> dict[str, str]:
+    """The earlier run whose evidence each stage of the mirrored run record copied, by stage."""
+    if not (directory / run_record.RECORD).is_file():
+        return {}
+    stages = run_record.read(directory)["stages"]
+    return {name: entry["reused"]["run_id"] for name, entry in stages.items() if entry["reused"]}
+
+
 def _followed(
     followed: kubernetes_cli.Followed, data: dict[str, Any], directory: Path, timeout: float
 ) -> int:
     """The result of `run` once following the fleet ended."""
     fleet = data["fleet"]
     if followed.outcome == "ready":
+        reused = _reused(directory)
+        if reused:
+            data["reused"] = reused
+        for stage, run_id in reused.items():
+            print(f"{stage}: reuses run {run_id}'s evidence")
         results.set_data(data)
         print(
             f"The fleet is ready: every stage up to {fleet['stage']} passed, engines "
