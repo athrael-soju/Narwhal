@@ -4,9 +4,9 @@ description: Deploy a first Narwhal fleet on two or more SSH GPU hosts that send
 
 # Two or more SSH hosts
 
-This page deploys one engine on each of two or more GPU hosts, sending KV between hosts over RDMA, and a primary and a standby router on the first two hosts behind HAProxy, so the loss of either host leaves a router. [Deploying a fleet](../../Deploy.md) covers each stage, and the [NarwhalFleet reference](../NarwhalFleet.md) lists every field.
+This page deploys one engine on each of two or more GPU hosts, sending KV between hosts over RDMA, and a primary and a standby router on the first two hosts behind HAProxy. The routers elect their primary through [`narwhal-witness`](../../cli/Witness.md) on a third host, so the loss of either router host leaves a router. [Deploying a fleet](../../Deploy.md) covers each stage, and the [NarwhalFleet reference](../NarwhalFleet.md) lists every field.
 
-Prepare every host as [Preparing SSH hosts](../Getting-Started.md#preparing-ssh-hosts) lists, including what a router pair needs: the lease directory on shared storage mounted at the same path on both router hosts, and clocks within one second of each other. Each host must accept a key or the SSH agent, since `init` asks for no password. On the workstation, install the release and write the known-hosts file, as [Preparing the workstation](../Getting-Started.md#preparing-the-workstation) shows:
+Prepare every host as [Preparing SSH hosts](../Getting-Started.md#preparing-ssh-hosts) lists, including what a router pair needs: port 8470 on the witness host open to both router hosts, and clocks within 30 seconds of each other on the router hosts and the witness host. Each host must accept a key or the SSH agent, since `init` asks for no password. On the workstation, install the release and write the known-hosts file, as [Preparing the workstation](../Getting-Started.md#preparing-the-workstation) shows:
 
 ```bash
 python3 -m venv .venv && . .venv/bin/activate
@@ -32,6 +32,7 @@ narwhal deploy init --target ssh --hosts deploy@<host-a>,deploy@<host-b> \
 - `NARWHAL_TRANSFER_TRANSPORT` `ucx_rdma`, and on each host the first ACTIVE HCA port with a verbs device as `NARWHAL_TRANSFER_NET_DEVICES` and `NARWHAL_TRANSFER_DEVICES`, its interface as `fabricInterface`, and its GID index and RoCE mode. When a host has no such port, the engines send KV over `ucx_tcp` instead, and `init` says so.
 - The context, the model's or 16,384 tokens, whichever is shorter, and the calibration lengths to fit it, `[256, 8192, 16382]` at 16,384.
 - `spec.ssh.router.url` and `spec.ssh.standby.url`, port 8000 at the address of the first and second hosts' default routes, and `spec.ssh.loadBalancer.url`, port 8080 on the first host.
+- `spec.ssh.lease.kind` `witness`, and with three or more hosts `spec.ssh.lease.witnessHost`, the third host. With two hosts, `witnessHost` holds `CHANGE-ME`.
 - `spec.ssh.modelDir`, the `--model` directory, when every host holds `config.json` there.
 
 It prints each value with its source, and each placeholder it left. Check the HCA it chose against [Fabric qualification inputs](../../configuration/04-Deployment-Inputs.md#fabric-qualification-inputs) when a host has several.
@@ -46,7 +47,19 @@ Each value `init` could not derive holds `CHANGE-ME`, with a `Set:` comment abov
 - `engines.model.treeSha256`: the checkpoint's digest, as [Staging and identifying the checkpoint](../01-Discover.md#staging-and-identifying-the-checkpoint) shows.
 - `ssh.package`: the release's wheel and its dependency lock on the workstation, and the SHA-256 of each, as [Building the deployment package](../02-Install.md#building-the-deployment-package) describes.
 - `ssh.runDir`: an existing directory on each host for the engines' runs.
-- `ssh.lease.path`: the lease file in the shared lease directory, such as `/srv/shared/narwhal/router.lease`. [Mount options for the lease](../07-Serve-and-Measure.md#mount-options-for-the-lease) shows how to mount it.
+- `ssh.lease.witnessHost`, with two hosts: the witness needs a third host. A witness on either router host goes down with that host, so the pair survives neither loss. Add the third host to `spec.ssh.hosts` and name it here:
+
+    ```yaml
+    ssh:
+      hosts:
+        - name: witness
+          destination: deploy@<host-c>
+      lease:
+        kind: witness
+        witnessHost: witness
+    ```
+
+    The witness listens on port 8470 at the host part of that destination, which both router hosts must reach. Without a third host, use a lease file on NFS that both router hosts mount at the same path instead: set `kind` to `file`, replace `witnessHost` with `path`, such as `/srv/shared/narwhal/router.lease`, and mount it as [Mount options for the lease](../07-Serve-and-Measure.md#mount-options-for-the-lease) shows.
 - `slo.ttftS` and `slo.tpotS`: the SLO targets, as [Setting production SLOs](../../measure/02-Targets-and-Freeze.md#setting-production-slos) describes.
 
 A host whose HCA `init` could not read leaves its `fabricInterface`, `rdma` and transfer devices as placeholders too. For a host that logs in with a password, add it under `sshPasswords` in the secrets file, by the host's name in `spec.ssh.hosts`.

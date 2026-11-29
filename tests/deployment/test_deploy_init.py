@@ -515,14 +515,18 @@ class SshInitTests(unittest.TestCase):
             "spec.ssh.package.requirementsSha256": self.env["NARWHAL_REQUIREMENTS_SHA256"],
             "spec.ssh.modelDir": self.env["NARWHAL_MODEL_DIR"],
             "spec.ssh.runDir": self.env["NARWHAL_RUN_DIR"],
-            "spec.ssh.lease.path": self.env["NARWHAL_LEASE_PATH"],
+            "spec.ssh.lease.witnessHost": "witness",
             "spec.slo.ttftS": "4",
             "spec.slo.tpotS": "0.1",
         }
 
     def plan(self, document: dict) -> tuple[int, dict]:
+        filled = fill(document, self.settings())
+        if filled["spec"]["ssh"].get("lease", {}).get("witnessHost") == "witness":
+            # The third host the operator adds for the witness.
+            filled["spec"]["ssh"]["hosts"].append({"name": "witness", "destination": "deploy@h3"})
         path = self.root / "filled.yaml"
-        path.write_text(yaml.safe_dump(fill(document, self.settings())))
+        path.write_text(yaml.safe_dump(filled))
         return self.deploy("plan", "--fleet", str(path))
 
     def test_one_host_init_then_plan_passes(self):
@@ -586,9 +590,39 @@ class SshInitTests(unittest.TestCase):
         self.assertEqual(ssh["router"], {"url": "http://192.0.2.10:8000"})
         self.assertEqual(ssh["standby"], {"host": "node-2", "url": "http://192.0.2.11:8000"})
         self.assertEqual(ssh["loadBalancer"], {"url": "http://192.0.2.10:8080"})
-        self.assertEqual(ssh["lease"]["path"], PLACEHOLDER)
+        self.assertEqual(ssh["lease"], {"kind": "witness", "witnessHost": PLACEHOLDER})
+        self.assertIn("survives the loss of neither", stdout)
         self.assertEqual(ssh["modelDir"], PLACEHOLDER)
         self.assertNotIn("no router failover", stdout)
+        code, result = self.plan(document)
+        self.assertEqual(code, 0, (result, self.stderr.getvalue()))
+
+    def test_two_hosts_may_fall_back_to_a_lease_file(self):
+        _, document, _ = self.layout(
+            {
+                "deploy@h1": host("10.0.0.1", "192.0.2.10", [hca("mlx5_0")]),
+                "deploy@h2": host("10.0.0.2", "192.0.2.11", [hca("mlx5_0")]),
+            }
+        )
+        document["spec"]["ssh"]["lease"] = {"kind": "file", "path": self.env["NARWHAL_LEASE_PATH"]}
+        document["spec"]["engines"]["model"]["name"] = "served-model"
+        code, result = self.plan(document)
+        self.assertEqual(code, 0, (result, self.stderr.getvalue()))
+
+    def test_three_hosts_run_the_witness_on_the_third(self):
+        _, document, _ = self.layout(
+            {
+                "deploy@h1": host("10.0.0.1", "192.0.2.10", [hca("mlx5_0")]),
+                "deploy@h2": host("10.0.0.2", "192.0.2.11", [hca("mlx5_0")]),
+                "deploy@h3": host("10.0.0.3", "192.0.2.12", [hca("mlx5_0")]),
+            },
+            "--model",
+            str(model_dir(self.workstation, name="checkpoint")),
+        )
+        ssh = document["spec"]["ssh"]
+        self.assertEqual(ssh["lease"], {"kind": "witness", "witnessHost": "node-3"})
+        self.assertEqual(ssh["standby"]["host"], "node-2")
+        self.assertEqual(len(document["spec"]["engines"]["nodes"]), 3)
         code, result = self.plan(document)
         self.assertEqual(code, 0, (result, self.stderr.getvalue()))
 

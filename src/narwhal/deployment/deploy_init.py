@@ -881,8 +881,9 @@ def ssh_section(
     jump: str | None,
     secrets_file: Path,
 ) -> None:
-    """`spec.ssh`: the hosts and their destinations, the routers in the layout that survives
-    the loss of one host, the package and the host paths, which init cannot derive."""
+    """`spec.ssh`: the hosts and their destinations, the routers and their witness in the
+    layout that survives the loss of one host, the package and the host paths, which init
+    cannot derive."""
     machines = derived.machines
     here = ("ssh",)
     tree.put(
@@ -923,11 +924,29 @@ def ssh_section(
         url(standby, ROUTER_PORT, (*here, "standby", "url"), "standby router")
         tree.note((*here, "loadBalancer"), f"HAProxy runs on the router's host, {router.label}.")
         url(router, BALANCER_PORT, (*here, "loadBalancer", "url"), "load balancer")
-        tree.todo(
-            (*here, "lease", "path"),
-            "the lease file, on storage both router hosts mount at the same path, such as "
-            "/srv/shared/narwhal/router.lease",
+        # The routers elect their primary through narwhal-witness, which survives the loss of
+        # either router host only on a third host.
+        tree.put(
+            (*here, "lease", "kind"),
+            "witness",
+            "the default lease: narwhal-witness elects the primary router",
         )
+        if len(machines) > 2:
+            witness = machines[2]
+            tree.put(
+                (*here, "lease", "witnessHost"),
+                witness.name,
+                f"{witness.label}, the third host, so the pair survives the loss of either "
+                "router host",
+            )
+        else:
+            tree.todo(
+                (*here, "lease", "witnessHost"),
+                "a third host for narwhal-witness, on port 8470, added to spec.ssh.hosts; a "
+                "witness on either router host survives the loss of neither. Without a third "
+                "host, set kind to file and give path, a lease file on NFS both router hosts "
+                "mount, and remove witnessHost",
+            )
     for key, what in (
         (
             "wheel",
