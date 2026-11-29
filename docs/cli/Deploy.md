@@ -39,7 +39,7 @@ With `--target kubernetes`, `plan`, `run`, `status` and `down` work on the names
 `convert-env` turns an existing `.env` into a fleet file:
 
 ```bash
-narwhal deploy convert-env .env --secrets config/fleet.secrets > config/fleet.yaml
+narwhal deploy convert-env .env --secrets config/fleet-secrets.yaml > config/fleet.yaml
 ```
 
 It prints the fleet file on stdout and a `note:` line on stderr for each input that takes a default it did not set. With `--secrets`, it writes the router token, engine key and SSH passwords to that new file at mode 0600 and names it in `spec.ssh.secretsFile`; without it, the file names `config/fleet.secrets` and a note lists the secrets to put there. The YAML never holds a secret. Each variable keeps its value in its field, so the converted fleet gives every stage the inputs it had and `run` reruns no stage for the move. `--target kubernetes` writes the cluster's fleet instead. [Moving from an .env to a fleet file](../operate/04-Upgrade-and-Validate.md#moving-from-an-env-to-a-fleet-file) lists the field of each variable.
@@ -143,8 +143,8 @@ Only container engines run on SSH hosts. `down` keeps the monitoring volumes, th
 | `NARWHAL_TRANSFER_NET_DEVICES`, `NARWHAL_TRANSFER_DEVICES` and `engines.nodes[].rdma` | Over `ucx_rdma`, the first ACTIVE HCA port with a verbs device on each host, preferring one whose interface has a global address, and its link layer and RoCE v2 GID |
 | `engines.nodes[].fabricInterface` | The chosen HCA's interface, or else the default route's, when it has one global address. On an interface with both an IPv4 and an IPv6 global address, the address of the default route's IP version, or the route's source address when it names one |
 | `spec.ssh.router.url` | Port 8000 at the address of the default route's interface on engine 1's host |
-| `spec.ssh.standby`, `spec.ssh.loadBalancer.url` | On several hosts, a standby router on the second host at port 8000 and HAProxy on the router's host at port 8080, so the loss of either host leaves a router |
-| `spec.ssh.lease` | On several hosts, `kind: witness`, with `witnessHost` the third host. With two hosts, `witnessHost` holds `CHANGE-ME`, since a witness on either router host survives neither host's loss: add a third host, or use `kind: file` with a `path` on shared storage |
+| `spec.ssh.standby`, `spec.ssh.loadBalancer.url` | On several hosts, a standby router on the second host at port 8000 and HAProxy on the primary router's host at port 8080. The pair keeps serving while HAProxy's host, the witness's host and one router host remain, so it survives the loss of the second host but not of the first. Set `spec.ssh.loadBalancer.host` to the witness's host to survive the loss of either router host |
+| `spec.ssh.lease` | On several hosts, `kind: witness`, with `witnessHost` the third host. With two hosts, `witnessHost` holds `CHANGE-ME`, since a witness on the first host survives only the loss of the second host, and one on the second host survives neither: add a third host, or use `kind: file` with a `path` on shared storage |
 | `spec.ssh.modelDir` | The `--model` directory, when every host holds `config.json` there |
 
 The context, calibration and profiling lengths, `engines.model.name` and `engines.model.fetch` come from `--model` as on Kubernetes, below. `spec.ssh.knownHosts` and `spec.ssh.jump` are the options given. Each value `init` cannot derive holds `CHANGE-ME`: the engine image, the checkpoint digest, `spec.ssh.package` with its digests, `spec.ssh.runDir`, `spec.ssh.modelDir` when no host holds the model, the witness host of a router pair on two hosts, and the SLO targets. The engines take the default ports, and HAProxy its default image. The secrets file holds `routerToken`, and `engineKey` with `--engine-key`.

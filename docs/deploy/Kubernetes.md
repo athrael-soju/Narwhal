@@ -96,11 +96,11 @@ docker build -t <registry>/narwhal:<version> .
 docker push <registry>/narwhal:<version>
 ```
 
-Install both charts from the checkout, with the image by digest:
+Install both charts from the checkout, with the image by digest. The namespaces and the values file are those of the getting-started pages, [One Kubernetes node](getting-started/Kubernetes-One-Node.md#installing-the-charts) and [Two or more Kubernetes nodes](getting-started/Kubernetes-Two-Nodes.md#installing-the-charts):
 
 ```bash
-helm install narwhal-crds deploy/helm/narwhal-crds --namespace <admin namespace> --create-namespace
-helm install narwhal deploy/helm/narwhal --namespace <namespace> --values config/helm/<fleet>.yaml \
+helm install narwhal-crds deploy/helm/narwhal-crds --namespace narwhal-system --create-namespace
+helm install narwhal deploy/helm/narwhal --namespace narwhal --values config/helm/controller.yaml \
   --set images.narwhal=<registry>/narwhal@sha256:<digest> \
   --set-file monitoring.grafana.dashboard=config/helm/dashboard.json
 ```

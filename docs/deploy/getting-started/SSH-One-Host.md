@@ -4,7 +4,7 @@ description: Deploy a first Narwhal fleet on one SSH GPU host, starting from nar
 
 # One SSH host
 
-This page deploys two engines on one GPU host, each with its own GPUs and ports, sending KV to each other over TCP, and one router on the same host. One router has no failover. [Deploying a fleet](../../Deploy.md) covers each stage, and the [NarwhalFleet reference](../NarwhalFleet.md) lists every field.
+This page deploys two engines on one GPU host with two GPUs or more, each engine with half of them and its own ports, sending KV to each other over TCP, and one router on the same host. One router has no failover. [Deploying a fleet](../../Deploy.md) covers each stage, and the [NarwhalFleet reference](../NarwhalFleet.md) lists every field.
 
 Prepare the host as [Preparing SSH hosts](../Getting-Started.md#preparing-ssh-hosts) lists: Python, systemd lingering, Docker, the GPU driver and runtime, the engine image, the checkpoint and the run directory. The host needs at least two GPUs and must accept a key or the SSH agent, since `init` asks for no password. On the workstation, install the release and write the known-hosts file, as [Preparing the workstation](../Getting-Started.md#preparing-the-workstation) shows:
 
@@ -27,7 +27,7 @@ narwhal deploy init --target ssh --hosts deploy@<host-a> --known-hosts config/ss
   --model /srv/models/<model> --engine-key --out config/fleet.yaml
 ```
 
-`init` logs in once and runs one read-only command, which lists the host's GPUs, interfaces, default route and HCA ports, and reads `config.json` in the `--model` directory. It changes nothing on the host. With two GPUs it writes two engines on the host, `NARWHAL_NODE_1_GPU_IDS` `0` and `NARWHAL_NODE_2_GPU_IDS` `1`, and the engines take the default ports, 8001 and 8002 for engines 1 and 2. It sets `NARWHAL_TRANSFER_TRANSPORT` to `ucx_tcp`, the context to the model's or 8,192 tokens, whichever is shorter, and the calibration lengths to fit it, `[256, 4096, 8190]` at 8,192. `spec.ssh.router.url` is port 8000 at the address of the host's default route, and `spec.ssh.modelDir` the `--model` directory. It prints each value with its source, and each placeholder it left.
+`init` logs in once and runs one read-only command, which lists the host's GPUs, interfaces, default route and HCA ports, and reads `config.json` in the `--model` directory. It changes nothing on the host. With two GPUs it writes two engines on the host, `NARWHAL_NODE_1_GPU_IDS` `0` and `NARWHAL_NODE_2_GPU_IDS` `1`, and the engines take the default ports, 8001 and 8002 for engines 1 and 2. With any other count it still writes two engines, each with half the GPUs, such as `0,1` and `2,3` on four, and leaves the last GPU of an odd count unused. It refuses a host with one GPU. It sets `NARWHAL_TRANSFER_TRANSPORT` to `ucx_tcp`, the context to the model's or 8,192 tokens, whichever is shorter, and the calibration lengths to fit it, `[256, 4096, 8190]` at 8,192. `spec.ssh.router.url` is port 8000 at the address of the host's default route, and `spec.ssh.modelDir` the `--model` directory. It prints each value with its source, and each placeholder it left.
 
 The context stops at 8,192 because over `ucx_tcp` the first token of a long prompt waits for its KV to cross TCP. [One Kubernetes node](Kubernetes-One-Node.md#writing-the-fleet-with-init) shows a fleet that failed preflight's `slo` gate with longer lengths.
 
@@ -50,10 +50,10 @@ Each value `init` could not derive holds `CHANGE-ME`, with a `Set:` comment abov
 ## Checking the fleet with plan
 
 ```bash
-narwhal deploy plan --fleet config/fleet.yaml --run runs/deploy/first-deploy
+narwhal deploy plan --fleet config/fleet.yaml --run runs/deploy/first-deploy --model models/<model>
 ```
 
-`plan` names each field that still holds `CHANGE-ME`, then each missing or malformed field, and exits 2 before it touches the host. It then logs in, checks the systemd user manager, lingering and Docker Compose, and prints each stage and why `run` would run it. With `--model` naming a copy of the model's directory on the workstation, it first [estimates the first-token budget](../06-Profile-and-Preflight.md#estimating-the-budget-before-the-run).
+`plan` names each field that still holds `CHANGE-ME`, then each missing or malformed field, and exits 2 before it touches the host. It then logs in, checks the systemd user manager, lingering and Docker Compose, and prints each stage and why `run` would run it. `--model` names a copy of the model's directory, or its `config.json`, on the workstation, not the path on the host that `init` read: copy `config.json` from the host to `models/<model>/` first. With it, `plan` first [estimates the first-token budget](../06-Profile-and-Preflight.md#estimating-the-budget-before-the-run) and exits 1 when it cannot fit `spec.slo.ttftS`.
 
 ## Running and following the fleet
 

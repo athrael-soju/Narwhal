@@ -13,7 +13,7 @@ The procedures below upgrade a router pair that you start and supervise yourself
 This release reads a [NarwhalFleet](../deploy/NarwhalFleet.md) file and no `.env`, on SSH hosts and on Kubernetes. This is a breaking change: every `narwhal deploy` subcommand but `cache-groups` and `convert-env` needs `--fleet`, a `--fleet` that holds `NAME=value` lines is refused, and `plan` and `run` refuse an environment that still sets a deployment variable. Each refusal exits 2 and names the field of every variable. Convert the `.env` once, with the environment it set unloaded:
 
 ```bash
-narwhal deploy convert-env .env --secrets config/fleet.secrets > config/fleet.yaml
+narwhal deploy convert-env .env --secrets config/fleet-secrets.yaml > config/fleet.yaml
 narwhal deploy plan --fleet config/fleet.yaml --run <the fleet's run directory>
 ```
 

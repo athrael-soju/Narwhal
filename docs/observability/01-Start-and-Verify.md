@@ -31,7 +31,7 @@ For a [router pair](../operate/01-Start-Routers.md#starting-a-router-pair), Prom
 
 ```bash
 export NARWHAL_ROUTER_URL=http://router-a:8000,http://router-b:8000
-export NARWHAL_TARGETS_URL=http://<load-balancer>:8000
+export NARWHAL_TARGETS_URL=http://<load-balancer>:8080
 ```
 
 Replace `<load-balancer>` with the address of the load balancer in front of the pair. Without `NARWHAL_TARGETS_URL`, or with one of the router origins in it, `make observe` stops with an error for a pair. When the load balancer stops answering, Prometheus keeps the engine targets it read last.

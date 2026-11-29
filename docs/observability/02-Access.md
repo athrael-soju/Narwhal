@@ -11,10 +11,10 @@ An open [deployment tunnel](../deploy/07-Serve-and-Measure.md#tunnelling-router-
 To open a monitoring tunnel:
 
 1. Open a terminal in the management checkout, the directory that holds `config/`.
-2. Open the tunnel, with `--hosts` naming the inventory of the run's last passed `discover`, as in [Opening installed role shells](../deploy/02-Install.md#opening-installed-role-shells):
+2. Open the tunnel, with `--hosts` naming the inventory of the run's last passed `discover`, as in [Opening installed role shells](../deploy/02-Install.md#opening-installed-role-shells). `narwhal deploy status` prints its attempt and directory in the line `discover: passed, attempt <n>, <directory>`:
 
     ```bash
-    H=runs/deploy/<run-id>/stages/discover/attempt-<n>/config/hosts.local.json
+    H=runs/deploy/first-deploy/stages/discover/attempt-<n>/config/hosts.local.json
     narwhal deploy tunnel --fleet config/fleet.yaml --hosts "$H" --forward 13000:3000 --forward 19090:9090
     ```
 

@@ -4,7 +4,7 @@ description: Deploy a first Narwhal fleet on two or more SSH GPU hosts that send
 
 # Two or more SSH hosts
 
-This page deploys one engine on each of two or more GPU hosts, sending KV between hosts over RDMA, and a primary and a standby router on the first two hosts behind HAProxy. The routers elect their primary through [`narwhal-witness`](../../cli/Witness.md) on a third host, so the loss of either router host leaves a router. HAProxy runs on the first host, though, so clients lose the fleet with that host, as `plan` notes. To keep serving through the loss of either router host, put HAProxy on the witness host with `spec.ssh.loadBalancer.host`. [Deploying a fleet](../../Deploy.md) covers each stage, and the [NarwhalFleet reference](../NarwhalFleet.md) lists every field.
+This page deploys one engine on each of two or more GPU hosts, sending KV between hosts over RDMA, and a primary and a standby router on the first two hosts behind HAProxy. The routers elect their primary through [`narwhal-witness`](../../cli/Witness.md) on a third host. The pair keeps serving while HAProxy's host, the witness's host and one router host remain. HAProxy runs on the first host, so the pair survives the loss of the second host but not of the first or the witness host, as `plan` notes. When the first host goes, the standby takes over, but clients reach it only through HAProxy, which went with that host. To keep serving through the loss of either router host, put HAProxy on the witness host with `spec.ssh.loadBalancer.host`. [Deploying a fleet](../../Deploy.md) covers each stage, and the [NarwhalFleet reference](../NarwhalFleet.md) lists every field.
 
 Prepare every host as [Preparing SSH hosts](../Getting-Started.md#preparing-ssh-hosts) lists, including what a router pair needs: port 8470 on the witness host open to both router hosts, and clocks within 30 seconds of each other on the router hosts and the witness host. Each host must accept a key or the SSH agent, since `init` asks for no password. On the workstation, install the release and write the known-hosts file, as [Preparing the workstation](../Getting-Started.md#preparing-the-workstation) shows:
 
@@ -19,6 +19,8 @@ ssh-keygen -lf config/ssh.known_hosts
 Compare each fingerprint with one from a source you trust before you go on. Add `--jump <bastion>` to `init` when you reach the hosts through a jump host, whose key the file must hold too.
 
 ## Writing the fleet with init
+
+This page assumes a fresh checkout: after [One SSH host](SSH-One-Host.md), stop that fleet first with `narwhal deploy down --fleet config/fleet.yaml --run runs/deploy/first-deploy`, then give `init` another `--out`, such as `config/fleet.two-hosts.yaml`, and the later commands that file and another `--run`, such as `runs/deploy/two-hosts`, since `init` never overwrites a file and the run directory holds the first fleet's record.
 
 Point `--model` at the checkpoint's directory on the hosts, then run `init`:
 
@@ -49,7 +51,7 @@ Each value `init` could not derive holds `CHANGE-ME`, with a `Set:` comment abov
 - `engines.model.treeSha256`: the checkpoint's digest, as [Staging and identifying the checkpoint](../01-Discover.md#staging-and-identifying-the-checkpoint) shows.
 - `ssh.package`: the release's wheel and its dependency lock on the workstation, and the SHA-256 of each, as [Building the deployment package](../02-Install.md#building-the-deployment-package) describes.
 - `ssh.runDir`: an existing directory on each host for the engines' runs.
-- `ssh.lease.witnessHost`, with two hosts: the witness needs a third host. A witness on either router host goes down with that host, so the pair survives neither loss. Add the third host to `spec.ssh.hosts` and name it here:
+- `ssh.lease.witnessHost`, with two hosts: the witness needs a third host. A witness on the first host, beside HAProxy, survives only the loss of the second host, and a witness on the second host survives neither. Add the third host to `spec.ssh.hosts` and name it here:
 
     ```yaml
     ssh:
@@ -75,10 +77,10 @@ A host whose HCA `init` could not read leaves its `fabricInterface`, `rdma` and 
 ## Checking the fleet with plan
 
 ```bash
-narwhal deploy plan --fleet config/fleet.yaml --run runs/deploy/first-deploy
+narwhal deploy plan --fleet config/fleet.yaml --run runs/deploy/first-deploy --model models/<model>
 ```
 
-`plan` names each field that still holds `CHANGE-ME`, then each missing or malformed field, and exits 2 before it touches a host. It then logs in to each host, checks its systemd user manager and lingering, and Docker Compose on the primary router's host, and prints each stage and why `run` would run it. With `--model` naming a copy of the model's directory on the workstation, it first [estimates the first-token budget](../06-Profile-and-Preflight.md#estimating-the-budget-before-the-run).
+`plan` names each field that still holds `CHANGE-ME`, then each missing or malformed field, and exits 2 before it touches a host. It then logs in to each host, checks its systemd user manager and lingering, and Docker Compose on the primary router's host, and prints each stage and why `run` would run it. `--model` names a copy of the model's directory, or its `config.json`, on the workstation, not the path on the hosts that `init` read: copy `config.json` from a host to `models/<model>/` first. With it, `plan` first [estimates the first-token budget](../06-Profile-and-Preflight.md#estimating-the-budget-before-the-run) and exits 1 when it cannot fit `spec.slo.ttftS`.
 
 ## Running and following the fleet
 

@@ -119,7 +119,7 @@ spec:
     inputTokens: [256, 8192, 16382]
   ssh:
     knownHosts: config/ssh.known_hosts
-    secretsFile: config/fleet.secrets
+    secretsFile: config/fleet-secrets.yaml
     hosts:
       - name: host-a
         destination: deploy@<host-a>
@@ -136,11 +136,11 @@ spec:
       fleetName: first-fleet
 ```
 
-Then write the secrets file, `config/fleet.secrets`, at mode 0600. It holds the router's [control token](../HTTP-API.md#control-token), generated once per fleet:
+Then write the secrets file, `config/fleet-secrets.yaml`, at mode 0600, the name `init` gives it. It holds the router's [control token](../HTTP-API.md#control-token), generated once per fleet:
 
 ```bash
 umask 077
-printf 'routerToken: %s\n' "$(python -c 'import secrets; print(secrets.token_hex(32))')" > config/fleet.secrets
+printf 'routerToken: %s\n' "$(python -c 'import secrets; print(secrets.token_hex(32))')" > config/fleet-secrets.yaml
 ```
 
 `narwhal deploy` refuses a secrets file that is not a regular file you own, or that other users can read or write. It also takes `engineKey`, the engine API key, `modelToken`, the access token of a private `spec.engines.model.fetch` source, and `sshPasswords`, a map from a host's name to its SSH password. Without a password, a host's connection uses a key or the SSH agent. No secret goes in the fleet file.
@@ -184,7 +184,7 @@ spec:
       url: http://<host-a address>:8080
 ```
 
-Without GPU IDs, each engine takes every GPU on its host, with tensor parallelism set to that count. `NARWHAL_GPU_IDS` of `0` gives each engine the host's first GPU. The primary router runs on `spec.ssh.router.host`, which defaults to engine 1's host, and HAProxy on the same host unless `spec.ssh.loadBalancer.host` names another. HAProxy runs `spec.images.haproxy`, which defaults to the image the shipped `haproxy.cfg` is tested with. The routers elect their primary through `narwhal-witness`, which runs on the load balancer's host, so this pair survives the loss of `host-b` but not of `host-a`. Put the load balancer on a third host to survive the loss of either, or set `spec.ssh.lease` to a lease file, as [Router pair](../configuration/04-Deployment-Inputs.md#router-pair) shows. Leave out `spec.ssh.standby` and the pair's fields for one router on several hosts.
+Without GPU IDs, each engine takes every GPU on its host, with tensor parallelism set to that count. `NARWHAL_GPU_IDS` of `0` gives each engine the host's first GPU. The primary router runs on `spec.ssh.router.host`, which defaults to engine 1's host, and HAProxy on the same host unless `spec.ssh.loadBalancer.host` names another. HAProxy runs `spec.images.haproxy`, which defaults to the image the shipped `haproxy.cfg` is tested with. The routers elect their primary through `narwhal-witness`, which runs on `spec.ssh.lease.witnessHost`, or on the load balancer's host when that is unset. The pair keeps serving while the load balancer's host, the witness's host and one router host remain, so this pair survives the loss of `host-b` but not of `host-a`. To survive the loss of either router host, put the load balancer on a third host with `spec.ssh.loadBalancer.host`; the witness follows it there. A lease file on shared storage replaces the witness, as [Router pair](../configuration/04-Deployment-Inputs.md#router-pair) shows, but the load balancer's host is still needed. `init` on two hosts leaves `witnessHost` as `CHANGE-ME` instead, as [Two or more SSH hosts](getting-started/SSH-Two-Hosts.md#setting-the-placeholders) describes. Leave out `spec.ssh.standby` and the pair's fields for one router on several hosts.
 
 For KV over RDMA, also name each engine's HCA port and devices, and the GID index and RoCE mode. For example, with engine 1 on port 1 of `mlx5_0` and engine 2 on port 1 of `mlx5_1`, on an InfiniBand link:
 
