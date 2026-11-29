@@ -401,7 +401,10 @@ def pass_levels(gaps: dict[tuple[int, int], list[float]]) -> list[float]:
     each pass carries such a step, and a cell over its pass's level does not. A sweep with too
     few cells has every level at 1.
     """
-    passes = len(next(iter(gaps.values()), []))
+    counts = {len(values) for values in gaps.values()}
+    if len(counts) > 1:
+        raise ValueError("every decode cell must hold one gap from each pass")
+    passes = counts.pop() if counts else 0
     if passes < 2 or len(gaps) < LEVEL_MIN_CELLS:
         return [1.0] * passes
     medians = {cell: statistics.median(values) for cell, values in gaps.items()}
@@ -464,6 +467,14 @@ async def probe_decode(
     """
     reserved = dialect.decode_reserved_tokens
     reserved_blocks = dialect.kv_reserved_blocks
+    # A repeated length or cohort is one cell, measured once in each pass.
+    repeated = [f"isl={n}" for n in input_lens if input_lens.count(n) > 1] + [
+        f"c={c}" for c in concurrency if concurrency.count(c) > 1
+    ]
+    if repeated:
+        print("    decode  measuring repeated " + ", ".join(dict.fromkeys(repeated)) + " once")
+    input_lens = tuple(dict.fromkeys(input_lens))
+    concurrency = tuple(dict.fromkeys(concurrency))
 
     def cells_at(input_len: int) -> tuple[int, ...]:
         return decode_cells(
@@ -495,6 +506,9 @@ async def probe_decode(
                 f"decode input {input_len} plus {tokens} output tokens exceeds {url} "
                 f"max_model_len {max_model_len}; choose shorter --decode-input-lens"
             )
+        if any(planned == input_len for planned, *_ in plans):
+            print(f"    decode  isl={input_len:<6} input {target} tokenizes to a measured length")
+            continue
         cells = cells_at(input_len)
         # The cohorts that fit at a length skipped because fewer than two fit there.
         alone: tuple[int, ...] = ()
