@@ -38,7 +38,7 @@ spec:
     tpotS: "0.1"
   ssh:
     knownHosts: config/ssh.known_hosts
-    secretsFile: config/fleet.secrets
+    secretsFile: config/fleet-secrets.yaml
     hosts:
       - name: host-a
         destination: deploy@<host-a>

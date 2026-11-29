@@ -8,7 +8,7 @@ This page deploys engine pods on two or more GPU nodes, sending KV between nodes
 
 The cluster admin provides the nodes, with a GPU device plugin and an RDMA device plugin on each, a ReadWriteMany storage class, a PersistentVolumeClaim for the checkpoint, a network plugin that enforces NetworkPolicy and the images, each pinned by digest. On each node the RDMA resource must hold only the HCA the engines send KV through, and the engine pods and the fabric Jobs must be able to hold it at once: [An RDMA resource from the generic device plugin](../Kubernetes.md#an-rdma-resource-from-the-generic-device-plugin) gives a plugin configuration that does this, and [Cluster requirements](../Kubernetes.md#cluster-requirements) the rest.
 
-With two engines on a node, as `init` writes for nodes with two GPUs or more, each node also needs readable HCA port counters: `cat /sys/class/infiniband/<hca>/ports/<port>/counters/port_xmit_data` must print a number on the node. Those engines reach each other only through the HCA, and preflight reads the counter to check that their KV crossed it. A node that runs as a container on a shared kernel lists its HCAs without counters. `discover` refuses such a fleet and names the port, so on those nodes [send KV over `ucx_tcp`](#sending-kv-over-ucx_tcp), or run one engine on each node. The workstation needs `kubectl`, `helm`, cosign v3 and the `narwhal-inference` package:
+With two engines on a node, as `init` writes for nodes with two GPUs or more, each node also needs readable HCA port counters: `cat /sys/class/infiniband/<hca>/ports/<port>/counters/port_xmit_data` must print a number on the node. Those engines reach each other only through the HCA, and preflight reads the counter to check that their KV crossed it. A node that runs as a container on a shared kernel lists its HCAs without counters. `discover` refuses such a fleet and names the port, so on those nodes [send KV over `ucx_tcp`](#sending-kv-over-ucx_tcp), or [run one engine on each node](#running-one-engine-on-each-node). The workstation needs `kubectl`, `helm`, cosign v3 and the `narwhal-inference` package:
 
 ```bash
 python3 -m venv .venv && . .venv/bin/activate
@@ -16,6 +16,8 @@ python -m pip install 'narwhal-inference==<version>'
 ```
 
 ## Writing the fleet with init
+
+This page assumes a fresh checkout: after [One Kubernetes node](Kubernetes-One-Node.md), delete that fleet and its namespace first, as [Stopping and deleting the fleet](Kubernetes-One-Node.md#stopping-and-deleting-the-fleet) shows, then give `init` another `--out`, such as `config/helm/fleet-two-nodes.yaml`, and the later commands that file and its `-secrets` file and another `--run`, such as `runs/deploy/two-nodes`, since `init` never overwrites a file and the run directory holds the first fleet's record.
 
 Copy the model's `config.json` to the workstation, or point `--model` at a directory that holds it, then run `init`. To have the `model` stage fetch the checkpoint into the claim instead of staging it by hand, give `--model` its source, `hf://<owner>/<name>` or `s3://<bucket>/<prefix>`; `init` then writes `spec.engines.model.fetch` and reads no configuration, so give `plan` a local copy of `config.json`.
 
@@ -50,6 +52,10 @@ Note: the first-token budget estimate first-token deadline 1.564s + prefill of 1
 ```
 
 Preflight measured 1.682 s on that fleet. At the 8,190 tokens `--transport ucx_tcp` writes, `plan` estimated 1.377 s.
+
+### Running one engine on each node
+
+`init` has no option for it, so edit the file it wrote for two nodes with two GPUs or more. Delete the third and fourth entries of `spec.engines.nodes`, which are the second engine on each node, and the `spec.engines.launch` entries `NARWHAL_NODE_3_GPU_IDS`, `NARWHAL_NODE_4_GPU_IDS` and any other `NARWHAL_NODE_3_` or `NARWHAL_NODE_4_` entry. Each remaining engine takes as many GPUs as its `NARWHAL_NODE_<n>_GPU_IDS` entry lists, so to give engines 1 and 2 every GPU of a node with two, set both entries to `0,1`. The fleet then stops serving when either node is lost, and `plan` notes it.
 
 ## Setting the placeholders
 
@@ -102,6 +108,8 @@ helm install narwhal oci://ghcr.io/athrael-soju/charts/narwhal --version <versio
   --namespace narwhal --values config/helm/controller.yaml \
   --set-file monitoring.grafana.dashboard=config/helm/dashboard.json
 ```
+
+Skip the `narwhal-crds` install when the CRD chart is already installed, as it is after [One Kubernetes node](Kubernetes-One-Node.md): deleting that fleet's namespace leaves its release in `narwhal-system`, and `helm install` refuses a release that exists. `helm list --namespace narwhal-system` shows it.
 
 ## Checking the fleet with plan
 

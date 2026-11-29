@@ -141,13 +141,13 @@ A stack you start by hand is not in the run record, so `down` leaves it running.
 The router and HAProxy listen on the addresses in `spec.ssh.router.url` and `spec.ssh.loadBalancer.url`, and Prometheus and Grafana on `127.0.0.1` of the primary router's host. A tunnel forwards to one remote address, so open one for each, each in its own terminal:
 
 ```bash
-H=runs/deploy/first-deploy/stages/discover/attempt-1/config/hosts.local.json
+H=runs/deploy/first-deploy/stages/discover/attempt-<n>/config/hosts.local.json
 narwhal deploy tunnel --fleet config/fleet.yaml --hosts "$H" --forward 19090:9090 --forward 13000:3000
 narwhal deploy tunnel --fleet config/fleet.yaml --hosts "$H" --remote-address <router host address> \
   --forward 18000:8000 --forward 18080:8080
 ```
 
-`--hosts` names the inventory of the run's last passed `discover`, as in [Opening installed role shells](02-Install.md#opening-installed-role-shells). Replace the remote ports with the router's, the load balancer's and the monitoring stack's listen ports, and leave out `18080:8080` on a fleet with one router. Ctrl+C, SIGTERM or SIGHUP closes a tunnel and its forwards. From another workstation shell:
+`--hosts` names the inventory of the run's last passed `discover`, as in [Opening installed role shells](02-Install.md#opening-installed-role-shells). `narwhal deploy status` prints its attempt and directory in the line `discover: passed, attempt <n>, <directory>`. Replace the remote ports with the router's, the load balancer's and the monitoring stack's listen ports, and leave out `18080:8080` on a fleet with one router. Ctrl+C, SIGTERM or SIGHUP closes a tunnel and its forwards. From another workstation shell:
 
 ```bash
 curl -fsS http://127.0.0.1:18000/health
