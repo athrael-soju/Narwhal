@@ -162,14 +162,19 @@ Each retry receives:
 
 #### Retry placement
 
-A retry excludes, for each role, every engine whose leg failed earlier in the same request:
+A retry excludes every engine whose leg failed earlier in the same request. An engine that gave no answer, because the connection failed or dropped, may have lost its process, so it takes neither leg of the retry, as it otherwise could under [aggregate fallback](../concepts/02-Role-Control.md#aggregate-fallback). An engine that answered with an error, or timed out, is excluded from the leg it failed:
 
-| Failed leg                         | Engines the retry excludes                     |
-| ---------------------------------- | ---------------------------------------------- |
-| Prefill                            | That prefill engine                            |
-| Decode, before visible output      | That decode engine and the attempt's producer  |
+| Failed leg | Engines the retry excludes |
+| --- | --- |
+| Prefill, with an error or a timeout | That engine, from prefill |
+| Prefill, with no answer | That engine, from both legs |
+| Decode before visible output, with an error or a timeout | That engine, from decode, and the attempt's producer, from prefill, since its KV handoff may be the fault |
+| Decode before visible output, with a dropped connection | That engine, from both legs, and the attempt's producer, from prefill |
+| Decode before visible output, with a failed connect | That engine, from both legs |
 
-Each exclusion lasts for that request only.
+A decode leg that could not connect never reached its engine, so it read none of the producer's KV, and the retry may prefill on the same producer. Each exclusion lasts for that request only. The failure also counts toward the engine's [breaker](../concepts/03-Failure-and-State.md#failure-evidence): after `recovery.eject_after` connect failures in a row, 3 by default, the router ejects it.
+
+With one prefill engine and two decode engines, a request whose decode engine has just died retries once on the two engines left, and the client gets the retry's answer.
 
 When no live engine outside the exclusions can take a role's legs, the request ends with HTTP `503` and error type `backend_unavailable`. Under [aggregate fallback](../concepts/02-Role-Control.md#aggregate-fallback), an unpinned engine of the other role can still take them. The journal records reason `no_engine`, and the final attempt entry carries `retry_reason` `not_dispatched`.
 
