@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import secrets
 import subprocess
 import sys
@@ -13,6 +14,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from narwhal.observability.stack.artifacts import MOUNTS, STATE
+from narwhal.observability.stack.make_targets import DEFAULT_FLEET
 
 from .services import (
     COMMAND_TIMEOUT_S,
@@ -38,10 +40,29 @@ PROMETHEUS_CONFIG = (
     MOUNTS / "prometheus" / "prometheus-alerts.yml",
 )
 COMPOSE_UP_TIMEOUT_S = 300.0
+PROJECT_PREFIX = "narwhal-observability-"
+PROJECT_LABEL = "com.docker.compose.project"
+WORKING_DIR_LABEL = "com.docker.compose.project.working_dir"
+
+
+def project_name(fleet: str) -> str:
+    """The Compose project of a fleet's monitoring stack, so that stacks of different fleets on
+    one host keep their own containers and volumes.
+
+    Compose takes lowercase letters, digits, `_` and `-`. A fleet name with another character,
+    such as `.`, has it replaced and a digest of the name appended, so two such names stay apart.
+    """
+    name = re.sub(r"[^a-z0-9_-]", "-", fleet.lower())
+    if name != fleet:
+        name += "-" + hashlib.sha256(fleet.encode()).hexdigest()[:8]
+    return PROJECT_PREFIX + name
 
 
 class Stack(Protocol):
     """Compose operations consumed by the startup checks."""
+
+    def retire_others(self) -> None:
+        """Remove the containers another project started from this stack's state directory."""
 
     def up(self) -> None:
         """Create or update the project services."""
@@ -82,8 +103,10 @@ class ComposeStack:
         env: Mapping[str, str] | None = None,
         token_path: Path = RENDERER_TOKEN,
         prometheus_config: Sequence[Path] = PROMETHEUS_CONFIG,
+        fleet: str = DEFAULT_FLEET,
     ) -> None:
         self._runner = runner
+        self.project = project_name(fleet)
         self._prometheus_config = prometheus_config
         self._compose_env = dict(os.environ if env is None else env)
         prometheus, grafana = configured_services(self._compose_env)
@@ -98,6 +121,8 @@ class ComposeStack:
         self._prefix = [
             "docker",
             "compose",
+            "--project-name",
+            self.project,
             "--project-directory",
             str(STATE.resolve()),
             "-f",
@@ -117,6 +142,47 @@ class ComposeStack:
             timeout=timeout_s,
             env=self._compose_env,
         )
+
+    def retire_others(self) -> None:
+        """Remove the containers of another project whose state directory is this stack's: the
+        same stack under an earlier fleet name, or under `observability`, the project of every
+        stack before projects took the fleet name. Their volumes stay."""
+        directory = str(STATE.resolve())
+        listed = self._runner(
+            [
+                "docker",
+                "ps",
+                "--all",
+                "--filter",
+                f"label={WORKING_DIR_LABEL}={directory}",
+                "--format",
+                f'{{{{.ID}}}} {{{{.Label "{PROJECT_LABEL}"}}}}',
+            ],
+            check=True,
+            text=True,
+            capture_output=True,
+            timeout=COMMAND_TIMEOUT_S,
+        )
+        retired = {}
+        for line in listed.stdout.splitlines():
+            cid, _, project = line.strip().partition(" ")
+            if cid and project != self.project:
+                retired[cid] = project
+        if not retired:
+            return
+        self._runner(
+            ["docker", "rm", "--force", *retired],
+            check=True,
+            text=True,
+            capture_output=True,
+            timeout=COMMAND_TIMEOUT_S,
+        )
+        for project in sorted(set(retired.values())):
+            print(
+                f"removed the containers of Compose project {project}, which ran this stack "
+                f"from {directory}; its volumes stay",
+                file=sys.stderr,
+            )
 
     def up(self) -> None:
         """Create or update Prometheus, Grafana and the image renderer."""

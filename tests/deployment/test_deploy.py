@@ -131,6 +131,12 @@ class DeployTests(unittest.TestCase):
             self.assertIn(f"--sidecar-url {origin}", command)
         self.assertIn("NARWHAL_FLEET_NAME=fleet-a", command)
         self.assertIn("--targets-url http://10.0.0.1:8080", command)
+        # The stage records the containers of its own fleet's Compose project, not another
+        # fleet's stack on the same host.
+        self.assertIn(
+            "label=com.docker.compose.project=narwhal-observability-fleet-a",
+            self.fleet.monitoring_listing,
+        )
         assert_stack_accepts(self, command)
         self.assertIn("load-balancer", self.fleet.containers)
         fleet = json.loads((self.run / "stages/fleet-limits/attempt-1/fleet.json").read_text())

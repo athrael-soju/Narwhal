@@ -208,6 +208,19 @@ def run_engines(directory: Path) -> list[dict[str, Any]]:
     return list(_json(directory / entry["directory"] / "fleet.json")["engines"])
 
 
+def run_variables(directory: Path) -> dict[str, str]:
+    """The variables the SSH run's `discover` stage derived, such as each engine's
+    `NARWHAL_NODE_<n>_URL`, which the run resolved its fleet file's references with."""
+    from ..deployment import run_record
+    from ..deployment.role_env import read_environment
+
+    entry = run_record.read(directory)["stages"].get("discover")
+    if entry is None or entry["status"] != run_record.PASSED:
+        return {}
+    path = directory / entry["directory"] / "config" / "deployment.env"
+    return read_environment(path) if path.is_file() else {}
+
+
 def _loaded(args: argparse.Namespace) -> dict[str, str]:
     """The variables the fleet file gives its target, or {} without one."""
     from ..deployment import fleet_spec
@@ -228,6 +241,7 @@ async def _perform(
     fleet_engines: Sequence[Mapping[str, Any]] | None,
     token: str,
     timeout: float,
+    env: Mapping[str, str],
 ) -> dict[str, Any]:
     async with RouterClient(
         urls, timeout_s=timeout, headers=headers(token) if token else None
@@ -240,7 +254,7 @@ async def _perform(
             deadline_s=getattr(args, "deadline", None),
             wait=bool(getattr(args, "wait", False)),
             timeout_s=timeout,
-            env=os.environ,
+            env=env,
         )
 
 
@@ -259,14 +273,17 @@ def _ssh(args: argparse.Namespace, timeout: float) -> dict[str, Any]:
         if loaded.get(name)
     ]
     if args.run is None:
-        return asyncio.run(_perform(args, urls, None, token, timeout))
+        return asyncio.run(_perform(args, urls, None, token, timeout, os.environ))
     directory = args.run.resolve()
     engines = run_engines(directory)
+    # Resolve the fleet file's references as the deploy did: discovery's derived variables
+    # over the fleet file's over the shell's.
+    env = {**os.environ, **loaded, **run_variables(directory)}
     if args.action == "status":
-        return asyncio.run(_perform(args, urls, engines, token, timeout))
+        return asyncio.run(_perform(args, urls, engines, token, timeout, env))
     # An action never interleaves with narwhal deploy run on the same run.
     with run_record.locked(directory):
-        return asyncio.run(_perform(args, urls, engines, token, timeout))
+        return asyncio.run(_perform(args, urls, engines, token, timeout, env))
 
 
 def _kubernetes(args: argparse.Namespace, timeout: float) -> dict[str, Any]:

@@ -48,6 +48,10 @@ class FakeStack:
     def __init__(self, states: dict[str, list[observe_services.Container | None]]) -> None:
         self.states = {name: list(values) for name, values in states.items()}
         self.up_calls = 0
+        self.retired = 0
+
+    def retire_others(self) -> None:
+        self.retired += 1
 
     def up(self) -> None:
         self.up_calls += 1
@@ -581,6 +585,7 @@ class ReadinessTests(unittest.TestCase):
         calls: list[str] = []
         stack = mock.Mock(spec=observe_stack.Stack)
         stack.up.side_effect = lambda: calls.append("up")
+        stack.retire_others.side_effect = lambda: calls.append("retire")
         launched = {"prometheus": self.prometheus, "grafana": self.grafana}
         with (
             mock.patch.object(
@@ -597,7 +602,8 @@ class ReadinessTests(unittest.TestCase):
                 self.contract,
                 target_writer=lambda contract, tools: calls.append(f"targets {tools}"),
             )
-        self.assertEqual(calls, ["listeners", "targets None", "up"])
+        # The same stack under another project gives up its listeners before they are checked.
+        self.assertEqual(calls, ["retire", "listeners", "targets None", "up"])
         # Once Grafana is ready, its admin password is set to the stack's private one.
         stack.protect_grafana.assert_called_once_with()
 
@@ -972,6 +978,84 @@ class ReadinessTests(unittest.TestCase):
         self.assertIsNone(stack.container("prometheus"))
         self.assertEqual(calls[0][1], observe_stack.COMPOSE_UP_TIMEOUT_S)
         self.assertEqual(calls[1][1], observe_services.COMMAND_TIMEOUT_S)
+
+    def test_the_project_is_named_after_the_fleet_in_composes_alphabet(self) -> None:
+        compose_rule = re.compile(r"[a-z0-9][a-z0-9_-]*")
+        self.assertEqual(
+            observe_stack.project_name("first-fleet"), "narwhal-observability-first-fleet"
+        )
+        names = {fleet: observe_stack.project_name(fleet) for fleet in ("a.b", "a-b", "a_b")}
+        for name in names.values():
+            self.assertRegex(name, compose_rule)
+        # A `.` that Compose does not take never makes two fleets one project.
+        self.assertEqual(len(set(names.values())), 3)
+
+    def test_stacks_of_two_fleets_run_every_compose_command_in_their_own_project(self) -> None:
+        commands: list[list[str]] = []
+
+        def runner(command: list[str], **kwargs: object) -> CompletedProcess[str]:
+            commands.append(command)
+            return CompletedProcess(command, 0, "", "")
+
+        for fleet in ("blue", "green"):
+            stack = observe_stack.ComposeStack(runner, {}, self._token(), fleet=fleet)
+            stack.up()
+            stack.container("prometheus")
+            stack.protect_grafana()
+        projects = [
+            command[command.index("--project-name") + 1]
+            for command in commands
+            if command[:2] == ["docker", "compose"]
+        ]
+        self.assertEqual(
+            projects,
+            ["narwhal-observability-blue"] * 3 + ["narwhal-observability-green"] * 3,
+        )
+
+    def test_retire_removes_only_other_projects_that_ran_from_this_state_directory(self) -> None:
+        commands: list[list[str]] = []
+        listed = "old1 observability\nold2 narwhal-observability-renamed\nown1 {own}\n"
+
+        def runner(command: list[str], **kwargs: object) -> CompletedProcess[str]:
+            commands.append(command)
+            if command[:2] == ["docker", "ps"]:
+                return CompletedProcess(command, 0, listed.format(own=stack.project), "")
+            return CompletedProcess(command, 0, "", "")
+
+        stack = observe_stack.ComposeStack(runner, {}, self._token(), fleet="blue")
+        stderr = io.StringIO()
+        with redirect_stderr(stderr):
+            stack.retire_others()
+        state = str(observe_stack.STATE.resolve())
+        self.assertIn(f"label=com.docker.compose.project.working_dir={state}", commands[0])
+        self.assertEqual(commands[1], ["docker", "rm", "--force", "old1", "old2"])
+        self.assertEqual(len(commands), 2)
+        self.assertIn("Compose project observability", stderr.getvalue())
+        self.assertIn("its volumes stay", stderr.getvalue())
+
+    def test_retire_leaves_the_host_alone_when_only_this_project_ran_here(self) -> None:
+        commands: list[list[str]] = []
+
+        def runner(command: list[str], **kwargs: object) -> CompletedProcess[str]:
+            commands.append(command)
+            return CompletedProcess(command, 0, f"own1 {stack.project}\n", "")
+
+        stack = observe_stack.ComposeStack(runner, {}, self._token(), fleet="blue")
+        stack.retire_others()
+        self.assertEqual(len(commands), 1)
+
+    def test_main_names_the_project_after_the_fleet_name(self) -> None:
+        with (
+            mock.patch.dict(os.environ, {"NARWHAL_FLEET_NAME": "env-fleet"}, clear=True),
+            mock.patch.object(observe_cli, "ComposeStack") as stack,
+            mock.patch.object(observe_cli, "compose_problem", return_value=None),
+            mock.patch.object(observe_cli, "start"),
+        ):
+            argv = ["--router-url", "http://a:8000"]
+            self.assertEqual(observe_cli.main(argv), 0)
+            self.assertEqual(stack.call_args.kwargs["fleet"], "env-fleet")
+            self.assertEqual(observe_cli.main([*argv, "--fleet-name", "flag-fleet"]), 0)
+            self.assertEqual(stack.call_args.kwargs["fleet"], "flag-fleet")
 
     def test_main_reads_every_router_of_a_pair_and_the_targets_origin(self) -> None:
         cases = (

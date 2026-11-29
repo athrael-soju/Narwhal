@@ -2353,6 +2353,8 @@ class Deployment:
 
     def monitoring(self, context: StageContext) -> Outcome:
         """Start Prometheus and Grafana on the primary router's host, from the installed wheel."""
+        from ..observability.stack.start.stack import PROJECT_LABEL, project_name
+
         values = settings(self.env)
         host = self.host(self.primary())
         args = [
@@ -2394,8 +2396,9 @@ class Deployment:
             host,
             context.stage,
             "read the monitoring containers",
-            "docker ps --filter label=com.docker.compose.project=observability "
-            "--format '{{.ID}} {{.Label \"com.docker.compose.service\"}}'",
+            "docker ps --filter "
+            + shlex.quote(f"label={PROJECT_LABEL}={project_name(self.env['NARWHAL_FLEET_NAME'])}")
+            + " --format '{{.ID}} {{.Label \"com.docker.compose.service\"}}'",
         )
         services = {}
         for line in containers.splitlines():

@@ -70,9 +70,13 @@ To pass options, run the start command directly:
 | `--targets-url URL` | `NARWHAL_TARGETS_URL`, else the router origin | Origin Prometheus reads the engine targets from, required for a router pair |
 | `--sidecar-url URL` | `NARWHAL_SIDECAR_URLS`, comma-separated | Attestation sidecar origin Prometheus scrapes for its restart counts and the `NarwhalHostDown` alert. Repeat it for each engine |
 | `--witness-url URL` | `NARWHAL_WITNESS_URL` | The [`narwhal-witness`](../telemetry/03-Metrics-and-Control.md#reading-the-lease-witness) origin Prometheus scrapes, for a router pair that elects its primary through one |
-| `--fleet-name NAME` | `NARWHAL_FLEET_NAME`, else `default` | The `fleet` label of every series. Give each fleet its own name when one Prometheus holds several |
+| `--fleet-name NAME` | `NARWHAL_FLEET_NAME`, else `default` | The `fleet` label of every series, and the stack's Compose project. Give each fleet its own name when one Prometheus holds several, or when two stacks share a host |
 | `--alertmanager-url URL` | `NARWHAL_ALERTMANAGER_URL` | Alertmanager that Prometheus sends alerts to, `http(s)://HOST:PORT` with an optional path. Without one, alerts show only on the Prometheus alerts page at `/alerts` |
 | `--ready-timeout SECONDS` | `60` | Seconds each readiness wait allows |
+
+The stack runs as the Compose project `narwhal-observability-<fleet name>`, so its containers are `narwhal-observability-<fleet name>-prometheus-1`, `-grafana-1` and `-renderer-1`, and its volumes `narwhal-observability-<fleet name>_prom-data` and `_grafana-data`. A `.` in the fleet name, which Compose does not take, becomes `-`, and the name gets the first 8 hex digits of its SHA-256 appended. Stacks of different fleets on one host keep their own containers and volumes.
+
+Before it checks the listeners, the start command removes the containers of any other Compose project that ran from the same `runs/observability` directory: the stack under an earlier fleet name, or under `observability`, the project of every stack before this release. That project's volumes stay, unmounted, with the metrics they hold.
 
 ### Readiness contract
 
