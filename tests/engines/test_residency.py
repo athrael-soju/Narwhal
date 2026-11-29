@@ -422,10 +422,13 @@ class ResidencyFeedTests(unittest.TestCase):
         for _ in range(12):
             publisher.publish(batch())
         index = ResidencyIndex(MODEL, TOKENIZER)
-        run_feed(self, publisher, index, VLLM_EVENTS, replay_timeout_s=0.3)
-        self.assertTrue(wait_for(lambda: index.sequence == 12, timeout=8))
+        run_feed(self, publisher, index, VLLM_EVENTS, paced=True)
+        # The feed marks the index current once its catch-up rounds end.
+        self.assertTrue(wait_for(lambda: index.sequence == 12 and index.current))
         self.assertTrue(index.known)
         self.assertEqual(index.cached_prefix_blocks(identities(prompt)), 1)
+        starts = [int(request[-1], 16) for request in publisher.requests]
+        self.assertEqual(starts, [0, 4, 8, 12])
 
     def test_history_outside_the_replay_buffer_waits_for_a_reset(self):
         publisher = FakePublisher(self.directory, buffer=2)

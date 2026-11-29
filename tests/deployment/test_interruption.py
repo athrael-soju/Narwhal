@@ -25,6 +25,19 @@ ROOT = Path(__file__).resolve().parents[2]
 BARRIER_S = 60
 
 
+def unrelated_process():
+    """Start a process that lives until the test closes its stdin or kills it."""
+    return subprocess.Popen(
+        [sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE
+    )
+
+
+def release(process):
+    process.kill()
+    process.wait(timeout=3)
+    process.stdin.close()
+
+
 @unittest.skipUnless(sys.platform == "linux", "Linux process ownership contract")
 class InterruptionTests(unittest.TestCase):
     def initialize(self, root):
@@ -142,7 +155,7 @@ class InterruptionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, stages._reaper():
             root = Path(folder) / "instance"
             self.initialize(root)
-            sibling = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(20)"])
+            sibling = unrelated_process()
             controller = None
             try:
                 with (root / "controller.log").open("w") as output:
@@ -197,13 +210,12 @@ class InterruptionTests(unittest.TestCase):
             finally:
                 if controller is not None:
                     self.cleanup(root, controller)
-                sibling.kill()
-                sibling.wait(timeout=3)
+                release(sibling)
 
     def test_stale_stage_identity_preserves_unrelated_process(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "stage.json"
-            sibling = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(10)"])
+            sibling = unrelated_process()
             try:
                 ticks = stages._processes()[sibling.pid][3]
                 boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
@@ -223,8 +235,7 @@ class InterruptionTests(unittest.TestCase):
                         self.assertEqual(stages.recover(path)["surviving_processes"], {})
                         self.assertIsNone(sibling.poll())
             finally:
-                sibling.kill()
-                sibling.wait(timeout=3)
+                release(sibling)
 
     def test_signal_and_persistence_matrix(self):
         matrix = [

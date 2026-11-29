@@ -7,14 +7,17 @@ import tempfile
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from itertools import count
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from narwhal.deployment.reconcile import counter_deltas, metric_values, reconcile
-from tools.measurement import benchmark_runner
+from tools.measurement import benchmark_evidence, benchmark_runner
 from tools.measurement.rows import client_row
 
 CLIENT = """
-import json, pathlib, sys, time, urllib.request
+import json, pathlib, sys, urllib.request
 base, directory, mode, model = sys.argv[1:]
 rows = []
 if mode == 'warmup':
@@ -35,10 +38,8 @@ if mode == 'aiperf':
 for name in ('a', 'b') if mode == 'restart' else ('a',):
     if name == 'b':
         urllib.request.urlopen(base + '/restart').read()
-        time.sleep(0.2)
     urllib.request.urlopen(base + '/start/' + name).read()
     rows.append({'client_rid': name, 'sent': True, 'outcome': 'completed'})
-    time.sleep(0.2)
 target = pathlib.Path(directory) / 'client'
 target.mkdir(exist_ok=True)
 (target / 'requests.jsonl').write_text(''.join(json.dumps(row) + '\\n' for row in rows))
@@ -167,6 +168,21 @@ class StandbyRefusalReconcileTests(unittest.TestCase):
         self.assertIn(("counter_mismatch", "narwhal_standby_refusals_total"), kinds)
 
 
+class ScrapeGapTests(unittest.TestCase):
+    def test_a_gap_over_two_and_a_half_intervals_is_reported(self):
+        samples = [
+            {"at": f"t{at}", "monotonic": at, "state": {"journal_run": "run-a"}}
+            for at in (0.0, 1.0, 3.5, 6.1)
+        ]
+        result = reconcile("p1", [], [], samples, 1.0)
+        gaps = [
+            (item["from"], item["to"])
+            for item in result["diagnostics"]
+            if item["kind"] == "scrape_interval_gap"
+        ]
+        self.assertEqual(gaps, [("t3.5", "t6.1")])
+
+
 class ClientRowTests(unittest.TestCase):
     def record(self, error=None, *, phase="profiling", cancelled=False):
         return {
@@ -220,7 +236,17 @@ class EvidenceTests(unittest.TestCase):
         self.pools = {"prefill": ["e0"], "decode": ["e1"]}
         self.missing_journal = False
         self.fail_engine = False
+        # Engine scrapes so far. Each sample ends with one, so the count marks finished samples.
+        self.scrapes = 0
+        self.scraped = threading.Condition()
         outer = self
+
+        def sampled_after_change():
+            # The sample in flight may have read the router before the change; the next one
+            # reads it all after. Holding the reply gives every run its own samples.
+            with outer.scraped:
+                target = outer.scrapes + 2
+                outer.scraped.wait_for(lambda: outer.scrapes >= target, timeout=30)
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
@@ -264,11 +290,15 @@ class EvidenceTests(unittest.TestCase):
                 elif self.path == "/engine-metrics":
                     status = 503 if outer.fail_engine else 200
                     body = "engine_running_requests 0\n"
+                    with outer.scraped:
+                        outer.scrapes += 1
+                        outer.scraped.notify_all()
                 elif self.path == "/restart":
                     outer.run_id = "run-b"
                     outer.offered = 0
                     outer.flips = 0
                     outer.flip_history = []
+                    sampled_after_change()
                     body = {"ok": True}
                 elif self.path.startswith("/start/"):
                     name = self.path.rsplit("/", 1)[1]
@@ -292,6 +322,7 @@ class EvidenceTests(unittest.TestCase):
                                 )
                                 + "\n"
                             )
+                    sampled_after_change()
                     body = {"ok": True}
                 else:
                     status, body = 404, {"error": "unknown path"}
@@ -367,18 +398,23 @@ class EvidenceTests(unittest.TestCase):
         plan_path = self.root / "plan.json"
         plan_path.write_text(json.dumps(plan))
         out = self.root / "run"
-        status = benchmark_runner.main(
-            [
-                "--base",
-                self.base,
-                "--model",
-                "test-model",
-                "--plan",
-                str(plan_path),
-                "--out",
-                str(out),
-            ]
-        )
+        # Stamp the samples exactly one interval apart, so a loaded host shows no scrape gap.
+        interval = plan["evidence"]["sample_interval_s"]
+        ticks = (n * interval for n in count())
+        clock = SimpleNamespace(monotonic=lambda: next(ticks))
+        with patch.object(benchmark_evidence, "time", clock):
+            status = benchmark_runner.main(
+                [
+                    "--base",
+                    self.base,
+                    "--model",
+                    "test-model",
+                    "--plan",
+                    str(plan_path),
+                    "--out",
+                    str(out),
+                ]
+            )
         return status, json.loads((out / "point-a/evidence.json").read_text()), out
 
     def test_role_change_and_counts_are_reconciled(self):
