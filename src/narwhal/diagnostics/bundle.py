@@ -471,7 +471,9 @@ def add_commands(commands: Any) -> None:
     collect_parser.add_argument("--fleet", type=Path, help="Fleet JSON to include")
     selection = collect_parser.add_mutually_exclusive_group()
     selection.add_argument(
-        "--instance", type=Path, help="Select the current run from a dev instance"
+        "--instance",
+        type=Path,
+        help="Select the current run from a local fleet's run directory, such as runs/dev",
     )
     selection.add_argument("--run", type=Path, help="Select an existing run directory")
     collect_parser.add_argument(

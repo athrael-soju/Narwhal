@@ -30,7 +30,7 @@ The collector creates the bundle directory with mode `0700` and the bundle files
 | `--router URL` | required | Router base URL (HTTP or HTTPS) with host, optional port, and optional path. |
 | `--out PATH` | required | Fresh bundle directory inside an existing parent. |
 | `--fleet PATH` | optional | Fleet file to include. |
-| `--instance PATH` | optional | Dev instance directory with its current run, mutually exclusive with `--run`. |
+| `--instance PATH` | optional | Run directory of a `narwhal deploy --target local` fleet, such as `runs/dev`, with its current run. Mutually exclusive with `--run`. |
 | `--run PATH` | optional | Existing run directory to include, mutually exclusive with `--instance`. |
 | `--artifact PATH` | optional | Additional regular file to include, repeatable. |
 | `--source-timeout SECONDS` | `5` | Deadline for each source. |
@@ -43,7 +43,7 @@ Each source adds these files to the bundle:
 
 | Source | Selected by | Included files |
 | --- | --- | --- |
-| Dev instance | `--instance` | The instance's `instance.json`, `lifecycle.json`, and `fleet.json`, plus the run named in its lifecycle state, inside the instance directory |
+| Local fleet | `--instance` | The run directory's `instance.json`, `lifecycle.json`, and `fleet.json`, plus the run named in its lifecycle state, inside that directory |
 | Run directory | `--run` | `fleet.json`, `profiles.json`, `teardown.json`, `router-state.json`, command and stage records, process logs, stage stdout/stderr files, the JSON, log, and stage output files directly under `engine-*` and `verify-*` directories, and the stage runner's `launch/run.json` with the JSON, log, and stage output files of every attempt under `launch/stages` |
 | Request content | `--include-request-content` | `journal.jsonl` and the completion artifacts |
 | Files kept elsewhere | `--artifact` | Regular files on symlink-free paths, such as supervisor status, ingress logs, or deployment evidence |
