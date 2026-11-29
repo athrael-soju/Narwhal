@@ -158,6 +158,23 @@ class GatewayChartTests(Rendering, unittest.TestCase):
         # A request waits out the takeover window HAProxy holds one for.
         self.assertEqual(command[command.index("--hold-seconds") + 1], "10")
 
+    def test_the_controller_holds_the_routers_to_the_pickers_margin(self):
+        def settings(documents):
+            config = self.of(documents, "ConfigMap", "fleet-controller")
+            return json.loads(config["data"]["controller.json"])
+
+        [container] = self.of(self.pool, "Deployment", PICKER)["spec"]["template"]["spec"][
+            "containers"
+        ]
+        command = container["command"]
+        margin = command[command.index("--lease-safety-margin") + 1]
+        self.assertEqual(settings(self.pool)["pickerLeaseSafetyMargin"], float(margin))
+        values = chart_fixtures.gateway("inferencePool")
+        values["gateway"]["endpointPicker"] = {"leaseSafetyMargin": 2.5}
+        self.assertEqual(settings(self.render(values))["pickerLeaseSafetyMargin"], 2.5)
+        # Without a picker, no margin binds the routers.
+        self.assertNotIn("pickerLeaseSafetyMargin", settings(self.route))
+
     def test_the_picker_runs_non_root_read_only_and_without_a_credential(self):
         template = self.of(self.pool, "Deployment", PICKER)["spec"]["template"]
         spec = template["spec"]

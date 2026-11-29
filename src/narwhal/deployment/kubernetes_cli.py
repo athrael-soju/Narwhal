@@ -640,7 +640,7 @@ def prepare(
 def permissive(fleets: Sequence[Mapping[str, Any]]) -> VolumePolicy:
     """A volume policy that admits the model volumes of `fleets`: the cluster admin's own
     allow-lists stay with the controller, which refuses a fleet outside them."""
-    prefixes, servers, drivers = [], [], []
+    prefixes, servers, drivers, exports = [], [], [], []
     for fleet in fleets:
         source = ((fleet.get("spec") or {}).get("engines") or {}).get("modelVolume") or {}
         if not isinstance(source, Mapping):
@@ -651,9 +651,13 @@ def permissive(fleets: Sequence[Mapping[str, Any]]) -> VolumePolicy:
                 prefixes.append(str(settings["path"]))
             elif kind == "nfs":
                 servers.append(str(settings.get("server", "")))
+                if fleet_resource._normalised(str(settings.get("path", ""))):
+                    exports.append(str(settings["path"]))
             elif kind == "csi":
                 drivers.append(str(settings.get("driver", "")))
-    return VolumePolicy(MODEL_VOLUME_SOURCES, tuple(prefixes), tuple(servers), tuple(drivers))
+    return VolumePolicy(
+        MODEL_VOLUME_SOURCES, tuple(prefixes), tuple(servers), tuple(drivers), tuple(exports)
+    )
 
 
 def fleet_env(
@@ -1380,11 +1384,16 @@ def exportable(name: str) -> bool:
     )
 
 
+def input_stall(stall: Mapping[str, Any]) -> bool:
+    """Whether a stall is the controller refusing the fleet's inputs, before any pass."""
+    return str(stall.get("reason") or "") in _INPUT_STALLS
+
+
 def stall_result(stall: Mapping[str, Any], failed: Any) -> tuple[str, str, int]:
     """The command result of a stalled fleet: a stage's rejected check is a failed gate, a
     refused input an invalid one, and anything else an error."""
     reason = str(stall.get("reason") or "")
-    if reason in _INPUT_STALLS:
+    if input_stall(stall):
         return "invalid_input", "invalid_input", 2
     if reason == STAGE_FAILED and failed is not None:
         _, entry = failed

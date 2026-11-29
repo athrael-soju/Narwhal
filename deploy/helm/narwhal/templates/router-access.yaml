@@ -1,6 +1,8 @@
 {{- $name := include "narwhal.routerName" . }}
-# The routers elect the primary through the Lease {{ $name }}. Their ServiceAccount may read,
-# renew, take over and release that one Lease, and create it when it does not exist yet.
+# The routers elect the primary through the Lease {{ $name }}, which the chart makes. Their
+# ServiceAccount may read, renew, take over and release that one Lease, and create none: RBAC
+# cannot limit a create by name, because the name is in the request body, so a router that
+# could create its own Lease could create any, such as the controller's while it is missing.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -20,13 +22,6 @@ rules:
     resources: [leases]
     resourceNames: [{{ $name }}]
     verbs: [get, update]
-  # RBAC cannot limit a create by name, because the name is in the request body, so this rule
-  # admits a create of any Lease in the namespace. It grants nothing else: without get, list,
-  # watch, update, patch or delete on another Lease, a router can neither read, renew, take
-  # over nor remove one, and a create of a name that exists fails.
-  - apiGroups: [coordination.k8s.io]
-    resources: [leases]
-    verbs: [create]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -41,3 +36,13 @@ roleRef:
 subjects:
   - kind: ServiceAccount
     name: {{ $name }}
+---
+# Free until router-0's first start claims it. A router claims a Lease that was never held as
+# it would claim one it created. Deleted, it stays gone until the next helm upgrade makes it
+# again, and until then neither router can hold it.
+apiVersion: coordination.k8s.io/v1
+kind: Lease
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "narwhal.labels" (dict "root" . "component" "router") | nindent 4 }}

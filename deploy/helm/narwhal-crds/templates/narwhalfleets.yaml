@@ -11,7 +11,7 @@ metadata:
     helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
   annotations:
     "helm.sh/resource-policy": "keep"
-    "narwhal.example.com/schema-sha256": "90e975a062d32e25a95fca146722242dd71269e1e3a80f7f9a085986cce7e39c"
+    "narwhal.example.com/schema-sha256": "269520b2c709ce777e14f0eb86bb1ef1aff21e2953d1a8cb3122950030780d06"
 spec:
   group: "narwhal.example.com"
   names:
@@ -200,7 +200,7 @@ spec:
                             - "type"
                         nfs:
                           type: "object"
-                          description: "An NFS export. The controller refuses it unless the cluster admin lists nfs in the narwhal chart's modelVolumeSources and its server in modelNfsServers."
+                          description: "An NFS export. The controller refuses it unless the cluster admin lists nfs in the narwhal chart's modelVolumeSources, its server in modelNfsServers and a directory that holds its path in modelNfsPathPrefixes, and refuses one that is, holds or lies in the export behind the state volume."
                           properties:
                             server:
                               type: "string"
@@ -227,7 +227,7 @@ spec:
                             - "path"
                         csi:
                           type: "object"
-                          description: "A CSI ephemeral volume. The controller refuses it unless the cluster admin lists csi in the narwhal chart's modelVolumeSources and its driver in modelCsiDrivers."
+                          description: "A CSI ephemeral volume. The controller refuses it unless the cluster admin lists csi in the narwhal chart's modelVolumeSources and its driver in modelCsiDrivers. A listed driver must not reach the state volume's storage: the controller can refuse only server and share attributes, as NFS CSI drivers take them, that name the export behind the state volume."
                           properties:
                             driver:
                               type: "string"

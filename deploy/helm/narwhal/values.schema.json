@@ -732,6 +732,16 @@
         "pattern": "^[A-Za-z0-9.:\\[\\]-]+$"
       }
     },
+    "modelNfsPathPrefixes": {
+      "type": "array",
+      "maxItems": 16,
+      "description": "Exported directories a fleet's nfs model volume may be or lie in; empty turns nfs off. None may be, hold or lie in the state volume's storage",
+      "items": {
+        "type": "string",
+        "maxLength": 4096,
+        "pattern": "^(/[^/\\x00-\\x1f\\x7f-\\x9f]+)+$"
+      }
+    },
     "modelCsiDrivers": {
       "type": "array",
       "maxItems": 16,
@@ -936,7 +946,7 @@
                 },
                 "nfs": {
                   "type": "object",
-                  "description": "An NFS export. The controller refuses it unless the cluster admin lists nfs in the narwhal chart's modelVolumeSources and its server in modelNfsServers.",
+                  "description": "An NFS export. The controller refuses it unless the cluster admin lists nfs in the narwhal chart's modelVolumeSources, its server in modelNfsServers and a directory that holds its path in modelNfsPathPrefixes, and refuses one that is, holds or lies in the export behind the state volume.",
                   "properties": {
                     "server": {
                       "type": "string",
@@ -964,7 +974,7 @@
                 },
                 "csi": {
                   "type": "object",
-                  "description": "A CSI ephemeral volume. The controller refuses it unless the cluster admin lists csi in the narwhal chart's modelVolumeSources and its driver in modelCsiDrivers.",
+                  "description": "A CSI ephemeral volume. The controller refuses it unless the cluster admin lists csi in the narwhal chart's modelVolumeSources and its driver in modelCsiDrivers. A listed driver must not reach the state volume's storage: the controller can refuse only server and share attributes, as NFS CSI drivers take them, that name the export behind the state volume.",
                   "properties": {
                     "driver": {
                       "type": "string",
@@ -2577,7 +2587,7 @@
             "leaseSafetyMargin": {
               "type": "number",
               "minimum": 0,
-              "description": "The routers' --lease-safety-margin, in seconds"
+              "description": "Seconds before a seen Lease would expire that the picker stops picking its holder; no smaller than the routers' --lease-safety-margin"
             },
             "holdSeconds": {
               "type": "number",

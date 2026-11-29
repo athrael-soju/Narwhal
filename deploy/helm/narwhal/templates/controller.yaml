@@ -18,6 +18,7 @@ Jobs also run as, and the Narwhal image's own. */ -}}
   "modelVolumeSources" .Values.modelVolumeSources
   "modelHostPathPrefixes" .Values.modelHostPathPrefixes
   "modelNfsServers" .Values.modelNfsServers
+  "modelNfsPathPrefixes" .Values.modelNfsPathPrefixes
   "modelCsiDrivers" .Values.modelCsiDrivers
   "runtimeClassNames" .Values.runtimeClassNames
   "admissionPolicy" (printf "%s-narwhal" .Release.Namespace)
@@ -27,6 +28,10 @@ Jobs also run as, and the Narwhal image's own. */ -}}
   "runAsGroup" .Values.controller.runAsGroup
   "fleet" (.Values.monitoring.fleet | default .Release.Name)
 }}
+{{- if eq .Values.gateway.mode "inferencePool" }}
+{{- /* The controller refuses routers that fence before the endpoint picker stops picking them. */}}
+{{- $_ := set $settings "pickerLeaseSafetyMargin" .Values.gateway.endpointPicker.leaseSafetyMargin }}
+{{- end }}
 {{- $config := toPrettyJson $settings }}
 apiVersion: v1
 kind: ServiceAccount

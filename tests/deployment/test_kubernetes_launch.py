@@ -479,8 +479,14 @@ class KubernetesLaunchTests(unittest.TestCase):
         record = {**launch_record(self.fixtures.launch_runtime, None, dict(RDMA_TRANSFER))}
         rocm = {**record, "gpu_visibility_env": "ROCR_VISIBLE_DEVICES"}
         env = kubernetes_env(launcher_inputs(self.root)[1])
-        self.assertTrue(kubernetes.pod_settings(env, rocm, plan)["seccomp_unconfined"])
+        amd = {**env, kubernetes.GPU_RESOURCE_ENV: "amd.com/gpu"}
+        self.assertTrue(kubernetes.pod_settings(amd, rocm, plan)["seccomp_unconfined"])
         self.assertFalse(kubernetes.pod_settings(env, record, plan)["seccomp_unconfined"])
+        # The engine image's probe decides the runtime, so it alone never drops the filter.
+        with self.assertRaisesRegex(ValueError, "reports a ROCm GPU, but the fleet requests"):
+            kubernetes.pod_settings(env, rocm, plan)
+        with self.assertRaisesRegex(ValueError, "an AMD GPU, but the engine image reports"):
+            kubernetes.pod_settings(amd, record, plan)
         plan["kubernetes"]["seccomp_unconfined"] = True
         manifests = json.loads((run / kubernetes.MANIFESTS).read_text())
         maps = tuple(item["metadata"]["name"] for item in manifests["configMaps"])

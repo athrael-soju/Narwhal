@@ -380,7 +380,9 @@ _MODEL_VOLUME = _object(
         ),
         "nfs": _object(
             "An NFS export. The controller refuses it unless the cluster admin lists nfs in "
-            "the narwhal chart's modelVolumeSources and its server in modelNfsServers.",
+            "the narwhal chart's modelVolumeSources, its server in modelNfsServers and a "
+            "directory that holds its path in modelNfsPathPrefixes, and refuses one that is, "
+            "holds or lies in the export behind the state volume.",
             {
                 "server": _string(
                     "The NFS server's host name or address", 253, pattern=r"^[A-Za-z0-9.:\[\]-]+$"
@@ -392,7 +394,10 @@ _MODEL_VOLUME = _object(
         ),
         "csi": _object(
             "A CSI ephemeral volume. The controller refuses it unless the cluster admin lists "
-            "csi in the narwhal chart's modelVolumeSources and its driver in modelCsiDrivers.",
+            "csi in the narwhal chart's modelVolumeSources and its driver in modelCsiDrivers. "
+            "A listed driver must not reach the state volume's storage: the controller can "
+            "refuse only server and share attributes, as NFS CSI drivers take them, that name "
+            "the export behind the state volume.",
             {
                 "driver": _string("The CSI driver's name", 63, pattern=_DNS_SUBDOMAIN),
                 "readOnly": _read_only(),
@@ -1648,47 +1653,142 @@ def _normalised(path: str) -> bool:
     return bool(re.fullmatch(_NORMALISED, path)) and not re.search(_DOT_SEGMENT, path)
 
 
+# The key of the controller's settings that holds the NFS exports behind the state volume, which
+# the controller reads from its own mount of the state claim at start.
+STATE_EXPORTS = "stateExports"
+
+
 @dataclass(frozen=True)
 class VolumePolicy:
     """The cluster admin's allow-lists for a fleet's model volume, as the narwhal chart's
-    values hold them. The defaults are the chart's: only a PersistentVolumeClaim."""
+    values hold them. The defaults are the chart's: only a PersistentVolumeClaim.
+
+    `state_exports` are the (server, path) pairs of the NFS export behind the state volume,
+    when the controller found one under its own mount of the state claim, which no model
+    volume may reach.
+    """
 
     sources: tuple[str, ...] = ("persistentVolumeClaim",)
     host_path_prefixes: tuple[str, ...] = ()
     nfs_servers: tuple[str, ...] = ()
     csi_drivers: tuple[str, ...] = ()
+    nfs_path_prefixes: tuple[str, ...] = ()
+    state_exports: tuple[tuple[str, str], ...] = ()
 
     def __post_init__(self) -> None:
         unknown = sorted(set(self.sources) - set(MODEL_VOLUME_SOURCES))
         if unknown:
             raise ValueError(f"modelVolumeSources: {', '.join(unknown)} is no model volume source")
-        for prefix in self.host_path_prefixes:
-            if not _normalised(prefix):
-                raise ValueError(
-                    f"modelHostPathPrefixes: {prefix!r} is not a normalised absolute path"
-                )
+        for name, prefixes in (
+            ("modelHostPathPrefixes", self.host_path_prefixes),
+            ("modelNfsPathPrefixes", self.nfs_path_prefixes),
+        ):
+            for prefix in prefixes:
+                if not _normalised(prefix):
+                    raise ValueError(f"{name}: {prefix!r} is not a normalised absolute path")
 
     @classmethod
     def from_values(cls, values: Mapping[str, Any]) -> VolumePolicy:
-        """The policy the narwhal chart's values set, with the chart's defaults."""
+        """The policy the narwhal chart's values set, with the chart's defaults, and the state
+        volume's exports the controller adds to its settings."""
         default = cls()
         return cls(
             tuple(values.get("modelVolumeSources", default.sources)),
             tuple(values.get("modelHostPathPrefixes", ())),
             tuple(values.get("modelNfsServers", ())),
             tuple(values.get("modelCsiDrivers", ())),
+            tuple(values.get("modelNfsPathPrefixes", ())),
+            tuple((str(server), str(path)) for server, path in values.get(STATE_EXPORTS, ())),
         )
+
+
+def _unescaped(field: str) -> str:
+    """A mountinfo field with its octal escapes, such as \\040 for a space, decoded."""
+    return re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), field)
+
+
+def _host(server: str) -> str:
+    return server.strip("[]").lower()
+
+
+def state_exports(mountinfo: str, mount_point: str) -> tuple[tuple[str, str], ...]:
+    """The NFS export behind the mount at `mount_point`, from the text of
+    /proc/self/mountinfo, as (server, path) pairs: the server by the name the mount used and
+    by the address the kernel resolved it to, and the path of the export and, for a bind
+    mount of a directory inside it, that directory. Empty when the mount is not NFS.
+
+    The kubelet mounts an NFS PersistentVolume, and an NFS CSI driver its share, as an NFS
+    mount, so the pairs name the storage whatever made the volume.
+    """
+    found: list[str] | None = None
+    for line in mountinfo.splitlines():
+        fields = line.split()
+        if "-" not in fields[6:]:
+            continue
+        if len(fields) > 4 and _unescaped(fields[4]) == mount_point:
+            # A later mount at the same point hides an earlier one.
+            found = fields
+    if found is None:
+        return ()
+    tail = found[found.index("-", 6) + 1 :]
+    if len(tail) < 2 or tail[0] not in ("nfs", "nfs4"):
+        return ()
+    source = _unescaped(tail[1])
+    if source.startswith("["):
+        server, _, path = source[1:].partition("]:")
+    else:
+        server, _, path = source.partition(":")
+    if not server or not path.startswith("/"):
+        return ()
+    servers = {_host(server)}
+    for option in (tail[2] if len(tail) > 2 else "").split(","):
+        if option.startswith("addr="):
+            servers.add(_host(option.removeprefix("addr=")))
+    paths = {_path_of(path)}
+    root = _unescaped(found[3])
+    if root not in ("", "/"):
+        paths.add(_path_of(path, root))
+    return tuple(sorted((s, p) for s in servers for p in paths))
+
+
+def _path_of(*parts: str) -> str:
+    """The absolute path of `parts` joined, with empty segments dropped."""
+    segments = [segment for part in parts for segment in part.split("/") if segment]
+    return "/" + "/".join(segments)
+
+
+def _overlaps(path: str, other: str) -> bool:
+    """Whether one path is, holds or lies in the other, by whole segments."""
+    if path == other or "/" in (path, other):
+        return True
+    return path.startswith(other + "/") or other.startswith(path + "/")
+
+
+def _check_state_exports(field: str, server: str, path: str, policy: VolumePolicy) -> None:
+    """Refuse an NFS location that is, holds or lies in the state volume's export: the model
+    volume would mount the run directories' salts and the key check's HMACs."""
+    for state_server, state_path in policy.state_exports:
+        if _host(server) == state_server and _overlaps(path, state_path):
+            raise ValueError(
+                f"{field}: {server}:{path} is, holds or lies in {state_server}:{state_path}, "
+                "the export behind the state volume; serve the model from other storage"
+            )
 
 
 def check_model_volume(fleet: Mapping[str, Any], policy: VolumePolicy) -> None:
     """Refuse a fleet whose model volume the admin's `policy` does not allow.
 
     The source must be one of `policy.sources`. A hostPath must also pass `_check_host_path`,
-    an NFS export must come from one of `policy.nfs_servers`, and a CSI volume must use one of
-    `policy.csi_drivers`; each list is empty by default, which turns that source off.
-    `spec_env` applies this check for the controller. The narwhal chart's admission policy
-    applies the same rules to every pod's model volume; `tests/deployment/chart_live.py` checks
-    that the two agree on an API server.
+    an NFS export must come from one of `policy.nfs_servers` and lie in one of
+    `policy.nfs_path_prefixes`, and a CSI volume must use one of `policy.csi_drivers`; each list
+    is empty by default, which turns that source off. `spec_env` applies this check for the
+    controller. The narwhal chart's admission policy applies the same rules to every pod's
+    model volume; `tests/deployment/chart_live.py` checks that the two agree on an API server.
+
+    The controller alone also refuses an NFS export, or a CSI volume whose `server` and `share`
+    attributes name one, as NFS CSI drivers take them, that is, holds or lies in
+    `policy.state_exports`. The admission policy cannot see the state volume's storage, and a
+    CSI driver's other attributes mean nothing to either check.
     """
     source = _block(_block(_block(fleet, "spec"), "engines"), "modelVolume")
     if len(source) != 1 or next(iter(source)) not in MODEL_VOLUME_SOURCES:
@@ -1704,14 +1804,49 @@ def check_model_volume(fleet: Mapping[str, Any], policy: VolumePolicy) -> None:
         )
     if kind == "hostPath":
         _check_host_path(str(settings.get("path", "")), policy.host_path_prefixes)
-    elif kind == "nfs" and settings.get("server") not in policy.nfs_servers:
+    elif kind == "nfs":
+        server, path = str(settings.get("server", "")), str(settings.get("path", ""))
+        if server not in policy.nfs_servers:
+            raise ValueError(f"engines.modelVolume.nfs.server: {server} is not in modelNfsServers")
+        _check_nfs_path(path, policy.nfs_path_prefixes)
+        _check_state_exports("engines.modelVolume.nfs", server, path, policy)
+    elif kind == "csi":
+        if settings.get("driver") not in policy.csi_drivers:
+            raise ValueError(
+                f"engines.modelVolume.csi.driver: {settings.get('driver')} is not in "
+                "modelCsiDrivers"
+            )
+        attributes = settings.get("volumeAttributes")
+        attributes = attributes if isinstance(attributes, Mapping) else {}
+        if "server" in attributes and "share" in attributes:
+            share = [str(attributes["share"]), str(attributes.get("subDir", ""))]
+            if any(segment in (".", "..") for part in share for segment in part.split("/")):
+                raise ValueError(
+                    "engines.modelVolume.csi.volumeAttributes: share and subDir must hold no "
+                    ". or .. segment"
+                )
+            _check_state_exports(
+                "engines.modelVolume.csi.volumeAttributes",
+                str(attributes["server"]),
+                _path_of(*share),
+                policy,
+            )
+
+
+def _check_nfs_path(path: str, prefixes: Sequence[str]) -> None:
+    """Refuse a model NFS path unless it is normalised and at or below one of `prefixes`,
+    matched by whole segments. Without a prefix, nfs is off."""
+    if not _normalised(path):
         raise ValueError(
-            f"engines.modelVolume.nfs.server: {settings.get('server')} is not in modelNfsServers"
+            f"engines.modelVolume.nfs.path: {path!r} is not a normalised absolute path"
         )
-    elif kind == "csi" and settings.get("driver") not in policy.csi_drivers:
+    if not prefixes:
         raise ValueError(
-            f"engines.modelVolume.csi.driver: {settings.get('driver')} is not in modelCsiDrivers"
+            "engines.modelVolume.nfs: nfs is off; the cluster admin turns it on by listing the "
+            "directories models are exported from in modelNfsPathPrefixes"
         )
+    if not any(path == prefix or path.startswith(prefix + "/") for prefix in prefixes):
+        raise ValueError(f"engines.modelVolume.nfs.path: {path} lies outside modelNfsPathPrefixes")
 
 
 def _check_host_path(path: str, prefixes: Sequence[str]) -> None:
@@ -1757,16 +1892,44 @@ def node_ports(engines: Mapping[str, Any], engine: int) -> dict[str, Any]:
     return {**default_ports(engine), **_block(engines, "ports"), **own}
 
 
-def spec_env(fleet: Mapping[str, Any], *, state_claim: str, policy: VolumePolicy) -> dict[str, str]:
+def check_router_margin(fleet: Mapping[str, Any], picker_margin: float) -> None:
+    """Refuse routers that fence earlier than the endpoint picker stops picking them.
+
+    The picker stops picking a holder `picker_margin` seconds before the Lease it last saw
+    renewed would expire, and a router fences its own `--lease-safety-margin` before then. A
+    router margin above the picker's would leave the picker sending requests, for the
+    difference, to a holder that already refuses them; a smaller one only holds them a little
+    longer while the Lease changes hands.
+    """
+    routers = _block(_block(fleet, "spec"), "routers")
+    margin = router_settings.lease_safety_margin([str(a) for a in routers.get("args") or ()])
+    if margin > picker_margin:
+        raise ValueError(
+            f"routers.args: --lease-safety-margin {margin:g} exceeds the endpoint picker's "
+            f"{picker_margin:g}, the narwhal chart's gateway.endpointPicker.leaseSafetyMargin, "
+            "so the picker would keep sending requests to a holder that has fenced itself; "
+            "give the routers a margin no larger than the picker's"
+        )
+
+
+def spec_env(
+    fleet: Mapping[str, Any],
+    *,
+    state_claim: str,
+    policy: VolumePolicy,
+    picker_margin: float | None = None,
+) -> dict[str, str]:
     """The variables `kubernetes_target.inputs()` reads, from a `NarwhalFleet` object.
 
     `state_claim` names the state PersistentVolumeClaim the chart made, and
-    `policy` the admin's model volume allow-lists. A field the fleet leaves out
-    gives no variable, so `inputs()` names it. `VARIABLE_FACTS` gives each variable's fact.
+    `policy` the admin's model volume allow-lists. `picker_margin` is the endpoint picker's
+    lease safety margin when the chart runs one, which `check_router_margin` holds the routers
+    to. A field the fleet leaves out gives no variable, so `inputs()` names it.
+    `VARIABLE_FACTS` gives each variable's fact.
 
     Raises `ValueError` for a fleet with another name, a launch input the fleet refuses, a
-    model volume `check_model_volume` refuses, a control token in the engine key's Secret key,
-    or a control character in any value.
+    model volume `check_model_volume` refuses, routers `check_router_margin` refuses, a control
+    token in the engine key's Secret key, or a control character in any value.
     """
     metadata = _block(fleet, "metadata")
     if metadata.get("name") != NAME:
@@ -1873,6 +2036,8 @@ def spec_env(fleet: Mapping[str, Any], *, state_claim: str, policy: VolumePolicy
         _set(env, name, workload, field)
     _set(env, fabric.TEST_PORT, fabric_block, "testPort")
 
+    if picker_margin is not None:
+        check_router_margin(fleet, picker_margin)
     if "routers" in spec:
         env[ROUTERS_ENV] = canonical(spec["routers"]).decode()
     token = _block(spec, "controlTokenSecret")

@@ -138,6 +138,17 @@ class KubernetesFirstStartTests(unittest.TestCase):
         self.assertEqual(self.start(), "claim")
         self.assertEqual(self.built, [("narwhal-router", "first-start", 5.0, 1.0)])
 
+    def test_a_lease_no_router_held_makes_it_the_primary(self):
+        # The narwhal chart makes the Lease, so the routers need no create on Leases.
+        self.store.create(
+            {
+                "apiVersion": "coordination.k8s.io/v1",
+                "kind": "Lease",
+                "metadata": {"name": "narwhal-router", "namespace": "fleet"},
+            }
+        )
+        self.assertEqual(self.start(), "claim")
+
     def test_a_held_lease_makes_it_shadow_the_peer(self):
         self.holder("peer:token")
         self.assertEqual(self.start(), "shadow")

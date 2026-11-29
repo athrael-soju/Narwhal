@@ -86,6 +86,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import dataclasses
 import hashlib
 import json
 import logging
@@ -146,9 +147,11 @@ from .fleet_resource import (
     REQUESTED_AT,
     STAGES,
     STALLED,
+    STATE_EXPORTS,
     STOPPED,
     VolumePolicy,
     stage_condition,
+    state_exports,
 )
 from .kubernetes_export import EXPORT_REQUEST
 from .kubernetes_fleet import FLEET_REQUEST
@@ -172,6 +175,8 @@ log = logging.getLogger("narwhal.kubernetes_controller")
 
 SETTINGS = Path("/etc/narwhal/controller.json")
 STATE = Path(kubernetes_target.STATE)
+# The mount table the controller finds the state volume's storage in.
+MOUNTINFO = Path("/proc/self/mountinfo")
 RUNS = "runs"
 # The gates' work trees on the state volume, `deploy/<run-id>/`, one for each run directory.
 WORK_TREES = "deploy"
@@ -299,6 +304,7 @@ class Settings:
             "modelVolumeSources",
             "modelHostPathPrefixes",
             "modelNfsServers",
+            "modelNfsPathPrefixes",
             "modelCsiDrivers",
         ):
             found = values.get(name, [])
@@ -344,6 +350,34 @@ class Settings:
         if not isinstance(values, dict):
             raise ValueError(f"{path} must hold one JSON object")
         return cls.of(values)
+
+    def backed_by(self, exports: Sequence[tuple[str, str]]) -> Settings:
+        """These settings with the NFS exports behind the state volume, which no model volume
+        may reach."""
+        values = {**self.values, STATE_EXPORTS: [list(export) for export in exports]}
+        return dataclasses.replace(self, values=values, policy=VolumePolicy.from_values(values))
+
+
+def read_state_exports(state: Path, mountinfo: Path = MOUNTINFO) -> tuple[tuple[str, str], ...]:
+    """The NFS exports behind the state claim, read from this process's mount of it."""
+    try:
+        text = mountinfo.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        log.warning(
+            "cannot read %s, so no model volume is checked against the state volume's storage: %s",
+            mountinfo,
+            exc,
+        )
+        return ()
+    exports = state_exports(text, os.path.realpath(state))
+    if exports:
+        log.info(
+            "the state volume is the NFS export %s; no model volume may reach it",
+            ", ".join(f"{server}:{path}" for server, path in exports),
+        )
+    else:
+        log.info("the state volume is no NFS mount; keep model volumes off its storage")
+    return exports
 
 
 # The Lease.
@@ -2088,7 +2122,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
     # httpx logs each request at INFO, every poll of a running Job; its warnings stay.
     logging.getLogger("httpx").setLevel(logging.WARNING)
-    settings = Settings.load(args.settings)
+    settings = Settings.load(args.settings).backed_by(read_state_exports(args.state))
     holder = os.environ.get(POD_NAME_ENV, "")
     if not holder:
         parser.error(f"set {POD_NAME_ENV} to the pod's name")

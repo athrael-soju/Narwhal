@@ -1222,6 +1222,22 @@ class StatusTests(WorkstationTest):
         code, result, _ = self.deploy("status")
         self.assertEqual((code, result["status"]), (1, "failed_gate"), result)
 
+    def test_a_refused_input_outranks_an_earlier_failed_stage(self):
+        # The record keeps the failed pass, and the refused edit stops the controller before
+        # any new one: status reports the stall, as run does.
+        self.rig.fail_kind = "engine-check"
+        self.assertEqual(self.deploy("run")[0], 1)
+        self.rig.fail_kind = None
+        self.env[kubernetes_target.MODEL_VOLUME] = json.dumps(
+            {"hostPath": {"path": "/srv/models", "type": "Directory"}}
+        )
+        with patch.dict(os.environ, self.env):
+            self.assertEqual(self.deploy("run")[0], 2)
+            code, result, _ = self.deploy("status")
+        self.assertEqual((code, result["status"]), (2, "invalid_input"), result)
+        self.assertIn("InputRefused", result["errors"][0]["message"])
+        self.assertTrue(any(row["status"] == "failed" for row in result["data"]["stages"]))
+
     def test_status_of_a_fleet_stalled_on_a_refused_input_is_invalid_input_as_for_run(self):
         self.env[kubernetes_target.MODEL_VOLUME] = json.dumps(
             {"hostPath": {"path": "/srv/models", "type": "Directory"}}
@@ -1336,6 +1352,17 @@ class DownTests(WorkstationTest):
         code, result, _ = self.deploy("run")
         self.assertEqual(code, 0, result)
         self.assertFalse(self.live()["spec"]["stopped"])
+
+    def test_down_that_times_out_reports_no_process_stopped(self):
+        self.on_wait = lambda: None
+        code, result, err = self.deploy("down", "--timeout", "30")
+        self.assertEqual((code, result["status"]), (4, "error"), (result, err))
+        self.assertEqual(result["errors"][0]["code"], "follow_timeout")
+        processes = result["data"]["processes"]
+        self.assertTrue(processes)
+        self.assertTrue(all(p["ran"] and not p["stopped"] for p in processes), processes)
+        self.assertIn(": not confirmed stopped", err)
+        self.assertNotIn(": stopped", err)
 
     def test_down_with_delete_deletes_the_fleet_in_the_background(self):
         uid = self.live()["metadata"]["uid"]

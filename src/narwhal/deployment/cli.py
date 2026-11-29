@@ -1687,11 +1687,14 @@ def _fleet_status(directory: Path, env: dict[str, str]) -> int:
             "evidence": None,
         }
     )
-    if stopped:
+    stall = kubernetes_cli.conditions(live).get(fleet_resource.STALLED) or {}
+    stalled = stall.get("status") == "True"
+    # A refused input stops the controller before any pass, so the record may still hold an
+    # earlier pass's failed stage: the live stall is the fleet's state.
+    if stopped and not (stalled and kubernetes_cli.input_stall(stall)):
         _stopped_stages(stopped)
         return 1
-    stall = kubernetes_cli.conditions(live).get(fleet_resource.STALLED) or {}
-    if stall.get("status") == "True":
+    if stalled:
         status, code, exit_code = kubernetes_cli.stall_result(stall, None)
         results.record_error(
             code,
@@ -1740,11 +1743,14 @@ def _cluster_status(args: argparse.Namespace, env: dict[str, str]) -> int:
             "evidence": evidence,
         }
     )
-    if stopped:
+    stall = kubernetes_cli.conditions(live).get(fleet_resource.STALLED) or {}
+    stalled = stall.get("status") == "True"
+    # A refused input stops the controller before any pass, so the record may still hold an
+    # earlier pass's failed stage: the live stall is the fleet's state.
+    if stopped and not (stalled and kubernetes_cli.input_stall(stall)):
         _stopped_stages(stopped)
         return 1
-    stall = kubernetes_cli.conditions(live).get(fleet_resource.STALLED) or {}
-    if stall.get("status") == "True":
+    if stalled:
         # The same result `run` gives the stall: a refused input is invalid input.
         status, code, exit_code = kubernetes_cli.stall_result(
             stall, kubernetes_cli.failure_of(directory)
@@ -1764,7 +1770,8 @@ def _cluster_status(args: argparse.Namespace, env: dict[str, str]) -> int:
 
 
 def _recorded_processes(session: kubernetes_cli.Session) -> list[dict[str, Any]]:
-    """Each process the mirrored record started, and whether its pod runs it until now."""
+    """Each process the mirrored record started, and in `ran` whether its pod runs it until
+    now. `down` sets `stopped` once the controller reports the fleet stopped."""
     directory = session.directory
     if not (directory / run_record.RECORD).is_file():
         return []
@@ -1779,7 +1786,12 @@ def _recorded_processes(session: kubernetes_cli.Session) -> list[dict[str, Any]]
             recorded = process.get("pod_uid")
             ran = pod is not None and recorded in (None, pod["metadata"].get("uid"))
             found.append(
-                {"name": process["name"], "host": process.get("host", "cluster"), "stopped": ran}
+                {
+                    "name": process["name"],
+                    "host": process.get("host", "cluster"),
+                    "ran": ran,
+                    "stopped": False,
+                }
             )
     return found
 
@@ -1820,7 +1832,14 @@ def _cluster_down(args: argparse.Namespace, env: dict[str, str]) -> int:
         if args.delete and data["stopped"]:
             data["deleted"] = session.delete(uid)
     for process in processes:
-        state = "stopped" if process["stopped"] else "not running"
+        # Only the fleet's Stopped condition says its pods are gone.
+        process["stopped"] = process["ran"] and data["stopped"]
+        if not process["ran"]:
+            state = "not running"
+        elif process["stopped"]:
+            state = "stopped"
+        else:
+            state = "not confirmed stopped"
         if removed := process.get("removed_exited"):
             state += f"; removed {len(removed)} exited container{'s' * (len(removed) > 1)}"
         print(f"{process['name']} on {process['host']}: {state}")

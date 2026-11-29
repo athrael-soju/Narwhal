@@ -1378,12 +1378,19 @@ def settings_env(fleet: Mapping[str, Any], settings: Mapping[str, Any]) -> dict[
     The narwhal chart writes the settings to controller.json: `stateClaim`, the engines'
     ServiceAccount in `engineServiceAccount`, the sidecars' user in `sidecarUser` (the launch's
     default when unset), the controller's user and group in `runAsUser` and `runAsGroup`, the
-    controller's own image in `image` and the cluster admin's model volume allow-lists. Every
-    Job and sidecar that runs Narwhal code runs that image, so a fleet's editor never chooses
-    the code that writes the state volume.
+    controller's own image in `image`, the cluster admin's model volume allow-lists and, with
+    an endpoint picker, its lease safety margin in `pickerLeaseSafetyMargin`. Every Job and
+    sidecar that runs Narwhal code runs that image, so a fleet's editor never chooses the code
+    that writes the state volume.
     """
     policy = VolumePolicy.from_values(settings)
-    env = spec_env(fleet, state_claim=str(settings["stateClaim"]), policy=policy)
+    picker = settings.get("pickerLeaseSafetyMargin")
+    env = spec_env(
+        fleet,
+        state_claim=str(settings["stateClaim"]),
+        policy=policy,
+        picker_margin=None if picker is None else float(picker),
+    )
     env[ENGINE_ACCOUNT] = str(settings["engineServiceAccount"])
     if settings.get("image"):
         env[SIDECAR_IMAGE_ENV] = str(settings["image"])

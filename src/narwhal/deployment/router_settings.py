@@ -374,6 +374,18 @@ def drain_seconds(fleet: Mapping[str, Any], args: Sequence[str] = ()) -> float:
     return graceful + drain
 
 
+def lease_safety_margin(args: Sequence[str] = ()) -> float:
+    """Seconds a router fences before its lease expires: its `--lease-safety-margin` when the
+    narwhal-serve options `args` set it, else the router's default."""
+    from ..runtime.lease import DEFAULT_SAFETY_MARGIN_S
+
+    value = _option(args, "--lease-safety-margin")
+    try:
+        return DEFAULT_SAFETY_MARGIN_S if value is None else float(value)
+    except ValueError:
+        raise ValueError(f"the router's --lease-safety-margin {value!r} is no number") from None
+
+
 def problems(env: Mapping[str, str]) -> list[str]:
     """What the router's own fleet-file check refuses in the sections, by spec field."""
     try:

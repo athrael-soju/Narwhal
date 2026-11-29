@@ -27,6 +27,7 @@ from narwhal.deployment.direct_start import DirectEngine
 from narwhal.deployment.fleet_resource import VolumePolicy
 from narwhal.deployment.kubernetes_controller import Settings
 from narwhal.deployment.launch_engine import engine_set
+from narwhal.deployment.launch_engine import kubernetes as launch_kubernetes
 from narwhal.deployment.launch_engine.kubernetes import MANIFESTS
 from narwhal.observability.stack.artifacts import stage_artifacts
 from narwhal.observability.stack.chart_dashboard import chart_dashboard
@@ -455,6 +456,7 @@ class ChartTests(Rendering, unittest.TestCase):
             "modelVolumeSources": ["persistentVolumeClaim", "hostPath", "nfs", "csi"],
             "modelHostPathPrefixes": ["/srv/models"],
             "modelNfsServers": ["nfs.example.com"],
+            "modelNfsPathPrefixes": ["/exports/models"],
             "modelCsiDrivers": ["csi.example.com"],
         }
         values.update(policy)
@@ -491,6 +493,7 @@ class ChartTests(Rendering, unittest.TestCase):
                 ("/srv/models",),
                 ("nfs.example.com",),
                 ("csi.example.com",),
+                ("/exports/models",),
             ),
         )
         default = json.loads(self.find("ConfigMap", CONTROLLER)["data"]["controller.json"])
@@ -613,14 +616,14 @@ class ChartTests(Rendering, unittest.TestCase):
                     "resourceNames": ["narwhal-router"],
                     "verbs": ["get", "update"],
                 },
-                # A create cannot name its object in RBAC, so it is a rule of its own.
-                {
-                    "apiGroups": ["coordination.k8s.io"],
-                    "resources": ["leases"],
-                    "verbs": ["create"],
-                },
             ],
         )
+        # The chart makes the Lease, so the routers need no create: RBAC cannot limit one by
+        # name, and a router that could create any Lease could take the controller's name
+        # while that Lease is missing.
+        lease = self.find("Lease", "narwhal-router")
+        self.assertNotIn("spec", lease)
+        self.assertEqual(lease["metadata"]["labels"]["app.kubernetes.io/component"], "router")
         binding = self.find("RoleBinding", "narwhal-router")
         self.assertEqual(binding["roleRef"]["name"], "narwhal-router")
         self.assertEqual(
@@ -738,7 +741,7 @@ class ChartTests(Rendering, unittest.TestCase):
 
         variables, validations = policy(self.values)
         self.assertEqual(json.loads(variables["sources"]), ["persistentVolumeClaim"])
-        for name in ("hostPathPrefixes", "nfsServers", "csiDrivers"):
+        for name in ("hostPathPrefixes", "nfsServers", "nfsPathPrefixes", "csiDrivers"):
             self.assertEqual(json.loads(variables[name]), [])
         values = copy.deepcopy(self.values)
         values.update(chart_live.POLICIES[1])
@@ -747,6 +750,10 @@ class ChartTests(Rendering, unittest.TestCase):
         self.assertEqual(json.loads(variables["sources"]), values["modelVolumeSources"])
         self.assertEqual(json.loads(variables["hostPathPrefixes"]), values["modelHostPathPrefixes"])
         self.assertEqual(json.loads(variables["nfsServers"]), values["modelNfsServers"])
+        self.assertEqual(json.loads(variables["nfsPathPrefixes"]), values["modelNfsPathPrefixes"])
+        # An NFS export lies in a listed directory, by the controller's own path rules.
+        self.assertIn("variables.nfsPathPrefixes.exists(p,", validations)
+        self.assertIn(f"v.nfs.path.matches(r'{fleet_resource._NORMALISED}')", validations)
         self.assertEqual(json.loads(variables["csiDrivers"]), values["modelCsiDrivers"])
         # The rules the controller applies, written into the CEL as raw strings.
         for pattern in (
@@ -815,6 +822,26 @@ class ChartTests(Rendering, unittest.TestCase):
         for component in peers - {"prometheus"}:
             self.assertIn(f"'{component}':", kinds)
 
+    def test_a_pod_the_controller_made_stays_closed_to_ephemeral_containers(self):
+        [document] = [d for d in self.documents if d["kind"] == "ValidatingAdmissionPolicy"]
+        validations = [v["expression"] for v in document["spec"]["validations"]]
+        # Taking a pod's component label off, or changing it, would otherwise leave the
+        # ephemeral rule nothing to recognise the pod by.
+        [relabel] = [v for v in validations if "variables.component == variables.oldComponent" in v]
+        self.assertIn("!variables.podUpdate", relabel)
+        self.assertIn("!(variables.oldComponent in variables.kinds)", relabel)
+        # The ephemeral rule also reads fields no update changes: the routers' token renews
+        # the router Lease, and an engine pod is on the host network.
+        [ephemeral] = [v for v in validations if "variables.ephemeralChanged" in v]
+        accounts = [CONTROLLER, objects.ROUTER_ACCOUNT, ENGINE_ACCOUNT]
+        self.assertIn(
+            "variables.serviceAccount in [" + ", ".join(f"'{a}'" for a in accounts) + "]",
+            ephemeral,
+        )
+        self.assertIn("variables.spec.hostNetwork", ephemeral)
+        self.assertIn("size(variables.stateVolumes) > 0", ephemeral)
+        self.assertIn("variables.oldComponent in variables.kinds", ephemeral)
+
     def test_helm_applies_no_workload_whose_label_the_policy_reserves(self):
         # Helm applies the chart's workloads as the installing user, whom the policy does not
         # trust, so a chart workload with a reserved label would fail every install and upgrade.
@@ -851,6 +878,20 @@ class ChartTests(Rendering, unittest.TestCase):
             "(a in ['CHOWN', 'FOWNER'] && c.name == 'checkpoint' && variables.checkpoint)", rule
         )
         self.assertIn("(a == 'IPC_LOCK' && variables.hostNetworkAllowed)", rule)
+
+    def test_only_an_amd_gpu_engine_pod_runs_without_a_seccomp_filter(self):
+        [document] = [d for d in self.documents if d["kind"] == "ValidatingAdmissionPolicy"]
+        variables = {v["name"]: v["expression"] for v in document["spec"]["variables"]}
+        self.assertIn("variables.engine &&", variables["rocmEngine"])
+        self.assertIn(
+            f"k.startsWith('{launch_kubernetes.ROCM_RESOURCE_PREFIX}')", variables["rocmEngine"]
+        )
+        [rule] = [
+            v["expression"]
+            for v in document["spec"]["validations"]
+            if "seccompProfile.type in" in v["expression"]
+        ]
+        self.assertTrue(rule.startswith("variables.rocmEngine || "), rule)
 
     def test_every_pod_the_chart_runs_passes_the_policy_s_seccomp_rule(self):
         for values in (
