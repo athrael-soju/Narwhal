@@ -101,7 +101,7 @@ When a peer leg fails, the verifier records `producer_failed` or `consumer_faile
 
 ### Ejections, holds and readmissions
 
-These counters accumulate from router start:
+These counters accumulate from router start. The ejection and readmission counters start at 0 for each `cause` or `evidence` of every member engine, so the first ejection or readmission shows as a rise:
 
 | Metric | Type | Labels | Meaning |
 | --- | --- | --- | --- |

@@ -45,6 +45,20 @@ _EVIDENCE_CLASSES: dict[str, tuple[str, ...]] = {
 }
 _RECOVERY_EVIDENCE = ("health", "verification")
 
+# Every cause `eject` records and every evidence a readmission counts, so that metrics can
+# start each engine's counters at 0: a counter that first appears at 1 hides its first rise.
+EJECTION_CAUSES = (
+    LEG_CONNECTION,
+    LIVENESS,
+    "health_probe",
+    "inference_probe",
+    "drift",
+    "process_identity",
+    "profile_generation",
+    "role_switch",
+)
+READMISSION_EVIDENCE = (*_RECOVERY_EVIDENCE, "lifecycle")
+
 # Hold kinds: a timed quarantine expires at its deadline; an inference hold lasts
 # until an inference probe resolves it.
 HOLD_TIMED = "timed"

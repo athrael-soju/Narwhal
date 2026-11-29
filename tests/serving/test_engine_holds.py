@@ -3,6 +3,7 @@
 import asyncio
 import json
 import math
+import re
 import tempfile
 import unittest
 from dataclasses import replace
@@ -15,6 +16,7 @@ import httpx
 from narwhal.engines.client import InferenceProbe, ProbeLeg
 from narwhal.observability.metrics.render import render
 from narwhal.runtime.monitoring import monitor_once, readmit
+from narwhal.scheduling.availability import EJECTION_CAUSES
 from narwhal.serving.app import create_app
 from narwhal.serving.execution import _failed_leg
 from narwhal.serving.outcomes import failure_reason
@@ -316,6 +318,44 @@ class HoldEventTests(HeldEngineTests):
         router.scheduler.drain("e1")
         router.scheduler.finish_drain("e1")
         self.assertEqual(self.events(router, "engine_readmitted")[-1]["evidence"], "lifecycle")
+
+    async def test_ejection_and_readmission_counters_start_at_zero_for_every_engine(self):
+        # A counter that first appears at 1 hides its first rise from increase() and from the
+        # dashboard's readmission marker, which compares each sample with the one before.
+        router = self.router()
+        text = render(router.state(), router.ttft, router.tpot)
+        for iid in sorted(router.monitor.instances):
+            for cause in EJECTION_CAUSES:
+                self.assertIn(
+                    f'narwhal_engine_ejections_total{{iid="{iid}",cause="{cause}"}} 0', text
+                )
+            for evidence in ("health", "verification", "lifecycle"):
+                self.assertIn(
+                    f'narwhal_engine_readmissions_total{{iid="{iid}",evidence="{evidence}"}} 0',
+                    text,
+                )
+        router.verifier.leg_failed("e0", httpx.ConnectError("refused"))
+        self.now[0] += 1.0
+        with patch.object(router.engines, "healthy", new=AsyncMock(return_value=True)):
+            self.assertEqual(await readmit(router, 0), ["e0"])
+        text = render(router.state(), router.ttft, router.tpot)
+        for line in (
+            'narwhal_engine_ejections_total{iid="e0",cause="connection"} 1',
+            'narwhal_engine_ejections_total{iid="e0",cause="liveness"} 0',
+            'narwhal_engine_readmissions_total{iid="e0",evidence="health"} 1',
+            'narwhal_engine_readmissions_total{iid="e0",evidence="verification"} 0',
+        ):
+            self.assertIn(line, text)
+
+    def test_every_ejection_cause_the_router_records_starts_at_zero(self):
+        src = Path(__file__).resolve().parents[2] / "src" / "narwhal"
+        causes = {
+            match.group(1)
+            for path in src.rglob("*.py")
+            for match in re.finditer(r'\.eject\(\s*[\w.]+,\s*"(\w+)"', path.read_text())
+        }
+        self.assertTrue(causes)
+        self.assertEqual(causes - set(EJECTION_CAUSES), set())
 
     async def test_probe_outcomes_write_events_and_count_by_kind(self):
         router = self.router()
