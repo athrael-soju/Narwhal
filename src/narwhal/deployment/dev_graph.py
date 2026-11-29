@@ -1,5 +1,6 @@
-"""The stage graphs of `narwhal dev up`: one for engines it launches and attests, one for engines
-that start directly.
+"""The stage graphs of `narwhal deploy run --target local`: one for engines it launches and
+attests, one for engines that start directly. Both end with `verify`, which checks the running
+fleet with routed requests.
 
 A dev stage that runs the same step as a fleet deployment takes its definition from
 `deploy_graph`: its name and the gate section that describes the step. On one workstation the
@@ -16,6 +17,10 @@ from dataclasses import replace
 
 from . import deploy_graph
 from .graph import INPUT, LIVE, Fact, Rerun, Scope, Stage, StageGraph
+
+# The page section that describes `verify`, which only the local target runs.
+VERIFY_SECTION = "Verifying the fleet"
+VERIFY_PAGE = "cli/Dev.md#verifying-the-fleet"
 
 RUN = deploy_graph.WORKSTATION
 ENGINE = deploy_graph.ENGINE
@@ -47,6 +52,28 @@ def _shared(name: str, stages: tuple[Stage, ...], scope: str | None = None) -> F
         scope=scope or fact.scope,
         reruns=tuple(rerun for rerun in fact.reruns if rerun.stage in names),
     )
+
+
+def _verify() -> Stage:
+    return Stage("verify", RUN, VERIFY_SECTION, VERIFY_PAGE, ("router-start",), ("verification",))
+
+
+def _verified(what: str) -> Fact:
+    """The verification `verify` recorded, which holds while its router runs and is ready."""
+    return Fact(
+        "verification",
+        LIVE,
+        RUN,
+        "Verified router restarted or no longer ready",
+        f"The router's process identity at verification, and its evidence: {what}",
+        (Rerun("verify"),),
+    )
+
+
+def _router_restarted(stages: tuple[Stage, ...]) -> Fact:
+    """A router restart reruns its start, and the verification of the new router."""
+    fact = _shared("router_identity", stages, scope=RUN)
+    return replace(fact, reruns=(*fact.reruns, Rerun("verify")))
 
 
 def _inputs(files: str, *extra: Fact) -> tuple[Fact, ...]:
@@ -96,6 +123,7 @@ LAUNCHED_STAGES = (
     _stage("finalize-fleet", RUN, ("sidecar-start",)),
     _stage("profile", RUN, ("finalize-fleet",)),
     _stage("router-start", RUN, ("profile",), ("router_identity",)),
+    _verify(),
 )
 
 LAUNCHED_FACTS = (
@@ -132,7 +160,11 @@ LAUNCHED_FACTS = (
     _shared("binding", LAUNCHED_STAGES),
     _shared("engine_contract", LAUNCHED_STAGES),
     _shared("sidecar_identity", LAUNCHED_STAGES),
-    _shared("router_identity", LAUNCHED_STAGES, scope=RUN),
+    _router_restarted(LAUNCHED_STAGES),
+    _verified(
+        "KV evidence for every directed pair, a routed `2 + 3` that returned `5`, and the "
+        "router and engine metrics"
+    ),
 )
 
 DIRECT_STAGES = (
@@ -141,16 +173,18 @@ DIRECT_STAGES = (
     # Nominal profiles come from requests to the running engines.
     _stage("profile", RUN, ("engine-start",)),
     _stage("router-start", RUN, ("profile",), ("router_identity",)),
+    _verify(),
 )
 
 DIRECT_FACTS = (
     *_inputs("`instance.json`, `template.json` and `fleet.json`"),
     # Nominal profiles describe the processes they measured; the router reads them at start.
     _engines_restarted((Rerun("profile"), Rerun("router-start"))),
-    _shared("router_identity", DIRECT_STAGES, scope=RUN),
+    _router_restarted(DIRECT_STAGES),
+    _verified("one routed completion that returned text"),
 )
 
-# Engines that `narwhal dev init` set up: launched with checked plans and attested.
+# Engines of a vLLM, SGLang or TensorRT-LLM template: launched with checked plans and attested.
 LAUNCHED_GRAPH = StageGraph(SCOPES, (), LAUNCHED_STAGES, LAUNCHED_FACTS)
-# Engines that `narwhal dev setup` set up: started directly with nominal profiles.
+# Engines of a llama.cpp template: started directly with nominal profiles.
 DIRECT_GRAPH = StageGraph(SCOPES, (), DIRECT_STAGES, DIRECT_FACTS)

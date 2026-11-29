@@ -17,8 +17,6 @@ from pathlib import Path
 
 import httpx
 
-from narwhal.backends import DEFAULT_BACKEND
-from narwhal.backends import load as load_backend
 from narwhal.config import FleetConfig
 from narwhal.deployment import native_engine, stages
 from narwhal.deployment.launch_engine.backend import launcher
@@ -36,8 +34,10 @@ from .template import (
     starts_directly,
 )
 
-# An `up` that failed, or that ended without recording its end, resumes in its run.
+# A run that failed, or that ended without recording its end, resumes in its run directory.
 RESUMABLE = ("failed", "starting")
+# A fleet that is up: a run checks it again in its run directory, skipping what still holds.
+UP = ("launched", "ready")
 
 
 class LifecycleDocumentError(ValueError):
@@ -99,13 +99,6 @@ def _read_state(root: Path) -> dict:
         not isinstance(stage_failure, dict) or not isinstance(stage_failure.get("message"), str)
     ):
         raise LifecycleDocumentError(f"{path}: failure requires a message string")
-    if "failed_verification" in state and not isinstance(state["failed_verification"], str):
-        raise LifecycleDocumentError(f"{path}: failed_verification must be a path string")
-    failure = state.get("verification_failure")
-    if failure is not None and (
-        not isinstance(failure, dict) or not isinstance(failure.get("reason"), str)
-    ):
-        raise LifecycleDocumentError(f"{path}: verification_failure requires a reason string")
     return state
 
 
@@ -131,7 +124,10 @@ def instance(root: Path) -> dict:
     expected = Path(value["python_executable"])
     current = Path(sys.executable)
     if expected.parent.resolve() != current.parent.resolve() or not expected.samefile(current):
-        raise ValueError("run this instance with the Python environment used by dev init")
+        raise ValueError(
+            "run this instance with the Python environment that prepared it with narwhal deploy "
+            "run --target local"
+        )
     return value
 
 
@@ -259,8 +255,6 @@ def _stop(root: Path, state: dict) -> None:
         except (OSError, ValueError) as exc:
             errors.append(f"{record['name']}: {exc}")
     state.update(phase="degraded" if errors else "stopped", stopped=stopped, errors=errors)
-    if not errors:
-        state.pop("verification_failure", None)
     write(root / "lifecycle.json", state)
     write(run / "teardown.json", {"time": time.time(), "stopped": stopped, "errors": errors})
     if errors:
@@ -335,8 +329,8 @@ def up(root: Path, alongside: bool = False) -> dict:
     if others and not alongside:
         # A second fleet takes its own share of memory beside the first.
         raise ValueError(
-            f"a fleet is already up in {others[0]}; stop it with narwhal dev down --instance "
-            f"{others[0]}, or pass --alongside to start this fleet beside it"
+            f"a fleet is already up in {others[0]}; stop it with narwhal deploy down --target "
+            f"local --run {others[0]}, or pass --alongside to start this fleet beside it"
         )
     _started_elsewhere(root, record=True)
     from . import launch
@@ -347,13 +341,16 @@ def up(root: Path, alongside: bool = False) -> dict:
         previous = _read_state(root) if (root / "lifecycle.json").exists() else None
         phase = previous["phase"] if previous is not None else "stopped"
         resuming = phase in RESUMABLE
-        if not resuming and phase != "stopped":
-            raise ValueError("the fleet is already up; run narwhal dev down to stop it")
+        if phase not in (*RESUMABLE, *UP, "stopped"):
+            raise ValueError(
+                f"the fleet is {phase}; stop it with narwhal deploy down --target local --run "
+                f"{root}"
+            )
         spec = read(root / "template.json")
         # An exported token the router would refuse stops up before any stage starts.
         launch.router_token(root)
         ports = _launch_checks(root, config, spec)
-        if previous is not None and resuming:
+        if previous is not None and (resuming or phase in UP):
             run = Path(previous["run"])
             state = previous
             state.pop("failure", None)
@@ -365,6 +362,8 @@ def up(root: Path, alongside: bool = False) -> dict:
             run.mkdir(mode=0o700)
             state = {"schema_version": 1, "run": str(run), "processes": []}
         state["phase"] = "starting"
+        # The verify stage records the evidence again once the run ends ready.
+        state.pop("verification", None)
         write(root / "lifecycle.json", state)
         samples = (
             contextlib.nullcontext()
@@ -379,14 +378,17 @@ def up(root: Path, alongside: bool = False) -> dict:
             state["phase"] = "failed"
             state["failure"] = {
                 "message": str(error) or type(error).__name__,
-                "stage": getattr(error, "stage", "startup"),
+                "stage": getattr(error, "stage", getattr(error, "run_stage", "startup")),
                 "context": getattr(error, "context", {}),
             }
             write(root / "lifecycle.json", state)
             raise
-        state["phase"] = "launched"
+        state["phase"] = "ready"
+        evidence = launch.verification(run)
+        if evidence is not None:
+            state["verification"] = evidence
         write(root / "lifecycle.json", state)
-        return {"status": "launched", "run": str(run), "router": config["router_url"]}
+        return {"status": "ready", "run": str(run), "router": config["router_url"]}
 
 
 def _launch_checks(root: Path, config: dict, spec: dict) -> set[int]:
@@ -397,16 +399,16 @@ def _launch_checks(root: Path, config: dict, spec: dict) -> set[int]:
         start = direct._direct_start(spec)
         binary = direct._binary(Path(config["engine_binary"]))
         if start.check(binary, direct._runtime(spec)) != config["engine_version"]:
-            raise ValueError("engine binary changed after dev init")
+            raise ValueError("engine binary changed after the instance was prepared")
         direct._model(spec, Path(config["model_path"]))
         return direct._ports(spec, config["engine_count"])[1]
     launcher(spec["runtime"].get("backend")).check_dev_files(spec["runtime"])
     for path, expected in model_files(spec["model"], Path(config["model_path"])).items():
         if _sha256(path) != expected:
-            raise ValueError(f"model file {path.name} changed after dev init")
+            raise ValueError(f"model file {path.name} changed after the instance was prepared")
     for name, expected in spec["model"].get("tokenizer_sha256", {}).items():
         if _sha256(Path(config["model_dir"]) / name) != expected:
-            raise ValueError(f"tokenizer file {name} changed after dev init")
+            raise ValueError(f"tokenizer file {name} changed after the instance was prepared")
     return _port_layout(spec, config["engine_count"])[1]
 
 
@@ -420,105 +422,6 @@ def _remove_earlier_runs(root: Path, previous: dict | None) -> None:
             earlier.unlink()
         elif earlier.is_dir():
             shutil.rmtree(earlier)
-
-
-def verify(root: Path) -> dict:
-    config = instance(root)
-    if starts_directly(config):
-        from . import direct
-
-        return direct.verify(root, config)
-    with locked(root):
-        state = _read_state(root)
-        if state.get("phase") not in {"launched", "ready", "degraded"}:
-            raise ValueError("dev verify requires a launched instance")
-        run = Path(state["run"])
-        state["phase"] = "degraded" if state.get("verification_failure") else "launched"
-        state.pop("verification", None)
-        state.pop("verified_at", None)
-        write(root / "lifecycle.json", state)
-        evidence = run / f"verify-{uuid.uuid4().hex[:12]}"
-        evidence.mkdir(mode=0o700)
-        try:
-            with memory_samples(run, instance_gpus(config), "verify"):
-                _run(
-                    evidence,
-                    "narwhal.diagnostics.check.cli",
-                    [
-                        "--fleet",
-                        str(run / "fleet.json"),
-                        "--evidence-out",
-                        str(evidence / "kv.json"),
-                    ],
-                    "preflight",
-                )
-                with httpx.Client(timeout=30, trust_env=False) as client:
-                    fleet = read(run / "fleet.json")
-                    payload = {
-                        "model": fleet["model"],
-                        "temperature": 0,
-                        "max_tokens": 32,
-                        "messages": [
-                            {"role": "user", "content": "Reply with only the number: 2 + 3 = ?"}
-                        ],
-                    }
-                    response = client.post(
-                        config["router_url"] + "/v1/chat/completions", json=payload
-                    )
-                    response.raise_for_status()
-                    result = response.json()
-                    completion = evidence / "completion.json"
-                    write(completion, result)
-                    try:
-                        content = result["choices"][0]["message"]["content"]
-                    except (KeyError, IndexError, TypeError) as exc:
-                        raise LifecycleOperationError(
-                            "routed completion requires choices[0].message.content as a string; "
-                            f"inspect {completion}"
-                        ) from exc
-                    if not isinstance(content, str):
-                        raise LifecycleOperationError(
-                            "routed completion requires choices[0].message.content as a string; "
-                            f"inspect {completion}"
-                        )
-                    if content.strip() != "5":
-                        raise LifecycleOperationError(
-                            "routed arithmetic canary expected 5; inspect completion.json"
-                        )
-                    # Each engine serves its metrics on its backend's route.
-                    engine_metrics = load_backend(
-                        fleet.get("engine", {}).get("backend", DEFAULT_BACKEND)
-                    ).metrics.path
-                    for name, url in [
-                        ("router", config["router_url"] + "/metrics"),
-                        *[(e["iid"], e["url"] + engine_metrics) for e in fleet["engines"]],
-                    ]:
-                        metrics = client.get(url)
-                        metrics.raise_for_status()
-                        (evidence / f"{name}-metrics.txt").write_text(metrics.text)
-                    client.get(config["router_url"] + "/ready").raise_for_status()
-            state.pop("failure", None)
-            state.pop("failed_verification", None)
-            state.update(phase="ready", verification=str(evidence), verified_at=time.time())
-            state.pop("verification_failure", None)
-            write(root / "lifecycle.json", state)
-        except BaseException as error:
-            state["failed_verification"] = str(evidence)
-            state["failure"] = {
-                "message": str(error) or type(error).__name__,
-                "stage": getattr(error, "stage", "verification"),
-                "context": getattr(error, "context", {}),
-            }
-            failure = {
-                "reason": state["failure"]["message"],
-                "evidence": str(evidence),
-                "failed_at": time.time(),
-            }
-            state.update(phase="degraded", verification_failure=failure)
-            write(root / "lifecycle.json", state)
-            write(evidence / "failure.json", failure)
-            raise
-    return status(root)
 
 
 def status(root: Path) -> dict:
@@ -550,7 +453,7 @@ def status(root: Path) -> dict:
         for name, pids in survivors.items()
     )
     problems.extend(f"{name}: interrupted helper PIDs {pids}" for name, pids in helpers.items())
-    if state.get("failure") and not state.get("verification_failure"):
+    if state.get("failure"):
         problems.append(state["failure"]["message"])
     direct = starts_directly(config)
     if len(live) != (1 if direct else 2) * config["engine_count"] + 1:
@@ -583,9 +486,6 @@ def status(root: Path) -> dict:
             client.get(config["router_url"] + "/ready").raise_for_status()
         except httpx.HTTPError as exc:
             problems.append(f"router readiness: {exc}")
-    failure = state.get("verification_failure")
-    if failure:
-        problems.append(f"verification failed: {failure['reason']}")
     evidence = state.get("verification")
     if evidence and not direct:
         problems.extend(
@@ -604,7 +504,6 @@ def status(root: Path) -> dict:
         "surviving_processes": survivors,
         "stage_processes": helpers,
         "problems": problems,
-        **({"verification_failure": failure} if failure else {}),
     }
 
 

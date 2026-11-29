@@ -21,7 +21,6 @@ from narwhal.config.loading import read_engine_spec
 from narwhal.deployment.engine_launch import selected_launch
 from narwhal.deployment.launch_engine.plan import option
 from narwhal.dev import launch, lifecycle, template
-from narwhal.dev.cli import main
 from narwhal.runtime.lifecycle import leave
 from narwhal.runtime.lifecycle.join import join_refusal
 from narwhal.runtime.lifecycle.leave import begin_leave, leave_refusal
@@ -84,35 +83,6 @@ class Instance(unittest.TestCase):
                 **overrides,
             )
 
-    def cli(self, *flags):
-        spec = self.parent / "template.json"
-        spec.write_text(json.dumps(self.spec))
-        with (
-            self.host(),
-            contextlib.redirect_stdout(io.StringIO()) as output,
-            contextlib.redirect_stderr(io.StringIO()) as errors,
-        ):
-            code = main(
-                [
-                    "dev",
-                    "init",
-                    "--instance",
-                    str(self.root),
-                    "--model",
-                    str(self.gguf),
-                    "--model-dir",
-                    str(self.model),
-                    "--interface",
-                    "lo",
-                    # A reused instance keeps its saved template.
-                    *([] if self.root.exists() else ["--template", str(spec)]),
-                    *flags,
-                ]
-            )
-        return code, output.getvalue(), errors.getvalue()
-
-
-class MultiGpuInitTests(Instance):
     def test_each_engine_runs_on_its_own_gpu_without_a_shared_group(self):
         self.initialize(gpu_uuids=GPUS, engine_count=3)
         document = lifecycle.read(self.root / "engine-launch.json")
@@ -185,7 +155,7 @@ class MultiGpuInitTests(Instance):
                 {"gpu_uuids": ["GPU-aaaa", "GPU-bbbb", "GPU-eeee"]},
                 "nvidia-smi lists no GPU GPU-eeee",
             ),
-            ({"gpu_uuids": GPUS[:2], "gpu_uuid": "GPU-aaaa"}, "--gpu or a GPU per engine"),
+            ({"gpu_uuids": GPUS[:2], "gpu_uuid": "GPU-aaaa"}, "one shared GPU or a GPU per engine"),
         ):
             with self.subTest(overrides=overrides), self.assertRaisesRegex(ValueError, message):
                 self.initialize(**overrides)
@@ -197,40 +167,6 @@ class MultiGpuInitTests(Instance):
         with self.assertRaisesRegex(ValueError, "template requires NVIDIA Pinned GPU"):
             self.initialize(gpu_uuids=GPUS[:2])
         self.assertFalse(self.root.exists())
-
-    def test_the_cli_takes_a_comma_separated_gpu_list(self):
-        code, output, errors = self.cli("--gpus", ",".join(GPUS), "--engine-count", "3")
-        self.assertEqual(code, 0, errors)
-        self.assertEqual(json.loads(output)["status"], "initialized")
-        self.assertEqual(lifecycle.instance(self.root)["gpu_uuids"], GPUS[:3])
-        # The same list reuses the instance; another list, or one shared GPU, conflicts.
-        code, output, _ = self.cli("--gpus", ",".join(GPUS))
-        self.assertEqual((code, json.loads(output)["status"]), (0, "reused"))
-        for flags, detail in (
-            (("--gpus", "GPU-aaaa,GPU-cccc,GPU-bbbb"), "conflicts with --gpus"),
-            (("--gpu", "GPU-aaaa"), "conflicts with --gpu"),
-            # Reuse checks the whole list as a fresh init does.
-            (("--gpus", ",".join([*GPUS, "GPU-eeee"])), "nvidia-smi lists no GPU GPU-eeee"),
-            (("--gpus", ",".join([*GPUS[:3], "GPU-aaaa"])), "names GPU-aaaa more than once"),
-        ):
-            with self.subTest(flags=flags):
-                code, output, errors = self.cli(*flags)
-                self.assertEqual((code, output), (2, ""))
-                self.assertIn(detail, errors)
-
-    def test_the_cli_refuses_an_empty_entry_and_both_gpu_options(self):
-        for flags in (("--gpus", "GPU-aaaa,,GPU-bbbb"), ("--gpu", "GPU-a", "--gpus", "GPU-b")):
-            with self.subTest(flags=flags), self.assertRaises(SystemExit) as exit:
-                self.cli(*flags)
-            self.assertEqual(exit.exception.code, 2)
-        self.assertFalse(self.root.exists())
-
-    def test_a_shared_instance_conflicts_with_a_gpu_list(self):
-        self.initialize(gpu_uuid="GPU-aaaa")
-        self.assertEqual(lifecycle.instance(self.root)["gpu_uuid"], "GPU-aaaa")
-        code, _, errors = self.cli("--gpus", "GPU-aaaa,GPU-bbbb")
-        self.assertEqual(code, 2)
-        self.assertIn("conflicts with --gpus", errors)
 
     def test_a_trtllm_engine_on_its_own_gpu_keeps_the_bound_to_its_share(self):
         from narwhal.backends.trtllm import dev as trtllm_dev
@@ -251,7 +187,7 @@ class MultiGpuInitTests(Instance):
 
     def test_a_template_that_starts_its_engines_directly_takes_no_gpu_list(self):
         spec = template._read_template("direct-qwen35-08b-v1.json")
-        with self.assertRaisesRegex(ValueError, "this template takes no --gpus"):
+        with self.assertRaisesRegex(ValueError, "starts its engines directly takes no GPUs"):
             template.materialize(self.root, template=spec, gpu_uuids=GPUS[:2])
 
 

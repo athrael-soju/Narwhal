@@ -109,7 +109,9 @@ def controller(root: Path, selected: str) -> None:
             launch._profiles(context.directory, lifecycle.read(root / "fleet.json"), self.spec)
 
     def start_router(self, context):
-        # The router stage of a launched fleet, with a synthetic service as its router.
+        # The router stage of a launched fleet, with a synthetic service as its router. The
+        # verify stage after it reads the fleet file the router loads.
+        lifecycle.write(self.run / "fleet.json", lifecycle.read(root / "fleet.json"))
         url = self.config["router_url"]
         argv = [sys.executable, "-m", MODULE, "service", str(registry)]
         if selected == "readiness":
@@ -167,9 +169,8 @@ def controller(root: Path, selected: str) -> None:
             patch.object(Path, "replace", replace),
         ):
             stack.enter_context(patched)
+        # The verify stage, the graph's last, runs the preflight helper after the router starts.
         lifecycle.up(root)
-        if selected == "verification":
-            lifecycle.verify(root)
 
 
 def wait_workers(registry: Path, count: int) -> None:

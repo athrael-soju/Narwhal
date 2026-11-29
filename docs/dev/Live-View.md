@@ -4,7 +4,7 @@ description: Read each figure of narwhal dev watch and send concurrent requests 
 
 # Reading the live view
 
-`narwhal dev watch` redraws a view of a launched instance once a second, from the router's [`GET /narwhal/state`](../http-api/05-Live-State.md) and [`GET /metrics`](../telemetry/03-Metrics-and-Control.md). It runs until you press Ctrl+C.
+`narwhal dev watch` redraws a view of a launched fleet once a second, from the router's [`GET /narwhal/state`](../http-api/05-Live-State.md) and [`GET /metrics`](../telemetry/03-Metrics-and-Control.md). It runs until you press Ctrl+C.
 
 ```text
 ╭─────────────────────────────────────── narwhal dev watch ────────────────────────────────────────╮
@@ -71,7 +71,7 @@ The second line states the window the latency and throughput cover, which grows 
 
 `narwhal dev demo` sends long replies and then long prompts under the live view, which titles itself `narwhal dev demo` and adds a `load` line naming the phase and its seconds left. To drive the fleet yourself, run `watch` in one shell and `ask` in another.
 
-`narwhal dev ask --repeat N` sends N prompts from a built-in set of twelve questions. `--concurrency` sets how many are in flight, and `--max-tokens` bounds each reply. The [`narwhal dev` reference](../cli/Dev.md#options) lists the options of `ask` and `watch`.
+`narwhal dev ask --repeat N` sends N prompts from a built-in set of twelve questions. `--concurrency` sets how many are in flight, and `--max-tokens` bounds each reply. The [`narwhal dev` reference](../cli/Dev.md#exercising-the-fleet) lists the options of `ask` and `watch`.
 
 To load the decode engines, ask for long replies:
 

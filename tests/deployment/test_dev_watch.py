@@ -128,7 +128,7 @@ class WatchTests(DirectInstance):
             arguments = [
                 "dev",
                 "watch",
-                "--instance",
+                "--run",
                 str(self.root),
                 "--once",
                 "--interval",
@@ -366,7 +366,7 @@ class WatchTests(DirectInstance):
             with self.assertRaisesRegex(ValueError, "--interval must be a positive number"):
                 watch.run(self.root, interval=interval, fetch=self.fetch)
         with self.assertRaises(SystemExit) as stopped:
-            cli._main(["dev", "watch", "--instance", str(self.root), "--interval", "inf"])
+            cli._main(["dev", "watch", "--run", str(self.root), "--interval", "inf"])
         self.assertEqual(stopped.exception.code, 2)
         self.phase("stopped")
         with self.assertRaisesRegex(

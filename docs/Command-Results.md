@@ -14,7 +14,7 @@ Examples:
 narwhal-check --fleet runs/fleet.json --format json >check-result.json
 narwhal-profile --fleet runs/fleet.json --format json >profile-result.json
 narwhal-engine check --run runs/engine-1 --format json >engine-result.json
-narwhal dev status --instance runs/dev --format json >status-result.json
+narwhal deploy status --target local --run runs/dev --format json >status-result.json
 ```
 
 ## Status and exit codes
@@ -26,7 +26,7 @@ Text mode uses the [text-mode exit codes](CLI-Reference.md#text-mode-exit-codes)
 | `success` | 0 | The requested operation completed | |
 | `failed_gate` | 1 | A preflight, evidence, health, host inspection, engine probe or deployment stage gate rejected the operation, `narwhal deploy status` found the last run stopped at a failed stage, or a router refused a `narwhal fleet` action | `gate_failed`, `evidence_gate_failed`, `engine_unhealthy`, `failed_gate`, `router_refused` |
 | `invalid_input` | 2 | Arguments, configuration, or required inputs failed validation | `invalid_arguments`, `invalid_input`, `input_missing`, `output_exists`, `engine_selection_empty`, `runtime_package_missing` |
-| `degraded` | 3 | Completed with skipped preflight gates, a degraded development instance, a deployment whose recorded process or route no longer holds, a fleet that differs from its fleet file, or a partial diagnostic bundle | `gates_skipped`, `instance_degraded`, `collection_partial`, `fleet_differs` |
+| `degraded` | 3 | Completed with skipped preflight gates, a degraded local fleet, a deployment whose recorded process or route no longer holds, a fleet that differs from its fleet file, or a partial diagnostic bundle | `gates_skipped`, `collection_partial`, `fleet_differs` |
 | `error` | 4 | An operational failure or stage deadline interrupted completion, or no router controls the fleet | `permission_denied`, `engine_http_error`, `operation_failed`, `stage_timeout`, `apply_conflict`, `follow_timeout`, `no_controller` |
 | `interrupted` | 130 | The command received cancellation | `stage_cancelled`, `interrupted` |
 
@@ -37,7 +37,7 @@ Branch on `status`, the error `code`, and the stage recovery data in the error `
 | Field | Contract |
 | --- | --- |
 | `schema`, `schema_version` | `narwhal.command-result`, `1` |
-| `command`, `operation` | Installed command and selected operation, such as `narwhal` and `dev status` |
+| `command`, `operation` | Installed command and selected operation, such as `narwhal` and `deploy status` |
 | `status`, `exit_code` | Status and matching exit code from the status table |
 | `data` | Output of the selected operation |
 | `artifacts` | References with `kind`, absolute `path`, and a `state` of `created`, `updated`, `existing`, or `missing` |
@@ -47,12 +47,13 @@ Branch on `status`, the error `code`, and the stage recovery data in the error `
 
 | Operation | `data` |
 | --- | --- |
-| `narwhal dev` subcommands | `instance` and the returned lifecycle state |
+| `narwhal dev` subcommands | `run`, the run directory, and the result `ask`, `watch` or `demo` prints |
 | `narwhal deploy plan` | `run`, the run directory, `stages`, each with its `stage` instance, whether it `runs` and its `reasons`, and for a skipped stage the live facts `plan` could not observe without changing the target, as `unobserved`, `hosts`, the systemd problems of each host that has any, and `notes`, what the plan assumed, such as a restarted unit whose check only `run` performs |
 | `narwhal deploy run` | `run` and `run_id`, and `ran`, the stage instances that ran, or on failure `failed_stage` or `cancelled_stage`. The failure's error `context` holds `recovery`, the URL of its gate section. With `--trial`, `trial` holds the [trial result](deploy/07-Serve-and-Measure.md#running-the-initial-capacity-trial) of the last trial attempt: `passed`, `rates`, each with its `rate_rps`, `offered`, `within_candidate_limits`, `attainment`, `required_attainment`, `client_schedule_valid`, `ttft_s` and `tpot_s` percentiles, `passed`, `reconciled` and `control`, the `router`, `epoch` and `holder` that held control `before` and `after` the rate, `series`, each with its `series` and `passed`, `ring`, and the `failure` of a failed trial |
 | `narwhal deploy status` | `run`, `run_id`, `locked`, whether another runner held the run so nothing was recorded, `stages`, each with its `stage`, `status`, `attempt`, `evidence` directory, and a failed stage's `failure` and `recovery`, and `live`, each recorded process or route with its `key`, `stage`, `state` and `detail` |
 | `narwhal deploy down` | `run`, and `processes`, each with its `name`, `host` and whether it was `stopped`; an engine's entry adds `removed_exited`, the IDs of its exited containers that `down` removed, when there were any |
 | `narwhal deploy plan`, `run`, `status`, `down` with `--target kubernetes` | The fields above, and `fleet`, the `NarwhalFleet`'s `namespace`, `name`, `uid`, `generation`, `observed_generation`, `stage`, `engines`, `serving` and its `Ready`, `Reconciling`, `Stalled` and `Stopped` `conditions`. `plan` and `run` add `managers`, the field managers other than `narwhal-cli` that own the fleet's spec, and `run` adds `applied`. `run`, `status` and `down` add `evidence`, what the export Jobs copied: `files`, `jobs`, `too_large`, `unnamed` and `complete`, or the `error` that stopped them. `status` with a `--run` directory that does not exist reads only the fleet: `run`, `run_id` and `evidence` are null, `live` is empty, and each of `stages` holds its `stage`, its `status` and the `passed` and `total` instances from the fleet's stage condition and counts, with the condition's `message`, and a failed stage's `failure` and `recovery`. `run` holds no `ran`, and on a stall `failed_stage`. `down` adds `stopped` and `deleted`; `--delete` deletes only a fleet that stopped within `--timeout`. An `apply_conflict` error's `context.fields` lists each `field` and `manager`, and `follow_timeout` means the fleet was neither ready nor stalled, or not stopped, within `--timeout` |
+| `narwhal deploy init`, `plan`, `run`, `status`, `down` with `--target local` | `run`, the run directory, or for a `run` that ends `ready` its `run-*` directory. `init` adds `fleet`, `template`, `template_sha256` and `downloaded`. `plan` adds `fleet`, `instance`, whether `run` writes the instance again or reuses it, `stages` and `notes`. `run` adds `fleet`, `router`, `instance` and `downloaded`, or on failure `failed_stage`. `status` adds `state`, `generation`, the `run-*` directory of the fleet it reports, `run_id`, `stages`, `live` and the fleet's `problems`. `down` adds `stopped`, the processes it stopped |
 | `narwhal deploy discover` | `out`, the discovery directory, and `deployment_env`, the derived variables file |
 | `narwhal deploy access` | `logs`, the log directory, and `hosts`, each with its `id` and `roles` |
 | `narwhal deploy package`, `narwhal deploy install` | `run`, the package directory, and `hosts`, the packaged or installed host IDs |

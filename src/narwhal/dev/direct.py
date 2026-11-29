@@ -6,29 +6,21 @@ import copy
 import json
 import math
 import os
-import shutil
 import sys
 import tempfile
-import time
-import uuid
 from importlib import metadata
 from pathlib import Path
 from typing import Any
-
-import httpx
 
 from narwhal.backends import load as load_backend
 from narwhal.config.loading import load as load_fleet
 from narwhal.deployment.direct_start import DirectStart
 from narwhal.deployment.launch_engine.runtime import write_private
 
-from . import lifecycle
 from .template import _check_free_ports, _sha256
 
 HOST = "127.0.0.1"
-PROBE_TIMEOUT_S = 120.0
 MAX_THREADS = 8
-VERIFY_BODY = {"prompt": "The capital of France is", "max_tokens": 8, "temperature": 0}
 
 
 def _direct_start(spec: dict) -> DirectStart:
@@ -48,11 +40,6 @@ def _ports(spec: dict, count: int) -> tuple[dict[str, int], set[int]]:
     if len(used) != count + 1:
         raise ValueError(f"template ports collide at {router}")
     return ports, used
-
-
-def _pinned(spec: dict) -> dict:
-    # The sections a flag cannot change.
-    return {name: spec.get(name) for name in ("model", "runtime", "slo", "serving", "controller")}
 
 
 def _runtime(spec: dict) -> dict:
@@ -147,17 +134,15 @@ def materialize(
     output: Path,
     spec: dict,
     *,
-    existing: dict | None,
-    saved: dict | None,
     engine_binary: Path | None,
     model_path: Path | None,
     engine_count: int | None,
     port_base: int | None,
     accelerated: bool | None,
-    template_given: bool = False,
-    prepared: bool = False,
     recorded: dict | None = None,
 ) -> Path:
+    """Check the engine build, the model file, host memory and ports, then write a fresh
+    instance into `output`."""
     spec = copy.deepcopy(spec)
     if engine_count is not None:
         spec["allocation"]["engine_count"] = engine_count
@@ -165,41 +150,8 @@ def materialize(
         spec["ports"].update(router=port_base, engine_first=port_base + 1)
     count = spec["allocation"]["engine_count"]
     ports, used = _ports(spec, count)
-    if existing is not None:
-        conflicts = [
-            flag
-            for flag, changed in (
-                (
-                    "--engine-binary",
-                    engine_binary is not None
-                    and str(_binary(engine_binary)) != existing["engine_binary"],
-                ),
-                (
-                    "--model",
-                    model_path is not None
-                    and str(model_path.expanduser().absolute()) != existing["model_path"],
-                ),
-                (
-                    "--engine-count",
-                    engine_count is not None and count != existing["engine_count"],
-                ),
-                ("--port-base", port_base is not None and ports != existing["ports"]),
-                ("--no-accelerator", accelerated not in (None, existing["accelerated"])),
-                ("--template", template_given and _pinned(spec) != _pinned(saved or {})),
-            )
-            if changed
-        ]
-        if conflicts:
-            # setup records the engine build it downloaded; init records none.
-            command = "setup" if "engine_build" in existing else "init"
-            raise ValueError(
-                f"existing instance {output} conflicts with {', '.join(conflicts)}; "
-                f"create a fresh instance with narwhal dev {command} --instance <new-directory> "
-                "and the requested settings"
-            )
-        return output
     if engine_binary is None or model_path is None:
-        raise ValueError("this template requires --engine-binary and --model")
+        raise ValueError("this template requires an engine binary and a model file")
     binary = _binary(engine_binary)
     runtime = _runtime(spec)
     version = _direct_start(spec).check(binary, runtime)
@@ -241,13 +193,12 @@ def materialize(
         trial = Path(temporary) / "fleet.json"
         trial.write_text(json.dumps(fleet))
         load_fleet(trial)
-    output.mkdir(mode=0o700, exist_ok=prepared)
+    output.mkdir(mode=0o700, exist_ok=True)
     written: list[str] = []
     try:
         for name, document in (("template.json", spec), ("fleet.json", fleet)):
             write_private(output / name, json.dumps(document, indent=2) + "\n")
             written.append(name)
-        written.append("instance.json")
         instance = {
             "schema": "narwhal.dev-instance",
             "schema_version": 1,
@@ -267,50 +218,8 @@ def materialize(
         }
         write_private(output / "instance.json", json.dumps(instance, indent=2) + "\n")
     except BaseException:
-        if prepared:
-            # write_private refuses a file that exists, so each of these is this call's own.
-            for name in written:
-                (output / name).unlink(missing_ok=True)
-        else:
-            shutil.rmtree(output, ignore_errors=True)
+        # write_private refuses a file that exists, so each of these is this call's own.
+        for name in written:
+            (output / name).unlink(missing_ok=True)
         raise
     return output
-
-
-def verify(root: Path, config: dict) -> dict:
-    with lifecycle.locked(root):
-        state = lifecycle._read_state(root)
-        if state["phase"] not in {"launched", "ready", "degraded"}:
-            raise ValueError("dev verify requires a launched instance")
-        run = Path(state["run"])
-        state["phase"] = "degraded" if state.get("verification_failure") else "launched"
-        state.pop("verification", None)
-        lifecycle.write(root / "lifecycle.json", state)
-        evidence = run / f"verify-{uuid.uuid4().hex[:12]}"
-        evidence.mkdir(mode=0o700)
-        try:
-            fleet = lifecycle.read(run / "fleet.json")
-            started = time.monotonic()
-            with httpx.Client(timeout=PROBE_TIMEOUT_S, trust_env=False) as client:
-                client.get(config["router_url"] + "/ready").raise_for_status()
-                reply = client.post(
-                    config["router_url"] + "/v1/completions",
-                    json={"model": fleet["model"], **VERIFY_BODY},
-                )
-                reply.raise_for_status()
-            choices = reply.json().get("choices")
-            text = choices[0].get("text") if isinstance(choices, list) and choices else None
-            if not isinstance(text, str) or not text.strip():
-                raise ValueError("the routed request returned no text")
-            record = {"reply": text, "seconds": time.monotonic() - started, "time": time.time()}
-            lifecycle.write(evidence / "routed.json", record)
-        except BaseException as error:
-            state["verification_failure"] = {"reason": str(error)}
-            state.update(phase="degraded", failed_verification=str(evidence))
-            lifecycle.write(root / "lifecycle.json", state)
-            raise
-        state.pop("verification_failure", None)
-        state.pop("failed_verification", None)
-        state.update(phase="ready", verification=str(evidence))
-        lifecycle.write(root / "lifecycle.json", state)
-    return {**lifecycle.status(root), "reply": text}

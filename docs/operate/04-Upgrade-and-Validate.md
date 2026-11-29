@@ -152,6 +152,30 @@ This release removes the fleet control service, its console and its configuratio
 | `NARWHAL_CONTROL_METRICS_URL`, `NARWHAL_CONTROL_CONSOLE_URL` and `NARWHAL_CONTROL_TOKEN` | None. `make observe` ignores them, and `narwhal deploy plan` refuses them in the environment |
 | `GF_SECURITY_ALLOW_EMBEDDING` in the monitoring stack and the chart's Grafana | None. Nothing embeds the dashboards in frames, so Grafana again refuses to render in one |
 
+## Moving a dev instance to the local target
+
+A workstation's fleet now runs through `narwhal deploy` with `--target local`, from a fleet file, on the same stages as before with `verify` as the last one. This is a breaking change: `narwhal dev setup`, `init`, `up`, `verify`, `status` and `down` print the command that replaces them and exit 2, and `--instance` gives way to `--run`. `narwhal dev ask`, `watch` and `demo` stay, and `narwhal dev demo` still sets up, starts and exercises the fleet in one step.
+
+| Retired | Replacement |
+| --- | --- |
+| `narwhal dev setup [--model-name M] [--accelerator A] [--engine-count N] [--port-base P]` | `narwhal deploy init --target local [--template T] [--accelerator A] [--engine-count N] [--port-base P]`, which writes `runs/dev/fleet.yaml` and downloads the pinned files |
+| `narwhal dev init --template T` and its options | `narwhal deploy init --target local --template T`, with each option as a [`spec.local` field](../cli/Dev.md#the-fleet-file): `--gpu` or `--gpus` as `gpus`, `--model` as `model`, `--model-dir` as `tokenizerDir`, `--interface` as `interface`, the memory options as `memory`, `--engine-binary` as `engineBinary`, and `--no-accelerator` as `accelerator: none` |
+| `narwhal dev up [--alongside]` | `narwhal deploy run --target local [--alongside]`, which ends `ready` |
+| `narwhal dev verify` | The `verify` stage of `narwhal deploy run --target local`, which a later run skips while the verified router runs and answers `/ready` |
+| `narwhal dev status` | `narwhal deploy status --target local`, with the same five states beside the stage table |
+| `narwhal dev down`, `down --remove` | `narwhal deploy down --target local`, `--delete` |
+| `--instance DIR` | `--run DIR`, default `runs/dev`, on `narwhal deploy` and on `narwhal dev ask`, `watch` and `demo` |
+| `python -m tools.measurement.dev_cycle --instance DIR` | `python -m tools.measurement.dev_cycle --run DIR` |
+| A fresh `--instance` directory to change a setting | Edit `fleet.yaml`, run `narwhal deploy down --target local`, then `narwhal deploy run --target local`, which writes the instance again and reruns every stage |
+
+A failed `verify` now fails the run: `run` exits 1, the engines and router keep running, and the next `run` resumes at `verify`. Its evidence is in the stage's attempt directory, and `lifecycle.json` no longer records `verification_failure`.
+
+To move a 0.13.0 instance, install the new release in the environment that ran `setup` or `init`, then:
+
+1. Stop its fleet with `narwhal deploy down --target local --run runs/dev`. It also stops the engines of a fleet that 0.13.0 started, which 0.13.0 recorded only in `run/engine-*/native-process.json`.
+2. Write the fleet file into the same directory with `narwhal deploy init --target local --run runs/dev`, giving the template and the settings the instance had. A 0.13.0 instance from `init` that served a model outside the Hugging Face cache needs `spec.local.model` and `spec.local.tokenizerDir` set to those paths.
+3. Run `narwhal deploy run --target local --run runs/dev`. It reuses the downloads in `assets` whose SHA-256 matches, writes the instance again from the fleet file, and starts a new run directory.
+
 ## Upgrading from 0.13.0
 
 A 0.13.0 fleet cannot be upgraded in place. This release removes `tools/deployment/`, the inline gate scripts and the router host's tools checkout, refuses the launch directories 0.13.0 prepared, and its routers refuse to start without a control token. Redeploy the fleet with `narwhal deploy` in one maintenance window:
@@ -176,7 +200,7 @@ To roll back, run `narwhal deploy down` and start the fleet from the rollback se
 
 On Kubernetes, the 0.13.0 chart's Helm-driven path and shared-volume lease are replaced by the [NarwhalFleet](../deploy/Kubernetes.md) controller and a Lease. The chart refuses the old values by name. Delete router volumes an older image wrote, so the pair starts cold.
 
-For `narwhal dev`, install the new release in the environment that ran `setup`, run `narwhal dev down`, then `narwhal dev up`. `down` also stops the engines of a fleet that 0.13.0 started, which 0.13.0 recorded only in `run/engine-*/native-process.json`. The instance and its downloads carry over. `up` writes `router-token` once, and keeps stage logs, launch directories, profiles and slot files under `launch/stages/` in the run directory. A failed `up` now leaves the processes of the stages that passed running and reports `failed`; run `down` before `setup` or an `up` that changes the instance.
+For a workstation's fleet, follow [Moving a dev instance to the local target](#moving-a-dev-instance-to-the-local-target). A run keeps stage logs, launch directories, profiles and slot files under `launch/stages/` in its run directory, and writes `router-token` once. A failed run leaves the processes of the stages that passed running and reports `failed`.
 
 A wheel built from a source checkout before its release carries the version of the last release, so `pip install --upgrade` over that release keeps the old code. Test such a wheel with `pip install --force-reinstall --no-deps <wheel>`.
 

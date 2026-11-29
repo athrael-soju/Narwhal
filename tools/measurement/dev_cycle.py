@@ -159,11 +159,13 @@ async def replay(client, out, instance, template):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--instance", type=Path, default=Path("runs/dev"))
+    parser.add_argument(
+        "--run", type=Path, default=Path("runs/dev"), help="the fleet's run directory"
+    )
     parser.add_argument("--out", type=Path, help="Fresh directory for the replay records")
     parser.add_argument("--dry-run", action="store_true", help="Check and print the saved recipe")
     args = parser.parse_args(argv)
-    root = args.instance.expanduser().resolve()
+    root = args.run.expanduser().resolve()
     out = (args.out or root / f"cycle-{uuid.uuid4().hex[:12]}").resolve()
     try:
         instance, template = plan(root)

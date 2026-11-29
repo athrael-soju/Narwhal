@@ -102,6 +102,8 @@ class DocFleetExampleTests(unittest.TestCase):
         cls.ssh_spec = dict(
             crd_schema._json_schema(copy.deepcopy(fleet_resource.SCHEMA["properties"]["spec"]))
         )
+        # A fleet file for this workstation holds spec.local, which the CRD does not hold.
+        cls.local_spec = dict(crd_schema._json_schema(copy.deepcopy(fleet_resource.LOCAL_SPEC)))
         cls.values = json.loads(crd_schema.chart_values_schema())
         # The pages install the released chart, whose default images.narwhal the release stamps.
         released = release_artifacts.stamp_values(
@@ -122,9 +124,9 @@ class DocFleetExampleTests(unittest.TestCase):
                 if document.get("kind") == fleet_resource.KIND:
                     spec = document.get("spec")
                     ssh = isinstance(spec, dict) and "ssh" in spec
-                    cls.found.append(
-                        (name, "manifest", document, cls.ssh_spec if ssh else cls.spec)
-                    )
+                    local = isinstance(spec, dict) and "local" in spec
+                    schema = cls.local_spec if local else cls.ssh_spec if ssh else cls.spec
+                    cls.found.append((name, "manifest", document, schema))
                 elif "fleet" in document and set(document) <= set(cls.values["properties"]):
                     cls.found.append((name, "values", document, cls.values))
                 elif document and set(document) <= set(engines["properties"]):

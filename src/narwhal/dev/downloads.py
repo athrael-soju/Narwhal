@@ -1,12 +1,15 @@
-"""Download a direct template's pinned engine build and model file, then initialize the instance."""
+"""Download the files a dev template pins: the build of an engine that starts directly, the
+model file or checkpoint, and the tokenizer files, each checked against its SHA-256.
+
+`narwhal deploy run --target local` reaches here through `target.prepare` until a fetch stage
+downloads them.
+"""
 
 from __future__ import annotations
 
-import copy
 import hashlib
 import http.client
 import json
-import os
 import platform
 import shutil
 import sys
@@ -16,9 +19,6 @@ from collections.abc import Callable
 from importlib import resources
 from pathlib import Path
 
-from narwhal.deployment.launch_engine.runtime import write_private
-
-from . import lifecycle, template
 from .template import starts_directly
 
 AUTO = "auto"
@@ -26,9 +26,6 @@ NO_ACCELERATOR = "none"
 MODEL_URL = "https://huggingface.co/{repository}/resolve/{revision}/{filename}"
 FETCH_TIMEOUT_S = 60
 BLOCK = 1024 * 1024
-INSTANCE_FILES = ("template.json", "fleet.json", "instance.json")
-# Holds the instance's files while new settings replace them.
-PREVIOUS = "previous.json"
 Fetch = Callable[[str, Path], None]
 
 
@@ -60,9 +57,9 @@ def _sha256(path: Path) -> str:
 def fetch(url: str, path: Path) -> None:
     """Download `url` to `path`, reporting progress on stderr."""
     if not url.startswith("https://"):
-        raise ValueError(f"setup downloads over https only: {url}")
+        raise ValueError(f"narwhal downloads pinned files over https only: {url}")
     request = urllib.request.Request(  # noqa: S310 - https only, checked above
-        url, headers={"User-Agent": "narwhal-dev-setup"}
+        url, headers={"User-Agent": "narwhal-dev-download"}
     )
     partial = path.with_name(path.name + ".part")
     try:
@@ -168,138 +165,49 @@ def _engine(engine: dict, name: str, assets: Path, get: Fetch) -> tuple[Path, li
     return binary, downloaded
 
 
-def _restore(root: Path) -> None:
-    held = root / PREVIOUS
-    for name, content in json.loads(held.read_text()).items():
-        (root / name).unlink(missing_ok=True)
-        write_private(root / name, content)
-    held.unlink()
+def hub_snapshot(repository: str, revision: str) -> Path:
+    """The Hugging Face cache's snapshot directory of `repository` at `revision`."""
+    hub = Path.home() / ".cache/huggingface/hub"
+    return hub / ("models--" + repository.replace("/", "--")) / "snapshots" / revision
 
 
-def run(
-    root: Path,
-    *,
-    model: str | None = None,
-    accelerator: str | None = None,
-    engine_count: int | None = None,
-    port_base: int | None = None,
-    get: Fetch = fetch,
-) -> dict:
+def pinned_tree(
+    repository: str, revision: str, files: dict[str, str], assets: Path, get: Fetch
+) -> tuple[Path, list[str]]:
+    """A directory that holds `files`, each matching its SHA-256: the Hugging Face cache's
+    snapshot when it holds them all, else a directory under `assets` they are downloaded to."""
+    cached = hub_snapshot(repository, revision)
+    if all(
+        (cached / name).is_file() and _sha256(cached / name) == sha for name, sha in files.items()
+    ):
+        return cached, []
+    directory = assets / f"{repository.replace('/', '--')}-{revision}"
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    downloaded = []
+    for name, sha256 in files.items():
+        url = MODEL_URL.format(repository=repository, revision=revision, filename=name)
+        if _asset(url, directory / name, sha256, get):
+            downloaded.append(name)
+    return directory, downloaded
+
+
+def direct_engine(
+    spec: dict, accelerator: str | None, assets: Path, get: Fetch = fetch
+) -> tuple[str, Path, list[str]]:
+    """The engine build `accelerator` selects, its server binary, and what was downloaded."""
     if not sys.platform.startswith("linux"):
-        raise ValueError("narwhal dev setup runs on Linux, and on Windows under WSL2")
+        raise ValueError("the local target runs on Linux, and on Windows under WSL2")
     if not hasattr(tarfile, "data_filter"):
-        raise ValueError("narwhal dev setup requires Python 3.11.4 or later")
-    root = root.expanduser().resolve()
-    settings = (model, accelerator, engine_count, port_base, get)
-    if (root / "instance.json").is_file() or (root / PREVIOUS).is_file():
-        # up reads the instance's files under this lock.
-        with lifecycle.locked(root):
-            if (root / PREVIOUS).is_file():
-                _running(root)
-                # An interrupted change left the instance's files here.
-                _restore(root)
-            return _configure(root, *settings)
-    return _configure(root, *settings)
+        raise ValueError("the local target requires Python 3.11.4 or later")
+    build = _build(spec["engine"], accelerator or AUTO)
+    binary, downloaded = _engine(spec["engine"], build, assets, get)
+    return build, binary, downloaded
 
 
-def _running(root: Path) -> None:
-    state = root / "lifecycle.json"
-    if state.is_file() and json.loads(state.read_text()).get("phase") != "stopped":
-        raise ValueError(
-            f"run narwhal dev down --instance {root} before changing the instance's settings"
-        )
-
-
-def _configure(
-    root: Path,
-    model: str | None,
-    accelerator: str | None,
-    engine_count: int | None,
-    port_base: int | None,
-    get: Fetch,
-) -> dict:
-    installed = templates()
-    previous: dict[str, str] = {}
-    saved = None
-    if (root / "instance.json").is_file():
-        existing = json.loads((root / "instance.json").read_text())
-        if "engine_build" not in existing:
-            raise ValueError(f"existing instance {root} was initialized by narwhal dev init")
-        saved = json.loads((root / "template.json").read_text())
-        served = saved["model"]["served_name"].lower()
-        # An option left out keeps the instance's value.
-        model = model or served
-        if accelerator == AUTO:
-            accelerator = _build(saved["engine"], AUTO)
-        accelerator = accelerator or existing["engine_build"]
-        if engine_count is None:
-            engine_count = existing["engine_count"]
-        ports = existing["ports"]
-        if (
-            model == served
-            and accelerator == existing["engine_build"]
-            and engine_count == existing["engine_count"]
-            and (port_base is None or (port_base, port_base + 1) == tuple(ports.values()))
-        ):
-            return {"status": "reused", "instance": str(root)}
-        _running(root)
-        previous = {name: (root / name).read_text() for name in INSTANCE_FILES}
-        if model != served:
-            saved = None
-    elif root.exists() and any(entry.name != "assets" for entry in root.iterdir()):
-        raise ValueError(f"{root} holds other files; name an empty or new instance directory")
-    if not installed:
-        raise ValueError("no template that starts its engines directly is installed")
-    if saved is None and model is not None and model not in installed:
-        raise ValueError(
-            f"no installed template serves {model}; choose from {', '.join(installed)}"
-        )
-    if saved is not None:
-        # The instance's own template carries its pins and ports through a change.
-        spec = saved
-    else:
-        spec = copy.deepcopy(installed[model or next(iter(installed))])
-        if previous and port_base is None:
-            spec["ports"] = dict(ports)
-    engine = spec["engine"]
-    build = _build(engine, accelerator or AUTO)
-    assets = root / "assets"
-    root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    assets.mkdir(exist_ok=True)
-    binary, downloaded = _engine(engine, build, assets, get)
+def direct_model(spec: dict, assets: Path, get: Fetch = fetch) -> tuple[Path, list[str]]:
+    """The pinned GGUF file of a template that starts its engines directly, under `assets`."""
     pinned = spec["model"]
-    model_file = assets / pinned["filename"]
-    if _asset(MODEL_URL.format(**pinned), model_file, pinned["sha256"], get):
-        downloaded.append(pinned["filename"])
-    # The instance's files give way to the new settings and return if a check refuses them.
-    if previous:
-        (root / f"{PREVIOUS}.new").unlink(missing_ok=True)
-        write_private(root / f"{PREVIOUS}.new", json.dumps(previous))
-        os.replace(root / f"{PREVIOUS}.new", root / PREVIOUS)
-    for name in previous:
-        (root / name).unlink()
-    try:
-        template.materialize(
-            root,
-            template=spec,
-            engine_binary=binary,
-            model_path=model_file,
-            engine_count=engine_count,
-            port_base=port_base,
-            accelerated=build != NO_ACCELERATOR,
-            prepared=True,
-            recorded={"engine_build": build},
-        )
-    except BaseException:
-        if previous:
-            _restore(root)
-        raise
-    (root / PREVIOUS).unlink(missing_ok=True)
-    return {
-        "status": "reconfigured" if previous else "initialized",
-        "instance": str(root),
-        "model": pinned["served_name"],
-        "engine_build": build,
-        "engines": spec["allocation"]["engine_count"] if engine_count is None else engine_count,
-        "downloaded": downloaded,
-    }
+    path = assets / pinned["filename"]
+    return path, [pinned["filename"]] if _asset(
+        MODEL_URL.format(**pinned), path, pinned["sha256"], get
+    ) else []

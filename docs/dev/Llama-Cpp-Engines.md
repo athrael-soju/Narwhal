@@ -4,33 +4,33 @@ description: How Narwhal runs llama.cpp engines in a development fleet, with the
 
 # llama.cpp engines
 
-The `llamacpp` backend routes requests over `llama-server` processes. `narwhal dev` starts them directly from a template with `"start": "direct"`, [the quick start](Quick-Start.md) covers the commands, and the [`narwhal dev` reference](../cli/Dev.md) lists their options. The backend serves development fleets on one host. A [deployed fleet](../Deploy.md) uses vLLM, SGLang or TensorRT-LLM.
+The `llamacpp` backend routes requests over `llama-server` processes. `narwhal deploy run --target local` starts them directly from a template with `"start": "direct"`, [the quick start](Quick-Start.md) covers the commands, and the [`narwhal dev` reference](../cli/Dev.md) lists their options and fleet file fields. The backend serves development fleets on one host. A [deployed fleet](../Deploy.md) uses vLLM, SGLang or TensorRT-LLM.
 
 ## Templates
 
 Narwhal installs two templates that start llama.cpp engines:
 
-| Template | Model | Engines | Host memory `setup` and `init` require for each engine on the CPU |
+| Template | Model | Engines | Host memory `run` requires for each engine on the CPU |
 | --- | --- | --- | --- |
-| `direct-ernie45-03b-v1.json`, the default of `setup` | ERNIE-4.5-0.3B Q4_K_M GGUF | 4 | 450 MiB |
+| `direct-ernie45-03b-v1.json`, the default of `init` | ERNIE-4.5-0.3B Q4_K_M GGUF | 4 | 450 MiB |
 | `direct-qwen35-08b-v1.json` | Qwen3.5-0.8B Q4_K_M GGUF | 4 | 700 MiB |
 
-`narwhal dev setup --model-name` selects one by the model it serves. `narwhal dev init --template PATH --engine-binary PATH --model PATH` initializes an instance from files already on the host.
+`narwhal deploy init --target local --template` selects one by file name, and `narwhal dev demo --model-name` by the model it serves. To run from files already on the host, set `spec.local.engineBinary` and `spec.local.model` in the fleet file.
 
 | Field | Meaning |
 | --- | --- |
 | `schema`, `schema_version` | `narwhal.dev-template` and `1`. |
 | `start` | `direct` for engines that start as plain processes. |
-| `setup_default` | `true` on the template `setup` uses when `--model-name` is omitted. |
-| `model.repository`, `model.revision`, `model.filename`, `model.sha256` | The model file `setup` downloads and the checksum `setup`, `init` and `up` require. |
+| `setup_default` | `true` on the template `init` uses when `--template` is omitted, and `demo` when `--model-name` is. |
+| `model.repository`, `model.revision`, `model.filename`, `model.sha256` | The model file `init` downloads and the checksum `init` and `run` require. |
 | `model.served_name` | The model name the router and the engines serve. |
 | `engine.url`, `engine.binary` | The download URL pattern of an engine archive, with `{name}` for the archive's name, and the server's file name inside it. |
-| `engine.builds` | The archives and checksums of each engine build by machine type. The keys are the values of `--accelerator`, and `none` is the CPU build. `detect` lists the paths whose presence selects the build under `--accelerator auto`. The installed templates pin `none`, `cuda12` for CUDA 12.8 and `cuda` for CUDA 13.5, and `auto` selects `cuda12` on a host with an NVIDIA driver. |
+| `engine.builds` | The archives and checksums of each engine build by machine type. The keys are the values of `spec.local.accelerator`, and `none` is the CPU build. `detect` lists the paths whose presence selects the build under `auto`. The installed templates pin `none`, `cuda12` for CUDA 12.8 and `cuda` for CUDA 13.5, and `auto` selects `cuda12` on a host with an NVIDIA driver. |
 | `runtime.backend` | `llamacpp`. |
 | `runtime.build` | The llama.cpp build number the server must report. |
 | `runtime.slots` | Requests one engine serves at once. |
 | `runtime.context_tokens` | Context tokens of each slot. |
-| `runtime.memory_mib` | Available host memory required for each engine by `setup` with the `none` build and by `init` with `--no-accelerator`. |
+| `runtime.memory_mib` | Available host memory that `run` requires for each engine with the `none` build, or with `spec.local.accelerator: none` and an `engineBinary`. |
 | `runtime.extra_args` | Further `llama-server` arguments. |
 | `request` | Optional fields `narwhal dev ask` adds to each request body. The Qwen3.5-0.8B template turns that model's reasoning output off. |
 | `allocation.engine_count`, `ports`, `slo`, `controller` | The engine count, the router and first engine port, and the router's [SLO and role-control settings](../configuration/02-Serving-and-Role-Control.md). |
@@ -38,7 +38,7 @@ Narwhal installs two templates that start llama.cpp engines:
 
 ## Engine command line
 
-`up` starts each engine with these `llama-server` arguments:
+`run` starts each engine with these `llama-server` arguments:
 
 | Argument | Value |
 | --- | --- |
@@ -47,7 +47,7 @@ Narwhal installs two templates that start llama.cpp engines:
 | `--parallel` | `runtime.slots` |
 | `--ctx-size` | `runtime.context_tokens` times `runtime.slots`, which the server divides among its slots |
 | `--threads` | The CPUs the process may use less one, divided among the engines and rounded down, from 1 to 8. A container's CPU quota (cgroup v1 or v2) caps the CPUs, rounded up, so engines in a `docker run --cpus` container or a Kubernetes pod with a CPU limit do not oversubscribe it |
-| `--n-gpu-layers` | `all`, or `0` with `--no-accelerator` or the CPU build |
+| `--n-gpu-layers` | `all`, or `0` with the CPU build or `spec.local.accelerator: none` |
 | `--cache-ram` | `0`, which turns off the server's host prompt cache |
 | `--slot-save-path` | The `slot-files` directory in the run's `engine-start` attempt directory, shared by every engine |
 | `--metrics`, `--slots`, `--no-webui` | Set |
@@ -64,7 +64,7 @@ One `llama-server` process serves both roles, so a role switch changes the route
 
 ## Profiles
 
-`up` writes each engine a [nominal profile](../telemetry/02-Profiles.md#nominal-profiles). It sends every engine `runtime.slots` requests of about a hundred prompt tokens and sixteen output tokens concurrently, so each engine is measured while its neighbours on the shared device serve. An engine's profile holds the mean prefill time per token and the mean token interval of its replies, the context of all its slots as KV capacity, and `runtime.slots` as the request limit.
+`run` writes each engine a [nominal profile](../telemetry/02-Profiles.md#nominal-profiles). It sends every engine `runtime.slots` requests of about a hundred prompt tokens and sixteen output tokens concurrently, so each engine is measured while its neighbours on the shared device serve. An engine's profile holds the mean prefill time per token and the mean token interval of its replies, the context of all its slots as KV capacity, and `runtime.slots` as the request limit.
 
 ## Token counts and metrics
 

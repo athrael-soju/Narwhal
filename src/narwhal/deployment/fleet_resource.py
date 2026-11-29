@@ -1111,6 +1111,92 @@ _SSH = _object(
     ],
 )
 
+# One workstation: `narwhal deploy --target local` reads spec.local. The CRD does not hold it,
+# since no cluster runs a workstation's fleet; `LOCAL_SPEC` is what that target checks.
+LOCAL = _object(
+    "A fleet on one workstation, from a dev template that pins the model, the runtime, the "
+    "memory budget and the ports. Each field but template overrides the template",
+    {
+        "template": _string(
+            "The dev template: an installed template's file name, such as "
+            "direct-ernie45-03b-v1.json, or a template file's path, relative to the fleet file",
+            1024,
+            min_length=1,
+            pattern=_PATH,
+        ),
+        "templateSha256": _string(
+            "The template file's SHA-256, which init writes; plan and run refuse a template "
+            "that differs",
+            64,
+            pattern=_SHA256,
+        ),
+        "engineCount": _integer("Engines; the template's own count by default", 2, 8),
+        "portBase": _integer(
+            "The router's port. Engine HTTP ports start at +1, and for engines the template "
+            "launches attestation ports at +101 and KV side-channel ports at +201",
+            1,
+            65535,
+        ),
+        "accelerator": _string(
+            "For a template that starts its engines directly, the engine build: auto selects "
+            "by the host's devices, none keeps the model on the CPU, and another value names a "
+            "build the template pins. Default auto",
+            32,
+            pattern=r"^[a-z0-9][a-z0-9_.-]*$",
+        ),
+        "engineBinary": _path(
+            "For a template that starts its engines directly, an engine server executable of "
+            "the pinned build, in place of the one run downloads"
+        ),
+        "model": _path(
+            "The model on the workstation, matching the template's checksums: a GGUF file, or "
+            "a checkpoint directory. Default: the Hugging Face cache's copy, or one run downloads"
+        ),
+        "tokenizerDir": _path(
+            "For a template that launches its engines, the directory with the tokenizer files "
+            "and config.json. Default: the Hugging Face cache's copy, or one run downloads"
+        ),
+        "gpus": _array(
+            "For a template that launches its engines, physical GPU UUIDs. One entry is the GPU "
+            "every engine shares; with several, engine n runs on the nth. Default: the only GPU "
+            "nvidia-smi lists",
+            _string("A GPU UUID", 128, pattern=r"^GPU-[0-9A-Za-z-]+$"),
+            8,
+            min_items=1,
+        ),
+        "interface": _string(
+            "For a template that launches its engines, the KV transfer interface. Default eth0",
+            15,
+            pattern=_FABRIC_INTERFACE,
+        ),
+        "memory": _object(
+            "For a template that launches its engines, each engine's GPU memory and the memory "
+            "the engines on one GPU may take: in MiB, or as fractions of the GPU's memory",
+            {
+                "engineMiB": _integer("Each engine's GPU memory in MiB", 1, 2**31 - 1),
+                "deviceMiB": _integer("The GPU memory the engines on one GPU take", 1, 2**31 - 1),
+                "engineFraction": _decimal("Each engine's fraction of the GPU's memory"),
+                "deviceFraction": _decimal("The fraction the engines on one GPU take"),
+            },
+        ),
+    },
+    required=["template"],
+)
+# The spec fields the local target reads: spec.local, and the fields it lets override the
+# template's own.
+LOCAL_SPEC = _object(
+    "The inputs of a fleet on one workstation",
+    {
+        "local": LOCAL,
+        "slo": _SLO,
+        "controller": router_settings.schema("controller", "The router's role controller"),
+        "serving": router_settings.schema("serving", "The router's admission and queue"),
+        "recovery": router_settings.schema("recovery", "How the router ejects and readmits"),
+        "profiling": _PROFILING,
+    },
+    required=["local"],
+)
+
 # The fields a fleet needs on Kubernetes besides those the schema requires everywhere. The API
 # server checks them, as CEL rules of spec; the SSH target does not read them.
 KUBERNETES_REQUIRED = (
