@@ -2325,11 +2325,11 @@ class KubernetesDeployment:
 
         A Job of the name the attempt recorded no uid for is deleted with its uid as
         precondition and the Job created again, unless this call's own create may have made
-        it, when a reply was lost: one the fleet controls whose spec digest matches is then
-        the one it made. So is a Job the fleet controls with another digest, which another run
-        directory, a replay that took another path or an older Narwhal made, and one already
-        being deleted is waited out. One another owner controls is refused, as its log is not
-        this gate's.
+        it, when a reply was lost and the read that followed found the Job: one the fleet
+        controls whose spec digest matches is then the one it made. So is a Job the fleet
+        controls with another digest, which another run directory, a replay that took another
+        path or an older Narwhal made, and one already being deleted is waited out. One another
+        owner controls is refused, as its log is not this gate's.
         """
         name = job["metadata"]["name"]
         self._uids.pop(name, None)
@@ -2343,6 +2343,9 @@ class KubernetesDeployment:
                 if live is None:
                     if isinstance(error, Conflict) or attempt + 1 == WRITE_TRIES:
                         raise
+                    # The lost create made nothing, so a Job of the name found later is
+                    # another client's, whatever owner and digest it copied.
+                    unknown = False
                     continue
                 if not controlled(self.owner(), live):
                     raise ValueError(

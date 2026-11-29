@@ -444,6 +444,23 @@ class LocalRunTests(LocalFleet):
             ["fleet-secrets.yaml", target.FLEET_FILE, "notes"],
         )
 
+    def test_down_delete_removes_a_run_directory_whose_first_run_failed_before_preparing(self):
+        self.write()
+        # The failed run took the lifecycle lock and prepared no instance.
+        with lifecycle.locked(self.run_dir):
+            pass
+        code, result = self.deploy("down", "--delete")
+        self.assertEqual(code, 0, result)
+        self.assertFalse(self.run_dir.exists())
+
+    def test_down_delete_refuses_a_lock_that_is_no_regular_file(self):
+        self.write()
+        (self.run_dir / "lifecycle.lock").mkdir()
+        code, result = self.deploy("down", "--delete")
+        self.assertEqual(code, 4, result)
+        self.assertIn("holds lifecycle.lock, which", result["errors"][0]["message"])
+        self.assertTrue((self.run_dir / "lifecycle.lock").is_dir())
+
     def test_down_delete_refuses_a_prepared_directory_with_another_targets_fleet_file(self):
         ssh = fleet_fixtures.fleet()
         ssh["spec"]["ssh"] = fleet_fixtures.ssh_section()

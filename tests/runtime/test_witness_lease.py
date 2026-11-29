@@ -27,10 +27,13 @@ from narwhal.runtime.witness import (
     NONCE_HEADER,
     SIGNATURE_HEADER,
     SIGNATURE_WINDOW_S,
+    STARTED_FIELD,
+    STARTED_REFUSAL,
     TIME_HEADER,
     Gate,
     StateFile,
     Witness,
+    answer_signature,
     respond,
     signed_headers,
 )
@@ -155,10 +158,7 @@ class Pair:
         self.witness_clock = HostClock(self.real, *clocks["W"][:2])
         wall = clocks["W"][2] if len(clocks["W"]) > 2 else 0.0
         self.gate_clock = HostClock(self.real, 1.7e9 + wall, clocks["W"][1])
-        # The witness has run for a minute before the routers start.
-        self.real.now = -60.0
         self.gate = Gate(CONTROL_TOKEN, self.gate_clock)
-        self.real.now = 0.0
         self.state = StateFile(directory / "witness.json")
         self.state.save({"epoch": 0, "holder": "", "ttl_s": 0.0, "released": True})
         self.witness: Witness | None = Witness(self.state, clock=self.witness_clock)
@@ -330,6 +330,48 @@ class CaseTableTests(unittest.TestCase):
         pair.run(30.0)
         self.assertTrue(pair.a.serving())
         self.assertIsNone(pair.b.first_valid)
+
+    def test_a_restarted_witness_keeps_a_primary_whose_clock_runs_behind(self):
+        # A's wall clock reads 4.5 s behind the witness's, longer than A's deadline allows
+        # without a renewal: the witness's signed refusal names its start, and A signs from it.
+        pair = Pair(self.directory, clocks={"A": (0.0, 1.0, -4.5)})
+        # The witness ran for a minute before the routers started, so only the restart counts.
+        pair.real.now = -60.0
+        pair.gate = Gate(CONTROL_TOKEN, pair.gate_clock)
+        pair.real.now = 0.0
+        pair.start()
+        pair.run(3.0)
+        pair.stop_witness()
+        pair.run(0.5)
+        pair.start_witness()
+        pair.run(30.0)
+        self.assertTrue(pair.a.serving(), pair.events)
+        self.assertIsNone(pair.b.first_valid)
+        assert pair.witness is not None
+        self.assertGreaterEqual(pair.witness.requests[("renew", "granted")], 25)
+
+    def test_a_start_past_the_window_does_not_move_the_routers_stamp(self):
+        pair = Pair(self.directory)
+        lease = pair.a.lease
+        refusal = {"error": STARTED_REFUSAL, STARTED_FIELD: pair.gate_clock() + 3600}
+
+        def refuse(request: httpx.Request) -> httpx.Response:
+            payload = json.dumps(refusal).encode()
+            nonce = request.headers[NONCE_HEADER]
+            signature = answer_signature(CONTROL_TOKEN, 401, payload, nonce)
+            return httpx.Response(401, content=payload, headers={SIGNATURE_HEADER: signature})
+
+        lease._client._transport = httpx.MockTransport(refuse)
+        with self.assertRaisesRegex(LeaseError, "signed before the witness started"):
+            lease.claim()
+        self.assertEqual(lease._stamp_floor, 0.0)
+        # An unsigned refusal is not believed at all.
+        lease._client._transport = httpx.MockTransport(
+            lambda request: httpx.Response(401, json=refusal)
+        )
+        with self.assertRaisesRegex(LeaseError, "no signature of this request"):
+            lease.claim()
+        self.assertEqual(lease._stamp_floor, 0.0)
 
     def test_a_witness_restarted_after_the_deadline_hands_over_after_one_ttl(self):
         pair = self.pair()

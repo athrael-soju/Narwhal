@@ -1256,6 +1256,38 @@ class NodeLossTests(KubernetesTest):
 class AdoptionTests(KubernetesTest):
     """A runner that ends mid-Job and starts again adopts the Job, and never runs it twice."""
 
+    def test_a_job_made_under_the_name_after_a_lost_create_is_not_adopted(self):
+        deployment = self.deployment()
+        cluster = self.rig.cluster(self.rig.env, self.root / "logs")
+        gate = objects.GateJob(
+            name="probe",
+            kind="fabric-probe",
+            command=["ip"],
+            deadline_seconds=1,
+            keep="deploy/x/jobs/probe",
+            node="gpu-a",
+        )
+        job = kubernetes_target.stamp(objects.job(deployment.fleet(), gate), None)
+        # The create is refused before it lands, with no Retry-After, so its outcome is unknown.
+        self.rig.store.fail("create", JOB, name="probe", code=503)
+        copies: list[dict] = []
+        read = cluster.get
+
+        def get(kind, name):
+            found = read(kind, name)
+            if kind.kind == "Job" and found is None and not copies:
+                # Then another client makes the name, copying the owner and the digest.
+                copies.append(cluster.create(kind, copy.deepcopy(job)))
+            return found
+
+        with patch.object(cluster, "get", get):
+            self.assertFalse(deployment.create_job(cluster, job))
+        [copied] = copies
+        live = self.rig.store.get(JOB, NAMESPACE, "probe")
+        self.assertNotEqual(live["metadata"]["uid"], copied["metadata"]["uid"])
+        self.assertEqual(deployment.replaced("probe", live), "")
+        self.assertNotEqual(deployment.replaced("probe", copied), "")
+
     def test_a_restart_mid_job_adopts_the_running_job_and_does_not_stall(self):
         self.rig.hold = {"profile"}
         self.crash_when("profile")
@@ -1950,7 +1982,7 @@ class ApiFailureTests(KubernetesTest):
             keep="deploy/earlier/jobs/x",
             node="gpu-a",
         )
-        job = objects.job(deployment.fleet(), gate)
+        job = kubernetes_target.stamp(objects.job(deployment.fleet(), gate), None)
         job["metadata"]["finalizers"] = ["example.com/hold"]
         self.rig.store.create(job)
         self.rig.store.delete(JOB, NAMESPACE, name, propagation_policy="Background")

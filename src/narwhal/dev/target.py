@@ -550,8 +550,10 @@ def status(root: Path) -> dict[str, Any]:
     return {**found, "record": record, "checks": checks}
 
 
-# What `init` writes in a run directory before any run prepares an instance there.
-INIT_PATHS = (FLEET_FILE, "assets")
+# What `init` writes in a run directory before any run prepares an instance there, and the
+# lock a first run that failed before it prepared one leaves.
+LOCK_FILE = "lifecycle.lock"
+INIT_PATHS = (FLEET_FILE, "assets", LOCK_FILE)
 
 
 def _not_local(path: Path, *, strict: bool) -> list[str]:
@@ -592,6 +594,9 @@ def _deletable(root: Path, prepared: bool) -> None:
     foreign = sorted(entry.name for entry in root.iterdir() if entry.name not in INIT_PATHS)
     if assets.is_symlink() or (assets.exists() and not assets.is_dir()):
         foreign.append("assets")
+    lock = root / LOCK_FILE
+    if lock.is_symlink() or (lock.exists() and not lock.is_file()):
+        foreign.append(LOCK_FILE)
     if foreign:
         raise ValueError(
             f"{root} holds {', '.join(foreign)}, which narwhal deploy init --target local did "
@@ -609,6 +614,7 @@ def down(root: Path, *, delete: bool = False) -> dict[str, Any]:
             _deletable(root, prepared=False)
             if (root / "assets").is_dir():
                 shutil.rmtree(root / "assets")
+            (root / LOCK_FILE).unlink(missing_ok=True)
             (root / FLEET_FILE).unlink()
             root.rmdir()
             return {"status": "removed", "run": str(root), "stopped": []}

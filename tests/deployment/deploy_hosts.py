@@ -273,6 +273,13 @@ class Fleet:
             {"type": self.mounts.get(host, "nfs4"), "target": "/srv/shared", "options": options}
         )
 
+    def witness_url(self) -> str:
+        """The address the witness last started listening at."""
+        argv = self.argv.get("witness")
+        assert argv is not None, "the lease is read through a witness that never started"
+        host, port = argv[argv.index("--host") + 1], argv[argv.index("--port") + 1]
+        return f"http://{host}:{port}"
+
     def lease_holder(self) -> str | None:
         """The host whose running router holds a live lease: the active router, while its
         router unit runs."""
@@ -912,7 +919,7 @@ class _SSH:
             return f"present\n{fleet.mount(host.id)}"
         if operation == "read the witness lease":
             fleet.calls[operation] += 1
-            assert "host_http witness http://10.0.0." in script, script
+            assert script.endswith(f"host_http witness {fleet.witness_url()}"), script
             assert ". ./runs/deployment/.env." in script, script
             if host.id in fleet.witness_unreachable:
                 raise RemoteError(host.id, stage, operation, self.log(host), ": HTTP 0")
@@ -928,6 +935,7 @@ class _SSH:
             )
         if operation == "read the pair's lease" and "host_http witness" in script:
             fleet.calls[operation] += 1
+            assert script.endswith(f"host_http witness {fleet.witness_url()}"), script
             hold, fleet.witness_hold = fleet.witness_hold, 0.0
             holder = fleet.lease_holder()
             return json.dumps(

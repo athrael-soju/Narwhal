@@ -19,7 +19,9 @@ which never crosses the network: a request over its method, path, body digest, t
 and the answer over its status, body digest and the request's nonce. The witness refuses a
 request whose time is more than `SIGNATURE_WINDOW_S` from its own clock, or whose nonce it has
 seen. It forgets the nonces when it restarts, so it also refuses a lease change signed before
-it started. `/health` and `/metrics` are unsigned. This module needs only the standard library.
+it started, and names its start in that signed refusal so that a router whose clock runs behind
+signs its next request at the start instead. `/health` and `/metrics` are unsigned. This module
+needs only the standard library.
 """
 
 from __future__ import annotations
@@ -71,6 +73,10 @@ SIGNATURE_HEADER = "X-Narwhal-Witness-Signature"
 SIGNATURE_WINDOW_S = 30.0
 # The nonces the witness remembers at most; past it, it refuses requests until old ones age out.
 NONCE_LIMIT = 65536
+# The refusal of a lease change signed before the witness started, and the field of that signed
+# refusal that names the start, as Unix time.
+STARTED_REFUSAL = "the request was signed before the witness started: a possible replay"
+STARTED_FIELD = "started_at"
 _NONCE = re.compile(r"[0-9a-f]{32}")
 _TIME = re.compile(r"[0-9]{1,12}\.[0-9]{6}")
 
@@ -136,8 +142,9 @@ class Gate:
                 f"{SIGNATURE_WINDOW_S:g}s; synchronise the hosts' clocks"
             )
         if method == "POST" and float(at) < self.started_at:
-            # A read changes nothing, so a replayed one does no harm.
-            return "the request was signed before the witness started: a possible replay"
+            # A read changes nothing, so a replayed one does no harm. A router whose clock runs
+            # behind signs its next request at `STARTED_FIELD`, which the refusal names.
+            return STARTED_REFUSAL
         with self._lock:
             if nonce in self._nonces:
                 return "the request repeats a nonce: a replay"
@@ -468,6 +475,8 @@ def respond(
     operation = ROUTES[(method, path)]
     if why := gate.problem(method, path, headers, body):
         answer = witness.unauthenticated(operation, why)
+        if why == STARTED_REFUSAL:
+            answer = Answer(answer.status, {**answer.body, STARTED_FIELD: gate.started_at})
     else:
         answer = witness.handle(operation, body)
     payload = (json.dumps(answer.body, sort_keys=True) + "\n").encode()

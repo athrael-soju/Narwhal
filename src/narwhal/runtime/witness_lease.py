@@ -29,7 +29,15 @@ from urllib.parse import urlsplit
 import httpx
 
 from .lease import DEFAULT_SAFETY_MARGIN_S, FENCE_CLOCK, LeaseError, LeaseRecord
-from .witness import NONCE_HEADER, SIGNATURE_HEADER, answer_signature, signed_headers
+from .witness import (
+    NONCE_HEADER,
+    SIGNATURE_HEADER,
+    SIGNATURE_WINDOW_S,
+    STARTED_FIELD,
+    STARTED_REFUSAL,
+    answer_signature,
+    signed_headers,
+)
 
 log = logging.getLogger("narwhal.witness_lease")
 
@@ -62,6 +70,14 @@ def check_settings(ttl_s: float, safety_margin_s: float) -> None:
             "a witness lease's safety margin must be positive and less than the ttl: it "
             "separates the holder's deadline from the witness's expiry"
         )
+
+
+class _SignedBeforeStart(Exception):
+    """The witness's signed refusal of a request signed before it started."""
+
+    def __init__(self, why: str, started_at: float) -> None:
+        super().__init__(why)
+        self.started_at = started_at
 
 
 class WitnessLease:
@@ -107,6 +123,8 @@ class WitnessLease:
         self._valid_until = 0.0
         # The highest epoch this router has seen, so the witness never grants a lower one.
         self._seen_epoch = 0
+        # The witness's last start, from its signed refusal: no request is signed before it.
+        self._stamp_floor = 0.0
 
     def close(self) -> None:
         self._client.close()
@@ -222,8 +240,30 @@ class WitnessLease:
     def _send(
         self, method: str, path: str, body: dict[str, Any] | None
     ) -> tuple[int, dict[str, Any]]:
+        try:
+            return self._send_once(method, path, body)
+        except _SignedBeforeStart as refused:
+            # This clock runs behind the restarted witness's: sign from its start instead. A
+            # request signed then cannot have been heard before the start, so no replay of one
+            # signed earlier becomes possible.
+            if refused.started_at - self._wall_clock() > SIGNATURE_WINDOW_S:
+                raise LeaseError(
+                    f"the witness at {self.url} refused the request: {refused}"
+                ) from None
+            self._stamp_floor = refused.started_at
+            try:
+                return self._send_once(method, path, body)
+            except _SignedBeforeStart as again:
+                raise LeaseError(
+                    f"the witness at {self.url} refused the request: {again}"
+                ) from None
+
+    def _send_once(
+        self, method: str, path: str, body: dict[str, Any] | None
+    ) -> tuple[int, dict[str, Any]]:
         content = b"" if body is None else json.dumps(body, sort_keys=True).encode()
-        signed = signed_headers(self._token, method, path, content, at=self._wall_clock())
+        at = max(self._wall_clock(), self._stamp_floor)
+        signed = signed_headers(self._token, method, path, content, at=at)
         if body is not None:
             signed["Content-Type"] = "application/json"
         try:
@@ -241,9 +281,18 @@ class WitnessLease:
             )
         if response.status_code == 401:
             try:
-                why = response.json().get("error")
+                refusal = response.json()
+                why = refusal.get("error")
             except (ValueError, AttributeError):
-                why = None
+                refusal, why = {}, None
+            started = refusal.get(STARTED_FIELD)
+            if (
+                why == STARTED_REFUSAL
+                and isinstance(started, int | float)
+                and not isinstance(started, bool)
+                and math.isfinite(started)
+            ):
+                raise _SignedBeforeStart(why, float(started))
             raise LeaseError(f"the witness at {self.url} refused the request: {why}")
         try:
             answer = response.json()

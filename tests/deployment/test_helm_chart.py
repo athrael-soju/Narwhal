@@ -623,6 +623,8 @@ class ChartTests(Rendering, unittest.TestCase):
         # while that Lease is missing.
         lease = self.find("Lease", "narwhal-router")
         self.assertNotIn("spec", lease)
+        # `helm uninstall` leaves it, as it leaves the state claim, so its epoch never goes back.
+        self.assertEqual(lease["metadata"]["annotations"], {"helm.sh/resource-policy": "keep"})
         self.assertEqual(lease["metadata"]["labels"]["app.kubernetes.io/component"], "router")
         binding = self.find("RoleBinding", "narwhal-router")
         self.assertEqual(binding["roleRef"]["name"], "narwhal-router")

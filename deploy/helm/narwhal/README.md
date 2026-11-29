@@ -136,7 +136,7 @@ Tested with Istio 1.32.0 on the Gateway API v1.7.0 standard-channel CRDs and the
 | `gateway.headers` | Header matches every route also needs, such as `[{"name": "X-Gateway-Model-Name", "value": "<model>"}]` |
 | `gateway.peers` | NetworkPolicy peers that select the Gateway's pods. Required with `inferencePool` while `networkPolicy.enabled` is set |
 | `gateway.endpointPicker.replicas` | The picker's pods, default 2 |
-| `gateway.endpointPicker.leaseSafetyMargin` | Default 1. The picker stops picking a holder whose Lease it has not seen renewed for the Lease's duration less this margin. The controller refuses a fleet whose routers' `--lease-safety-margin` (1 unless `spec.routers.args` sets it) is larger, since the picker would then keep sending requests to a holder that has fenced itself |
+| `gateway.endpointPicker.leaseSafetyMargin` | Default 1. The picker stops picking a holder whose Lease it has not seen renewed for the Lease's duration less this margin and half a second, the time it allows for a renewal to reach it. The controller refuses a fleet whose routers' `--lease-safety-margin` (1 unless `spec.routers.args` sets it) is larger, since the picker would then keep sending requests to a holder that has fenced itself |
 | `gateway.endpointPicker.holdSeconds` | Seconds the picker holds a request while no ready router holds the Lease before it answers 503, default 10, the window HAProxy holds a request for |
 | `gateway.endpointPicker.resources`, `nodeSelector`, `tolerations` | The picker pods' resources and placement |
 

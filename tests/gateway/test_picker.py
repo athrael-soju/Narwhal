@@ -122,13 +122,24 @@ class PickerTests(unittest.TestCase):
 
     def test_a_lease_that_stopped_being_renewed_is_not_picked(self):
         self.renew()
-        self.clock.now += 3.9
+        self.clock.now += 3.4
         self.assertEqual(self.picker.pick().router, "router-0")
-        # The holder fences itself 4 s after its last renewal with the default timings.
+        # The holder fences itself 4 s after it sent its last renewal with the default timings,
+        # and the picker allows half a second for that renewal to reach it.
         self.clock.now += 0.1
         self.assertEqual(self.picker.pick().reason, p.STALE)
         self.renew(version="12")
         self.assertEqual(self.picker.pick().router, "router-0")
+
+    def test_a_late_renewal_never_leaves_a_fenced_holder_picked(self):
+        # The holder sends its last renewal at 0 and fences at 4 s, the 5 s Lease less its 1 s
+        # margin, the picker's own. The renewal reaches the picker up to half a second late.
+        for delay in (0.0, 0.25, p.EVENT_DELAY_S):
+            with self.subTest(delay=delay):
+                self.clock.now = 100.0 + delay
+                self.renew(version=str(int(delay * 100) + 20))
+                self.clock.now = 100.0 + 4.0
+                self.assertEqual(self.picker.pick().reason, p.STALE)
 
     def test_a_lease_read_at_start_counts_once_the_holder_renews_it(self):
         self.picker.observe_lease(lease("router-0"), written=False)

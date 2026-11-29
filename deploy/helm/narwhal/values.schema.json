@@ -2586,7 +2586,7 @@
             "leaseSafetyMargin": {
               "type": "number",
               "minimum": 0,
-              "description": "Seconds before a seen Lease would expire that the picker stops picking its holder; no smaller than the routers' --lease-safety-margin"
+              "description": "Seconds before a seen Lease would expire that the picker stops picking its holder, besides half a second for the renewal to reach it; no smaller than the routers' --lease-safety-margin"
             },
             "holdSeconds": {
               "type": "number",

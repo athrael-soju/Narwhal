@@ -158,18 +158,27 @@ class HalfOpenTests(unittest.TestCase):
         watch._backoff = k.Backoff(base_s=0.001, cap_s=0.001)
         with self.assertLogs("narwhal.gateway.watch", "WARNING"):
             watch.run(stop)
-        # The silence ends at the Lease's 5 s less the 1 s margin, when the picker would stop
-        # picking the holder anyway; a request held from then is answered within 10 s.
-        self.assertEqual(client.silences, [4.0, 4.0])
+        # The silence ends at the Lease's 5 s less the 1 s margin and the half second for a
+        # renewal to arrive, when the picker would stop picking the holder anyway; a request
+        # held from then is answered within 10 s.
+        self.assertEqual(client.silences, [3.5, 3.5])
         [(at, found)] = picked
         self.assertEqual(found, endpoint("router-0"))
-        self.assertLess(at - 4.0, 10.0)
+        self.assertLess(at - 3.5, 10.0)
 
     def test_only_a_lease_with_a_duration_bounds_its_silence(self):
-        self.assertEqual(w.lease_silence(lease("router-0", duration=15), 1.0), 14.0)
-        self.assertEqual(w.lease_silence(lease("router-0", duration=1), 1.0), w.MIN_SILENCE_S)
-        self.assertIsNone(w.lease_silence(lease("router-0", duration=0), 1.0))
-        self.assertIsNone(w.lease_silence({"metadata": {}}, 1.0))
+        picker = p.Picker(PODS, 8000, safety_margin_s=1.0)
+        self.assertEqual(w.lease_silence(lease("router-0", duration=15), picker), 13.5)
+        self.assertEqual(w.lease_silence(lease("router-0", duration=1), picker), w.MIN_SILENCE_S)
+        self.assertIsNone(w.lease_silence(lease("router-0", duration=0), picker))
+        self.assertIsNone(w.lease_silence({"metadata": {}}, picker))
+
+    def test_a_released_lease_is_read_again_only_after_a_long_silence(self):
+        # Nobody renews a released Lease: its quiet watch is no lost connection.
+        picker = p.Picker(PODS, 8000, safety_margin_s=1.0)
+        released = lease("", duration=5)
+        self.assertEqual(w.lease_silence(released, picker), w.RELEASED_SILENCE_S)
+        self.assertGreater(w.RELEASED_SILENCE_S, 5)
 
     def test_a_router_pod_watch_waits_for_its_server_to_end_it(self):
         picker = p.Picker(PODS, 8000)

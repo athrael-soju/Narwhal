@@ -113,7 +113,7 @@ gateway:
   endpointPicker:
     replicas: 2
     # The picker stops picking a holder whose Lease it has not seen renewed for the Lease's
-    # duration less this margin. The controller refuses a fleet whose routers'
+    # duration less this margin and half a second for the renewal to reach it. The controller refuses a fleet whose routers'
     # --lease-safety-margin, 1 unless spec.routers.args sets it, exceeds it.
     leaseSafetyMargin: 1
     # Seconds the picker holds a request while no ready router holds the Lease, before it
