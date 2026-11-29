@@ -105,6 +105,7 @@ class ControllerTest(unittest.TestCase):
         self.settings = Settings.of({**self.rig.settings, "admissionPolicy": POLICY})
         self.state = self.root / "state"
         self.state.mkdir(mode=0o700)
+        self.rig.state = self.state
         self.exits: list[tuple[str, int]] = []
 
     def install_policy(self) -> None:
@@ -957,6 +958,27 @@ class EditTests(ControllerTest):
         self.assertIn("attest-capture", {e["stage"] for e in record["stages"].values()})
         self.assertIsNone(record["stages"]["attest-capture[engine-1]"]["reused"])
 
+    def test_fleet_limits_copies_reused_evidence_from_the_new_runs_work_directories(self):
+        _, _, old, jobs = self.made_again()
+        self.assertEqual(self.condition(fleet_resource.READY)["status"], "True", self.status())
+        self.assertIn("state", self.rig.kinds[jobs:])
+        record = self.record()
+        self.assertNotEqual(record["run_id"], old["run_id"])
+        work = self.state / "deploy" / record["run_id"]
+        for stage, names in (
+            ("profile", ("profiles.json", "profiles.samples.json")),
+            ("calibrate", ("first-token-calibration.json",)),
+        ):
+            attempt = record["stages"][stage]["directory"]
+            for name in names:
+                copied = self.directory() / attempt / "host" / name
+                self.assertEqual((work / attempt / name).read_bytes(), copied.read_bytes())
+        # The fleet file preflight checks and the routers load names this run's files only.
+        limits = record["stages"]["fleet-limits"]["directory"]
+        fleet = (self.directory() / limits / "fleet.json").read_text()
+        self.assertNotIn(old["run_id"], fleet)
+        self.assertIn(f"/deploy/{record['run_id']}/{limits}/profiles.json", fleet)
+
     def test_reused_evidence_is_never_cleared_as_partial_output(self):
         controller, _, old, _ = self.made_again()
         copied = self.reused_files()
@@ -980,8 +1002,12 @@ class EditTests(ControllerTest):
         jobs = len(self.rig.kinds)
         self.work(controller)
         self.assertNotIn("profile", self.rig.kinds[jobs:])
+        # fleet-limits ran again on the copy in the new attempt's own work directory.
+        self.assertIn("state", self.rig.kinds[jobs:])
         entry = self.record()["stages"]["profile"]
         self.assertEqual((entry["status"], entry["attempt"]), (run_record.PASSED, 2))
+        work = self.state / "deploy" / self.record()["run_id"] / entry["directory"]
+        self.assertTrue((work / "profiles.json").is_file())
         self.assertEqual(entry["reused"]["run_id"], old["run_id"])
         kept = {name: data for name, data in copied.items() if name.startswith(first + "/")}
         self.assertTrue(kept)

@@ -23,7 +23,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from narwhal.deployment import cli as deploy_cli
-from narwhal.deployment import fabric, fleet_resource, kubernetes_gate, kubernetes_target
+from narwhal.deployment import fabric, fleet_resource, kubernetes_gate, kubernetes_target, reuse
 from narwhal.deployment import kubernetes_objects as objects
 from narwhal.deployment.fleet_resource import VolumePolicy
 from narwhal.deployment.hosts import Host
@@ -223,6 +223,28 @@ class KubernetesTest(unittest.TestCase):
 
 
 class KubernetesDeployTests(KubernetesTest):
+    def test_reused_evidence_goes_to_the_attempts_work_directory_on_the_state_volume(self):
+        attempt = self.run / "stages/calibrate/attempt-2"
+        context = SimpleNamespace(
+            stage="calibrate", directory=attempt, run_directory=self.run, run_id="r" * 32
+        )
+        files = [
+            reuse.Evidence("host/first-token-calibration.json", b"{}", 0o600),
+            reuse.Evidence("logs/calibrate.log", b"log", 0o600),
+        ]
+        deployment = self.deployment()
+        with self.assertRaisesRegex(ValueError, "only the fleet controller"):
+            deployment.place_reused(context, files)  # type: ignore[arg-type]
+        state = self.rig.root / "state"
+        deployment.state_root = state
+        deployment.place_reused(context, files)  # type: ignore[arg-type]
+        work = state / "deploy" / ("r" * 32) / "stages/calibrate/attempt-2"
+        self.assertEqual(sorted(p.name for p in work.iterdir()), ["first-token-calibration.json"])
+        self.assertEqual(stat.S_IMODE(work.stat().st_mode), 0o700)
+        # A directory a copy that ended part way left is never written into again.
+        with self.assertRaises(FileExistsError):
+            deployment.place_reused(context, files)  # type: ignore[arg-type]
+
     def test_every_workload_a_run_applies_passes_the_charts_admission_policy(self):
         code, result = self.deploy("run")
         self.assertEqual(code, 0, result)

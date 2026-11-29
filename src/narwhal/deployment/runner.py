@@ -467,6 +467,11 @@ class StageContext:
         return self._run.directory / self._run.record["stages"][key(stage, instance)]["directory"]
 
 
+# Writes a reused attempt's verified files, with paths in its attempt directory, wherever the
+# target's later stages read them: `place(context, files)`. An error fails the attempt.
+Place = Callable[[StageContext, Sequence[reuse.Evidence]], None]
+
+
 class Runner:
     """Runs one stage graph for one target in one run directory."""
 
@@ -483,13 +488,16 @@ class Runner:
         max_age: Mapping[str, float] | None = None,
         clock: Callable[[], float] = time.time,
         fingerprint: reuse.Fingerprint | None = None,
+        place: Place | None = None,
     ) -> None:
         """`max_age` gives, in seconds, how long an observation of a live fact holds: a pass
         reuses a recorded value observed more recently than that instead of probing again. A
         live fact it does not name is probed on every pass. `clock` times the observations.
 
         `fingerprint` reads the target's host fingerprints from a run's evidence; a reusable
-        stage reuses a source run's evidence only while they match this run's."""
+        stage reuses a source run's evidence only while they match this run's. `place` puts a
+        reused attempt's copied files where the target's later stages read them, when that is
+        somewhere besides the attempt directory."""
         if target not in TARGETS:
             raise ValueError(f"target must be one of {', '.join(TARGETS)}")
         if unknown := sorted(set(actions) - set(graph.stages)):
@@ -512,6 +520,7 @@ class Runner:
         self.max_age = max_age
         self.clock = clock
         self.fingerprint = fingerprint
+        self.place = place
 
     def run(
         self,
@@ -1521,7 +1530,10 @@ class _Run:
         """Record a new attempt that copies the source's verified evidence instead of running.
 
         The copy is written from the bytes the check verified, at their recorded modes, so a
-        change to the source after the check never reaches this run.
+        change to the source after the check never reaches this run. The runner's `place` then
+        writes the same bytes wherever the target's later stages read the stage's output. A
+        copy that ends part way records no Job, so the next pass copies again into a new
+        attempt, and `place` writes that attempt's copy afresh too.
         """
         name = key(spec.name, instance)
         source, files = evidence
@@ -1531,15 +1543,11 @@ class _Run:
             with _held():
                 self.record["stages"][name] = entry
                 run_record.write(self.directory, self.record)
-            directory.parent.mkdir(parents=True, exist_ok=True)
-            directory.mkdir(mode=0o700)
-            for item in files:
-                path = directory / item.path
-                path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-                flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
-                with os.fdopen(os.open(path, flags, 0o600), "wb") as stream:
-                    stream.write(item.data)
-                    os.fchmod(stream.fileno(), item.mode)
+            reuse.write(directory, files)
+            if self.runner.place is not None:
+                attempt = entry["attempt"]
+                context = StageContext(self, spec.name, instance, attempt, directory, previous)
+                self.runner.place(context, files)
             outputs = self._outputs(directory)
         except KeyboardInterrupt as error:
             self._finish(spec, entry, CANCELLED, error)

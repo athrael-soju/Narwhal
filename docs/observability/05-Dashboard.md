@@ -218,7 +218,7 @@ The **Deployment** row reads the status of the last `narwhal deploy run`, or on 
 
 | Panel | Shows |
 | --- | --- |
-| **Stages not passed** | Stage instances of the last run that did not pass, red from 1. A fleet stuck on a failed stage keeps this red until a run passes |
+| **Stages not passed** | Stage instances of the last run that did not pass, red from 1. A fleet stuck on a failed stage keeps this red until a run passes. N/A while no router exports a status |
 | **Stage table** | Each of those stage instances with its state: `failed`, `timeout`, `cancelled`, `interrupted`, `invalidated` or `running` |
 | **Deployment age** | Time since the last run that passed every stage, since preflight last qualified the fleet, and since the engines were profiled and the first-token deadline calibrated. Profiles and a calibration a run [reused from an earlier run](../Deploy.md#reusing-profiles-and-calibration) keep the time that run measured them |
 | **Fabric edges** | Each directed edge's bandwidth from fabric qualification, against the bandwidth its sources' KV handoffs need |
@@ -226,7 +226,7 @@ The **Deployment** row reads the status of the last `narwhal deploy run`, or on 
 | **Supervisor restarts** | How often systemd restarted each router and attestation sidecar, and on Kubernetes the kubelet restart count of each engine pod container |
 | **Reused evidence** | Each stage instance whose evidence the run copied from an earlier run instead of measuring it again, with that run's ID |
 
-Each panel reads the router whose status has the newest `narwhal_deployment_updated_timestamp_seconds`, so a router that missed the last upload and still exports the run before does not show. Both routers of a pair normally export the same status, and each panel takes the maximum over them and counts each series once. The row stays empty for routers that `narwhal deploy` did not start, which have no status to export.
+Each panel reads the router whose status has the newest `narwhal_deployment_updated_timestamp_seconds`, so a router that missed the last upload and still exports the run before does not show. Both routers of a pair normally export the same status, and each panel takes the maximum over them and counts each series once. The row stays empty for routers that `narwhal deploy` did not start, which have no status to export. On Kubernetes the controller hands the status to the routers through a ConfigMap and serves no metrics itself, so while no router runs, as when a new fleet's first pass fails before `router-start`, the row shows N/A. Read that failure from the fleet's [stage conditions](../deploy/Kubernetes.md#reading-the-status) or `narwhal deploy status --target kubernetes`.
 
 ## Router event loop
 

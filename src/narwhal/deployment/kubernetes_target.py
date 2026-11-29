@@ -88,6 +88,7 @@ from . import (
     model_fetch,
     placeholders,
     remote,
+    reuse,
     router_settings,
     run_record,
 )
@@ -1950,7 +1951,27 @@ class KubernetesDeployment:
             },
             max_age=self.max_age,
             fingerprint=self.host_fingerprints,
+            place=self.place_reused,
         )
+
+    def place_reused(self, context: StageContext, files: Sequence[reuse.Evidence]) -> None:
+        """Write a reused attempt's `host/` files into its work directory on the state volume,
+        as the gate that measured them would have left them there.
+
+        The gates of later stages read the work directories of earlier attempts: fleet-limits
+        copies the calibration and profiles from those of calibrate and profile. The directory
+        is the new attempt's own and must not exist yet, so a copy that ended part way is never
+        resumed: the next pass copies into the next attempt's directory."""
+        if self.state_root is None:
+            raise ValueError(
+                f"{context.stage}: only the fleet controller, which mounts the state volume, "
+                "copies reused evidence"
+            )
+        host = [item for item in files if item.path.startswith("host/")]
+        moved = [
+            reuse.Evidence(item.path.removeprefix("host/"), item.data, item.mode) for item in host
+        ]
+        reuse.write(self.state_root / _on_state(self.state_dir(context)), moved)
 
     def host_fingerprints(self, read: Read) -> dict[str, Any]:
         """Each engine node's fingerprint, from the inspection records a run's `discover`
