@@ -1467,6 +1467,20 @@ class WitnessPairTests(unittest.TestCase):
             argv = self.fleet.argv[f"{host}:router"]
             self.assertEqual(argv[argv.index("--lease-url") + 1], "http://10.0.0.3:8470")
 
+    def test_a_witness_read_aimed_at_another_address_fails_the_run(self):
+        # The stubbed hosts answer a read only at the address the witness listens at.
+        build = deploy._host_http
+
+        def misdirected(remote_dir: str, *args: str, role: str | None = None) -> str:
+            if args[:1] == ("witness",):
+                args = ("witness", "http://10.0.0.9:8470")
+            return build(remote_dir, *args, role=role)
+
+        with patch.object(deploy, "_host_http", misdirected):
+            code, result = self.deploy("run")
+        self.assertNotEqual(code, 0, result)
+        self.assertIn("http://10.0.0.9:8470", json.dumps(result))
+
     def test_down_stops_the_witness_after_the_routers(self):
         self.deploy("run")
         code, result = self.deploy("down")
