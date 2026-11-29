@@ -1407,6 +1407,51 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(decode_probe.pass_levels({(512, 1): [0.01, 0.02]}), [1.0, 1.0])
         self.assertEqual(decode_probe.pass_levels({}), [])
 
+    async def test_decode_sweep_measures_a_repeated_length_or_cohort_once(self):
+        """A repeated input length, cohort or tokenized length is one cell in each pass."""
+        calls: list[tuple[int, int]] = []
+
+        async def cohort(client, url, model, prompt, input_len, size, tokens, dialect):
+            calls.append((input_len, size))
+            return [(float(size), float(size * input_len), 0.01 + 1e-4 * size)] * (2 * size), {}
+
+        async def prompt(client, url, model, target, *args, **kwargs):
+            # 500 and 512 tokenize to the same prompt length.
+            return "p", 512 if target == 500 else target
+
+        for lens, cohorts in (
+            ((512, 512, 4096), (1, 4)),
+            ((512, 4096), (1, 1, 4)),
+            ((500, 512, 4096), (1, 4)),
+        ):
+            for repeats in (1, 3):
+                calls.clear()
+                with (
+                    self.subTest(lens=lens, cohorts=cohorts, repeats=repeats),
+                    patch.object(decode_probe, "make_prompt", side_effect=prompt),
+                    patch.object(decode_probe, "_decode_cohort", side_effect=cohort),
+                    redirect_stdout(io.StringIO()) as out,
+                ):
+                    samples = await probe_decode(
+                        None,
+                        "http://e",
+                        "stub",
+                        DIALECT,
+                        concurrency=cohorts,
+                        input_lens=lens,
+                        tokens=64,
+                        repeats=repeats,
+                    )
+                    cells = [(512, 1), (512, 4), (4096, 1), (4096, 4)]
+                    self.assertEqual(calls, [(512, 1), (512, 4)] + cells * repeats)
+                    self.assertEqual(sorted((int(kv / n), int(n)) for n, kv, _ in samples), cells)
+                    self.assertRegex(out.getvalue(), r"repeated|tokenizes to a measured length")
+
+    def test_pass_levels_refuse_cells_with_different_pass_counts(self):
+        gaps = {(512, 1): [0.01, 0.01], (512, 4): [0.011] * 4, (4096, 1): [0.01, 0.01]}
+        with self.assertRaisesRegex(ValueError, "one gap from each pass"):
+            decode_probe.pass_levels(gaps)
+
     async def test_decode_sweep_uses_total_service_time_when_tokens_burst(self):
 
         async def burst(client, url, model, prompt, input_len, state, observed, tokens, dialect):
