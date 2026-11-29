@@ -120,7 +120,8 @@ observe: $(BOOTSTRAP)
 # Kubernetes API schemas of CHART_KUBE_VERSION, the pinned Prometheus Operator CRDs that
 # tools/maintenance/operator_schemas.py writes, and the pinned Gateway API and Inference
 # Extension CRDs that tools/maintenance/gateway_crds.py writes, for the release behind a Gateway
-# in each mode. kubeconform has no schema for a CustomResourceDefinition, so the CRD chart's
+# in each mode, and for each Kubernetes reference layout of deploy/layouts with its fleet, its
+# placeholders set. kubeconform has no schema for a CustomResourceDefinition, so the CRD chart's
 # test compares its rendered CRD with the one fleet_resource defines. It has none for the
 # NarwhalFleet either, which helm checks against the same schema in the chart's
 # values.schema.json.
@@ -146,7 +147,9 @@ chart-check: $(BOOTSTRAP) chart-tools
 	$(VENV_PYTHON) -m tests.deployment.chart_fixtures $(CHART_OUT)/values.json \
 	  $(CHART_OUT)/direct-values.json $(CHART_OUT)/cluster-values.json \
 	  $(CHART_OUT)/route-values.json $(CHART_OUT)/pool-values.json
-	for fleet in values direct-values cluster-values route-values pool-values; do \
+	$(VENV_PYTHON) -m tests.deployment.layouts --filled $(CHART_OUT)
+	for fleet in values direct-values cluster-values route-values pool-values \
+	  layout-kubernetes-one-node layout-kubernetes-two-nodes; do \
 	  $(HELM) lint --strict $(CHART) --namespace example -f $(CHART_OUT)/$$fleet.json && \
 	  $(HELM) template narwhal $(CHART) --namespace example --kube-version $(CHART_KUBE_VERSION) \
 	    -f $(CHART_OUT)/$$fleet.json > $(CHART_OUT)/$$fleet.manifests.yaml && \

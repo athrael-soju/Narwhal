@@ -1,0 +1,147 @@
+# The reference layout for two SSH hosts and a witness, which
+# https://athrael-soju.github.io/Narwhal/deploy/getting-started/SSH-Two-Hosts/ deploys.
+# It is the fleet narwhal deploy init --target ssh --engine-key writes for two hosts with two GPUs
+# and an ACTIVE HCA port each, with every value that names your site left as CHANGE-ME under a Set:
+# comment. It also names the witness host its page adds, a third host that runs no engine. Running
+# init on your own hosts fills in what discovery finds.
+# Copy it to config/fleet.yaml, set each CHANGE-ME, and check it with narwhal deploy plan --fleet
+# config/fleet.yaml --run runs/deploy/first-deploy.
+# spec.ssh.secretsFile names the secrets file init writes beside it: write it at mode 0600 with
+# routerToken and engineKey, each 32 random bytes in hex.
+# Every field: https://athrael-soju.github.io/Narwhal/deploy/NarwhalFleet/
+
+apiVersion: "narwhal.example.com/v1alpha1"
+kind: "NarwhalFleet"
+metadata:
+  name: "fleet"
+spec:
+  engines:
+    # Set: the engine image's ID, the same on every engine host, or its registry digest
+    image: "CHANGE-ME"
+    model:
+      # Set: the served model name
+      name: "CHANGE-ME"
+      # Set: the checkpoint's model_tree_sha256, which init cannot compute
+      treeSha256: "CHANGE-ME"
+    # From discovery: one engine on each of the 2 hosts.
+    nodes:
+      # From: discovery: node-1
+      - node: "node-1"
+        # Set: the interface of node-1's HCA port, which carries KV
+        fabricInterface: "CHANGE-ME"
+        rdma:
+          # Set: the HCA port's GID index
+          gidIndex: "CHANGE-ME"
+          # Set: v2, v1 or infiniband, the HCA port's link
+          roceMode: "CHANGE-ME"
+      # From: discovery: node-2
+      - node: "node-2"
+        # Set: the interface of node-2's HCA port, which carries KV
+        fabricInterface: "CHANGE-ME"
+        rdma:
+          # Set: the HCA port's GID index
+          gidIndex: "CHANGE-ME"
+          # Set: v2, v1 or infiniband, the HCA port's link
+          roceMode: "CHANGE-ME"
+    launch:
+      # From: engines on several hosts send KV over RDMA
+      - name: "NARWHAL_TRANSFER_TRANSPORT"
+        value: "ucx_rdma"
+      # Set: the HCA and port the engines send KV through, such as <hca>:1, the same on every engine host; give each engine its own NARWHAL_NODE_<n>_TRANSFER_NET_DEVICES when they differ
+      - name: "NARWHAL_TRANSFER_NET_DEVICES"
+        value: "CHANGE-ME"
+      # Set: that HCA's verbs device, as a JSON list such as ["/dev/infiniband/uverbs0"]
+      - name: "NARWHAL_TRANSFER_DEVICES"
+        value: "CHANGE-ME"
+      # From: the longest context the launch discovers; give --model to read the model's own
+      - name: "NARWHAL_CONTEXT_LENGTH"
+        value: "16384"
+  slo:
+    # Set: the first-token SLO target, in seconds
+    ttftS: "CHANGE-ME"
+    # Set: the time-per-output-token SLO target, in seconds
+    tpotS: "CHANGE-ME"
+    # From: documented starting value; router-start measures it
+    routerOverheadS: "0.05"
+  # From: documented starting value
+  firstTokenMarginS: "0.1"
+  profiling:
+    # From: the documented starting lengths below the context of 16384 tokens
+    prefillLens: [1024, 1300, 2300, 4096, 4300, 8192, 8300, 12300]
+    # From: the documented starting lengths below the context of 16384 tokens
+    decodeInputLens: [512, 4096, 8192]
+    # From: documented starting value
+    warmupRequests: 2
+  calibration:
+    # From: the context of 16384 tokens: 256, half the context, and the longest input that leaves 2 output tokens within the live context, the context itself on vLLM
+    inputTokens: [256, 8192, 16382]
+    # From: documented starting value, the fewest preflight accepts
+    samples: 100
+    # From: documented starting value
+    observationTimeoutS: "20"
+  fabric:
+    workload:
+      # From: documented starting value
+      promptTokens: 1024
+      # From: documented starting value
+      handoffsPerS: "1"
+      # From: documented starting value
+      burst: 1
+      # From: documented starting value
+      transferBudgetS: "1"
+      # From: documented starting value
+      headroom: "1.25"
+    # From: documented starting value
+    testPort: 5201
+  ssh:
+    # From: --known-hosts, which discovery checked keys against
+    knownHosts: "config/ssh.known_hosts"
+    # From: the secrets file init wrote, mode 0600
+    secretsFile: "config/fleet-secrets.yaml"
+    hosts:
+      # From: discovery's host ID
+      - name: "node-1"
+        # Set: the SSH destination of node-1, such as deploy@<host>
+        destination: "CHANGE-ME"
+      # From: discovery's host ID
+      - name: "node-2"
+        # Set: the SSH destination of node-2, such as deploy@<host>
+        destination: "CHANGE-ME"
+      # From: the witness host the page adds, a third host that runs narwhal-witness and no engine
+      - name: "witness"
+        # Set: the SSH destination of the witness host, such as deploy@<host>; both router hosts must reach it on port 8470
+        destination: "CHANGE-ME"
+    # From discovery: the router runs on node-1, engine 1's host.
+    router:
+      # Set: the primary router's URL: port 8000 at the address of node-1's default route, such as http://<address>:8000
+      url: "CHANGE-ME"
+    standby:
+      # From: the second host, so the loss of either host leaves a router
+      host: "node-2"
+      # Set: the standby router's URL: port 8000 at the address of node-2's default route
+      url: "CHANGE-ME"
+    # HAProxy runs on the router's host, node-1.
+    loadBalancer:
+      # Set: the load balancer's URL: port 8080 at the address of node-1's default route, which clients send requests to
+      url: "CHANGE-ME"
+    lease:
+      # From: the default lease: narwhal-witness elects the primary router
+      kind: "witness"
+      # From: the witness host, so the router pair survives the loss of either router host
+      witnessHost: "witness"
+    package:
+      # Set: the release's wheel on the workstation, such as dist/narwhal_inference-<version>-py3-none-any.whl
+      wheel: "CHANGE-ME"
+      # Set: the wheel's SHA-256
+      wheelSha256: "CHANGE-ME"
+      # Set: its compiled dependency lock on the workstation
+      requirements: "CHANGE-ME"
+      # Set: the lock's SHA-256
+      requirementsSha256: "CHANGE-ME"
+    # Set: the checkpoint's directory on each engine host
+    modelDir: "CHANGE-ME"
+    # Set: an existing directory on each engine host for the engines' runs
+    runDir: "CHANGE-ME"
+    monitoring:
+      # From: documented starting value
+      fleetName: "first-fleet"

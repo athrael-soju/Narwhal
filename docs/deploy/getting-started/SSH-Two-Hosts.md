@@ -39,6 +39,8 @@ It prints each value with its source, and each placeholder it left. Check the HC
 
 `init` also writes `config/fleet-secrets.yaml` at mode 0600, which `spec.ssh.secretsFile` names: `routerToken`, a new control token, and with `--engine-key`, `engineKey`, a new engine API key. It prints neither.
 
+To read the whole file before you run `init`, or to write it by hand, start from the reference layout [`deploy/layouts/ssh-two-hosts/fleet.yaml`](https://github.com/athrael-soju/Narwhal/blob/main/deploy/layouts/ssh-two-hosts/fleet.yaml). It is the file `init --engine-key` writes for two hosts with two GPUs and an ACTIVE HCA port each, with the witness host that [Setting the placeholders](#setting-the-placeholders) adds, and with each value that names your site, such as each host's SSH destination, its HCA port and the routers' URLs, left as `CHANGE-ME`. Copy it to `config/fleet.yaml`, and write `config/fleet-secrets.yaml` yourself at mode 0600 with `routerToken` and `engineKey`, as [Writing the fleet file](../Getting-Started.md#writing-the-fleet-file) shows for `routerToken`.
+
 ## Setting the placeholders
 
 Each value `init` could not derive holds `CHANGE-ME`, with a `Set:` comment above it. On several hosts they are:
