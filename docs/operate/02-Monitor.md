@@ -8,7 +8,7 @@ description: Interpret Narwhal router health, readiness and placement state duri
 
 ### `/health`
 
-`/health` returns HTTP 200 in every router state with this body:
+`/health` returns HTTP 200 in every router state but one with this body. A router whose own lease renewal failed returns HTTP 503 with `status: fenced` until it exits for its supervisor to start it again as the standby, so its pod's readiness probe fails meanwhile.
 
 | Field | Value |
 | --- | --- |

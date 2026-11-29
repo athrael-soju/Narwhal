@@ -15,6 +15,7 @@ Start a router with `narwhal-serve --fleet PATH`, with the router's [control tok
 | The fleet configuration fails to load | `2` |
 | The router configuration fails validation | `2` |
 | `NARWHAL_ROUTER_TOKEN` is unset or holds fewer than 32 random bytes | `2` |
+| A renewal of the lease the router held failed, and the lease store answered a read again | `3` |
 
 ## Serving options
 
@@ -45,6 +46,8 @@ A standby router started with `--standby-of URL` polls the primary every `--stan
 - The lease has expired, or the standby saw its holder release it.
 
 On a Kubernetes Lease or a witness lease, a standby with no handoff that fresh starts the pair cold instead, as after both routers stopped together. Once `--standby-takeover-after` polls have failed, it claims the lease when no lease exists, or when the lease expired more than `--standby-max-handoff-age` seconds ago, and serves its configured engine set without a handoff. A witness reports the expiry on its own clock. A Kubernetes Lease's expiry counts from when the standby first saw the Lease unchanged, so a standby claims a dead holder's Lease the Lease duration plus `--standby-max-handoff-age` after it starts watching. The claim is the same conditional update as a takeover, so only one router wins, and the other shadows it. A lease file never starts cold this way, because over NFS two routers can both miss a file the other just wrote; start the pair with `--first-start-primary` on one router instead. So a standby on a lease file that never received a valid handoff, such as one behind a primary of an earlier release, does not serve when that primary stops, even once the lease is free. It reports `no fresh handoff` from `/ready` and `/narwhal/state` until you restart the pair.
+
+A holder whose renewal fails, on any lease, fences itself at once and never controls the fleet again in that process: its scheduler, lifecycle and recovery state are what it had as the holder, which a takeover does not rebuild. It reports `fenced` from `/health` with HTTP 503 and `lease renewal failed` from `/ready`, and reads the lease again, first every `--lease-renew-interval` and then every 5 seconds at most. Once a read succeeds, so the lease store is reachable again, it logs `the lease store answers again` and exits with status `3`. Its supervisor, systemd on SSH hosts or the kubelet on Kubernetes, starts it again, and it rejoins the pair as the standby of `--standby-of`.
 
 Give both routers the same lease: `--lease-url` set to one [witness](../operate/01-Start-Routers.md#electing-the-primary-through-a-witness), `--lease-path` set to one file in the pair's [lease domain](../operate/01-Start-Routers.md#electing-the-primary-through-a-lease-file), or on Kubernetes `--kubernetes-lease` set to one Lease name, as in [Electing the primary on Kubernetes](../operate/01-Start-Routers.md#electing-the-primary-on-kubernetes).
 

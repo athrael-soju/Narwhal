@@ -110,7 +110,7 @@ from .fleet_resource import (
     variable_fact,
 )
 from .graph import INPUT as INPUT_FACT
-from .hosts import HOST_CAUSE, SSH, Host, write_private
+from .hosts import HOST_CAUSE, SSH, Host, replace_private, write_private
 from .kubernetes_graph import KUBERNETES_GRAPH
 from .kubernetes_objects import GateJob, Owner, controlled
 from .launch_engine import checkpoint as checkpoint_manifest
@@ -1892,6 +1892,9 @@ class KubernetesDeployment:
         self.sleep: Callable[[float], None] = _sleep
         self.clock: Callable[[], float] = _clock
         self.announce: Callable[[str], None] = lambda line: print(line, flush=True)
+        # What a pass did not do and why, such as a route it held: the controller logs each
+        # when it changes.
+        self.notes: list[str] = []
         self._fabric: tuple[str, fabric.Fabric] | None = None
         self._fleet: kubernetes_objects.Fleet | None = None
         # The Jobs each running attempt started, in order, by stage instance and attempt.
@@ -2627,7 +2630,10 @@ class KubernetesDeployment:
             output = self._patient(name, limit, lambda: self.job_log(cluster, job))
         log = context.directory / "logs" / f"{name}.log"
         log.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        write_private(log, output.encode())
+        # A Job's name comes back: each controller pass numbers its live checks from the first
+        # again, and a resumed attempt reads the Job it adopted. The log is of the Job just
+        # read, so it replaces the one an earlier Job of the name left.
+        replace_private(log, output.encode())
         if gate.files:
             self._patient(name, limit, lambda: self.remove(cluster, CONFIG_MAP, name))
         if failed:
@@ -4274,9 +4280,18 @@ class KubernetesDeployment:
         plan = self.fabric_plan()
         edge = next(edge for edge in plan.edges() if edge.name == instance)
         cluster = self.cluster()
-        if any(self.node_lost(cluster, host.id) for host in (edge.source, edge.destination)):
+        lost = [
+            f"node {host.id} {why}"
+            for host in (edge.source, edge.destination)
+            if (why := self.node_lost(cluster, host.id))
+        ]
+        if lost:
             # No Job runs on a lost node, and no KV crosses the edge while it is lost. The
             # route is observed again on the first pass after the node returns.
+            self.notes.append(
+                f"link[{instance}] held, not observed: {'; '.join(lost)}; the first pass "
+                "after the node returns observes it"
+            )
             return Held(recorded)
         shell = JobShell(self, None)
         return {

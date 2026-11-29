@@ -21,6 +21,7 @@ from pathlib import Path
 
 import httpx
 
+from narwhal.runtime.standby import LEASE_LOST_EXIT
 from narwhal.runtime.witness import StateFile
 from narwhal.serving.control_token import ROUTER_TOKEN_ENV
 from tests import CONTROL_TOKEN
@@ -370,6 +371,37 @@ class WitnessPairTests(unittest.TestCase):
         healed = time.monotonic()
         time.sleep(2 * TTL_S)
         self.assertTrue(self.sampler.serving_since("b", healed))
+
+    def test_a_primary_cut_from_the_witness_exits_once_it_returns_and_rejoins_as_standby(self):
+        # A router fenced while cut off stayed fenced in the same process for good: its pod
+        # stayed Ready and the pair had no standby until someone restarted it.
+        cut = time.monotonic()
+        self.to_witness["a"].cut()
+        self.wait_for_takeover("b", cut)
+        [process] = [entry[0] for entry in self.processes.running if entry[2] == "a"]
+        # While it cannot reach the witness it waits, fenced, and fails its readiness probe.
+        self.assertIsNone(process.poll())
+        health = httpx.get(self.urls["a"] + "/health", timeout=1.0)
+        self.assertEqual((health.status_code, health.json()["status"]), (503, "fenced"))
+        self.to_witness["a"].heal()
+        # Once the witness answers, it exits for its supervisor to start it again.
+        self.assertEqual(process.wait(timeout=30), LEASE_LOST_EXIT, self.processes.log("a"))
+        self.assertIn("the lease store answers again", self.processes.log("a"))
+        self.processes.stop("a")
+        self.start_router("a")
+
+        def standing_by() -> bool:
+            try:
+                ready = httpx.get(self.urls["a"] + "/ready", timeout=1.0)
+            except httpx.HTTPError:
+                return False
+            return ready.status_code == 503 and ready.json()["reason"] == "shadowing"
+
+        harness.eventually(standing_by, "router a did not rejoin as the standby")
+        # The pair has a standby again: B's loss hands the fleet back to A.
+        killed = time.monotonic()
+        self.kill("b")
+        self.wait_for_takeover("a", killed)
 
     def test_a_standby_cut_from_the_witness_never_serves(self):
         since = time.monotonic()

@@ -968,6 +968,8 @@ ROUTER_SET = "router"
 ROUTER_ACCOUNT = "narwhal-router"
 ROUTER_LEASE = "narwhal-router"
 ROUTER_PORT = 8000
+# How often the kubelet reads a router's /health for its readiness, and how long it waits.
+ROUTER_PROBE_SECONDS = 2
 # Each router's own volume, for its journal and state handoff.
 ROUTER_HOME = "/narwhal-router"
 ROUTER_VOLUME = "router-state"
@@ -1368,6 +1370,15 @@ def routers(fleet: Fleet, settings: Routers) -> list[dict[str, Any]]:
         # A relative recovery.state_path lies on the router's own volume.
         "workingDir": ROUTER_HOME,
         "ports": [{"name": "http", "containerPort": ROUTER_PORT}],
+        # /health answers 200 on the primary and on a standby, and 503 once the router lost its
+        # Lease, until it exits for the kubelet to start it again as the standby.
+        "readinessProbe": {
+            "httpGet": {"path": "/health", "port": "http"},
+            "periodSeconds": ROUTER_PROBE_SECONDS,
+            "timeoutSeconds": ROUTER_PROBE_SECONDS,
+            # A router busy enough to miss one answer stays Ready.
+            "failureThreshold": 3,
+        },
         "securityContext": {
             "allowPrivilegeEscalation": False,
             "readOnlyRootFilesystem": True,

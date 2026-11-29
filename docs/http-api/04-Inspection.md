@@ -23,7 +23,7 @@ Returns the configured model in OpenAI list format:
 
 ## `GET /health`
 
-Returns HTTP `200` in every router state.
+Returns HTTP `200` in every router state, except HTTP `503` with `status: fenced` from a router whose renewal of the lease it held failed. That router exits with status `3` once it can read the lease again, as [Standby takeover and lease fencing](../cli/Serve.md#standby-takeover-and-lease-fencing) describes.
 
 | Field                 | Meaning                        |
 | --------------------- | ------------------------------ |

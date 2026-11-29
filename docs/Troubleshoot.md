@@ -27,7 +27,7 @@ Start from the router's health and readiness:
 
 - If a request to `/health` fails, query the peer's `/ready` to identify the lease holder. Inspect the router process, host, and network path.
 - If `/health` reports `standby`, send traffic and lifecycle actions to the active lease holder.
-- If `/health` reports `fenced`, identify the current lease holder and remove the fenced router from the load balancer.
+- If `/health` reports `fenced`, identify the current lease holder and remove the fenced router from the load balancer. A fenced router whose `/health` answers HTTP 503 lost its own lease: it exits once it can reach the lease store, and its supervisor starts it again as the standby. If it keeps answering 503, it cannot reach the lease store: check its path to the API server, the witness or the lease file's storage.
 - If `/health` reports `maintenance`, follow `/narwhal/lifecycle` through the engine wave until readiness returns.
 - If `/health` reports `degraded`, read `reason` in `/ready`. It names degraded monitoring, a lease that expired, pending engine identity validation, or no available engines.
 - If both routers return HTTP 503 from `/ready`, compare their refusal reasons. Inspect backend health, lifecycle holds, engine monitoring, the lease holder, and state handoff freshness.

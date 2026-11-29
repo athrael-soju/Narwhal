@@ -2380,7 +2380,7 @@ def gateways(cluster: Cluster, document: dict, model: dict, summary: Summary) ->
 
 
 # A paused worker stops answering, as a node cut off from the cluster: the node lifecycle
-# controller marks it NotReady after its grace period, about 40 s on kind, and taints it, and
+# controller marks it NotReady after its grace period, about 50 s on kind, and taints it, and
 # HAProxy's pod leaves it HAPROXY_EVICTION_SECONDS later.
 NODE_LOSS_S = 180.0
 HEALTH_SCRIPT = """
@@ -2424,13 +2424,109 @@ def node_ready(cluster: Cluster, node: str) -> bool:
     return any(c["type"] == "Ready" and c["status"] == "True" for c in conditions)
 
 
+def router_holder(cluster: Cluster) -> str:
+    """The router pod that holds the routers' Lease, from its holder identity."""
+    holder = cluster.kubectl(
+        "get",
+        "lease",
+        objects.ROUTER_LEASE,
+        "-o",
+        "jsonpath={.spec.holderIdentity}",
+        check=False,
+    ).strip()
+    return holder.split(":", 1)[0]
+
+
+def router_container(cluster: Cluster, pod: str) -> dict:
+    statuses = cluster.get("pod", pod).get("status", {}).get("containerStatuses") or []
+    return next((status for status in statuses if status["name"] == "router"), {})
+
+
+def router_reason(cluster: Cluster, pod: str) -> str:
+    """The `reason` of a router's /ready, read inside its own pod, or "" without one."""
+    script = (
+        "import json, os, urllib.error, urllib.request\n"
+        "url = f\"http://{os.environ['NARWHAL_POD_IP']}:8000/ready\"\n"
+        "try:\n    body = urllib.request.urlopen(url, timeout=3).read()\n"
+        "except urllib.error.HTTPError as exc:\n    body = exc.read()\n"
+        "except OSError:\n    body = b'{}'\n"
+        "print(json.loads(body or b'{}').get('reason') or '')\n"
+    )
+    output = cluster.kubectl(
+        "exec", pod, "-c", "router", "--", "python3", "-c", script, check=False
+    )
+    return output.strip()
+
+
+def fleet_status(cluster: Cluster, fleet: Fleet, inside: str) -> dict:
+    """`narwhal fleet status` as the controller's router-check Job runs it, from inside the
+    router pod `inside`, which the NetworkPolicy lets reach both routers."""
+    domain = f"{objects.ROUTER_SERVICE}.{NAMESPACE}.svc.cluster.local"
+    urls = [f"http://{pod}.{domain}:{objects.ROUTER_PORT}" for pod in objects.ROUTER_PODS]
+    engines = json.loads(fleet.router_files[FLEET_FILE.rpartition("/")[2]])["engines"]
+    request = {
+        "verb": "status",
+        "engines": [],
+        "deadline_s": None,
+        "timeout_s": 30,
+        "fleet_engines": engines,
+    }
+    output = cluster.kubectl(
+        "exec",
+        inside,
+        "-c",
+        "router",
+        "--",
+        *("python3", "-I", "-m", "narwhal.deployment.host_http", "fleet"),
+        *("--request", json.dumps(request), *urls),
+        check=False,
+    )
+    for line in output.splitlines():
+        if line.startswith("narwhal-file result.json "):
+            return json.loads(base64.b64decode(line.split(" ", 2)[2]))
+    raise Failure(f"fleet status from {inside} returned no result: {output[-2000:]}")
+
+
+def recovered(found: dict) -> str:
+    """Why `fleet status` does not find the pair and its engines whole yet, or ""."""
+    if found.get("outcome") != "ok":
+        return f"outcome {found.get('outcome')}: {found.get('error')}; {found.get('differences')}"
+    routers = {row["url"]: row for row in found.get("routers") or []}
+    others = [row for url, row in routers.items() if url != found.get("router")]
+    if [row.get("reason") for row in others] != ["shadowing"]:
+        return f"the other router is not standing by: {others}"
+    rows = (found.get("membership") or {}).get("engines") or []
+    out = [row["engine"] for row in rows if not row["accepts_new"] or row["state"] != "active"]
+    return f"engines out of placement: {out}" if out else ""
+
+
 def node_loss(cluster: Cluster, fleet: Fleet, summary: Summary) -> None:
-    """Pause the worker the controller does not run on, as a node that stops answering. Once
-    Kubernetes marks it NotReady, the Service must send nothing to its HAProxy pod, every
-    request through HAProxy must reach the other pod, the lost pod's replacement must start
-    on the live worker, and the fleet's EngineNodesReady condition must name the node."""
+    """Pause the worker the controller does not run on, as a node that stops answering, with
+    the router that holds the routers' Lease on it. Once Kubernetes marks it NotReady, the
+    Service must send nothing to its HAProxy pod, every request through HAProxy must reach the
+    other pod, the lost pod's replacement must start on the live worker, and the fleet's
+    EngineNodesReady condition must name the node; the other router must take the Lease.
+
+    Once the worker resumes, the router there finds its Lease taken: it must exit with status
+    3 and come back as the standby, the routers must take the engine there back into
+    placement, `narwhal fleet status` must find the pair and every engine whole, the fleet
+    must be Ready, and the controller must have logged the loss and the return."""
     held = cluster.get("pod", controller_pod(cluster))["spec"]["nodeName"]
     [lost] = [worker for worker in cluster.workers if worker != held]
+    routers = {
+        pod["metadata"]["name"]: pod["spec"].get("nodeName")
+        for pod in cluster.get("pods", "-l", f"{objects.COMPONENT_LABEL}={objects.ROUTER}")["items"]
+    }
+    [active] = [pod for pod, node in routers.items() if node == lost]
+    [other] = [pod for pod in routers if pod != active]
+    if router_holder(cluster) != active:
+        # Move the Lease to the router on the worker about to be lost.
+        cluster.kubectl("delete", "pod", other, "--wait=false")
+        wait_for(f"{active} to hold the router Lease", lambda: router_holder(cluster) == active, 60)
+        wait_for(
+            f"the replaced {other} to stand by", lambda: router_ready(cluster, other) == 503, 180
+        )
+    restarts = int(router_container(cluster, active).get("restartCount") or 0)
     pods = haproxy_pods(cluster)
     if sorted(pods.values()) != sorted(cluster.workers):
         raise Failure(f"HAProxy does not run one pod on each worker: {pods}")
@@ -2439,6 +2535,8 @@ def node_loss(cluster: Cluster, fleet: Fleet, summary: Summary) -> None:
     run(["docker", "pause", lost])
     paused = time.monotonic()
     try:
+        wait_for(f"{other} to take the router Lease", lambda: router_holder(cluster) == other, 60)
+        took_s = time.monotonic() - paused
         wait_for(f"{lost} to be NotReady", lambda: not node_ready(cluster, lost), NODE_LOSS_S, 2)
         not_ready_s = time.monotonic() - paused
         wait_for(
@@ -2477,6 +2575,7 @@ def node_loss(cluster: Cluster, fleet: Fleet, summary: Summary) -> None:
         message = wait_for("EngineNodesReady to name the lost node", reported, NODE_LOSS_S, 2)
     finally:
         run(["docker", "unpause", lost], check=False)
+    resumed = time.monotonic()
     wait_for(f"{lost} to be Ready again", lambda: node_ready(cluster, lost), NODE_LOSS_S, 2)
     wait_for(
         "EngineNodesReady to be True again",
@@ -2484,15 +2583,65 @@ def node_loss(cluster: Cluster, fleet: Fleet, summary: Summary) -> None:
         NODE_LOSS_S,
         2,
     )
+    # The router that lost its Lease leaves for the kubelet to start it again as the standby,
+    # instead of staying fenced with its pod Ready.
+    wait_for(
+        f"the fenced {active} to exit and restart",
+        lambda: int(router_container(cluster, active).get("restartCount") or 0) > restarts,
+        NODE_LOSS_S,
+        2,
+    )
+    ended = (router_container(cluster, active).get("lastState") or {}).get("terminated") or {}
+    if ended.get("exitCode") != 3:
+        raise Failure(f"the fenced {active} ended with {ended}, not exit status 3")
+    wait_for(f"{active} to stand by", lambda: router_reason(cluster, active) == "shadowing", 180, 2)
+    if router_holder(cluster) != other:
+        raise Failure(
+            f"{router_holder(cluster)} holds the router Lease after the loss, not {other}"
+        )
+    # The routers take the engine on the resumed worker back, and status finds the pair whole.
+    wait_for(
+        "fleet status to find the pair and its engines whole",
+        lambda: not recovered(fleet_status(cluster, fleet, other)),
+        NODE_LOSS_S,
+        5,
+    )
+    whole_s = time.monotonic() - resumed
+    found = fleet_status(cluster, fleet, other)
+    wait_for(
+        "the fleet to be Ready again",
+        lambda: fleet.condition(fleet_resource.READY) == "True",
+        NODE_LOSS_S,
+        2,
+    )
+    log = cluster.kubectl("logs", f"deployment/{CONTROLLER}", check=False)
+    lines = [line for line in log.splitlines() if " httpx " not in line]
+    said = {
+        "loss": any(
+            f"engine node {lost} " in line and "serve nothing until it returns" in line
+            for line in lines
+        ),
+        "return": any(f"engine node {lost} is Ready again" in line for line in lines),
+    }
+    if not all(said.values()):
+        raise Failure(f"the controller did not log the node's loss and return: {said}")
+    if "FileExistsError" in log:
+        raise Failure("the controller log holds a FileExistsError")
     summary.passed(
         "node-loss",
         lost=lost,
+        lease_taken_s=round(took_s, 1),
         not_ready_s=round(not_ready_s, 1),
         endpoint_dropped_s=round(dropped_s, 1),
         requests=len(answers),
         replacement=replacement,
         replaced_s=round(replaced_s, 1),
         condition=message,
+        fenced_router=active,
+        fenced_exit=ended.get("exitCode"),
+        whole_after_s=round(whole_s, 1),
+        status=found["outcome"],
+        routers={row["url"]: row["reason"] for row in found["routers"]},
     )
 
 

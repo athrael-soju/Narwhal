@@ -37,6 +37,8 @@ DRAIN_PATH = "/narwhal/lifecycle/drain"
 READMIT_PATH = "/narwhal/lifecycle/readmit"
 MEMBERSHIP_PATH = "/narwhal/engines"
 READY_PATH = "/ready"
+# The `/ready` reason of a standby that shadows the lease holder.
+STANDING_BY = "shadowing"
 # Seconds each group of reads may take, within the command's timeout.
 READ_SECONDS = 10.0
 # Seconds between lifecycle reads while a drain is waited for.
@@ -210,13 +212,27 @@ async def status(
         "differences": None if fleet_engines is None else differences(found, fleet_engines),
     }
     holder = next((row for row in routers if row["url"] == found["router"]), None)
-    problem = None
+    problems = []
     if holder is not None and not holder["ready"]:
-        problem = (
+        problems.append(
             f"the lease holder {holder['url']} is not ready: {holder['reason'] or 'no reason'}"
         )
+    others = [row for row in routers if row is not holder]
+    if holder is not None and others and not any(_standing_by(row) for row in others):
+        # A pair whose other router cannot take over loses the fleet with its holder.
+        problems.append(
+            "no router stands by to take over: "
+            + "; ".join(f"{row['url']} is {row['reason'] or 'not shadowing'}" for row in others)
+        )
+    problem = "; ".join(problems) or None
     degraded = bool(document["differences"]) or problem is not None
     return {**document, "outcome": DEGRADED if degraded else OK, "error": problem}
+
+
+def _standing_by(router: Mapping[str, Any]) -> bool:
+    """Whether a router that does not hold the lease shadows the holder, able to take over:
+    its `/ready` answers 503 with no reason but `shadowing`."""
+    return bool(router["answered"]) and not router["ready"] and router["reason"] == STANDING_BY
 
 
 def _engine_state(found: Mapping[str, Any] | None, iid: str) -> dict[str, Any] | None:

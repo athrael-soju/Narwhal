@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import logging
 import time
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -25,6 +26,10 @@ log = logging.getLogger("narwhal.standby")
 PROBE_INTERVAL_S = 0.25
 TAKEOVER_AFTER = 4
 MAX_HANDOFF_AGE_S = 30.0
+# The status a router exits with once it lost its lease, so that its supervisor restarts it.
+LEASE_LOST_EXIT = 3
+# The longest wait between reads of an unreachable lease store by a fenced router.
+STORE_RETRY_MAX_S = 5.0
 
 
 def controls_fleet(router: NarwhalRouter) -> bool:
@@ -74,11 +79,22 @@ def ready(router: NarwhalRouter) -> bool:
     )
 
 
-async def lease_renew_loop(router: NarwhalRouter, interval_s: float) -> None:
+async def lease_renew_loop(
+    router: NarwhalRouter,
+    interval_s: float,
+    *,
+    on_lost: Callable[[], None] | None = None,
+) -> None:
     """Renew owned epochs and fence the router on any renewal failure.
 
     A renewal runs in a worker thread, so a slow lease store never stalls serving. The router's
     fence does not wait for it: `valid()` lapses on the lease's own deadline.
+
+    A fenced router never controls the fleet again in this process: its scheduler, lifecycle
+    and recovery state are what it had as the holder, which a standby's takeover does not
+    rebuild. Once the lease store answers a read again, so that a new process can rejoin the
+    pair, the router sets `exit_status` to `LEASE_LOST_EXIT` and calls `on_lost`, which stops
+    the server. The kubelet or systemd starts it again, as the standby of its peer.
     """
     lease = router.lease
     if lease is None:
@@ -87,14 +103,47 @@ async def lease_renew_loop(router: NarwhalRouter, interval_s: float) -> None:
         await asyncio.sleep(interval_s)
         if not lease.owned:
             continue
+        if hasattr(lease, "held"):
+            # A Kubernetes Lease carries the engines the holder keeps out of placement, so
+            # the fleet controller counts only the engines that serve.
+            lease.held = router.lifecycle.held_out() if not router.standby else {}
         if await asyncio.to_thread(lease.renew):
             router.lease_epoch = lease.epoch
             router.lease_holder = lease.holder
             continue
         router.standby = True
+        router.lease_lost = True
         router.failover_blocked = "lease renewal failed"
         log.error("router fenced: lease renewal failed for epoch %d", lease.epoch)
+        await _lease_store_answers(lease, interval_s)
+        router.exit_status = LEASE_LOST_EXIT
+        log.error(
+            "router fenced at epoch %d: the lease store answers again; exiting with status %d "
+            "so that its supervisor starts it again as the standby",
+            lease.epoch,
+            LEASE_LOST_EXIT,
+        )
+        if on_lost is not None:
+            on_lost()
         return
+
+
+async def _lease_store_answers(lease: RouterLease, interval_s: float) -> None:
+    """Return once a read of the lease succeeds, trying again with backoff from `interval_s`
+    to `STORE_RETRY_MAX_S` between reads."""
+    delay = interval_s
+    waiting = False
+    while True:
+        try:
+            await asyncio.to_thread(lease.read)
+        except (LeaseError, OSError) as exc:
+            if not waiting:
+                waiting = True
+                log.warning("router fenced: waiting for the lease store to answer: %s", exc)
+        else:
+            return
+        await asyncio.sleep(delay)
+        delay = min(delay * 2, max(interval_s, STORE_RETRY_MAX_S))
 
 
 def _fresh(doc: dict[str, Any] | None, max_age_s: float) -> bool:

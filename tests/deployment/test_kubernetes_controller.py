@@ -25,6 +25,7 @@ from narwhal.deployment.kubernetes_controller import (
     Settings,
 )
 from narwhal.observability.metrics.deployment import read_status, render_deployment
+from narwhal.runtime import kubernetes_lease
 from narwhal.runtime.kubernetes_api import ApiClient, Connection
 from narwhal.runtime.kubernetes_lease import KubernetesLease
 from narwhal.serving.control_token import ROUTER_TOKEN_ENV
@@ -461,6 +462,116 @@ class ReconcileTests(ControllerTest):
         # The routes to the node that returned are observed again at once.
         for edge in EDGES:
             self.assertEqual(self.rig.calls[f"observe[{edge}]"], observed[edge] + 1)
+
+    def hold(self, engines: dict[str, str], epoch_offset: int = 0) -> None:
+        """Write the engines the routers' Lease holder keeps out, as the holder's renewal
+        writes them."""
+        lease = copy.deepcopy(self.store.get(LEASE, NAMESPACE, objects.ROUTER_LEASE))
+        annotations = lease["metadata"].setdefault("annotations", {})
+        epoch = lease["spec"]["leaseTransitions"] + epoch_offset
+        annotations[kubernetes_lease.HELD] = json.dumps({"epoch": epoch, "engines": engines})
+        if not engines:
+            del annotations[kubernetes_lease.HELD]
+        self.store.put(lease)
+
+    def resync(self, controller: Controller) -> None:
+        self.store.clock.advance(kubernetes_controller.RESYNC_SECONDS)
+        self.assertTrue(controller.informer.resync())
+        self.work(controller)
+
+    def set_ready(self, name: str, status: str) -> None:
+        node = self.store.get(NODE, None, name)
+        node["status"]["conditions"] = [
+            {"type": "Ready", "status": status, "lastTransitionTime": "2026-11-28T20:28:33Z"}
+        ]
+        self.store.put(node)
+
+    def logged(self, controller: Controller) -> list[str]:
+        with self.assertLogs("narwhal.kubernetes_controller", "INFO") as logged:
+            self.resync(controller)
+        return [record.getMessage() for record in logged.records]
+
+    def test_a_node_loss_and_its_return_are_logged_and_quiet_passes_are_counted(self):
+        # The controller logged nothing for seven minutes while it lost a node, held its
+        # routes and saw it return, though it updated the fleet's conditions twice.
+        controller = self.ready()
+        self.set_ready("gpu-b", "Unknown")
+        self.age_links()
+        lines = self.logged(controller)
+        self.assertTrue(
+            any(
+                line.startswith("engine node gpu-b is Ready Unknown since 2026-11-28T20:28:33Z")
+                and line.endswith("engine-2 serve nothing until it returns")
+                for line in lines
+            ),
+            lines,
+        )
+        self.assertTrue(any(line.startswith("pass of generation 1 from ") for line in lines))
+        for edge in EDGES:
+            self.assertIn(
+                f"link[{edge}] held, not observed: node gpu-b is Ready Unknown since "
+                "2026-11-28T20:28:33Z; the first pass after the node returns observes it",
+                lines,
+            )
+        # A pass that finds the same says nothing, and a heartbeat counts such passes.
+        with self.assertNoLogs("narwhal.kubernetes_controller", "INFO"):
+            self.resync(controller)
+            self.resync(controller)
+        self.store.clock.advance(kubernetes_controller.HEARTBEAT_SECONDS)
+        [heartbeat] = self.logged(controller)
+        self.assertTrue(heartbeat.startswith("3 passes of generation 1 since the last line"))
+        self.assertIn("held, not observed: node gpu-b", heartbeat)
+        self.set_ready("gpu-b", "True")
+        lines = self.logged(controller)
+        self.assertIn("engine node gpu-b is Ready again", lines)
+        self.assertTrue(any(line.endswith(": passed") for line in lines), lines)
+        self.assertFalse(any("held, not observed" in line for line in lines), lines)
+
+    def test_a_retried_failure_is_logged_when_it_changes_not_on_every_pass(self):
+        controller = self.ready()
+        with (
+            patch.object(controller, "_reconcile", side_effect=OSError("disk gone")),
+            self.assertLogs("narwhal.kubernetes_controller", "INFO") as logged,
+        ):
+            self.resync(controller)
+        [error] = [r for r in logged.records if r.levelname == "ERROR"]
+        self.assertIn("failed; trying again", error.getMessage())
+        self.assertIsNotNone(error.exc_info)
+        self.assertTrue(
+            any(r.getMessage().endswith("retrying: OSError: disk gone") for r in logged.records)
+        )
+        with (
+            patch.object(controller, "_reconcile", side_effect=OSError("disk gone")),
+            self.assertNoLogs("narwhal.kubernetes_controller", "INFO"),
+        ):
+            self.resync(controller)
+
+    def test_engines_the_routers_hold_out_leave_the_fleet_not_ready_and_uncounted(self):
+        # After a node returned, the routers held two engines out whose recovery failed, and
+        # the fleet still reported Ready with every engine.
+        controller = self.ready()
+        why = "blocked: fabric n2->n1: EngineError: decode leg failed (504)"
+        self.hold({"n2": why})
+        self.resync(controller)
+        ready = self.condition(fleet_resource.READY)
+        self.assertEqual((ready["status"], ready["reason"]), ("False", "EnginesHeld"))
+        self.assertIn(f"the routers hold n2 out of placement: n2 {why}", ready["message"])
+        self.assertEqual(self.status()["engines"], "1/2")
+        self.assertTrue(self.status()["serving"])
+        self.assertEqual(self.condition(fleet_resource.RECONCILING)["status"], "False")
+        self.assertEqual(self.condition(fleet_resource.STALLED)["status"], "False")
+        # A value the holder of another epoch wrote says nothing about this one.
+        self.hold({"n2": why}, epoch_offset=-1)
+        self.resync(controller)
+        self.assertEqual(self.condition(fleet_resource.READY)["status"], "True")
+        self.hold({"n2": why})
+        self.resync(controller)
+        self.assertEqual(self.condition(fleet_resource.READY)["reason"], "EnginesHeld")
+        # Once the routers readmit it, the fleet is Ready with every engine again.
+        self.hold({})
+        self.resync(controller)
+        self.assertEqual(self.condition(fleet_resource.READY)["status"], "True", self.status())
+        self.assertEqual(self.status()["engines"], "2/2")
 
     def test_a_failed_stage_stalls_the_fleet_until_an_edit_or_a_new_request(self):
         self.rig.fail_kind = "preflight"

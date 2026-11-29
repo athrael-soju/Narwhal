@@ -195,14 +195,20 @@ async def readmit(router: NarwhalRouter, after_s: float) -> list[str]:
             router.scheduler.verifying.add(key)
             router.verifier.start(iid, "verify_inference")
     due = router.scheduler.probe_due(after_s)
-    if not due:
-        return []
     # After a total outage, contract validation probes the whole cohort together.
     recovery_wave = router.cfg.engine_contract is not None and not router.scheduler.live_instances()
     if recovery_wave:
+        if not due:
+            return []
         due = router.scheduler.probe_due(0.0)
         if set(due) != set(router.membership.ids):
             return []
+    elif router.cfg.engine_contract is not None and controls_fleet(router):
+        # An engine a failed recovery holds out is tried again with backoff while it stays
+        # held, as a check that failed while its node or fabric came back may pass later.
+        due += [iid for iid in router.lifecycle.due_retries() if iid not in due]
+    if not due:
+        return []
     answers = await asyncio.gather(
         *(router.engines.healthy(router.monitor.instances[iid].url) for iid in due),
         return_exceptions=True,
@@ -257,7 +263,16 @@ async def readmit(router: NarwhalRouter, after_s: float) -> list[str]:
                 log.info("readmitted %s: recovery validation passed", ", ".join(engines))
             else:
                 router.lifecycle.validation_failed(outcome)
-                log.warning("held %s out: recovery validation failed", iid)
+                if recovery_wave:
+                    log.warning("held %s out: recovery validation failed", iid)
+                else:
+                    wait = router.lifecycle.retry_later(iid)
+                    log.warning(
+                        "held %s out: recovery validation failed: %s; trying again in %.0fs",
+                        iid,
+                        "; ".join(outcome.failures.get(iid, [])) or "no reason",
+                        wait,
+                    )
     return back
 
 

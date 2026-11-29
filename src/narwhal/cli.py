@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import functools
 import inspect
 import logging
 import math
@@ -349,8 +350,12 @@ def serve(argv: list[str] | None = None) -> int:
             args.graceful_timeout if args.graceful_timeout is not None else cfg.graceful_timeout_s
         ),
     )
-    YieldingServer(config, drain_s=args.shutdown_drain).run()
-    return 0
+    server = YieldingServer(config, drain_s=args.shutdown_drain)
+    # A router that lost its lease stops the server, and exits with the status it set.
+    app.state.stop_server = functools.partial(setattr, server, "should_exit", True)
+    server.run()
+    status = getattr(getattr(app.state, "router", None), "exit_status", 0)
+    return status if isinstance(status, int) else 0
 
 
 class YieldingServer(uvicorn.Server):

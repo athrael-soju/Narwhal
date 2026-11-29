@@ -208,6 +208,12 @@ def create_app(
     router.lease_holder = ""
     router.failover_blocked = ""
 
+    def stop_server() -> None:
+        """Ask the server that runs this app, when `narwhal-serve` set one, to shut down."""
+        stop = getattr(app.state, "stop_server", None)
+        if stop is not None:
+            stop()
+
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # A resumed handoff that carries membership sets the engine set the checks cover.
@@ -281,7 +287,9 @@ def create_app(
                         log.warning(
                             "another router claimed the lease first; shadowing %s", standby_of
                         )
-            lease_watch = asyncio.create_task(lease_renew_loop(router, lease_renew_interval_s))
+            lease_watch = asyncio.create_task(
+                lease_renew_loop(router, lease_renew_interval_s, on_lost=stop_server)
+            )
             if claimed and (delay := lease.serving_delay()):
                 # The lease may have had a holder this router never saw; its renewals go on.
                 log.warning(
@@ -415,8 +423,16 @@ def create_app(
             "data": [{"id": cfg.model, "object": "model", "owned_by": "narwhal"}],
         }
 
-    @app.get("/health", response_model=HealthOut, summary="Liveness, and the configured fleet size")
-    async def health() -> dict[str, Any]:
+    @app.get(
+        "/health",
+        response_model=HealthOut,
+        summary="Liveness, and the configured fleet size",
+        responses={503: {"description": "The router lost its lease and is about to exit"}},
+    )
+    async def health(response: Response) -> dict[str, Any]:
+        if router.lease_lost:
+            # This process never controls the fleet again, so its pod is not Ready.
+            response.status_code = 503
         status = (
             "ok"
             if ready(router)
