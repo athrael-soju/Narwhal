@@ -39,8 +39,10 @@ from .launch_engine.kubernetes import (
     MODEL_VOLUME_SOURCES,
     RDMA_RESOURCE_ENV,
     RUNTIME_CLASS_ENV,
-    STATE_CLAIM_ENV,
 )
+
+# The state PersistentVolumeClaim, which the controller and its gate Jobs mount.
+STATE_CLAIM_ENV = "NARWHAL_KUBERNETES_STATE_CLAIM"
 
 VERSION = "v1alpha1"
 API_VERSION = f"{GROUP}/{VERSION}"

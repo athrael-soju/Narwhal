@@ -5,6 +5,7 @@ Jobs that copy the evidence back, `down`, and the RBAC the workstation needs."""
 import base64
 import contextlib
 import copy
+import gzip
 import hashlib
 import io
 import json
@@ -756,7 +757,8 @@ class ExportTests(WorkstationTest):
                 self.assertNotRegex(mount["subPath"], r"^runs/[^/]+/[^/]+$")
 
     def test_each_export_job_stays_within_its_budget_and_the_next_carries_the_rest(self):
-        record = (self.directory() / "run.json").stat().st_size
+        # Each file travels compressed, so it costs its compressed size.
+        record = len(gzip.compress((self.directory() / "run.json").read_bytes(), mtime=0))
         budget = kubernetes_export.EXPORT_RESERVE + 4 * record // 3 + 1024 + 48 * 1024
         attempt = "stages/access/attempt-1"
         # Larger than any log of the budget can carry.
@@ -907,9 +909,10 @@ class ExportTests(WorkstationTest):
 
         def altered(log: str) -> str:
             line = next(
-                row for row in log.splitlines() if row.startswith(kubernetes_gate.FILE + name)
+                row for row in log.splitlines() if row.startswith(kubernetes_gate.FILE_GZ + name)
             )
-            forged = kubernetes_gate.FILE + name + " " + base64.b64encode(b'{"a": 2}').decode()
+            packed = gzip.compress(b'{"a": 2}', mtime=0)
+            forged = kubernetes_gate.FILE_GZ + name + " " + base64.b64encode(packed).decode()
             return log.replace(line, forged)
 
         self.tamper = altered

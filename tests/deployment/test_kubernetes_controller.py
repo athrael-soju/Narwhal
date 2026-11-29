@@ -60,7 +60,8 @@ JOBS = [
     *("discovery", "fabric-probe") * 2,
     *("prepare",) * 2,
     *("engine-check",) * 2,
-    *("state",) * 4,
+    # cache-capture and attest-capture, which read what the engine pods' sidecars serve.
+    *("pod-evidence",) * 4,
     *("sidecar-verify",) * 2,
     "finalize-fleet",
     "profile",

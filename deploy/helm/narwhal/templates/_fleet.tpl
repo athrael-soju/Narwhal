@@ -7,6 +7,7 @@
 {{- define "narwhal.fleet.crdName" -}}narwhalfleets.narwhal.example.com{{- end -}}
 {{- define "narwhal.fleet.controllerLease" -}}controller.narwhal.example.com{{- end -}}
 {{- define "narwhal.fleet.gateLabel" -}}narwhal.example.com/gate{{- end -}}
+{{- define "narwhal.fleet.checkedAnnotation" -}}narwhal.example.com/checked-launch{{- end -}}
 {{- define "narwhal.fleet.modelVolume" -}}model{{- end -}}
 {{- define "narwhal.fleet.modelVolumeSources" -}}["persistentVolumeClaim", "hostPath", "nfs", "csi"]{{- end -}}
 {{- define "narwhal.fleet.hostNetworkGates" -}}["fabric-probe", "fabric-server", "fabric-client", "transfer-measure"]{{- end -}}

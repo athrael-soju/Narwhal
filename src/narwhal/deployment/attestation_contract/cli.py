@@ -6,7 +6,10 @@ from pathlib import Path
 
 import httpx
 
+from ..launch_engine.plan import launch_headers
+from . import pod_evidence
 from .capture import capture
+from .evidence import read_json
 from .fleet import finalize_fleet
 from .sidecar import serve, verify
 
@@ -41,9 +44,30 @@ def main(argv: list[str] | None = None) -> int:
         command.add_argument(
             "--pod-evidence",
             type=Path,
-            help="the engine pod's directory of the state volume, which holds its attestation; "
-            "required for a Kubernetes plan and refused for the others",
+            help="the engine pod's own directory, which holds its records and attestation, or a "
+            "copy that fetch made; required for a Kubernetes plan and refused for the others",
         )
+    fetched = commands.add_parser(
+        "fetch",
+        help="copy a Kubernetes engine pod's evidence from its attestation sidecar, once it "
+        "holds what this waits for",
+    )
+    fetched.add_argument(
+        "--run",
+        required=True,
+        type=Path,
+        help="launch directory whose plan names the sidecar",
+    )
+    fetched.add_argument(
+        "--into", required=True, type=Path, help="the directory to write the pod's evidence to"
+    )
+    fetched.add_argument(
+        "--published",
+        metavar="CONTAINER_ID",
+        help="wait for this engine container's published attestation; without, wait for the "
+        "pod's checkpoint and runtime-check records",
+    )
+    fetched.add_argument("--seconds", type=float, default=900.0, help="how long to wait")
     fleet = commands.add_parser("finalize-fleet", help="write or check the fleet's engine contract")
     fleet.add_argument("--fleet", required=True, type=Path, help="router fleet file")
     args = parser.parse_args(argv)
@@ -56,6 +80,22 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "verify":
             result = verify(args.run, args.pod_evidence, args.into)
             print(f"Sidecar attestation matches the live engine and contract; captures in {result}")
+        elif args.command == "fetch":
+            plan = read_json(args.run / "launch.json")
+            url = pod_evidence.evidence_url(plan["attestation_url"])
+            ready = (
+                pod_evidence.published_ready(args.published)
+                if args.published
+                else pod_evidence.records_ready
+            )
+            pod_evidence.fetch(
+                url,
+                args.into,
+                ready,
+                headers=launch_headers(args.run, plan),
+                seconds=args.seconds,
+            )
+            print(f"Copied the pod's evidence from {url} into {args.into}")
         else:
             contract = finalize_fleet(args.fleet)
             print(f"Router fleet contract verified across live sidecars: {contract.fingerprint()}")

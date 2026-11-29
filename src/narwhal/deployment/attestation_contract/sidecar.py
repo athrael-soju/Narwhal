@@ -1,18 +1,25 @@
 from __future__ import annotations
 
 import asyncio
+import functools
+import hashlib
 import json
 import os
 import re
+import shutil
 import tempfile
+import threading
 import time
+from collections.abc import Callable, Mapping
 from dataclasses import asdict
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import SplitResult, urlsplit
 
 import httpx
 
 from ...engines.attestation import (
+    EVIDENCE_PATH,
     AttestationDocument,
     attested_launch,
     fetch_engine_identity,
@@ -25,17 +32,27 @@ from ...engines.pod_identity import (
     EngineNotRunning,
     container_status,
     read_pod,
+    service_account_namespace,
 )
 from ..launch_engine import pod as pod_steps
 from ..launch_engine.backend import engine_backend
-from ..launch_engine.plan import env_file_name, env_matches, launch_headers, read_env
+from ..launch_engine.kubernetes import CHECKED_ANNOTATION, LAUNCH_FILES, POD_RECORDS, UID
+from ..launch_engine.plan import (
+    POD_ADDRESS_ENV,
+    env_file_name,
+    env_matches,
+    launch_headers,
+    read_env,
+)
 from ..launch_engine.runtime import digest, write_private
-from .capture import PUBLISHED, capture, published_attempt, require_pod_evidence
+from . import pod_evidence as evidence_files
+from .capture import PUBLISHED, REFUSED, capture, published_attempt, require_pod_evidence
 from .document import attested
 from .evidence import checked_plan, live_container, live_native, read_json
 from .pod_engine import (
     CONTAINERS,
     IDENTITY_RECORD,
+    POD_NAME_ENV,
     PodEngine,
     engine_home,
     live_pod,
@@ -44,6 +61,9 @@ from .pod_engine import (
 
 # How often a pod's sidecar looks again for the check of its pod and its engine's readiness.
 POD_POLL_S = 5.0
+# Where a pod's sidecar completes its launch files with the check of its pod, in the pod's
+# directory, private to the sidecar's user.
+POD_LAUNCH = "launch"
 
 
 def residency_arguments(plan: dict, checked: dict) -> list[str]:
@@ -155,25 +175,103 @@ class _Waiting:
         time.sleep(POD_POLL_S)
 
 
-def await_launch(run: Path, pod_evidence: Path) -> None:
-    """Wait until the launch directory holds its plan and the check of this pod.
+class EvidenceServer:
+    """Serves the pod's evidence on EVIDENCE_PATH from the sidecar's start until the
+    attestation app takes the port, and answers 503 on every other route.
 
-    The operator places the launch directory that checked the pod's records on the state
-    volume once the pod's init containers have recorded them, so it appears after the pod
-    starts. A plan whose engine runs on a host is refused once it appears.
+    engine-check reads the pod's records through it before the sidecar has the check it waits
+    for, and a gate reads a refused capture's reason through it while the sidecar holds.
     """
+
+    def __init__(
+        self, host: str, port: int, pod_evidence: Path, headers: Mapping[str, str] | None
+    ) -> None:
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                if self.path.split("?", 1)[0] != EVIDENCE_PATH:
+                    self._answer(503, {"detail": "the attestation sidecar is starting"})
+                elif not evidence_files.authorized(headers, self.headers.get("Authorization")):
+                    self._answer(401, {"detail": "send the engine's API key"})
+                else:
+                    try:
+                        self._answer(200, evidence_files.document(pod_evidence))
+                    except (OSError, ValueError) as error:
+                        self._answer(503, {"detail": f"evidence unreadable: {error}"})
+
+            def _answer(self, status: int, body: dict) -> None:
+                data = json.dumps(body).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, format: str, *args: object) -> None:
+                return
+
+        self.server = ThreadingHTTPServer((host, port), Handler)
+        self.server.daemon_threads = True
+        self.thread = threading.Thread(
+            target=self.server.serve_forever, name="pod-evidence", daemon=True
+        )
+
+    def __enter__(self) -> EvidenceServer:
+        self.thread.start()
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.stop()
+
+    def stop(self) -> None:
+        if self.thread.is_alive():
+            self.server.shutdown()
+        self.server.server_close()
+
+
+def await_launch(run: Path, pod_evidence: Path) -> Path:
+    """Wait for the check of this pod, and return the launch directory it completes.
+
+    `run` holds the launch plan and environment file from the pod's launch ConfigMap. The
+    fleet controller sets the pod's CHECKED_ANNOTATION to checked.json once engine-check has
+    checked the pod's records, which the sidecar serves it, so the check appears after the pod
+    starts. The sidecar reads the annotation through the API, and writes the three files to a
+    directory of the pod's own. A plan whose engine runs on a host is refused.
+    """
+    plan = read_json(run / "launch.json")
+    require_pod_evidence(plan, pod_evidence)
     wait = _Waiting()
-    reason = f"waiting for {run}, the launch directory that checks this pod's records"
+    name = os.environ.get(POD_NAME_ENV, "")
+    reason = f"waiting for the check of pod {name}'s records in its {CHECKED_ANNOTATION}"
     while True:
         try:
-            plan = read_json(run / "launch.json")
+            pod = read_pod(service_account_namespace(), name)
+        except (OSError, ValueError) as error:
+            wait(f"waiting to read pod {name}: {error}")
+            continue
+        checked = ((pod.get("metadata") or {}).get("annotations") or {}).get(CHECKED_ANNOTATION)
+        if isinstance(checked, str) and checked:
             break
-        except (OSError, ValueError):
-            # Absent, or still being copied.
-            wait(reason)
-    require_pod_evidence(plan, pod_evidence)
-    while not (run / "checked.json").is_file():
         wait(reason)
+    launch = pod_evidence / POD_LAUNCH
+    # A restarted sidecar writes it afresh, from the check the pod holds now.
+    if launch.is_dir() and not launch.is_symlink():
+        shutil.rmtree(launch)
+    launch.mkdir(mode=0o700)
+    for file in LAUNCH_FILES:
+        write_private(launch / file, (run / file).read_text())
+    write_private(launch / "checked.json", checked)
+    # The copies of the pod's records the check keeps, named by their SHA-256 as it names
+    # them, which the attestation reads.
+    uid = json.loads(checked).get("pod_uid")
+    if isinstance(uid, str) and re.fullmatch(UID, uid):
+        kept = launch / POD_RECORDS / uid
+        kept.mkdir(mode=0o700, parents=True, exist_ok=True)
+        for record in (pod_steps.CHECKPOINT_RECORD, pod_steps.RUNTIME_RECORD):
+            text = (pod_evidence / record).read_text()
+            stem = record.removesuffix(".json")
+            name = f"{stem}-{hashlib.sha256(text.encode()).hexdigest()[:16]}.json"
+            write_private(kept / name, text)
+    return launch
 
 
 def await_pod_engine(run: Path, plan: dict) -> PodEngine:
@@ -201,24 +299,53 @@ def pod_attempt(run: Path, plan: dict, pod_evidence: Path) -> tuple[Path, PodEng
             f"{engine.identity.container_id}",
             flush=True,
         )
-        capture(run, pod_evidence=pod_evidence)
+        try:
+            capture(run, pod_evidence=pod_evidence)
+        except ValueError:
+            if (home / REFUSED).exists():
+                hold(run, engine)
+            raise
     return published_attempt(home), engine
+
+
+def hold(run: Path, engine: PodEngine) -> None:
+    """Keep serving a refused capture's reason, which the gates read, while the engine
+    container it refused runs: the same container would be refused again."""
+    print(
+        f"narwhal-attest: published no attestation of engine container "
+        f"{engine.identity.container_id}; waiting for a new engine container",
+        flush=True,
+    )
+    while True:
+        time.sleep(POD_POLL_S)
+        try:
+            if live_pod(checked_pod(run)).identity.container_id != engine.identity.container_id:
+                return
+        except (EngineNotRunning, OSError, ValueError):
+            return
 
 
 def serve(run: Path, pod_evidence: Path | None = None) -> int:
     """Serve the published attestation of the live engine.
 
-    In a Kubernetes engine pod, the sidecar first waits for the check of its pod and the
-    engine's readiness, and captures the engine container's attestation unless that container
-    published one already. It stops once the container's first process ends.
+    In a Kubernetes engine pod, the sidecar serves the pod's evidence from its start, as
+    `EvidenceServer` does, waits for the check of its pod and the engine's readiness, and
+    captures the engine container's attestation unless that container published one already.
+    It stops once the container's first process ends.
     """
-    if pod_evidence is not None:
-        await_launch(run, pod_evidence)
     plan = read_json(run / "launch.json")
     backend = engine_backend(plan.get("engine"))
+    evidence: Callable[[], dict] | None = None
     if require_pod_evidence(plan, pod_evidence):
         assert pod_evidence is not None
-        attempt, engine = pod_attempt(run, plan, pod_evidence)
+        _, _, port = attestation_url(plan)
+        early = EvidenceServer(
+            os.environ.get(POD_ADDRESS_ENV, ""), port, pod_evidence, launch_headers(run, plan)
+        )
+        with early:
+            run = await_launch(run, pod_evidence)
+            attempt, engine = pod_attempt(run, plan, pod_evidence)
+        evidence = functools.partial(evidence_files.document, pod_evidence)
         plan, checked, _ = checked_plan(run)
         process = ["--engine-pod-container", engine.identity.container_id]
         _, _, port = attestation_url(plan)
@@ -261,6 +388,7 @@ def serve(run: Path, pod_evidence: Path | None = None) -> int:
     return attest_main(
         arguments + residency_arguments(plan, checked) + hca_arguments(run, plan, pod_engine),
         engine_headers=launch_headers(run, plan) or {},
+        evidence=evidence,
     )
 
 

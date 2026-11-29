@@ -105,8 +105,8 @@ Keep a filled values file in the ignored `config/helm/` directory. `values.schem
 | Workload | State volume | Other volumes |
 | --- | --- | --- |
 | Controller | The whole volume, writable, at `/narwhal-state` | Its settings at `/etc/narwhal` |
-| Engine pod, from the controller | Its own directory, `engines/<role>/<pod UID>/`, at `/narwhal-state`. The engine container mounts it read-only. The sidecar also mounts the launch directory that checked the pod, `engines/<role>/launches/<pod UID>/`, read-only | The model volume, read-only |
-| Gate Job, from the controller | The whole volume, writable, at `/narwhal-state`; a fabric Job mounts only its own output directory | A discovery Job mounts the model volume read-only at `/model` |
+| Engine pod, from the controller | None. Its records and the sidecar's evidence stay in an emptyDir at `/narwhal-state`, which the sidecar serves to the gate Jobs | The model volume, read-only; the launch files of the sidecar, from a ConfigMap, read-only |
+| Gate Job, from the controller | The directories it uses, each by its own subPath; a fabric Job mounts only its own output directory | A discovery Job mounts the model volume read-only at `/model` |
 | Direct engine pod | None | The model volume, read-only, and `narwhal-engine-shared` |
 
 ## Routers

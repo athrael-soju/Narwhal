@@ -1,8 +1,10 @@
 """What a gate Job of `narwhal deploy --target kubernetes` runs around its command.
 
 `run` unpacks the inputs the runner sent in the Job's ConfigMap, runs one command, and prints
-the files it names as `narwhal-file <name> <base64>` lines, then one `narwhal-manifest` line
-with each file's SHA-256 and size. The runner reads them from the Job's log and refuses a log
+the files it names as `narwhal-file-gz <name> <base64 of the gzip-compressed file>` lines, then
+one `narwhal-manifest` line with each uncompressed file's SHA-256 and size. Compression keeps
+evidence that grows with the engines, such as a calibration of every directed engine pair, inside
+the log the runner reads. The runner reads them from the Job's log and refuses a log
 whose files differ from the manifest, so a truncated log fails loudly. The command's own
 output goes to standard error, so only this module writes those lines.
 
@@ -17,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import gzip
 import hashlib
 import io
 import json
@@ -27,6 +30,7 @@ import tarfile
 from pathlib import Path, PurePosixPath
 
 FILE = "narwhal-file "
+FILE_GZ = "narwhal-file-gz "
 MANIFEST = "narwhal-manifest "
 CAUSE = "narwhal-gate: "
 INPUTS = "inputs.tar.gz"
@@ -89,7 +93,8 @@ def emit(files: dict[str, bytes]) -> None:
     """Print each file, then the manifest the runner checks them against."""
     manifest = {}
     for name, data in sorted(files.items()):
-        print(FILE + name + " " + base64.b64encode(data).decode(), flush=True)
+        packed = gzip.compress(data, compresslevel=6, mtime=0)
+        print(FILE_GZ + name + " " + base64.b64encode(packed).decode(), flush=True)
         manifest[name] = {"sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
     print(MANIFEST + json.dumps(manifest, sort_keys=True), flush=True)
 

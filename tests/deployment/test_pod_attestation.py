@@ -1,8 +1,11 @@
 """The live identity of a Kubernetes engine container, and its attestation sidecar's checks."""
 
 import contextlib
+import hashlib
 import io
 import json
+import os
+import socket
 import tempfile
 import threading
 import unittest
@@ -11,8 +14,12 @@ import urllib.error
 from pathlib import Path
 from unittest.mock import patch
 
+import httpx
+
 from narwhal.deployment.attestation_contract import capture as capture_module
-from narwhal.deployment.attestation_contract import pod_engine, sidecar
+from narwhal.deployment.attestation_contract import pod_engine, pod_evidence, sidecar
+from narwhal.deployment.launch_engine import kubernetes
+from narwhal.deployment.launch_engine import pod as pod_steps
 from narwhal.engines import attestation as attest
 from narwhal.engines import pod_identity
 from narwhal.engines.pod_identity import EngineNotRunning, PodIdentity, PodIdentityError
@@ -403,19 +410,68 @@ class SidecarPodTests(unittest.TestCase):
         with patch.object(sidecar, "read_pod", return_value=pod):
             return sidecar.pod_verification(self.evidence, {"pod_uid": POD_UID})
 
-    def test_the_sidecar_waits_for_the_launch_directory_that_checks_its_pod(self):
+    def test_the_sidecar_waits_for_the_check_in_its_pods_annotation(self):
+        # The launch ConfigMap gives the plan and environment file; the check comes later.
         run = self.root / "launch"
         run.mkdir()
+        (run / "launch.json").write_text('{"backend": "kubernetes"}')
+        (run / "container.env").write_text("A=1\n")
+        self.evidence.mkdir()
+        records = {}
+        for name in (pod_steps.CHECKPOINT_RECORD, pod_steps.RUNTIME_RECORD):
+            records[name] = json.dumps({"record": name}) + "\n"
+            (self.evidence / name).write_text(records[name])
+        checked = json.dumps({"pod_uid": POD_UID}) + "\n"
+        answers = [{"metadata": {}}, {"metadata": {"annotations": {}}}]
+        annotated = {"metadata": {"annotations": {kubernetes.CHECKED_ANNOTATION: checked}}}
 
-        def placed(_: float) -> None:
-            (run / "launch.json").write_text('{"backend": "kubernetes"}')
-            (run / "checked.json").write_text("{}")
+        def read(namespace: str, name: str) -> dict:
+            self.assertEqual((namespace, name), ("engines", "engine-1"))
+            return answers.pop(0) if answers else annotated
 
-        self.sleep.side_effect = placed
-        with contextlib.redirect_stdout(io.StringIO()) as printed:
-            sidecar.await_launch(run, self.evidence)
-        self.assertEqual(self.sleep.call_count, 1)
-        self.assertIn(f"waiting for {run}, the launch directory", printed.getvalue())
+        self.sleep.side_effect = None
+        with (
+            patch.object(sidecar, "read_pod", side_effect=read),
+            patch.object(sidecar, "service_account_namespace", return_value="engines"),
+            patch.dict(os.environ, {"NARWHAL_POD_NAME": "engine-1"}),
+            contextlib.redirect_stdout(io.StringIO()) as printed,
+        ):
+            launch = sidecar.await_launch(run, self.evidence)
+        self.assertEqual(self.sleep.call_count, 2)
+        self.assertIn(kubernetes.CHECKED_ANNOTATION, printed.getvalue())
+        self.assertEqual(launch, self.evidence / sidecar.POD_LAUNCH)
+        self.assertEqual((launch / "checked.json").read_text(), checked)
+        self.assertEqual((launch / "container.env").read_text(), "A=1\n")
+        self.assertEqual(launch.stat().st_mode & 0o777, 0o700)
+        kept = sorted(p.name for p in (launch / kubernetes.POD_RECORDS / POD_UID).iterdir())
+        self.assertEqual(
+            kept,
+            sorted(
+                f"{name.removesuffix('.json')}-{hashlib.sha256(text.encode()).hexdigest()[:16]}.json"
+                for name, text in records.items()
+            ),
+        )
+
+    def test_the_early_server_serves_the_pods_evidence_to_a_caller_with_the_key(self):
+        self.evidence.mkdir()
+        (self.evidence / pod_steps.CHECKPOINT_RECORD).write_text('{"a": 1}')
+        headers = {"Authorization": "Bearer key"}
+        with sidecar.EvidenceServer("127.0.0.1", 0, self.evidence, headers) as server:
+            port = server.server.server_address[1]
+            base = f"http://127.0.0.1:{port}"
+            with httpx.Client(timeout=5) as client:
+                refused = client.get(base + attest.EVIDENCE_PATH)
+                answer = client.get(base + attest.EVIDENCE_PATH, headers=headers)
+                health = client.get(base + "/health")
+        self.assertEqual(refused.status_code, 401)
+        self.assertEqual(health.status_code, 503)
+        self.assertEqual(
+            pod_evidence.files(answer.json()), {pod_steps.CHECKPOINT_RECORD: b'{"a": 1}'}
+        )
+        # The port is free again for the attestation app.
+        with socket.socket() as again:
+            again.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            again.bind(("127.0.0.1", port))
 
     def test_the_sidecar_refuses_a_host_plan_without_waiting_for_its_check(self):
         run = self.root / "launch"
@@ -465,6 +521,122 @@ class SidecarPodTests(unittest.TestCase):
         self.assertEqual(len(failures), 2)
         self.assertIn("the engine container runs", failures[0])
         self.assertIn(f"not with engine container {ENGINE_ID}", failures[1])
+
+
+class ServedEvidenceTests(unittest.TestCase):
+    """What a pod's sidecar serves the gate Jobs, and how a gate copies it."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.pod = Path(folder.name) / "pod"
+        self.pod.mkdir()
+
+    def test_the_sidecar_serves_records_and_published_attempts_and_nothing_private(self):
+        (self.pod / pod_steps.CHECKPOINT_RECORD).write_text("{}")
+        (self.pod / pod_steps.RUNTIME_RECORD).write_text("{}")
+        home = pod_engine.engine_home(self.pod, ENGINE_ID)
+        published = capture_module.new_attempt(home)
+        (published / "engine-attestation.json").write_text("{}")
+        capture_module.publish(home, published)
+        # A failed attempt stays private, and a refusal is served for the gate to report.
+        failed = capture_module.new_attempt(home)
+        (failed / "startup.log").write_text("key")
+        (home / capture_module.REFUSED).write_text('{"error": "why"}')
+        # The sidecar's own launch copy is not evidence.
+        (self.pod / sidecar.POD_LAUNCH).mkdir()
+        (self.pod / sidecar.POD_LAUNCH / "checked.json").write_text("{}")
+        found = pod_evidence.files(pod_evidence.document(self.pod))
+        base = f"{pod_engine.CONTAINERS}/{ENGINE_ID}"
+        self.assertEqual(
+            sorted(found),
+            sorted(
+                [
+                    pod_steps.CHECKPOINT_RECORD,
+                    pod_steps.RUNTIME_RECORD,
+                    f"{base}/{capture_module.PUBLISHED}",
+                    f"{base}/{capture_module.REFUSED}",
+                    f"{base}/{capture_module.ATTEMPTS}/{published.name}/engine-attestation.json",
+                ]
+            ),
+        )
+        self.assertTrue(pod_evidence.authorized(None, None))
+        self.assertFalse(pod_evidence.authorized({"Authorization": "Bearer k"}, None))
+        self.assertFalse(pod_evidence.authorized({"Authorization": "Bearer k"}, "Bearer x"))
+        self.assertTrue(pod_evidence.authorized({"authorization": "Bearer k"}, "Bearer k"))
+
+    def test_an_answer_that_names_a_path_outside_the_copy_is_refused(self):
+        for name in ("../x", "/etc/passwd", "a/../../b"):
+            answer = {"schema": pod_evidence.SCHEMA, "schema_version": 1, "files": {name: ""}}
+            with self.subTest(name), self.assertRaisesRegex(ValueError, "unsafe file"):
+                pod_evidence.files(answer)
+        with self.assertRaisesRegex(ValueError, "no narwhal.pod-evidence"):
+            pod_evidence.files({"files": {}})
+
+    def test_a_gate_copies_the_evidence_once_it_holds_what_the_gate_reads(self):
+        into = self.pod.parent / "copy"
+        answers = [
+            httpx.Response(503, text="starting"),
+            httpx.Response(200, json=pod_evidence.document(self.pod)),
+        ]
+        for name in (pod_steps.CHECKPOINT_RECORD, pod_steps.RUNTIME_RECORD):
+            (self.pod / name).write_text("{}")
+        answers.append(httpx.Response(200, json=pod_evidence.document(self.pod)))
+        seen = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append(request.headers.get("authorization"))
+            return answers.pop(0)
+
+        client = httpx.Client(transport=httpx.MockTransport(handler))
+        pod_evidence.fetch(
+            "http://engine-1:8010/v1/pod-evidence",
+            into,
+            pod_evidence.records_ready,
+            headers={"Authorization": "Bearer k"},
+            seconds=60,
+            client=client,
+            sleep=lambda _: None,
+        )
+        self.assertEqual(seen, ["Bearer k"] * 3)
+        self.assertEqual(sorted(p.name for p in into.iterdir()), sorted(pod_evidence.RECORDS))
+        self.assertEqual(
+            pod_evidence.evidence_url("http://engine-1.engines.ns.svc:8010/v1/attestation"),
+            "http://engine-1.engines.ns.svc:8010/v1/pod-evidence",
+        )
+
+    def test_a_gate_reports_a_refused_capture_or_gives_up_after_its_time(self):
+        home = pod_engine.engine_home(self.pod, ENGINE_ID)
+        home.mkdir(parents=True)
+        (home / capture_module.REFUSED).write_text('{"error": "startup.log holds the key"}')
+        refused = httpx.Client(
+            transport=httpx.MockTransport(
+                lambda _: httpx.Response(200, json=pod_evidence.document(self.pod))
+            )
+        )
+        with self.assertRaisesRegex(ValueError, "startup.log holds the key"):
+            pod_evidence.fetch(
+                "http://x/v1/pod-evidence",
+                self.pod.parent / "copy",
+                pod_evidence.published_ready(ENGINE_ID),
+                headers=None,
+                seconds=60,
+                client=refused,
+                sleep=lambda _: None,
+            )
+        times = iter([0.0, 0.0, 100.0])
+        down = httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(401)))
+        with self.assertRaisesRegex(ValueError, "in 60s; its last answer: HTTP 401"):
+            pod_evidence.fetch(
+                "http://x/v1/pod-evidence",
+                self.pod.parent / "copy",
+                pod_evidence.records_ready,
+                headers=None,
+                seconds=60,
+                client=down,
+                clock=lambda: next(times),
+                sleep=lambda _: None,
+            )
 
 
 class PodEvidenceTests(unittest.TestCase):

@@ -122,7 +122,7 @@ The device plugins hand the pod its GPUs and HCA, so the plan differs from a con
 
 ### The engine pod
 
-`kubernetes.json` holds `plan_sha256`, two immutable ConfigMaps under `configMaps`, the engine pod's specification under `podSpec`, and the attestation sidecar's `serviceAccount` with the `role` and `roleBinding` that let it `get` pods in its namespace and nothing else. The ConfigMap `<plan name>-hooks` holds the hook directory: `launch.json`, `launch_engine.py`, the cache-capture hook and the engine configuration files. The ConfigMap `narwhal-pod-<digest>` holds the pod steps: `pod.py`, `checkpoint.py`, `verdict.py`, the engine backend's probe reader as `probe_reader.py`, and on vLLM the attestation inspections as `inspections.py`. Its name follows its content, so plans of one engine backend prepared by one Narwhal release share it.
+`kubernetes.json` holds `plan_sha256`, three immutable ConfigMaps under `configMaps`, the engine pod's specification under `podSpec`, and the attestation sidecar's `serviceAccount` with the `role` and `roleBinding` that let it `get` pods in its namespace and nothing else. The ConfigMap `<plan name>-hooks` holds the hook directory: `launch.json`, `launch_engine.py`, the cache-capture hook and the engine configuration files. The ConfigMap `narwhal-pod-<digest>` holds the pod steps: `pod.py`, `checkpoint.py`, `verdict.py`, the engine backend's probe reader as `probe_reader.py`, and on vLLM the attestation inspections as `inspections.py`. Its name follows its content, so plans of one engine backend prepared by one Narwhal release share it. The ConfigMap `<plan name>-launch` holds `launch.json` and `container.env`, which the sidecar mounts at `/narwhal-launch`.
 
 The engine steps run in the unmodified engine image, and the attestation sidecar in the Narwhal image:
 
@@ -146,7 +146,7 @@ The specification sets:
 | Service account | `NARWHAL_KUBERNETES_SERVICE_ACCOUNT`, with `automountServiceAccountToken: false`. Only the sidecar mounts a token, projected with the cluster CA and the pod's namespace |
 | Runtime class | `NARWHAL_KUBERNETES_RUNTIME_CLASS` as `runtimeClassName`, when set |
 | Devices | The GPU and HCA requests in `runtime-check` and `engine` |
-| Volumes | The model volume read-only at `/model`; the ConfigMaps read-only at `/narwhal-hooks` and `/narwhal-pod`; the state claim at `/narwhal-state`; empty directories at `/root/.cache`, in memory at `/dev/shm`, at `/narwhal-kv-events` while the engine publishes cache events, and at `/narwhal-engine` for `engine` and the sidecar |
+| Volumes | The model volume read-only at `/model`; the ConfigMaps read-only at `/narwhal-hooks` and `/narwhal-pod`, and the launch ConfigMap at `/narwhal-launch` for the sidecar; empty directories at `/narwhal-state` for the pod's records and the sidecar's evidence, `/root/.cache`, in memory at `/dev/shm`, at `/narwhal-kv-events` while the engine publishes cache events, and at `/narwhal-engine` for `engine` and the sidecar |
 | Ports | The engine port as `http` and the KV side-channel port as `kv-side-channel` |
 | Credential | The engine credential from the Secret that `NARWHAL_KUBERNETES_API_KEY_SECRET` names |
 | Security context | `IPC_LOCK` added to `runtime-check` and `engine`, so they can lock the memory that RDMA registers, as the container backend's unlimited `memlock` allows. On ROCm, also seccomp `Unconfined`, as the container backend runs ROCm engines. The sidecar runs as `NARWHAL_KUBERNETES_SIDECAR_USER`, 10002 by default, with every capability dropped |

@@ -9,9 +9,11 @@ HAProxy templates before the builders replaced them, with the values it was rend
 import base64
 import copy
 import dataclasses
+import gzip
 import hashlib
 import json
 import os
+import random
 import re
 import sys
 import tempfile
@@ -51,6 +53,10 @@ CHART_PLACEMENT = "narwhal.io/placement"
 CONTROL = ApiKey(ROUTER_TOKEN_ENV, "router-token", "token")
 
 
+# The chart's state claim, which the controller and its gate Jobs mount and no engine pod does.
+STATE_CLAIM = "narwhal-state"
+
+
 def fleet(owner: Owner = OWNER, **overrides: Any) -> Fleet:
     """The fleet the golden values describe."""
     engines = INPUTS["engines"]
@@ -60,7 +66,7 @@ def fleet(owner: Owner = OWNER, **overrides: Any) -> Fleet:
         "narwhal_image": INPUTS["images"]["narwhal"],
         "haproxy_image": INPUTS["images"]["haproxy"],
         "fabric_image": INPUTS["images"]["fabric"],
-        "state_claim": engines["stateClaim"],
+        "state_claim": STATE_CLAIM,
         "api_key": ApiKey(key["env"], key["secretName"], key["key"]),
         "control_token": CONTROL,
         "engine_account": engines["podTemplate"]["serviceAccountName"],
@@ -162,6 +168,87 @@ def router_fleet(**overrides: Any) -> Fleet:
     }
     settings.update(overrides)
     return fleet(**settings)
+
+
+def unpacked(documents: list[dict]) -> dict[str, bytes]:
+    """The files the routers' ConfigMaps among `documents` hold, joined and decompressed."""
+    parts: dict[str, dict[int, bytes]] = {}
+    for document in documents:
+        if document["kind"] != "ConfigMap" or "binaryData" not in document:
+            continue
+        for key, value in document["binaryData"].items():
+            name, _, index = key.rpartition(".gz.")
+            parts.setdefault(name, {})[int(index)] = base64.b64decode(value)
+    return {
+        name: gzip.decompress(b"".join(found[i] for i in range(len(found))))
+        for name, found in parts.items()
+    }
+
+
+def sixteen_engine_files(engines: int) -> dict[str, bytes]:
+    """A fleet file, profiles and first-token calibration of `engines` engines, the calibration
+    as `narwhal-check --calibrate-first-token` writes it: 100 attempts of each directed pair at
+    each of three input lengths, with measured timings that do not repeat."""
+    generator = random.Random(engines)
+    iids = [f"n{n}" for n in range(1, engines + 1)]
+    lengths = [256, 4096, 8190]
+    attempts, groups = [], []
+    for producer in iids:
+        for consumer in iids:
+            if producer == consumer:
+                continue
+            for target in lengths:
+                attempts.extend(
+                    {
+                        "producer": producer,
+                        "consumer": consumer,
+                        "target_input_tokens": target,
+                        "requested_output_tokens": 4,
+                        "attempt": attempt,
+                        "round": None,
+                        "actual_input_tokens": target - generator.randint(0, 1),
+                        "prefill_seconds": generator.uniform(0.01, 0.2),
+                        "first_token_seconds": generator.uniform(0.1, 0.9),
+                        "status": "completed",
+                    }
+                    for attempt in range(1, 101)
+                )
+                groups.append(
+                    {
+                        "producer": producer,
+                        "consumer": consumer,
+                        "target_input_tokens": target,
+                        "completed": 100,
+                        "failed": 0,
+                        "p99_seconds": generator.random(),
+                        "maximum_seconds": generator.random(),
+                        "candidate_deadline_s": generator.random(),
+                    }
+                )
+    calibration = {
+        "schema": "narwhal.first-token-calibration",
+        "schema_version": 1,
+        "engine_urls": {iid: f"http://engine-{iid[1:]}.engines.example.svc:8000" for iid in iids},
+        "input_tokens": lengths,
+        "samples_per_group": 100,
+        "groups": groups,
+        "attempts": attempts,
+    }
+    profiles = {
+        "profiles": [
+            {
+                "iid": iid,
+                "prefill_ms_per_token": generator.random(),
+                "decode_ms": generator.random(),
+            }
+            for iid in iids
+        ]
+    }
+    return {
+        "fleet.json": json.dumps({"engines": [{"iid": iid} for iid in iids]}, indent=2).encode(),
+        "profiles.json": json.dumps(profiles, indent=2).encode(),
+        "first-token-calibration.json": (json.dumps(calibration, indent=2) + "\n").encode(),
+    }
 
 
 def router_set(target: Fleet | None = None, settings: Routers | None = None) -> dict:
@@ -439,7 +526,7 @@ class EngineTests(unittest.TestCase):
         key = values["credentials"]["engineApiKey"]
         cls.fleet = fleet(
             narwhal_image=values["images"]["narwhal"],
-            state_claim=cls.values["stateClaim"],
+            state_claim=STATE_CLAIM,
             api_key=ApiKey(key["env"], key["secretName"], key["key"]),
             engine_account=cls.values["podTemplate"]["serviceAccountName"],
         )
@@ -515,7 +602,6 @@ class EngineTests(unittest.TestCase):
     def test_the_engines_must_fit_their_fleet(self):
         cases = {
             "run the fleet there": (fleet(Owner("fleet", OWNER.uid, "other")), self.values),
-            "state claim": (self.fleet_with(state_claim="another-claim"), self.values),
             "another Narwhal image": (
                 self.fleet_with(narwhal_image="x@sha256:" + "d" * 64),
                 self.values,
@@ -562,14 +648,12 @@ class EngineTests(unittest.TestCase):
     def test_check_names_each_difference_between_the_plans_and_the_fleet(self):
         arguments = {
             "namespace": chart_fixtures.NAMESPACE,
-            "state_claim": self.values["stateClaim"],
             "narwhal_image": self.values["sidecarImage"],
             "api_key_secret": {"name": "engine-credential", "key": "api-key"},
         }
         engine_set.check(self.values, **arguments)
         for name, value, message in (
             ("namespace", "other", "name namespace example"),
-            ("state_claim", "other", "plans name state claim narwhal-state"),
             ("narwhal_image", "x@sha256:" + "d" * 64, "another Narwhal image"),
             ("api_key_secret", {"name": "engine-credential", "key": "other"}, "key api-key"),
         ):
@@ -1019,9 +1103,10 @@ def without_release(document: dict) -> dict:
 
     The chart at ad38650c ran the routers with no security context, no volume check and no
     deployment status, and mounted the whole state volume; the builder adds the first three and
-    gives the router the fleet file's directory from a ConfigMap instead, on purpose. This drops
-    the security contexts, the scratch, deployment status, state and fleet file volumes and
-    mounts, the start script and `--deployment-status`, which
+    gives the router the fleet file's directory from ConfigMaps instead, unpacked by an init
+    container, on purpose. This drops the security contexts, the init containers, the scratch,
+    deployment status, state and fleet file volumes and mounts, the start script and
+    `--deployment-status`, which
     `test_each_router_runs_unprivileged_on_a_read_only_root`,
     `test_only_the_router_container_holds_the_lease_token`,
     `test_the_router_pair_matches_the_chart`, `test_the_routers_export_the_runs_status` and
@@ -1033,11 +1118,13 @@ def without_release(document: dict) -> dict:
         constraint["labelSelector"]["matchLabels"].pop("app.kubernetes.io/instance", None)
     if pod:
         pod.pop("securityContext", None)
+        pod.pop("initContainers", None)
         added = (
             objects.TMP_VOLUME,
             objects.DEPLOYMENT_STATUS,
             objects.STATE_VOLUME,
             objects.ROUTER_FLEET_VOLUME,
+            objects.ROUTER_PACKED_VOLUME,
         )
         pod["volumes"] = [v for v in pod["volumes"] if v["name"] not in added]
         for container in pod["containers"]:
@@ -1060,7 +1147,7 @@ CONTROLLER_USER = f"system:serviceaccount:{chart_fixtures.NAMESPACE}:{CONTROLLER
 # A requester who may update the admission policy, as the chart's installer may.
 INSTALLER = "user:installer"
 # The state claim's paths a container other than the controller's may mount by subPath.
-STATE_SUBPATH = re.compile(r"(deploy|engines)/.*")
+STATE_SUBPATH = re.compile(r"deploy/.*")
 RUN_SUBPATH = re.compile(r"runs/[^/]+/[^/]+/(run[.]json|stages/.+)")
 POLICY_KINDS = {
     "engine": ["StatefulSet"],
@@ -1163,8 +1250,6 @@ def policy_refusals(
     }
 
     def state_mount(m: dict) -> bool:
-        if "subPathExpr" in m:
-            return m["subPathExpr"].startswith("engines/")
         path = m.get("subPath", "")
         return bool(
             STATE_SUBPATH.fullmatch(path) or (m.get("readOnly") and RUN_SUBPATH.fullmatch(path))
@@ -1251,7 +1336,7 @@ def policy_refusals(
         "state claim": not any(
             (v.get("persistentVolumeClaim") or {}).get("claimName") == state_claim for v in volumes
         )
-        or bool(trusted)
+        or (component == "gate" and controlled)
         or controller_path,
         "state subPath": controller_path
         or all(
@@ -1259,8 +1344,9 @@ def policy_refusals(
             for c in containers
             for m in c.get("volumeMounts", [])
         ),
-        # A workload's create adds no ephemeral container and makes no pod; `chart_live`
-        # sends both rules their cases.
+        # A workload's create sets no pod's annotation, adds no ephemeral container and makes
+        # no pod; `chart_live` sends these rules their cases.
+        "checked launch": True,
         "ephemeral containers": True,
         "Job pods": True,
         "engine identities": not engine
@@ -1376,7 +1462,7 @@ class RouterTests(unittest.TestCase):
         rendered = by_name(ROUTER_GOLDEN["rendered"])
         # The chart had no ConfigMap of the fleet file; the routers read the state volume.
         [files] = [key for key in built if key[0] == "ConfigMap"]
-        self.assertEqual(files[1], router_settings().fleet_map())
+        self.assertEqual(files[1], router_settings().fleet_map() + "-0")
         del built[files]
         self.assertEqual(sorted(built), [("Service", "routers"), ("StatefulSet", "router")])
         self.assertEqual(sorted(built), sorted(rendered))
@@ -1422,7 +1508,8 @@ class RouterTests(unittest.TestCase):
     def test_a_router_pod_mounts_no_network_storage(self):
         # A router that exits on a node cut off from an NFS server mounted `hard` hangs in the
         # unmount, and so does the node's shutdown. The router reads the fleet file, profiles
-        # and calibration from a ConfigMap mounted where fleet-limits wrote them.
+        # and calibration from an emptyDir mounted where fleet-limits wrote them, which its init
+        # container fills from ConfigMaps.
         documents = objects.routers(router_fleet(), router_settings(storage_class="", size=""))
         [statefulset] = [d for d in documents if d["kind"] == "StatefulSet"]
         spec = template(statefulset)
@@ -1443,12 +1530,14 @@ class RouterTests(unittest.TestCase):
         self.assertEqual(
             command[command.index("--fleet") + 1], f"{objects.STATE_MOUNT}/{folder}/fleet.json"
         )
-        [volume] = [v for v in spec["volumes"] if v["name"] == objects.ROUTER_FLEET_VOLUME]
+        volumes = {v["name"]: v for v in spec["volumes"]}
+        self.assertEqual(set(volumes[objects.ROUTER_FLEET_VOLUME]), {"name", "emptyDir"})
         [files] = [d for d in documents if d["kind"] == "ConfigMap"]
-        self.assertEqual(volume["configMap"]["name"], files["metadata"]["name"])
         self.assertEqual(
-            files["data"], {name: content.decode() for name, content in ROUTER_FILES.items()}
+            volumes[objects.ROUTER_PACKED_VOLUME]["projected"]["sources"],
+            [{"configMap": {"name": files["metadata"]["name"]}}],
         )
+        self.assertEqual(unpacked(documents), ROUTER_FILES)
         self.assertTrue(files["immutable"])
         self.assertTrue(objects.controlled(OWNER, files))
         self.assertEqual(policy_refusals(statefulset), [])
@@ -1462,6 +1551,81 @@ class RouterTests(unittest.TestCase):
             [objects.ROUTER_VOLUME],
         )
 
+    def test_the_init_container_gives_the_router_exactly_the_pinned_files(self):
+        documents = objects.routers(router_fleet(), router_settings())
+        [unpack] = template(router_set())["initContainers"]
+        self.assertEqual(unpack["image"], router_fleet().narwhal_image)
+        self.assertEqual(
+            unpack["securityContext"],
+            {
+                "allowPrivilegeEscalation": False,
+                "readOnlyRootFilesystem": True,
+                "capabilities": {"drop": ["ALL"]},
+            },
+        )
+        maps = [d for d in documents if d["kind"] == "ConfigMap"]
+        with tempfile.TemporaryDirectory() as scratch:
+            source, target = Path(scratch, "packed"), Path(scratch, "fleet")
+            for directory in (source, target):
+                directory.mkdir()
+
+            def run() -> str:
+                command = unpack["command"]
+                argv = [command[3], expand(command[4], {}), str(source), str(target)]
+                with patch.object(sys, "argv", argv):
+                    try:
+                        exec(command[3], {"__name__": "__main__"})
+                    except SystemExit as stop:
+                        return str(stop)
+                return ""
+
+            for document in maps:
+                for key, value in document["binaryData"].items():
+                    Path(source, key).write_bytes(base64.b64decode(value))
+            # A kubelet's own entries in a ConfigMap volume are skipped.
+            Path(source, "..data").mkdir()
+            self.assertEqual(run(), "")
+            found = {path.name: path.read_bytes() for path in target.iterdir()}
+            self.assertEqual(found, ROUTER_FILES)
+            self.assertEqual(Path(target, "fleet.json").stat().st_mode & 0o777, 0o444)
+            # A changed part, a missing part or an extra key stops the pod before the router.
+            [key] = [k for k in maps[0]["binaryData"] if k.startswith("profiles.json")]
+            original = Path(source, key).read_bytes()
+            Path(source, key).write_bytes(gzip.compress(b'{"profiles": [2]}\n', mtime=0))
+            self.assertIn("differs from the SHA-256", run())
+            Path(source, key).unlink()
+            self.assertIn("lacks parts of profiles.json", run())
+            Path(source, key).write_bytes(original)
+            Path(source, "extra.json.gz.0").write_bytes(original)
+            self.assertIn("no part of a file the pod pins", run())
+
+    def test_the_router_files_of_sixteen_engines_fit(self):
+        # The calibration holds 100 samples of each directed pair at each of three lengths, so
+        # it grows with the square of the engine count: 12 pairs at four engines, 240 at 16.
+        files = sixteen_engine_files(16)
+        self.assertGreater(len(files["first-token-calibration.json"]), 20 * 1024 * 1024)
+        settings = router_settings(files=files)
+        documents = objects.routers(router_fleet(), settings)
+        maps = [d for d in documents if d["kind"] == "ConfigMap"]
+        self.assertGreater(len(maps), 1)
+        self.assertLessEqual(len(maps), objects.ROUTER_FLEET_MAPS)
+        for document in maps:
+            with self.subTest(document["metadata"]["name"]):
+                size = sum(
+                    len(key) + len(base64.b64decode(value))
+                    for key, value in document["binaryData"].items()
+                )
+                self.assertLessEqual(size, objects.INPUTS_BYTES)
+                # The API server takes the base64 of each part in the request.
+                self.assertLess(len(json.dumps(document)), 3 * 1024 * 1024)
+                self.assertTrue(document["metadata"]["name"].startswith(settings.fleet_map()))
+        self.assertEqual(unpacked(documents), files)
+        volumes = {v["name"]: v for v in template(router_set(settings=settings))["volumes"]}
+        limit = volumes[objects.ROUTER_FLEET_VOLUME]["emptyDir"]["sizeLimit"]
+        self.assertGreater(
+            int(limit.removesuffix("Mi")) * 1024 * 1024, sum(map(len, files.values()))
+        )
+
     def test_a_new_fleet_file_gets_a_new_configmap(self):
         first = router_settings()
         again = router_settings(files=dict(ROUTER_FILES))
@@ -1469,14 +1633,29 @@ class RouterTests(unittest.TestCase):
         self.assertEqual(first.fleet_map(), again.fleet_map())
         self.assertNotEqual(first.fleet_map(), changed.fleet_map())
         self.assertRegex(first.fleet_map(), r"^router-fleet-[0-9a-f]{12}$")
+        # New files change the pod template, in the ConfigMaps it projects and the SHA-256 its
+        # init container pins, so the StatefulSet rolls its pods to a new revision, which
+        # router-start waits for.
+        before, after = template(router_set(settings=first)), template(router_set(settings=changed))
+
+        def sources(spec: dict) -> list[str]:
+            [packed] = [v for v in spec["volumes"] if v["name"] == objects.ROUTER_PACKED_VOLUME]
+            return [source["configMap"]["name"] for source in packed["projected"]["sources"]]
+
+        self.assertEqual(sources(after), [f"{changed.fleet_map()}-0"])
+        self.assertNotEqual(sources(before), sources(after))
+        self.assertNotEqual(
+            before["initContainers"][0]["command"], after["initContainers"][0]["command"]
+        )
         with self.assertRaisesRegex(ValueError, "hold no fleet.json"):
             router_settings(files={"profiles.json": b"{}"})
         with self.assertRaisesRegex(ValueError, "not a ConfigMap key"):
             router_settings(files={**ROUTER_FILES, "../x": b"{}"})
-        with self.assertRaisesRegex(ValueError, "1 MiB"):
+        # Files that compress to more than ROUTER_FLEET_MAPS ConfigMaps are refused.
+        noise = os.urandom(objects.ROUTER_FLEET_MAPS * objects.INPUTS_BYTES)
+        with self.assertRaisesRegex(ValueError, "more than 16"):
             objects.router_fleet(
-                router_fleet(),
-                router_settings(files={**ROUTER_FILES, "big.json": b"x" * objects.INPUTS_BYTES}),
+                router_fleet(), router_settings(files={**ROUTER_FILES, "big.json": noise})
             )
 
     def test_routers_without_a_storage_class_keep_their_state_on_their_node(self):
@@ -1620,7 +1799,9 @@ class RouterTests(unittest.TestCase):
         self.assertEqual(
             sources[2]["downwardAPI"]["items"][0]["fieldRef"]["fieldPath"], "metadata.namespace"
         )
-        self.assertNotIn("initContainers", spec)
+        # The init container that unpacks the fleet file mounts no token.
+        [unpack] = spec["initContainers"]
+        self.assertNotIn("narwhal-api", [m["name"] for m in unpack["volumeMounts"]])
         [container] = spec["containers"]
         [mount] = [m for m in container["volumeMounts"] if m["name"] == "narwhal-api"]
         self.assertEqual(mount["mountPath"], "/var/run/secrets/kubernetes.io/serviceaccount")
@@ -1768,11 +1949,21 @@ class RouterTests(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(case.user, CONTROLLER_USER)
                 self.assertEqual(policy_refusals(case.document), ["state subPath"])
+        # Not even the controller's routers, engines or HAProxy mount the state claim.
+        state = {
+            name: case
+            for name, case in cases
+            if case.words == chart_live.STATE and case.user == CONTROLLER_USER
+        }
+        self.assertEqual(len(state), 3)
+        for name, case in state.items():
+            with self.subTest(name):
+                self.assertIn("state claim", policy_refusals(case.document))
 
     def test_the_router_pair_passes_the_charts_admission_policy(self):
         validations = POLICY.read_text().split("  validations:\n", 1)[1].split("\n---", 1)[0]
         # The mirror holds every validation of the policy.
-        self.assertEqual(validations.count("\n    - expression:") + 1, 27)
+        self.assertEqual(validations.count("\n    - expression:") + 1, 28)
         statefulset = router_set()
         self.assertEqual(policy_refusals(statefulset), [])
         # The router labels are reserved: only the controller may apply them.
@@ -2041,7 +2232,7 @@ class RouterTests(unittest.TestCase):
             [
                 ("StatefulSet", "router"),
                 ("Service", "routers"),
-                ("ConfigMap", router_settings().fleet_map()),
+                ("ConfigMap", router_settings().fleet_map() + "-0"),
             ],
         )
         for deletion in deletions:

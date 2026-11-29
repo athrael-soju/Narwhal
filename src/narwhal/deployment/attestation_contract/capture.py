@@ -202,8 +202,7 @@ def attestation_home(run: Path, plan: dict, pod_evidence: Path | None) -> Path:
     """The directory that holds the engine's capture attempts and its published attempt.
 
     It is the launch directory of a container or native engine. For a Kubernetes plan it is the
-    live engine container's directory in `pod_evidence`, the pod's directory of the state
-    volume.
+    live engine container's directory in `pod_evidence`, the pod's own directory.
     """
     if not require_pod_evidence(plan, pod_evidence):
         return run
@@ -235,7 +234,7 @@ def require_pod_evidence(plan: dict, pod_evidence: Path | None) -> bool:
     if pod_evidence is None and pod:
         raise ValueError(
             "a Kubernetes plan's attestation binds to its engine pod and lies in the pod's "
-            "directory of the state volume; pass --pod-evidence naming that directory"
+            "own directory; pass --pod-evidence naming that directory"
         )
     return pod
 
@@ -318,13 +317,12 @@ def holding(attempt: Path, secrets: Collection[str]) -> list[str]:
 def share(home: Path, attempt: Path, secrets: Collection[str] = ()) -> None:
     """Let the sidecar's primary group read a pod's attempt, and nothing else of the sidecar's.
 
-    The sidecar runs as its own user with the gate Jobs' primary group as its own, so the gates
-    that copy and verify the published attempt read it through their primary group, which
-    storage that ignores a client's supplementary groups still honours. The engine container,
-    and any other user, reads none of it; everything the sidecar does not share stays private
-    to its user. An attempt whose files still hold the engine's key or the routers' token is
-    not shared: the sidecar records why beside the attempts, for the gates to report, and the
-    capture fails.
+    The sidecar runs as its own user with the gate Jobs' primary group as its own, and serves
+    only a shared attempt once it is published, which the gates copy and verify through its
+    pod evidence route. The engine container, and any other user, reads none of it; everything
+    the sidecar does not share stays private to its user. An attempt whose files still hold the
+    engine's key or the routers' token is not shared: the sidecar records why beside the
+    attempts, for the gates to report, and the capture fails.
     """
     for folder in (home.parent, home, home / ATTEMPTS):
         _share(folder, 0o750, directory=True)

@@ -337,7 +337,6 @@ def admitted(
         values = copy.deepcopy(dict(engines))
         values["podTemplate"]["serviceAccountName"] = account
         values["sidecarImage"] = NARWHAL
-        values["stateClaim"] = state_claim
         engine_fleet = objects.Fleet(
             owner=OWNER,
             narwhal_image=NARWHAL,
@@ -368,14 +367,14 @@ def admitted(
         found["an engine pod with a non-root sidecar"] = made_by(
             hardened(pod_of(statefulset, "engine-2")), "StatefulSet", "engine"
         )
-    # The router pair, as the controller applies it, reading its fleet file's directory.
+    # The router pair, as the controller applies it, reading its fleet files from an emptyDir.
     router = _workload(
         "StatefulSet",
         "chart-live-router",
         objects.labels(ROUTER),
         _plain(
-            volumes=[{"name": "state", "persistentVolumeClaim": {"claimName": state_claim}}],
-            containers=[_container(volumeMounts=[_state_mount(LIMITS, read_only=True)])],
+            volumes=[{"name": "fleet", "emptyDir": {}}],
+            containers=[_container(volumeMounts=[{"name": "fleet", "mountPath": "/fleet"}])],
         ),
     )
     found["a router StatefulSet"] = Case(router, user=sender)
@@ -753,6 +752,35 @@ def refused(release: str, namespace: str = "example") -> dict[str, Case]:
     cases["an export Job that writes the run record"] = Case(
         _export(namespace, lambda mounts: mounts[0].pop("readOnly")), SUBPATH, sender
     )
+    # No long-running pod of the controller's mounts the state claim, so none hangs its
+    # node's shutdown on a lost NFS server; only gate Jobs and the controller's own pods do.
+    state = [{"name": "state", "persistentVolumeClaim": {"claimName": "narwhal-state"}}]
+    on_state = _plain(
+        volumes=state,
+        containers=[_container(volumeMounts=[_state_mount(LIMITS, read_only=True)])],
+    )
+    cases["a router StatefulSet that mounts the state claim"] = Case(
+        _workload("StatefulSet", "chart-live-router", objects.labels(ROUTER), on_state),
+        STATE,
+        sender,
+    )
+    cases["an engine StatefulSet that mounts the state claim"] = Case(
+        _workload("StatefulSet", "engine", objects.labels(objects.ENGINE), on_state),
+        STATE,
+        sender,
+    )
+    cases["a HAProxy Deployment that mounts the state claim"] = Case(
+        _workload("Deployment", objects.HAPROXY, objects.labels(objects.HAPROXY), on_state),
+        STATE,
+        sender,
+    )
+    # Only the controller gives an engine pod the check its sidecar waits for, and a pod made
+    # with one, even by the StatefulSet controller, is refused.
+    checked = made_by(_pod("engine-c", objects.ENGINE, _plain()), "StatefulSet", "engine")
+    checked.document["metadata"]["annotations"] = {CHECKED_ANNOTATION: "{}"}
+    cases["an engine pod made with a checked launch"] = Case(
+        checked.document, CHECKED, checked.user
+    )
     annotated = _pod("apparmor", None, _plain())
     annotated["metadata"]["annotations"] = {
         "container.apparmor.security.beta.kubernetes.io/main": "unconfined"
@@ -863,6 +891,8 @@ def forged(release: str) -> dict[str, Case]:
     return {name: Case(case.document, case.words, FORGER) for name, case in cases.items()}
 
 
+CHECKED_ANNOTATION = "narwhal.example.com/checked-launch"
+CHECKED = f"sets an engine pod's {CHECKED_ANNOTATION} annotation"
 ACCOUNT = "run as the controller's ServiceAccount"
 ROUTER_ACCOUNT = "run as the routers' ServiceAccount"
 STATE = "mount the state claim"

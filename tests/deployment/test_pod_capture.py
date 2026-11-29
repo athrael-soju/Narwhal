@@ -131,6 +131,32 @@ class PodCaptureTests(unittest.TestCase):
         )
         stack.enter_context(self.live.serving())
         stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+        # The fleet controller gave the pod the check of its records in its annotation, which
+        # the sidecar reads through the API.
+        self.annotations = {
+            kubernetes.CHECKED_ANNOTATION: (self.run_dir / "checked.json").read_text()
+        }
+        stack.enter_context(
+            patch.object(
+                sidecar, "read_pod", lambda *_: {"metadata": {"annotations": self.annotations}}
+            )
+        )
+        stack.enter_context(patch.object(sidecar, "service_account_namespace", lambda: "engines"))
+        # The sidecar's early evidence server, which binds no port here.
+        self.early: list[tuple] = []
+        stack.enter_context(patch.object(sidecar, "EvidenceServer", side_effect=self.early_server))
+
+    def early_server(self, *arguments):
+        self.early.append(arguments)
+        return contextlib.nullcontext()
+
+    def launch_files(self) -> Path:
+        """The launch files the sidecar mounts from its launch ConfigMap: no check yet."""
+        files = self.pod.root / "launch-files"
+        files.mkdir(exist_ok=True)
+        for name in kubernetes.LAUNCH_FILES:
+            (files / name).write_bytes((self.run_dir / name).read_bytes())
+        return files
 
     def read_identity(self, namespace, name, uid, image) -> PodIdentity:
         """The pod as the API and the shared process namespace report it: each read takes the
@@ -158,12 +184,28 @@ class PodCaptureTests(unittest.TestCase):
         self.assertEqual(live, record)
 
     def test_the_sidecar_serves_the_engine_containers_attestation_through_its_hca(self):
+        files = self.launch_files()
         with (
             patch.object(sidecar, "engine_ready", return_value=True),
             patch.object(sidecar, "attest_main", return_value=0) as served,
         ):
-            self.assertEqual(sidecar.serve(self.run_dir, self.pod.state), 0)
+            self.assertEqual(sidecar.serve(files, self.pod.state), 0)
         [arguments] = served.call_args.args
+        # It served the pod's evidence on the attestation port while it waited and captured,
+        # to callers with the engine's key, and the attestation app serves it after.
+        [(host, port, evidence, headers)] = self.early
+        self.assertEqual((host, port, evidence), ("", 8010, self.pod.state))
+        self.assertEqual(headers, {"Authorization": f"Bearer {SECRET_VALUE}"})
+        served_files = served.call_args.kwargs["evidence"]()["files"]
+        self.assertIn(pod.CHECKPOINT_RECORD, served_files)
+        self.assertIn(
+            f"{pod_engine.CONTAINERS}/{ENGINE_ID}/{capture_module.PUBLISHED}", served_files
+        )
+        # The launch it attests is the mounted files and the check from the annotation.
+        launch = self.pod.state / sidecar.POD_LAUNCH
+        self.assertEqual(
+            (launch / "checked.json").read_text(), (self.run_dir / "checked.json").read_text()
+        )
         home = pod_engine.engine_home(self.pod.state, ENGINE_ID)
         document = published_attempt(home) / "engine-attestation.json"
 
@@ -184,7 +226,7 @@ class PodCaptureTests(unittest.TestCase):
             patch.object(sidecar, "attest_main", return_value=0) as again,
             patch.object(sidecar, "capture") as captured,
         ):
-            self.assertEqual(sidecar.serve(self.run_dir, self.pod.state), 0)
+            self.assertEqual(sidecar.serve(files, self.pod.state), 0)
         captured.assert_not_called()
         self.assertEqual(again.call_args.args, served.call_args.args)
 

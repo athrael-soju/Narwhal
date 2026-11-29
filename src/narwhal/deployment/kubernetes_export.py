@@ -88,7 +88,7 @@ FINISHED = (
 # The export Job's program, standard library only. It reads the run record and the attempt
 # directories its mounts name, and prints every file after `after`, in path order, until the
 # budget.
-SCRIPT = f"""import base64, hashlib, json, os, re, sys
+SCRIPT = f"""import base64, gzip, hashlib, json, os, re, sys
 root = sys.argv[1]
 attempts = json.loads(os.environ[{_ATTEMPTS_ENV!r}])
 after = os.environ.get({_AFTER_ENV!r}, "")
@@ -114,18 +114,21 @@ def read(rel):
             return source.read()
     except OSError:
         return None
-def cost(rel, data):
-    return 2 * len(rel) + 4 * ((len(data) + 2) // 3) + 160
-def send(rel, data):
-    print({kubernetes_gate.FILE!r} + rel + " " + base64.b64encode(data).decode(), flush=True)
+def pack(data):
+    return gzip.compress(data, compresslevel=6, mtime=0)
+def cost(rel, packed):
+    return 2 * len(rel) + 4 * ((len(packed) + 2) // 3) + 160
+def send(rel, data, packed):
+    print({kubernetes_gate.FILE_GZ!r} + rel + " " + base64.b64encode(packed).decode(), flush=True)
     manifest[rel] = {{"sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}}
 record = read({run_record.RECORD!r})
 if record is not None:
-    if cost({run_record.RECORD!r}, record) > budget:
+    packed = pack(record)
+    if cost({run_record.RECORD!r}, packed) > budget:
         large.append({run_record.RECORD!r})
     else:
-        used = cost({run_record.RECORD!r}, record)
-        send({run_record.RECORD!r}, record)
+        used = cost({run_record.RECORD!r}, packed)
+        send({run_record.RECORD!r}, record, packed)
 paths = sorted(owner)
 unsent = set()
 for index, rel in enumerate(paths):
@@ -137,14 +140,15 @@ for index, rel in enumerate(paths):
     data = read(rel)
     if data is None:
         continue
-    if cost(rel, data) > budget:
+    packed = pack(data)
+    if cost(rel, packed) > budget:
         large.append(rel)
         continue
-    if used + cost(rel, data) > budget:
+    if used + cost(rel, packed) > budget:
         unsent = {{owner[r] for r in paths[index:]}}
         break
-    used += cost(rel, data)
-    send(rel, data)
+    used += cost(rel, packed)
+    send(rel, data, packed)
     last = rel
 deferred = bool(unsent)
 complete = [a for a in attempts if a not in unsent]

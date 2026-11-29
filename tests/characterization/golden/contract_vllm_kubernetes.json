@@ -95,6 +95,18 @@
           "metadata": {
             "name": "narwhal-pod-<digest>"
           }
+        },
+        {
+          "apiVersion": "v1",
+          "data": [
+            "container.env",
+            "launch.json"
+          ],
+          "immutable": true,
+          "kind": "ConfigMap",
+          "metadata": {
+            "name": "<name>-launch"
+          }
         }
       ],
       "podSpec": {
@@ -284,9 +296,8 @@
               },
               {
                 "mountPath": "/narwhal-state",
-                "name": "narwhal-state",
-                "readOnly": true,
-                "subPathExpr": "engines/engine-1/$(NARWHAL_POD_UID)"
+                "name": "narwhal-evidence",
+                "readOnly": true
               }
             ]
           },
@@ -388,14 +399,12 @@
               },
               {
                 "mountPath": "/narwhal-state",
-                "name": "narwhal-state",
-                "subPathExpr": "engines/engine-1/$(NARWHAL_POD_UID)"
+                "name": "narwhal-evidence"
               },
               {
                 "mountPath": "/narwhal-launch",
-                "name": "narwhal-state",
-                "readOnly": true,
-                "subPathExpr": "engines/engine-1/launches/$(NARWHAL_POD_UID)"
+                "name": "narwhal-launch",
+                "readOnly": true
               },
               {
                 "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
@@ -497,8 +506,7 @@
               },
               {
                 "mountPath": "/narwhal-state",
-                "name": "narwhal-state",
-                "subPathExpr": "engines/engine-1/$(NARWHAL_POD_UID)"
+                "name": "narwhal-evidence"
               }
             ]
           },
@@ -756,8 +764,7 @@
               },
               {
                 "mountPath": "/narwhal-state",
-                "name": "narwhal-state",
-                "subPathExpr": "engines/engine-1/$(NARWHAL_POD_UID)"
+                "name": "narwhal-evidence"
               }
             ]
           }
@@ -787,10 +794,15 @@
             }
           },
           {
-            "name": "narwhal-state",
-            "persistentVolumeClaim": {
-              "claimName": "narwhal-state"
-            }
+            "configMap": {
+              "defaultMode": 292,
+              "name": "<name>-launch"
+            },
+            "name": "narwhal-launch"
+          },
+          {
+            "emptyDir": {},
+            "name": "narwhal-evidence"
           },
           {
             "emptyDir": {},
@@ -972,8 +984,7 @@
         "service_account": "narwhal-attestation",
         "sidecar_group": 10001,
         "sidecar_image": "registry.example/narwhal@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "sidecar_user": 10002,
-        "state_claim": "narwhal-state"
+        "sidecar_user": 10002
       },
       "kv_events": {
         "endpoint": "ipc:///narwhal-kv-events/events.sock",

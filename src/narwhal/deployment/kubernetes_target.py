@@ -13,9 +13,10 @@ the run record names it before the Job is created. A replayed attempt therefore 
 it had started under the same name: the create conflicts, and the action adopts the Job, waits
 for it and reads its log. A Job's inputs travel in a ConfigMap; its outputs come back in its
 log, as `kubernetes_gate` prints them, and land in the stage's attempt directory, which stays
-on the machine that runs the stage. Jobs that check the engines read and write the state
-volume, where the engine pods keep their records. Every Job delete propagates in the
-background, so the Job's pods go with it.
+on the machine that runs the stage. The engine pods mount none of the state volume: each keeps
+its records and attestation in an emptyDir, which its attestation sidecar serves, and the Jobs
+that check the engines read them there. Every Job delete propagates in the background, so the
+Job's pods go with it.
 
 A Job or pod that cannot run fails its stage at once: a container whose configuration the
 kubelet cannot build, a pod the kubelet refuses at admission, and an engine or router pod no
@@ -25,8 +26,8 @@ The engine API key never reaches the runner. The fleet names the Secret that hol
 pods and Jobs that call the engines read it from there.
 
 The fleet holds no router until `router-start`, so the engines and Jobs run first. An engine
-pod's launch directory lives at `engines/<role>/launches/<pod UID>` on the state volume, where
-its attestation sidecar waits for it.
+pod's attestation sidecar waits for the check of its pod, which `engine-check` writes to the
+pod's CHECKED_ANNOTATION once it has checked the records the sidecar served.
 """
 
 from __future__ import annotations
@@ -90,6 +91,7 @@ from . import (
     router_settings,
     run_record,
 )
+from .attestation_contract.pod_engine import CONTAINERS
 from .deploy import InputError, settings
 from .deploy import recovery_url as recovery_url
 from .deploy_graph import CACHE_CAPTURE, EDGE, ENGINE, GROUP, MODEL_FETCH, TRANSFER_MEASUREMENT
@@ -125,7 +127,8 @@ from .launch_engine.backend import (
 )
 from .launch_engine.kubernetes import (
     API_KEY_SECRET_ENV,
-    LAUNCHES,
+    CHECKED_ANNOTATION,
+    POD_RECORDS,
     RUN_AS_GROUP_ENV,
     RUN_AS_USER_ENV,
     SERVICE_ACCOUNT_ENV,
@@ -160,7 +163,7 @@ NAMESPACE = fleet_resource.NAMESPACE_ENV
 FLEET_UID = FLEET_UID_ENV
 CONTEXT = "NARWHAL_KUBERNETES_CONTEXT"
 KUBECTL = "NARWHAL_KUBECTL"
-STATE_CLAIM = "NARWHAL_KUBERNETES_STATE_CLAIM"
+STATE_CLAIM = fleet_resource.STATE_CLAIM_ENV
 GPU_RESOURCE = "NARWHAL_KUBERNETES_GPU_RESOURCE"
 RDMA_RESOURCE = "NARWHAL_KUBERNETES_RDMA_RESOURCE"
 MODEL_VOLUME = "NARWHAL_KUBERNETES_MODEL_VOLUME"
@@ -180,7 +183,6 @@ POD_INPUTS = (
     GPU_RESOURCE,
     RDMA_RESOURCE,
     MODEL_VOLUME,
-    STATE_CLAIM,
     RUNTIME_CLASS,
     API_KEY_SECRET_ENV,
     ENGINE_ACCOUNT,
@@ -208,14 +210,17 @@ INPUT = "/narwhal-input"
 MODEL = "/model"
 ROUTER_HOME = "/narwhal-router"
 ROUTERS = kubernetes_objects.ROUTER_PODS
-# What fleet-limits writes to the state volume and the routers read from their ConfigMap: the
-# fleet file first, then the profiles and calibration it names beside it.
-ROUTER_FILES = (
+# What fleet-limits writes to the state volume: the fleet file first, then the profiles and
+# calibration it names beside it, and the profiles' samples, which preflight checks.
+LIMITS_FILES = (
     "fleet.json",
     "first-token-calibration.json",
     "profiles.json",
     "profiles.samples.json",
 )
+# What the routers read, from their ConfigMaps. A router loads the fitted profiles and checks
+# the calibration's every attempt, and reads no profile sample, which stays in the run record.
+ROUTER_FILES = LIMITS_FILES[:3]
 # The first router pod, by its name in the routers' headless Service of the fleet's namespace.
 # HAProxy forwards only the serving routes, so a router's own address stands for the router.
 ROUTER_URL = (
@@ -238,6 +243,7 @@ JOB_SECONDS = {
     "prepare": 1800,
     "engine-check": 600,
     "state": 600,
+    "pod-evidence": 1200,
     "fabric-probe": 120,
     "transfer-measure": 900,
     "fabric-server": 180,
@@ -820,7 +826,7 @@ TAIL_LINES = 5
 
 def output_tail(output: str) -> str:
     """A gate log's last lines of the command's own output, without the files it returns."""
-    protocol = (kubernetes_gate.FILE, kubernetes_gate.MANIFEST)
+    protocol = (kubernetes_gate.FILE, kubernetes_gate.FILE_GZ, kubernetes_gate.MANIFEST)
     lines = [line for line in output.splitlines() if line.strip() and not line.startswith(protocol)]
     return " | ".join(lines[-TAIL_LINES:]) or "the Job printed nothing else"
 
@@ -1047,34 +1053,17 @@ print(
 """
 )
 
-# Read a published attestation attempt of an engine container from the state volume.
-_PUBLISHED = """import json, os, shutil, sys, time
+# Copy an engine container's published attestation attempt out of a copy of its pod's
+# directory, which `fetch` made from the attestation sidecar.
+_PUBLISHED = """import shutil, sys
 from pathlib import Path
-from narwhal.deployment.attestation_contract.capture import PUBLISHED, REFUSED, published_attempt
-home, out, seconds = Path(sys.argv[1]), Path(sys.argv[2]), float(sys.argv[3])
-deadline = time.monotonic() + seconds
-try:
-    while not (home / PUBLISHED).exists():
-        if (home / REFUSED).exists():
-            sys.exit("narwhal-gate: " + json.loads((home / REFUSED).read_text())["error"])
-        if time.monotonic() > deadline:
-            sys.exit(
-                f"narwhal-gate: the sidecar published no attestation in {home} in {seconds:g}s"
-            )
-        time.sleep(2)
-    shutil.copytree(published_attempt(home), out)
-except shutil.Error as error:
-    source, _, why = error.args[0][0]
-    sys.exit(f"narwhal-gate: {source}: {why}; the published attempt could not be copied")
-except PermissionError as error:
-    sys.exit(
-        f"narwhal-gate: {error.filename or home}: permission denied to this Job, user "
-        f"{os.getuid()} in group {os.getgid()}. The attestation sidecar shares its evidence "
-        "with that group, so the state volume's storage most likely maps the group the "
-        "sidecar gave the file, or this Job's own, to another; read the file's owner and mode "
-        "on the volume"
-    )
+from narwhal.deployment.attestation_contract.capture import published_attempt
+shutil.copytree(published_attempt(Path(sys.argv[1])), sys.argv[2])
 """
+# Copies an engine pod's evidence from its attestation sidecar once it holds what a gate reads.
+_FETCH = "python -m narwhal.deployment.attestation_contract.cli fetch"
+# Where a gate keeps that copy, laid out as the pod's own directory.
+POD_COPY = "/tmp/narwhal-pod"
 
 
 # Inputs.
@@ -1553,9 +1542,11 @@ def inputs(env: Mapping[str, str], *, policy: VolumePolicy | None = None) -> dic
     problems.extend(transport_problems(env, nodes))
     problems.extend(
         f"set {name}; the engine pods read it"
-        for name in (GPU_RESOURCE, MODEL_VOLUME, STATE_CLAIM)
+        for name in (GPU_RESOURCE, MODEL_VOLUME)
         if not env.get(name)
     )
+    if not env.get(STATE_CLAIM):
+        problems.append(f"set {STATE_CLAIM}; the controller and its gate Jobs mount it")
     if env.get(MODEL_VOLUME):
         try:
             _check_model_volume(env, policy)
@@ -3456,76 +3447,103 @@ class KubernetesDeployment:
 
     # engine-check
 
-    def _pod_dir(self, role: str, uid: str) -> str:
-        return f"{STATE}/engines/{role}/{uid}"
-
-    def _launch_dir(self, role: str, uid: str) -> str:
-        return f"{STATE}/engines/{role}/{LAUNCHES}/{uid}"
-
-    def engine_check(self, context: StageContext) -> None:
-        role = context.instance
-        identity = context.product("engine_identity", role)
-        uid = identity["pod_uid"]
+    def _launch_files(self, role: str) -> dict[str, bytes]:
+        """The files of the launch engine-prepare wrote for `role`, by path within it."""
         launch = self.recorded("engine-prepare", role) / "launch"
-        files = {
+        return {
             path.relative_to(launch).as_posix(): path.read_bytes()
             for path in sorted(launch.rglob("*"))
             if path.is_file()
         }
-        target = shlex.quote(self._launch_dir(role, uid))
-        evidence = shlex.quote(self._pod_dir(role, uid))
-        # The check runs in a staging directory beside the launch directory. The kubelet makes
-        # the launch directory itself for the sidecar's mount once the pod starts, and the
-        # sidecar sees only that directory, so a passed check moves its files into it, with
-        # checked.json last: the sidecar waits for checked.json, and then reads a checked plan.
-        script = f"""target={target}
-if test -e "$target/checked.json"; then
-  test "$(sha256sum < /tmp/narwhal-in/launch.json)" = "$(sha256sum < "$target/launch.json")" ||
-    {{ echo "narwhal-gate: $target holds another launch plan" >&2; exit 1; }}
-else
-  stage="$target.$$"
-  rm -rf "$stage"
-  mkdir -p "$target"
-  cp -R /tmp/narwhal-in "$stage"
-  narwhal-engine check --run "$stage" --pod-evidence {evidence}
-  # The attestation sidecar, another user, reads the launch, which holds no key.
-  chmod -R u=rwX,go=rX "$stage"
-  # An earlier attempt may have stopped part way through moving its files.
-  find "$target" -mindepth 1 -maxdepth 1 -exec rm -rf {{}} +
-  find "$stage" -mindepth 1 -maxdepth 1 ! -name checked.json -exec mv {{}} "$target"/ \\;
-  mv "$stage/checked.json" "$target/checked.json"
-  rmdir "$stage"
-fi
-"""
-        self.narwhal_gate(
+
+    def engine_check(self, context: StageContext) -> None:
+        """Check the records of the engine pod engine-start started, which its attestation
+        sidecar serves from the pod's emptyDir, and give the check to the sidecar in the pod's
+        CHECKED_ANNOTATION. The check, and the records it kept, stay in the attempt."""
+        role = context.instance
+        identity = context.product("engine_identity", role)
+        uid = identity["pod_uid"]
+        work = "/tmp/narwhal-check"
+        script = (
+            f"{_FETCH} --run /tmp/narwhal-in --into {POD_COPY} --seconds {START_SECONDS}\n"
+            f"cp -R /tmp/narwhal-in {work}\n"
+            f"narwhal-engine check --run {work} --pod-evidence {POD_COPY}\n"
+        )
+        result = self.narwhal_gate(
             context,
             "engine-check",
             script,
-            {"checked.json": f"{self._launch_dir(role, uid)}/checked.json"},
-            files,
-            # It stages the launch beside its directory, and reads the pod's records.
-            state={
-                _on_state(self._launch_dir(role, uid).rpartition("/")[0]): True,
-                _on_state(self._pod_dir(role, uid)): False,
-            },
+            {"checked.json": f"{work}/checked.json", f"{POD_RECORDS}/": f"{work}/{POD_RECORDS}"},
+            self._launch_files(role),
         )
+        text = (context.directory / "checked.json").read_text()
+        checked = gate_json(result, text, "checked.json", identity["node"])
+        if not isinstance(checked, dict) or checked.get("pod_uid") != uid:
+            raise GateFailed(
+                identity["node"],
+                f"{role} check",
+                1,
+                f"the records the sidecar served belong to pod {checked.get('pod_uid')!r}, not "
+                f"to pod {uid} that engine-start started; start the engine again",
+                result.log,
+            )
+        self._give_check(self.cluster(context), role, uid, text)
+
+    def _give_check(self, cluster: Cluster, role: str, uid: str, text: str) -> None:
+        """Set the CHECKED_ANNOTATION of pod `role`, only while it is the pod `uid`. A patch
+        whose outcome is unknown is followed by a read of the pod."""
+        pointer = "/metadata/annotations/" + CHECKED_ANNOTATION.replace("~", "~0").replace(
+            "/", "~1"
+        )
+        for attempt in range(WRITE_TRIES):
+            pod = cluster.get(POD, role) or {}
+            metadata = pod.get("metadata") or {}
+            if metadata.get("uid") != uid:
+                raise GateFailed(
+                    "cluster",
+                    f"{role} check",
+                    4,
+                    f"pod {role} is no longer the checked pod {uid}",
+                    Path(),
+                )
+            annotations = metadata.get("annotations")
+            if (annotations or {}).get(CHECKED_ANNOTATION) == text:
+                return
+            same = {"op": "test", "path": "/metadata/uid", "value": uid}
+            operation: dict[str, Any] = {"op": "add", "path": pointer, "value": text}
+            if annotations is None:
+                operation = {
+                    "op": "add",
+                    "path": "/metadata/annotations",
+                    "value": {CHECKED_ANNOTATION: text},
+                }
+            try:
+                cluster.patch(POD, role, [same, operation])
+                return
+            except OutcomeUnknown:
+                if attempt + 1 == WRITE_TRIES:
+                    raise
 
     # cache-capture, cache-groups, fabric-budget and fabric-edge
 
     def _published(self, context: StageContext, role: str, into: str) -> None:
-        """Copy the engine container's published attestation attempt into the attempt."""
+        """Copy the engine container's published attestation attempt into the attempt, from
+        the pod's evidence its attestation sidecar serves."""
         identity = context.product("engine_identity", role)
-        home = f"{self._pod_dir(role, identity['pod_uid'])}/containers/{identity['container_id']}"
+        container = shlex.quote(identity["container_id"])
+        launch = self.recorded("engine-prepare", role) / "launch" / "launch.json"
         script = (
-            f"python -c {shlex.quote(_PUBLISHED)} {shlex.quote(home)} /tmp/narwhal-published "
-            f"{PUBLISH_SECONDS}\n"
+            f"{_FETCH} --run /tmp/narwhal-in --into {POD_COPY} --published {container} "
+            f"--seconds {PUBLISH_SECONDS}\n"
+            f"python -c {shlex.quote(_PUBLISHED)} {POD_COPY}/{CONTAINERS}/{container} "
+            "/tmp/narwhal-published\n"
         )
         self.narwhal_gate(
             context,
-            "state",
+            "pod-evidence",
             script,
             {f"{into}/": "/tmp/narwhal-published"},
-            state={_on_state(self._pod_dir(role, identity["pod_uid"])): False},
+            {"launch.json": launch.read_bytes()},
         )
 
     def cache_capture(self, context: StageContext) -> Outcome:
@@ -3743,14 +3761,19 @@ fi
     def sidecar_verify(self, context: StageContext) -> None:
         role = context.instance
         identity = context.product("engine_identity", role)
-        launch = shlex.quote(self._launch_dir(role, identity["pod_uid"]))
-        evidence = shlex.quote(self._pod_dir(role, identity["pod_uid"]))
-        # The check keeps its captures in the Job's own scratch directory, and reads the pod's
-        # directory, where the sidecar shares its published attempt with this Job's group.
+        files = {f"launch/{name}": data for name, data in self._launch_files(role).items()}
+        files["launch/checked.json"] = (
+            self.recorded("engine-check", role) / "checked.json"
+        ).read_bytes()
+        container = shlex.quote(identity["container_id"])
+        # The check keeps its captures in the Job's own scratch directory, and reads a copy of
+        # the pod's directory, which the sidecar serves.
         script = (
             "mkdir -p /tmp/narwhal-checks /tmp/narwhal-verify\n"
+            f"{_FETCH} --run /tmp/narwhal-in/launch --into {POD_COPY} --published {container} "
+            f"--seconds {PUBLISH_SECONDS}\n"
             "out=$(python -m narwhal.deployment.attestation_contract.cli verify "
-            f"--run {launch} --pod-evidence {evidence} --into /tmp/narwhal-checks)\n"
+            f"--run /tmp/narwhal-in/launch --pod-evidence {POD_COPY} --into /tmp/narwhal-checks)\n"
             "printf '%s\\n' \"$out\" >&2\n"
             'cp -R "${out##*captures in }"/. /tmp/narwhal-verify/\n'
         )
@@ -3759,11 +3782,8 @@ fi
             "sidecar-verify",
             script,
             {"verify/": "/tmp/narwhal-verify"},
+            files,
             service_account=True,
-            state={
-                _on_state(self._launch_dir(role, identity["pod_uid"])): False,
-                _on_state(self._pod_dir(role, identity["pod_uid"])): False,
-            },
         )
 
     # The fleet: finalize, profile, calibrate, limits, preflight.
@@ -3875,25 +3895,48 @@ fi
         _private(context.directory / "fleet.json", fleet)
         files = {"fleet.json": (context.directory / "fleet.json").read_bytes()}
         folders = {"first-token-calibration.json": calibrated}
-        for name in ROUTER_FILES[1:]:
+        for name in LIMITS_FILES[1:]:
             files[name] = (folders.get(name, profiled) / name).read_bytes()
             write_private(context.directory / name, files[name])
+        # The calibration and profiles grow with the engines, the calibration with the square
+        # of their count, so the gate copies them from the work directories of calibrate and
+        # profile on the state volume instead of receiving them in its inputs ConfigMap. It
+        # checks every copy against the copy this attempt keeps, which the routers load.
+        sources = {
+            name: f"{self._state_of(context, folders.get(name, profiled).parent)}/{name}"
+            for name in LIMITS_FILES[1:]
+        }
+        pins = "".join(
+            f"{hashlib.sha256(files[name]).hexdigest()}  {work}/{name}\n" for name in sorted(files)
+        )
+        copies = " ".join(f"{work}/{name}" for name in sorted(files))
         # The work directory also holds jobs/, which the kubelet makes as root for each Job's
         # keep mount, so the gate changes the mode of its own files alone.
-        sources = " ".join(f"/tmp/narwhal-in/{name}" for name in sorted(files))
-        copies = " ".join(f"{work}/{name}" for name in sorted(files))
+        script = (
+            f"mkdir -p {work}\ncp /tmp/narwhal-in/fleet.json {work}/\n"
+            + "".join(f"cp {source} {work}/{name}\n" for name, source in sources.items())
+            + f"sha256sum --check --strict --quiet <<'EOF'\n{pins}EOF\nchmod 644 {copies}\n"
+        )
         self.narwhal_gate(
             context,
             "state",
-            f"mkdir -p {work}\ncp {sources} {work}/\nchmod 644 {copies}\n",
+            script,
             {"state/fleet.json": f"{work}/fleet.json"},
-            files,
-            state={_on_state(work): True},
+            {"fleet.json": files["fleet.json"]},
+            state={
+                _on_state(work): True,
+                **{_on_state(source.rpartition("/")[0]): False for source in sources.values()},
+            },
         )
         self.announce(
             f"fleet-limits: first-token deadline {engine['first_token_timeout_s']}s from the "
             f"calibrated candidate {candidate}s"
         )
+
+    def _state_of(self, context: StageContext, directory: Path) -> str:
+        """The state volume's counterpart of an earlier attempt's directory of this run."""
+        relative = directory.relative_to(context.run_directory).as_posix()
+        return f"{STATE}/deploy/{context.run_id}/{relative}"
 
     def _limits(self, context: StageContext) -> str:
         """The fleet file fleet-limits wrote, as a path of the state volume."""

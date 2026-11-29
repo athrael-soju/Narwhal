@@ -4,13 +4,14 @@
 start at 1, so each pod's name is its engine role, the name the plans' engine and attestation
 URLs give it.
 Each plan renders its own pod in `kubernetes.json`. The plans differ only where the role does:
-the commands and environment of the engine's steps, the hook files, and the role in the paths
-of the state volume. Everything else must be equal across the plans, or the fleet cannot share
-one pod template, and `statefulset_values` refuses it.
+the commands and environment of the engine's steps, the hook files and the sidecar's launch
+files. Everything else must be equal across the plans, or the fleet cannot share one pod
+template, and `statefulset_values` refuses it.
 
-The pod template takes each pod's role from its name, in `NARWHAL_ROLE`. The role's hook and
-pod-step ConfigMaps are projected under `<role>/` in one volume each and mounted with
-`subPathExpr`, so each container sees exactly the files its plan delivers. Each step container
+The pod template takes each pod's role from its name, in `NARWHAL_ROLE`. The role's hook,
+pod-step and launch ConfigMaps are projected under `<role>/` in one volume each and mounted
+with `subPathExpr`, so each container sees exactly the files its plan delivers. The pod mounts
+no PersistentVolumeClaim but the model's. Each step container
 runs `LAUNCHER`, which checks the role's spec file against the SHA-256 the template pins,
 expands it as the kubelet expands a container's command and environment, and replaces itself
 with the command the plan rendered. The engine process therefore keeps the container's first
@@ -34,7 +35,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from .checkpoint import json_digest
-from .kubernetes import MANIFESTS, SIDECAR
+from .kubernetes import LAUNCH_VOLUME, MANIFESTS, SIDECAR
 
 STATEFULSET = "engine"
 ROLE_ENV = "NARWHAL_ROLE"
@@ -42,9 +43,8 @@ ROLE_ENV = "NARWHAL_ROLE"
 SPEC_MOUNT = "/narwhal-spec"
 SPEC_VOLUME = "narwhal-spec"
 # The ConfigMap volumes whose content differs by role.
-ROLE_VOLUMES = ("narwhal-hooks", "narwhal-pod")
+ROLE_VOLUMES = ("narwhal-hooks", "narwhal-pod", LAUNCH_VOLUME)
 MODEL_VOLUME = "model"
-STATE_VOLUME = "narwhal-state"
 SCHEMA = "narwhal.engine-set"
 SCHEMA_VERSION = 1
 ROLE = re.compile(r"engine-([1-9][0-9]*)")
@@ -110,7 +110,6 @@ def _neutral(role: str, spec: dict, configs: dict[str, dict]) -> tuple[dict, dic
     """Split one role's pod spec into the role-neutral template, the role's spec files and the
     values `kubernetes_objects.engine_pod` sets, such as the image and resource limits."""
     spec = copy.deepcopy(spec)
-    role_path = f"engines/{role}/"
     files: dict[str, dict] = {}
     extracted: dict[str, Any] = {}
     for container in [*spec["initContainers"], *spec["containers"]]:
@@ -150,10 +149,8 @@ def _neutral(role: str, spec: dict, configs: dict[str, dict]) -> tuple[dict, dic
                 if mount["name"] != SPEC_VOLUME and expression:
                     raise ValueError(f"{role}: {name} mounts part of {mount['name']}")
                 mount["subPathExpr"] = f"$({ROLE_ENV})"
-            elif expression.startswith(role_path):
-                mount["subPathExpr"] = f"engines/$({ROLE_ENV})/" + expression[len(role_path) :]
-            elif expression:
-                raise ValueError(f"{role}: {name} mounts {expression}, outside engines/{role}/")
+            elif expression or "subPath" in mount:
+                raise ValueError(f"{role}: {name} mounts part of {mount['name']}")
     volumes = []
     for volume in spec["volumes"]:
         if volume["name"] in ROLE_VOLUMES:
@@ -162,8 +159,8 @@ def _neutral(role: str, spec: dict, configs: dict[str, dict]) -> tuple[dict, dic
         elif volume["name"] == MODEL_VOLUME:
             extracted["model_volume"] = {k: v for k, v in volume.items() if k != "name"}
             volume = {"name": MODEL_VOLUME}
-        elif volume["name"] == STATE_VOLUME:
-            extracted["state_claim"] = volume["persistentVolumeClaim"]["claimName"]
+        elif "persistentVolumeClaim" in volume:
+            raise ValueError(f"{role}: the engine pod mounts the claim of volume {volume['name']}")
         volumes.append(volume)
     volumes.append({"name": SPEC_VOLUME, "projected": None})
     spec["volumes"] = volumes
@@ -201,25 +198,19 @@ def check(
     values: Mapping[str, Any],
     *,
     namespace: str,
-    state_claim: str,
     narwhal_image: str,
     api_key_secret: Mapping[str, str] | None,
 ) -> None:
     """Refuse engine values that cannot run in the fleet they are for.
 
-    The plans fix the engines' namespace, state claim, sidecar image and API key Secret, so
-    each must be the one the fleet names. `api_key_secret` is the fleet's `{"name", "key"}`
+    The plans fix the engines' namespace, sidecar image and API key Secret, so each must be
+    the one the fleet names. `api_key_secret` is the fleet's `{"name", "key"}`
     reference, or None for a fleet without an engine API key.
     """
     if values["namespace"] != namespace:
         raise ValueError(
             f"the engine URLs name namespace {values['namespace']}; run the fleet there, "
             f"not in {namespace}"
-        )
-    if values["stateClaim"] != state_claim:
-        raise ValueError(
-            f"the fleet's state claim is {state_claim} and the engine plans name state claim "
-            f"{values['stateClaim']}; prepare the engines with the fleet's state claim"
         )
     if values["sidecarImage"] != narwhal_image:
         raise ValueError(
@@ -253,7 +244,7 @@ def statefulset_values(runs: Sequence[Path]) -> dict:
         )
     template: dict | None = None
     shapes: dict[str, set[str]] = {"image": set(), "resources": set(), "model": set()}
-    claims, services, accesses = set(), set(), set()
+    services, accesses = set(), set()
     config_maps: dict[str, dict] = {}
     sources: dict[str, list[tuple[str, str, list[str]]]] = {name: [] for name in ROLE_VOLUMES}
     spec_sources: list[tuple[str, str, list[str]]] = []
@@ -269,7 +260,6 @@ def statefulset_values(runs: Sequence[Path]) -> dict:
         shapes["image"] |= extracted["image"]
         shapes["resources"] |= extracted.get("resources", set())
         shapes["model"].add(json.dumps(extracted["model_volume"], sort_keys=True))
-        claims.add(extracted["state_claim"])
         accesses.add(
             json.dumps({k: manifests[k] for k in ("serviceAccount", "role", "roleBinding")})
         )
@@ -345,7 +335,6 @@ def statefulset_values(runs: Sequence[Path]) -> dict:
         "gpus": plan["kubernetes"]["gpus"],
         "rdmaResource": rdma_resource,
         "modelVolume": model_volume,
-        "stateClaim": _one(claims, "state claim"),
         "serviceName": service,
         "namespace": namespace,
         "sidecarImage": plan["kubernetes"]["sidecar_image"],
