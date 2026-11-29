@@ -30,9 +30,11 @@ CONFIG = {
 }
 
 
-def one_node(lengths: tuple[int, ...], context: int, transport: str = "ucx_tcp") -> Settings:
+def one_node(
+    lengths: tuple[int, ...], context: int, transport: str = "ucx_tcp", ttft: float = 2.0
+) -> Settings:
     """The walkthrough's one-node fleet: a 2 s TTFT, 0.1 s margin and 0.05 s overhead."""
-    return Settings(2.0, 0.05, 0.1, lengths, transport, 1, context)
+    return Settings(ttft, 0.05, 0.1, lengths, transport, 1, context)
 
 
 class ShapeTests(unittest.TestCase):
@@ -66,11 +68,11 @@ class ShapeTests(unittest.TestCase):
 
 
 class WalkthroughTests(unittest.TestCase):
-    """The one-node walkthrough stalled at preflight with lengths up to 16,382 tokens over
-    ucx_tcp at a 2 s TTFT, and served with a context of 8,192 and lengths up to 8,190."""
+    """The one-node walkthrough's fleet: lengths up to 8,190 tokens over ucx_tcp, or up to
+    16,382 with a context of 16,384."""
 
-    def test_the_one_node_lengths_fail_naming_the_deadline_and_the_longest_that_fits(self):
-        found = estimate(ModelShape.of(CONFIG), one_node((256, 8192, 16382), 16384))
+    def test_long_tcp_lengths_fail_a_short_target_naming_the_deadline_and_the_longest_fit(self):
+        found = estimate(ModelShape.of(CONFIG), one_node((256, 8192, 16382), 16384, ttft=1.75))
         self.assertEqual(found.verdict, "exceeds")
         self.assertIn("The first-token deadline does not fit", found.message)
         self.assertIn("crosses ucx_tcp", found.message)
@@ -80,7 +82,7 @@ class WalkthroughTests(unittest.TestCase):
         self.assertLess(found.longest_fit, 16382)
         self.assertIn(f"fits is {found.longest_fit}", found.message)
         at_fit = feasibility.terms(ModelShape.of(CONFIG), found.settings, found.longest_fit)
-        self.assertLessEqual(at_fit.total_s, 2.0)
+        self.assertLessEqual(at_fit.total_s, 1.75)
 
     def test_the_fixed_one_node_lengths_fit(self):
         found = estimate(ModelShape.of(CONFIG), one_node((256, 4096, 8190), 8192))
@@ -155,7 +157,10 @@ class MeasuredBandTests(unittest.TestCase):
         ("two nodes, four engines, ucx_tcp", TCP_LENGTHS, "ucx_tcp", 8192, 1.264),
         ("two nodes, four engines, ucx_rdma", RDMA_LENGTHS, "ucx_rdma", 16384, 0.829),
         ("two nodes, two engines, ucx_rdma", RDMA_LENGTHS, "ucx_rdma", 16384, 0.840),
-        ("one node, two engines, ucx_tcp to 16,382", RDMA_LENGTHS, "ucx_tcp", 16384, 2.130),
+        ("one node, two engines, ucx_tcp to 16,382", RDMA_LENGTHS, "ucx_tcp", 16384, 1.554),
+        ("two nodes, four engines, ucx_tcp to 4,096", (256, 4096), "ucx_tcp", 16384, 1.135),
+        ("two nodes, four engines, ucx_tcp to 14,394", (256, 8192, 14394), "ucx_tcp", 16384, 1.608),
+        ("two nodes, four engines, ucx_tcp to 16,382", RDMA_LENGTHS, "ucx_tcp", 16384, 1.682),
     )
 
     def test_each_measured_budget_lies_in_the_band(self):
@@ -198,12 +203,12 @@ class SshPlanTests(unittest.TestCase):
         test_deploy.DeployTests.setUp(self)
         self.model = model_dir(self.root)
 
-    def test_plan_fails_the_walkthrough_lengths_over_tcp_before_any_host(self):
+    def test_plan_fails_long_tcp_lengths_before_any_host(self):
         os.environ.update(
             {
                 "NARWHAL_TRANSFER_TRANSPORT": "ucx_tcp",
                 "NARWHAL_CALIBRATION_INPUT_TOKENS": "256,8192,16382",
-                "NARWHAL_TTFT_S": "2",
+                "NARWHAL_TTFT_S": "1.5",
                 "NARWHAL_FIRST_TOKEN_MARGIN_S": "0.1",
             }
         )
@@ -233,7 +238,7 @@ class KubernetesPlanTests(test_deploy_init.InitRig):
 
     def one_node(self, **changes: Any) -> Path:
         _, document, _ = self.layout([node(NODES["engine-1"], 2)])
-        filled = fill(document, {**SETTINGS, "spec.slo.ttftS": "2"})
+        filled = fill(document, {**SETTINGS, "spec.slo.ttftS": changes.get("ttft", "2")})
         for entry in filled["spec"]["engines"]["launch"]:
             if entry["name"] == "NARWHAL_CONTEXT_LENGTH" and "context" in changes:
                 entry["value"] = str(changes["context"])
@@ -243,7 +248,7 @@ class KubernetesPlanTests(test_deploy_init.InitRig):
         path.write_text(yaml.safe_dump(filled))
         return path
 
-    def test_init_lengths_fit_and_the_walkthrough_lengths_do_not(self):
+    def test_init_lengths_fit_and_long_tcp_lengths_fail_a_short_target(self):
         code, result, err = self.deploy(
             "plan", "--fleet", str(self.one_node()), "--model", str(self.model)
         )
@@ -252,7 +257,7 @@ class KubernetesPlanTests(test_deploy_init.InitRig):
         (self.work / "estimated.yaml").unlink()
         (self.work / "fleet.yaml").unlink()
         (self.work / "fleet-secrets.yaml").unlink()
-        path = self.one_node(context=16384, lengths=[256, 8192, 16382])
+        path = self.one_node(context=16384, lengths=[256, 8192, 16382], ttft="1.5")
         code, result, err = self.deploy("plan", "--fleet", str(path), "--model", str(self.model))
         self.assertEqual((code, result["status"]), (1, "failed_gate"), result)
         message = result["errors"][0]["message"]

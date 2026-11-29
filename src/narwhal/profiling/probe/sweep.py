@@ -13,8 +13,8 @@ DECODE_CONCURRENCY = (1, 4, 16, 48)
 DECODE_INPUT_LENS = (512, 4096, 8192)
 DECODE_TOKENS = 64
 PREFILL_REPEATS = 3
-# A decode cell is the median of three cohorts, so a slowdown that holds one cohort for part of
-# its run stays out of the fit.
+# The decode sweep runs three passes over its cells, and a cell is the median of its passes, so a
+# slowdown that holds one cohort for part of its run stays out of the fit.
 DECODE_REPEATS = 3
 # Warm sweep grid.
 CACHED_PREFIX_LENS = (2048, 4096, 8192)

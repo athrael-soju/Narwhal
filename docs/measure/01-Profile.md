@@ -163,7 +163,7 @@ Keep `profiles.json` and `profiles.samples.json` from `narwhal-profile` with the
 - sweep configuration
 - every prefill repeat
 - the per-length medians used for the TTFT fit
-- decode cell medians, each repetition's mean token interval, and the raw token intervals of the repetition at the median
+- decode cell medians, each pass's mean token interval and `pass_level`, and the raw token intervals of the pass the cell's gap comes from
 - `max_num_seqs` and `limits_path`: the engine's sequence limit from `--limits` and the absolute path of that file, present only with `--limits`
 - `decode_skipped`: the decode cells skipped because their streams exceed the engine's KV capacity or leave fewer than two cohorts at their input length, and the cells dropped after measurement, present only when the sweep skipped a cell. Each cell has a `reason` unless its streams exceed the KV capacity.
 - fitted profiles
@@ -219,7 +219,9 @@ Activate the refitted pair:
 
 Near scheduler saturation, compare the profiler's client-side active-request count and resident KV memory with the engine's request and inter-token metrics.
 
-Each decode cell is the median of `--decode-repeats` cohorts, three by default. On a two-engine fleet, a slowdown that held every stream of one cohort for part of its run, about 16 to 23 ms per token against 12 ms, lifted a single-cohort cell 15% above the fit and the engine's `decode_fit_mape` to 0.052 against the 0.05 limit; a fit without that cell has a mean error of 2.7%. The median of three leaves such a cohort out.
+The decode sweep makes `--decode-repeats` passes over every cell, three by default. An engine's token interval can step by 5 to 10% and hold there for seconds, even with no other engine busy, so cohorts of one cell run back to back share the step. Each pass gets a level: the median, over its cells, of each cell's interval in that pass against the cell's median. A cell is the median of its passes, each divided by its pass's level, times the median level. The profiler prints the levels as `decode  pass levels`.
+
+On four engines with two GPUs each, 13 profile runs with back-to-back cohorts gave 51 fits with a median `decode_fit_mape` of 0.018, a 90th percentile of 0.041 and a maximum of 0.056; three runs failed the 0.05 limit. Eleven runs in passes gave 44 fits with a median of 0.013, a 90th percentile of 0.020 and a maximum of 0.032, and pass levels from 0.96 to 1.09. The prefill sweep also runs in passes over every length, and over the same runs its median `prefill_fit_mape` fell from 0.025 to 0.008.
 
 The leave-one-cell-out error measures interpolation between cells within one run. Repeated sweeps measure run-to-run stability and tail behavior.
 
