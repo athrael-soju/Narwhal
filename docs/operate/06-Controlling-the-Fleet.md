@@ -18,8 +18,8 @@ On a Kubernetes cluster, add `--target kubernetes` and name the namespace. The c
 
 1. Run `narwhal fleet status` and check that the other engines of the role can take the load.
 2. Drain the engine with `--wait`. The router stops placing new requests on it and waits for its resident requests to finish, up to `--deadline` seconds. A drain past its deadline exits with code `3`, and the engine reads `deadline_exceeded`.
-3. Do the maintenance. An engine whose process restarts needs its replacement profiles, as [Engine restart and process replacement](03-Restart-Engines.md) describes.
-4. Readmit it. The router readmits a drained engine only once its readmission checks pass; a refusal exits with code `1` and names the failed check.
+3. Do the maintenance. The drain asks for no restart, so the engine may keep running. An engine whose process restarts needs its replacement profiles, as [Engine restart and process replacement](03-Restart-Engines.md) describes.
+4. Readmit it. The router readmits a drained engine only once its readmission checks pass, and they check the attestation of whichever process runs then; a refusal exits with code `1` and names the failed check.
 
 The **Engine drains** and **Engine readmissions** annotations on the Narwhal Orchestrator dashboard mark each drain and readmission, from `narwhal fleet` or from the router itself.
 

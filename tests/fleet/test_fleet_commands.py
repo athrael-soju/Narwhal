@@ -273,7 +273,8 @@ class DrainTests(FleetCommandTest):
         self.assertEqual((code, result["status"]), (0, "success"))
         self.assertEqual(self.pair.posts(), [(ROUTER_B, "/narwhal/lifecycle/drain")])
         [change] = result["data"]["changes"]
-        self.assertEqual(change["body"], {"engines": ["e1"], "deadline_s": 60.0})
+        # A drain for maintenance asks for no restart, so readmit alone brings the engine back.
+        self.assertEqual(change["body"], {"engines": ["e1"], "restart": False, "deadline_s": 60.0})
         self.assertEqual((change["router"], change["status"]), (ROUTER_B, 200))
         self.assertEqual(change["before"]["state"], "active")
         self.assertEqual(self.fleet.states["e1"], "drained")
@@ -555,7 +556,10 @@ class RealRouterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(drained["outcome"], "ok", drained)
         self.assertEqual(drained["router"], ROUTER_B)
         self.assertEqual(posts, ["router-b.invalid"])
-        self.assertEqual(apps["b"].state.router.lifecycle.records["e0"].state, "drained")
+        held = apps["b"].state.router.lifecycle.records["e0"]
+        self.assertEqual(held.state, "drained")
+        # Readmission takes the same process back once its checks pass, with no restart.
+        self.assertFalse(held.restart_required)
         self.assertEqual(drained["changes"][0]["after"]["state"], "drained")
         rows = {row["engine"]: row for row in found["membership"]["engines"]}
         self.assertEqual(rows["e0"]["state"], "drained")

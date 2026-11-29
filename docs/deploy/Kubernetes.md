@@ -341,6 +341,8 @@ narwhal fleet status --target kubernetes --namespace <namespace>
 narwhal fleet readmit engine-2 --target kubernetes --namespace <namespace>
 ```
 
+The drain asks for no restart, so the engine pod keeps running and `readmit` returns it once the router's readmission checks pass; no pod or container needs a restart in between.
+
 The controller appends each drain, readmit and reset to `fleet/actions.jsonl` in the fleet's run directory. [`narwhal fleet`](../cli/Fleet.md#on-a-kubernetes-cluster) gives the options and exit codes.
 
 ## Node loss

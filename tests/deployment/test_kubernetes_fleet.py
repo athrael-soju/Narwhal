@@ -179,7 +179,7 @@ class WorkstationTests(FleetRequestTest):
         self.assertEqual(data["namespace"], NAMESPACE)
         self.assertEqual(data["router"], self.urls[1])
         [change] = data["changes"]
-        self.assertEqual(change["body"], {"engines": ["n2"], "deadline_s": 60.0})
+        self.assertEqual(change["body"], {"engines": ["n2"], "restart": False, "deadline_s": 60.0})
         self.assertEqual(self.fleet_state.states["n2"], "drained")
         self.assertEqual(self.pair.posts(), [(self.urls[1], "/narwhal/lifecycle/drain")])
         # The Job first waits for the one router that controls the fleet.

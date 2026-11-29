@@ -2,7 +2,10 @@
 
 `status` reads the fleet's membership, lease holder and router readiness, and lists every
 engine that differs from the fleet file. `drain` and `readmit` send one lifecycle request per
-engine. `reset` returns the fleet to its fleet file: it readmits each engine the router holds
+engine. A drain holds the running engine out of placement with `restart: false`, so its
+readmission accepts the same process once the readmission checks pass: those checks re-verify
+the engine's process-bound attestation on every readmission, restarted or not. `reset` returns
+the fleet to its fleet file: it readmits each engine the router holds
 drained or blocked, joins each fleet-file engine that is not a member, and leaves members the
 file does not name. Each returns a result document, which the command prints and appends to
 the action log.
@@ -274,10 +277,15 @@ async def drain(
     timeout_s: float,
 ) -> dict[str, Any]:
     """Drain each engine with one request of its own, stopping at the first that is not
-    done. With `wait`, wait until each drained engine is `drained` or past its deadline."""
+    done. With `wait`, wait until each drained engine is `drained` or past its deadline.
+
+    The drain does not ask for a process restart: an engine drained for maintenance comes
+    back with `readmit` alone, and one restarted meanwhile comes back the same way."""
     read = time.monotonic() + min(timeout_s, READ_SECONDS)
     before = await _try_view(client, read)
-    body: dict[str, Any] = {} if deadline_s is None else {"deadline_s": deadline_s}
+    body: dict[str, Any] = {"restart": False}
+    if deadline_s is not None:
+        body["deadline_s"] = deadline_s
     changes = []
     for iid in engines:
         change = await _send(
