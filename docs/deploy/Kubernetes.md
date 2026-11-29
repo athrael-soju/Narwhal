@@ -591,7 +591,7 @@ Each identity holds only what it uses.
 | `jobs` | get, list, watch, create, delete |
 | `pods`; `pods/log` | get, list, watch, patch, delete; get |
 | `configmaps`, `services`, `statefulsets`, `deployments` | get, list, watch, create, patch, delete |
-| `leases` | create; get and update on `controller.narwhal.example.com` only |
+| `leases` | create; get and update on `controller.narwhal.example.com` only; get on the routers' `narwhal-router` only |
 
 Its ClusterRole `<namespace>-<release>-narwhal-nodes` grants get and list on nodes, for discovery, and get by name on the CRD `narwhalfleets.narwhal.example.com` and on the namespace's admission policy and its binding. It has no verb on Secrets, RBAC objects or `pods/exec`. The pod mounts no ServiceAccount token; the controller container alone mounts a projected token that lasts an hour. It runs as a non-root user, 10001 by default, on a read-only root filesystem, with no capabilities and the `RuntimeDefault` seccomp profile.
 
@@ -741,7 +741,7 @@ Engine pods run on the host network and take every GPU the fleet gives them, so 
 
 ### Starting the engine pods
 
-Each new engine pod waits at the `narwhal.example.com/placement` scheduling gate. `engine-start` adds node affinity for the node discovery measured the engine on, removes the gate, and waits for the engine container to be ready. The removal tests that the gate is still at the index it read, so a gate another controller added stays. A pin that an earlier attempt half applied, with the affinity already naming this node, only has its gate removed; affinity for another node fails the stage, and deleting the pod lets the StatefulSet make a new one. It replaces a pod that runs on another node, and a pod of an older template that runs another plan. It fails when the engine container cannot start; `pod.json` holds the pod's status.
+Each new engine pod waits at the `narwhal.example.com/placement` scheduling gate. `engine-start` adds node affinity for the node discovery measured the engine on, removes the gate, and waits for the engine container to be ready. The removal tests that the gate is still at the index it read, so a gate another controller added stays. A pin that an earlier attempt half applied, with the affinity already naming this node, only has its gate removed; affinity for another node fails the stage, and deleting the pod lets the StatefulSet make a new one. It replaces a pod that runs on another node, and a pod of an older template that runs another plan. It reads the template's revision only once the StatefulSet's controller has seen the template `install` applied, since until then `updateRevision` still names the template before. It fails when the engine container cannot start; `pod.json` holds the pod's status.
 
 ### Checking the engine pods
 
@@ -763,7 +763,7 @@ The sidecar runs as the chart's `sidecarUser`, 10002 by default, with `controlle
 
 ### Starting the router pair
 
-`router-start` applies the ConfigMap of the fleet file `fleet-limits` wrote, the router StatefulSet `router`, its headless Service `routers` and HAProxy, waits for both router pods, and checks the health, readiness, state and one completion through HAProxy in a router-check Job. Each router keeps its recovery state and journal on its own volume, at `/narwhal-router`, as [Router volumes](#router-volumes) describes. After an engine pod is replaced, a router pair that still runs the same fleet and objects readmits it instead of restarting.
+`router-start` applies the ConfigMap of the fleet file `fleet-limits` wrote, the router StatefulSet `router`, its headless Service `routers` and HAProxy, and waits until both have rolled out. For the StatefulSet, its controller has seen the new template, `currentRevision` equals `updateRevision`, and both router pods carry that revision and are Ready. For HAProxy's Deployment, its controller has seen the new template and every replica is updated and available, with no old one left. A new fleet file or router setting changes the template, so Ready pods of the old template do not count. The stage then waits for the Lease `narwhal-router` to name a router that took it after its pod's router container started, and checks the health, readiness, state and one completion through HAProxy in a router-check Job. Each router keeps its recovery state and journal on its own volume, at `/narwhal-router`, as [Router volumes](#router-volumes) describes. After an engine pod is replaced, a router pair that still runs the same fleet and objects readmits it instead of restarting.
 
 The routers elect the primary through the Lease `narwhal-router` in the namespace, as [Electing the primary on Kubernetes](../operate/01-Start-Routers.md#electing-the-primary-on-kubernetes) describes, so no volume holds a lease.
 

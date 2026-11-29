@@ -90,6 +90,11 @@ rules:
     resources: [leases]
     resourceNames: [{{ $lease | quote }}]
     verbs: [get, update]
+  # router-start reads which router holds the routers' Lease, and never writes it.
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    resourceNames: [{{ include "narwhal.routerName" . | quote }}]
+    verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

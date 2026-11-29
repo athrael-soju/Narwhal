@@ -1355,6 +1355,9 @@ class ObjectStore:
         # A Job delete that does not send Background fails the test: the API default for Jobs
         # orphans their pods.
         self.strict_job_deletes = True
+        # StatefulSets and Deployments, as (kind, name), whose controller a test holds: it has
+        # not seen their latest spec, so their status and pods stay as they were.
+        self.held: set[tuple[str, str]] = set()
 
     # Kinds and keys.
 
@@ -2323,6 +2326,7 @@ class ObjectStore:
             self._collect()
             self._run_jobs()
             self._run_stateful_sets()
+            self._run_deployments()
             self._schedule()
             self._run_pods()
             if self._rv == before:
@@ -2598,9 +2602,29 @@ class ObjectStore:
             pod["metadata"]["annotations"] = meta["annotations"]
         return self._create(POD, pod, _SYSTEM, False)
 
+    def _run_deployments(self) -> None:
+        """A Deployment's controller rolls out each spec at once, and makes no pods."""
+        for deployment in list(self._objects[DEPLOYMENT].values()):
+            meta = deployment["metadata"]
+            if meta.get("deletionTimestamp") or (DEPLOYMENT.kind, meta["name"]) in self.held:
+                continue
+            replicas = (deployment.get("spec") or {}).get("replicas", 1)
+            status = {
+                "observedGeneration": meta.get("generation", 1),
+                "replicas": replicas,
+                "updatedReplicas": replicas,
+                "readyReplicas": replicas,
+                "availableReplicas": replicas,
+            }
+            if status != (deployment.get("status") or {}):
+                new = {**copy.deepcopy(deployment), "status": status}
+                self._system(DEPLOYMENT, deployment, new, _SYSTEM)
+
     def _run_stateful_sets(self) -> None:
         for sts in list(self._objects[STATEFUL_SET].values()):
             if sts["metadata"].get("deletionTimestamp"):
+                continue
+            if (STATEFUL_SET.kind, sts["metadata"]["name"]) in self.held:
                 continue
             name, spec = sts["metadata"]["name"], sts["spec"]
             template = spec.get("template") or {}
@@ -3477,6 +3501,10 @@ class Rig:
         self.preconditions: list[tuple[str, str | None]] = []
         # Until this time on the store's clock, every request meets a 503.
         self.outage_until = 0.0
+        # Whether a Ready router takes the router Lease when its holder no longer runs, as the
+        # routers elect a primary. The holder, as (pod, pod uid, router container ID).
+        self.elect = True
+        self.holder: tuple[str, str, str] | None = None
         # A node selector the router pods take instead of their node, to wait for one.
         self.router_selector: dict[str, str] | None = None
         self.calls: Counter[str] = Counter()
@@ -3536,12 +3564,47 @@ class Rig:
             return httpx.Response(503, text="no healthy upstream")
         self._before(request)
         self.store.settle()
+        self._elect()
         self.requests.append(_rbac(request))
         if request.method == "DELETE":
             options = json.loads(request.content or b"{}")
             name = request.url.path.rsplit("/", 1)[-1]
             self.preconditions.append((name, (options.get("preconditions") or {}).get("uid")))
         return self.store.handle(request)
+
+    def _elect(self) -> None:
+        """Give the router Lease to the first Ready router once its holder's process is gone,
+        stamped as a router writes it: `<pod>:<process>` and the time it took the Lease."""
+        running = {}
+        for name in kubernetes_target.ROUTERS:
+            pod = self.store._objects[POD].get((NAMESPACE, name))
+            identity = kubernetes_target.container_identity(pod or {}, "router")
+            if pod is not None and identity is not None and _pod_ready(pod):
+                running[name] = (name, pod["metadata"]["uid"], identity["container_id"])
+        if not self.elect or not running or self.holder in running.values():
+            return
+        self.holder = next(iter(running.values()))
+        now = _micro_time(self.store.clock())
+        lease = self.store._objects[LEASE].get((NAMESPACE, kubernetes_objects.ROUTER_LEASE))
+        spec = (lease or {}).get("spec") or {}
+        self.store.put(
+            {
+                "apiVersion": "coordination.k8s.io/v1",
+                "kind": "Lease",
+                "metadata": {
+                    **((lease or {}).get("metadata") or {}),
+                    "name": kubernetes_objects.ROUTER_LEASE,
+                    "namespace": NAMESPACE,
+                },
+                "spec": {
+                    "holderIdentity": f"{self.holder[0]}:{self.holder[2]}",
+                    "leaseDurationSeconds": 15,
+                    "leaseTransitions": int(spec.get("leaseTransitions") or 0) + 1,
+                    "acquireTime": now,
+                    "renewTime": now,
+                },
+            }
+        )
 
     def _before(self, request: httpx.Request) -> None:
         """Out-of-band changes the test asked for, made just before the request they race."""

@@ -1532,7 +1532,13 @@ class ReplayTests(ControllerTest):
                 self.assertEqual(
                     self.condition(fleet_resource.READY).get("status"), "True", self.status()
                 )
-                self.assertEqual(len(self.store.live(LEASE, NAMESPACE)), 1)
+                # The controller's own Lease, once, beside the one the rig's routers elect on.
+                leases = sorted(
+                    lease["metadata"]["name"] for lease in self.store.live(LEASE, NAMESPACE)
+                )
+                self.assertEqual(
+                    leases, sorted([fleet_resource.CONTROLLER_LEASE, objects.ROUTER_LEASE])
+                )
 
 
 IMAGE = "registry.example/narwhal@sha256:" + "a" * 64
