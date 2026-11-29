@@ -1884,6 +1884,7 @@ def failover(cluster: Cluster, model: dict, summary: Summary) -> dict:
     if holder is None:
         raise Failure("no single router answers /ready with 200 before the failover")
     standby = objects.ROUTER_PODS[1] if holder == objects.ROUTER_PODS[0] else objects.ROUTER_PODS[0]
+    restarts = router_container(cluster, standby).get("restartCount", 0)
     time.sleep(STREAM_BEFORE_S)
     deleted_at = time.time()
     cluster.kubectl("delete", "pod", holder, "--wait=false")
@@ -1920,6 +1921,13 @@ def failover(cluster: Cluster, model: dict, summary: Summary) -> dict:
         lambda: router_ready(cluster, holder) == 503,
         180,
     )
+    # The standby that took over must keep serving: a restart drops every request in flight.
+    container = router_container(cluster, standby)
+    if container.get("restartCount", 0) != restarts:
+        raise Failure(
+            f"{standby} restarted after it took over: "
+            f"{(container.get('lastState') or {}).get('terminated')}"
+        )
     failed = [record for record in lines if record["status"] != 200]
     ends = sorted(record["end"] for record in lines)
     after = [end for end in ends if end >= deleted_at]
@@ -2690,6 +2698,41 @@ def narwhal_image() -> Iterator[str]:
         run(["docker", "image", "rm", "-f", tag], capture=True, check=False)
 
 
+# The lines of each router log `diagnose` prints, from the end.
+ROUTER_LOG_LINES = 150
+
+
+def routine(line: str) -> bool:
+    """A router log line that says nothing about its lease or role: its HTTP client's, its
+    access log's, or a monitoring pass's summary, which come several times a second."""
+    return (
+        " httpx " in line
+        or (line.startswith("INFO:") and " HTTP/1." in line)
+        or " narwhal.monitoring_loop loop | " in line
+    )
+
+
+def router_logs(cluster: Cluster) -> str:
+    """Each router container's log, and the log of the one before it when the kubelet
+    restarted it, without the HTTP client's lines: why a router fenced, exited or restarted."""
+    parts = []
+    for pod in objects.ROUTER_PODS:
+        try:
+            status = router_container(cluster, pod)
+        except Failure as error:
+            parts.append(f"--- {pod}: {error}")
+            continue
+        last = (status.get("lastState") or {}).get("terminated")
+        parts.append(f"--- {pod}: restarts {status.get('restartCount')}, last exit {last}")
+        for previous in (True, False) if last else (False,):
+            argv = ["logs", pod, "-c", objects.ROUTER, *(["--previous"] if previous else [])]
+            log = cluster.kubectl(*argv, check=False)
+            lines = [line for line in log.splitlines() if not routine(line)]
+            parts.append(f"--- {pod}, {'previous' if previous else 'current'} container")
+            parts.extend(lines[-ROUTER_LOG_LINES:])
+    return "\n".join(parts)
+
+
 def diagnose(cluster: Cluster) -> None:
     with contextlib.suppress(Failure):
         print(cluster.kubectl("get", "narwhalfleet,pods,jobs", "-o", "wide"), file=sys.stderr)
@@ -2698,6 +2741,13 @@ def diagnose(cluster: Cluster) -> None:
         # The controller's own lines, without its HTTP client's.
         lines = [line for line in log.splitlines() if " httpx " not in line]
         print("\n".join(lines[-60:]), file=sys.stderr)
+    with contextlib.suppress(Failure):
+        print(router_logs(cluster), file=sys.stderr)
+    with contextlib.suppress(Failure):
+        events = cluster.kubectl(
+            "get", "events", "--sort-by=.lastTimestamp", "-o", "wide", check=False
+        )
+        print("\n".join(events.splitlines()[-80:]), file=sys.stderr)
 
 
 def main() -> int:

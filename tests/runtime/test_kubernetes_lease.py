@@ -677,6 +677,43 @@ class UnavailableTests(LeaseCase):
         self.assertTrue(b.lease.valid())
         self.assertFalse(a.lease.renew())
 
+    def test_a_holder_fenced_by_a_stall_keeps_its_epoch_when_no_one_took_the_lease(self):
+        # A new primary fenced 4 s after its takeover while the API server stalled on disk,
+        # then exited and restarted although its peer had never claimed the Lease.
+        a, b = self.router("a", 0.0), self.router("b", 21.0)
+        self.holding(a)
+        epoch = a.lease.epoch
+        b.lease.read()
+        a.down = True
+        while a.lease.renew():
+            self.step(0.25)
+        self.assertFalse(a.lease.valid())
+        self.step(0.5)
+        a.down = False
+        # The Lease still holds A's last write, so A's claim keeps its epoch and serves.
+        self.assertTrue(a.lease.claim())
+        self.assertEqual(a.lease.epoch, epoch)
+        self.assertTrue(a.lease.valid())
+        self.assertEqual(self.stored()["spec"]["leaseTransitions"], epoch)
+        self.assertFalse(b.lease.claim())
+        # It renews as before, and the standby keeps waiting.
+        self.live(a, for_s=TTL + 1)
+        self.assertFalse(b.lease.claim())
+        self.assertTrue(a.lease.valid())
+
+    def test_a_holder_fenced_by_a_stall_loses_the_lease_its_peer_took_meanwhile(self):
+        a, b = self.router("a", 0.0), self.router("b", 21.0)
+        self.holding(a)
+        b.lease.read()
+        a.down = True
+        for _ in range(TTL * 4 + 4):
+            self.step(0.25, a.lease.renew)
+        self.assertTrue(b.lease.claim())
+        a.down = False
+        self.assertFalse(a.lease.claim())
+        self.assertFalse(a.lease.valid())
+        self.assertTrue(b.lease.valid())
+
     def test_a_read_that_cannot_reach_the_api_server_is_a_lease_error(self):
         a = self.router("a", 0.0)
         a.down = True
