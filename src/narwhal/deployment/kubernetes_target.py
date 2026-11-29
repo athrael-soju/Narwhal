@@ -47,6 +47,7 @@ import tempfile
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol, cast
 
@@ -58,6 +59,7 @@ from narwhal.runtime.kubernetes_api import (
     CONFIG_MAP,
     DEPLOYMENT,
     JOB,
+    LEASE,
     NODE,
     POD,
     SERVICE,
@@ -261,6 +263,8 @@ CONTROL_SECONDS = 180
 FLEET_REQUEST_SECONDS = 360
 # A router pod may wait this long for a node, as when a cluster autoscaler adds one.
 ROUTER_UNSCHEDULABLE_SECONDS = 300
+# The Progressing reason of a Deployment whose rollout passed its progress deadline.
+STUCK = "ProgressDeadlineExceeded"
 # How long a Job being deleted may take to go before its name is free again.
 GONE_SECONDS = 120
 # Reads of a finished Job's log, and the longest wait between reads the API refused.
@@ -481,6 +485,13 @@ RULES: tuple[dict[str, Any], ...] = (
         "apiGroups": ["apps"],
         "resources": ["statefulsets", "deployments"],
         "verbs": ["get", "list", "create", "patch", "delete"],
+    },
+    # router-start reads the holder of the routers' Lease, and never writes it.
+    {
+        "apiGroups": ["coordination.k8s.io"],
+        "resources": ["leases"],
+        "resourceNames": [kubernetes_objects.ROUTER_LEASE],
+        "verbs": ["get"],
     },
 )
 CLUSTER_RULES: tuple[dict[str, Any], ...] = (
@@ -1617,6 +1628,106 @@ def container_identity(pod: Mapping[str, Any], name: str) -> dict | None:
         "image_id": status.get("imageID", ""),
         "started_at": running.get("startedAt", ""),
     }
+
+
+def pod_ready(pod: Mapping[str, Any]) -> bool:
+    conditions = pod.get("status", {}).get("conditions", []) or []
+    return any(c.get("type") == "Ready" and c.get("status") == "True" for c in conditions)
+
+
+def observed(workload: Mapping[str, Any] | None) -> str:
+    """'' once the workload's controller has seen its current spec, else what it waits for.
+    Until then its status, its update revision included, describes the spec before."""
+    if workload is None:
+        return "it does not exist"
+    generation = int(workload["metadata"].get("generation") or 0)
+    seen = int((workload.get("status") or {}).get("observedGeneration") or 0)
+    return "" if seen >= generation else f"its controller has not seen generation {generation}"
+
+
+def statefulset_rolled(
+    statefulset: Mapping[str, Any] | None, pods: Mapping[str, Mapping[str, Any] | None]
+) -> str:
+    """'' once a RollingUpdate StatefulSet has rolled out its current spec: its controller
+    has seen it, its current revision is its update revision, and each of `pods`, by name,
+    carries that revision and is Ready. Else what the rollout still waits for."""
+    if why := observed(statefulset):
+        return why
+    assert statefulset is not None
+    status = statefulset.get("status") or {}
+    revision = status.get("updateRevision") or ""
+    if not revision or status.get("currentRevision") != revision:
+        return f"it is rolling its pods to revision {revision or 'unknown'}"
+    for name, pod in pods.items():
+        if pod is None:
+            return f"pod {name} does not exist"
+        if pod["metadata"].get("deletionTimestamp"):
+            return f"pod {name} is terminating"
+        held = (pod["metadata"].get("labels") or {}).get("controller-revision-hash")
+        if held != revision:
+            return f"pod {name} runs revision {held}, not {revision}"
+        if not pod_ready(pod):
+            return f"pod {name} is not Ready"
+    return ""
+
+
+def deployment_rolled(deployment: Mapping[str, Any] | None) -> str:
+    """'' once a Deployment has rolled out its current spec, as `kubectl rollout status`
+    decides: its controller has seen it, every replica is updated and available, and no old
+    replica is left. Else what the rollout still waits for."""
+    if why := observed(deployment):
+        return why
+    assert deployment is not None
+    status = deployment.get("status") or {}
+    wanted = int(deployment.get("spec", {}).get("replicas", 1))
+    updated = int(status.get("updatedReplicas") or 0)
+    if updated < wanted:
+        return f"{updated} of {wanted} pods run its current template"
+    if (old := int(status.get("replicas") or 0) - updated) > 0:
+        return f"{old} old pods are still running"
+    if (available := int(status.get("availableReplicas") or 0)) < updated:
+        return f"{available} of {updated} updated pods are available"
+    return ""
+
+
+def deployment_stuck(deployment: Mapping[str, Any] | None) -> str:
+    """The message of a Deployment whose rollout passed its progress deadline, else ''."""
+    for condition in (deployment or {}).get("status", {}).get("conditions", []) or []:
+        if condition.get("type") == "Progressing" and condition.get("reason") == STUCK:
+            return str(condition.get("message") or STUCK)
+    return ""
+
+
+def _instant(stamp: str) -> datetime | None:
+    try:
+        instant = datetime.fromisoformat(stamp)
+    except ValueError:
+        return None
+    return instant if instant.tzinfo else instant.replace(tzinfo=UTC)
+
+
+def lease_holder(lease: Mapping[str, Any] | None, routers: Mapping[str, Mapping[str, Any]]) -> str:
+    """'' when the router Lease names a router process of `routers`, each router pod's
+    identity by name. Else why not.
+
+    A holder is `<pod name>:<process id>`, so its name alone does not tell an old pod from a
+    new pod of the same name. The holder's router took the Lease at `acquireTime`, on the
+    clock of its own node, whose kubelet also stamps, to the second, when the pod's router
+    container started: a Lease acquired before that start names an earlier process."""
+    if lease is None:
+        return f"the Lease {kubernetes_objects.ROUTER_LEASE} does not exist"
+    spec = lease.get("spec") or {}
+    holder = str(spec.get("holderIdentity") or "")
+    if not holder:
+        return f"the Lease {kubernetes_objects.ROUTER_LEASE} names no holder"
+    pod = holder.partition(":")[0]
+    if pod not in routers:
+        return f"the Lease holder {holder} is no router pod"
+    acquired = _instant(str(spec.get("acquireTime") or ""))
+    started = _instant(str(routers[pod].get("started_at") or ""))
+    if acquired is None or started is None or acquired < started:
+        return f"the Lease holder {holder} took the Lease before pod {pod}'s router started"
+    return ""
 
 
 def stamp(job: dict[str, Any], inputs: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -3174,7 +3285,7 @@ class KubernetesDeployment:
         previous = context.previous
         recorded = (previous or {}).get("products", {}).get("engine_identity") if previous else None
         pod = cluster.get(POD, role)
-        statefulset = cluster.get(STATEFUL_SET, engine_set.STATEFULSET) or {}
+        statefulset = self._observed_engines(context)
         revision = statefulset.get("status", {}).get("updateRevision", "")
         if pod is not None:
             current = pod.get("metadata", {}).get("labels", {}).get("controller-revision-hash")
@@ -3308,6 +3419,25 @@ class KubernetesDeployment:
             ],
         )
         self.announce(f"engine-start[{role}]: pinned pod {role} to node {node}")
+
+    def _observed_engines(self, context: StageContext) -> dict:
+        """The engine StatefulSet once its controller has seen the template `install` applied.
+        Until then its update revision is the template's before, which an engine pod of the
+        old template still carries."""
+        cluster = self.cluster(context)
+        deadline = self.clock() + START_SECONDS
+        while why := observed(statefulset := cluster.get(STATEFUL_SET, engine_set.STATEFULSET)):
+            if self.clock() > deadline:
+                raise GateFailed(
+                    "cluster",
+                    f"StatefulSet {engine_set.STATEFULSET}",
+                    124,
+                    why,
+                    context.directory / "logs",
+                )
+            self.sleep(POLL_SECONDS)
+        assert statefulset is not None
+        return statefulset
 
     def _wait_pod(
         self, context: StageContext, name: str, condition: Callable[[dict], bool]
@@ -3793,10 +3923,14 @@ fi
 
     # router-start
 
-    def _routers(self, cluster: Cluster) -> dict[str, dict] | None:
+    def _routers(
+        self, cluster: Cluster, pods: Mapping[str, Mapping[str, Any] | None] | None = None
+    ) -> dict[str, dict] | None:
+        """Each router pod's UID and router container identity, from `pods` or read now, or
+        None while a router container does not run or is not ready."""
         found = {}
         for name in ROUTERS:
-            pod = cluster.get(POD, name)
+            pod = cluster.get(POD, name) if pods is None else pods[name]
             identity = container_identity(pod or {}, "router")
             if (
                 pod is None
@@ -3806,6 +3940,27 @@ fi
                 return None
             found[name] = {"pod_uid": pod["metadata"]["uid"], **identity}
         return found
+
+    def _rolled_routers(self, cluster: Cluster) -> tuple[dict[str, dict] | None, str]:
+        """The router pods' identities once the router StatefulSet and HAProxy have rolled out
+        their current specs and the router Lease names a router of the new pods. Else None,
+        and what the routers still wait for.
+
+        Ready router pods may still be the old ones: a new fleet file or router setting
+        changes the StatefulSet's template, and its controller replaces the pods one at a time,
+        and only once it has seen the change."""
+        pods = {name: cluster.get(POD, name) for name in ROUTERS}
+        statefulset = cluster.get(STATEFUL_SET, kubernetes_objects.ROUTER_SET)
+        if why := statefulset_rolled(statefulset, pods):
+            return None, f"StatefulSet {kubernetes_objects.ROUTER_SET}: {why}"
+        routers = self._routers(cluster, pods)
+        if routers is None:
+            return None, "a router container is not ready"
+        if why := deployment_rolled(cluster.get(DEPLOYMENT, kubernetes_objects.HAPROXY)):
+            return None, f"Deployment {kubernetes_objects.HAPROXY}: {why}"
+        if why := lease_holder(cluster.get(LEASE, kubernetes_objects.ROUTER_LEASE), routers):
+            return None, why
+        return routers, ""
 
     def router_objects(self, fleet_file: str, files: Mapping[str, bytes]) -> list[dict[str, Any]]:
         """The router pair's objects on `fleet_file`, a path of the state volume, and `files`,
@@ -3844,17 +3999,22 @@ fi
         deadline = self.clock() + ROUTER_SECONDS
         # When each router pod, by uid, was first found with no node to run on.
         waiting: dict[str, float] = {}
-        while (routers := self._routers(cluster)) is None:
+        while True:
+            routers, pending = self._rolled_routers(cluster)
+            if routers is not None:
+                break
+            if stuck := deployment_stuck(cluster.get(DEPLOYMENT, kubernetes_objects.HAPROXY)):
+                raise GateFailed("cluster", "HAProxy rollout", 4, stuck, context.directory / "logs")
             for name in ROUTERS:
                 pod = cluster.get(POD, name)
                 if pod is None:
                     continue
                 cause = never_runs(pod, scheduled=False)
-                if cause is None and (pending := unschedulable(pod)):
+                if cause is None and (unplaced := unschedulable(pod)):
                     # Routers schedule anywhere the chart allows, so a node may yet come.
                     since = waiting.setdefault(pod["metadata"]["uid"], self.clock())
                     if self.clock() - since > ROUTER_UNSCHEDULABLE_SECONDS:
-                        cause = f"{pending}, for {ROUTER_UNSCHEDULABLE_SECONDS}s"
+                        cause = f"{unplaced}, for {ROUTER_UNSCHEDULABLE_SECONDS}s"
                 if cause:
                     raise GateFailed(
                         "cluster", f"router {name}", 4, cause, context.directory / "logs"
@@ -3864,7 +4024,7 @@ fi
                     "cluster",
                     "router pair",
                     124,
-                    "the router pods did not become ready",
+                    f"the router pair did not roll out within {ROUTER_SECONDS}s: {pending}",
                     context.directory / "logs",
                 )
             self.sleep(POLL_SECONDS)

@@ -78,6 +78,8 @@ CONTROLLER_RULES: frozenset[tuple[str, str, str, str]] = frozenset(
             ("coordination.k8s.io", "leases", verb, fleet_resource.CONTROLLER_LEASE)
             for verb in ("get", "update")
         ),
+        # router-start reads the router Lease's holder.
+        ("coordination.k8s.io", "leases", "get", objects.ROUTER_LEASE),
     }
 )
 
@@ -121,6 +123,8 @@ FORBIDDEN: tuple[tuple[str, str, str, str], ...] = (
     (fleet_resource.GROUP, f"{fleet_resource.PLURAL}/status", "update", ""),
     ("coordination.k8s.io", "leases", "get", "another-lease"),
     ("coordination.k8s.io", "leases", "delete", fleet_resource.CONTROLLER_LEASE),
+    ("coordination.k8s.io", "leases", "update", objects.ROUTER_LEASE),
+    ("coordination.k8s.io", "leases", "patch", objects.ROUTER_LEASE),
     ("admissionregistration.k8s.io", "validatingadmissionpolicies", "update", ""),
     ("apiextensions.k8s.io", "customresourcedefinitions", "update", fleet_resource.CRD_NAME),
 )
