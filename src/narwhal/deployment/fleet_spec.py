@@ -493,7 +493,7 @@ def terms(message: str) -> str:
             return match[0]
         return found.split(";")[0].split(", ")[0]
 
-    return re.sub(r"\bNARWHAL_[A-Z0-9_]*[A-Z0-9]\b", one, message)
+    return fleet_resource.VARIABLE.sub(one, message)
 
 
 # Reading files.

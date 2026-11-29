@@ -1281,15 +1281,16 @@ class Session:
             record = run_record.read(self.directory)
         notes: list[str] = []
         reruns: dict[str, list[str]] = {}
+        policy = permissive([fleet, live] if live is not None else [fleet])
+        planned = fleet_env(_stored(fleet, live), self.env, policy)
         if live is None:
             changed = ["the namespace holds no fleet yet"]
         else:
-            policy = permissive([fleet, live])
             try:
                 before = target.inputs(fleet_env(live, self.env, policy), policy=policy)
             except (InputError, ValueError):
                 before = {}
-            after = target.inputs(fleet_env(_stored(fleet, live), self.env, policy), policy=policy)
+            after = target.inputs(planned, policy=policy)
             changed = []
             for name, value in after.items():
                 if name in before and before[name].digest == value.digest:
@@ -1306,6 +1307,11 @@ class Session:
         recorded = {entry["stage"] for entry in entries}
         for position, stage in enumerate(order):
             found = [entry for entry in entries if entry["stage"] == stage]
+            capability = KUBERNETES_GRAPH.stages[stage].capability
+            if not found and capability and not target.capable(planned, capability):
+                # The fleet lacks the stage's capability, such as transfer-measure on a
+                # backend that measures no handoffs, so the stage has no instance to run.
+                continue
             if not found and recorded & set(STAGES[position + 1 :]):
                 # A pass that went on past the stage found no instance of it, such as
                 # transfer-measure on a backend that measures no handoffs.

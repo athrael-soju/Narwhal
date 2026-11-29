@@ -4669,6 +4669,19 @@ class _FleetContext(_LiveContext):
         self.directory = self.run_directory / "fleet"
 
 
+def capable(env: Mapping[str, str], capability: str) -> bool:
+    """Whether the fleet `env` describes has `capability`. Each is the fleet's, the same for
+    every engine: the backend's, or the model source's."""
+    backend = launcher(env.get("NARWHAL_ENGINE_BACKEND"))
+    if capability == CACHE_CAPTURE:
+        return cache_capture(backend) is not None
+    if capability == TRANSFER_MEASUREMENT:
+        return transfer_measurement(backend) is not None
+    if capability == MODEL_FETCH:
+        return model_fetch.enabled(env)
+    raise ValueError(f"the Kubernetes topology has no capability {capability}")
+
+
 class Topology:
     """The deployment's instances, from the inputs and the outputs of passed stages."""
 
@@ -4686,14 +4699,7 @@ class Topology:
         raise ValueError(f"the Kubernetes topology has no scope {scope}")
 
     def capable(self, capability: str, instance: str) -> bool:
-        backend = launcher(self.deployment.env.get("NARWHAL_ENGINE_BACKEND"))
-        if capability == CACHE_CAPTURE:
-            return cache_capture(backend) is not None
-        if capability == TRANSFER_MEASUREMENT:
-            return transfer_measurement(backend) is not None
-        if capability == MODEL_FETCH:
-            return model_fetch.enabled(self.deployment.env)
-        raise ValueError(f"the Kubernetes topology has no capability {capability}")
+        return capable(self.deployment.env, capability)
 
     def related(self, relation: str, instance: str) -> Sequence[str]:
         path = self.deployment.recorded("cache-groups") / cache_groups.EVIDENCE

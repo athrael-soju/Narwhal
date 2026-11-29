@@ -1,0 +1,72 @@
+"""`make sync` and `make docs-setup` install into a venv with or without its own pip."""
+
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+
+# A stand-in for a venv's python or for uv: it logs its arguments, and as a python it has
+# pip only when PIP is set.
+FAKE = """#!/bin/sh
+printf '%s %s\\n' "$(basename "$0")" "$*" >> "$LOG"
+if [ "$1 $2 $3" = "-m pip --version" ] && [ -z "$PIP" ]; then
+  echo "No module named pip" >&2
+  exit 1
+fi
+"""
+
+
+@unittest.skipUnless(shutil.which("make"), "needs make")
+class VenvInstallTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.bin = Path(folder.name)
+        self.log = self.bin / "log"
+        for name in ("python", "uv"):
+            (self.bin / name).write_text(FAKE)
+            (self.bin / name).chmod(0o755)
+
+    def make(self, target: str, *, pip: bool) -> list[str]:
+        env = {
+            "PATH": f"{self.bin}{os.pathsep}{os.environ.get('PATH', '')}",
+            "LOG": str(self.log),
+            **({"PIP": "1"} if pip else {}),
+        }
+        python = self.bin / "python"
+        result = subprocess.run(
+            ["make", "--no-print-directory", "-C", str(ROOT), target, f"VENV_PYTHON={python}"],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = self.log.read_text().splitlines()
+        self.log.unlink()
+        return lines
+
+    def test_a_venv_without_pip_installs_with_uv(self):
+        python = self.bin / "python"
+        for target, extra in (("docs-setup", "docs"), ("sync", "dev")):
+            with self.subTest(target=target):
+                self.assertEqual(
+                    self.make(target, pip=False),
+                    [
+                        "python -m pip --version",
+                        f"uv pip install --python {python} -e .[{extra}] -c constraints-dev.txt",
+                    ],
+                )
+
+    def test_a_venv_with_pip_installs_with_its_pip(self):
+        self.assertEqual(
+            self.make("docs-setup", pip=True),
+            [
+                "python -m pip --version",
+                "python -m pip install -e .[docs] -c constraints-dev.txt",
+            ],
+        )

@@ -1948,8 +1948,9 @@ SHARED_FIELDS = {
     "RDMA_ROCE_MODE": "spec.engines.rdma.roceMode",
     **{name: f"spec.engines.ports.{field}" for field, name in PORT_FIELDS},
 }
-# A variable the message already names as a launch entry stays as it is.
-_VARIABLE = re.compile(
+# A deployment variable a message names. One the message already names as a launch entry
+# stays as it is, so neither rewrite names the entry twice.
+VARIABLE = re.compile(
     r"(?<!spec\.engines\.launch entry )"
     r"\bNARWHAL_(?:NODE_([1-9][0-9]*)_)?([A-Z][A-Z0-9_]*[A-Z0-9])\b"
 )
@@ -1994,7 +1995,7 @@ def fleet_terms(message: str) -> str:
     out = []
     for index, match in enumerate(found):
         text = message[(found[index - 1].end() if index else 0) : match.start()]
-        out.append(_VARIABLE.sub(one, text))
+        out.append(VARIABLE.sub(one, text))
         out.append(either(match))
-    out.append(_VARIABLE.sub(one, message[found[-1].end() if found else 0 :]))
+    out.append(VARIABLE.sub(one, message[found[-1].end() if found else 0 :]))
     return "".join(out)

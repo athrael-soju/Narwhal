@@ -1593,6 +1593,11 @@ def _followed(
 def _bound_session(args: argparse.Namespace, env: dict[str, str]) -> kubernetes_cli.Session:
     """The session of a run directory that follows a fleet, after its owner and mode checks."""
     directory = args.run.resolve()
+    if not directory.exists():
+        raise ValueError(
+            f"{directory} does not exist, so it follows no {fleet_resource.KIND}; name the run "
+            "directory narwhal deploy run --target kubernetes made"
+        )
     session = kubernetes_cli.Session(directory, env)
     check_directory(directory)
     if session.binding() is None:
