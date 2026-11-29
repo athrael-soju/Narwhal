@@ -65,17 +65,23 @@ async def attest_member(
 
 
 def exclude_refused(router: NarwhalRouter, url: str) -> None:
-    """Eject the member at `url` once a refused health connection revoked its trust.
+    """Hold the member at `url` out of placement once a refused health connection revoked its trust.
 
     The router sends it no engine credential until its attestation verifies again, so every
-    leg placed on it would fail. Readmission attests it before it takes work again.
+    leg placed on it would fail. The hold is no ejection: one refusal neither skips
+    `recovery.liveness_misses` nor requires a whole-wave restart. The next health 200 runs the
+    identity check, which grants trust again and ends the hold, or ejects a changed process.
     """
     for spec in router.membership:
-        if endpoint(spec.url) != endpoint(url) or spec.iid in router.scheduler.draining:
+        if (
+            endpoint(spec.url) != endpoint(url)
+            or spec.iid in router.scheduler.draining
+            or spec.iid in router.scheduler.ejected
+        ):
             continue
-        if router.scheduler.eject(spec.iid, "process_identity"):
+        if router.scheduler.availability.hold_unattested(spec.iid):
             reason = "health connection refused; the engine must attest again"
-            log.warning("ejected %s: %s", spec.iid, reason)
+            log.warning("held %s out of placement: %s", spec.iid, reason)
             router.lifecycle._emit(
                 "process_excluded",
                 iid=spec.iid,
@@ -158,6 +164,8 @@ async def check_process_identities(
                 )
             elif start is not None and spec.iid in router.membership:
                 manager.process_starts[spec.iid] = start
+                # The same process attested again, so a refused health connection's hold ends.
+                router.scheduler.availability.attested_again(spec.iid)
         if excluded and cfg.engine_restart_policy == "whole_wave":
             manager.require_restart_wave("engine identity changed or could not be verified")
         manager.identities_ready = True

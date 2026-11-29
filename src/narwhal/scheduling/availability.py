@@ -92,6 +92,9 @@ class EngineAvailability:
         self.draining: set[str] = set()
         # Engines changing roles on the engine side take no work until the change completes.
         self.switching: set[str] = set()
+        # Engines whose trust a refused health connection revoked take no work until they attest
+        # again. Unlike an ejection, this hold leaves the liveness miss threshold in charge.
+        self.unattested: set[str] = set()
         # True when an engine serves only its current role's legs.
         self.roles_bound = False
         self.failures: dict[str, Counter[str]] = {klass: Counter() for klass in LEG_CLASSES}
@@ -155,6 +158,7 @@ class EngineAvailability:
         self.ejected.pop(iid, None)
         self.draining.discard(iid)
         self.switching.discard(iid)
+        self.unattested.discard(iid)
         for counter in self.failures.values():
             counter.pop(iid, None)
         self.liveness_misses.pop(iid, None)
@@ -232,6 +236,7 @@ class EngineAvailability:
             and inst.iid not in self.ejected
             and inst.iid not in self.draining
             and inst.iid not in self.switching
+            and inst.iid not in self.unattested
             and inst.iid not in self.quarantined
         ]
 
@@ -239,6 +244,8 @@ class EngineAvailability:
         if iid in self.ejected or iid not in self.monitor.instances:
             return False
         self.ejected[iid] = self._clock()
+        # Readmission attests an ejected engine before it takes work.
+        self.unattested.discard(iid)
         self.ejections[(iid, cause)] += 1
         self._event("engine_ejected", iid=iid, cause=cause)
         if self.on_eject is not None:
@@ -248,10 +255,27 @@ class EngineAvailability:
         self.refresh_floor_state()
         return True
 
+    def hold_unattested(self, iid: str) -> bool:
+        """Hold an engine out of placement until it attests again; False if already out."""
+        if iid not in self.monitor.instances or iid in self.ejected or iid in self.unattested:
+            return False
+        self.unattested.add(iid)
+        self._end_hold(iid, "unattested")
+        self._release_uncovered_holds()
+        self.refresh_floor_state()
+        return True
+
+    def attested_again(self, iid: str) -> None:
+        if iid in self.unattested:
+            self.unattested.discard(iid)
+            self.refresh_floor_state()
+
     def drain(self, iid: str) -> None:
         if iid not in self.monitor.instances:
             raise KeyError(iid)
         self.draining.add(iid)
+        # Readmission validation attests a drained engine before it takes work.
+        self.unattested.discard(iid)
         self._end_hold(iid, "drained")
         self._release_uncovered_holds()
         self.refresh_floor_state()

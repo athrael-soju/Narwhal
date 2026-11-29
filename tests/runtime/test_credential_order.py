@@ -237,19 +237,17 @@ class JoinCredentialTests(CredentialOrderHarness):
         self.assertTrue((await self.join()).joined)
         engine = self.stub("e6")
         # The engine stops: the liveness sweep finds nothing listening, drops its trust and
-        # ejects it.
+        # holds it out of placement.
         engine.down = True
-        self.assertIn("e6", await sweep_liveness(self.router))
+        self.assertEqual(await sweep_liveness(self.router), [])
         self.assertFalse(self.router.trust.allows(CANDIDATE.url))
-        ejections = self.router.scheduler.availability.ejections
-        self.assertEqual(ejections[("e6", "process_identity")], 1)
+        self.assertNotIn("e6", [inst.iid for inst in self.router.scheduler.live_instances()])
         # A new process starts on the same address, attesting another engine.
         engine.down, engine.start, engine.honest = False, 300.0, False
         self.assertNotIn("authorization", self.router.engines._auth({}, CANDIDATE.url))
-        outcome = await validate_readmission(
-            self.router, ["e6"], wave=False, transport=self.stubs.transport
-        )
-        self.assertFalse(outcome.passed)
+        self.assertIn("e6", await sweep_liveness(self.router))
+        ejections = self.router.scheduler.availability.ejections
+        self.assertEqual(ejections[("e6", "process_identity")], 1)
         self.assertFalse(self.router.trust.allows(CANDIDATE.url))
         self.assertEqual([entry for entry in engine.keyed() if entry[2] == 300.0], [])
         self.assert_key_follows_verification("e6")
@@ -295,22 +293,60 @@ class ReadmissionCredentialTests(CredentialOrderHarness):
 
 
 class RefusedHealthTests(CredentialOrderHarness):
+    def live(self):
+        return [inst.iid for inst in self.router.scheduler.live_instances()]
+
+    async def refuse_once(self, iid):
+        engine = self.stub(iid)
+        engine.down = True
+        self.assertEqual(await sweep_liveness(self.router), [])
+        engine.down = False
+
     async def test_a_refused_health_probe_takes_the_engine_out_of_placement_until_it_attests(self):
         await self.verify_members()
-        engine = self.stub("e0")
-        url = engine.spec.url
-        # One refused connection drops the engine's trust, and with it its place.
-        engine.down = True
-        self.assertEqual(await sweep_liveness(self.router), ["e0"])
-        engine.down = False
+        url = self.stub("e0").spec.url
+        # One refused connection drops the engine's trust, and with it its place, but is one
+        # liveness miss, not an ejection.
+        await self.refuse_once("e0")
         self.assertFalse(self.router.trust.allows(url))
-        self.assertNotIn("e0", [inst.iid for inst in self.router.scheduler.live_instances()])
-        ejections = self.router.scheduler.availability.ejections
-        self.assertEqual(ejections[("e0", "process_identity")], 1)
-        # The monitor's readmission attests it again before it takes work with the key.
-        self.assertEqual(await readmit(self.router, 0.0), ["e0"])
+        self.assertNotIn("e0", self.live())
+        self.assertEqual(self.router.scheduler.ejected, {})
+        self.assertEqual(self.router.scheduler.liveness_misses, {"e0": 1})
+        # The next health 200 attests it again before it takes work with the key.
+        self.assertEqual(await sweep_liveness(self.router), [])
         self.assertTrue(self.router.trust.allows(url))
-        self.assertIn("e0", [inst.iid for inst in self.router.scheduler.live_instances()])
+        self.assertIn("e0", self.live())
+        self.assertEqual(self.router.scheduler.liveness_misses, {})
+        self.assert_key_follows_verification("e0")
+
+    async def test_one_refused_health_probe_leaves_a_whole_wave_fleet_running(self):
+        self.cfg.engine_restart_policy = "whole_wave"
+        self.router.scheduler.on_eject = self.router.lifecycle.require_restart_wave
+        await self.verify_members()
+        await self.refuse_once("e0")
+        self.assertEqual(self.router.lifecycle_blocked, "")
+        self.assertEqual(self.router.scheduler.ejected, {})
+        self.assertEqual(self.live(), ["e3"])
+        self.assertEqual(await readmit(self.router, 0.0), [])
+        self.assertEqual(self.router.lifecycle_blocked, "")
+        self.assertEqual(await sweep_liveness(self.router), [])
+        self.assertEqual(sorted(self.live()), ["e0", "e3"])
+        self.assertEqual(self.router.lifecycle_blocked, "")
+
+    async def test_refusals_up_to_the_miss_threshold_eject_the_engine(self):
+        await self.verify_members()
+        engine = self.stub("e0")
+        engine.down = True
+        self.assertEqual(await sweep_liveness(self.router), [])
+        self.assertEqual(await sweep_liveness(self.router), ["e0"])
+        ejections = self.router.scheduler.availability.ejections
+        self.assertEqual(ejections[("e0", "liveness")], 1)
+        self.assertNotIn("e0", self.router.scheduler.availability.unattested)
+        # Readmission attests it before it returns.
+        engine.down = False
+        self.assertEqual(await readmit(self.router, 0.0), ["e0"])
+        self.assertTrue(self.router.trust.allows(engine.spec.url))
+        self.assertIn("e0", self.live())
         self.assert_key_follows_verification("e0")
 
     async def test_a_suspect_whose_health_connection_is_refused_leaves_placement(self):
@@ -322,7 +358,7 @@ class RefusedHealthTests(CredentialOrderHarness):
         self.assertFalse(self.router.scheduler.role_covered_without("e0"))
         engine.down = True
         await self.router.verifier._verify_health("e0", engine.spec.url)
-        self.assertIn("e0", self.router.scheduler.ejected)
+        self.assertNotIn("e0", [inst.iid for inst in self.router.scheduler.live_instances()])
         self.assertFalse(self.router.trust.allows(engine.spec.url))
 
 
