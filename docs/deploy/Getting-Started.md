@@ -8,12 +8,12 @@ This page takes a fleet from hosts with nothing of Narwhal's on them to a servin
 
 | Layout | Engines | Routers |
 | --- | --- | --- |
-| One SSH host | Two or more engines on one host, each with its own GPUs | One router on the same host, with no failover |
-| Several SSH hosts | Engines on two or more hosts | A primary and a standby router on two hosts, behind HAProxy, electing the primary through a witness or a shared lease file. Or one router, with no failover |
+| [One SSH host](getting-started/SSH-One-Host.md) | Two or more engines on one host, each with its own GPUs | One router on the same host, with no failover |
+| [Two or more SSH hosts](getting-started/SSH-Two-Hosts.md) | Engines on two or more hosts | A primary and a standby router on two hosts, behind HAProxy, electing the primary through a witness or a shared lease file. Or one router, with no failover |
 | [One Kubernetes node](getting-started/Kubernetes-One-Node.md) | Two engine pods on one node, each with its own GPUs and ports, sending KV over TCP | A router pair, both on that node |
 | [Two or more Kubernetes nodes](getting-started/Kubernetes-Two-Nodes.md) | Engine pods on two or more nodes, sending KV over RDMA | A router pair on two different nodes |
 
-Each Kubernetes page starts from `narwhal deploy init`, which writes the fleet from the cluster's nodes and the model's configuration. The SSH layouts share every step below; the fleet file is where they differ.
+Each layout's page starts from `narwhal deploy init`, which writes the fleet from read-only inspection of the SSH hosts or from the cluster's nodes, and from the model's configuration. The sections below cover what both SSH layouts share: preparing the workstation and the hosts, the fleet file `init` writes, which you can also write by hand, and running and watching the fleet.
 
 ## Preparing the workstation
 
