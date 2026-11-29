@@ -169,6 +169,8 @@ class Fleet:
         self.removed: list[str] = []
         # Each unit's current invocation: unit name -> (nonce, invocation, restarts).
         self.units: dict[str, tuple[str, str, int]] = {}
+        # Each router start in order: its host, and the other hosts whose router unit ran then.
+        self.router_starts: list[tuple[str, tuple[str, ...]]] = []
         self.routes: dict[str, str] = {}
         # Each engine role's GPUs as discovery finds them, when a test replaces them.
         self.gpus: dict[str, list[dict[str, str]]] = {}
@@ -1106,6 +1108,13 @@ class _Units(Supervisor[SystemdUnit]):
             # The stop and the start are one host command: nothing runs in between.
             self.fleet.calls[f"replace {spec.name}"] += 1
         assert unit not in self.fleet.units, f"{unit} is already loaded"
+        if spec.name == "router":
+            others = sorted(
+                name.split(":", 1)[0]
+                for name in self.fleet.units
+                if name.endswith("-router.service") and not name.startswith(f"{self.host}:")
+            )
+            self.fleet.router_starts.append((self.host, tuple(others)))
         nonce, invocation = uuid.uuid4().hex, uuid.uuid4().hex
         self.fleet.units[unit] = (nonce, invocation, 0)
         self.fleet.calls[f"start {spec.name}"] += 1

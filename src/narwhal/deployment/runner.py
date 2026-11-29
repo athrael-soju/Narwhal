@@ -468,6 +468,14 @@ class StageContext:
         """Drop Jobs from `stale_jobs` once they are deleted, or found already gone."""
         self._run.jobs_deleted(key(self.stage, self.instance), names)
 
+    def sibling(self, instance: str) -> Mapping[str, Any] | None:
+        """This stage's record for another of its instances, or None when it has none.
+
+        Instances run one at a time, so the record is the one from before this pass while that
+        instance has not run yet.
+        """
+        return self._run.record["stages"].get(key(self.stage, instance))
+
     def product(self, fact: str, instance: str = "") -> Any:
         """The current value of a fact a stage before this one produced."""
         producer = self._run.graph.producer(fact)

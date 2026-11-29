@@ -88,6 +88,8 @@ The stage names each offending option and its fix. Other file systems pass this 
 - The primary serves `spec.ssh.router.url` with `--standby-of` the standby and [`--first-start-primary`](../cli/Serve.md#standby-takeover-and-lease-fencing). It claims the lease when no lease file exists, or when the lease expired more than 30 seconds ago, the standby's `--standby-max-handoff-age`, so no standby can still take it over. Otherwise it starts as the standby of its peer. When the lease expired more recently, as when the pair stopped moments before, the stage waits until no standby can take it over before it starts the primary. When the lease's holder is this host's router from an earlier attempt of the stage, such as one that claimed the lease and then failed its overhead check, the stage stops that router first and waits the same way, from the lease's expiry. Otherwise the new primary would start as the standby of a router it then replaces, and no router would hold the lease.
 - The standby serves `spec.ssh.standby.url` with `--standby-of` the primary.
 
+When the running standby watches another lease than the run's, after a change of the lease kind, path or witness, the stage stops it before the primary starts. Otherwise the standby could take over the old lease as it ages out and serve beside the new primary. The standby's own `router-start` starts it again on the run's lease, so the pair serves through the primary alone until then.
+
 The stage never removes the lease. It reads the lease's holder and expiry on the router's host before the start and keeps them in `router.json`. The unit `narwhal-<run-id>-router.service` runs, from the deployment directory with the router's role environment:
 
 ```bash

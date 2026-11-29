@@ -626,6 +626,26 @@ class DeployTests(unittest.TestCase):
         self.assertEqual(code, 0, result)
         self.assertEqual(self.fleet.calls["start router"], starts)
 
+    def test_a_changed_lease_stops_the_standby_before_the_primary_starts(self):
+        changes = (
+            ("NARWHAL_LEASE_PATH", "/srv/shared/other-lease.json"),
+            ("NARWHAL_STANDBY_ROUTER_URL", "http://10.0.0.2:8001"),
+        )
+        self.deploy("run")
+        for name, value in changes:
+            with self.subTest(name=name):
+                before = len(self.fleet.router_starts)
+                os.environ[name] = value
+                code, result = self.deploy("run")
+                self.assertEqual(code, 0, result)
+                starts = self.fleet.router_starts[before:]
+                if name == "NARWHAL_LEASE_PATH":
+                    # A standby on the old lease could take it over beside the new primary.
+                    self.assertEqual(starts, [("node-1", ()), ("node-2", ("node-1",))])
+                else:
+                    # On the same lease, the standby keeps watching while the primary restarts.
+                    self.assertEqual(starts, [("node-1", ("node-2",)), ("node-2", ("node-1",))])
+
     def test_systemd_lets_a_stopping_router_finish_its_streams(self):
         code, result = self.deploy("run")
         self.assertEqual(code, 0, result)
