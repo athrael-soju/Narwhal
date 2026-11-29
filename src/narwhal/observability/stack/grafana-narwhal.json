@@ -4101,7 +4101,7 @@
         "spec": {
           "id": 107,
           "title": "Stages not passed",
-          "description": "Stage instances of the last deployment run that did not pass, read from the router with the newest deployment status. A fleet whose last run stopped at a failed stage shows it in the stage table.",
+          "description": "Stage instances of the last deployment run that did not pass, read from the router with the newest deployment status. A fleet whose last run stopped at a failed stage shows it in the stage table. N/A while no router exports a status, as when a new Kubernetes fleet's first pass fails before router-start: read the fleet's stage conditions or narwhal deploy status then.",
           "data": {
             "kind": "QueryGroup",
             "spec": {
@@ -4112,7 +4112,7 @@
                     "query": {
                       "kind": "prometheus",
                       "spec": {
-                        "expr": "count by (fleet) (max by (fleet, stage, stage_instance) ((narwhal_deployment_stage_state{job=\"narwhal-router\",state!=\"passed\"} and on (fleet, instance) (narwhal_deployment_updated_timestamp_seconds{job=\"narwhal-router\"} == on (fleet) group_left max by (fleet) (narwhal_deployment_updated_timestamp_seconds{job=\"narwhal-router\"}))))) or on () vector(0)",
+                        "expr": "count by (fleet) (max by (fleet, stage, stage_instance) ((narwhal_deployment_stage_state{job=\"narwhal-router\",state!=\"passed\"} and on (fleet, instance) (narwhal_deployment_updated_timestamp_seconds{job=\"narwhal-router\"} == on (fleet) group_left max by (fleet) (narwhal_deployment_updated_timestamp_seconds{job=\"narwhal-router\"}))))) or on (fleet) (0 * max by (fleet) (narwhal_deployment_updated_timestamp_seconds{job=\"narwhal-router\"}))",
                         "instant": true,
                         "legendFormat": "Stages not passed"
                       }

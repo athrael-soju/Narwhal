@@ -20,7 +20,7 @@ from tests.observability.test_engine_state_promql import (
     UNAVAILABLE,
     promtool,
 )
-from tests.observability.test_router_pair_promql import expr_test, samples_test
+from tests.observability.test_router_pair_promql import samples_test
 
 ROUTERS = ('instance="a:8000"', 'instance="b:8000"')
 ALERTS = [
@@ -143,7 +143,20 @@ class DeploymentRowTests(unittest.TestCase):
             'job="narwhal-router",instance="a:8000",fleet="fleet-a"',
             "50x40",
         )
-        tests = ["    promql_expr_test:", *expr_test(deployment_panel("Stages not passed"), 300, 0)]
+        tests = [
+            "    promql_expr_test:",
+            *samples_test(deployment_panel("Stages not passed"), 300, {'{fleet="fleet-a"}': 0}),
+        ]
+        self.run_promtool(inputs, tests)
+
+    def test_a_fleet_no_router_exports_a_status_for_shows_no_value(self):
+        # On Kubernetes a run that fails before router-start leaves no router to export it,
+        # and the panel must not read as a fleet with every stage passed.
+        inputs = series("up", 'job="narwhal-router",instance="a:8000",fleet="fleet-a"', "0x40")
+        tests = [
+            "    promql_expr_test:",
+            *samples_test(deployment_panel("Stages not passed"), 300, {}),
+        ]
         self.run_promtool(inputs, tests)
 
     def test_an_interrupted_and_a_cancelled_stage_count_as_not_passed(self):

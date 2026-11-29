@@ -10,11 +10,12 @@ import shutil
 import stat
 import tempfile
 import unittest
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 from narwhal.contracts import ContractVersionError
-from narwhal.deployment import deploy, run_record
+from narwhal.deployment import deploy, reuse, run_record
 from narwhal.deployment.attestation_contract.document import planned_launch
 from narwhal.deployment.deploy_graph import CAPABILITIES, DEPLOY_GRAPH
 from narwhal.deployment.discovery import build_records, derive_hosts
@@ -28,6 +29,7 @@ from narwhal.deployment.runner import (
     Outcome,
     Runner,
     StageContext,
+    StageFailed,
     StaticTopology,
 )
 from narwhal.engines.attestation import launch_digest
@@ -112,6 +114,14 @@ class Rig:
         self.contract = {"engine": "contract"}
         self.links = {edge: {"transport": "rdma", "route": edge} for edge in EDGES}
         self.calls: dict[str, int] = {}
+        # Each placed copy: the stage, its attempt and the paths of its files.
+        self.placed: list[tuple[str, int, set[str]]] = []
+        self.place_error: Exception | None = None
+
+    def place(self, context: StageContext, files: Sequence[reuse.Evidence]) -> None:
+        if self.place_error is not None:
+            raise self.place_error
+        self.placed.append((context.stage, context.attempt, {item.path for item in files}))
 
     def inputs(self) -> dict[str, Input]:
         return {name: Input.value(value, "test") for name, value in self.values.items()}
@@ -190,6 +200,7 @@ class Rig:
             topology=StaticTopology({"E": ENGINES, "X": EDGES}),
             probes={"link": lambda instance, recorded: self.links[instance]},
             fingerprint=deploy.host_fingerprints,
+            place=self.place,
         )
 
     def run(self, name: str, *, reuse_from: str | None = None) -> Any:
@@ -406,6 +417,43 @@ class ReuseTests(unittest.TestCase):
         check = found["profile"].reuse
         assert check is not None and check.reusable
         self.assertEqual(tree(second / "stages/profile/attempt-1"), copied)
+
+    def test_the_target_places_each_copy_where_its_later_stages_read_it(self):
+        self.rig.run("second", reuse_from="first")
+        # The first run, which measured both stages, placed nothing.
+        self.assertEqual(
+            self.rig.placed,
+            [
+                ("profile", 1, {"fleet.json", "host/profiles.json"}),
+                ("calibrate", 1, {"first-token-calibration.json"}),
+            ],
+        )
+
+    def test_a_copy_the_target_could_not_place_fails_and_is_copied_again(self):
+        self.rig.place_error = OSError("the state volume is full")
+        with self.assertRaises(StageFailed):
+            self.rig.run("second", reuse_from="first")
+        entry = run_record.read(self.root / "second")["stages"]["profile"]
+        self.assertEqual(entry["status"], run_record.FAILED)
+        self.assertIn("the state volume is full", entry["failure"]["message"])
+        self.rig.place_error = None
+        self.rig.run("second", reuse_from="first")
+        entry = run_record.read(self.root / "second")["stages"]["profile"]
+        self.assertEqual((entry["status"], entry["attempt"]), (run_record.PASSED, 2))
+        self.assertIsNotNone(entry["reused"])
+        self.assertEqual(self.rig.placed[0][:2], ("profile", 2))
+        self.assertNotIn("profile", self.rig.calls)
+
+    def test_a_copy_never_writes_outside_its_new_directory(self):
+        target = self.root / "copy"
+        with self.assertRaises(reuse.Unverified):
+            reuse.write(target, [reuse.Evidence("../escaped", b"x", 0o600)])
+        self.assertFalse(target.exists())
+        reuse.write(target, [reuse.Evidence("a/b.json", b"x", 0o640)])
+        self.assertEqual(stat.S_IMODE((target / "a/b.json").stat().st_mode), 0o640)
+        # A directory that exists already, as one a copy that ended part way left, is refused.
+        with self.assertRaises(FileExistsError):
+            reuse.write(target, [])
 
     def test_a_source_file_that_changed_reruns_its_stage(self):
         record = run_record.read(self.root / "first")

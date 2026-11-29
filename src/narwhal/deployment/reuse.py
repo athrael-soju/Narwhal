@@ -12,7 +12,7 @@ from __future__ import annotations
 import hashlib
 import os
 import stat
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -129,6 +129,28 @@ def verified(directory: Path, salt: bytes, output: Mapping[str, Any]) -> Evidenc
     if digest != output["hmac_sha256"]:
         raise Unverified(f"{relative} changed")
     return Evidence(str(relative), data, mode)
+
+
+def write(directory: Path, files: Sequence[Evidence]) -> None:
+    """Make `directory`, which must not exist yet, and write each of `files` into it from its
+    verified bytes, at its recorded mode.
+
+    A copy that ends part way leaves a directory no later copy writes into, so it is never
+    resumed. No file is written over, and none through a symbolic link.
+    """
+    for item in files:
+        relative = PurePosixPath(item.path)
+        if relative.is_absolute() or ".." in relative.parts:
+            raise Unverified(f"{relative} lies outside the attempt directory")
+    directory.parent.mkdir(parents=True, exist_ok=True)
+    directory.mkdir(mode=0o700)
+    for item in files:
+        path = directory / item.path
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+        with os.fdopen(os.open(path, flags, 0o600), "wb") as stream:
+            stream.write(item.data)
+            os.fchmod(stream.fileno(), item.mode)
 
 
 def read_output(directory: Path, salt: bytes, entry: Mapping[str, Any], path: str) -> bytes:

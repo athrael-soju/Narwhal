@@ -3528,6 +3528,10 @@ class Rig:
         self.released: set[str] = set()
         # Gate kinds whose pods meet an outcome of the test's.
         self.outcomes: dict[str, Outcome] = {}
+        # The state volume, where the fleet controller mounts it. While a test sets it, each
+        # gate that returns its work directory as `host/` leaves its files there, and the state
+        # gate of fleet-limits copies the files its script names from there.
+        self.state: Path | None = None
         # Pods by name whose kubelet gives an outcome of the test's.
         self.pod_outcomes: dict[str, Outcome] = {}
         # The KV cache layout each engine's live cache resolves.
@@ -3704,7 +3708,44 @@ class Rig:
             return Exit(status, "narwhal-host: no router controls the fleet\n")
         if failed:
             return Exit(status, "narwhal-gate: the check rejected the engine\n")
+        if self.state is not None:
+            if entry["kind"] == "state" and (problem := self.copy_on_state(entry)):
+                return Exit(1, f"{problem}\nnarwhal-gate: sh exited with status 1\n")
+            work = _returns(entry["command"]).get("host/")
+            if work is not None:
+                for name, data in self.outputs(entry).items():
+                    path = self.on_state(work) / name.removeprefix("host/")
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(data)
         return Exit(0, self.log(entry))
+
+    def on_state(self, path: str) -> Path:
+        assert self.state is not None
+        return self.state / path.removeprefix(f"{kubernetes_target.STATE}/")
+
+    def copy_on_state(self, entry: Mapping[str, Any]) -> str:
+        """Run the `cp` lines of the state gate's script that copy from the state volume, and
+        check each copy against the script's pins; return what the shell would print on the
+        first failure, or ""."""
+        [script] = [part for part in entry["command"] if "sha256sum --check" in part]
+        state = f"{kubernetes_target.STATE}/"
+        for line in script.splitlines():
+            words = line.split()
+            if len(words) != 3 or words[0] != "cp" or not words[1].startswith(state):
+                continue
+            source = self.on_state(words[1])
+            if not source.is_file():
+                return f"cp: cannot stat '{words[1]}': No such file or directory"
+            target = self.on_state(words[2])
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(source.read_bytes())
+        pins = script.split("<<'EOF'\n", 1)[1].split("EOF\n", 1)[0]
+        for pin in pins.splitlines():
+            digest, path = pin.split("  ", 1)
+            copied = self.on_state(path)
+            if copied.is_file() and hashlib.sha256(copied.read_bytes()).hexdigest() != digest:
+                return f"{path}: FAILED"
+        return ""
 
     def _keyed(self, entry: Mapping[str, Any]) -> bool:
         """Whether a Job that calls the engines has the key: from the fleet's Secret in its own

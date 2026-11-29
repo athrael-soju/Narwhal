@@ -75,6 +75,7 @@ from narwhal.runtime.kubernetes_api import (
     Unavailable,
 )
 
+from ..command_results import redact_secrets
 from ..serving.control_token import ROUTER_TOKEN_ENV
 from . import (
     cache_groups,
@@ -88,6 +89,7 @@ from . import (
     model_fetch,
     placeholders,
     remote,
+    reuse,
     router_settings,
     run_record,
 )
@@ -913,12 +915,25 @@ EXITED = re.compile(r"\S+ exited with status [0-9]+")
 REPORT_FAIL = "  FAIL  "
 # The last line of a Python traceback: the exception that ended the command.
 RAISED = re.compile(r"(?:[A-Za-z_][\w.]*\.)?[A-Z]\w*(?:Error|Exception): .+")
+# An error a shell tool printed, such as `cp: cannot stat ...`, and the gates' own protocol
+# lines, such as `narwhal-file-gz <name> <data>`, which never name one.
+TOOL_ERROR = re.compile(
+    r".*\b(?:cannot|can't|error|failed|denied|not found|no such|refused|invalid|missing|"
+    r"unable|fatal|timed out)\b.*",
+    re.IGNORECASE,
+)
+PROTOCOL = re.compile(r"narwhal(?:-[a-z]+)* .*|narwhal(?:-[a-z]+)*")
+# A credential a tool may echo: `NAME=value` of a secret-like name.
+ASSIGNED_SECRET = re.compile(r"(?i)\b(\w*(?:KEY|TOKEN|PASSWORD|SECRET|CREDENTIAL)\w*=)\S+")
+# The most of a tool's line a failure message carries.
+TOOL_LINE_CHARS = 300
 
 
 def failure_cause(output: str) -> str | None:
     """The failure a gate's log names: its last cause line other than the wrapper's exit
     status, else the check report's failed lines, else the exception a traceback ends with,
-    else the wrapper's line."""
+    else the last error line a tool printed, with the wrapper's line, else the wrapper's
+    line. A tool's line is bounded, and any credential it shows is redacted."""
     lines = output.splitlines()
     causes = [found[1] for line in lines if (found := CAUSE.fullmatch(line))]
     named = [cause for cause in causes if not EXITED.fullmatch(cause)]
@@ -930,7 +945,25 @@ def failure_cause(output: str) -> str | None:
     raised = [line for line in lines if RAISED.fullmatch(line)]
     if raised:
         return raised[-1]
-    return causes[-1] if causes else None
+    wrapper = causes[-1] if causes else None
+    printed = [
+        line.strip()
+        for line in lines
+        if not PROTOCOL.fullmatch(line) and TOOL_ERROR.fullmatch(line.strip())
+    ]
+    if wrapper is None or not printed:
+        return wrapper
+    return f"{_tool_line(printed[-1])} ({wrapper})"
+
+
+def _tool_line(line: str) -> str:
+    """A tool's error line as a failure message may carry it: printable, with credentials
+    redacted, and at most `TOOL_LINE_CHARS` long."""
+    text = "".join(ch if ch.isprintable() else "?" for ch in line)
+    text = ASSIGNED_SECRET.sub(r"\1[REDACTED]", redact_secrets(text))
+    if len(text) > TOOL_LINE_CHARS:
+        text = text[: TOOL_LINE_CHARS - 3] + "..."
+    return text
 
 
 def _conditions(obj: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
@@ -1950,7 +1983,27 @@ class KubernetesDeployment:
             },
             max_age=self.max_age,
             fingerprint=self.host_fingerprints,
+            place=self.place_reused,
         )
+
+    def place_reused(self, context: StageContext, files: Sequence[reuse.Evidence]) -> None:
+        """Write a reused attempt's `host/` files into its work directory on the state volume,
+        as the gate that measured them would have left them there.
+
+        The gates of later stages read the work directories of earlier attempts: fleet-limits
+        copies the calibration and profiles from those of calibrate and profile. The directory
+        is the new attempt's own and must not exist yet, so a copy that ended part way is never
+        resumed: the next pass copies into the next attempt's directory."""
+        if self.state_root is None:
+            raise ValueError(
+                f"{context.stage}: only the fleet controller, which mounts the state volume, "
+                "copies reused evidence"
+            )
+        host = [item for item in files if item.path.startswith("host/")]
+        moved = [
+            reuse.Evidence(item.path.removeprefix("host/"), item.data, item.mode) for item in host
+        ]
+        reuse.write(self.state_root / _on_state(self.state_dir(context)), moved)
 
     def host_fingerprints(self, read: Read) -> dict[str, Any]:
         """Each engine node's fingerprint, from the inspection records a run's `discover`

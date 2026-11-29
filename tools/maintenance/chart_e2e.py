@@ -28,6 +28,9 @@ attested backend. So the controller is tested on the stages it can reach:
   the workstation's documented role, follows the fleet without changing its spec, copies its
   evidence through an export Job the controller makes, and cannot create a Job itself;
 - deleting the fleet leaves its objects to garbage collection;
+- the fleet made again with `spec.reuseFrom` naming the deleted one becomes Ready, lists it in
+  `status.previousRuns`, and the controller keeps its run directory. The redeploy never reaches
+  `profile` and `calibrate` on kind, so the controller tests cover their reuse;
 - each Kubernetes reference layout of `deploy/layouts`, its site values set to the cluster's
   workers and fakes, applied with kubectl alone, passes `access` on its nodes and starts
   `discover`: a discovery Job for each node and an interface probe for each engine, waiting on
@@ -1325,6 +1328,38 @@ def delete(cluster: Cluster, fleet: Fleet, summary: Summary) -> None:
         fleet_deleted_s=deleted_s,
         gc_s=round(time.monotonic() - started, 1),
     )
+
+
+def redeploy_reusing(cluster: Cluster, fleet: Fleet, summary: Summary) -> None:
+    """The deleted fleet made again with `spec.reuseFrom` naming it becomes Ready, lists it in
+    `status.previousRuns` and keeps its run directory; then it is deleted again."""
+    source = fleet.uid
+    generation = fleet.apply(reuseFrom=source)
+    if fleet.uid == source:
+        raise Failure("applying the fleet again did not make a new fleet")
+    wait_for("the fleet made again to be Ready up to access", lambda: fleet.ready(generation), 180)
+    fleet.not_stalled()
+    previous = (fleet.get().get("status") or {}).get("previousRuns") or []
+    if source not in previous:
+        raise Failure(f"status.previousRuns {previous} does not name the reused run {source}")
+    if not cluster.read_state(f"runs/{NAMESPACE}/{source}/run.json").strip():
+        raise Failure(f"the controller removed run {source}, which spec.reuseFrom names")
+    summary.passed("reuse-from-ready", source=source, uid=fleet.uid, previous_runs=previous)
+    summary.skipped(
+        "reuse-profile-calibrate",
+        "the controller cannot pass discover on kind, so the redeploy never reaches profile "
+        "and calibrate. The controller tests reuse both into a new run and run fleet-limits on "
+        "the copies in its work directories.",
+    )
+    before = owned(cluster, fleet.uid)
+    cluster.kubectl("delete", "narwhalfleet", fleet_resource.NAME, "--wait=true", "--timeout=60s")
+    wait_for(
+        "garbage collection of the reusing fleet's objects",
+        lambda: not remaining(cluster, before),
+        180,
+        2,
+    )
+    fleet.changes.pop("reuseFrom")
 
 
 # The reference layouts.
@@ -2705,6 +2740,7 @@ def main() -> int:
             # Garbage collection takes the serving objects too.
             apply_serving(cluster, fleet)
             delete(cluster, fleet, summary)
+            redeploy_reusing(cluster, fleet, summary)
             layouts(cluster, reference, summary)
             print(
                 json.dumps(
