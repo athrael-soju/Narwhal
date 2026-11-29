@@ -22,6 +22,7 @@ import yaml
 
 from narwhal.deployment import run_record
 from narwhal.deployment.hosts import write_private
+from narwhal.deployment.role_env import write_environment
 from narwhal.dev import cli
 from narwhal.fleet import cli as fleet_cli
 from narwhal.fleet import record
@@ -33,8 +34,14 @@ from tests.fleet.fakes import ROUTER_A, ROUTER_B, TOKEN, Fleet, Pair, entry
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def ssh_run(directory: Path, routers: list[str], engines: list[dict[str, Any]]) -> None:
-    """A private SSH run directory whose router-start and fleet-limits stages passed."""
+def ssh_run(
+    directory: Path,
+    routers: list[str],
+    engines: list[dict[str, Any]],
+    discovered: dict[str, str] | None = None,
+) -> None:
+    """A private SSH run directory whose router-start and fleet-limits stages passed, and
+    with `discovered`, its discover stage, whose `deployment.env` holds those variables."""
     directory.mkdir(mode=0o700)
     stages: dict[str, Any] = {}
 
@@ -69,6 +76,11 @@ def ssh_run(directory: Path, routers: list[str], engines: list[dict[str, Any]]) 
         }
 
     stage("fleet-limits", "", {"fleet.json": {"model": "m", "engines": engines}})
+    if discovered is not None:
+        stage("discover", "", {})
+        config = directory / "stages/discover/attempt-1/config"
+        config.mkdir()
+        write_environment(config / "deployment.env", discovered)
     for number, url in enumerate(routers, 1):
         stage("router-start", f"router-{number}", {"router.json": {"url": url}})
     run_record.write(
@@ -512,6 +524,36 @@ class ResetTests(FleetCommandTest):
             code, result, _ = self.fleet_command(*argv)
         self.assertEqual(code, 0)
         self.assertEqual(self.fleet.members["e2"]["url"], "http://e2.invalid:8001")
+
+    def test_reset_rejoins_an_engine_whose_url_discovery_derived(self):
+        # Discovery writes each engine's endpoints as references into the fleet file and
+        # their values into its deployment.env; neither the shell nor the fleet file holds them.
+        references = [
+            {
+                **engine,
+                "url": f"${{NARWHAL_NODE_{n}_URL}}",
+                "attestation_url": f"${{NARWHAL_NODE_{n}_ATTESTATION_URL}}",
+            }
+            for n, engine in enumerate(self.engines, 1)
+        ]
+        discovered = {
+            **{f"NARWHAL_NODE_{n}_URL": e["url"] for n, e in enumerate(self.engines, 1)},
+            **{
+                f"NARWHAL_NODE_{n}_ATTESTATION_URL": e["attestation_url"]
+                for n, e in enumerate(self.engines, 1)
+            },
+        }
+        run_dir = self.root / "discovered-run"
+        ssh_run(run_dir, [ROUTER_A, ROUTER_B], references, discovered)
+        del self.fleet.members["e2"]
+        del self.fleet.states["e2"]
+        self.assertFalse(any(name.startswith("NARWHAL_NODE_") for name in os.environ))
+        code, result, _ = self.fleet_command("reset", "--run", str(run_dir))
+        self.assertEqual((code, result["status"]), (0, "success"), result)
+        join = result["data"]["changes"][-1]
+        self.assertEqual((join["action"], join["engine"], join["outcome"]), ("join", "e2", "ok"))
+        self.assertEqual(self.fleet.members["e2"], self.engines[2])
+        self.assertEqual(result["data"]["differences"], [])
 
 
 class OptionTests(FleetCommandTest):
