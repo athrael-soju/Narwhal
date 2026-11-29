@@ -204,12 +204,14 @@ Run the routers as in [Starting a router pair](01-Start-Routers.md#starting-a-ro
     docker pause "$(cat runs/deploy/<run-id>/stages/engine-prepare/engine-<n>/attempt-<k>/launch/container.id)"
     ```
 
-3. Wait until `narwhal fleet status` reports the engine `ejected` and exits `3`.
-4. Unfreeze it with `docker unpause` and the same container ID.
+3. Wait until `narwhal fleet status` reports the engine `ejected` and exits `3`. It also exits `3` while the router quarantines the engine first.
+4. Unfreeze it with `docker unpause` and the same container ID, at once. Keep the whole freeze under about 15 seconds: see below.
 5. Wait until `narwhal fleet status` exits `0` again. The router readmits the engine itself, and the **Engine readmissions** annotation marks it.
 6. Send a routed request and confirm it completes.
 
-The drill passes when the router ejects the frozen engine, keeps serving from the others, and readmits it after `docker unpause` without a restart. Kubernetes has no way to freeze a container, and the admission policy refuses a privileged pod that could, so run this drill on SSH hosts.
+The drill passes when the router ejects the frozen engine, keeps serving from the others, and readmits it after `docker unpause` without a restart.
+
+The freeze has a bound. On a vLLM fleet whose engines transfer KV over UCX on RDMA, a 13-second freeze recovered, and a 65-second freeze did not: the peer's NIXL agent logged `remote agent '...' was invalidated` and the frozen engine `NIXL_ERR_REMOTE_DISCONNECT`, so every fabric check of the readmission failed although the engine answered health, attestation and generation checks. UCX declares a peer that sends no acknowledgement unreachable after `UCX_UD_TIMEOUT`, 30 seconds by default, and probes its endpoints every `UCX_KEEPALIVE_INTERVAL`, 20 seconds by default. [Needs verification: which of the two timeouts invalidates the peer, and so the exact bound between 13 and 65 seconds.] Past the bound, the router holds the engine `blocked` and `narwhal fleet status` reports that it needs a relaunch. Stop its container and run `narwhal deploy run --run <run>`, which starts a new engine process and readmits it, as [On a fleet that `narwhal deploy` runs](03-Restart-Engines.md#on-a-fleet-that-narwhal-deploy-runs) describes. Kubernetes has no way to freeze a container, and the admission policy refuses a privileged pod that could, so run this drill on SSH hosts.
 
 ### Restoring service after the drill
 

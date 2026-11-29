@@ -327,6 +327,22 @@ def _kubernetes(args: argparse.Namespace, timeout: float) -> dict[str, Any]:
     return {**document, "nonce": request.nonce, "namespace": namespace}
 
 
+def relaunch_hint(document: Mapping[str, Any], engine: str) -> str:
+    """What brings back an engine whose KV transfers fail under its own process: a new
+    process, which registers a new transfer agent with its peers."""
+    if document.get("target") == "kubernetes":
+        return (
+            f"{engine} needs a relaunch: its peers' KV transfers to its process fail, as after "
+            "a long freeze. Delete its engine pod; the controller's next pass starts it "
+            "again and readmits it."
+        )
+    run = document.get("run") or "<run>"
+    return (
+        f"{engine} needs a relaunch: its peers' KV transfers to its process fail, as after a "
+        f"long freeze. Stop its container on its host, then run narwhal deploy run --run {run}."
+    )
+
+
 def _print(document: Mapping[str, Any]) -> None:
     """Print the result for a person: the routers and engines for status, each change for an
     action."""
@@ -353,6 +369,8 @@ def _print(document: Mapping[str, Any]) -> None:
             for row in found:
                 detail = f": {row['error']}" if row.get("error") else ""
                 print(f"  {row['engine']}: {row['difference'].replace('_', ' ')}{detail}")
+                if row.get("relaunch"):
+                    print(f"    {relaunch_hint(document, row['engine'])}")
         elif found is not None and membership is not None:
             print("Every engine matches the fleet file.")
         return

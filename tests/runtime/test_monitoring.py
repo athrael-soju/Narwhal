@@ -403,6 +403,40 @@ class MonitoringPassTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("decode leg failed (504); trying again in 5s", held[0])
         self.assertIn("trying again in 10s", held[1])
 
+    async def test_an_engine_that_fails_only_its_kv_transfers_is_marked_for_a_relaunch(self):
+        # A decode engine frozen for 65 s came back healthy and attested under its own process,
+        # and failed only the fabric pairs, since its peer had invalidated its transfer agent.
+        self.router.cfg.engine_contract = fleet(
+            self.router.cfg.profiles_path.parent
+        ).engine_contract
+        now = [1000.0]
+        self.router._clock = lambda: now[0]
+        self.router.scheduler.eject("e0", "liveness")
+        fabric = ValidationOutcome(checks={"e0": ["health", "process identity"]})
+        fabric.fail_fabric("e0", "fabric e0->e3: EngineError: decode leg failed (502)")
+        other = ValidationOutcome()
+        other.fail("e0", "attestation unreadable: HTTPStatusError")
+        validate = AsyncMock(
+            side_effect=[fabric, other, fabric, ValidationOutcome(starts={"e0": 1})]
+        )
+        lifecycle = self.router.lifecycle
+        with (
+            patch.object(self.router.engines, "healthy", new=AsyncMock(return_value=True)),
+            patch.object(monitoring, "attested", new=answering),
+            patch.object(monitoring, "validate_readmission", new=validate),
+            self.assertLogs("narwhal.monitoring_loop", level="INFO"),
+        ):
+            marks = []
+            while validate.await_count < 4:
+                before = validate.await_count
+                await readmit(self.router, 0)
+                if validate.await_count > before:
+                    marks.append(lifecycle.view()["engines"]["e0"]["relaunch"])
+                now[0] += 1.0
+        self.assertEqual(marks, [True, False, True, False])
+        self.assertEqual(lifecycle.records["e0"].state, "active")
+        self.assertEqual(lifecycle.relaunch, set())
+
     async def test_retries_wait_up_to_a_minute_and_stop_with_an_operator_drain(self):
         self.router.cfg.engine_contract = fleet(
             self.router.cfg.profiles_path.parent

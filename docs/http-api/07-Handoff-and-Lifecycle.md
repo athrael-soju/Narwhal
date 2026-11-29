@@ -126,6 +126,7 @@ Engine record fields:
 | `new_process_start` | Process-start timestamp accepted at lifecycle readmission                                                                |
 | `checks`            | Validation checks the engine passed                                                                                      |
 | `error`             | Current failure: identity capture, exceeded drain deadline, or failed validation                                         |
+| `relaunch`          | `true` while the engine is `blocked` because its last validation, under the process the router had accepted, failed only the fabric pairs. Its peers have dropped its KV transfer agent, as after a long [freeze](../operate/05-Release-Drills.md#frozen-engine-drill), and only a new engine process registers a new one. Not carried across a takeover: the new holder sets it on its next failed recovery |
 
 ## Draining engines
 

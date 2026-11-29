@@ -606,6 +606,8 @@ class LifecycleValidationTests(unittest.IsolatedAsyncioTestCase):
         outcome = await self.validate()
         self.assertEqual(set(outcome.failures), {"e0", "e3"})
         self.assertIn("no tokens", " ".join(outcome.failures["e0"]))
+        # Every gate before the fabric passed, so only a new process can clear it.
+        self.assertTrue(outcome.fabric_only("e0"))
         self.router.engines.prefill.side_effect = httpx.ReadTimeout("fabric")
         outcome = await self.validate()
         self.assertEqual(set(outcome.failures), {"e0", "e3"})
@@ -615,6 +617,7 @@ class LifecycleValidationTests(unittest.IsolatedAsyncioTestCase):
         self.router.engines.healthy.side_effect = [True, True, False]
         outcome = await self.validate()
         self.assertIn("final health failed after fabric validation", outcome.failures["e0"])
+        self.assertFalse(outcome.fabric_only("e0"))
         self.assertIn("e0", self.router.scheduler.draining)
 
     async def test_readmission_requires_complete_contract_and_eligible_peers(self):

@@ -222,6 +222,44 @@ class StatusTests(FleetCommandTest):
         self.assertIn("Router http://router-b.invalid:8000: holds the lease, ready", out)
         self.assertIn("  e2: not a member", out)
 
+    def test_status_is_degraded_while_an_active_engine_is_quarantined(self):
+        # Active, out of placement and quarantined, before the router's probe ejects it.
+        self.fleet.quarantined.add("e1")
+        code, result, _ = self.fleet_command("status", "--run", str(self.run_dir))
+        self.assertEqual((code, result["status"]), (3, "degraded"))
+        self.assertEqual(
+            [(row["engine"], row["difference"]) for row in result["data"]["differences"]],
+            [("e1", "quarantined")],
+        )
+        code, out, _ = self.text("status", "--run", str(self.run_dir))
+        self.assertEqual(code, 3)
+        self.assertIn("  e1: decode, active, out of placement, quarantined", out)
+        self.assertIn("Differs from the fleet file:\n  e1: quarantined", out)
+
+    def test_status_names_the_relaunch_an_engine_whose_kv_transfers_fail_needs(self):
+        self.fleet.states["e1"] = "blocked"
+        self.fleet.ejected.add("e1")
+        self.fleet.errors["e1"] = "fabric e1->e0: EngineError: decode leg failed (502)"
+        self.fleet.relaunch.add("e1")
+        code, result, _ = self.fleet_command("status", "--run", str(self.run_dir))
+        self.assertEqual((code, result["status"]), (3, "degraded"))
+        [row] = result["data"]["differences"]
+        self.assertEqual(
+            (row["engine"], row["difference"], row["relaunch"]), ("e1", "blocked", True)
+        )
+        code, out, _ = self.text("status", "--run", str(self.run_dir))
+        self.assertEqual(code, 3)
+        self.assertIn(
+            "    e1 needs a relaunch: its peers' KV transfers to its process fail, as after a long "
+            "freeze. Stop its container on its host, then run narwhal deploy run --run "
+            f"{self.run_dir.resolve()}.",
+            out,
+        )
+        # A blocked engine that a new process would not help names no relaunch.
+        self.fleet.relaunch.clear()
+        code, out, _ = self.text("status", "--run", str(self.run_dir))
+        self.assertNotIn("relaunch", out)
+
     def test_router_urls_take_the_place_of_the_fleet_files_routers(self):
         # A tunnel's address in place of the router the fleet file names.
         del self.fleet.members["e2"]

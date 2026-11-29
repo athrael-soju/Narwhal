@@ -47,6 +47,8 @@ class ValidationOutcome:
     starts: dict[str, float] = field(default_factory=dict)
     checks: dict[str, list[str]] = field(default_factory=dict)
     failures: dict[str, list[str]] = field(default_factory=dict)
+    # The failures of each engine that are KV transfers between a pair, from `fail_fabric`.
+    fabric: dict[str, int] = field(default_factory=dict)
 
     @property
     def passed(self) -> bool:
@@ -60,3 +62,14 @@ class ValidationOutcome:
     def fail(self, iid: str, message: str) -> None:
         """Record a failed engine gate."""
         self.failures.setdefault(iid, []).append(message)
+
+    def fail_fabric(self, iid: str, message: str) -> None:
+        """Record a failed KV transfer of a pair the engine took part in."""
+        self.fail(iid, message)
+        self.fabric[iid] = self.fabric.get(iid, 0) + 1
+
+    def fabric_only(self, iid: str) -> bool:
+        """Whether the engine failed only KV transfers: every gate before them passed, as the
+        fabric pairs run only then."""
+        failures = self.failures.get(iid, [])
+        return bool(failures) and len(failures) == self.fabric.get(iid, 0)
