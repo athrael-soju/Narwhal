@@ -23,6 +23,7 @@ from ...observability.metrics.exposition import Histogram, buckets_for, slo_hist
 from ...observability.metrics.traffic import AdoptedCounts
 from ...profiling.calibration import CalibrationCheck
 from ...profiling.store import ProfileStore
+from ...runtime.lifecycle.identity import exclude_refused
 from ...runtime.lifecycle.manager import LifecycleManager
 from ...runtime.monitoring import MonitoringLedger
 from ...runtime.release import PeerRelease
@@ -195,7 +196,11 @@ class NarwhalRouter:
             configured=(spec.url for spec in self.membership),
         )
         self.engines = EngineClient(
-            **client_options(cfg), transport=transport, dial=dial, trust=self.trust
+            **client_options(cfg),
+            transport=transport,
+            dial=dial,
+            trust=self.trust,
+            on_refused=lambda url: exclude_refused(self, url),
         )
         self.verifier = SuspectVerifier(self)
         self.peer_release = PeerRelease(self._clock, self.backend.fabric)

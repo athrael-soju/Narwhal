@@ -363,6 +363,17 @@ class RouterVerificationTests(unittest.IsolatedAsyncioTestCase):
             )
             failure.assert_not_called()
 
+    def test_an_engine_that_refuses_the_router_credential_answers_unhealthy(self):
+        """A 401 is an inference-status failure, never an answer that clears the streak."""
+        refused = EngineError("prefill", "http://engine", 401, "Unauthorized")
+        with (
+            patch.object(self.router.scheduler, "record_answer") as answer,
+            patch.object(self.router.scheduler, "record_failure", return_value=None) as failure,
+        ):
+            self.router.verifier.leg_failed("e0", refused)
+        answer.assert_not_called()
+        failure.assert_called_once_with("e0", "inference_status")
+
     async def test_admission_rejection_and_queue_expiry_leave_one_terminal_outcome(self):
         """Rejected and expired requests leave the queue before returning 429 and 504."""
         with patch.object(self.router, "max_concurrent", 0):

@@ -18,7 +18,7 @@ from narwhal.profiling.generation import AttestationMismatch, read_generation
 from narwhal.runtime.lifecycle.identity import check_process_identities
 from narwhal.runtime.lifecycle.join import join_engine
 from narwhal.runtime.lifecycle.readmission import validate_readmission
-from narwhal.runtime.monitoring import sweep_liveness
+from narwhal.runtime.monitoring import readmit, sweep_liveness
 from narwhal.serving.router.routing import NarwhalRouter
 from narwhal.types import Role
 from tests.fixtures import fleet, profile
@@ -236,14 +236,20 @@ class JoinCredentialTests(CredentialOrderHarness):
         await self.verify_members()
         self.assertTrue((await self.join()).joined)
         engine = self.stub("e6")
-        # The engine stops: the liveness sweep finds nothing listening and drops its trust.
+        # The engine stops: the liveness sweep finds nothing listening, drops its trust and
+        # ejects it.
         engine.down = True
-        await sweep_liveness(self.router)
+        self.assertIn("e6", await sweep_liveness(self.router))
         self.assertFalse(self.router.trust.allows(CANDIDATE.url))
+        ejections = self.router.scheduler.availability.ejections
+        self.assertEqual(ejections[("e6", "process_identity")], 1)
         # A new process starts on the same address, attesting another engine.
         engine.down, engine.start, engine.honest = False, 300.0, False
         self.assertNotIn("authorization", self.router.engines._auth({}, CANDIDATE.url))
-        self.assertIn("e6", await sweep_liveness(self.router))
+        outcome = await validate_readmission(
+            self.router, ["e6"], wave=False, transport=self.stubs.transport
+        )
+        self.assertFalse(outcome.passed)
         self.assertFalse(self.router.trust.allows(CANDIDATE.url))
         self.assertEqual([entry for entry in engine.keyed() if entry[2] == 300.0], [])
         self.assert_key_follows_verification("e6")
@@ -286,6 +292,38 @@ class ReadmissionCredentialTests(CredentialOrderHarness):
         self.assertTrue([entry for entry in engine.keyed() if entry[2] == 150.0])
         self.assert_key_follows_verification("e3")
         self.assertEqual(self.router.trust.start(engine.spec.url), 150.0)
+
+
+class RefusedHealthTests(CredentialOrderHarness):
+    async def test_a_refused_health_probe_takes_the_engine_out_of_placement_until_it_attests(self):
+        await self.verify_members()
+        engine = self.stub("e0")
+        url = engine.spec.url
+        # One refused connection drops the engine's trust, and with it its place.
+        engine.down = True
+        self.assertEqual(await sweep_liveness(self.router), ["e0"])
+        engine.down = False
+        self.assertFalse(self.router.trust.allows(url))
+        self.assertNotIn("e0", [inst.iid for inst in self.router.scheduler.live_instances()])
+        ejections = self.router.scheduler.availability.ejections
+        self.assertEqual(ejections[("e0", "process_identity")], 1)
+        # The monitor's readmission attests it again before it takes work with the key.
+        self.assertEqual(await readmit(self.router, 0.0), ["e0"])
+        self.assertTrue(self.router.trust.allows(url))
+        self.assertIn("e0", [inst.iid for inst in self.router.scheduler.live_instances()])
+        self.assert_key_follows_verification("e0")
+
+    async def test_a_suspect_whose_health_connection_is_refused_leaves_placement(self):
+        await self.verify_members()
+        engine = self.stub("e0")
+        # With both engines pinned, e0 alone serves its role, and still leaves: it gets no key
+        # until it attests.
+        self.router.scheduler.availability.pinned = frozenset({"e0", "e3"})
+        self.assertFalse(self.router.scheduler.role_covered_without("e0"))
+        engine.down = True
+        await self.router.verifier._verify_health("e0", engine.spec.url)
+        self.assertIn("e0", self.router.scheduler.ejected)
+        self.assertFalse(self.router.trust.allows(engine.spec.url))
 
 
 class ProbeAndHealthCredentialTests(CredentialOrderHarness):
