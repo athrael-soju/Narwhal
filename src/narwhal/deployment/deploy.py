@@ -164,6 +164,15 @@ _FABRIC_TEST = re.compile(r"NARWHAL_(FABRIC_TEST_PORT|(NODE_[1-9][0-9]*_)?RDMA_.
 _MODEL_HOST = "python3 -c " + shlex.quote(model_fetch.HOST_SCRIPT)
 
 
+def _or_fail(command: str, message: str) -> str:
+    """`command`, a shell utility of a host step, failing through the step's `fail`.
+
+    A step exits 1 only when its Narwhal command rejects a gate, as the command result
+    contract has it. Utilities such as `cp` and `install` also exit 1, for an operational
+    error, so each one fails with the step's exit status 4 and `message` instead."""
+    return f"{{ {command} || fail {shlex.quote(message)}; }}"
+
+
 def _pause(seconds: float) -> None:
     """Wait before a router start; the tests replace it."""
     time.sleep(seconds)
@@ -542,17 +551,10 @@ def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> di
     }
     # A role that moves between hosts changes the package.
     destinations = {h.id: {"ssh": env[h.ssh_env], "roles": list(h.roles)} for h in hosts}
-    claimed = {*SLO, MARGIN, *PROFILE, *CALIBRATION, *REVISION, *ROUTER_INPUTS, *MONITORING}
-    claimed |= set(model_fetch.INPUTS)
-    claimed.add(router_settings.ENV)
-    claimed |= {name for _, name, _ in fabric.WORKLOAD}
     discovered = {
         name: value
         for name, value in env.items()
-        if name.startswith("NARWHAL_")
-        and name not in claimed
-        and not _NOT_INPUTS.fullmatch(name)
-        and not _FABRIC_TEST.fullmatch(name)
+        if name.startswith("NARWHAL_") and claimed_by(name) is None
     }
     source = "environment"
     return {
@@ -581,6 +583,38 @@ def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> di
             else Input.value(None, "no --trial")
         ),
     }
+
+
+def _claimed() -> dict[str, str]:
+    """Each variable an input fact other than `discovery` digests, with that fact."""
+    facts: list[tuple[str, Sequence[str]]] = [
+        ("slo", (*SLO, router_settings.ENV)),
+        ("deadline_margin", (MARGIN,)),
+        ("profiling", PROFILE),
+        ("calibration", CALIBRATION),
+        ("revision", REVISION),
+        ("router", ROUTER_INPUTS),
+        ("monitoring", MONITORING),
+        ("model", model_fetch.INPUTS),
+        ("fabric_workload", [name for _, name, _ in fabric.WORKLOAD]),
+    ]
+    return {name: fact for fact, names in facts for name in names}
+
+
+_CLAIMED = _claimed()
+
+
+def claimed_by(name: str) -> str | None:
+    """What reads the NARWHAL_ variable `name` other than the `discovery` input, which
+    digests the launch policy: another input fact, or "no input" for a variable no stage reads
+    as one, such as an SSH destination; None for a discovery input."""
+    if name in _CLAIMED:
+        return _CLAIMED[name]
+    if _FABRIC_TEST.fullmatch(name):
+        return "fabric_test"
+    if _NOT_INPUTS.fullmatch(name):
+        return "no input"
+    return None
 
 
 def model_inputs(env: Mapping[str, str], hosts: Sequence[Host]) -> dict[str, Any] | None:
@@ -712,17 +746,30 @@ class Deployment:
             topology=Topology(self),
             probes={
                 "staged_model": self.model_staged,
-                "launch": self.launch_usable,
-                "engine_identity": self.engine_running,
+                "launch": self._hosted(self.launch_usable),
+                "engine_identity": self._hosted(self.engine_running),
                 "link": self.link_now,
-                "sidecar_identity": self.sidecar_running,
-                "router_identity": self.router_running,
-                "witness_identity": self.witness_running,
-                "load_balancer_identity": self.balancer_running,
-                "monitoring_identity": self.monitoring_running,
+                "sidecar_identity": self._hosted(self.sidecar_running),
+                "router_identity": self._hosted(self.router_running),
+                "witness_identity": self._hosted(self.witness_running),
+                "load_balancer_identity": self._hosted(self.balancer_running),
+                "monitoring_identity": self._hosted(self.monitoring_running),
             },
             fingerprint=host_fingerprints,
         )
+
+    def _hosted(self, probe: Callable[[str, Any], Any]) -> Callable[[str, Any], Any]:
+        """`probe`, for a fact recorded on a host: the fact is gone once the inventory has no
+        host of that ID, or the engine role moved to another host."""
+
+        def probed(instance: str, recorded: Any) -> Any:
+            hosts = {host.id: host for host in self.hosts()}
+            host = hosts.get(str(recorded["host"]))
+            if host is None or (instance.startswith("engine-") and instance not in host.roles):
+                return None
+            return probe(instance, recorded)
+
+        return probed
 
     def _announced(
         self, name: str, action: Callable[[StageContext], Outcome | None]
@@ -1321,7 +1368,10 @@ class Deployment:
             self.owner(role),
             role,
             "read the published attestation",
-            f"cp -R {published} {shlex.quote(self.remote(context))}/attestation",
+            _or_fail(
+                f"cp -R {published} {shlex.quote(self.remote(context))}/attestation",
+                f"cannot copy the published attestation of {launch}",
+            ),
             returns={"attestation/": f"{self.remote(context)}/attestation"},
         )
         document = AttestationDocument.load(
@@ -1482,8 +1532,12 @@ class Deployment:
             self.owner(role),
             role,
             "verify the sidecar against the live engine",
-            f'{{ {cli} verify --run {launch} && cp -R "$(ls -dt {launch}/attestation-check-* | '
-            f'head -n 1)" {work}/check; }}',
+            f"{{ {cli} verify --run {launch} && "
+            + _or_fail(
+                f'cp -R "$(ls -dt {launch}/attestation-check-* | head -n 1)" {work}/check',
+                "cannot copy the sidecar's verification evidence",
+            )
+            + "; }",
             returns={"check/": f"{self.remote(context)}/check"},
         )
 
@@ -1527,8 +1581,12 @@ class Deployment:
         self._router_step(
             context,
             "finalize the fleet contract",
-            f"{{ install -m 600 runs/deployment/fleet.json {work}/fleet.json && "
-            f"python -m narwhal.deployment.attestation_contract.cli finalize-fleet "
+            "{ "
+            + _or_fail(
+                f"install -m 600 runs/deployment/fleet.json {work}/fleet.json",
+                "cannot copy runs/deployment/fleet.json into the attempt directory",
+            )
+            + " && python -m narwhal.deployment.attestation_contract.cli finalize-fleet "
             f"--fleet {work}/fleet.json; }}",
         )
 
@@ -1907,7 +1965,9 @@ class Deployment:
             lease_options = ["--lease-path", routers.lease_path, "--lease-witness", witness]
         fleet = context.outputs("fleet-limits") / "fleet.json"
         engines = {role: context.product("engine_identity", role) for role in self.engines()}
-        state = {"fleet_sha256": _digest(fleet), "engines": engines}
+        # What the router's command line takes from the router pair settings.
+        unit_settings = {"url": url, "standby_of": peer, "lease": lease_options}
+        state = {"fleet_sha256": _digest(fleet), "engines": engines, "settings": unit_settings}
         previous = context.previous
         if previous is not None and previous["status"] == PASSED:
             kept = self._readmit(context, host, units, previous, state, url)
@@ -2013,7 +2073,7 @@ class Deployment:
         env, manifest, package = self.package_of(context)
         fleet = context.outputs("fleet-limits") / "fleet.json"
         engines = {role: context.product("engine_identity", role) for role in self.engines()}
-        state = {"fleet_sha256": _digest(fleet), "engines": engines}
+        state = {"fleet_sha256": _digest(fleet), "engines": engines, "settings": {"url": url}}
         previous = context.previous
         if previous is not None and previous["status"] == PASSED:
             kept = self._readmit(context, host, units, previous, state, url)
@@ -2211,8 +2271,12 @@ class Deployment:
     ) -> Outcome | None:
         """Readmit restarted engines to a router that still runs on an unchanged fleet.
 
-        Returns None when the router must start again: it stopped, or the fleet changed. Only
-        the router that controls the fleet readmits; its standby follows through handoffs.
+        Returns None when the router must start again: it stopped, the fleet changed, or its
+        unit runs with other router pair settings than the run's, such as another port, lease
+        or witness. A record from before the settings were kept counts as other settings. The
+        stage's instances run one router host at a time, so the router that starts again
+        drains and comes back before the next host's does. Only the router that controls the
+        fleet readmits; its standby follows through handoffs.
         """
         earlier = self.directory / previous["directory"] / "router.json"
         recorded = previous["products"].get("router_identity")
@@ -2220,6 +2284,12 @@ class Deployment:
             return None
         before = _json(earlier)
         if before["fleet_sha256"] != state["fleet_sha256"]:
+            return None
+        if before.get("settings") != state["settings"]:
+            self.announce(
+                f"router-start: {host.id}'s router runs with other router pair settings; it "
+                "starts again with the run's"
+            )
             return None
         identity = supervision.identity_from_record(recorded)
         observation = units.check(identity)  # type: ignore[arg-type]
@@ -2329,11 +2399,21 @@ class Deployment:
             host,
             "load-balancer",
             "start HAProxy",
-            f"docker run --rm {options} {image} haproxy -c -f {balancer.CONTAINER_CONFIG} && "
-            f"{{ docker rm --force {name} > /dev/null 2>&1 || true; }} && "
-            f"docker run --detach --name {name} --restart on-failure {options} {image} "
-            "> /dev/null && "
-            f"docker inspect --format '{{{{.Id}}}} {{{{.State.StartedAt}}}}' {name}",
+            _or_fail(
+                f"docker run --rm {options} {image} haproxy -c -f {balancer.CONTAINER_CONFIG}",
+                "HAProxy refused its rendered configuration, or Docker could not run it",
+            )
+            + f" && {{ docker rm --force {name} > /dev/null 2>&1 || true; }} && "
+            + _or_fail(
+                f"docker run --detach --name {name} --restart on-failure {options} {image} "
+                "> /dev/null",
+                "Docker could not start the HAProxy container",
+            )
+            + " && "
+            + _or_fail(
+                f"docker inspect --format '{{{{.Id}}}} {{{{.State.StartedAt}}}}' {name}",
+                "Docker could not read the HAProxy container",
+            ),
             workdir=False,
             on_failure=f"docker logs --tail 200 {name} > {shlex.quote(work)}/haproxy.log 2>&1 || "
             "true",
@@ -3001,17 +3081,28 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
                 if entry["stage"] != "monitoring" or not monitored:
                     continue
                 host = self.host(monitored["host"])
-                ran = self.monitoring_running("", monitored) is not None
-                if ran:
-                    # The stack's volumes, and with them its metrics, stay for the next start.
-                    containers = " ".join(map(shlex.quote, monitored["containers"].values()))
-                    ssh.run(
-                        host,
-                        "down",
-                        "remove the monitoring containers",
-                        f"docker rm --force {containers} > /dev/null",
-                    )
-                stopped.append({"name": "monitoring", "host": host.id, "stopped": ran})
+                # Each recorded container that still exists goes, running or not, so one that
+                # exited or is restarting leaves none of the others running. The stack's
+                # volumes, and with them its metrics, stay for the next start.
+                names = {cid: name for name, cid in monitored["containers"].items()}
+                containers = " ".join(map(shlex.quote, names))
+                output = ssh.run(
+                    host,
+                    "down",
+                    "remove the monitoring containers",
+                    f"for cid in {containers}; do state=$(docker inspect --format "
+                    "'{{.State.Running}}' \"$cid\" 2> /dev/null) || continue; "
+                    'docker rm --force "$cid" > /dev/null && echo "$state $cid"; done; true',
+                )
+                removed = [line.split() for line in output.splitlines() if line.strip()]
+                process = {
+                    "name": "monitoring",
+                    "host": host.id,
+                    "stopped": any(state == "true" for state, _ in removed),
+                }
+                if removed:
+                    process["removed"] = sorted(names[cid] for _, cid in removed if cid in names)
+                stopped.append(process)
             for entry in entries.values():
                 if entry["stage"] != "load-balancer":
                     continue
@@ -3056,34 +3147,55 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
             _, manifest, _ = self.recorded_package() if prepared else ({}, {}, Path())
             for role in self.engines() if prepared else ():
                 host = self.owner(role)
-                removed = self._remove_exited(ssh, host, manifest["remote_dir"], record, role)
-                if removed:
+                left = self._remove_launched(ssh, host, manifest["remote_dir"], record, role)
+                if left:
                     process = engines.setdefault(
                         role, {"name": role, "host": host.id, "stopped": False}
                     )
-                    process["removed_exited"] = removed
+                    exited = [cid for running, cid in left if not running]
+                    unrecorded = [cid for running, cid in left if running]
+                    if exited:
+                        process["removed_exited"] = exited
+                    if unrecorded:
+                        process["removed_unrecorded"] = unrecorded
+                        process["stopped"] = True
             stopped += engines.values()
         return stopped
 
     @staticmethod
-    def _remove_exited(
+    def _remove_launched(
         ssh: SSH, host: Host, remote_dir: str, record: Mapping[str, Any], role: str
-    ) -> list[str]:
-        """Remove each container that a launch directory of this run's `role` started and that
-        no longer runs, such as one an earlier attempt left after it exited; return their IDs.
-        `docker rm` without `--force` refuses a container that runs."""
+    ) -> list[tuple[bool, str]]:
+        """Remove every container that a launch directory of this run's `role` started, running
+        or not, and return whether each ran, with its ID.
+
+        `narwhal-engine start` writes the directory's ownership label to `docker-owner.json`
+        before `docker create`, which sets that label on the container, and writes
+        `container.id` before `docker start`. So a start interrupted at any point leaves its
+        container findable by the label, including one whose ID the run never recorded. The
+        recorded engine is removed before this, so a container that still runs here is one
+        such unrecorded start."""
         launches = f"runs/deploy/{record['run_id']}/stages/engine-prepare/{role}"
         output = ssh.run(
             host,
             "down",
-            f"remove the run's exited {role} containers",
-            f"cd {shlex.quote(remote_dir)} && for file in {shlex.quote(launches)}/attempt-*/"
-            'launch/container.id; do test -f "$file" || continue; cid=$(cat "$file"); '
-            "case \"$cid\" in ''|*[!0-9a-f]*) continue;; esac; "
-            'test "$(docker inspect --format \'{{.State.Running}}\' "$cid" 2> /dev/null)" '
-            '= false || continue; docker rm "$cid" > /dev/null && echo "$cid"; done; true',
+            f"remove the run's {role} containers",
+            f"cd {shlex.quote(remote_dir)} && for launch in {shlex.quote(launches)}/attempt-*/"
+            'launch; do test -d "$launch" || continue; '
+            'ids=$(cat "$launch/container.id" 2> /dev/null); '
+            'owner=$(sed -n \'s/^{"label": "\\([0-9a-f]\\{32\\}\\)"}$/\\1/p\' '
+            '"$launch/docker-owner.json" 2> /dev/null); '
+            'test -z "$owner" || ids="$ids $(docker ps -aq --no-trunc --filter '
+            '"label=io.narwhal.launch=$owner" 2> /dev/null)"; '
+            'for cid in $ids; do case "$cid" in *[!0-9a-f]*) continue;; esac; '
+            "state=$(docker inspect --format '{{.State.Running}}' \"$cid\" 2> /dev/null) || "
+            'continue; docker rm --force "$cid" > /dev/null && echo "$state $cid"; done; '
+            "done; true",
         )
-        return output.split()
+        return [
+            (state == "true", cid)
+            for state, cid in (line.split() for line in output.splitlines() if line.strip())
+        ]
 
 
 # The load client, from the installed wheel on the workstation.

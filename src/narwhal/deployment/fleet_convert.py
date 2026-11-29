@@ -138,6 +138,10 @@ def _ssh(env: Mapping[str, str]) -> Converted:
         _put(block, "host", host(role, variable))
         _put(block, "url", take(url))
         _put(ssh, key, block)
+    # The witness runs on the load balancer's host unless the inventory names its own, and
+    # listens at the address of its host, which the fleet derives.
+    witness = host("witness", "NARWHAL_WITNESS_SSH")
+    take("NARWHAL_WITNESS_URL")
     ssh["hosts"] = [
         {"name": name, "destination": destination} for destination, name in hosts.items()
     ]
@@ -145,6 +149,8 @@ def _ssh(env: Mapping[str, str]) -> Converted:
         _put(ssh, key, take(name))
     if (lease := take("NARWHAL_LEASE_PATH")) is not None:
         ssh["lease"] = {"path": lease}
+    if witness is not None:
+        ssh.setdefault("lease", {})["witnessHost"] = witness
     package: dict[str, Any] = {}
     for key, name in (
         ("wheel", "NARWHAL_WHEEL"),

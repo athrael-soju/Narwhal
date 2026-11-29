@@ -593,7 +593,9 @@ _FETCH = _object(
     ],
 )
 
-_FABRIC_INTERFACE = r"^[^\s/:\x00-\x1f\x7f-\x9f]+$"
+# A Linux interface name: at most 15 characters, none of them '/', whitespace or a character a
+# shell reads, as the host probes quote it anyway.
+_FABRIC_INTERFACE = r"^[A-Za-z0-9_.@-]{1,15}$"
 
 
 def _rdma(description: str) -> dict:

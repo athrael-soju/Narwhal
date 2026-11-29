@@ -231,6 +231,43 @@ class Files(unittest.TestCase):
         loaded = fleet_spec.load(self.path, target="ssh")
         self.assertEqual(loaded.env, self.env)
 
+    def refused_launch(self, name: str) -> list[str]:
+        """The problems of the fleet with one more launch entry, `name`, set to a value."""
+        document = copy.deepcopy(self.document)
+        document["spec"]["engines"].setdefault("launch", []).append(
+            {"name": name, "value": "http://10.0.0.9:9000"}
+        )
+        with self.assertRaises(InputError) as caught:
+            fleet_spec.load(self.write(document), target="ssh")
+        return [p for p in caught.exception.problems if p.startswith("spec.engines.launch:")]
+
+    def test_a_launch_entry_may_not_set_a_variable_another_field_sets(self):
+        # Every variable this fleet's other fields set, and every one a stage input other than
+        # the launch policy reads, whether or not this fleet sets it.
+        loaded = fleet_spec.load(self.path, target="ssh")
+        launch = {item["name"] for item in self.document["spec"]["engines"].get("launch", [])}
+        names = {n for n in loaded.env if n.startswith("NARWHAL_") and n not in launch}
+        names |= set(deploy._claimed())
+        names |= {
+            "NARWHAL_WITNESS_SSH",
+            "NARWHAL_WITNESS_URL",
+            "NARWHAL_STANDBY_ROUTER_SSH",
+            "NARWHAL_LOAD_BALANCER_SSH",
+            "NARWHAL_TARGETS_URL",
+            "NARWHAL_MODEL_SOURCE_CACHE",
+        }
+        for name in sorted(names):
+            with self.subTest(name=name):
+                [problem] = self.refused_launch(name)
+                self.assertTrue(problem.startswith(f"spec.engines.launch: {name} is set by "))
+        self.assertIn("spec.ssh.lease.path", self.refused_launch("NARWHAL_LEASE_PATH")[0])
+        self.assertIn("spec.ssh.lease.witnessHost", self.refused_launch("NARWHAL_WITNESS_URL")[0])
+        # The launch policy itself still loads.
+        document = copy.deepcopy(self.document)
+        document["spec"]["engines"]["launch"] = [{"name": "NARWHAL_NODE_2_GPU_IDS", "value": "1"}]
+        env = fleet_spec.load(self.write(document), target="ssh").env
+        self.assertEqual(env["NARWHAL_NODE_2_GPU_IDS"], "1")
+
     def test_an_env_file_is_refused_with_each_replacement(self):
         env_file = self.root / ".env"
         env_file.write_text("NARWHAL_TTFT_S=4\nexport NARWHAL_ROUTER_URL=http://x:8000\n")

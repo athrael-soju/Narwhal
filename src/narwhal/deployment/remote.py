@@ -195,8 +195,8 @@ temporary={temporary}
 trap 'rm -f "$temporary"' EXIT
 (set -C; cat > "$temporary")
 test "$(sha256sum "$temporary" | cut -d' ' -f1)" = {expected} ||
-  fail "{target} arrived with another SHA-256"
-ln "$temporary" {path} || fail "{target} already exists"
+  fail {shlex.quote(f"{target} arrived with another SHA-256")}
+ln "$temporary" {path} || fail {shlex.quote(f"{target} already exists")}
 """
     ssh.run(host, stage, f"copy {source.name}", script, payload=source)
 
@@ -216,7 +216,7 @@ trap 'rm -f "$temporary"' EXIT
 rm -f "$temporary"
 (set -C; cat > "$temporary")
 test "$(sha256sum "$temporary" | cut -d' ' -f1)" = {expected} ||
-  fail "{target} arrived with another SHA-256"
+  fail {shlex.quote(f"{target} arrived with another SHA-256")}
 mv -f "$temporary" {path}
 """
     ssh.run(host, stage, f"replace {source.name}", script, payload=source)

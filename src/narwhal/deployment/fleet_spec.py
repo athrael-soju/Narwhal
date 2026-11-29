@@ -30,7 +30,7 @@ import yaml
 
 from ..serving.control_token import ROUTER_TOKEN_ENV
 from . import fabric, fleet_resource, model_fetch, placeholders, router_settings
-from .deploy import CALIBRATION, MARGIN, PROFILE, SLO, InputError
+from .deploy import CALIBRATION, MARGIN, PROFILE, SLO, InputError, claimed_by
 from .fleet_resource import (
     API_VERSION,
     KIND,
@@ -161,6 +161,13 @@ MAPPING: tuple[Row, ...] = (
         "ssh",
     ),
     Row("NARWHAL_LEASE_PATH", "NARWHAL_LEASE_PATH", "spec.ssh.lease.path", "ssh"),
+    Row("NARWHAL_WITNESS_SSH", "NARWHAL_WITNESS_SSH", "spec.ssh.lease.witnessHost", "ssh"),
+    Row(
+        "NARWHAL_WITNESS_URL",
+        "NARWHAL_WITNESS_URL",
+        "spec.ssh.lease.witnessHost, whose address the witness listens on at port 8470",
+        "ssh",
+    ),
     Row("NARWHAL_HAPROXY_IMAGE", "NARWHAL_HAPROXY_IMAGE", "spec.images.haproxy"),
     Row("NARWHAL_WHEEL", "NARWHAL_WHEEL", "spec.ssh.package.wheel", "ssh"),
     Row("NARWHAL_WHEEL_SHA256", "NARWHAL_WHEEL_SHA256", "spec.ssh.package.wheelSha256", "ssh"),
@@ -692,6 +699,22 @@ def witness_address(
     return f"[{hostname}]" if ":" in hostname else hostname
 
 
+def _launch_owner(name: str, env: Mapping[str, str]) -> str | None:
+    """What sets the variable a `spec.engines.launch` entry names, when that is not the entry:
+    the field that sets it in this fleet, the stage input that reads it from another field,
+    or the rule that refuses credentials and the runner's own variables. None for a name of
+    the launch policy."""
+    field = replacement(name)
+    if re.fullmatch(LAUNCH_REFUSED, name):
+        return f"{field or 'another field'}, or names a credential"
+    if name in env:
+        return field or "another field of the fleet"
+    if (fact := claimed_by(name)) is not None:
+        reads = "which no stage reads as a launch input" if fact == "no input" else fact
+        return f"{field or 'another field of the fleet'} ({reads})"
+    return None
+
+
 def ssh_env(fleet: Mapping[str, Any], secrets: Mapping[str, Any]) -> dict[str, str]:
     """The deployment variables the SSH target reads, from a checked fleet document and its
     secrets. Raises `InputError` naming each field that does not fit."""
@@ -845,17 +868,6 @@ def ssh_env(fleet: Mapping[str, Any], secrets: Mapping[str, Any]) -> dict[str, s
                 f"set spec.engines.fabricInterface, or spec.engines.nodes[{n - 1}].fabricInterface"
             )
 
-    # The launch policy, as discovery reads it.
-    for item in engines.get("launch") or []:
-        name = str(item.get("name", ""))
-        if re.fullmatch(LAUNCH_REFUSED, name):
-            problems.append(
-                f"spec.engines.launch: {name} is set by "
-                f"{replacement(name) or 'another field'}, or names a credential"
-            )
-            continue
-        env[name] = _text(item.get("value", ""))
-
     # The stage inputs both targets share.
     slo = _block(spec, "slo")
     for name, key in zip(SLO, ("ttftS", "tpotS", "routerOverheadS"), strict=True):
@@ -887,6 +899,15 @@ def ssh_env(fleet: Mapping[str, Any], secrets: Mapping[str, Any]) -> dict[str, s
     _put(env, fleet_resource.TIMEOUT_ENV, timeouts, "defaultSeconds")
     for stage, seconds in _block(timeouts, "stages").items():
         env[stage_timeout_env(stage)] = _text(seconds)
+
+    # The launch policy, as discovery reads it, once every other field has set its variables.
+    for item in engines.get("launch") or []:
+        name = str(item.get("name", ""))
+        owner = _launch_owner(name, env)
+        if owner is not None:
+            problems.append(f"spec.engines.launch: {name} is set by {owner}")
+            continue
+        env[name] = _text(item.get("value", ""))
 
     # The secrets.
     for key, name in SECRET_KEYS.items():

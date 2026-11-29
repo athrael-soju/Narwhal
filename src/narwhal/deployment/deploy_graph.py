@@ -275,7 +275,9 @@ FACTS = (
         WORKSTATION,
         "SSH destination or roles of a host",
         "Every host's SSH destination and roles",
-        (Rerun("access"), _onward("package")),
+        # Discovery groups the roles into hosts by destination and records each host's
+        # hardware, and the model stage stages the checkpoint on the hosts that record lists.
+        (Rerun("access"), Rerun("model"), _onward("discover")),
     ),
     Fact(
         "discovery",

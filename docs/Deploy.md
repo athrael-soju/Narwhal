@@ -145,7 +145,7 @@ An engine whose container stopped or restarted also spends its launch directory,
 | Change | Recorded as | Reruns |
 | --- | --- | --- |
 | SSH credentials, jump host or expected host keys | The hosts that have a password, `spec.ssh.jump` and the SHA-256 of the `spec.ssh.knownHosts` file | `access` |
-| SSH destination or roles of a host | Every host's SSH destination and roles | `access`, `package` and every stage after it |
+| SSH destination or roles of a host | Every host's SSH destination and roles | `access`, `model` on runs with a model source, `discover` and every stage after it |
 | Hardware, model, image, checkpoint, launch policy, route or transport | The engine, model, port, fabric interface and launch fields of the fleet file, the live image ID and the checkpoint tree digest | `discover` and every stage after it |
 | Model source, revision or endpoint, or the checkpoint's digest or directory | `spec.engines.model.fetch` without its token, `spec.engines.model.treeSha256`, and each engine's model directory | `model` on runs with a model source |
 | Staged checkpoint changed or removed on an engine host | The file status fingerprint of each engine host's model directory, checked live on every run | `model` on runs with a model source, `discover` and every stage after it |

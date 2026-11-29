@@ -113,6 +113,8 @@ The stage judges the median of the five rounds, so one noisy round does not fail
 
 When an engine restarts and the routers still run on an unchanged fleet, the router that holds the lease readmits the engine, and its standby follows through state handoffs.
 
+A router whose unit runs with other router pair settings than the fleet file's, such as another URL, standby, lease path, lease kind or witness URL, starts again instead. The primary's host goes first: its router drains, starts on the new settings and must answer `/health` and pass the overhead check before the standby's host does the same.
+
 ## Starting the load balancer
 
 The `load-balancer` stage renders [`deploy/ha/haproxy.cfg`](https://github.com/athrael-soju/Narwhal/blob/main/deploy/ha/haproxy.cfg), which the wheel carries, with `bind` set to the `spec.ssh.loadBalancer.url` address and the two `server` lines set to the routers' origins. On the load balancer's host, it checks the file with `haproxy -c`, then starts `spec.images.haproxy` as the container `narwhal-<run-id>-load-balancer`, with host networking and Docker's `on-failure` restart policy. HAProxy reads the file from the attempt directory as the deployment user.

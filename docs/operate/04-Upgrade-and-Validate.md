@@ -45,6 +45,8 @@ Each variable maps to one field:
 | `NARWHAL_STANDBY_ROUTER_URL` | `spec.ssh.standby.url` |
 | `NARWHAL_LOAD_BALANCER_URL` | `spec.ssh.loadBalancer.url` |
 | `NARWHAL_LEASE_PATH` | `spec.ssh.lease.path` |
+| `NARWHAL_WITNESS_SSH` | `spec.ssh.lease.witnessHost` |
+| `NARWHAL_WITNESS_URL` | `spec.ssh.lease.witnessHost`, whose address the witness listens on at port 8470 |
 | `NARWHAL_HAPROXY_IMAGE` | `spec.images.haproxy` |
 | `NARWHAL_WHEEL` | `spec.ssh.package.wheel` |
 | `NARWHAL_WHEEL_SHA256` | `spec.ssh.package.wheelSha256` |
