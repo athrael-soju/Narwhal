@@ -270,6 +270,32 @@ def hca_device(record: dict) -> tuple[str, int]:
     return match[1], int(match[2])
 
 
+# The extended resources of AMD's GPU device plugin. Only an engine pod that requests one of
+# them runs ROCm, and so without a seccomp filter.
+ROCM_RESOURCE_PREFIX = "amd.com/"
+
+
+def rocm_launch(record: dict, gpu: str) -> bool:
+    """Whether the engine pod runs ROCm, from the fleet's GPU resource `gpu`.
+
+    The launch record's GPU runtime comes from a probe that runs in the engine image, so it
+    only has to agree: a ROCm record on another resource, or a CUDA record on an AMD one, is
+    refused, and the image alone never turns the seccomp filter off.
+    """
+    rocm = record["gpu_visibility_env"] == "ROCR_VISIBLE_DEVICES"
+    amd = gpu.startswith(ROCM_RESOURCE_PREFIX)
+    if rocm and not amd:
+        raise ValueError(
+            f"the engine image reports a ROCm GPU, but the fleet requests {gpu}; a ROCm engine "
+            f"requests an {ROCM_RESOURCE_PREFIX} resource, such as {ROCM_RESOURCE_PREFIX}gpu"
+        )
+    if amd and not rocm:
+        raise ValueError(
+            f"the fleet requests {gpu}, an AMD GPU, but the engine image reports a CUDA GPU"
+        )
+    return rocm
+
+
 def pod_settings(env: dict[str, str], record: dict, plan: dict) -> dict:
     """Return the plan's pod section from the deployment inputs, the launch record and the plan."""
     # A ucx_tcp engine sends KV over the node's network, and so holds no HCA.
@@ -312,7 +338,7 @@ def pod_settings(env: dict[str, str], record: dict, plan: dict) -> dict:
         **({"api_key_secret": secret} if secret is not None else {}),
         **({"runtime_class": runtime_class} if runtime_class else {}),
         # Docker's ROCm launch runs the engine without a seccomp filter, as this pod does.
-        "seccomp_unconfined": record["gpu_visibility_env"] == "ROCR_VISIBLE_DEVICES",
+        "seccomp_unconfined": rocm_launch(record, gpu),
         "runtime_check_seconds": budget,
         "pod_files_sha256": {name: digest(path) for name, path in pod_files(plan).items()},
     }

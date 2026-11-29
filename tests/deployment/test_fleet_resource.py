@@ -587,6 +587,37 @@ class Variables(unittest.TestCase):
 
         spec_env(fleet_fixtures.changed(other_key), state_claim=CLAIM, policy=POLICY)
 
+    def test_routers_that_fence_before_the_picker_stops_picking_are_refused(self):
+        def margin(*args):
+            def change(document):
+                document["spec"].setdefault("routers", {})["args"] = list(args)
+
+            return fleet_fixtures.changed(change)
+
+        def env(document, picker):
+            return spec_env(document, state_claim=CLAIM, policy=POLICY, picker_margin=picker)
+
+        for args in (("--lease-safety-margin", "3"), ("--lease-safety-margin=1.5",)):
+            with (
+                self.subTest(args),
+                self.assertRaisesRegex(
+                    ValueError, r"--lease-safety-margin [0-9.]+ exceeds the endpoint picker's 1,"
+                ),
+            ):
+                env(margin(*args), 1.0)
+        # argparse takes the last value.
+        env(margin("--lease-safety-margin", "3", "--lease-safety-margin=1"), 1.0)
+        env(margin("--lease-safety-margin", "0.5"), 1.0)
+        # Without the option the router fences on its default, 1 second.
+        env(margin(), 1.0)
+        with self.assertRaisesRegex(ValueError, "--lease-safety-margin 1 exceeds"):
+            env(margin(), 0.5)
+        # Without a picker nothing reads the margin.
+        env(margin("--lease-safety-margin", "3"), None)
+        settings = {**SETTINGS, "pickerLeaseSafetyMargin": 1}
+        with self.assertRaisesRegex(ValueError, "exceeds the endpoint picker's"):
+            kubernetes_target.settings_env(margin("--lease-safety-margin", "2"), settings)
+
     def test_each_variable_has_the_fact_the_design_gives_it(self):
         env = spec_env(fleet_fixtures.full_fleet(), state_claim=CLAIM, policy=POLICY)
         facts = {name: fleet_resource.variable_fact(name) for name in env}
@@ -897,6 +928,18 @@ def policy(*sources, **lists):
 HOST = {"hostPath": {"path": "/srv/models", "type": "Directory"}}
 NFS = {"nfs": {"server": "nfs.example.com", "path": "/exports/models", "readOnly": True}}
 CSI = {"csi": {"driver": "csi.example.com", "readOnly": True}}
+NFS_POLICY = fleet_resource.VolumePolicy(
+    ("nfs",), nfs_servers=("nfs.example.com",), nfs_path_prefixes=("/exports/models",)
+)
+# /proc/self/mountinfo in a controller pod whose state claim is an NFS export, as an NFS
+# subdir provisioner makes it, with an unrelated mount after it.
+MOUNTINFO = (
+    "1180 1100 0:53 / / rw,relatime master:1 - overlay overlay rw,lowerdir=/x\n"
+    "1201 1180 0:60 / /narwhal-state rw,relatime shared:9 - nfs4 "
+    "nfs.example.com:/exports/example-narwhal-state-pvc-0 "
+    "rw,vers=4.2,addr=192.0.2.10,clientaddr=192.0.2.20\n"
+    "1202 1180 0:61 / /etc/narwhal ro,relatime - tmpfs tmpfs rw\n"
+)
 
 
 class ModelVolumes(unittest.TestCase):
@@ -933,7 +976,8 @@ class ModelVolumes(unittest.TestCase):
         self.refused(NFS, policy("nfs"), "nfs.example.com is not in modelNfsServers")
         self.refused(CSI, policy("csi"), "csi.example.com is not in modelCsiDrivers")
         self.check(HOST, policy("hostPath", host_path_prefixes=("/srv",)))
-        self.check(NFS, policy("nfs", nfs_servers=("nfs.example.com",)))
+        self.refused(NFS, policy("nfs", nfs_servers=("nfs.example.com",)), "nfs is off")
+        self.check(NFS, NFS_POLICY)
         self.check(CSI, policy("csi", csi_drivers=("csi.example.com",)))
 
     def test_an_unlisted_nfs_server_or_csi_driver_is_refused(self):
@@ -985,9 +1029,106 @@ class ModelVolumes(unittest.TestCase):
             at("spec.engines.modelVolume.nfs.server")["pattern"],
         )
         self.assertEqual(
+            schema["modelNfsPathPrefixes"]["items"]["pattern"], fleet_resource._NORMALISED
+        )
+        self.assertEqual(
             schema["modelCsiDrivers"]["items"]["pattern"],
             at("spec.engines.modelVolume.csi.driver")["pattern"],
         )
+
+
+class NfsPaths(unittest.TestCase):
+    """An NFS model export lies in one of the admin's directories, and never reaches the export
+    behind the state volume, whose salts and HMACs the engine image must not read."""
+
+    def nfs(self, path, allowed=NFS_POLICY, server="nfs.example.com"):
+        fleet_resource.check_model_volume(
+            volume({"nfs": {"server": server, "path": path, "readOnly": True}}), allowed
+        )
+
+    def test_a_path_lies_in_a_listed_directory_by_whole_segments(self):
+        self.nfs("/exports/models")
+        self.nfs("/exports/models/llama")
+        for path, message in (
+            ("/exports/models2", "lies outside modelNfsPathPrefixes"),
+            ("/exports", "lies outside modelNfsPathPrefixes"),
+            ("/exports/models/../state", "not a normalised absolute path"),
+            ("/exports//models", "not a normalised absolute path"),
+        ):
+            with self.subTest(path), self.assertRaisesRegex(ValueError, message):
+                self.nfs(path)
+        with self.assertRaisesRegex(ValueError, "modelNfsPathPrefixes: '/exports/'"):
+            policy("nfs", nfs_path_prefixes=("/exports/",))
+
+    def test_the_controller_reads_the_state_volumes_export_from_its_mount(self):
+        exports = fleet_resource.state_exports(MOUNTINFO, "/narwhal-state")
+        self.assertEqual(
+            exports,
+            (
+                ("192.0.2.10", "/exports/example-narwhal-state-pvc-0"),
+                ("nfs.example.com", "/exports/example-narwhal-state-pvc-0"),
+            ),
+        )
+        # A bind mount of a directory inside the export names that directory too.
+        bound = MOUNTINFO.replace(" / /narwhal-state ", " /sub\\040dir /narwhal-state ")
+        self.assertIn(
+            ("nfs.example.com", "/exports/example-narwhal-state-pvc-0/sub dir"),
+            fleet_resource.state_exports(bound, "/narwhal-state"),
+        )
+        # A claim on local storage names no export.
+        local = MOUNTINFO.replace("nfs4 nfs.example.com:", "ext4 /dev/sda1:")
+        self.assertEqual(fleet_resource.state_exports(local, "/narwhal-state"), ())
+        self.assertEqual(fleet_resource.state_exports(MOUNTINFO, "/elsewhere"), ())
+        values = {
+            "modelVolumeSources": ["nfs"],
+            "modelNfsServers": ["nfs.example.com"],
+            fleet_resource.STATE_EXPORTS: [list(e) for e in exports],
+        }
+        self.assertEqual(fleet_resource.VolumePolicy.from_values(values).state_exports, exports)
+
+    def test_no_model_volume_reaches_the_state_volumes_export(self):
+        exports = fleet_resource.state_exports(MOUNTINFO, "/narwhal-state")
+        wide = fleet_resource.VolumePolicy(
+            ("nfs", "csi"),
+            nfs_servers=("nfs.example.com", "192.0.2.10"),
+            nfs_path_prefixes=("/exports",),
+            csi_drivers=("nfs.csi.k8s.io",),
+            state_exports=exports,
+        )
+        self.nfs("/exports/models", wide)
+        state = "/exports/example-narwhal-state-pvc-0"
+        # The export itself, a directory in it, one that holds it, by name or by address.
+        for server, path in (
+            ("nfs.example.com", state),
+            ("nfs.example.com", state + "/runs"),
+            ("nfs.example.com", "/exports"),
+            ("192.0.2.10", state),
+        ):
+            with (
+                self.subTest(server=server, path=path),
+                self.assertRaisesRegex(ValueError, "the export behind the state volume"),
+            ):
+                self.nfs(path, wide, server)
+
+        # An NFS CSI driver names the same export by its server and share attributes.
+        def csi(attributes):
+            source = {"driver": "nfs.csi.k8s.io", "readOnly": True, "volumeAttributes": attributes}
+            fleet_resource.check_model_volume(volume({"csi": source}), wide)
+
+        csi({"server": "nfs.example.com", "share": "/exports", "subDir": "models"})
+        for attributes in (
+            {"server": "nfs.example.com", "share": "/exports"},
+            {"server": "NFS.example.com", "share": "/", "subDir": "exports"},
+            {
+                "server": "nfs.example.com",
+                "share": "/exports",
+                "subDir": "example-narwhal-state-pvc-0",
+            },
+        ):
+            with self.subTest(attributes), self.assertRaisesRegex(ValueError, "state volume"):
+                csi(attributes)
+        with self.assertRaisesRegex(ValueError, "no . or .. segment"):
+            csi({"server": "nfs.example.com", "share": "/exports/models", "subDir": ".."})
 
 
 class HostPaths(unittest.TestCase):

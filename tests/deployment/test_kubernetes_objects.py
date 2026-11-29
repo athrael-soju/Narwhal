@@ -34,6 +34,7 @@ from narwhal.deployment.kubernetes_objects import (
 )
 from narwhal.deployment.kubernetes_target import ROUTER_HOME, ROUTERS
 from narwhal.deployment.launch_engine import engine_set
+from narwhal.deployment.launch_engine import kubernetes as launch_kubernetes
 from narwhal.serving.control_token import ROUTER_TOKEN_ENV
 from tests.deployment import chart_fixtures
 from tests.deployment.pod_fixtures import POD_IP, SECRET_VALUE, expand
@@ -1208,6 +1209,11 @@ def policy_refusals(
         and labels.get(fleet_resource.GATE_LABEL) in objects.HOST_NETWORK_KINDS
     )
     host_network_allowed = engine or host_network_gate
+    rocm_engine = engine and any(
+        key.startswith(launch_kubernetes.ROCM_RESOURCE_PREFIX)
+        for c in spec["containers"]
+        for key in ((c.get("resources") or {}).get("limits") or {})
+    )
     model_writer = (
         component == "gate"
         and controlled
@@ -1259,6 +1265,8 @@ def policy_refusals(
     rules = {
         "host network": not spec.get("hostNetwork") or host_network_allowed,
         "reserved label": component not in POLICY_KINDS or controlled,
+        # A workload's create relabels no pod; `chart_live` sends this rule its cases.
+        "relabel": True,
         "host namespaces": not spec.get("hostPID") and not spec.get("hostIPC"),
         "privileged": not any(context(c).get("privileged") for c in containers),
         "capabilities": all(
@@ -1267,7 +1275,8 @@ def policy_refusals(
             for c in containers
             for a in adds(c)
         ),
-        "seccomp": engine or all(seccomp(c) in ("RuntimeDefault", "Localhost") for c in containers),
+        "seccomp": rocm_engine
+        or all(seccomp(c) in ("RuntimeDefault", "Localhost") for c in containers),
         "host ports": all(
             not port.get("hostPort")
             or (spec.get("hostNetwork") and port["hostPort"] == port["containerPort"])
@@ -1367,7 +1376,11 @@ def model_volume_allowed(volume: dict, policy: fleet_resource.VolumePolicy) -> b
     aside."""
     [(kind, settings)] = [(k, v) for k, v in volume.items() if k != "name"]
     source = fleet_resource.VolumePolicy(
-        (*policy.sources, kind), policy.host_path_prefixes, policy.nfs_servers, policy.csi_drivers
+        (*policy.sources, kind),
+        policy.host_path_prefixes,
+        policy.nfs_servers,
+        policy.csi_drivers,
+        policy.nfs_path_prefixes,
     )
     try:
         fleet_resource.check_model_volume(
@@ -1386,9 +1399,10 @@ GOLDEN_RUNTIME_CLASSES = ("nvidia",)
 
 
 def with_launch_identities(document: dict) -> dict:
-    """`document`, with the users the launch gives an engine pod's containers when it is the
-    engine StatefulSet: the golden pod template, from the chart's old engine template, sets
-    none, and the builders keep a template's containers as the launch writes them."""
+    """`document`, with the users and the RuntimeDefault seccomp profile the launch gives an
+    engine pod's containers on a GPU other than AMD's, when it is the engine StatefulSet: the
+    golden pod template, from the chart's old engine template, sets neither, and the builders
+    keep a template's containers as the launch writes them."""
     document = copy.deepcopy(document)
     if document["kind"] == "StatefulSet" and document["metadata"]["name"] == "engine":
         spec = template(document)
@@ -1396,6 +1410,7 @@ def with_launch_identities(document: dict) -> dict:
             ids = (10002, 10001) if container["name"] == "attestation" else (0, 0)
             context = container.setdefault("securityContext", {})
             context.update(runAsUser=ids[0], runAsGroup=ids[1])
+            context.setdefault("seccompProfile", {"type": "RuntimeDefault"})
     return document
 
 
@@ -1993,7 +2008,7 @@ class RouterTests(unittest.TestCase):
     def test_the_router_pair_passes_the_charts_admission_policy(self):
         validations = POLICY.read_text().split("  validations:\n", 1)[1].split("\n---", 1)[0]
         # The mirror holds every validation of the policy.
-        self.assertEqual(validations.count("\n    - expression:") + 1, 28)
+        self.assertEqual(validations.count("\n    - expression:") + 1, 29)
         statefulset = router_set()
         self.assertEqual(policy_refusals(statefulset), [])
         # The router labels are reserved: only the controller may apply them.

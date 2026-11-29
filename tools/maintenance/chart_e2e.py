@@ -44,7 +44,10 @@ owner, because the controller builds them only at `router-start`. The test check
 routers run on separate workers and refuse `POST /narwhal/engines` without the control token
 (which HAProxy does not forward), sends completions through HAProxy, and under a steady stream
 deletes the router pod that holds the router Lease: every request must succeed, and none may
-wait longer than the 10 seconds HAProxy holds a request while no router is in rotation.
+wait longer than the 10 seconds HAProxy holds a request while no router is in rotation. Before
+the failover, the admission policy must refuse an ephemeral container on a router pod, whose
+token renews the router Lease, both before and after it refuses taking the pod's component
+label off, and the routers, holding the Lease the chart made, may create no Lease.
 
 The gateway checks then install the pinned Gateway API and Inference Extension CRDs, Istio with
 the Inference Extension on, and one Gateway, and upgrade the release into each `gateway.mode`.
@@ -1624,6 +1627,77 @@ def control_routes(cluster: Cluster, summary: Summary) -> None:
     summary.passed("control-routes-need-token", route="POST /narwhal/engines", statuses=found)
 
 
+def router_ephemeral(cluster: Cluster, summary: Summary) -> None:
+    """No one adds an ephemeral container to a router pod, whose token renews the router Lease,
+    nor opens the pod to one by taking its component label off first."""
+    pod = objects.ROUTER_PODS[0]
+    # Named by digest and on the pod's seccomp filter, so only the ephemeral rule refuses it.
+    debug = {"name": "debug", "image": chart_live.NARWHAL, "command": ["true"]}
+    patch = {"spec": {"ephemeralContainers": [debug]}}
+    refusals = {}
+
+    def kubectl(*args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [*cluster.kubectl_argv(), *args], capture_output=True, text=True, check=False
+        )
+
+    def attach(when: str) -> None:
+        result = kubectl(
+            "patch",
+            "pod",
+            pod,
+            "--subresource=ephemeralcontainers",
+            "--type=strategic",
+            "--dry-run=server",
+            "-p",
+            json.dumps(patch),
+        )
+        if result.returncode == 0:
+            raise Failure(f"the admission policy let an ephemeral container onto {pod} {when}")
+        if chart_live.EPHEMERAL not in result.stderr:
+            raise Failure(
+                f"{pod}'s ephemeral container was refused for another reason: "
+                f"{result.stderr.strip()}"
+            )
+        refusals[when] = result.stderr.strip().splitlines()[-1][:300]
+
+    attach("before the relabel")
+    # Sent for real, so that a policy that let it through leaves the pod unlabelled for the
+    # attach after it.
+    result = kubectl("label", "pod", pod, f"{objects.COMPONENT_LABEL}-")
+    if result.returncode == 0:
+        kubectl("label", "pod", pod, f"{objects.COMPONENT_LABEL}={objects.ROUTER}")
+        raise Failure(f"the admission policy let {pod}'s component label be taken off")
+    if chart_live.RELABEL not in result.stderr:
+        raise Failure(f"{pod}'s relabel was refused for another reason: {result.stderr.strip()}")
+    refusals["relabel"] = result.stderr.strip().splitlines()[-1][:300]
+    attach("after the relabel")
+    summary.passed("router-ephemeral-refused", pod=pod, refusals=refusals)
+
+
+def router_access(cluster: Cluster, summary: Summary) -> None:
+    """The routers hold the Lease the chart made, and their ServiceAccount creates no Lease, so
+    it cannot take the controller Lease's name while that Lease is missing."""
+    account = f"system:serviceaccount:{NAMESPACE}:{objects.ROUTER_ACCOUNT}"
+    found = {}
+    for verb, target in (
+        ("get", f"leases.coordination.k8s.io/{objects.ROUTER_LEASE}"),
+        ("update", f"leases.coordination.k8s.io/{objects.ROUTER_LEASE}"),
+        ("create", "leases.coordination.k8s.io"),
+        ("create", f"leases.coordination.k8s.io/{fleet_resource.CONTROLLER_LEASE}"),
+    ):
+        answer = cluster.kubectl("auth", "can-i", verb, target, "--as", account, check=False)
+        found[f"{verb} {target}"] = answer.strip()
+    expected = {key: "no" if key.startswith("create") else "yes" for key in found}
+    if found != expected:
+        raise Failure(f"the routers' ServiceAccount may {found}, not {expected}")
+    lease = cluster.get("lease", objects.ROUTER_LEASE)
+    managers = lease["metadata"].get("labels", {}).get("app.kubernetes.io/managed-by")
+    if managers != "Helm":
+        raise Failure(f"the router Lease is not the chart's: managed-by {managers}")
+    summary.passed("router-lease-access", access=found)
+
+
 def active_router(cluster: Cluster) -> str | None:
     ready = [pod for pod in objects.ROUTER_PODS if router_ready(cluster, pod) == 200]
     return ready[0] if len(ready) == 1 else None
@@ -2778,6 +2852,8 @@ def main() -> int:
             gitops(cluster, fleet, summary)
             serve(cluster, fleet, template, document, reference, summary)
             control_routes(cluster, summary)
+            router_ephemeral(cluster, summary)
+            router_access(cluster, summary)
             result = failover(cluster, model, summary)
             gateways(cluster, document, model, summary)
             node_loss(cluster, fleet, summary)

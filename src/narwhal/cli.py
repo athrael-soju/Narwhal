@@ -49,9 +49,11 @@ def _first_start(args: argparse.Namespace) -> bool:
     It does when no lease exists. A lease file or witness lease that is free, or expired longer
     ago than the
     `--standby-max-handoff-age`, does too, since no standby then holds a handoff fresh enough
-    to take over. A Kubernetes Lease that exists does not: its holder may have released it
-    seconds ago as it stopped, while the other router takes over with its handoff, and a router
-    on an emptyDir volume starts with no state to tell it the pair ran before. A pair that
+    to take over. So does a Kubernetes Lease that no router ever held, at epoch 0 with no
+    holder, as the narwhal chart makes it. Any other Kubernetes Lease that exists does not: its
+    holder may have released it seconds ago as it stopped, while the other router takes over
+    with its handoff, and a router on an emptyDir volume starts with no state to tell it the
+    pair ran before. A pair that
     stopped together still elects a primary, through the standby's cold start. A held lease,
     or one a standby can still take over, makes it the standby of its peer, as does a lease
     directory without its `--lease-witness` or a Lease it cannot read.
@@ -90,7 +92,8 @@ def _first_start(args: argparse.Namespace) -> bool:
         # lease this version cannot read.
         return False
     if args.kubernetes_lease:
-        return record is None
+        # Every claim and creation sets leaseTransitions to 1 or more, and a release keeps it.
+        return record is None or (record.epoch == 0 and not record.holder)
     return (
         record is None
         or not record.holder

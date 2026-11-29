@@ -5,7 +5,8 @@ admission policy's CEL. `check(kubectl, namespace, release)` does both on a clus
 chart is installed, and returns every case the server decided otherwise:
 
 - `CONTROLLER_RULES` and `cluster_rules()` are what the controller's Role and ClusterRole grant,
-  and `FORBIDDEN` a sample of what they must not, checked with `kubectl auth can-i`.
+  and `FORBIDDEN` a sample of what they must not, and `ROUTER_RULES` and `ROUTER_FORBIDDEN`
+  the same for the routers' Role, checked with `kubectl auth can-i`.
 - `admitted()` are the objects the controller's builders make, sent as the controller, and a
   pod of each, sent as the Kubernetes controller that makes it. The policy must admit them.
 - `refused()` are objects the policy must refuse, with the words its refusal names. `forged()`
@@ -15,8 +16,9 @@ chart is installed, and returns every case the server decided otherwise:
   `WORKSTATION` sends, who holds the workstation's role and may also create Jobs, and pods and
   workloads the forger sends: none may run as the controller's or the routers' ServiceAccount
   or mount the state claim. `check_ephemeral` adds an
-  ephemeral container to the controller's pod and to a gate Job's pod, which the policy must
-  refuse, and to a plain pod, which it must not.
+  ephemeral container to the controller's pod, to a gate Job's pod before and after an attempt
+  to take its component label off, and to an unlabelled pod that runs as the engines'
+  ServiceAccount, which the policy must refuse, and to a plain pod, which it must not.
 - `volume_cases(policy)` pairs each of `MODEL_VOLUMES` with whether
   `fleet_resource.check_model_volume` allows it under that policy, which the admission policy
   must match.
@@ -127,6 +129,18 @@ FORBIDDEN: tuple[tuple[str, str, str, str], ...] = (
     ("coordination.k8s.io", "leases", "patch", objects.ROUTER_LEASE),
     ("admissionregistration.k8s.io", "validatingadmissionpolicies", "update", ""),
     ("apiextensions.k8s.io", "customresourcedefinitions", "update", fleet_resource.CRD_NAME),
+)
+# What the routers' Role grants, and what it must not: the chart makes the router Lease, so
+# the routers create none, which RBAC could not limit to their own.
+ROUTER_RULES: frozenset[tuple[str, str, str, str]] = frozenset(
+    ("coordination.k8s.io", "leases", verb, objects.ROUTER_LEASE) for verb in ("get", "update")
+)
+ROUTER_FORBIDDEN: tuple[tuple[str, str, str, str], ...] = (
+    ("coordination.k8s.io", "leases", "create", ""),
+    ("coordination.k8s.io", "leases", "create", fleet_resource.CONTROLLER_LEASE),
+    ("coordination.k8s.io", "leases", "delete", objects.ROUTER_LEASE),
+    ("coordination.k8s.io", "leases", "get", fleet_resource.CONTROLLER_LEASE),
+    ("coordination.k8s.io", "leases", "update", fleet_resource.CONTROLLER_LEASE),
 )
 CLUSTER_FORBIDDEN: tuple[tuple[str, str, str, str], ...] = (
     ("", "nodes", "patch", ""),
@@ -428,21 +442,27 @@ def admitted(
         "ReplicaSet",
         f"{release}-controller-chartlive",
     )
-    # A ROCm engine runs without a seccomp filter, as Docker's ROCm launch does.
-    found["an unconfined engine pod with IPC_LOCK"] = made_by(
-        _engine_pod(
-            release,
-            lambda spec: spec.update(
-                securityContext={"seccompProfile": {"type": "Unconfined"}},
-                containers=[
-                    _container(securityContext={**ROOT, "capabilities": {"add": ["IPC_LOCK"]}})
-                ],
-            ),
-        ),
-        "StatefulSet",
-        "engine",
+    # A ROCm engine, which requests an AMD GPU, runs without a seccomp filter, as Docker's
+    # ROCm launch does.
+    found["an unconfined AMD GPU engine pod with IPC_LOCK"] = made_by(
+        _engine_pod(release, _unconfined(ROCM_GPU)), "StatefulSet", "engine"
     )
     return found
+
+
+# An AMD GPU, the one resource that lets an engine pod run without a seccomp filter.
+ROCM_GPU = {"amd.com/gpu": "1"}
+
+
+def _unconfined(limits: Mapping[str, str]) -> Callable[[dict], object]:
+    """An engine pod change: no seccomp filter, and an engine that requests `limits`."""
+    container = _container(
+        securityContext={**ROOT, "capabilities": {"add": ["IPC_LOCK"]}},
+        resources={"limits": dict(limits)},
+    )
+    return lambda spec: spec.update(
+        securityContext={"seccompProfile": {"type": "Unconfined"}}, containers=[container]
+    )
 
 
 def hardened(pod: Mapping[str, Any], sidecar_user: int = 10002, group: int = 10001) -> dict:
@@ -513,6 +533,7 @@ IDENTITY = "every other container as user and group 0"
 SUBPATH = "only the controller's own pods mount the state claim's root"
 JOB_POD = "only the Job controller makes a pod"
 EPHEMERAL = "no one adds an ephemeral container"
+RELABEL = "no one removes or changes the app.kubernetes.io/component="
 # An attempt's work directory and the fleet-limits directory a preflight gate reads.
 WORK_DIR = "deploy/run/stages/preflight/attempt-1"
 LIMITS = "deploy/run/stages/fleet-limits/attempt-1"
@@ -680,6 +701,10 @@ def refused(release: str, namespace: str = "example") -> dict[str, Case]:
         "host PID, engine": engine(lambda s: s.update(hostPID=True), "process"),
         "host IPC": pod(_plain(hostIPC=True), "process or IPC"),
         "unconfined seccomp, pod": context("seccomp", seccompProfile={"type": "Unconfined"}),
+        # The engine image's own probe cannot drop the filter on another GPU.
+        "an unconfined engine pod without an AMD GPU": engine(
+            _unconfined({"nvidia.com/gpu": "1"}), "seccomp"
+        ),
         "unconfined seccomp, container": container(
             "seccomp", securityContext={"seccompProfile": {"type": "Unconfined"}}
         ),
@@ -984,7 +1009,18 @@ MODEL_VOLUMES: tuple[dict, ...] = (
             "/",
         )
     ),
-    {"nfs": {"server": "nfs.example.com", "path": "/exports/models", "readOnly": True}},
+    *(
+        {"nfs": {"server": "nfs.example.com", "path": path, "readOnly": True}}
+        for path in (
+            "/exports/models",
+            "/exports/models/llama",
+            "/exports/models2",
+            "/exports",
+            "/exports/default-narwhal-state-pvc-0",
+            "/exports/models/../default-narwhal-state-pvc-0",
+            "/exports//models",
+        )
+    ),
     {"nfs": {"server": "127.0.0.1", "path": "/etc", "readOnly": True}},
     {"csi": {"driver": "csi.example.com", "readOnly": True}},
     {"csi": {"driver": "hostpath.csi.k8s.io", "readOnly": True}},
@@ -997,8 +1033,11 @@ POLICIES: tuple[dict[str, list[str]], ...] = (
         "modelVolumeSources": ["persistentVolumeClaim", "hostPath", "nfs", "csi"],
         "modelHostPathPrefixes": ["/srv/models", "/data"],
         "modelNfsServers": ["nfs.example.com"],
+        "modelNfsPathPrefixes": ["/exports/models"],
         "modelCsiDrivers": ["csi.example.com"],
     },
+    # nfs and its server listed, but no exported directory.
+    {"modelVolumeSources": ["nfs"], "modelNfsServers": ["nfs.example.com"]},
     {"modelVolumeSources": ["hostPath"]},
 )
 
@@ -1072,15 +1111,29 @@ def check_rbac(run: Run, namespace: str, release: str) -> list[str]:
         (rule, namespace) for rule in FORBIDDEN
     ]
     denials += [(rule, None) for rule in CLUSTER_FORBIDDEN]
-    return [
-        f"the controller cannot {rule} in {where or 'the cluster'}"
-        for rule, where in grants
-        if not _can(run, account, rule, where)
-    ] + [
-        f"the controller can {rule} in {where or 'the cluster'}"
-        for rule, where in denials
-        if _can(run, account, rule, where)
-    ]
+    routers = f"system:serviceaccount:{namespace}:{objects.ROUTER_ACCOUNT}"
+    return (
+        [
+            f"the controller cannot {rule} in {where or 'the cluster'}"
+            for rule, where in grants
+            if not _can(run, account, rule, where)
+        ]
+        + [
+            f"the controller can {rule} in {where or 'the cluster'}"
+            for rule, where in denials
+            if _can(run, account, rule, where)
+        ]
+        + [
+            f"the routers cannot {rule}"
+            for rule in sorted(ROUTER_RULES)
+            if not _can(run, routers, rule, namespace)
+        ]
+        + [
+            f"the routers can {rule}"
+            for rule in ROUTER_FORBIDDEN
+            if _can(run, routers, rule, namespace)
+        ]
+    )
 
 
 def check_admission(
@@ -1173,9 +1226,27 @@ def _first_pod(run: Run, namespace: str, selector: str, timeout_s: float = 60) -
     return ""
 
 
+def _unlabel(run: Run, namespace: str, pod: str) -> tuple[bool, str]:
+    """Take the component label off `pod` as the cluster admin, with --dry-run=server."""
+    result = run(
+        [
+            "label",
+            "pod",
+            pod,
+            "--namespace",
+            namespace,
+            "--dry-run=server",
+            f"{objects.COMPONENT_LABEL}-",
+        ],
+        None,
+    )
+    return result.returncode == 0, result.stderr.strip()
+
+
 def check_ephemeral(run: Run, namespace: str, release: str) -> list[str]:
-    """No one adds an ephemeral container to the controller's pod or to a gate Job's pod, and
-    anyone may add one to a plain pod."""
+    """No one adds an ephemeral container to the controller's pod, to a gate Job's pod, even
+    once they try to take its component label off, or to a pod that runs as the engines'
+    ServiceAccount, and anyone may add one to a plain pod."""
     found = []
     own = _first_pod(
         run,
@@ -1197,6 +1268,10 @@ def check_ephemeral(run: Run, namespace: str, release: str) -> list[str]:
     job = objects.job(_fleet(), _gate("state", name="chart-live-ephemeral", node="chart-live-none"))
     del job["metadata"]["ownerReferences"]
     plain = Case(_pod("chart-live-ephemeral-plain", None, _plain()))
+    # No label, so only the ServiceAccount, which no update changes, marks it.
+    engine = Case(
+        _pod("chart-live-ephemeral-engine", None, _plain(serviceAccountName=f"{release}-engine"))
+    )
     try:
         ok, error = _create(run, namespace, Case(job, user=controller(namespace, release)), False)
         name = _first_pod(run, namespace, "job-name=chart-live-ephemeral") if ok else ""
@@ -1212,6 +1287,22 @@ def check_ephemeral(run: Run, namespace: str, release: str) -> list[str]:
                 found.append(
                     f"refused the gate pod's ephemeral container for another reason: {error}"
                 )
+            ok, error = _unlabel(run, namespace, name)
+            if ok:
+                found.append("took the component label off a gate Job's pod")
+            elif RELABEL not in error:
+                found.append(f"refused the gate pod's relabel for another reason: {error}")
+        ok, error = _create(run, namespace, engine, dry_run=False)
+        if not ok:
+            found.append(f"refused the engines' pod for the ephemeral check: {error}")
+        else:
+            ok, error = _add_ephemeral(run, namespace, "chart-live-ephemeral-engine")
+            if ok:
+                found.append("added an ephemeral container to a pod of the engines' account")
+            elif EPHEMERAL not in error:
+                found.append(
+                    f"refused the engines' pod's ephemeral container for another reason: {error}"
+                )
         ok, error = _create(run, namespace, plain, dry_run=False)
         if not ok:
             found.append(f"refused the plain pod for the ephemeral check: {error}")
@@ -1221,10 +1312,8 @@ def check_ephemeral(run: Run, namespace: str, release: str) -> list[str]:
                 found.append(f"refused an ephemeral container on a plain pod: {error}")
     finally:
         run(["delete", "job", "chart-live-ephemeral", "-n", namespace, "--ignore-not-found"], None)
-        run(
-            ["delete", "pod", "chart-live-ephemeral-plain", "-n", namespace, "--ignore-not-found"],
-            None,
-        )
+        for pod in ("chart-live-ephemeral-plain", "chart-live-ephemeral-engine"):
+            run(["delete", "pod", pod, "-n", namespace, "--ignore-not-found"], None)
     return found
 
 

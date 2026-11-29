@@ -40,15 +40,19 @@ IPC_LOCK:
   records its attestation sidecar waits for, and no pod is created with one.
 - No one adds an ephemeral container to the controller's pod, or to a pod the controller made:
   one that carries a component label the controller's workloads alone carry, runs as the
-  controller's ServiceAccount or mounts the state claim.
+  controller's, the routers' or the engines' ServiceAccount, uses the host network or mounts
+  the state claim. A pod's ServiceAccount, host network and volumes cannot change, and no
+  update removes or changes a pod's component label once it carries one of the controller's,
+  so neither a relabel nor an edit of the pod opens one of those pods to an ephemeral
+  container.
 - Only the Job controller makes a pod that names a Job as its controller or carries the Job
   controller's job-name labels, and no update gives a pod either, so a pod someone else makes
   cannot pass for an export Job's pod.
 - No pod is privileged, shares the host's process or IPC namespace, binds a host port, or sets
   an unsafe SELinux type, an unconfined AppArmor profile, an unmasked /proc, an unsafe sysctl, a
   Windows host process or a RuntimeClass outside runtimeClassNames. Every pod but an engine pod
-  runs the RuntimeDefault or a Localhost seccomp profile; an engine pod may run unconfined, as
-  the ROCm launch does.
+  that requests an amd.com GPU resource runs the RuntimeDefault or a Localhost seccomp profile;
+  that engine pod may run unconfined, as the ROCm launch does.
 - Every image is named by registry digest.
 - An engine pod's containers run as the users the controller gives them, whatever the engine
   image sets: the attestation sidecar as sidecarUser in controller.runAsGroup, and every other
@@ -57,8 +61,10 @@ IPC_LOCK:
   pod's shared process namespace, and one in a Narwhal group would read what the sidecar
   shares.
 - The model volume follows the cluster admin's allow-lists, as the controller's
-  check_model_volume does, and is mounted read-only, except by the controller's model-fetch
-  gate Job and its pods, which write the checkpoint the model stage fetches. Every other volume is a ConfigMap, Secret,
+  check_model_volume does: an NFS export must also lie in modelNfsPathPrefixes, since the
+  policy cannot see the state volume's storage and must not mount it. It is mounted
+  read-only, except by the controller's model-fetch gate Job and its pods, which write the
+  checkpoint the model stage fetches. Every other volume is a ConfigMap, Secret,
   emptyDir, projected, downward API or PersistentVolumeClaim volume, so no other pod mounts a
   host path.
 
@@ -71,6 +77,7 @@ it outlives the controller and the workloads the fleet leaves behind.
 {{- $controllerName := include "narwhal.controller" . }}
 {{- $controller := printf "system:serviceaccount:%s:%s" .Release.Namespace $controllerName }}
 {{- $routerName := include "narwhal.routerName" . }}
+{{- $engineAccount := include "narwhal.engineAccount" . }}
 {{- /* The router StatefulSet's name, kubernetes_objects.ROUTER_SET. */}}
 {{- $routerSet := "router" }}
 apiVersion: admissionregistration.k8s.io/v1
@@ -219,6 +226,12 @@ spec:
           && variables.trusted in variables.kinds[variables.component]
     - name: engine
       expression: variables.component == 'engine' && variables.controlled
+    # An engine pod that requests an AMD GPU, the one engine that runs without a seccomp
+    # filter, as Docker's ROCm launch does; launch_engine.kubernetes.ROCM_RESOURCE_PREFIX.
+    - name: rocmEngine
+      expression: |-
+        variables.engine && variables.spec.containers.exists(c, has(c.resources)
+          && has(c.resources.limits) && c.resources.limits.exists(k, k.startsWith('amd.com/')))
     - name: hostNetworkGate
       expression: |-
         variables.component == 'gate' && variables.controlled
@@ -302,6 +315,8 @@ spec:
       expression: {{ .Values.modelHostPathPrefixes | toJson | toJson }}
     - name: nfsServers
       expression: {{ .Values.modelNfsServers | toJson | toJson }}
+    - name: nfsPathPrefixes
+      expression: {{ .Values.modelNfsPathPrefixes | toJson | toJson }}
     - name: csiDrivers
       expression: {{ .Values.modelCsiDrivers | toJson | toJson }}
     - name: runtimeClasses
@@ -318,6 +333,13 @@ spec:
       messageExpression: |-
         'only the fleet controller\'s workloads carry app.kubernetes.io/component='
           + variables.component
+      reason: Forbidden
+    - expression: |-
+        !variables.podUpdate || !(variables.oldComponent in variables.kinds)
+          || variables.component == variables.oldComponent
+      messageExpression: |-
+        'no one removes or changes the app.kubernetes.io/component='
+          + variables.oldComponent + ' label of a pod the fleet controller made'
       reason: Forbidden
     - expression: |-
         variables.podUpdate || (!(has(variables.spec.hostPID) && variables.spec.hostPID)
@@ -338,11 +360,11 @@ spec:
       message: only the controller's engine pods and fabric and transfer-measure gate Jobs add a capability, and only IPC_LOCK, apart from CHOWN and FOWNER for an engine pod's checkpoint step
       reason: Forbidden
     - expression: |-
-        variables.engine || variables.containers.all(c,
+        variables.rocmEngine || variables.containers.all(c,
           has(c.securityContext) && has(c.securityContext.seccompProfile)
             ? c.securityContext.seccompProfile.type in ['RuntimeDefault', 'Localhost']
             : variables.podSeccomp in ['RuntimeDefault', 'Localhost'])
-      message: every container but an engine's runs the RuntimeDefault or a Localhost seccomp profile
+      message: every container but an AMD GPU engine's runs the RuntimeDefault or a Localhost seccomp profile
       reason: Forbidden
     - expression: |-
         variables.containers.all(c, !has(c.ports) || c.ports.all(p,
@@ -427,8 +449,12 @@ spec:
       reason: Forbidden
     - expression: |-
         variables.volumes.all(v, v.name != '{{ $model }}' || !has(v.nfs)
-          || v.nfs.server in variables.nfsServers)
-      message: an nfs model volume names a server in modelNfsServers
+          || (v.nfs.server in variables.nfsServers
+              && v.nfs.path.matches(r'{{ include "narwhal.fleet.normalisedPath" . }}')
+              && !v.nfs.path.matches(r'{{ include "narwhal.fleet.dotSegment" . }}')
+              && variables.nfsPathPrefixes.exists(p,
+                   v.nfs.path == p || v.nfs.path.startsWith(p + '/'))))
+      message: an nfs model volume names a server in modelNfsServers and a normalised path at or below one of modelNfsPathPrefixes
       reason: Forbidden
     - expression: |-
         variables.volumes.all(v, v.name != '{{ $model }}' || !has(v.csi)
@@ -472,7 +498,8 @@ spec:
     - expression: |-
         !variables.ephemeralChanged
           || !(variables.oldComponent in variables.kinds
-               || variables.serviceAccount == '{{ $controllerName }}'
+               || variables.serviceAccount in ['{{ $controllerName }}', '{{ $routerName }}', '{{ $engineAccount }}']
+               || (has(variables.spec.hostNetwork) && variables.spec.hostNetwork)
                || size(variables.stateVolumes) > 0)
       message: no one adds an ephemeral container to the controller's pod or to a pod the controller made
       reason: Forbidden

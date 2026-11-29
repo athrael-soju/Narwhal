@@ -1797,6 +1797,43 @@ class SettingsTests(unittest.TestCase):
             with self.subTest(field=field), self.assertRaisesRegex(ValueError, field):
                 Settings.of({k: v for k, v in {**good, field: value}.items() if v is not None})
 
+    def test_the_state_volumes_export_bars_a_model_volume_from_it(self):
+        good = {
+            "stateClaim": "narwhal-state",
+            "engineServiceAccount": "narwhal-engine",
+            "admissionPolicy": "example-narwhal",
+            "image": IMAGE,
+            "modelVolumeSources": ["nfs"],
+            "modelNfsServers": ["nfs.example.com"],
+            "modelNfsPathPrefixes": ["/exports"],
+        }
+        with self.assertRaisesRegex(ValueError, "modelNfsPathPrefixes"):
+            Settings.of({**good, "modelNfsPathPrefixes": [1]})
+        with tempfile.TemporaryDirectory() as folder:
+            mountinfo = Path(folder) / "mountinfo"
+            mountinfo.write_text(
+                "1201 1180 0:60 / /narwhal-state rw - nfs4 nfs.example.com:/exports/state rw\n"
+            )
+            exports = kubernetes_controller.read_state_exports(
+                Path("/narwhal-state"), mountinfo=mountinfo
+            )
+            self.assertEqual(exports, (("nfs.example.com", "/exports/state"),))
+            missing = Path(folder) / "missing"
+            self.assertEqual(kubernetes_controller.read_state_exports(Path("/x"), missing), ())
+        settings = Settings.of(good).backed_by(exports)
+        self.assertEqual(settings.policy.state_exports, exports)
+        # The fleet's own variables, as the controller derives them, go through the same check.
+        source = {"nfs": {"server": "nfs.example.com", "path": "/exports/state/runs"}}
+        fleet = {"spec": {"engines": {"modelVolume": source}}}
+        with self.assertRaisesRegex(ValueError, "the export behind the state volume"):
+            fleet_resource.check_model_volume(fleet, settings.policy)
+        with self.assertRaisesRegex(ValueError, "the export behind the state volume"):
+            fleet_resource.check_model_volume(
+                fleet, fleet_resource.VolumePolicy.from_values(settings.values)
+            )
+        source["nfs"]["path"] = "/exports/models"
+        fleet_resource.check_model_volume(fleet, settings.policy)
+
     def test_the_settings_file_is_read_as_one_object(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "controller.json"
