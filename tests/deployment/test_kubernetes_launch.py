@@ -668,6 +668,10 @@ class KubernetesLaunchTests(unittest.TestCase):
         self.assertIn("allocated HCA hca1 to this container", engine.stderr.getvalue())
         engine.allocate(("hca0",))
         command = engine.containers["engine"]["command"]
+        # The pod spec names the credentials the serve step redacts, so the step names none.
+        variables = command[command.index("serve") + 1].split(",")
+        self.assertIn(ROUTER_TOKEN_ENV, variables)
+        self.assertEqual(len(variables), 2)
         command.append("--changed")
         self.assertEqual(engine.run("engine"), 1)
         self.assertIn("engine arguments differ", engine.stderr.getvalue())
@@ -794,7 +798,7 @@ class StartupLogTests(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         log = Path(folder.name) / pod.STARTUP_LOG
-        command = pod.tee_command(log)
+        command = pod.tee_command(log, ("VLLM_API_KEY", ROUTER_TOKEN_ENV))
         env = {"PATH": os.environ["PATH"], "VLLM_API_KEY": self.KEY, ROUTER_TOKEN_ENV: self.TOKEN}
         with subprocess.Popen(
             command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env
@@ -827,15 +831,21 @@ class StartupLogTests(unittest.TestCase):
         self.assertEqual(log, expected)
         self.assertFalse(any(self.KEY in part or self.TOKEN in part for part in command))
 
-    def test_the_copy_names_every_engine_launchers_credential(self):
-        self.assertIn(ROUTER_TOKEN_ENV, pod.CREDENTIAL_VARIABLES)
+    def test_the_serve_step_redacts_every_engine_launchers_credential(self):
         for name in backend_names():
             try:
                 engine = load_backend(name).engine_launcher()
             except ValueError:
                 continue
             with self.subTest(backend=name):
-                self.assertIn(engine.api_key_env, pod.CREDENTIAL_VARIABLES)
+                variables = kubernetes.credential_variables({"engine": name}).split(",")
+                self.assertEqual(sorted(variables), sorted({engine.api_key_env, ROUTER_TOKEN_ENV}))
+
+    def test_the_serve_step_refuses_a_credential_list_that_is_no_variable_names(self):
+        with patch.object(pod, "launch_plan", side_effect=AssertionError("read the plan")):
+            for variables in (["VLLM_API_KEY", "x;y"], [""]):
+                with self.subTest(variables=variables), contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(pod.serve(variables, ["--flag"]), 1)
 
 
 class RdmaTransportTests(unittest.TestCase):
