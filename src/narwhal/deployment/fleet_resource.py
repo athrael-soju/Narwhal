@@ -640,7 +640,7 @@ _NODE = _object(
 _ENGINE_IMAGE = r"^(sha256:[0-9a-f]{64}|[^\s@\x00-\x1f\x7f-\x9f]+@sha256:[0-9a-f]{64})$"
 # The HAProxy image the shipped configuration is checked with, by takeover_check.
 HAPROXY_IMAGE = (
-    "haproxy:3.2-alpine@sha256:7816a9801a6846b912bc37e48529808e2fa87c3c47992441940f68e393ebcfeb"
+    "haproxy:3.4-alpine@sha256:8aa6458a9d22a8364a2d2ee9ce93de0cc4a2789e3cf63f0b44adc972863724d7"
 )
 GPU_RESOURCE = "nvidia.com/gpu"
 

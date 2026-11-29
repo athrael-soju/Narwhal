@@ -199,7 +199,7 @@ Target names which target reads a field: SSH hosts, Kubernetes, or both. A field
 | Field | Type | Target | Required | Description |
 | --- | --- | --- | --- | --- |
 | `spec.images` | object | Both |  | The third-party images the fleet runs besides the engine's. The routers, gate Jobs and attestation sidecars run the controller's own image on Kubernetes, which the narwhal chart's images.narwhal pins. Default `{}`. |
-| `spec.images.haproxy` | string | Both |  | The HAProxy image of a router pair, by registry digest, or on SSH hosts by image ID. At most 512 characters. Default `haproxy:3.2-alpine@sha256:7816a9801a6846b912bc37e48529808e2fa87c3c47992441940f68e393ebcfeb`. |
+| `spec.images.haproxy` | string | Both |  | The HAProxy image of a router pair, by registry digest, or on SSH hosts by image ID. At most 512 characters. Default `haproxy:3.4-alpine@sha256:8aa6458a9d22a8364a2d2ee9ce93de0cc4a2789e3cf63f0b44adc972863724d7`. |
 | `spec.images.fabric` | string | Kubernetes | Kubernetes | The image the fabric Jobs run iperf3 and ib_write_bw from, by registry digest. At most 512 characters. |
 | `spec.engines` | object | Both | Yes | The engines. |
 | `spec.engines.image` | string | Both | Yes | The engine image: on SSH hosts its image ID, sha256:<hex>, or a registry digest; on Kubernetes a registry digest, <repository>@sha256:<hex>. At most 512 characters. |

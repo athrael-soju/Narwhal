@@ -15,6 +15,7 @@ from typing import Any
 from unittest.mock import patch
 
 import httpx
+import httpx2
 
 from narwhal.deployment import (
     fleet_resource,
@@ -88,7 +89,7 @@ class FleetRequestTest(ControllerTest):
         os.chdir(self.root)
         self.addCleanup(os.chdir, cwd)
 
-    def _workstation(self, request: httpx.Request) -> httpx.Response:
+    def _workstation(self, request: httpx2.Request) -> httpx2.Response:
         self.ws_requests.append(_rbac(request))
         return self.rig._handle(request)
 

@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-import httpx
+import httpx2
 import yaml
 
 from narwhal.deployment import (
@@ -291,12 +291,12 @@ class WorkstationTest(ControllerTest):
         stack.enter_context(patch.object(kubernetes_cli, "_clock", self.store.clock))
         stack.enter_context(patch.dict(os.environ, self.env, clear=True))
 
-    def _workstation(self, request: httpx.Request) -> httpx.Response:
+    def _workstation(self, request: httpx2.Request) -> httpx2.Response:
         self.requests.append(_rbac(request))
         response = self.rig._handle(request)
         if self.ws_tamper is not None and request.url.path.endswith("/log"):
             response.read()
-            return httpx.Response(response.status_code, content=self.ws_tamper(response.content))
+            return httpx2.Response(response.status_code, content=self.ws_tamper(response.content))
         return response
 
     def wait(self, seconds: float) -> None:
@@ -450,7 +450,7 @@ class RunTests(WorkstationTest):
         self.env["NARWHAL_TTFT_S"] = "3"
         handled = self.rig._handle
 
-        def race(request: httpx.Request) -> httpx.Response:
+        def race(request: httpx2.Request) -> httpx2.Response:
             # Another client edits the SLO between the workstation's read and its apply.
             if request.headers.get("content-type", "").startswith("application/apply-patch"):
                 self.store.patch(
@@ -626,7 +626,7 @@ class PlanResultTests(WorkstationTest):
         self.env["NARWHAL_TTFT_S"] = "3"
         handled = self.rig._handle
 
-        def race(request: httpx.Request) -> httpx.Response:
+        def race(request: httpx2.Request) -> httpx2.Response:
             if request.headers.get("content-type", "").startswith("application/apply-patch"):
                 self.store.patch(
                     self.fleet_kind,

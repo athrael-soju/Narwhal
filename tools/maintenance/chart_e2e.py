@@ -126,7 +126,7 @@ ENGINE_IMAGE = (
 ENGINE_BINARY = "/app/llama-server"
 HAPROXY_IMAGE = (
     "docker.io/library/haproxy@sha256:"
-    "7816a9801a6846b912bc37e48529808e2fa87c3c47992441940f68e393ebcfeb"
+    "8aa6458a9d22a8364a2d2ee9ce93de0cc4a2789e3cf63f0b44adc972863724d7"
 )
 # The model and fleet settings of the default `narwhal dev` template.
 TEMPLATE = ROOT / "src" / "narwhal" / "dev" / "direct-ernie45-03b-v1.json"

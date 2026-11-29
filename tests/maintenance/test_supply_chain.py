@@ -120,7 +120,7 @@ class NarwhalImageTests(unittest.TestCase):
         bases = re.findall(r"(?m)^FROM (\S+)", self.text)
         self.assertEqual(len(bases), 2)
         self.assertEqual(bases[0], bases[1])
-        self.assertRegex(bases[0], r"^python:3\.12-slim@sha256:[0-9a-f]{64}$")
+        self.assertRegex(bases[0], r"^python:3\.15-slim-trixie@sha256:[0-9a-f]{64}$")
 
     def test_every_pip_install_uses_the_constraints(self) -> None:
         installs = re.findall(r"pip install ([^\n\\&]+)", self.text)

@@ -30,7 +30,7 @@ On Kubernetes, the [fleet controller](../deploy/Kubernetes.md) runs the stages f
 | Load balancer | Narwhal | The controller builds HAProxy's Deployment and Service from the shipped configuration |
 | Gate Jobs | Narwhal | The controller runs every check as a Job, adopts the Jobs a restarted controller left running, and deletes them in the background so their pods go too |
 | Prometheus and Grafana | Narwhal or site | The chart runs both, or leaves them to the cluster's Prometheus Operator and Grafana, as [Monitoring](../deploy/Kubernetes.md#monitoring) describes |
-| Cluster | Site | Kubernetes 1.30 or later, the nodes, the GPU and RDMA device plugins, the storage classes, a network plugin that enforces NetworkPolicy, and the images in a registry the nodes reach |
+| Cluster | Site | Kubernetes 1.35 or later, the nodes, the GPU and RDMA device plugins, the storage classes, a network plugin that enforces NetworkPolicy, and the images in a registry the nodes reach |
 | Charts and access | Site | Installing and upgrading both charts, the namespace of each fleet, the RBAC bindings of whoever writes the fleet, and the Secrets that hold the engine key and the routers' control token, as [Security and access](../deploy/Kubernetes.md#security-and-access) describes |
 | Staged inputs | Site | The staged checkpoint on the model volume, and the deployment inputs in the `NarwhalFleet` |
 | Recovery | Site | Asking a stalled fleet to run again, stopping it before a change that reruns discovery, replacing a lost controller node, and deleting what a deleted fleet leaves, as [Recovery](../deploy/Kubernetes.md#recovery) describes |

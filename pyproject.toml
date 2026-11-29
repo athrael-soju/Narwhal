@@ -27,6 +27,8 @@ classifiers = [
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
   "Topic :: Scientific/Engineering :: Artificial Intelligence",
   "Topic :: System :: Distributed Computing",
 ]
@@ -40,8 +42,9 @@ dependencies = [
   "fastapi>=0.136.3",
   "httptools>=0.8.0",
   "httpx>=0.28.1",
-  # 1.0 moves to the httpx2 fork.
-  "lightkube>=0.22,<1",
+  # The Kubernetes API client speaks httpx2, the HTTP library lightkube 1.x runs on.
+  "httpx2>=2.16.2",
+  "lightkube>=1.0.2,<2",
   "msgpack>=1.2.2",
   "pydantic>=2.13.5",
   # Fleet files are YAML.

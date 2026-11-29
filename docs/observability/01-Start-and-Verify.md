@@ -84,8 +84,8 @@ Before it checks the listeners, the start command removes the containers of any 
 
 | Component                | Check                                                                                                                               |
 | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
-| Prometheus               | `/-/ready` answers and the build reports version `3.14.0`                                                                           |
-| Grafana                  | `/api/health` reports database `ok` and version `13.2.1`                                                                            |
+| Prometheus               | `/-/ready` answers and the build reports version `3.16.0`                                                                           |
+| Grafana                  | `/api/health` reports database `ok` and version `13.3.2`                                                                            |
 | Grafana datasource       | The `Prometheus` datasource points at the Prometheus listener                                                                       |
 | Dashboard                | `narwhal-router` loads from Grafana's `dashboard.grafana.app/v2beta1` API with its `router` selector defaulting to All (regex `.*`) |
 | Dashboard router queries | Every router-scoped query uses `instance=~"$router"`, with at least one present                                                     |

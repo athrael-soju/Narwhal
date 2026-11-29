@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from typing import ClassVar
 
-import httpx
+import httpx2
 
 from narwhal.deployment import kubernetes_objects, kubernetes_target
 from tests.deployment.kubernetes_cluster import (
@@ -1305,7 +1305,7 @@ class ValidationTests(StoreTest):
 class TransportTests(StoreTest):
     def setUp(self):
         super().setUp()
-        self.http = httpx.Client(
+        self.http = httpx2.Client(
             transport=self.store.transport(),
             base_url="https://kubernetes.stub",
             headers={"User-Agent": "narwhal-test/1"},
@@ -1340,13 +1340,13 @@ class TransportTests(StoreTest):
         self.assertEqual((listed["kind"], len(listed["items"])), ("ConfigMapList", 1))
         self.assertEqual(self.http.get("/api/v1/namespaces/other/configmaps/a").status_code, 404)
         self.assertEqual(self.http.get("/apis/example.com/v1/things").status_code, 404)
-        self.assertEqual(self.http.get("/version").json()["gitVersion"], "v1.31.0")
+        self.assertEqual(self.http.get("/version").json()["gitVersion"], "v1.37.3")
 
     def test_a_copied_transport_reaches_the_same_store(self):
         # lightkube deep-copies the transport it is given.
         transport = self.store.transport()
         self.assertIs(copy.deepcopy(transport), transport)
-        with httpx.Client(transport=copy.deepcopy(transport), base_url="https://stub") as client:
+        with httpx2.Client(transport=copy.deepcopy(transport), base_url="https://stub") as client:
             client.post(f"/api/v1/namespaces/{NS}/configmaps", json=config_map("a"))
         self.store.get(CONFIG_MAP, NS, "a")
 

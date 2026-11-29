@@ -24,16 +24,16 @@ from pathlib import Path
 # and of the binary in it.
 TOOLS = {
     "helm": {
-        "version": "v3.22.1",
+        "version": "v4.3.2",
         "url": "https://get.helm.sh/helm-{version}-linux-{arch}.tar.gz",
         "member": "linux-{arch}/helm",
         "sha256": {
-            "amd64": "896cf63684a42a723d61c980369d6e588330927deb13676ca0d85006dd6da0ea",
-            "arm64": "4c29e286b279d170fa048ddfc3e4e83dcd069ca9c52102766ba672d7149e694d",
+            "amd64": "d1c0278d46beab79582d7e50f5b3dc206944ba8e577cde618513fd07daa53983",
+            "arm64": "df31cb61680ef728f82c770e5280dd565617bee6b039d37e85c677288be4bbb0",
         },
         "binary_sha256": {
-            "amd64": "46aeab5e043f62d01f7c168823b392cabc1cea3807b67906296290483791be43",
-            "arm64": "2bd1b649ef89175bc0ae1e0fa7de7e0583a5b0401de9896b644b8acbcae1ba64",
+            "amd64": "876242ea89b1fc07692e179d9abdc47028979fb64b20d85448e85193c8b04931",
+            "arm64": "0a070741409d3ec702ae2732f15d2e148984fd48b9b5287b5143781f414e231f",
         },
     },
     "kubeconform": {
@@ -65,12 +65,12 @@ E2E_TOOLS = {
         },
     },
     "kubectl": {
-        "version": "v1.37.0",
+        "version": "v1.37.3",
         "url": "https://dl.k8s.io/release/{version}/bin/linux/{arch}/kubectl",
         "member": None,
         "binary_sha256": {
-            "amd64": "6129359f4e1f3848a5572ccb0b26cf28b8ca08cef38c95a765b2f64a2c961a2f",
-            "arm64": "922df28df248cc00a9e025f947704f1d1482de64ece54cfe57e61f19eaf1eef3",
+            "amd64": "9a1b55af2795b25dd288dbef62387db9b5530087ab918d28c6ad067f2e3cb07c",
+            "arm64": "da160b41491cc5c5e575d78bb665810fb900f70fad666d834094b24ec56d304f",
         },
     },
     # Installs Istio, the Gateway implementation of the gateway checks.
@@ -93,26 +93,26 @@ E2E_TOOLS = {
 # released as a plain binary, syft as an archive.
 RELEASE_TOOLS = {
     "cosign": {
-        "version": "v3.1.4",
+        "version": "v3.1.6",
         "url": "https://github.com/sigstore/cosign/releases/download/{version}/cosign-linux-{arch}",
         "member": None,
         "binary_sha256": {
-            "amd64": "424e2c97d0b45fd7a6b608a87f090f35633f4c23ece5f092d48bba11aaf4bbfa",
-            "arm64": "ade83b7aac62e131cacfe96d958948b2150cc9efec46a570a2649b8e27dedad2",
+            "amd64": "318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6",
+            "arm64": "bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334",
         },
     },
     "syft": {
-        "version": "v1.57.0",
+        "version": "v1.57.2",
         "url": "https://github.com/anchore/syft/releases/download/{version}/"
-        "syft_1.57.0_linux_{arch}.tar.gz",
+        "syft_1.57.2_linux_{arch}.tar.gz",
         "member": "syft",
         "sha256": {
-            "amd64": "9c077a7d43029b3b13e98a8db720661e700c4d58db6352153a06395ae4a2a704",
-            "arm64": "410cbfa0ae0f63246bc0057843760b1de2833cd23919e025e368fd7681308cdb",
+            "amd64": "ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b",
+            "arm64": "8efe605309c98798e1ee0cffdcf8c05ca26819b4cd44c0b03650f1e963e9bdb6",
         },
         "binary_sha256": {
-            "amd64": "103469021520fc36c94fe5d2139bb45506f520a8043c61b8dcb161053933ba9e",
-            "arm64": "16681d296eb9d4c89ffb9556609a8e4b31e370b3b7b4027829338c4190b254e5",
+            "amd64": "17cc40c1e40dbfdeb8c84b6d9928909bceb793f22e8a8023ef408625f1d96ec5",
+            "arm64": "2bbe674996bbe831dcc68fa50b0c5e68acd728c5d9da7cc68d88713a9ef6b748",
         },
     },
 }

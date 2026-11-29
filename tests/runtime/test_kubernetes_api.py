@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import httpx
+import httpx2
 
 from narwhal.runtime import kubernetes_api as k
 
@@ -29,12 +29,12 @@ def status(code, reason, message="refused"):
     """A Kubernetes `Status` failure response."""
     body = {"kind": "Status", "apiVersion": "v1", "status": "Failure"}
     body |= {"code": code, "reason": reason, "message": message}
-    return httpx.Response(code, json=body)
+    return httpx2.Response(code, json=body)
 
 
 def stream(*events):
     """A watch response holding one JSON event per line."""
-    return httpx.Response(200, content="\n".join(json.dumps(e) for e in events).encode())
+    return httpx2.Response(200, content="\n".join(json.dumps(e) for e in events).encode())
 
 
 def job(name, version):
@@ -64,7 +64,7 @@ class Rig:
             k.Connection(SERVER, NAMESPACE, token=token),
             field_manager=field_manager,
             backoff=backoff,
-            transport=httpx.MockTransport(record),
+            transport=httpx2.MockTransport(record),
             sleep=self.sleeps.append,
         )
 
@@ -81,7 +81,7 @@ class FakeLeases:
         if request.method == "GET":
             if name not in self.objects:
                 return status(404, "NotFound", f'leases "{name}" not found')
-            return httpx.Response(200, json=self.objects[name])
+            return httpx2.Response(200, json=self.objects[name])
         body = json.loads(request.content)
         name = name or body["metadata"]["name"]
         current = self.objects.get(name)
@@ -96,7 +96,7 @@ class FakeLeases:
         self.version += 1
         body["metadata"]["resourceVersion"] = str(self.version)
         self.objects[name] = body
-        return httpx.Response(201 if request.method == "POST" else 200, json=body)
+        return httpx2.Response(201 if request.method == "POST" else 200, json=body)
 
 
 def lease(holder, version=None):
@@ -110,11 +110,11 @@ class ListTests(unittest.TestCase):
     def test_a_list_reads_every_page_and_keeps_the_snapshot_version(self):
         def handler(request):
             if request.url.params.get("continue") == "page-2":
-                return httpx.Response(
+                return httpx2.Response(
                     200, json={"metadata": {"resourceVersion": "7"}, "items": [job("b", "6")]}
                 )
             meta = {"resourceVersion": "7", "continue": "page-2"}
-            return httpx.Response(200, json={"metadata": meta, "items": [job("a", "5")]})
+            return httpx2.Response(200, json={"metadata": meta, "items": [job("a", "5")]})
 
         rig = Rig(handler)
         listing = rig.client.list(k.JOB, labels={"app.kubernetes.io/name": "narwhal"})
@@ -131,12 +131,12 @@ class ListTests(unittest.TestCase):
     def test_an_expired_continue_token_lists_again_from_the_first_page(self):
         pages = iter(
             [
-                httpx.Response(
+                httpx2.Response(
                     200,
                     json={"metadata": {"resourceVersion": "7", "continue": "c"}, "items": []},
                 ),
                 status(410, "Expired", "the provided continue parameter is too old"),
-                httpx.Response(200, json={"metadata": {"resourceVersion": "9"}, "items": []}),
+                httpx2.Response(200, json={"metadata": {"resourceVersion": "9"}, "items": []}),
             ]
         )
         rig = Rig(lambda request: next(pages))
@@ -149,7 +149,7 @@ class ListTests(unittest.TestCase):
             if "continue" in request.url.params:
                 return status(410, "Expired")
             meta = {"resourceVersion": "7", "continue": "c"}
-            return httpx.Response(200, json={"metadata": meta, "items": []})
+            return httpx2.Response(200, json={"metadata": meta, "items": []})
 
         with self.assertRaises(k.Gone):
             Rig(handler).client.list(k.JOB)
@@ -246,7 +246,7 @@ class WatchTests(unittest.TestCase):
     def test_a_malformed_event_raises(self):
         for line in (b"not json", b'{"type": "ADDED"}', b'{"type": "WHAT", "object": {}}'):
             with self.subTest(line=line):
-                rig = Rig(lambda request, line=line: httpx.Response(200, content=line))
+                rig = Rig(lambda request, line=line: httpx2.Response(200, content=line))
                 with self.assertRaises(k.KubernetesError):
                     list(rig.client.watch(k.JOB, resource_version="7"))
 
@@ -268,7 +268,7 @@ class ScriptedApi:
 
 
 def listed(version, *items):
-    return httpx.Response(
+    return httpx2.Response(
         200, json={"metadata": {"resourceVersion": version}, "items": list(items)}
     )
 
@@ -558,7 +558,9 @@ class InformerTests(unittest.TestCase):
 
 class RetryTests(unittest.TestCase):
     def test_a_429_waits_for_its_retry_after(self):
-        replies = iter([httpx.Response(429, headers={"Retry-After": "3"}), status(404, "NotFound")])
+        replies = iter(
+            [httpx2.Response(429, headers={"Retry-After": "3"}), status(404, "NotFound")]
+        )
         rig = Rig(lambda request: next(replies))
 
         self.assertIsNone(rig.client.get(k.LEASE, "narwhal-controller"))
@@ -566,14 +568,14 @@ class RetryTests(unittest.TestCase):
 
     def test_a_retry_after_is_capped(self):
         replies = iter(
-            [httpx.Response(429, headers={"Retry-After": "600"}), status(404, "NotFound")]
+            [httpx2.Response(429, headers={"Retry-After": "600"}), status(404, "NotFound")]
         )
         rig = Rig(lambda request: next(replies))
         rig.client.get(k.LEASE, "narwhal-controller")
         self.assertEqual(rig.sleeps, [8.0])
 
     def test_5xx_backs_off_exponentially_then_gives_up_as_unavailable(self):
-        rig = Rig(lambda request: httpx.Response(503))
+        rig = Rig(lambda request: httpx2.Response(503))
 
         with self.assertRaises(k.Unavailable) as caught:
             rig.client.get(k.LEASE, "narwhal-controller")
@@ -583,7 +585,7 @@ class RetryTests(unittest.TestCase):
         self.assertEqual(rig.sleeps, [0.5, 1.0, 2.0, 4.0])
 
     def test_a_server_that_recovers_answers_the_same_call(self):
-        replies = iter([httpx.Response(502), httpx.Response(500), status(404, "NotFound")])
+        replies = iter([httpx2.Response(502), httpx2.Response(500), status(404, "NotFound")])
         rig = Rig(lambda request: next(replies))
         self.assertIsNone(rig.client.get(k.LEASE, "narwhal-controller"))
         self.assertEqual(rig.sleeps, [0.5, 1.0])
@@ -596,12 +598,12 @@ class RetryTests(unittest.TestCase):
 
     def test_a_json_patch_retries_a_429_but_not_a_5xx(self):
         operations = [{"op": "replace", "path": "/spec/x", "value": 1}]
-        rig = Rig(lambda request: httpx.Response(503))
+        rig = Rig(lambda request: httpx2.Response(503))
         with self.assertRaises(k.OutcomeUnknown):
             rig.client.patch(k.JOB, "a", operations)
         self.assertEqual(len(rig.requests), 1)
 
-        replies = iter([httpx.Response(429), httpx.Response(200, json=job("a", "2"))])
+        replies = iter([httpx2.Response(429), httpx2.Response(200, json=job("a", "2"))])
         rig = Rig(lambda request: next(replies))
         rig.client.patch(k.JOB, "a", operations)
         self.assertEqual(len(rig.requests), 2)
@@ -614,7 +616,7 @@ class RetryTests(unittest.TestCase):
             "apply": lambda c: c.apply(k.JOB, {"metadata": {"name": "a"}}),
         }
         # An etcd timeout is a 504 with Retry-After, after the write may have landed.
-        failures = (httpx.Response(500), httpx.Response(504, headers={"Retry-After": "1"}))
+        failures = (httpx2.Response(500), httpx2.Response(504, headers={"Retry-After": "1"}))
         for name, write in writes.items():
             for failure in failures:
                 with self.subTest(name, status=failure.status_code):
@@ -626,8 +628,8 @@ class RetryTests(unittest.TestCase):
             with self.subTest(name, status=429):
                 replies = iter(
                     [
-                        httpx.Response(429, headers={"Retry-After": "1"}),
-                        httpx.Response(200, json=lease("a", "2")),
+                        httpx2.Response(429, headers={"Retry-After": "1"}),
+                        httpx2.Response(200, json=lease("a", "2")),
                     ]
                 )
                 rig = Rig(lambda request, replies=replies: next(replies))
@@ -640,13 +642,13 @@ class RetryTests(unittest.TestCase):
             (lambda c: c.delete(k.JOB, "gate-1"), status(404, "NotFound")),
             (lambda c: c.replace(k.LEASE, lease("a", "1")), status(409, "Conflict")),
         ):
-            replies = iter([httpx.Response(500), second])
+            replies = iter([httpx2.Response(500), second])
             rig = Rig(lambda request, replies=replies: next(replies))
             with self.subTest(second.status_code), self.assertRaises(k.OutcomeUnknown):
                 write(rig.client)
 
     def test_a_request_that_never_connected_is_retried_for_any_verb(self):
-        replies = iter([httpx.ConnectError("refused"), httpx.Response(201, json=lease("a", "1"))])
+        replies = iter([httpx2.ConnectError("refused"), httpx2.Response(201, json=lease("a", "1"))])
 
         def handler(request):
             reply = next(replies)
@@ -660,7 +662,7 @@ class RetryTests(unittest.TestCase):
 
     def test_a_write_whose_reply_was_lost_is_not_retried(self):
         def handler(request):
-            raise httpx.ReadTimeout("no reply")
+            raise httpx2.ReadTimeout("no reply")
 
         rig = Rig(handler)
         with self.assertRaises(k.OutcomeUnknown):
@@ -729,9 +731,13 @@ class TokenTests(unittest.TestCase):
 
     def test_the_token_goes_only_to_the_api_server(self):
         transport = k._Transport(
-            httpx.MockTransport(self.handler), httpx.URL(SERVER), self.token, QUICK, lambda s: None
+            httpx2.MockTransport(self.handler),
+            httpx2.URL(SERVER),
+            self.token,
+            QUICK,
+            lambda s: None,
         )
-        with httpx.Client(transport=transport) as client:
+        with httpx2.Client(transport=transport) as client:
             client.get("https://elsewhere.example:443/", headers={"Authorization": "Bearer x"})
             client.get("http://10.96.0.1:443/")
             client.get(f"{SERVER}/api")
@@ -930,7 +936,7 @@ class InClusterTests(unittest.TestCase):
 
 class ApplyTests(unittest.TestCase):
     def setUp(self):
-        self.rig = Rig(lambda request: httpx.Response(200, json=job("a", "2")))
+        self.rig = Rig(lambda request: httpx2.Response(200, json=job("a", "2")))
 
     def test_an_apply_is_a_server_side_apply_as_the_named_field_manager(self):
         self.rig.client.apply(k.JOB, {"metadata": {"name": "a"}, "spec": {"parallelism": 1}})
@@ -987,7 +993,7 @@ class ApplyTests(unittest.TestCase):
 
 class DeleteTests(unittest.TestCase):
     def setUp(self):
-        self.rig = Rig(lambda request: httpx.Response(200, json={"kind": "Status"}))
+        self.rig = Rig(lambda request: httpx2.Response(200, json={"kind": "Status"}))
 
     def test_a_job_delete_propagates_in_the_background(self):
         self.assertTrue(self.rig.client.delete(k.JOB, "gate-1"))
@@ -1206,7 +1212,7 @@ class NameTests(unittest.TestCase):
 class LogTests(unittest.TestCase):
     def test_a_log_comes_back_byte_for_byte(self):
         content = b"line one\r\nline two\n\xff\xfe not utf-8\nno newline at the end"
-        rig = Rig(lambda request: httpx.Response(200, content=content))
+        rig = Rig(lambda request: httpx2.Response(200, content=content))
 
         self.assertEqual(rig.client.log("gate-1-abcde", container="gate"), content)
         request = rig.requests[0]
@@ -1215,7 +1221,7 @@ class LogTests(unittest.TestCase):
         self.assertEqual(request.url.params["limitBytes"], str(k.LOG_MAX_BYTES + 1))
 
     def test_a_log_past_its_bound_is_reported_not_cut(self):
-        rig = Rig(lambda request: httpx.Response(200, content=b"x" * 11))
+        rig = Rig(lambda request: httpx2.Response(200, content=b"x" * 11))
         self.assertEqual(rig.client.log("pod-a", limit_bytes=11), b"x" * 11)
         with self.assertRaises(k.LogTooLarge):
             rig.client.log("pod-a", limit_bytes=10)
@@ -1224,13 +1230,13 @@ class LogTests(unittest.TestCase):
     def test_the_bound_is_enforced_while_the_log_streams(self):
         pulled = []
 
-        class Endless(httpx.SyncByteStream):
+        class Endless(httpx2.SyncByteStream):
             def __iter__(self):
                 for _ in range(10_000):
                     pulled.append(4)
                     yield b"xxxx"
 
-        rig = Rig(lambda request: httpx.Response(200, stream=Endless()))
+        rig = Rig(lambda request: httpx2.Response(200, stream=Endless()))
         with self.assertRaises(k.LogTooLarge):
             rig.client.log("pod-a", limit_bytes=10)
         self.assertEqual(len(pulled), 3)
