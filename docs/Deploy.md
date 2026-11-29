@@ -238,7 +238,7 @@ To move a fleet that 0.13.0 deployed by hand onto `narwhal deploy`, follow [Upgr
 | Attestation sidecar | `sidecar-<n>.log` in the `sidecar-start` attempt directory on the engine host, which keeps the output of every automatic restart |
 | Router | `router.log` and the request journal `journal.jsonl` in the `router-start` attempt directory on the router host |
 | HAProxy | `docker logs narwhal-<run-id>-load-balancer` on the load balancer's host |
-| Prometheus and Grafana | `docker logs` of each container of the Compose project `observability` on the primary router's host |
+| Prometheus and Grafana | `docker logs` of each container of the Compose project `narwhal-observability-<fleet name>` on the primary router's host |
 
 The systemd journal records each start, stop and automatic restart of a unit, `narwhal-<run-id>-router.service` or `narwhal-<run-id>-sidecar-<n>.service`. Read it on the host with `journalctl --user -u <unit>`. The unit's own output goes to its log file, not the journal. The run ID is the run record's `run_id`.
 

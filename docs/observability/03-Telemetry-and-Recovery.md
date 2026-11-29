@@ -47,15 +47,16 @@ After a fix, rerun `make observe`. It returns once the [readiness contract](01-S
 
 ### Inspecting Compose services
 
-Every Compose command for the stack requires `NARWHAL_RENDERER_TOKEN`, which `make observe` stores in `runs/observability/renderer-token`. The stack's project directory is `runs/observability` under the directory `make observe` ran from.
+Every Compose command for the stack requires `NARWHAL_RENDERER_TOKEN`, which `make observe` stores in `runs/observability/renderer-token`. The stack's project directory is `runs/observability` under the directory `make observe` ran from, and its project is `narwhal-observability-<fleet name>`, as [Starting Prometheus and Grafana](01-Start-and-Verify.md#starting-prometheus-and-grafana) describes.
 
 From that directory, with `.venv` active, load the token, then query the services:
 
 ```bash
 export NARWHAL_RENDERER_TOKEN="$(cat runs/observability/renderer-token)"
 compose="$(python -c 'from narwhal.observability.stack.start import stack; print(stack.COMPOSE_FILE)')"
-docker compose --project-directory runs/observability -f "$compose" ps
-docker compose --project-directory runs/observability -f "$compose" logs prometheus grafana
+project=narwhal-observability-"${NARWHAL_FLEET_NAME:-default}"
+docker compose -p "$project" --project-directory runs/observability -f "$compose" ps
+docker compose -p "$project" --project-directory runs/observability -f "$compose" logs prometheus grafana
 ```
 
 ### Mount permission failures

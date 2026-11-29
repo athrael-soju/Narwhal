@@ -30,9 +30,10 @@ The dashboard opens at `http://127.0.0.1:13000/d/narwhal-router/narwhal-orchestr
 
 Grafana listens on `NARWHAL_GRAFANA_BIND_ADDRESS`, default `127.0.0.1`. Prometheus listens on `NARWHAL_PROMETHEUS_LISTEN_ADDRESS`, default `127.0.0.1:9090`.
 
-When another monitoring deployment shares the router host, run `make observe` with distinct loopback listeners:
+When another monitoring deployment shares the router host, run `make observe` from its own directory with its own fleet name, which names its Compose project, and distinct loopback listeners:
 
 ```bash
+NARWHAL_FLEET_NAME=second-fleet \
 NARWHAL_GRAFANA_BIND_ADDRESS=127.0.0.2 \
 NARWHAL_PROMETHEUS_LISTEN_ADDRESS=127.0.0.2:19090 \
 make observe

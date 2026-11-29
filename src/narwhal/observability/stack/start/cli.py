@@ -41,6 +41,7 @@ def start(
     """Check listeners, launch Compose and verify the resulting services."""
     services = configured_services(env)
     tools = tool_target(env)
+    stack.retire_others()
     check_listeners(services, stack)
     target_writer(contract, tools)
     stack.up()
@@ -126,7 +127,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         if problem := compose_problem():
             raise StartupError(problem)
-        start(os.environ, ComposeStack(env=os.environ), contract, timeout_s=args.ready_timeout)
+        stack = ComposeStack(env=os.environ, fleet=contract.fleet)
+        start(os.environ, stack, contract, timeout_s=args.ready_timeout)
     except subprocess.CalledProcessError as exc:
         detail = (exc.stderr or exc.stdout or str(exc)).strip()
         print(f"observability startup failed: {detail}", file=sys.stderr)

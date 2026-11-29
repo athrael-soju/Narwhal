@@ -213,6 +213,8 @@ class Fleet:
         self.measured: list[str] = []
         self.monitoring_up = False
         self.monitoring_command = ""
+        # The script that listed the monitoring stack's containers.
+        self.monitoring_listing = ""
         # What `docker compose version` reports missing on every host, or None.
         self.compose_problem: str | None = None
         self.overhead_problem: str | None = None
@@ -946,6 +948,7 @@ class _SSH:
             return fleet.lease.run(operation, script)
         if operation == "read the monitoring containers":
             if "docker ps" in script:
+                fleet.monitoring_listing = script
                 return "p1 prometheus\ng1 grafana\nr1 renderer"
             return "true\ntrue\ntrue" if fleet.monitoring_up else ""
         if operation == "remove the monitoring containers":
