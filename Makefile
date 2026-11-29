@@ -6,6 +6,13 @@ VENV_PYTHON ?= .venv/bin/python
 # A VENV_PYTHON override disables automatic `.venv` creation.
 BOOTSTRAP := $(filter .venv/bin/python,$(VENV_PYTHON))
 
+# A venv that `uv venv` made has no pip, so uv installs into it.
+venv_install = if $(VENV_PYTHON) -m pip --version >/dev/null 2>&1; then \
+	  $(VENV_PYTHON) -m pip install $(1); \
+	else \
+	  uv pip install --python $(VENV_PYTHON) $(1); \
+	fi
+
 TEST_ARGS ?=
 DOCS_PORT ?= 8000
 
@@ -22,7 +29,7 @@ DOCS_PORT ?= 8000
 setup: .venv/bin/python
 
 sync: $(BOOTSTRAP)
-	$(VENV_PYTHON) -m pip install -e '.[dev]' -c constraints-dev.txt
+	$(call venv_install,-e '.[dev]' -c constraints-dev.txt)
 
 help:
 	@printf '%s\n' \
@@ -103,7 +110,7 @@ boundary:
 check: publication versions boundary lint format types unit links
 
 docs-setup: $(BOOTSTRAP)
-	$(VENV_PYTHON) -m pip install -e '.[docs]' -c constraints-dev.txt
+	$(call venv_install,-e '.[docs]' -c constraints-dev.txt)
 
 docs-serve: $(BOOTSTRAP)
 	$(VENV_PYTHON) -m mkdocs serve --dev-addr 127.0.0.1:$(DOCS_PORT)

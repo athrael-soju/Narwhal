@@ -46,6 +46,8 @@ To use an existing virtual environment, set `VENV_PYTHON`. It applies to `make s
 make sync VENV_PYTHON=/path/to/venv/bin/python
 ```
 
+A venv made with `uv venv` has no pip, so `make sync` and `make docs-setup` install into it with `uv pip install`, which needs `uv` on `PATH`.
+
 These targets run the checks:
 
 | Command                    | Action                                                                                                                                         |
