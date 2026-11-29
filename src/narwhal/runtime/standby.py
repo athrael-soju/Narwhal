@@ -366,7 +366,7 @@ async def _shadow(
                     # Shadowing resumed, so the standby can take over again.
                     router.failover_blocked = transient = ""
                 with contextlib.suppress(OSError):
-                    handoff_state.write(router.cfg.state_path, doc)
+                    await handoff_state.publish(router, doc)
 
             if misses >= takeover_after:
                 fresh_handoff = _fresh(doc, max_handoff_age_s)

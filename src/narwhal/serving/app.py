@@ -363,7 +363,7 @@ def create_app(
             # Only a router still holding the lease after cleanup writes the final handoff.
             if persist_final_state and (lease is None or lease.valid()):
                 with contextlib.suppress(OSError):
-                    handoff_state.write(cfg.state_path, handoff_state.snapshot(router))
+                    handoff_state.save(router, handoff_state.snapshot(router))
             if lease is not None:
                 await asyncio.to_thread(lease.release)
             journal.close()
@@ -379,7 +379,7 @@ def create_app(
         router.standby = True
         router.failover_blocked = "shutting down"
         with contextlib.suppress(OSError):
-            handoff_state.write(cfg.state_path, handoff_state.snapshot(router))
+            handoff_state.save(router, handoff_state.snapshot(router))
         # Off the event loop: the drain's open streams keep running while the store answers.
         await asyncio.to_thread(lease.release)
         log.info("released the lease at epoch %d for shutdown", router.lease_epoch)

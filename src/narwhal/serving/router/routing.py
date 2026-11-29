@@ -67,6 +67,7 @@ from .verification import SuspectVerifier
 
 if TYPE_CHECKING:
     from ...runtime.lease import RouterLease
+    from ...runtime.state import HandoffWriter
 
 log = logging.getLogger("narwhal.router")
 
@@ -106,6 +107,8 @@ class NarwhalRouter:
         # starts it again as the standby.
         self.lease_lost = False
         self.exit_status = 0
+        # Orders the handoffs the router writes from its event loop and worker threads.
+        self.handoff_writer: HandoffWriter | None = None
         self._failover_blocked = ""
         self._lifecycle_blocked = ""
         self.first_token_calibration = CalibrationCheck("uncalibrated")
