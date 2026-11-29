@@ -79,7 +79,7 @@ Set `spec.slo.ttftS` and `spec.slo.tpotS`, which `fleet-limits` writes as `slo.t
 
 ### Reusing or repeating profiles
 
-A run profiles every engine again when the profiling inputs or an engine's attested binding digest change, as the [rerun table](../Deploy.md#rerunning-after-a-change) lists. On a fleet in service, re-profile only the engines the `profile` gate of preflight names, with the same sweep options, and merge the new store into the current `profiles.path` store:
+A run profiles every engine again when the profiling inputs or an engine's attested binding digest change, as the [rerun table](../Deploy.md#rerunning-after-a-change) lists. A new run directory profiles and calibrates too, unless `--reuse-from` names an earlier run whose evidence still matches, as [Reusing profiles and calibration](../Deploy.md#reusing-profiles-and-calibration) describes. On a fleet in service, re-profile only the engines the `profile` gate of preflight names, with the same sweep options, and merge the new store into the current `profiles.path` store:
 
 ```bash
 .venv/bin/narwhal-profile \

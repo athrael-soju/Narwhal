@@ -11,7 +11,7 @@ metadata:
     helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
   annotations:
     "helm.sh/resource-policy": "keep"
-    "narwhal.example.com/schema-sha256": "158ed0ec45541458f1dcb878b38e859e333778845915b4322e46c799a4d270bd"
+    "narwhal.example.com/schema-sha256": "90e975a062d32e25a95fca146722242dd71269e1e3a80f7f9a085986cce7e39c"
 spec:
   group: "narwhal.example.com"
   names:
@@ -1487,6 +1487,11 @@ spec:
                   minimum: 1
                   maximum: 16
                   default: 3
+                reuseFrom:
+                  type: "string"
+                  description: "The fleet UID of an earlier run directory of the namespace, from status.previousRuns, whose profiles and calibration a pass copies while every input they depend on matches. Pruning keeps that directory"
+                  maxLength: 36
+                  pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
               required:
                 - "engines"
                 - "slo"

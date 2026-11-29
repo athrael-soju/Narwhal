@@ -220,10 +220,11 @@ The **Deployment** row reads the status of the last `narwhal deploy run`, or on 
 | --- | --- |
 | **Stages not passed** | Stage instances of the last run that did not pass, red from 1. A fleet stuck on a failed stage keeps this red until a run passes |
 | **Stage table** | Each of those stage instances with its state: `failed`, `timeout`, `cancelled`, `interrupted`, `invalidated` or `running` |
-| **Deployment age** | Time since the last run that passed every stage, since preflight last qualified the fleet, and since the engines were profiled and the first-token deadline calibrated |
+| **Deployment age** | Time since the last run that passed every stage, since preflight last qualified the fleet, and since the engines were profiled and the first-token deadline calibrated. Profiles and a calibration a run [reused from an earlier run](../Deploy.md#reusing-profiles-and-calibration) keep the time that run measured them |
 | **Fabric edges** | Each directed edge's bandwidth from fabric qualification, against the bandwidth its sources' KV handoffs need |
 | **Engine attestation** | Each engine's attested binding digest. A new digest means the engine was attested again |
 | **Supervisor restarts** | How often systemd restarted each router and attestation sidecar, and on Kubernetes the kubelet restart count of each engine pod container |
+| **Reused evidence** | Each stage instance whose evidence the run copied from an earlier run instead of measuring it again, with that run's ID |
 
 Each panel reads the router whose status has the newest `narwhal_deployment_updated_timestamp_seconds`, so a router that missed the last upload and still exports the run before does not show. Both routers of a pair normally export the same status, and each panel takes the maximum over them and counts each series once. The row stays empty for routers that `narwhal deploy` did not start, which have no status to export.
 

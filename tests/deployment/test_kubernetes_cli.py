@@ -163,6 +163,23 @@ class BuildTests(unittest.TestCase):
         for name in ssh_only:
             self.assertIsNone(kubernetes_target.fact_of(name), name)
 
+    def test_reuse_from_names_an_earlier_fleet_in_the_spec(self):
+        env = workstation_env(fleet_fixtures.fleet())
+        uid = "0f5c7f0e-7d1a-4f0a-9a43-1b2c3d4e5f60"
+        fleet = fleet_fixtures.fleet()
+        built = kubernetes_cli.prepare(fleet, env, reuse_from=uid)
+        self.assertEqual(built.fleet["spec"]["reuseFrom"], uid)
+        self.assertNotIn("reuseFrom", kubernetes_cli.prepare(fleet, env).fleet["spec"])
+        with self.assertRaises(InputError) as caught:
+            kubernetes_cli.prepare(fleet, env, reuse_from="runs/deploy/first")
+        self.assertIn("name an earlier fleet's UID", "\n".join(caught.exception.problems))
+        # A fleet file that names an earlier fleet keeps it, and refuses a flag naming another.
+        named = built.fleet
+        self.assertEqual(kubernetes_cli.prepare(named, env).fleet["spec"]["reuseFrom"], uid)
+        with self.assertRaises(InputError) as caught:
+            kubernetes_cli.prepare(named, env, reuse_from="1f5c7f0e-7d1a-4f0a-9a43-1b2c3d4e5f60")
+        self.assertIn("differs from the fleet file's", "\n".join(caught.exception.problems))
+
     def test_build_names_every_input_a_fleet_cannot_hold(self):
         env = workstation_env(fleet_fixtures.fleet())
         for name in (fleet_resource.HAPROXY_IMAGE_ENV, "NARWHAL_TTFT_S"):

@@ -48,6 +48,11 @@ class Stage:
 
     With `capability`, the stage runs only for the instances the topology names as having it,
     such as the engines whose backend captures a cache layout.
+
+    With `reusable`, a new run directory may copy the stage's evidence from an earlier run
+    instead of running it, when every digest that reruns the stage matches that run's. A stage
+    that proves the live fleet, such as a fabric measurement or an attestation, is never
+    reusable, and a reusable stage produces no live fact.
     """
 
     name: str
@@ -57,6 +62,7 @@ class Stage:
     after: tuple[str, ...] = ()
     produces: tuple[str, ...] = ()
     capability: str | None = None
+    reusable: bool = False
 
 
 @dataclass(frozen=True)
@@ -84,6 +90,9 @@ class Fact:
     An input comes from the run's inputs. A product is a value its producing stage returns.
     A live product is also observed again on every run, because it can change with no stage
     running, such as a process identity or a network route.
+
+    A `per_run` input names the run itself, such as a Kubernetes fleet's uid, rather than
+    anything a stage measures, so reusing an earlier run's evidence leaves it out.
     """
 
     name: str
@@ -92,6 +101,7 @@ class Fact:
     change: str
     digest: str
     reruns: tuple[Rerun, ...]
+    per_run: bool = False
 
 
 class StageGraph:
@@ -182,24 +192,29 @@ class StageGraph:
 
         `capabilities` names, for each stage capability, where the stage runs, such as the
         backends that have it. `docs` is the page's relative path to `docs/`, which the gate
-        section links start from.
+        section links start from. A graph with a reusable stage adds a `Reusable` column.
         """
         used = {stage.capability for stage in self.stages.values() if stage.capability}
         if missing := sorted(name for name in used if name not in capabilities):
             raise ValueError(f"no description for capabilities: {', '.join(missing)}")
+        reuse = any(stage.reusable for stage in self.stages.values())
         lines = [
-            "| Stage | Runs | After | Gate section |",
-            "| --- | --- | --- | --- |",
+            "| Stage | Runs | After |" + (" Reusable |" if reuse else "") + " Gate section |",
+            "| --- | --- | --- |" + (" --- |" if reuse else "") + " --- |",
         ]
         for stage in self.stages.values():
             after = ", ".join(f"`{name}`" for name in stage.after)
             runs = self.scopes[stage.scope].meaning + self._where(stage.name, ", ", capabilities)
+            reusable = (" Yes |" if stage.reusable else " No |") if reuse else ""
             lines.append(
-                f"| `{stage.name}` | {runs} | {after} | [{stage.section}]({docs}{stage.page}) |"
+                f"| `{stage.name}` | {runs} | {after} |{reusable} "
+                f"[{stage.section}]({docs}{stage.page}) |"
             )
         lines += ["", "| Change | Recorded as | Reruns |", "| --- | --- | --- |"]
         for fact in self.facts.values():
             recorded = fact.digest + (", checked live on every run" if fact.kind == LIVE else "")
+            if fact.per_run and reuse:
+                recorded += ". It names the run, so reuse from an earlier run leaves it out"
             reruns = self._reruns_text(fact, capabilities)
             lines.append(f"| {fact.change} | {recorded} | {reruns} |")
         return "\n".join(lines) + "\n"
@@ -263,6 +278,11 @@ class StageGraph:
                 raise ValueError(f"stage {stage.name} produces {product} outside its scope")
             if product in self._producers:
                 raise ValueError(f"fact {product} has two producing stages")
+            if stage.reusable and self.facts[product].kind == LIVE:
+                raise ValueError(
+                    f"stage {stage.name} is reusable and produces live fact {product}, which "
+                    "only its own run can observe"
+                )
             self._producers[product] = stage.name
 
     def _validate_fact(self, fact: Fact) -> None:
@@ -274,6 +294,8 @@ class StageGraph:
             raise ValueError(f"fact {fact.name} has unknown scope {fact.scope}")
         if fact.kind == INPUT and not self.scopes[fact.scope].single:
             raise ValueError(f"input {fact.name} must belong to a single scope")
+        if fact.per_run and fact.kind != INPUT:
+            raise ValueError(f"fact {fact.name} is per run, which only an input can be")
         if fact.kind != INPUT and fact.name not in self._producers:
             raise ValueError(f"fact {fact.name} has no producing stage")
         if not fact.reruns:

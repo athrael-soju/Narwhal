@@ -2459,6 +2459,12 @@
           "minimum": 1,
           "maximum": 16,
           "default": 3
+        },
+        "reuseFrom": {
+          "type": "string",
+          "description": "The fleet UID of an earlier run directory of the namespace, from status.previousRuns, whose profiles and calibration a pass copies while every input they depend on matches. Pruning keeps that directory",
+          "maxLength": 36,
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
         }
       },
       "required": [

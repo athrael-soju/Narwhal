@@ -1008,6 +1008,7 @@ class DiscoveryTests(unittest.TestCase):
             topology / "0/properties": "drm_render_minor 0\nlocation_id 0\n",
             topology / "1/properties": "drm_render_minor 129\nlocation_id 4096\n",
             topology / "2/properties": "drm_render_minor 128\nlocation_id 2048\n",
+            Path("/sys/module/amdgpu/version"): "6.0.0\n",
         }
 
         def run(args, **kwargs):
@@ -1023,6 +1024,7 @@ class DiscoveryTests(unittest.TestCase):
                     "Agent 1\nDevice Type: CPU\n"
                     "Agent 2\nDevice Type: GPU\nMarketing Name: test GPU\nBDFID: 2048\n"
                     "Agent 3\nDevice Type: GPU\nMarketing Name: test GPU\nBDFID: 4096\n"
+                    "Runtime Version:         1.4\n"
                 )
             elif args[0] == "ip":
                 output = '[{"ifname":"fabric0"}]'
@@ -1055,6 +1057,10 @@ class DiscoveryTests(unittest.TestCase):
         self.assertTrue(result["conv_state_layers"])
         self.assertFalse(result["multimodal"])
         self.assertEqual(result["image_environment"], {"VLLM_ROCM_USE_AITER": "1"})
+        self.assertEqual(
+            result["drivers"],
+            {"gpu_driver": "6.0.0", "compute_driver": "rocm 1.4", "hca_firmware": {}},
+        )
         self.assertEqual(
             [g["device"] for g in result["gpus"]],
             [

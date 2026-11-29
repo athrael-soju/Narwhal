@@ -127,6 +127,7 @@ def full_fleet() -> dict:
             node = node.setdefault(router_settings.camel(part), {})
         node[router_settings.camel(setting.path[-1])] = setting.default
     spec["ssh"] = ssh_section(full=True)
+    spec["reuseFrom"] = "0f5c7f0e-7d1a-4f0a-9a43-1b2c3d4e5f60"
     return document
 
 

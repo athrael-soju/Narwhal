@@ -132,3 +132,48 @@ def hca_inventory() -> "list[dict]":
                 }
             )
     return ports
+
+
+def driver_identity(
+    command: "Callable[[list[str]], str]", infiniband: str = "/sys/class/infiniband"
+) -> "dict":
+    """Return the versions under the host's GPUs and RDMA HCAs, which a driver or firmware
+    upgrade changes along with how they perform.
+
+    `gpu_driver` is the kernel driver: the NVIDIA driver version `nvidia-smi` reports for every
+    GPU, or the amdgpu module's version, or the kernel release for the amdgpu the kernel
+    builds in. `compute_driver` is the CUDA version that NVIDIA driver supports, or the ROCm
+    runtime version `rocminfo` reports. `hca_firmware` maps each RDMA HCA to the firmware
+    version sysfs gives, as `ibstat` shows it. An empty string is a version the host does not
+    report. `command` runs an argument list and returns its stdout, raising when it fails, and
+    `infiniband` is the sysfs folder that lists the HCAs.
+
+    Discovery runs this function's source on engine hosts with the host's Python, so it imports
+    only the standard library, inside the function.
+    """
+    import os
+    import re
+    from pathlib import Path
+
+    def read(path: Path) -> str:
+        try:
+            return path.read_text().strip()
+        except OSError:
+            return ""
+
+    if Path("/dev/kfd").exists():
+        gpu = read(Path("/sys/module/amdgpu/version")) or "kernel " + os.uname().release
+        found = re.search(r"(?m)^\s*Runtime Version:\s*(\S+)", command(["rocminfo"]))
+        compute = "rocm " + found[1] if found else ""
+    else:
+        rows = command(["nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"])
+        gpu = ",".join(sorted({row.strip() for row in rows.splitlines() if row.strip()}))
+        found = re.search(r"CUDA Version:\s*([0-9][0-9.]*)", command(["nvidia-smi"]))
+        compute = "cuda " + found[1] if found else ""
+    root = Path(infiniband)
+    devices = sorted(root.iterdir()) if root.is_dir() else []
+    return {
+        "gpu_driver": gpu,
+        "compute_driver": compute,
+        "hca_firmware": {device.name: read(device / "fw_ver") for device in devices},
+    }

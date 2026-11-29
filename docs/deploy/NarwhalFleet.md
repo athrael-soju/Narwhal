@@ -407,6 +407,7 @@ Target names which target reads a field: SSH hosts, Kubernetes, or both. A field
 | `spec.until` | string | Kubernetes |  | The last stage to run; every stage by default. One of `access`, `model`, `discover`, `engine-prepare`, `install`, `engine-start`, `engine-check`, `cache-capture`, `transfer-measure`, `cache-groups`, `fabric-budget`, `fabric-edge`, `attest-capture`, `sidecar-start`, `sidecar-verify`, `finalize-fleet`, `profile`, `calibrate`, `fleet-limits`, `preflight`, `router-start`. |
 | `spec.stopped` | boolean | Kubernetes |  | Stop the routers, HAProxy, engines and Jobs, keeping the volumes. Default `false`. |
 | `spec.retainRuns` | integer | Kubernetes |  | Run directories kept, the current one included. From 1 to 16. Default `3`. |
+| `spec.reuseFrom` | string | Both |  | The fleet UID of an earlier run directory of the namespace, from status.previousRuns, whose profiles and calibration a pass copies while every input they depend on matches. Pruning keeps that directory. At most 36 characters. |
 
 ### Status
 

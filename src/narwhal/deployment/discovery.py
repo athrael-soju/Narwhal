@@ -19,7 +19,7 @@ from ..types import RoleModel
 from .engine_launch import load_launches
 from .hosts import SSH, Host, load_hosts, parallel, write_private
 from .launch_engine import checkpoint as checkpoint_manifest
-from .launch_engine.accelerators import gpu_inventory
+from .launch_engine.accelerators import driver_identity, gpu_inventory
 from .launch_engine.backend import ModelFormats, engine_backend
 from .launch_engine.plan import conv_state_layers, model_context_length
 from .role_env import select_values, write_environment
@@ -29,6 +29,7 @@ PROBE = (
     inspect.getsource(conv_state_layers)
     + inspect.getsource(model_context_length)
     + inspect.getsource(gpu_inventory)
+    + inspect.getsource(driver_identity)
     + r'''
 import hashlib, json, re, subprocess, sys
 from pathlib import Path
@@ -120,6 +121,7 @@ print(
             "runtime": runtime,
             "gpus": gpus,
             "common_devices": common_devices,
+            "drivers": driver_identity(command),
             "interfaces": interfaces,
             "image_environment": environment,
         }

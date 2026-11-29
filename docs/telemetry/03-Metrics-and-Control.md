@@ -40,7 +40,7 @@ The router exports these series on `/metrics`, grouped by area:
 | Latency | `narwhal_slo_seconds`, `narwhal_ttft_seconds`, `narwhal_tpot_seconds`, `narwhal_seat_seconds` |
 | Lifecycle | `narwhal_engine_draining`, `narwhal_engine_leaving`, `narwhal_engine_ready_to_stop`, `narwhal_engine_lifecycle_state` |
 | Membership | `narwhal_membership_generation`, `narwhal_engine_joins_total`, `narwhal_engine_leaves_total` |
-| Deployment | `narwhal_deployment_info`, `narwhal_deployment_stage_state`, `narwhal_deployment_updated_timestamp_seconds`, `narwhal_deployment_last_passed_timestamp_seconds`, `narwhal_deployment_qualified_timestamp_seconds`, `narwhal_deployment_profiled_timestamp_seconds`, `narwhal_deployment_calibrated_timestamp_seconds`, `narwhal_fabric_edge_measured_gbps`, `narwhal_fabric_edge_budget_gbps`, `narwhal_engine_attestation_generation_info`, `narwhal_engine_attested_timestamp_seconds`, `narwhal_deployment_engine_node_ready` |
+| Deployment | `narwhal_deployment_info`, `narwhal_deployment_stage_state`, `narwhal_deployment_stage_reused_info`, `narwhal_deployment_updated_timestamp_seconds`, `narwhal_deployment_last_passed_timestamp_seconds`, `narwhal_deployment_qualified_timestamp_seconds`, `narwhal_deployment_profiled_timestamp_seconds`, `narwhal_deployment_calibrated_timestamp_seconds`, `narwhal_fabric_edge_measured_gbps`, `narwhal_fabric_edge_budget_gbps`, `narwhal_engine_attestation_generation_info`, `narwhal_engine_attested_timestamp_seconds`, `narwhal_deployment_engine_node_ready` |
 | Supervision | `narwhal_supervisor_restarts` |
 
 `narwhal_engine_requests_total` counts the requests the router has sent to each engine since the router started or the engine joined, including its verification, readmission and peer release probes. A joining engine's count starts at 0 when the join adds it to the membership, after its join checks. A join's fabric check counts toward each member it pairs with.
@@ -66,9 +66,10 @@ A router started with `--deployment-status PATH` exports the [deployment status]
 | --- | --- | --- |
 | `narwhal_deployment_info` | `run_id`, `target` | 1 for the run that wrote the status |
 | `narwhal_deployment_stage_state` | `stage`, `stage_instance`, `state` | 1 for the state of each stage instance of that run |
+| `narwhal_deployment_stage_reused_info` | `stage`, `stage_instance`, `source_run_id` | 1 for each stage instance of that run whose evidence it [reused](../Deploy.md#reusing-profiles-and-calibration) from the earlier run `source_run_id`. Its `state` is `passed` |
 | `narwhal_deployment_updated_timestamp_seconds` | | When a stage of that run last ended |
 | `narwhal_deployment_last_passed_timestamp_seconds` | | When a run last passed every stage, carried across later runs that failed |
-| `narwhal_deployment_qualified_timestamp_seconds`, `narwhal_deployment_profiled_timestamp_seconds`, `narwhal_deployment_calibrated_timestamp_seconds` | | When `preflight`, `profile` and `calibrate` last passed |
+| `narwhal_deployment_qualified_timestamp_seconds`, `narwhal_deployment_profiled_timestamp_seconds`, `narwhal_deployment_calibrated_timestamp_seconds` | | When `preflight`, `profile` and `calibrate` last passed. For a reused `profile` or `calibrate`, when the earlier run measured it |
 | `narwhal_fabric_edge_measured_gbps`, `narwhal_fabric_edge_budget_gbps` | `edge` | The lowest bandwidth fabric qualification measured on the edge, and the highest that one of its KV handoffs needs, in Gbit/s |
 | `narwhal_engine_attestation_generation_info` | `iid`, `generation` | 1 for the binding digest of each engine's attestation |
 | `narwhal_engine_attested_timestamp_seconds` | `iid` | When the attestation was captured |

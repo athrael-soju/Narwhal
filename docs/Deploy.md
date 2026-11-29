@@ -109,38 +109,38 @@ An engine whose container stopped or restarted also spends its launch directory,
 
 <!-- Generated from src/narwhal/deployment/deploy_graph.py by tools/maintenance/stage_graph_doc.py. Edit the graph, then run the tool. -->
 
-| Stage | Runs | After | Gate section |
-| --- | --- | --- | --- |
-| `access` | Once for each host in the inventory |  | [Running discovery and access checks](deploy/01-Discover.md#running-discovery-and-access-checks) |
-| `model` | Once per run, on the management workstation, on runs with a model source | `access` | [Fetching the checkpoint](deploy/01-Discover.md#fetching-the-checkpoint) |
-| `discover` | Once per run, on the management workstation | `access`, `model` | [Running discovery and access checks](deploy/01-Discover.md#running-discovery-and-access-checks) |
-| `package` | Once per run, on the management workstation | `discover` | [Building the deployment package](deploy/02-Install.md#building-the-deployment-package) |
-| `install` | Once for each host in the inventory | `package` | [Installing Narwhal on each host](deploy/02-Install.md#installing-narwhal-on-each-host) |
-| `engine-inspect` | Once for each engine role, on its engine host | `install` | [Inspecting every engine host](deploy/03-Validate-Engines.md#inspecting-every-engine-host) |
-| `engine-prepare` | Once for each engine role, on its engine host | `engine-inspect` | [Preparing, checking, and starting each engine](deploy/03-Validate-Engines.md#preparing-checking-and-starting-each-engine) |
-| `engine-check` | Once for each engine role, on its engine host | `engine-prepare` | [Preparing, checking, and starting each engine](deploy/03-Validate-Engines.md#preparing-checking-and-starting-each-engine) |
-| `engine-start` | Once for each engine role, on its engine host | `engine-check` | [Preparing, checking, and starting each engine](deploy/03-Validate-Engines.md#preparing-checking-and-starting-each-engine) |
-| `engine-probe` | Once for each engine role, on its engine host | `engine-start` | [Proving the live HTTP process](deploy/03-Validate-Engines.md#proving-the-live-http-process) |
-| `cache-capture` | Once for each engine role, on its engine host, on TensorRT-LLM or vLLM | `engine-probe` | [Capturing the live cache layout](deploy/03-Validate-Engines.md#capturing-the-live-cache-layout) |
-| `transfer-measure` | Once for each engine role, on its engine host, on SGLang | `engine-probe` | [Measuring KV handoffs](deploy/04-Qualify-Fabric.md#measuring-kv-handoffs) |
-| `cache-groups` | Once per run, on the management workstation | `discover`, `cache-capture`, `transfer-measure` | [Deriving cache-equivalence groups](deploy/03-Validate-Engines.md#deriving-cache-equivalence-groups) |
-| `fabric-budget` | Once for each cache-equivalence group | `cache-groups` | [Building the source budget](deploy/04-Qualify-Fabric.md#building-the-source-budget) |
-| `fabric-edge` | Once for each directed edge between engine hosts | `fabric-budget` | [Binding each sample to a directed route](deploy/04-Qualify-Fabric.md#binding-each-sample-to-a-directed-route) |
-| `fleet-inventory` | Once for each router host | `install` | [Checking the router inventory](deploy/05-Attest.md#checking-the-router-inventory) |
-| `attest-capture` | Once for each engine role, on its engine host | `fabric-edge`, `fleet-inventory` | [Capturing the attestation](deploy/05-Attest.md#capturing-the-attestation) |
-| `sidecar-start` | Once for each engine role, on its engine host | `attest-capture` | [Starting the sidecar](deploy/05-Attest.md#starting-the-sidecar) |
-| `sidecar-verify` | Once for each engine role, on its engine host | `sidecar-start` | [Verifying the sidecar](deploy/05-Attest.md#verifying-the-sidecar) |
-| `finalize-fleet` | Once for each router host | `sidecar-verify` | [Finalizing the fleet contract](deploy/05-Attest.md#finalizing-the-fleet-contract) |
-| `profile` | Once per run, on the management workstation | `finalize-fleet` | [Profiling idle engines](deploy/06-Profile-and-Preflight.md#profiling-idle-engines) |
-| `calibrate` | Once per run, on the management workstation | `profile` | [Calibrating the first-token deadline](deploy/06-Profile-and-Preflight.md#calibrating-the-first-token-deadline) |
-| `fleet-limits` | Once per run, on the management workstation | `calibrate` | [Reusing or repeating the calibration](deploy/06-Profile-and-Preflight.md#reusing-or-repeating-the-calibration) |
-| `preflight` | Once for each router host | `fleet-limits` | [Running preflight](deploy/06-Profile-and-Preflight.md#running-preflight) |
-| `lease-check` | Once per run, on the management workstation, on router pairs on a lease file | `install` | [Checking the shared lease path](deploy/07-Serve-and-Measure.md#checking-the-shared-lease-path) |
-| `witness-start` | Once per run, on the management workstation, on router pairs that elect through a witness | `install` | [Starting the lease witness](deploy/07-Serve-and-Measure.md#starting-the-lease-witness) |
-| `router-start` | Once for each router host | `preflight`, `lease-check`, `witness-start` | [Starting the router pair](deploy/07-Serve-and-Measure.md#starting-the-router-pair) |
-| `load-balancer` | Once per run, on the management workstation, on fleets with a standby router | `router-start` | [Starting the load balancer](deploy/07-Serve-and-Measure.md#starting-the-load-balancer) |
-| `monitoring` | Once per run, on the management workstation | `load-balancer` | [Starting the monitoring stack](deploy/07-Serve-and-Measure.md#starting-the-monitoring-stack) |
-| `trial` | Once per run, on the management workstation | `monitoring` | [Running the initial capacity trial](deploy/07-Serve-and-Measure.md#running-the-initial-capacity-trial) |
+| Stage | Runs | After | Reusable | Gate section |
+| --- | --- | --- | --- | --- |
+| `access` | Once for each host in the inventory |  | No | [Running discovery and access checks](deploy/01-Discover.md#running-discovery-and-access-checks) |
+| `model` | Once per run, on the management workstation, on runs with a model source | `access` | No | [Fetching the checkpoint](deploy/01-Discover.md#fetching-the-checkpoint) |
+| `discover` | Once per run, on the management workstation | `access`, `model` | No | [Running discovery and access checks](deploy/01-Discover.md#running-discovery-and-access-checks) |
+| `package` | Once per run, on the management workstation | `discover` | No | [Building the deployment package](deploy/02-Install.md#building-the-deployment-package) |
+| `install` | Once for each host in the inventory | `package` | No | [Installing Narwhal on each host](deploy/02-Install.md#installing-narwhal-on-each-host) |
+| `engine-inspect` | Once for each engine role, on its engine host | `install` | No | [Inspecting every engine host](deploy/03-Validate-Engines.md#inspecting-every-engine-host) |
+| `engine-prepare` | Once for each engine role, on its engine host | `engine-inspect` | No | [Preparing, checking, and starting each engine](deploy/03-Validate-Engines.md#preparing-checking-and-starting-each-engine) |
+| `engine-check` | Once for each engine role, on its engine host | `engine-prepare` | No | [Preparing, checking, and starting each engine](deploy/03-Validate-Engines.md#preparing-checking-and-starting-each-engine) |
+| `engine-start` | Once for each engine role, on its engine host | `engine-check` | No | [Preparing, checking, and starting each engine](deploy/03-Validate-Engines.md#preparing-checking-and-starting-each-engine) |
+| `engine-probe` | Once for each engine role, on its engine host | `engine-start` | No | [Proving the live HTTP process](deploy/03-Validate-Engines.md#proving-the-live-http-process) |
+| `cache-capture` | Once for each engine role, on its engine host, on TensorRT-LLM or vLLM | `engine-probe` | No | [Capturing the live cache layout](deploy/03-Validate-Engines.md#capturing-the-live-cache-layout) |
+| `transfer-measure` | Once for each engine role, on its engine host, on SGLang | `engine-probe` | No | [Measuring KV handoffs](deploy/04-Qualify-Fabric.md#measuring-kv-handoffs) |
+| `cache-groups` | Once per run, on the management workstation | `discover`, `cache-capture`, `transfer-measure` | No | [Deriving cache-equivalence groups](deploy/03-Validate-Engines.md#deriving-cache-equivalence-groups) |
+| `fabric-budget` | Once for each cache-equivalence group | `cache-groups` | No | [Building the source budget](deploy/04-Qualify-Fabric.md#building-the-source-budget) |
+| `fabric-edge` | Once for each directed edge between engine hosts | `fabric-budget` | No | [Binding each sample to a directed route](deploy/04-Qualify-Fabric.md#binding-each-sample-to-a-directed-route) |
+| `fleet-inventory` | Once for each router host | `install` | No | [Checking the router inventory](deploy/05-Attest.md#checking-the-router-inventory) |
+| `attest-capture` | Once for each engine role, on its engine host | `fabric-edge`, `fleet-inventory` | No | [Capturing the attestation](deploy/05-Attest.md#capturing-the-attestation) |
+| `sidecar-start` | Once for each engine role, on its engine host | `attest-capture` | No | [Starting the sidecar](deploy/05-Attest.md#starting-the-sidecar) |
+| `sidecar-verify` | Once for each engine role, on its engine host | `sidecar-start` | No | [Verifying the sidecar](deploy/05-Attest.md#verifying-the-sidecar) |
+| `finalize-fleet` | Once for each router host | `sidecar-verify` | No | [Finalizing the fleet contract](deploy/05-Attest.md#finalizing-the-fleet-contract) |
+| `profile` | Once per run, on the management workstation | `finalize-fleet` | Yes | [Profiling idle engines](deploy/06-Profile-and-Preflight.md#profiling-idle-engines) |
+| `calibrate` | Once per run, on the management workstation | `profile` | Yes | [Calibrating the first-token deadline](deploy/06-Profile-and-Preflight.md#calibrating-the-first-token-deadline) |
+| `fleet-limits` | Once per run, on the management workstation | `calibrate` | No | [Reusing or repeating the calibration](deploy/06-Profile-and-Preflight.md#reusing-or-repeating-the-calibration) |
+| `preflight` | Once for each router host | `fleet-limits` | No | [Running preflight](deploy/06-Profile-and-Preflight.md#running-preflight) |
+| `lease-check` | Once per run, on the management workstation, on router pairs on a lease file | `install` | No | [Checking the shared lease path](deploy/07-Serve-and-Measure.md#checking-the-shared-lease-path) |
+| `witness-start` | Once per run, on the management workstation, on router pairs that elect through a witness | `install` | No | [Starting the lease witness](deploy/07-Serve-and-Measure.md#starting-the-lease-witness) |
+| `router-start` | Once for each router host | `preflight`, `lease-check`, `witness-start` | No | [Starting the router pair](deploy/07-Serve-and-Measure.md#starting-the-router-pair) |
+| `load-balancer` | Once per run, on the management workstation, on fleets with a standby router | `router-start` | No | [Starting the load balancer](deploy/07-Serve-and-Measure.md#starting-the-load-balancer) |
+| `monitoring` | Once per run, on the management workstation | `load-balancer` | No | [Starting the monitoring stack](deploy/07-Serve-and-Measure.md#starting-the-monitoring-stack) |
+| `trial` | Once per run, on the management workstation | `monitoring` | No | [Running the initial capacity trial](deploy/07-Serve-and-Measure.md#running-the-initial-capacity-trial) |
 
 | Change | Recorded as | Reruns |
 | --- | --- | --- |
@@ -173,6 +173,33 @@ An engine whose container stopped or restarted also spends its launch directory,
 | Monitoring container stopped or replaced | The container ID of each monitoring service, checked live on every run | `monitoring` |
 
 <!-- End of the generated stage tables. -->
+
+### Reusing profiles and calibration
+
+A redeploy into a new run directory can copy `profile` and `calibrate` from an earlier run instead of measuring the engines again. Stop the old fleet, then name its run directory with `--reuse-from`:
+
+```bash
+narwhal deploy down --fleet config/fleet.yaml --run runs/deploy/first-deploy
+narwhal deploy plan --fleet config/fleet.yaml --run runs/deploy/second-deploy --reuse-from runs/deploy/first-deploy
+narwhal deploy run --fleet config/fleet.yaml --run runs/deploy/second-deploy --reuse-from runs/deploy/first-deploy
+```
+
+Only the stages marked `Yes` under `Reusable` in the stage table are copied. Everything that proves the live fleet runs again in the new directory: discovery, the engine checks, fabric qualification, attestation, preflight and the routers. When `profile` or `calibrate` comes up, the runner compares the digests that would rerun it, as listed in the rerun table, with the earlier run's record of the stage:
+
+- the discovery inputs, which hold the model tree digest, the engine image, the launch policy and the transport;
+- the SSH destinations and roles of every host, which fix the fleet layout;
+- the approved release;
+- the profiling inputs for `profile` and the calibration inputs for `calibrate`;
+- each engine's attested binding digest and engine contract, which cover its launch settings, image and model;
+- for `calibrate`, the link fingerprint of every directed edge, which covers the transport and routes.
+
+It also compares each engine host's fingerprint from the two runs' discovery records: the hostname, GPU runtime, GPUs with their UUIDs, device nodes, the GPU driver version, the CUDA version that driver supports or the ROCm runtime version, each RDMA HCA's firmware version, and the fabric interface's name, link type, hardware address, MTU and addresses. A driver or firmware upgrade therefore blocks reuse, and the mismatch names the field, as in `host_fingerprint[engine-1] differs in gpu_driver`. A run discovered before discovery read these versions has none to compare, so it cannot be a source.
+
+When every digest matches, the stage's files are read from the earlier run, checked against the digest, size and mode its record keeps, and copied into a new attempt directory. Nothing is linked, and nothing in the earlier run directory is written. It must pass the same owner and mode check as `--run`. Any mismatch, or a file that no longer matches its record, runs the stage normally. A stage is either copied whole or run. A copy that a stopped runner or controller left part way never resumes: the next pass copies again into a new attempt directory, and no pass clears a copied attempt as partial output. The SLO targets and the first-token margin feed only `fleet-limits`, which every new run directory runs, so they never block reuse. `fleet-limits` writes the routers' fleet file with this run's paths.
+
+The run record keeps a copied stage as `passed`, with `reused` naming the earlier run, its attempt, when that run measured the evidence, and the digests compared. `plan` prints `reuses run <id>'s evidence` for a stage it would copy, and `reuse of run <id> blocked:` with every mismatch otherwise. A new run directory has no attestations or routes yet, so `plan` can only compare the inputs and prints `reuses run <id>'s evidence if ... match` with the facts that `run` decides. `status` prints `reused from run <id>`, and the dashboard's **Reused evidence** panel lists the copied stages.
+
+On Kubernetes, `spec.reuseFrom` names an earlier fleet's UID from `status.previousRuns`, and `--reuse-from <uid>` with `--target kubernetes` sets it. On SSH hosts the earlier run is a directory, so `--reuse-from` names it and a fleet file that sets `spec.reuseFrom` is refused. The controller compares and copies on its pass, as [Reusing an earlier fleet's evidence](deploy/Kubernetes.md#reusing-an-earlier-fleets-evidence) describes.
 
 ## Evidence and recovery
 

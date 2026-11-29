@@ -36,7 +36,9 @@ on that node. Work pinned to a lost node, such as a gate Job or an engine pod's 
 once as an interrupted attempt, and a route to that node is not observed while it is lost, so
 a pass never waits on a node that runs nothing. `Stopped` reports `spec.stopped`. One condition
 per stage, typed `stage.<GROUP>/<stage>`, gives its run-record status as its reason and the
-reasons it last ran as its message. The fleet is `Stalled`, and no pass runs, while:
+reasons it last ran as its message, or `Reused` for a stage whose evidence the pass copied from
+the earlier run directory `spec.reuseFrom` names. The fleet is `Stalled`, and no pass runs,
+while:
 
 - the installed CRD's schema is not the one this controller was built with;
 - the namespace's admission policy or its binding is missing;
@@ -224,6 +226,8 @@ ENGINES_STOPPED = "EnginesStopped"
 # Ready's and Reconciling's reason while every stage passed but an engine node is not Ready.
 ENGINE_NODE_NOT_READY = "EngineNodeNotReady"
 
+# The reason of a passed stage whose evidence a pass copied from an earlier run.
+REUSED = "Reused"
 # A stage reports the most telling status among its instances.
 # What status.stage, the Stage column, reads once spec.stopped took effect.
 STOPPED_STAGE = "stopped"
@@ -506,7 +510,14 @@ def progress(
             note = f"from an earlier pass; spec.until stops at {order[-1]}"
             message = f"{message}; {note}" if message else note
         status = True if worst == PASSED else (None if worst == RUNNING else False)
-        conditions.append(_condition(stage_condition(stage), status, _camel(worst), message))
+        reason = _camel(worst)
+        sources = sorted({entry["reused"]["run_id"] for entry in passed if entry.get("reused")})
+        if worst == PASSED and sources and all(entry.get("reused") for entry in passed):
+            # The pass copied the stage's evidence from an earlier fleet's run directory.
+            reason = REUSED
+            note = f"evidence reused from run {', '.join(sources)}"
+            message = f"{note}; {message}" if message else note
+        conditions.append(_condition(stage_condition(stage), status, reason, message))
         if worst == RUNNING or (not current and worst != PASSED and stage in order):
             current = stage
     if not current and counts:
@@ -654,13 +665,16 @@ def run_directory(state: Path, namespace: str, uid: str) -> Path:
     return state / RUNS / namespace / uid
 
 
-def prune_runs(state: Path, namespace: str, keep: str, retain: int) -> list[str]:
+def prune_runs(
+    state: Path, namespace: str, keep: str, retain: int, source: str | None = None
+) -> list[str]:
     """Delete all but the newest `retain` run directories of the namespace, `keep` included,
-    and return the uids of the others kept, newest first."""
+    and return the uids of the others kept, newest first. The run directory `source` names,
+    whose evidence the fleet reuses, is kept too and not counted."""
     parent = state / RUNS / namespace
     found = []
     for path in parent.iterdir() if parent.is_dir() else ():
-        if path.name == keep or not _UID.fullmatch(path.name):
+        if path.name in (keep, source) or not _UID.fullmatch(path.name):
             continue
         if path.is_symlink() or not path.is_dir():
             continue
@@ -1477,9 +1491,16 @@ class Controller:
             log.warning("fleet stalled: %s: %s", *blocked)
             return _Outcome(stalled=blocked)
         _private_dirs(directory.parent)
+        source = spec.get("reuseFrom")
         self._previous[uid] = prune_runs(
-            self.state, self.namespace, uid, int(spec.get("retainRuns") or 3)
+            self.state, self.namespace, uid, int(spec.get("retainRuns") or 3), source
         )
+        if (
+            source
+            and source != uid
+            and (run_directory(self.state, self.namespace, source)).is_dir()
+        ):
+            self._previous[uid] = [source, *self._previous[uid]]
         env = self._env(fleet)
         stall = None
         if directory.exists():
@@ -1491,6 +1512,18 @@ class Controller:
         ):
             return _stage_failed(str(stall.get("message") or ""))
         return self._run(fleet, directory, env)
+
+    def _reuse_source(self, spec: Mapping[str, Any], uid: str) -> Path | None:
+        """The earlier run directory `spec.reuseFrom` names, or None when it names none that
+        is kept; profile and calibrate then run as usual."""
+        source = spec.get("reuseFrom")
+        if not source or source == uid:
+            return None
+        directory = run_directory(self.state, self.namespace, str(source))
+        if not directory.is_dir():
+            log.warning("spec.reuseFrom names %s, whose run directory is gone", source)
+            return None
+        return directory
 
     def _deployment(self, directory: Path, env: Mapping[str, str]) -> KubernetesDeployment:
         deployment = KubernetesDeployment(
@@ -1556,7 +1589,12 @@ class Controller:
             # at its start too, not only once it ends.
             self._deployment_status(deployment)
             try:
-                result = deployment.runner().run(inputs, until=spec.get("until"), stop=current.stop)
+                result = deployment.runner().run(
+                    inputs,
+                    until=spec.get("until"),
+                    stop=current.stop,
+                    reuse_from=self._reuse_source(spec, uid),
+                )
             finally:
                 if deployment.key_checked_at is not None and directory.exists():
                     _write_private(

@@ -406,6 +406,10 @@ _SHARED = re.compile(
 )
 
 
+# A fleet UID, as `metadata.uid` and `status.previousRuns` give it.
+_FLEET_UID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+
+
 def build(env: Mapping[str, str], *, until: str | None = None) -> Built:
     """The `NarwhalFleet` an `.env`'s deployment variables describe, the inverse of
     `fleet_resource.spec_env`, which `narwhal deploy convert-env --target kubernetes` writes.
@@ -595,12 +599,31 @@ def build(env: Mapping[str, str], *, until: str | None = None) -> Built:
     return Built(fleet, tuple(dropped))
 
 
+def _reuse_from(spec: dict[str, Any], uid: str) -> list[str]:
+    """Set `--reuse-from`'s earlier fleet UID as `spec.reuseFrom`, or name why not: a UID that
+    is malformed, or one that differs from the UID the fleet file already names."""
+    if not re.fullmatch(_FLEET_UID, uid):
+        return [
+            f"--reuse-from {uid}: with --target kubernetes, name an earlier fleet's UID from "
+            "status.previousRuns"
+        ]
+    if spec.get("reuseFrom") not in (None, uid):
+        return [f"--reuse-from {uid} differs from the fleet file's spec.reuseFrom"]
+    spec["reuseFrom"] = uid
+    return []
+
+
 def prepare(
-    document: Mapping[str, Any], env: Mapping[str, str], *, until: str | None = None
+    document: Mapping[str, Any],
+    env: Mapping[str, str],
+    *,
+    until: str | None = None,
+    reuse_from: str | None = None,
 ) -> Built:
     """The fleet `run` applies: the fleet file's document as written, with `spec.until` from
-    `--until` and `spec.stopped` false, as `run` starts the fleet. Raises `InputError` naming
-    each problem `kubernetes_target.inputs()` finds in what the controller would read."""
+    `--until`, `spec.reuseFrom` from `--reuse-from` and `spec.stopped` false, as `run` starts
+    the fleet. Raises `InputError` naming each problem `kubernetes_target.inputs()` finds in
+    what the controller would read."""
     problems: list[str] = []
     if until is not None and until not in STAGES:
         problems.append(f"--until {until}: the Kubernetes stage graph has no stage {until}")
@@ -608,6 +631,8 @@ def prepare(
     spec = fleet.setdefault("spec", {})
     if until is not None:
         spec["until"] = until
+    if reuse_from is not None:
+        problems.extend(_reuse_from(spec, reuse_from))
     # The controller stops a fleet only while `down` asks it to.
     spec["stopped"] = False
     if not problems:
@@ -1302,6 +1327,13 @@ class Session:
         placed = {f"engine-{n}": str(entry.get("node", "")) for n, entry in enumerate(engines, 1)}
         if note := target.node_loss_note(placed):
             notes.append(note)
+        if source := (fleet.get("spec") or {}).get("reuseFrom"):
+            notes.append(
+                f"the controller compares profile and calibrate with the run directory of fleet "
+                f"{source} and copies their evidence while every input they depend on matches; "
+                "the cluster keeps the salt their digests are keyed under, so only that pass "
+                "decides it"
+            )
         if record is not None:
             notes.append(
                 f"the plan reads the run record mirrored in {self.directory}, which narwhal "

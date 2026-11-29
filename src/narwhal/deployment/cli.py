@@ -265,6 +265,14 @@ def add_commands(commands: Any) -> None:
                     help="narwhal.capacity-trial file: run the capacity trial of this workload "
                     "against its thresholds after the monitoring stack, on SSH hosts",
                 )
+                action.add_argument(
+                    "--reuse-from",
+                    metavar="RUN",
+                    help="earlier run whose profiles and calibration to copy while every input "
+                    "they depend on matches: its run directory on SSH hosts, or with --target "
+                    f"kubernetes an earlier fleet's UID from status.previousRuns, which sets "
+                    f"the {fleet_resource.KIND}'s spec.reuseFrom",
+                )
             continue
         if name not in ("discover", "cache-groups"):
             action.add_argument(
@@ -689,6 +697,21 @@ def _invalid(problems: Sequence[str]) -> None:
     results.set_status("invalid_input")
 
 
+def _reuse(check: Any) -> tuple[dict[str, Any], str]:
+    """A stage's comparison with the earlier run, as a result row field and a plan line."""
+    row = {
+        "run_id": check.run_id,
+        "reused": check.reusable,
+        "mismatches": list(check.mismatches),
+        "pending": list(check.pending),
+    }
+    if check.reusable:
+        return row, f"reuses run {check.run_id}'s evidence"
+    if check.mismatches:
+        return row, f"reuse of run {check.run_id} blocked: {', '.join(check.mismatches)}"
+    return row, f"reuses run {check.run_id}'s evidence if {', '.join(check.pending)} match"
+
+
 def _decisions(decisions: Any) -> list[dict[str, Any]]:
     rows = []
     for decision in decisions:
@@ -696,7 +719,13 @@ def _decisions(decisions: Any) -> list[dict[str, Any]]:
         if decision.unobserved:
             row["unobserved"] = list(decision.unobserved)
         rows.append(row)
-        if decision.ran:
+        if decision.reuse is not None:
+            row["reuse"], line = _reuse(decision.reuse)
+            if decision.reuse.reusable:
+                print(f"{decision.key}: {line}; {'; '.join(decision.reasons)}")
+            else:
+                print(f"{decision.key}: runs; {'; '.join(decision.reasons)}; {line}")
+        elif decision.ran:
             print(f"{decision.key}: runs; {'; '.join(decision.reasons)}")
         elif decision.unobserved:
             facts = ", ".join(decision.unobserved)
@@ -771,7 +800,7 @@ def _plan(args: argparse.Namespace, env: dict[str, str]) -> int:
                 problems[host.id] = found
     directory = args.run.resolve()
     deployment = _deployment(args, env, dry=True)
-    result = deployment.runner().plan(inputs, until=_until(args))
+    result = deployment.runner().plan(inputs, until=_until(args), reuse_from=_reuse_from(args))
     rows = _decisions(result.decisions)
     notes = [*estimated.notes, *_topology_notes(args, env), *result.notes]
     for note in notes:
@@ -817,6 +846,11 @@ def _topology_notes(args: argparse.Namespace, env: dict[str, str]) -> list[str]:
     if args.target == "ssh":
         return [stage_run.survival(env)]
     return []
+
+
+def _reuse_from(args: argparse.Namespace) -> Path | None:
+    """The earlier run directory `--reuse-from` names on SSH hosts."""
+    return Path(args.reuse_from) if args.reuse_from else None
 
 
 def _until(args: argparse.Namespace) -> str:
@@ -871,7 +905,7 @@ def _run(args: argparse.Namespace, env: dict[str, str]) -> int:
         return {"stale_lock": dict(found)}
 
     try:
-        result = runner.run(inputs, until=_until(args))
+        result = runner.run(inputs, until=_until(args), reuse_from=_reuse_from(args))
     except StageFailed as error:
         failure = error.record["failure"]
         recovery = target.recovery_url(failure["recovery"])
@@ -915,6 +949,11 @@ def _run(args: argparse.Namespace, env: dict[str, str]) -> int:
     _publish(deployment)
     ran = [decision.key for decision in result.decisions if decision.ran]
     data: dict[str, Any] = {"run": str(directory), "run_id": result.run_id, "ran": ran}
+    for decision in result.decisions:
+        if decision.reuse is not None:
+            row, line = _reuse(decision.reuse)
+            data.setdefault("reuse", {})[decision.key] = row
+            print(f"{decision.key}: {line}")
     if _until(args) == stage_run.TRIAL_STAGE and (found := _trial_result(directory)):
         data["trial"] = found
     results.set_data({**data, **stale(result.stale_lock)})
@@ -936,6 +975,12 @@ def _stage_rows(
             "evidence": str(directory / entry["directory"]),
         }
         line = f"{name}: {entry['status']}, attempt {entry['attempt']}, {row['evidence']}"
+        if reused := entry.get("reused"):
+            row["reused_from"] = reused["run_id"]
+            line = (
+                f"{name}: {entry['status']}, reused from run {reused['run_id']} "
+                f"({reused['run']}), attempt {entry['attempt']}, {row['evidence']}"
+            )
         if entry["failure"]:
             row["failure"] = entry["failure"]["message"]
             row["recovery"] = target.recovery_url(entry["failure"]["recovery"])
@@ -1025,7 +1070,12 @@ def _down(args: argparse.Namespace, env: dict[str, str]) -> int:
 def _cluster_fleet(args: argparse.Namespace, env: dict[str, str]) -> Any:
     """The fleet the workstation's inputs describe, or None after reporting each problem."""
     try:
-        built = kubernetes_cli.prepare(args.fleet_document, env, until=args.until)
+        built = kubernetes_cli.prepare(
+            args.fleet_document,
+            env,
+            until=args.until,
+            reuse_from=getattr(args, "reuse_from", None),
+        )
     except stage_run.InputError as error:
         _invalid([fleet_resource.fleet_terms(problem) for problem in error.problems])
         return None
@@ -1292,6 +1342,8 @@ def _condition_rows(
             "message": condition.get("message") or "",
         }
         line = f"{stage}: {row['status']} ({row['passed']}/{row['total']} passed)"
+        if condition.get("reason") == "Reused":
+            line += f"\n  {row['message']}"
         if row["status"] in (run_record.FAILED, run_record.TIMEOUT):
             row["failure"] = row["message"]
             page = KUBERNETES_GRAPH.stages[stage].page

@@ -577,6 +577,12 @@ def check_document(document: Mapping[str, Any], *, target: str) -> list[str]:
     spec = document.get("spec")
     if target == "ssh" and isinstance(spec, dict) and "ssh" not in spec:
         problems.append("set spec.ssh: the hosts, the router and the release they install")
+    if target == "ssh" and isinstance(spec, dict) and "reuseFrom" in spec:
+        # A fleet UID names a controller's run directory; SSH hosts have none to name.
+        problems.append(
+            "spec.reuseFrom names an earlier Kubernetes fleet; on SSH hosts, pass --reuse-from "
+            "with the earlier run directory"
+        )
     return problems
 
 

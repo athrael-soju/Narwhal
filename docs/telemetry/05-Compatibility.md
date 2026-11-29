@@ -41,7 +41,7 @@ Interface versions in this release:
 | Command result | `narwhal.command-result` | 1 | `command_result` |
 | Contract manifest | `narwhal.contract-manifest` | 1 | `cli` |
 | Diagnostic bundle | `narwhal.diagnostic-bundle` | 1 | `diagnostic_bundle` |
-| Deployment run record | `narwhal.deployment-run` | 3 | `deployment_run` |
+| Deployment run record | `narwhal.deployment-run` | 4 | `deployment_run` |
 | Deployment status | `narwhal.deployment-status` | 1 | `deployment_status` |
 | Capacity trial definition | `narwhal.capacity-trial` | 1 | `trial` |
 
@@ -74,6 +74,8 @@ The schema version of each interface, including the [command result](../Command-
 Router state handoff version `2` is the handoff a primary signs under the router control token. Its fields are those of version `1`, which 0.13.0 writes unsigned. A version `2` standby refuses a version `1` primary's handoff as `incompatible handoff version` and never takes over from it, and a router started with `--resume` refuses a version `1` handoff at its state path. Upgrade both routers of a pair together, as [Upgrading from 0.13.0](../operate/04-Upgrade-and-Validate.md#upgrading-from-0130) describes.
 
 Deployment run record version `3` keeps the digests of inputs and output files as HMAC-SHA256 under the run directory's `run.salt`, and names an output's digest `hmac_sha256` in place of `sha256`. A version `3` runner reads a version `2` record and keys its digests in place the next time it writes the record, so no stage reruns for the upgrade. A release that writes version `2` refuses a version `3` record with `deployment_run schema version 3 is newer than this build`, so to roll back, restore the run directory from before the upgrade. See [Deployment run record](06-Deployment-Runs.md).
+
+Deployment run record version `4` adds each stage's `reused`, which names the earlier run whose evidence the stage copied. The change is additive: a version `4` runner reads a version `3` record with `reused` set to `null` and reruns nothing. A release that writes version `3` refuses a version `4` record as newer than its build, so restore the run directory from before the upgrade to roll back.
 
 Metrics version `3` leaves the request totals a router adopts from a state handoff out of its counters, so each counter counts the requests of one router process. It also adds the `narwhal_router_role` gauge, and `narwhal_standby_refusals_total`, which counts the requests a standby shadowing a live primary refuses in place of `narwhal_offered_total` and `narwhal_rejected_total`. See [Prometheus metrics](03-Metrics-and-Control.md#prometheus-metrics).
 

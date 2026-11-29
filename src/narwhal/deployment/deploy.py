@@ -82,6 +82,7 @@ from .launch_engine.evidence import CheckFailed
 from .launch_engine.plan import API_KEY_ENV as ENGINE_KEY_ENV
 from .launch_engine.start import USED_RECORDS
 from .reconcile import reconcile
+from .reuse import Read, host_fingerprint
 from .role_env import read_environment
 from .run_record import PASSED, key
 from .runner import Input, Outcome, Refreshed, Runner, Spent, StageContext, check_directory
@@ -613,6 +614,17 @@ def model_inputs(env: Mapping[str, str], hosts: Sequence[Host]) -> dict[str, Any
     return {**_values(env, model_fetch.INPUTS), "engines": engines}
 
 
+def host_fingerprints(read: Read) -> dict[str, Any]:
+    """Each engine host's fingerprint, from the discovery records a run's `discover` wrote."""
+    manifest = json.loads(read("discover", "discovery/manifest.json"))
+    return {
+        key("host_fingerprint", role): host_fingerprint(
+            json.loads(read("discover", f"discovery/{role}.json"))
+        )
+        for role in manifest["roles"]
+    }
+
+
 def _digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -709,6 +721,7 @@ class Deployment:
                 "load_balancer_identity": self.balancer_running,
                 "monitoring_identity": self.monitoring_running,
             },
+            fingerprint=host_fingerprints,
         )
 
     def _announced(
