@@ -53,6 +53,12 @@ spec:
       # Set: that HCA's verbs device, as a JSON list such as ["/dev/infiniband/uverbs0"]
       - name: "NARWHAL_TRANSFER_DEVICES"
         value: "CHANGE-ME"
+      # From: discovery: node-1 has 2 GPUs
+      - name: "NARWHAL_NODE_1_GPU_IDS"
+        value: "0,1"
+      # From: discovery: node-2 has 2 GPUs
+      - name: "NARWHAL_NODE_2_GPU_IDS"
+        value: "0,1"
       # From: the longest context the launch discovers; give --model to read the model's own
       - name: "NARWHAL_CONTEXT_LENGTH"
         value: "16384"

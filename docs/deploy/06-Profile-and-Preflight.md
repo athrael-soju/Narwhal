@@ -157,22 +157,24 @@ first-token deadline 2.100s + n3 prefill of 4096 tokens 0.412s + router overhead
 
 `narwhal deploy plan --model PATH` estimates the three terms of the `slo` gate before any engine runs, from the model's `config.json` at `PATH`, the calibration lengths, the KV transport and the router overhead, and prices them at the longest calibration length:
 
-- The deadline follows calibration's rule: 1.2 times a decode leg's first token, plus 0.5 s, plus `spec.firstTokenMarginS`. The first token waits for the input's KV, at two bytes for each key and value element of every layer, priced at 0.3 s plus 1.6 GB/s over `ucx_tcp` and 0.05 s plus 10 GB/s over `ucx_rdma`. The slowest transport of any engine counts. Engine pods on one node and on two nodes measured the same `ucx_tcp` pace, so UCX's TCP path sets it, not the interface speed.
-- The prefill is the input's floating-point operations, two for each active weight per token plus the causal attention, at 100 TFLOP/s on each GPU of the engine with the fewest.
+- The deadline follows calibration's rule: 1.2 times a decode leg's first token, plus 0.5 s, plus `spec.firstTokenMarginS`. The first token waits for the input's KV, at two bytes for each key and value element of every layer. The slowest transport of any engine counts, priced at 0.05 s plus 10 GB/s over `ucx_rdma`. Over `ucx_tcp`, engine pods cross the pod network at the same pace on one node and on two, so UCX's TCP path sets it, not the interface speed, priced at 0.3 s plus 1.6 GB/s. Engines on one SSH host use the host's network and cross much faster, priced at 0.05 s plus 3 GB/s. Engines on several SSH hosts over `ucx_tcp` keep the pods' price, which no layout has measured there.
+- The prefill is the input's floating-point operations, two for each active weight per token plus the causal attention, at 100 TFLOP/s on each GPU of the engine with the fewest. An engine's GPUs are its GPU IDs, or its tensor parallel size. `init` writes the IDs for every engine, also one that takes every GPU of its host. An engine with neither counts as one GPU.
 - The router overhead is `spec.slo.routerOverheadS`.
 
-Each rate leans slow, so the estimate leans high, and preflight's measured budget is expected to fall between the estimate divided by 1.25 and the estimate. On the getting-started layouts, with a small model, two GPUs for each engine, a 2 s TTFT and a 0.1 s margin, it fell there:
+Each rate leans slow, so the estimate leans high, and preflight's measured budget is expected to fall between the estimate divided by 1.25 and the estimate. On the getting-started layouts, with a small model, a 2 s TTFT and a 0.1 s margin, it fell there:
 
-| Layout | Longest length | Estimate | Measured | Measured / estimate |
-| --- | ---: | ---: | ---: | ---: |
-| One node, two engines, `ucx_tcp` | 8,190 | 1.377 s | 1.154 s | 0.84 |
-| Two nodes, four engines, `ucx_tcp` | 8,190 | 1.377 s | 1.264 s | 0.92 |
-| Two nodes, four engines, `ucx_tcp` | 4,096 | 1.185 s | 1.135 s | 0.96 |
-| Two nodes, four engines, `ucx_tcp` | 14,394 | 1.699 s | 1.608 s | 0.95 |
-| One node, two engines, `ucx_tcp` | 16,382 | 1.810 s | 1.554 s | 0.86 |
-| Two nodes, four engines, `ucx_tcp` | 16,382 | 1.810 s | 1.682 s | 0.93 |
-| Two nodes, four engines, `ucx_rdma` | 16,382 | 1.002 s | 0.829 s | 0.83 |
-| Two nodes, two engines, `ucx_rdma` | 16,382 | 1.002 s | 0.840 s | 0.84 |
+| Layout | GPUs an engine | Longest length | Estimate | Measured | Measured / estimate |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Pods, one node, two engines, `ucx_tcp` | 2 | 8,190 | 1.377 s | 1.154 s | 0.84 |
+| Pods, two nodes, four engines, `ucx_tcp` | 2 | 8,190 | 1.377 s | 1.264 s | 0.92 |
+| Pods, two nodes, four engines, `ucx_tcp` | 2 | 4,096 | 1.185 s | 1.135 s | 0.96 |
+| Pods, two nodes, four engines, `ucx_tcp` | 2 | 14,394 | 1.699 s | 1.608 s | 0.95 |
+| Pods, one node, two engines, `ucx_tcp` | 2 | 16,382 | 1.810 s | 1.554 s | 0.86 |
+| Pods, two nodes, four engines, `ucx_tcp` | 2 | 16,382 | 1.810 s | 1.682 s | 0.93 |
+| Pods, two nodes, four engines, `ucx_rdma` | 2 | 16,382 | 1.002 s | 0.829 s | 0.83 |
+| Pods, two nodes, two engines, `ucx_rdma` | 2 | 16,382 | 1.002 s | 0.840 s | 0.84 |
+| One SSH host, two engines, `ucx_tcp` | 2 | 8,190 | 0.936 s | 0.857 s | 0.92 |
+| Two SSH hosts, two engines, `ucx_rdma` | 4 | 16,382 | 0.905 s | 0.861 s | 0.95 |
 
 `plan` exits 1 when even that lower end exceeds `spec.slo.ttftS`. The message names the term that does not fit, the deadline or the prefill, and the longest calibration length the estimate fits:
 

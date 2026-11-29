@@ -1369,17 +1369,19 @@ class Deployment:
         argv: Sequence[str],
         environment: Mapping[str, str],
         checks: Sequence[tuple[str, int]],
-        before_start: Callable[[], None] | None = None,
+        stop_timeout_s: int = supervision.STOP_GRACE_SECONDS,
     ) -> supervision.SystemdUnit:
         """Start `name` as a unit in place of the earlier attempt's, and wait for its routes.
 
-        `before_start` runs once the earlier unit has stopped.
+        Every host command the start needs runs first, and the earlier unit stops in the same
+        command that starts the new one, so a running process is down only while it stops and
+        its replacement starts: for the witness, well inside a lease holder's deadline.
+        `stop_timeout_s` is the unit's stop timeout.
         """
         env, manifest, _ = self.package_of(context)
         ssh = self.ssh(context, env)
         units = self.supervisor(ssh, host, context.stage, context.run_id)
         self._systemd_ready(units, host)
-        self._stop_earlier(context, units, name)
         root = f"{self.home(ssh, host, context.stage)}/{manifest['remote_dir']}"
         work = f"{root}/{self.remote(context)}"
         ssh.run(
@@ -1391,10 +1393,23 @@ class Deployment:
             Path(root),
             Path(f"{work}/{name}.log"),
             dict(environment),
+            stop_timeout_s,
         )
-        if before_start is not None:
-            before_start()
-        unit = units.start(spec)
+        earlier = [
+            identity
+            for record in (context.previous or {}).get("processes", [])
+            if record.get("name") == name
+            and isinstance(
+                identity := supervision.identity_from_record(record), supervision.SystemdUnit
+            )
+        ]
+        # The unit name carries the run ID, so the unit this replaces is this run's: the
+        # earlier attempt's, or one it started before it recorded it.
+        unit = units.start(spec, replace=True)
+        for identity in earlier:
+            if identity.environment_file != unit.environment_file:
+                with contextlib.suppress(supervision.SupervisionError):
+                    units.release(identity)
         try:
             for url, seconds in checks:
                 self._wait(ssh, host, context.stage, url, seconds, manifest["remote_dir"])
@@ -1968,6 +1983,7 @@ class Deployment:
             argv,
             self.role_env(package, self.router_role(host.id)),
             [(url + "/health", HEALTH_SECONDS)],
+            self._router_stop_timeout(fleet),
         )
         journal = self.remote(context) + "/journal.jsonl"
         _private(
@@ -1977,6 +1993,13 @@ class Deployment:
         self._measure(context, host, env, manifest["remote_dir"], (url, peer), values)
         identity = {"host": host.id, **unit.record()}
         return Outcome({"router_identity": identity}, ({"name": "router", **identity},))
+
+    @staticmethod
+    def _router_stop_timeout(fleet: Path) -> int:
+        """The router unit's stop timeout: the drain its fleet file allows the requests in
+        flight, and the stop grace on top, so systemd never kills a router that is still
+        finishing a stream."""
+        return supervision.stop_timeout(router_settings.drain_seconds(_json(fleet)))
 
     def _single_router(
         self,
@@ -2020,6 +2043,7 @@ class Deployment:
             argv,
             self.role_env(package, "router"),
             [(url + "/health", HEALTH_SECONDS)],
+            self._router_stop_timeout(fleet),
         )
         journal = self.remote(context) + "/journal.jsonl"
         _private(

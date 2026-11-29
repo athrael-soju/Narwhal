@@ -10,8 +10,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from narwhal.deployment import native_engine
+from narwhal.deployment import native_engine, supervision
 from narwhal.deployment.supervision import (
+    STOP_GRACE_SECONDS,
     IdentityMismatch,
     ProcessGroup,
     ProcessGroups,
@@ -22,6 +23,7 @@ from narwhal.deployment.supervision import (
     check_systemd_host,
     identity_from_record,
     run_local,
+    stop_timeout,
 )
 
 from .fixtures import process_group_with_worker
@@ -51,10 +53,20 @@ class FakeUserManager:
         self.start_failure = None
         # Called before `systemctl stop` acts, to change the unit first.
         self.before_stop = None
+        # When set, a replacing start's stop leaves the unit loaded.
+        self.stuck = False
 
     def __call__(self, argv, *, input=None):
         argv = list(argv)
         self.calls.append(argv)
+        if argv[:3] == ["sh", "-c", supervision._REPLACE]:
+            # One host command: the stop, then the start, with nothing in between.
+            unit, command = argv[4], argv[5:]
+            if self.before_stop is not None:
+                self.before_stop()
+            if not self.stuck:
+                self.units.pop(unit, None)
+            return self(command, input=input)
         if argv[0] in {"sh", "rm"}:
             return run_local(argv, input=input)
         if argv[:2] == ["systemd-run", "--user"]:
@@ -202,6 +214,68 @@ class SystemdUnitTests(unittest.TestCase):
             self.assertIn(option, argv)
         self.assertNotIn("--quiet", argv)
         self.assertEqual(argv[argv.index("--") + 1 :], list(self.spec().argv))
+
+    def test_the_stop_timeout_is_the_specs(self):
+        self.supervisor.start(self.spec())
+        argv = self.manager.units[UNIT]["argv"]
+        self.assertIn(f"--property=TimeoutStopSec={STOP_GRACE_SECONDS}", argv)
+        self.supervisor.discard("router")
+        self.environment_file.unlink(missing_ok=True)
+        self.supervisor.start(self.spec(stop_timeout_s=stop_timeout(30.0)))
+        argv = self.manager.units[UNIT]["argv"]
+        self.assertIn("--property=TimeoutStopSec=40", argv)
+
+    def test_a_stop_timeout_covers_the_drain_and_the_grace(self):
+        self.assertEqual(stop_timeout(0), STOP_GRACE_SECONDS)
+        self.assertEqual(stop_timeout(30.5), 31 + STOP_GRACE_SECONDS)
+        for drain in (-1.0, float("inf"), float("nan")):
+            with self.assertRaisesRegex(ValueError, "finite and nonnegative"):
+                stop_timeout(drain)
+        for timeout in (0, 1.5, True):
+            with self.assertRaisesRegex(ValueError, "whole seconds"):
+                self.spec(stop_timeout_s=timeout)
+
+    def test_a_replacing_start_stops_the_old_unit_in_the_same_host_command(self):
+        old = self.supervisor.start(self.spec())
+        attempt = self.directory / "attempt-2"
+        attempt.mkdir()
+        self.manager.calls.clear()
+        new = self.supervisor.start(self.spec(log=attempt / "router.log"), replace=True)
+        self.assertNotEqual(new.nonce, old.nonce)
+        self.assertEqual(self.supervisor.check(new).state, "running")
+        self.assertEqual(self.supervisor.check(old).state, "mismatch")
+        # Every other host command ran before the stop or after the start: the environment
+        # file first, then one command that stops the old unit and starts the new one.
+        [replaced] = [
+            i
+            for i, call in enumerate(self.manager.calls)
+            if call[:2] == ["sh", "-c"] and call[2] == supervision._REPLACE
+        ]
+        self.assertTrue((attempt / "router.env").exists())
+        before = self.manager.calls[:replaced]
+        self.assertFalse(any(call[:2] == ["systemd-run", "--user"] for call in before))
+        self.assertEqual(self.manager.calls[replaced][4], UNIT)
+        self.assertEqual(self.manager.calls[replaced][5:7], ["systemd-run", "--user"])
+        self.assertEqual(self.stops(), [])
+        # The old start's environment file goes once the caller releases its record.
+        self.supervisor.release(old)
+        self.assertFalse(self.environment_file.exists())
+        self.assertTrue((attempt / "router.env").exists())
+
+    def test_a_replacing_start_with_nothing_loaded_starts(self):
+        identity = self.supervisor.start(self.spec(), replace=True)
+        self.assertEqual(self.supervisor.check(identity).state, "running")
+
+    def test_a_unit_still_loaded_after_the_stop_fails_the_replacing_start(self):
+        old = self.supervisor.start(self.spec())
+        attempt = self.directory / "attempt-2"
+        attempt.mkdir()
+        self.manager.stuck = True
+        with self.assertRaisesRegex(SupervisionError, "already loaded"):
+            self.supervisor.start(self.spec(log=attempt / "router.log"), replace=True)
+        # The failed start leaves the unit it did not create, and removes its own file.
+        self.assertEqual(self.supervisor.check(old).state, "running")
+        self.assertFalse((attempt / "router.env").exists())
 
     def test_each_start_gets_a_new_nonce(self):
         first = self.supervisor.start(self.spec())
@@ -386,16 +460,36 @@ class SystemdUnitTests(unittest.TestCase):
         self.assertEqual(len(self.stops()), 1)
         self.assertIn(UNIT, self.manager.units)
 
-    def test_a_manual_restart_is_a_mismatch(self):
+    def test_a_unit_restarted_by_hand_is_adopted_once_its_check_passes(self):
         identity = self.supervisor.start(self.spec())
+        # `systemctl --user restart`: a new invocation of the same unit, which keeps its
+        # description, command and environment file, with no automatic restart counted.
         self.manager.launch(UNIT)
         observation = self.supervisor.check(identity)
-        self.assertEqual(observation.state, "mismatch")
-        self.assertIn("has not restarted it", observation.detail)
-        with self.assertRaises(IdentityMismatch):
-            self.supervisor.stop(identity)
+        self.assertEqual(observation.state, "restarted")
+        self.assertIn("restarted by hand", observation.detail)
+        checked = []
+        adopted = self.supervisor.confirm(identity, checked.append)
+        self.assertEqual(checked, [adopted])
+        self.assertEqual((adopted.nonce, adopted.restarts), (identity.nonce, 0))
+        self.assertNotEqual(adopted.invocation_id, identity.invocation_id)
+        self.assertEqual(self.supervisor.check(adopted).state, "running")
+        # Nothing was stopped or started again to adopt it.
         self.assertEqual(self.stops(), [])
-        self.assertTrue(self.environment_file.exists())
+        self.assertEqual(len(self.manager.commands(["systemd-run"])), 1)
+        # A record of it still stops it.
+        self.assertTrue(self.supervisor.stop(identity))
+        self.assertNotIn(UNIT, self.manager.units)
+
+    def test_a_restart_counter_below_the_record_is_a_mismatch(self):
+        identity = self.supervisor.start(self.spec())
+        self.manager.restart(UNIT)
+        restarted = self.supervisor.confirm(identity, lambda new: None)
+        self.manager.units[UNIT]["restarts"] = 0
+        self.manager.launch(UNIT)
+        observation = self.supervisor.check(restarted)
+        self.assertEqual(observation.state, "mismatch")
+        self.assertIn("fewer than the recorded 1", observation.detail)
 
     def test_a_record_from_another_boot_cannot_stop_the_unit(self):
         identity = self.supervisor.start(self.spec())

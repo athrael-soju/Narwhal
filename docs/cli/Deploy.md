@@ -114,7 +114,7 @@ Each stage runs on its hosts:
 
 When `router-start` reruns only because an engine restarted, and the router still runs on an unchanged fleet, it keeps the router. The router that holds the lease waits up to 120 seconds for the router to serve each restarted engine again. The router finds the new process itself, as [Detect process replacement](../operate/03-Restart-Engines.md#detect-process-replacement) describes, and its recovery returns the engine to placement. An engine the router holds `blocked` or `drained` is readmitted with its own `POST /narwhal/lifecycle/readmit`. An engine counts as back once it is `active`, accepts new requests, and the router's accepted process start differs from the one it held before the restart. A refused readmission, or an active whole-wave restart, fails the stage with the router's reason.
 
-`run` and `status` check each recorded engine container, sidecar unit, router unit, HAProxy container, monitoring container and fabric route first. A unit that systemd restarted after its process failed has a new identity. When its sidecar verification or router health check passes, the run records the new identity in place and reruns only the stages after it. When the check fails, its stage reruns. `status` takes the run's lock to record it. It exits with code `1` while the last run stopped at a failed or timed-out stage, and otherwise with code `3` when a recorded process is gone or changed, or a route changed. While another runner holds the run, `status` reads the record and each process without running the check, records nothing, reports a restarted unit as `restarted, not checked`, and sets `locked` in its JSON data. `run` and `down` exit with code `4` instead.
+`run` and `status` check each recorded engine container, sidecar unit, router unit, HAProxy container, monitoring container and fabric route first. A unit that systemd restarted after its process failed, or that you restarted with `systemctl --user restart`, has a new identity. When its sidecar verification or router health check passes, the run records the new identity in place and reruns only the stages after it. When the check fails, its stage reruns. `status` takes the run's lock to record it. It exits with code `1` while the last run stopped at a failed or timed-out stage, and otherwise with code `3` when a recorded process is gone or changed, or a route changed. While another runner holds the run, `status` reads the record and each process without running the check, records nothing, reports a restarted unit as `restarted, not checked`, and sets `locked` in its JSON data. `run` and `down` exit with code `4` instead.
 
 A failed stage prints its cause, its recovery section and its evidence directory:
 
@@ -138,7 +138,7 @@ Only container engines run on SSH hosts. `down` keeps the monitoring volumes, th
 | --- | --- |
 | `spec.ssh.hosts` | Each `--hosts` destination, named `node-1`, `node-2` and so on as discovery names them |
 | `engines.nodes[].node` and the engine count | Two engines on one host, each with half its GPUs; otherwise one engine on each host, with every GPU of it |
-| `NARWHAL_NODE_<n>_GPU_IDS` in `engines.launch` | Each engine's share of its host's GPUs, where engines share a host or the hosts' GPU counts differ |
+| `NARWHAL_NODE_<n>_GPU_IDS` in `engines.launch` | Each engine's share of its host's GPUs, or all of them, so `plan` prices each engine's prefill on its GPU count |
 | `NARWHAL_TRANSFER_TRANSPORT` in `engines.launch` | `--transport`; without it, `ucx_tcp` on one host, `ucx_rdma` on several, or `ucx_tcp` when a host has no ACTIVE HCA port with a verbs device. `--transport ucx_rdma` refuses a host that has none |
 | `NARWHAL_TRANSFER_NET_DEVICES`, `NARWHAL_TRANSFER_DEVICES` and `engines.nodes[].rdma` | Over `ucx_rdma`, the first ACTIVE HCA port with a verbs device on each host, preferring one whose interface has a global address, and its link layer and RoCE v2 GID |
 | `engines.nodes[].fabricInterface` | The chosen HCA's interface, or else the default route's, when it has one global address |
@@ -154,7 +154,7 @@ The context, calibration and profiling lengths, `engines.model.name` and `engine
 | Value | From |
 | --- | --- |
 | `engines.nodes[].node` and the engine count | Two engines on one node; four, two on each, on two nodes that each have two GPUs; otherwise one on each node |
-| `NARWHAL_NODE_<n>_GPU_IDS` in `engines.launch` | Each engine's share of its node's GPUs, where engines share a node or the nodes' GPU counts differ |
+| `NARWHAL_NODE_<n>_GPU_IDS` in `engines.launch` | Each engine's share of its node's GPUs, or all of them, so `plan` prices each engine's prefill on its GPU count |
 | `engines.nodes[].ports` | Its own ports for the second engine on a node |
 | `engines.resources.gpu`, `engines.resources.rdma` | The GPU resource the nodes offer, and on several nodes the resource whose name holds `rdma` or `hca` that every node offers |
 | `NARWHAL_TRANSFER_TRANSPORT` in `engines.launch` | `--transport`; without it, `ucx_tcp` on one node, `ucx_rdma` on several. Over `ucx_tcp`, `init` writes no `engines.resources.rdma`, `engines.nodes[].rdma` or transfer device entries |

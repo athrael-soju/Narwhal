@@ -34,6 +34,7 @@ from typing import Any
 
 from narwhal import __version__
 
+from . import router_settings, supervision
 from .balancer import SERVING_ROUTES as SERVING_ROUTES
 from .balancer import route_rules
 from .fleet_resource import (
@@ -1200,6 +1201,14 @@ class Routers:
             digest.update(hashlib.sha256(self.files[name]).digest())
         return f"{ROUTER_FLEET_MAP}-{digest.hexdigest()[:12]}"
 
+    def stop_timeout(self) -> int:
+        """Seconds a router pod has after SIGTERM: the drain its fleet file and options allow
+        the requests in flight, and the stop grace on top."""
+        document = json.loads(self.files[self.fleet_file.rpartition("/")[2]])
+        if not isinstance(document, dict):
+            raise ValueError(f"the routers' fleet file {self.fleet_file} is not a JSON object")
+        return supervision.stop_timeout(router_settings.drain_seconds(document, self.args))
+
     def pins(self) -> dict[str, str]:
         """The SHA-256 of each file, which the router pod's init container checks."""
         return {name: hashlib.sha256(self.files[name]).hexdigest() for name in sorted(self.files)}
@@ -1441,6 +1450,9 @@ def routers(fleet: Fleet, settings: Routers) -> list[dict[str, Any]]:
         # They keep the default eviction from a lost node: the StatefulSet makes no new pod
         # while the old one may still run there, and the other router takes the Lease anyway.
         "topologySpreadConstraints": spread(selector),
+        # A stopping router finishes its streams in flight for its graceful timeout, so the
+        # kubelet waits that long and the stop grace on top before it sends SIGKILL.
+        "terminationGracePeriodSeconds": settings.stop_timeout(),
         "initContainers": [router_unpack(fleet, settings)],
         "containers": [container],
         "volumes": [

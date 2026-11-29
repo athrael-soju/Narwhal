@@ -790,4 +790,6 @@ On a fresh fleet, `router-0` finds no handoff and starts with `--first-start-pri
 
 The routers write only their own volume and a `/tmp` scratch directory. With router claims, `fsGroup` makes the router volume writable on most storage, but not on `local-path` or other hostPath volumes. A router claim that an earlier development image wrote, when the `narwhal` user had another UID, is then not writable, and the router stops at start with an error that names the volume. Stop the fleet and delete the claims `router-state-router-0` and `router-state-router-1`; the pair then starts cold.
 
+A stopping router finishes its requests in flight for up to `spec.serving.gracefulTimeoutS`, 30 seconds by default, or the `--graceful-timeout` that `spec.routers.args` gives, plus any `--shutdown-drain` there. The router pods' `terminationGracePeriodSeconds` is that time plus 10 seconds, so the kubelet sends SIGKILL only to a router that outlives its own drain.
+
 A topology spread constraint on `kubernetes.io/hostname`, with `maxSkew: 1` and `whenUnsatisfiable: DoNotSchedule`, keeps the two router pods on different nodes whenever more than one node can take them, so losing one node leaves a router. On a single node both still run. Nodes with a taint the routers do not tolerate, such as a control-plane node, do not count.

@@ -6,13 +6,14 @@ on failure. `narwhal dev` runs detached process groups through `ProcessGroups`, 
 nothing restarts.
 
 A supervisor returns an identity when it starts a process. `check` compares a recorded
-identity with the live process. `confirm` turns a systemd restart into a new identity
-once the caller's functional check passes. `stop` signals only a process whose recorded
+identity with the live process. `confirm` turns a restart, by systemd or by hand, into a
+new identity once the caller's functional check passes. `stop` signals only a process whose recorded
 identity still matches.
 """
 
 from __future__ import annotations
 
+import math
 import os
 import re
 import secrets
@@ -33,7 +34,8 @@ ENVIRONMENT_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 BOOT_ID = "/proc/sys/kernel/random/boot_id"
 # `Type=exec` and `StandardOutput=append:` need systemd 240.
 SYSTEMD_VERSION = 240
-# Both targets allow a stopped process this long after SIGTERM before they send SIGKILL.
+# Both targets allow a stopped process this long after SIGTERM before they send SIGKILL, and
+# allow a process that drains for longer its drain on top, as `stop_timeout` gives it.
 STOP_GRACE_SECONDS = 10
 COMMAND_TIMEOUT_SECONDS = 60.0
 # Characters that a double-quoted value in a systemd environment file escapes.
@@ -56,8 +58,24 @@ _CREATE_PRIVATE = (
     "trap 'rm -f \"$draft\"' EXIT; trap 'exit 1' HUP INT TERM; "
     'cat > "$draft" && ln -T "$draft" "$1"'
 )
+# Stops the unit $1 and runs the command after it, in one command on the host, so the unit's
+# process is down only while the old one stops and the new one starts. A unit that is not
+# loaded stops at once, and one that stays loaded makes the command after it fail.
+_REPLACE = (
+    'systemctl --user stop "$1" 2> /dev/null; '
+    'systemctl --user reset-failed "$1" 2> /dev/null; shift; exec "$@"'
+)
 
 State = Literal["running", "restarted", "pending", "stopped", "mismatch"]
+
+
+def stop_timeout(drain_seconds: float) -> int:
+    """Whole seconds to allow a process that drains for up to `drain_seconds` after SIGTERM,
+    such as a router finishing its requests in flight: the drain, rounded up, and
+    STOP_GRACE_SECONDS for what the process does after it."""
+    if not (math.isfinite(drain_seconds) and drain_seconds >= 0):
+        raise ValueError(f"a drain of {drain_seconds!r} seconds is not finite and nonnegative")
+    return math.ceil(drain_seconds) + STOP_GRACE_SECONDS
 
 
 class SupervisionError(ValueError):
@@ -82,6 +100,9 @@ class ProcessSpec:
 
     `environment` adds variables to the target's base environment: the supervising
     process's own for process groups, and the user manager's for systemd units.
+
+    `stop_timeout_s` is how long a systemd unit's process has after SIGTERM before systemd
+    sends SIGKILL, its `TimeoutStopSec`. Process groups stop with their supervisor's grace.
     """
 
     name: str
@@ -89,6 +110,7 @@ class ProcessSpec:
     cwd: Path
     log: Path
     environment: Mapping[str, str] = field(default_factory=dict)
+    stop_timeout_s: int = STOP_GRACE_SECONDS
 
     def __post_init__(self) -> None:
         if not NAME.fullmatch(self.name):
@@ -102,6 +124,8 @@ class ProcessSpec:
                 raise ValueError(f"{self.name}: invalid environment variable name {key!r}")
             if any(c in value for c in "\n\r\0"):
                 raise ValueError(f"{self.name}: environment value of {key} must fit one line")
+        if type(self.stop_timeout_s) is not int or self.stop_timeout_s < 1:
+            raise ValueError(f"{self.name}: the stop timeout must be whole seconds, at least 1")
 
 
 @dataclass(frozen=True)
@@ -194,8 +218,9 @@ class Observation(Generic[Identity]):
     """What `check` found for a recorded identity.
 
     - `running`: the recorded process is live, and `identity` is the record.
-    - `restarted`: systemd restarted the unit since the record, and `identity` is the
-      new invocation. The caller repeats its functional check before recording it.
+    - `restarted`: the unit restarted since the record, automatically or by hand, and
+      `identity` is the new invocation. The caller repeats its functional check before
+      recording it.
     - `pending`: the unit is starting, stopping or waiting to restart.
     - `stopped`: nothing runs under the recorded identity.
     - `mismatch`: something else holds the unit or process group.
@@ -415,9 +440,16 @@ class SystemdUnits(Supervisor[SystemdUnit]):
             raise ValueError(f"process name {name!r} must match {NAME.pattern}")
         return f"narwhal-{self.run_id}-{name}.service"
 
-    def start(self, spec: ProcessSpec) -> SystemdUnit:
+    def start(self, spec: ProcessSpec, *, replace: bool = False) -> SystemdUnit:
+        """Start the unit, refusing one of its name that is already loaded.
+
+        With `replace`, this run's loaded unit of the name stops instead, whatever started it,
+        in the same host command that starts the new unit. Everything else the start needs is
+        done before, so the process is down only while the old one stops and the new one
+        starts.
+        """
         unit = self.unit(spec.name)
-        if self._show(unit)["LoadState"] == "loaded":
+        if not replace and self._show(unit)["LoadState"] == "loaded":
             raise SupervisionError(f"{unit} is already loaded")
         nonce = secrets.token_hex(16)
         environment = spec.log.parent / f"{spec.name}.env"
@@ -430,30 +462,30 @@ class SystemdUnits(Supervisor[SystemdUnit]):
                 for key, value in sorted({**spec.environment, UNIT_ENV: unit}.items())
             ),
         )
+        command = [
+            "systemd-run",
+            "--user",
+            "--collect",
+            f"--unit={unit}",
+            f"--description={_description(nonce)}",
+            f"--working-directory={spec.cwd}",
+            "--property=Type=exec",
+            "--property=Restart=on-failure",
+            f"--property=TimeoutStopSec={spec.stop_timeout_s}",
+            "--property=UMask=0077",
+            f"--property=EnvironmentFile={environment}",
+            f"--property=StandardOutput=append:{spec.log}",
+            f"--property=StandardError=append:{spec.log}",
+            "--",
+            spec.argv[0],
+            # systemd expands $NAME in the arguments after the executable, and $$ is a
+            # literal $.
+            *(argument.replace("$", "$$") for argument in spec.argv[1:]),
+        ]
+        if replace:
+            command = ["sh", "-c", _REPLACE, "sh", unit, *command]
         try:
-            self._run(
-                [
-                    "systemd-run",
-                    "--user",
-                    "--collect",
-                    f"--unit={unit}",
-                    f"--description={_description(nonce)}",
-                    f"--working-directory={spec.cwd}",
-                    "--property=Type=exec",
-                    "--property=Restart=on-failure",
-                    f"--property=TimeoutStopSec={STOP_GRACE_SECONDS}",
-                    "--property=UMask=0077",
-                    f"--property=EnvironmentFile={environment}",
-                    f"--property=StandardOutput=append:{spec.log}",
-                    f"--property=StandardError=append:{spec.log}",
-                    "--",
-                    spec.argv[0],
-                    # systemd expands $NAME in the arguments after the executable, and $$
-                    # is a literal $.
-                    *(argument.replace("$", "$$") for argument in spec.argv[1:]),
-                ],
-                f"start {unit}",
-            )
+            self._run(command, f"start {unit}")
             state = self._read(unit)
             if state.description != _description(nonce):
                 raise SupervisionError(f"{unit} is not the unit this start created")
@@ -521,11 +553,11 @@ class SystemdUnits(Supervisor[SystemdUnit]):
                 f"runs in boot {state.boot_id}",
             )
         restarted = state.invocation_id != recorded.invocation_id
-        if restarted and state.restarts <= recorded.restarts:
+        if restarted and state.restarts < recorded.restarts:
             return Observation(
                 "mismatch",
-                f"{unit} runs invocation {state.invocation_id}, not the recorded "
-                f"{recorded.invocation_id}, and systemd has not restarted it since",
+                f"{unit} runs invocation {state.invocation_id} with {state.restarts} automatic "
+                f"restarts, fewer than the recorded {recorded.restarts}",
             )
         if state.start_ticks is None:
             return Observation("pending", f"{unit} is {state.describe()}")
@@ -544,10 +576,17 @@ class SystemdUnits(Supervisor[SystemdUnit]):
             start_ticks=state.start_ticks,
             restarts=state.restarts,
         )
+        # `systemctl restart` keeps a transient unit's description, command and environment
+        # file, so a unit restarted by hand still runs what this start recorded.
+        how = (
+            f"{state.restarts - recorded.restarts} automatic restarts"
+            if state.restarts > recorded.restarts
+            else "restarted by hand"
+        )
         return Observation(
             "restarted",
-            f"systemd restarted {unit} since the record ({state.restarts - recorded.restarts} "
-            f"automatic restarts); invocation {state.invocation_id} needs its check",
+            f"{unit} restarted since the record ({how}); invocation {state.invocation_id} "
+            "needs its check",
             current,
         )
 
@@ -557,6 +596,10 @@ class SystemdUnits(Supervisor[SystemdUnit]):
         # `check` and this stop is stopped too. The name carries the run ID, so only a unit
         # replaced by hand, or by a second runner on the same run, can land in that window.
         self._stop_unit(recorded.unit)
+
+    def release(self, recorded: SystemdUnit) -> None:
+        """Remove the environment file of a recorded unit that a replacing start stopped."""
+        self._release(recorded)
 
     def _release(self, recorded: SystemdUnit) -> None:
         name = recorded.unit.removeprefix(f"narwhal-{self.run_id}-").removesuffix(".service")
