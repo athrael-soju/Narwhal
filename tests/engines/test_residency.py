@@ -430,6 +430,40 @@ class ResidencyFeedTests(unittest.TestCase):
         starts = [int(request[-1], 16) for request in publisher.requests]
         self.assertEqual(starts, [0, 4, 8, 12])
 
+    def test_a_replay_round_that_times_out_after_applied_rounds_leaves_residency_unknown(self):
+        class Stalling(FakePublisher):
+            """Serves the first replay request, truncated, and answers none after it."""
+
+            def serve_replay(self):
+                while not self.stopped.is_set():
+                    if not self.router.poll(50):
+                        continue
+                    client, *_ = self.router.recv_multipart()
+                    sent = 0
+                    if not self.requests:
+                        with self.lock:
+                            for sequence, payload in list(self.buffer)[:4]:
+                                self.router.send_multipart(
+                                    [client, b"", sequence.to_bytes(8, "big"), payload]
+                                )
+                                sent += 1
+                    self.requests.append(sent)
+                    with self.replied:
+                        self.replies.append(sent)
+                        self.replied.notify_all()
+
+        publisher = Stalling(self.directory)
+        self.addCleanup(publisher.close)
+        for _ in range(8):
+            publisher.publish(batch())
+        index = ResidencyIndex(MODEL, TOKENIZER)
+        run_feed(self, publisher, index, VLLM_EVENTS, paced=True)
+        self.assertTrue(wait_for(lambda: index.current))
+        # Batches 4 to 7 never arrived, so the index cannot claim the engine's cache.
+        self.assertEqual(index.sequence, 3)
+        self.assertFalse(index.known)
+        self.assertIn("replay is unavailable", index.reason)
+
     def test_history_outside_the_replay_buffer_waits_for_a_reset(self):
         publisher = FakePublisher(self.directory, buffer=2)
         self.addCleanup(publisher.close)

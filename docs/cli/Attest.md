@@ -100,7 +100,7 @@ Residency becomes unknown, with an empty `groups` list and a `reason` that names
 - cache groups report different block sizes
 - the index grows past 1,000,000 blocks
 - the index tracks more than 4,000,000 SGLang pages
-- replay or subscription fails
+- replay fails or stops before the end of the buffer, or the subscription fails
 
 The sidecar replays the engine's buffered history from sequence 0 when it starts. While a replay runs, snapshots report `"known": false` with the reason `replaying buffered history`.
 
