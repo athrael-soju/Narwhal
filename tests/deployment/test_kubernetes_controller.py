@@ -1043,6 +1043,31 @@ class EditTests(ControllerTest):
         self.assertEqual(kept, [old[2]])
         self.assertEqual(sorted(path.name for path in parent.iterdir()), sorted([old[0], old[2]]))
 
+    def test_pruning_a_run_directory_deletes_its_work_tree(self):
+        self.ready()
+        current = self.fleet()["metadata"]["uid"]
+        run_id = self.record()["run_id"]
+        text = (self.directory() / run_record.RECORD).read_text()
+        parent = self.state / "runs" / NAMESPACE
+        old = [f"0000000{n}-0000-4000-8000-000000000000" for n in range(3)]
+        runs = [f"{n + 1:032x}" for n in range(3)]
+        trees = self.state / "deploy"
+        for age, (uid, run) in enumerate(zip(old, runs, strict=True)):
+            (parent / uid).mkdir(mode=0o700)
+            (parent / uid / run_record.RECORD).write_text(text.replace(run_id, run))
+            os.utime(parent / uid, (1000 + age, 1000 + age))
+            (trees / run / "stages" / "profile").mkdir(parents=True)
+            (trees / run / "stages" / "profile" / "profiles.json").write_text("{}")
+        # A run directory without a record names no work tree, so none goes with it.
+        (parent / "00000009-0000-4000-8000-000000000000").mkdir(mode=0o700)
+        os.utime(parent / "00000009-0000-4000-8000-000000000000", (900, 900))
+        kept = kubernetes_controller.prune_runs(self.state, NAMESPACE, current, 2, old[0])
+        self.assertEqual(kept, [old[2]])
+        # The work trees of the fleet, of the run it reuses and of the run kept stay.
+        self.assertEqual(
+            sorted(path.name for path in trees.iterdir()), sorted([run_id, runs[0], runs[2]])
+        )
+
     def test_an_expired_watch_lists_again_and_sees_the_edit(self):
         controller = self.ready()
         self.edit({"slo": {"ttftS": "5"}})

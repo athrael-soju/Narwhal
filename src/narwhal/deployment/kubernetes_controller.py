@@ -173,6 +173,8 @@ log = logging.getLogger("narwhal.kubernetes_controller")
 SETTINGS = Path("/etc/narwhal/controller.json")
 STATE = Path(kubernetes_target.STATE)
 RUNS = "runs"
+# The gates' work trees on the state volume, `deploy/<run-id>/`, one for each run directory.
+WORK_TREES = "deploy"
 STALL_FILE = "controller-stall.json"
 # The Lease holder's identity: the pod's name, from the downward API.
 POD_NAME_ENV = "NARWHAL_POD_NAME"
@@ -688,8 +690,9 @@ def prune_runs(
     state: Path, namespace: str, keep: str, retain: int, source: str | None = None
 ) -> list[str]:
     """Delete all but the newest `retain` run directories of the namespace, `keep` included,
-    and return the uids of the others kept, newest first. The run directory `source` names,
-    whose evidence the fleet reuses, is kept too and not counted."""
+    with the work tree of each run deleted, and return the uids of the others kept, newest
+    first. The run directory `source` names, whose evidence the fleet reuses, is kept too and
+    not counted."""
     parent = state / RUNS / namespace
     found = []
     for path in parent.iterdir() if parent.is_dir() else ():
@@ -702,8 +705,21 @@ def prune_runs(
     kept = found[: max(retain - 1, 0)]
     for _, name, path in found[len(kept) :]:
         log.info("pruning the run directory of fleet %s", name)
+        # The run record names the run's work tree; a directory without one made none.
+        record = _read_record(path)
         shutil.rmtree(path, ignore_errors=True)
+        if record is not None:
+            _prune_work_tree(state / WORK_TREES / record["run_id"])
     return [name for _, name, _ in kept]
+
+
+def _prune_work_tree(tree: Path) -> None:
+    if tree.is_symlink() or not tree.is_dir():
+        return
+    log.info("pruning the work tree %s", tree)
+    shutil.rmtree(tree, ignore_errors=True)
+    if tree.exists():
+        log.warning("the work tree %s is not fully deleted", tree)
 
 
 def _read_record(directory: Path) -> dict[str, Any] | None:
