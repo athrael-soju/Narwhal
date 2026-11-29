@@ -7,8 +7,8 @@ router pods, and the picker reads nothing else in the namespace. A deleted or ab
 read again every `poll_s`; a watch that expired (410) reads the object again.
 
 A half-open connection to the API server raises nothing: the watch just goes quiet. The holder
-renews the Lease more often than its duration less the safety margin, so the Lease watch that
-hears nothing for that long reads the Lease again on a new connection. It finds the silence by
+renews the Lease more often than the picker's `stale_after` its duration, so the Lease watch
+that hears nothing for that long reads the Lease again on a new connection. It finds the silence by
 the time the picker would stop picking the holder, and a request held then gets its router
 once the next renewal arrives.
 """
@@ -137,15 +137,14 @@ class NamedWatch:
                 stop.wait(MIN_WATCH_S)
 
 
-def lease_silence(lease: Mapping[str, Any], safety_margin_s: float) -> float | None:
-    """How long the Lease watch may hear nothing: the Lease's duration less the safety margin,
-    after which the picker stops picking an unrenewed holder. The holder renews more often than
-    that, so a quiet watch is a lost connection, not a quiet Lease. None for a Lease with no
-    duration, whose holder the picker never picks."""
+def lease_silence(lease: Mapping[str, Any], picker: Picker) -> float | None:
+    """How long the Lease watch may hear nothing: until the picker stops picking an unrenewed
+    holder. The holder renews more often than that, so a quiet watch is a lost connection, not a
+    quiet Lease. None for a Lease with no duration, whose holder the picker never picks."""
     duration = (lease.get("spec") or {}).get("leaseDurationSeconds")
     if not isinstance(duration, int | float) or isinstance(duration, bool) or duration <= 0:
         return None
-    return max(MIN_SILENCE_S, float(duration) - safety_margin_s)
+    return max(MIN_SILENCE_S, picker.stale_after(float(duration)))
 
 
 def watches(clients: Callable[[], WatchClient], picker: Picker, lease: str) -> list[NamedWatch]:
@@ -163,7 +162,7 @@ def watches(clients: Callable[[], WatchClient], picker: Picker, lease: str) -> l
             k.LEASE,
             lease,
             lease_seen,
-            silence=lambda obj: lease_silence(obj, picker.safety_margin_s),
+            silence=lambda obj: lease_silence(obj, picker),
         ),
         *(NamedWatch(clients(), k.POD, pod, pod_seen(pod)) for pod in picker.pods),
     ]

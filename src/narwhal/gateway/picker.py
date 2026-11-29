@@ -5,11 +5,13 @@ A router pair on Kubernetes elects its primary through a `coordination.k8s.io` L
 name. The picker answers with the holder pod's address while all of these hold:
 
 - The Lease names a holder, and the picker saw this version of it written less than the
-  Lease's `leaseDurationSeconds` less the safety margin ago, on the picker's own monotonic
-  clock. The holder renews every second by default and fences itself that long after its last
-  renewal, so the picker stops picking a holder that stopped renewing no earlier than the
-  holder stops serving, and no later than the watch's delay after it. A version the picker
-  only read, when it starts or after its watch expired, counts once the holder renews it.
+  Lease's `leaseDurationSeconds`, less the safety margin and `EVENT_DELAY_S`, ago on the
+  picker's own monotonic clock. The holder renews every second by default and fences itself
+  the duration less the margin after it sent its last renewal. The picker hears a renewal
+  after the holder sent it, so it stops picking a holder that stopped renewing before the
+  holder fences while the renewal took less than `EVENT_DELAY_S` to reach it. A version the
+  picker only read, when it starts or after its watch expired, counts once the holder renews
+  it.
 - The holder's pod is Ready, is not being deleted and has an address, and its router container
   runs.
 - That router container is the one that ran when the picker first saw this holder at this
@@ -33,6 +35,9 @@ from ..runtime.lease import DEFAULT_SAFETY_MARGIN_S
 
 # The container of a router pod that runs the router.
 ROUTER_CONTAINER = "router"
+# The time a renewal may take from the holder sending it to the picker hearing it, through the
+# API server's write and the watch, that the picker allows for before the holder fences.
+EVENT_DELAY_S = 0.5
 
 # Why no router was picked: the `reason` label of the no-router counter.
 NO_LEASE = "no_lease"
@@ -183,6 +188,11 @@ class Picker:
         self.lease_changes = 0
         self.held = 0
 
+    def stale_after(self, duration_s: float) -> float:
+        """Seconds after the picker saw a renewal of a Lease of `duration_s` that it stops
+        picking the holder, which then may fence."""
+        return duration_s - self.safety_margin_s - EVENT_DELAY_S
+
     @property
     def synced(self) -> bool:
         """Whether the picker has read the Lease and every router pod at least once."""
@@ -260,7 +270,7 @@ class Picker:
         holder = lease.pod
         if lease.written_at is None:
             return Pick(holder, reason=UNCONFIRMED)
-        if self._clock() - lease.written_at >= lease.duration_s - self.safety_margin_s:
+        if self._clock() - lease.written_at >= self.stale_after(lease.duration_s):
             return Pick(holder, reason=STALE)
         if holder not in self.pods:
             return Pick(holder, reason=UNKNOWN_HOLDER)

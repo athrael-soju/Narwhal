@@ -63,8 +63,9 @@ def parser() -> argparse.ArgumentParser:
         "--lease-safety-margin",
         type=_seconds,
         default=DEFAULT_SAFETY_MARGIN_S,
-        help="the routers' --lease-safety-margin: the picker stops picking a holder that long "
-        "before its Lease would expire unrenewed (default: %(default)s)",
+        help="the routers' --lease-safety-margin: the picker stops picking a holder that long, "
+        "and half a second more for the renewal to reach it, before its Lease would expire "
+        "unrenewed (default: %(default)s)",
     )
     found.add_argument(
         "--hold-seconds",
