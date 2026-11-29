@@ -43,7 +43,7 @@ spec:
     knownHosts: config/ssh.known_hosts
     # The secrets file: routerToken, and optionally engineKey, modelToken and
     # sshPasswords by host name. A regular file you own, at mode 0600.
-    secretsFile: config/fleet.secrets
+    secretsFile: config/fleet-secrets.yaml
     # jump: bastion.example.invalid
     hosts:
       - name: host-a

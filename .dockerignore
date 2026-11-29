@@ -19,6 +19,10 @@ config/fleet.*.yaml
 !config/fleet.example.json
 !config/fleet.example.yaml
 config/*.secrets
+config/*-secrets.*
+config/**/*-secrets.*
+config/fleet-*.yaml
+!config/fleet-secrets.example.yaml
 !config/fleet.stub.json
 **/__pycache__
 .env

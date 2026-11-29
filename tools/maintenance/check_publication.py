@@ -41,10 +41,11 @@ def private_path(name: str) -> bool:
             and name.endswith((".json", ".yaml"))
             and name not in ("config/fleet.example.json", "config/fleet.example.yaml")
         )
+        or (name.startswith("config/") and name.endswith(".secrets"))
         or (
             name.startswith("config/")
-            and name.endswith(".secrets")
-            and name != "config/fleet.secrets.example"
+            and "-secrets." in path.name
+            and name != "config/fleet-secrets.example.yaml"
         )
     )
 

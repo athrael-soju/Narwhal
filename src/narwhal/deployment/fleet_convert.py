@@ -15,16 +15,19 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 import yaml
 
 from . import fabric, fleet_resource, fleet_spec, kubernetes_cli, model_fetch
 from .deploy import CALIBRATION, MARGIN, PROFILE, SLO, InputError
+from .deploy_init import secrets_path
 from .fleet_resource import API_VERSION, FETCH_FIELDS, KIND, LAUNCH_REFUSED, NAME, PORT_FIELDS
 from .fleet_spec import PASSWORDS, SECRET_KEYS
 
-DEFAULT_SECRETS = "config/fleet.secrets"
+# The secrets file init writes beside the fleet file the docs have convert-env print to.
+DEFAULT_SECRETS = secrets_path(Path("config/fleet.yaml")).as_posix()
 _NODE = re.compile(r"NARWHAL_NODE_([1-9][0-9]*)_(.+)")
 _ROLE_VARIABLES = (
     ("router", "NARWHAL_ROUTER_SSH"),

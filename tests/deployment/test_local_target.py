@@ -403,7 +403,7 @@ class LocalRunTests(LocalFleet):
         config = self.folder / "config"
         config.mkdir()
         (config / target.FLEET_FILE).write_text(yaml.safe_dump(document))
-        (config / "fleet.secrets").write_text("NARWHAL_ROUTER_TOKEN=secret\n")
+        (config / "fleet-secrets.yaml").write_text("routerToken: secret\n")
         (config / "ssh.known_hosts").write_text("h1 ssh-ed25519 AAAA\n")
         return config, sorted(path.name for path in config.iterdir())
 
@@ -430,17 +430,18 @@ class LocalRunTests(LocalFleet):
 
     def test_down_delete_refuses_a_run_directory_holding_files_init_did_not_write(self):
         self.write()
-        (self.run_dir / "fleet.secrets").write_text("NARWHAL_ROUTER_TOKEN=secret\n")
+        (self.run_dir / "fleet-secrets.yaml").write_text("routerToken: secret\n")
         (self.run_dir / "notes").mkdir()
         code, result = self.deploy("down", "--delete")
         self.assertEqual(code, 4, result)
         self.assertIn(
-            "holds fleet.secrets, notes, which narwhal deploy init --target local did not write",
+            "holds fleet-secrets.yaml, notes, "
+            "which narwhal deploy init --target local did not write",
             result["errors"][0]["message"],
         )
         self.assertEqual(
             sorted(path.name for path in self.run_dir.iterdir()),
-            ["fleet.secrets", target.FLEET_FILE, "notes"],
+            ["fleet-secrets.yaml", target.FLEET_FILE, "notes"],
         )
 
     def test_down_delete_refuses_a_prepared_directory_with_another_targets_fleet_file(self):

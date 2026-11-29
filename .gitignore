@@ -22,6 +22,7 @@ config/helm/
 !config/hosts.example.json
 !config/fleet.example.json
 !config/fleet.example.yaml
+!config/fleet-secrets.example.yaml
 !config/fleet.stub.json
 engine.env
 
