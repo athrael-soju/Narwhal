@@ -387,6 +387,31 @@ def _overlapping_tokens(state: dict[str, float], tokens: int, limit: int | None)
     return sized
 
 
+def _median_evidence(
+    intervals: list[dict[str, object]], replicates: list[tuple[float, float, float]]
+) -> list[dict[str, object]]:
+    """Each replicate's evidence with its mean token interval, keeping the raw intervals only
+    of the replicate at the median interval, the one the cell's gap comes from.
+
+    A slowdown that holds the whole cohort for part of one replicate moves that replicate's
+    mean, and the median of three leaves it out. Keeping one replicate's intervals holds the
+    sample sidecar, which the routers' ConfigMap carries on Kubernetes, at one replicate's
+    size whatever the repeat count.
+    """
+    kept = sorted(range(len(replicates)), key=lambda i: replicates[i][2])[
+        (len(replicates) - 1) // 2
+    ]
+    return [
+        {**row, "mean_interval_s": replicate[2]}
+        if index == kept
+        else {
+            **{key: value for key, value in row.items() if key != "intervals"},
+            "mean_interval_s": replicate[2],
+        }
+        for index, (row, replicate) in enumerate(zip(intervals, replicates, strict=True))
+    ]
+
+
 async def probe_decode(
     client: httpx.AsyncClient,
     url: str,
@@ -563,7 +588,7 @@ async def probe_decode(
                 print(f"    decode  isl={input_len:<6} dropped c={c}: {dropped}")
                 length_dropped.append((c, dropped))
                 continue
-            length_evidence.extend(intervals)
+            length_evidence.extend(_median_evidence(intervals, replicates))
             requests, batch, gap = (
                 statistics.median(row[i] for row in replicates) for i in range(3)
             )

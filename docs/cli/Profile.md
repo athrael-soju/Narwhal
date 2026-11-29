@@ -116,7 +116,7 @@ Every mode validates these options:
 | `--cached-prefix-lens LIST` | `2048,4096,8192` | Comma-separated cached prefix lengths for the warm prefill sweep. | Positive, with at least two distinct values. The number of distinct prefix lengths times the number of distinct `--cached-suffix-lens` lengths must be at least 5. |
 | `--cached-suffix-lens LIST` | `700,1300,2600` | Comma-separated uncached suffix lengths for the warm prefill sweep. | Positive, with at least two distinct values |
 | `--prefill-repeats N` | `3` | Repetitions per prefill length. | At least 3 |
-| `--decode-repeats N` | `1` | Repetitions per decode input length and concurrency. | At least 1 |
+| `--decode-repeats N` | `3` | Repetitions per decode input length and concurrency. The cell takes the median of the repetitions, so a slowdown through one of them stays out of the fit. | At least 1 |
 | `--warmup-requests N` | `0` | Requests each engine serves before its sweep. An SGLang engine serves `N` in the prefill role and then `N` in the decode role. A vLLM or TensorRT-LLM engine serves `2N` in its configured role. Each request takes at most the shortest prefill length as input, shortened to leave room for `--decode-tokens` within the context limit, and asks for `--decode-tokens` output tokens. When `N` is above 0, the sample sidecar's `sweep` record holds it as `warmup_requests`. | At least 0 |
 
 The live context limit comes from `/tokenize` on vLLM. On SGLang, it is the lower of `context_length` and `max_req_input_len` on `/server_info`. On TensorRT-LLM, it is `--max_seq_len` in the engine's attested launch.

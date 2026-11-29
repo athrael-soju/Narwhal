@@ -157,6 +157,7 @@ class SglangPreflightTests(PairedEngines):
             decode_tokens=8,
             prefill_repeats=1,
             decode_input_lens=(64, 128),
+            decode_repeats=1,
         )
         async with httpx.AsyncClient(transport=pairing, timeout=10) as client:
             profile = await profile_instance(
