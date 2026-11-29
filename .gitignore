@@ -2,12 +2,16 @@
 .env
 .env.*
 config/*.secrets
+# The Secrets file narwhal deploy init writes beside a fleet file: <fleet>-secrets.yaml.
+config/*-secrets.*
+config/**/*-secrets.*
 
 # Site-specific: a fleet config names real hosts, an engine.env real paths.
 config/fleet.*.json
 config/fleet.json
 config/fleet.yaml
 config/fleet.*.yaml
+config/fleet-*.yaml
 config/*.known_hosts
 config/engine-launch.*.json
 !config/engine-launch.example.json
