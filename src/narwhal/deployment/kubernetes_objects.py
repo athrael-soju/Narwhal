@@ -970,8 +970,12 @@ TMP_LIMIT = "64Mi"
 DEPLOYMENT_STATUS = "deployment-status"
 DEPLOYMENT_STATUS_KEY = "deployment-status.json"
 DEPLOYMENT_STATUS_MOUNT = "/narwhal-deployment"
-# A fleet file on the state volume: in an attempt's work directory under deploy/, which the
-# routers mount by itself, with no hidden or parent part.
+# The fleet file, profiles and calibration fleet-limits wrote, which the routers read from a
+# ConfigMap of this prefix and the content's digest, never from the state volume.
+ROUTER_FLEET_MAP = "router-fleet"
+ROUTER_FLEET_VOLUME = "router-fleet"
+# A fleet file on the state volume: in an attempt's work directory under deploy/, where the
+# routers find the ConfigMap mounted, with no hidden or parent part.
 ROUTER_FLEET = re.compile(
     r"deploy(/[A-Za-z0-9][A-Za-z0-9._-]*)+/[A-Za-z0-9_-][A-Za-z0-9._-]*\.json"
 )
@@ -1071,16 +1075,21 @@ def _option_problem(argument: str) -> str:
 
 @dataclass(frozen=True)
 class Routers:
-    """The router pair's settings: the fleet file on the state volume, each router's own
-    volume, and more narwhal-serve options.
+    """The router pair's settings: the fleet file's path on the state volume and the files of
+    its directory, each router's own volume, and more narwhal-serve options.
+
+    `files` holds the fleet file and the profiles and calibration it names beside it, by file
+    name. The routers read them from a ConfigMap mounted where they lie on the state volume, so
+    a router pod mounts no network storage: a router exits, and its node shuts down, even when
+    the node has lost its storage server.
 
     With a storage class, each router's volume is a PersistentVolumeClaim of `size`. Without
     one, it is an emptyDir on the router's node, limited to `size` or ROUTER_VOLUME_LIMIT: the
-    router then writes no network storage, so a node cut off from its storage server still
-    shuts down, and the journal and handoff state last as long as the pod.
+    journal and handoff state then last as long as the pod.
     """
 
     fleet_file: str
+    files: Mapping[str, bytes]
     storage_class: str = ""
     size: str = ""
     args: tuple[str, ...] = ()
@@ -1091,6 +1100,11 @@ class Routers:
                 "the routers' fleet file must be a .json path under deploy/ of the state volume, "
                 f"with no hidden or parent part, not {self.fleet_file!r}"
             )
+        if self.fleet_file.rpartition("/")[2] not in self.files:
+            raise ValueError(f"the routers' files hold no {self.fleet_file.rpartition('/')[2]}")
+        for name, content in self.files.items():
+            if not FILE_NAME.fullmatch(name) or not isinstance(content, bytes):
+                raise ValueError(f"the routers' file {name!r} is not a ConfigMap key and bytes")
         if self.storage_class:
             _name(self.storage_class, "the routers' storage class")
             if not self.size:
@@ -1110,14 +1124,25 @@ class Routers:
                 raise ValueError(f"the router option {argument} {problem}")
 
     @classmethod
-    def of(cls, spec: Mapping[str, Any], fleet_file: str) -> Routers:
-        """The settings in a fleet's `spec.routers`, around the fleet file fleet-limits wrote."""
+    def of(cls, spec: Mapping[str, Any], fleet_file: str, files: Mapping[str, bytes]) -> Routers:
+        """The settings in a fleet's `spec.routers`, around the fleet file fleet-limits wrote
+        and the files of its directory."""
         return cls(
             fleet_file,
+            dict(files),
             spec.get("storageClassName", ""),
             spec.get("size", ""),
             tuple(spec.get("args") or ()),
         )
+
+    def fleet_map(self) -> str:
+        """The name of the ConfigMap that holds `files`: a new content gets a new name, so a
+        running router never sees its files change, and the StatefulSet rolls its pods."""
+        digest = hashlib.sha256()
+        for name in sorted(self.files):
+            digest.update(hashlib.sha256(name.encode()).digest())
+            digest.update(hashlib.sha256(self.files[name]).digest())
+        return f"{ROUTER_FLEET_MAP}-{digest.hexdigest()[:12]}"
 
     def volume(self) -> dict[str, Any] | None:
         """The router's own volume when it is an emptyDir, or None for a claim."""
@@ -1141,12 +1166,36 @@ class Routers:
         ]
 
 
+def router_fleet(fleet: Fleet, settings: Routers) -> dict[str, Any]:
+    """The ConfigMap that gives the routers the fleet file and the files beside it."""
+    name = settings.fleet_map()
+    try:
+        data = {key: settings.files[key].decode() for key in sorted(settings.files)}
+    except UnicodeDecodeError as error:
+        raise ValueError(f"the routers' files are JSON, so UTF-8 text ({name}): {error}") from None
+    if sum(len(key) + len(value.encode()) for key, value in data.items()) > INPUTS_BYTES:
+        raise ValueError(
+            f"the routers' fleet file and profiles exceed a ConfigMap's 1 MiB ({name})"
+        )
+    return _finished(
+        {
+            "apiVersion": "v1",
+            "kind": "ConfigMap",
+            "metadata": metadata(fleet.owner, name, ROUTER),
+            "data": data,
+            # A new fleet file gets a new ConfigMap, so none is ever changed in place.
+            "immutable": True,
+        }
+    )
+
+
 # The routers' ServiceAccount, Role and RoleBinding stay in the chart, because the controller
 # holds no RBAC or ServiceAccount verbs. RBAC lets an identity create a Role or RoleBinding only
 # for permissions it holds itself, so building them here would need get and update on the
 # router Lease, with which the controller could take that Lease over.
 def routers(fleet: Fleet, settings: Routers) -> list[dict[str, Any]]:
-    """The router pair's headless Service and StatefulSet.
+    """The ConfigMap of the routers' fleet file, and the router pair's headless Service and
+    StatefulSet.
 
     The pods run as ROUTER_ACCOUNT and elect the primary through ROUTER_LEASE. Only the router
     container mounts a ServiceAccount token, a projected one of an hour. The pods never share
@@ -1155,6 +1204,7 @@ def routers(fleet: Fleet, settings: Routers) -> list[dict[str, Any]]:
     Each router runs as the fleet's non-root user on a read-only root filesystem, with no
     capability and the runtime's default seccomp filter. It writes only its own volume at
     ROUTER_HOME (the journal and its handoff state) and the scratch directory at TMP_MOUNT.
+    It mounts no PersistentVolumeClaim but its own: the fleet file comes from a ConfigMap.
     """
     owner = fleet.owner
     domain = f"{ROUTER_SERVICE}.{owner.namespace}.svc.{fleet.cluster_domain}"
@@ -1207,10 +1257,11 @@ def routers(fleet: Fleet, settings: Routers) -> list[dict[str, Any]]:
             "capabilities": {"drop": ["ALL"]},
         },
         "volumeMounts": [
+            # Where fleet-limits wrote the files on the state volume, so the router reads the
+            # paths the fleet file names, as preflight checked them.
             {
-                "name": STATE_VOLUME,
+                "name": ROUTER_FLEET_VOLUME,
                 "mountPath": f"{STATE_MOUNT}/{folder}",
-                "subPath": folder,
                 "readOnly": True,
             },
             {"name": API_VOLUME, "mountPath": TOKEN_MOUNT, "readOnly": True},
@@ -1249,8 +1300,7 @@ def routers(fleet: Fleet, settings: Routers) -> list[dict[str, Any]]:
         # Only the router container mounts the token, for the router Lease.
         "serviceAccountName": ROUTER_ACCOUNT,
         "automountServiceAccountToken": False,
-        # fsGroup lets the router's user write its own volume; the kubelet leaves the read-only
-        # state volume as it is.
+        # fsGroup lets the router's user write its own volume.
         "securityContext": {
             "runAsNonRoot": True,
             "runAsUser": fleet.run_as_user,
@@ -1266,8 +1316,8 @@ def routers(fleet: Fleet, settings: Routers) -> list[dict[str, Any]]:
         "containers": [container],
         "volumes": [
             {
-                "name": STATE_VOLUME,
-                "persistentVolumeClaim": {"claimName": fleet.state_claim, "readOnly": True},
+                "name": ROUTER_FLEET_VOLUME,
+                "configMap": {"name": settings.fleet_map(), "defaultMode": 0o444},
             },
             token,
             *([own] if (own := settings.volume()) else []),
@@ -1285,6 +1335,7 @@ def routers(fleet: Fleet, settings: Routers) -> list[dict[str, Any]]:
         ],
     }
     documents = [
+        router_fleet(fleet, settings),
         {
             "apiVersion": "v1",
             "kind": "Service",

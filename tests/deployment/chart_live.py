@@ -390,9 +390,10 @@ def admitted(
     routed = dataclasses.replace(
         fleet, control_token=objects.ApiKey(ROUTER_TOKEN_ENV, "router-token", "token")
     )
+    files = {"fleet.json": b"{}\n"}
     for volumes, settings in (
-        ("emptyDir volumes", objects.Routers(f"{LIMITS}/fleet.json")),
-        ("claims", objects.Routers(f"{LIMITS}/fleet.json", "standard", "1Gi")),
+        ("emptyDir volumes", objects.Routers(f"{LIMITS}/fleet.json", files)),
+        ("claims", objects.Routers(f"{LIMITS}/fleet.json", files, "standard", "1Gi")),
     ):
         [built] = [d for d in objects.routers(routed, settings) if d["kind"] == "StatefulSet"]
         found[f"the built router StatefulSet on {volumes}"] = Case(built, user=sender)

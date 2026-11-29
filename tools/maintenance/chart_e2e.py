@@ -57,6 +57,7 @@ The cluster, its volumes and the Narwhal image it builds are removed at the end,
 from __future__ import annotations
 
 import argparse
+import base64
 import contextlib
 import copy
 import hashlib
@@ -161,7 +162,7 @@ GATE_SELECTOR = f"{objects.COMPONENT_LABEL}={objects.GATE}"
 GATE_KIND_LABEL = fleet_resource.qualified("gate")
 FLEET_KINDS = ("statefulsets", "deployments", "jobs", "services", "configmaps", "pods")
 PROFILE_SCRIPT = """
-import json, os, sys
+import base64, json, os, sys
 from pathlib import Path
 from narwhal.backends import load
 from narwhal.deployment.direct_start import measure
@@ -177,6 +178,10 @@ for iid, figures in measure(start, fleet, runtime).items():
 pending = Path(sys.argv[3] + ".pending")
 pending.write_text(json.dumps(fleet, indent=2) + "\\n")
 os.replace(pending, sys.argv[3])
+# The controller gives the routers these files in a ConfigMap, never the state volume.
+files = {Path(p).name: base64.b64encode(Path(p).read_bytes()).decode()
+         for p in (sys.argv[3], fleet["profiles"]["path"])}
+print("router-files", json.dumps(files, sort_keys=True))
 print("profiled", ", ".join(engine["iid"] for engine in fleet["engines"]))
 """
 # The client streams completions through HAProxy and prints one JSON line per request.
@@ -701,6 +706,8 @@ class Fleet:
         self.changes: dict[str, Any] = {}
         self.path = cluster.work / "fleet.json"
         self.uid = ""
+        # The routers' fleet file and profiles, as the profile Job wrote them.
+        self.router_files: dict[str, bytes] = {}
 
     def apply(self, **changes: Any) -> int:
         """Edit the fleet file and apply it, as a GitOps tool syncs a commit."""
@@ -1481,8 +1488,30 @@ def serving_objects(cluster: Cluster, fleet: Fleet) -> list[dict]:
         haproxy_replicas=spec["haproxy"].get("replicas")
         or objects.haproxy_replicas(node["node"] for node in spec["engines"]["nodes"]),
     )
-    settings = objects.Routers.of(spec["routers"], FLEET_FILE)
+    settings = objects.Routers.of(spec["routers"], FLEET_FILE, fleet.router_files)
     return [*objects.routers(built, settings), *objects.haproxy(built)]
+
+
+def no_shared_claims(cluster: Cluster, pods: list[dict]) -> list[str]:
+    """Fail unless no router pod mounts a ReadWriteMany claim, as the state claim is: a router
+    whose node lost an NFS server mounted `hard` would hang the node's shutdown as it exits.
+    Return the claims they mount, which may only be their own ReadWriteOnce ones."""
+    claims = {
+        item["metadata"]["name"]: item["spec"].get("accessModes") or []
+        for item in cluster.get("persistentvolumeclaims")["items"]
+    }
+    found = []
+    for pod in pods:
+        for volume in pod["spec"].get("volumes") or []:
+            claim = (volume.get("persistentVolumeClaim") or {}).get("claimName")
+            if claim is None:
+                continue
+            if "ReadWriteMany" in claims.get(claim, ["ReadWriteMany"]):
+                raise Failure(
+                    f"router pod {pod['metadata']['name']} mounts the ReadWriteMany claim {claim}"
+                )
+            found.append(claim)
+    return sorted(found)
 
 
 def apply_serving(cluster: Cluster, fleet: Fleet) -> None:
@@ -1532,7 +1561,12 @@ def serve(
             )
         ),
     )
-    profile = wait_job(cluster, "profile", 600).strip()
+    lines = wait_job(cluster, "profile", 600).strip().splitlines()
+    [files] = [line.split(" ", 1)[1] for line in lines if line.startswith("router-files ")]
+    fleet.router_files = {
+        name: base64.b64decode(value) for name, value in json.loads(files).items()
+    }
+    profile = lines[-1]
     apply_serving(cluster, fleet)
     wait_for("a router to hold the router Lease", lambda: active_router(cluster), 240, 2)
     cluster.kubectl("rollout", "status", f"deployment/{objects.HAPROXY}", "--timeout=180s")
@@ -1540,6 +1574,7 @@ def serve(
     nodes = {pod["metadata"]["name"]: pod["spec"].get("nodeName") for pod in routers}
     if len(set(nodes.values())) != len(objects.ROUTER_PODS):
         raise Failure(f"the routers share a node: {nodes}")
+    claimed = no_shared_claims(cluster, routers)
     owners = {
         f"{kind}/{name}": [
             ref["uid"] for ref in cluster.get(kind, name)["metadata"].get("ownerReferences") or []
@@ -1558,6 +1593,7 @@ def serve(
         engines=ENGINES,
         profile=profile,
         router_nodes=nodes,
+        router_claims=claimed,
         owned_by_fleet=True,
         sent_as=CONTROLLER_ACCOUNT,
     )

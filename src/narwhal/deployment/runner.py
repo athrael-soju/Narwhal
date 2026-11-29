@@ -60,6 +60,7 @@ __all__ = [
     "Cancelled",
     "Command",
     "Decision",
+    "Held",
     "HelpersSurvived",
     "Input",
     "Interrupted",
@@ -152,6 +153,15 @@ class Unobserved:
     """What a probe returns in a pass that must not change the target when observing its fact
     would, such as a route that only a Job on the node can read. `plan` keeps the recorded
     value and says it did not observe it; `run` and `inspect` never take it as holding."""
+
+    value: Any
+
+
+@dataclass(frozen=True)
+class Held:
+    """What a probe returns when its fact cannot be observed now, as a route whose node is
+    lost, but nothing says it changed. Every pass keeps the recorded value and does not count
+    it as an observation, so the next pass probes again, and the stages after it still run."""
 
     value: Any
 
@@ -983,6 +993,12 @@ class _Run:
                 except Exception as error:
                     error.add_note(f"live check of {fact_key} for {key(spec.name, instance)}")
                     raise
+                if isinstance(current, Held):
+                    self.values[fact_key] = previous["products"][fact]
+                    if not self.dry:
+                        entry = self.record["stages"][key(spec.name, instance)]
+                        entry["observed_at"].pop(fact, None)
+                    continue
                 if isinstance(current, Unobserved):
                     if self.dry:
                         self.unobserved.setdefault(key(spec.name, instance), []).append(fact_key)

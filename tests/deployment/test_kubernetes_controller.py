@@ -79,6 +79,10 @@ class Exited(Exception):
     """`os._exit`, as a test's controller calls it."""
 
 
+# The fabric edges of the rig's two engine nodes.
+EDGES = ("gpu-a-to-gpu-b", "gpu-b-to-gpu-a")
+
+
 def store_kind(kind: kubernetes_target.Kind) -> Kind:
     return Kind(kind.group, kind.version, kind.kind, kind.plural, namespaced=kind.namespaced)
 
@@ -245,6 +249,16 @@ class ControllerTest(unittest.TestCase):
         self.assertEqual(self.condition(fleet_resource.READY).get("status"), "True", self.status())
         return controller
 
+    def age_links(self) -> None:
+        """Make the routes' last observations older than MAX_AGE, so the next pass checks
+        them; the runner times observations by the wall clock, not the store's."""
+        path = self.directory() / "run.json"
+        record = json.loads(path.read_text())
+        for entry in record["stages"].values():
+            if entry["stage"] == "fabric-edge":
+                entry["observed_at"].pop("link", None)
+        path.write_text(json.dumps(record))
+
     def held(self, kind: str) -> bool:
         return any(
             job["metadata"]["labels"][fleet_resource.GATE_LABEL] == kind
@@ -392,6 +406,60 @@ class ReconcileTests(ControllerTest):
         live = self.store.get(CONFIG_MAP, NAMESPACE, objects.DEPLOYMENT_STATUS)
         rows = json.loads(live["data"][objects.DEPLOYMENT_STATUS_KEY])["engine_nodes"]
         self.assertTrue(all(row["ready"] for row in rows), rows)
+
+    def test_a_node_loss_keeps_the_controller_reconciling_and_ready_honest(self):
+        # The rerun lost a node after the link observation aged out: the next pass started a
+        # fabric probe Job pinned to the lost node, which stayed Pending while the pass waited,
+        # logging nothing, and the fleet kept reporting Ready with every engine.
+        controller = self.ready()
+        observed = {edge: self.rig.calls[f"observe[{edge}]"] for edge in EDGES}
+        node = self.store.get(NODE, None, "gpu-b")
+        node["status"]["conditions"] = [
+            {"type": "Ready", "status": "Unknown", "lastTransitionTime": "2026-11-28T20:28:33Z"}
+        ]
+        self.store.put(node)
+        created = len(self.rig.created)
+        self.age_links()
+        self.store.clock.advance(kubernetes_controller.RESYNC_SECONDS)
+        started = self.store.clock()
+        self.assertTrue(controller.informer.resync())
+        self.assertEqual(self.work(controller), 1)
+        # The pass did not wait on the lost node, and started no Job there.
+        self.assertLess(self.store.clock() - started, kubernetes_target.JOB_SECONDS["fabric-probe"])
+        self.assertEqual([e for e in self.rig.created[created:] if e.get("node") == "gpu-b"], [])
+        self.assertEqual({edge: self.rig.calls[f"observe[{edge}]"] for edge in EDGES}, observed)
+        status = self.status()
+        ready = self.condition(fleet_resource.READY)
+        reconciling = self.condition(fleet_resource.RECONCILING)
+        self.assertEqual((ready["status"], ready["reason"]), ("False", "EngineNodeNotReady"))
+        self.assertIn("node gpu-b is Ready Unknown", ready["message"])
+        self.assertEqual(
+            (reconciling["status"], reconciling["reason"]), ("True", "EngineNodeNotReady")
+        )
+        self.assertEqual(self.condition(fleet_resource.STALLED)["status"], "False")
+        # The routers still serve on the engine left; the count leaves out the lost one.
+        self.assertTrue(status["serving"])
+        self.assertEqual(status["engines"], "1/2")
+        # Every resync runs a pass, which says the same until the node returns.
+        self.store.clock.advance(kubernetes_controller.RESYNC_SECONDS)
+        self.assertTrue(controller.informer.resync())
+        self.assertEqual(self.work(controller), 1)
+        self.assertEqual(self.condition(fleet_resource.READY)["reason"], "EngineNodeNotReady")
+        # A held route is not counted as observed, so the pass after the node returns
+        # observes it, however young the last observation was.
+        for edge in EDGES:
+            self.assertNotIn("link", self.record()["stages"][f"fabric-edge[{edge}]"]["observed_at"])
+        node = self.store.get(NODE, None, "gpu-b")
+        node["status"]["conditions"] = [{"type": "Ready", "status": "True"}]
+        self.store.put(node)
+        self.store.clock.advance(kubernetes_controller.RESYNC_SECONDS)
+        self.assertTrue(controller.informer.resync())
+        self.work(controller)
+        self.assertEqual(self.condition(fleet_resource.READY)["status"], "True", self.status())
+        self.assertEqual(self.status()["engines"], "2/2")
+        # The routes to the node that returned are observed again at once.
+        for edge in EDGES:
+            self.assertEqual(self.rig.calls[f"observe[{edge}]"], observed[edge] + 1)
 
     def test_a_failed_stage_stalls_the_fleet_until_an_edit_or_a_new_request(self):
         self.rig.fail_kind = "preflight"

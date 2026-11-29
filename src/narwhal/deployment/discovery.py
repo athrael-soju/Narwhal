@@ -9,7 +9,7 @@ import json
 import posixpath
 import re
 import shlex
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict
 from functools import partial
 from pathlib import Path
@@ -276,6 +276,32 @@ def derive_hosts(env: Mapping[str, str]) -> list[Host]:
     return list(groups.values())
 
 
+# The engines of each role a fleet starts on two nodes, once it has enough engines and nodes.
+SPREAD_ROLES = ("prefill", "decode")
+
+
+def start_roles(placement: Sequence[Sequence[str]]) -> dict[str, str]:
+    """Each engine's role in the fleet file, from the engine roles each node holds, in order.
+
+    A fleet of four engines or more on two nodes or more starts two prefill engines: the first
+    engine of each of the two nodes that hold the most engines, earlier nodes first on a tie.
+    So both roles start on two nodes wherever the layout allows, and one node's loss leaves an
+    engine of each role. A smaller fleet, or one on one node, starts its first engine as
+    prefill. Every other engine starts as decode. The routers may move any engine later.
+    """
+    nodes = [list(engines) for engines in placement if engines]
+    ordered = [engine for engines in nodes for engine in engines]
+    roles = dict.fromkeys(ordered, "decode")
+    if len(nodes) < 2 or len(ordered) < 2 * len(SPREAD_ROLES):
+        if ordered:
+            roles[ordered[0]] = "prefill"
+        return roles
+    largest = sorted(range(len(nodes)), key=lambda index: (-len(nodes[index]), index))[:2]
+    for index in largest:
+        roles[nodes[index][0]] = "prefill"
+    return roles
+
+
 def build_records(
     hosts: list[Host], env: Mapping[str, str], observations: dict, out: Path
 ) -> tuple[dict, dict, dict, dict[str, str]]:
@@ -388,7 +414,14 @@ def build_records(
         raise ValueError(
             "This fleet requires at least two replicas with matching GPU and TP shapes"
         )
-    engines[0]["role"] = "prefill"
+    started = start_roles(
+        [
+            [f"n{role.split('-')[1]}" for role in host.roles if role.startswith("engine-")]
+            for host in hosts
+        ]
+    )
+    for entry in engines:
+        entry["role"] = started[entry["iid"]]
     product, count, tp = shapes.pop()
     model = env.get("NARWHAL_ENGINE_MODEL_NAME")
     if not model:

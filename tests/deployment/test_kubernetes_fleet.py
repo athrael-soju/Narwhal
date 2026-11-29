@@ -32,6 +32,7 @@ from narwhal.runtime.kubernetes_api import ApiClient, Connection
 from tests.deployment.kubernetes_cluster import (
     CONTROL_SECRET,
     NAMESPACE,
+    NODE,
     SERVER,
     Exit,
     StoreTransport,
@@ -343,6 +344,29 @@ class ControllerTests(FleetRequestTest):
         self.acting.fleet_once()
         self.assertEqual(len(self.answers()), 1)
         self.assertEqual(self.commands, [])
+
+    def test_a_request_on_a_fleet_with_a_lost_node_is_answered(self):
+        # A node loss stalled the controller's passes once; a fleet request must not wait on
+        # the lost node either, and the passes that follow keep both the loss and the answer.
+        node = self.store.get(NODE, None, "gpu-b")
+        node["status"]["conditions"] = [{"type": "Ready", "status": "Unknown"}]
+        self.store.put(node)
+        self.age_links()
+        self.store.clock.advance(kubernetes_controller.RESYNC_SECONDS)
+        self.assertTrue(self.acting.informer.resync())
+        self.work(self.acting)
+        started = self.store.clock()
+        code, result, _ = self.fleet_command("drain", "n2", "--deadline", "60")
+        self.assertEqual((code, result["status"]), (0, "success"), result)
+        self.assertLess(self.store.clock() - started, kubernetes_target.CONTROL_SECONDS)
+        self.assertEqual(self.fleet_state.states["n2"], "drained")
+        [answer] = self.answers()
+        self.assertEqual((answer["verb"], answer["outcome"]), ("drain", "ok"))
+        self.store.clock.advance(kubernetes_controller.RESYNC_SECONDS)
+        self.assertTrue(self.acting.informer.resync())
+        self.work(self.acting)
+        self.assertEqual(self.condition(fleet_resource.READY)["reason"], "EngineNodeNotReady")
+        self.assertEqual(self.answers(), [answer])
 
     def test_only_the_lease_holder_runs_requests(self):
         other = self.controller("controller-b")

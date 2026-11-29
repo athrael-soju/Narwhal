@@ -2736,13 +2736,18 @@ class ObjectStore:
             self._system(POD, pod, new, "kube-scheduler")
 
     def _run_pods(self) -> None:
-        """Each node's kubelet: a pod bound to a node the cluster lacks never runs."""
+        """Each node's kubelet: a pod bound to a node the cluster lacks never runs, and a node
+        whose Ready condition is not True, as a lost one, neither starts, ends nor reports a
+        pod."""
         nodes = {node["metadata"]["name"]: node for node in self._objects[NODE].values()}
         for pod in list(self._objects[POD].values()):
             spec, status = pod.get("spec") or {}, pod.get("status") or {}
             phase = status.get("phase", "Pending")
             host = nodes.get(spec.get("nodeName", ""))
-            if host is None:
+            if host is None or any(
+                c.get("type") == "Ready" and c.get("status") != "True"
+                for c in (host.get("status") or {}).get("conditions") or []
+            ):
                 continue
             if pod["metadata"].get("deletionTimestamp"):
                 self._terminate(pod, phase)
