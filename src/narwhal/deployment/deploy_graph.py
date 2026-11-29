@@ -96,7 +96,9 @@ STAGES = (
         ("staged_model",),
         capability=MODEL_FETCH,
     ),
-    _stage("discover", WORKSTATION, _DISCOVER, _ACCESS, ("access", "model")),
+    # Discovery derives the topology the fleet leaves out: each engine's GPUs, ports, fabric
+    # interface, HCA port and transport.
+    _stage("discover", WORKSTATION, _DISCOVER, _ACCESS, ("access", "model"), ("topology",)),
     _stage("package", WORKSTATION, _INSTALL, "Building the deployment package", ("discover",)),
     _stage("install", HOST, _INSTALL, "Installing Narwhal on each host", ("package",)),
     _stage("engine-inspect", ENGINE, _ENGINES, "Inspecting every engine host", ("install",)),
@@ -306,6 +308,15 @@ FACTS = (
         "Staged checkpoint changed or removed on an engine host",
         "The file status fingerprint of each engine host's model directory",
         (Rerun("model"), _onward("discover")),
+    ),
+    Fact(
+        "topology",
+        PRODUCT,
+        WORKSTATION,
+        "Topology discover derived",
+        "Each engine's host, GPU IDs, ports, fabric interface, transport, HCA port, GID index "
+        "and RoCE mode, and the source of each derived value",
+        (_onward("package"),),
     ),
     Fact(
         "revision",

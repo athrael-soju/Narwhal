@@ -27,23 +27,17 @@ narwhal deploy init --target kubernetes --model models/<model> --engine-key \
   --namespace narwhal --out config/helm/fleet.yaml
 ```
 
-`init` reads the cluster's Node objects with `kubectl get nodes`, and changes nothing in the cluster. It takes every Ready, schedulable node that offers a GPU resource, or the nodes `--hosts` names, and chooses the layout from them:
+`init` reads the cluster's Node objects with `kubectl get nodes`, and changes nothing in the cluster. It takes every Ready, schedulable node that offers a GPU resource, or the nodes `--hosts` names, and writes no engine topology: `discover` derives it on every run, as [Engine topology](../../configuration/04-Deployment-Inputs.md#engine-topology) describes. Each node runs the fewest engines that keep two through the loss of any one node, where every node has a GPU for each, and `init` prints the topology and whether it survives a node loss. The routers need one prefill and one decode engine, so the fleet serves while two engines remain, as [Node loss](../Kubernetes.md#node-loss) describes.
 
-| Nodes | Engines | Through the loss of one node |
-| --- | --- | --- |
-| Two, each with two GPUs or more | Four, two on each node, each with half its node's GPUs and the second on its own ports | Serves |
-| Two, either with one GPU | Two, one on each node | Stops serving; `init` and `plan` say so |
-| Three or more | One on each node | Serves |
-
-The routers need one prefill and one decode engine, so the fleet serves while two engines remain, as [Node loss](../Kubernetes.md#node-loss) describes. `init` sets `NARWHAL_TRANSFER_TRANSPORT` to `ucx_rdma`, `engines.resources.rdma` to the RDMA resource every node offers, the context to the model's or 16,384 tokens, whichever is shorter, and the calibration lengths to fit it, `[256, 8192, 16382]` at 16,384. It prints each value with its source, and each placeholder it left.
+`init` sets `engines.resources.rdma` to the RDMA resource every node offers, the context to the model's or 16,384 tokens, whichever is shorter, and the calibration lengths to fit it, `[256, 8192, 16382]` at 16,384. `discover` derives `ucx_rdma` from the interface probes when every node has an ACTIVE HCA port, with each engine's HCA port, verbs device, GID index, RoCE mode and fabric interface. `init` prints each value with its source, and each placeholder it left.
 
 `init` also writes `config/helm/fleet-secrets.yaml` at mode 0600: a Secret `router-token-v1` with a new control token and, with `--engine-key`, a Secret `engine-key-v1` with a new engine API key, which the fleet names. It prints neither. Without `--engine-key` the engines run without an API key.
 
-To read the whole file before you run `init`, or to write it by hand, start from the reference layout [`deploy/layouts/kubernetes-two-nodes`](https://github.com/athrael-soju/Narwhal/tree/main/deploy/layouts/kubernetes-two-nodes). Its `fleet.yaml` is the file `init --engine-key` writes for two nodes with two GPUs and an RDMA resource each: four engines, two on each node, so the fleet serves through the loss of either. Each value that names your site, such as the nodes' names, their GPU and RDMA resources and the namespace, is left as `CHANGE-ME`, and its `values.yaml` holds the chart values of [Installing the charts](#installing-the-charts). Copy the fleet to `config/helm/fleet.yaml`, and create the Secrets it names yourself: `router-token-v1` with key `token` and `engine-key-v1` with key `key`, each holding 32 random bytes in hex.
+To read the whole file before you run `init`, or to write it by hand, start from the reference layout [`deploy/layouts/kubernetes-two-nodes`](https://github.com/athrael-soju/Narwhal/tree/main/deploy/layouts/kubernetes-two-nodes). Its `fleet.yaml` is the file `init --engine-key` writes for two nodes with two GPUs and an RDMA resource each, on which `discover` derives four engines, two on each node, so the fleet serves through the loss of either. Each value that names your site, such as the nodes' names, their GPU and RDMA resources and the namespace, is left as `CHANGE-ME`, and its `values.yaml` holds the chart values of [Installing the charts](#installing-the-charts). Copy the fleet to `config/helm/fleet.yaml`, and create the Secrets it names yourself: `router-token-v1` with key `token` and `engine-key-v1` with key `key`, each holding 32 random bytes in hex.
 
 ### Sending KV over ucx_tcp
 
-Add `--transport ucx_tcp` to send KV over TCP instead. `init` then writes no RDMA resource, `rdma` blocks or transfer device entries, and caps the context at 8,192 tokens with calibration lengths `[256, 4096, 8190]`, as on [one node](Kubernetes-One-Node.md). To change a file `init` already wrote for RDMA, set `NARWHAL_TRANSFER_TRANSPORT` to `ucx_tcp` and delete `engines.resources.rdma`, each node's `rdma` block and the `NARWHAL_TRANSFER_NET_DEVICES` and `NARWHAL_TRANSFER_DEVICES` entries; then run `plan --model` and follow its calibration advice.
+Add `--transport ucx_tcp` to send KV over TCP instead. `init` then writes the `NARWHAL_TRANSFER_TRANSPORT` entry and no RDMA resource, and caps the context at 8,192 tokens with calibration lengths `[256, 4096, 8190]`, as on [one node](Kubernetes-One-Node.md). To change a file `init` already wrote for RDMA, add the `NARWHAL_TRANSFER_TRANSPORT` entry `ucx_tcp` and delete `engines.resources.rdma`; then run `plan --model` and follow its calibration advice.
 
 That file keeps the context at 16,384 tokens and the calibration lengths at `[256, 8192, 16382]`. Over TCP the first token of a long prompt waits for its KV, so run `plan --model` before you apply it. With a small model, two GPUs for each engine and a 2 s TTFT target, `plan` printed:
 
@@ -55,19 +49,17 @@ Preflight measured 1.682 s on that fleet. At the 8,190 tokens `--transport ucx_t
 
 ### Running one engine on each node
 
-`init` has no option for it, so edit the file it wrote for two nodes with two GPUs or more. Delete the third and fourth entries of `spec.engines.nodes`, which are the second engine on each node, and the `spec.engines.launch` entries `NARWHAL_NODE_3_GPU_IDS`, `NARWHAL_NODE_4_GPU_IDS` and any other `NARWHAL_NODE_3_` or `NARWHAL_NODE_4_` entry. Each remaining engine takes as many GPUs as its `NARWHAL_NODE_<n>_GPU_IDS` entry lists, so to give engines 1 and 2 every GPU of a node with two, set both entries to `0,1`. The fleet then stops serving when either node is lost, and `plan` notes it.
+Place the engines yourself with `spec.engines.nodes`, one entry naming each node, which overrides the derived layout. Each engine then takes an equal share of its node's GPUs, all of them here; a `NARWHAL_NODE_<n>_GPU_IDS` entry in `spec.engines.launch` sets fewer. The fleet then stops serving when either node is lost, and `plan` notes it.
 
 ## Setting the placeholders
 
-Each value `init` could not derive holds `CHANGE-ME`, with a `Set:` comment above it:
+Each value `init` could not derive holds `CHANGE-ME`, with a `Set:` comment above it. The fabric interface, HCA port, GID index and RoCE mode are no placeholders: `discover` derives them, and a wrong one is overridden with `engines.nodes[].fabricInterface` and `rdma`, or the `NARWHAL_NODE_<n>_TRANSFER_NET_DEVICES` and `NARWHAL_NODE_<n>_TRANSFER_DEVICES` entries of `engines.launch`, as [Fabric qualification inputs](../../configuration/04-Deployment-Inputs.md#fabric-qualification-inputs) shows how to read from sysfs on the node:
 
 - `images.haproxy`, `images.fabric` and `engines.image`: the HAProxy image, an image with perftest's `ib_write_bw` and iproute2's `ip`, and the engine image, each by registry digest. The router pair is tested with HAProxy 3.0.
 - `engines.model.treeSha256`: the checkpoint's digest, which the `model` stage also checks a fetched tree against, computed on a node that sees it, as [Staging and identifying the checkpoint](../01-Discover.md#staging-and-identifying-the-checkpoint) shows for a host.
 - With a fetched model, `engines.model.fetch.revision`, the full commit hash of a `hf://` source. A private or gated source also needs `engines.model.fetch.tokenSecret`, a Secret that holds its token, as [Fetching the checkpoint into the model volume](../Kubernetes.md#fetching-the-checkpoint-into-the-model-volume) describes, and the claim must be writable by the controller's user, `controller.runAsUser`.
 - `engines.modelVolume.persistentVolumeClaim.claimName`: the claim that serves the checkpoint.
 - `engines.resources.rdma`, when the nodes offer no RDMA resource, or different ones.
-- For each engine, `engines.nodes[].fabricInterface`, the node's interface that carries KV, and `engines.nodes[].rdma.gidIndex` and `rdma.roceMode`. [Fabric qualification inputs](../../configuration/04-Deployment-Inputs.md#fabric-qualification-inputs) shows how to read each from sysfs on the node.
-- The `engines.launch` entries `NARWHAL_TRANSFER_NET_DEVICES` and `NARWHAL_TRANSFER_DEVICES`: the HCA and port the RDMA resource holds, such as `mlx5_0:1`, and its verbs device, such as `["/dev/infiniband/uverbs0"]`. Give an engine whose node names its HCA differently its own `NARWHAL_NODE_<n>_TRANSFER_NET_DEVICES` and `NARWHAL_NODE_<n>_TRANSFER_DEVICES` entries, such as `mlx5_4:1` and `["/dev/infiniband/uverbs4"]`.
 - `slo.ttftS` and `slo.tpotS`: the SLO targets, as [Setting production SLOs](../../measure/02-Targets-and-Freeze.md#setting-production-slos) describes.
 
 On nodes whose default container runtime exposes no GPUs, also set `engines.resources.runtimeClassName` to the GPU RuntimeClass.

@@ -8,7 +8,7 @@ description: Engine endpoints, engine launch records and runtime image verificat
 
 An engine URL is the base URL of the engine's HTTP server, such as `http://10.0.0.11:8000`. The attestation sidecar URL ends in `/v1/attestation`, such as `http://10.0.0.11:8010/v1/attestation`. The router must reach both.
 
-Discovery builds both URLs from each engine's fabric interface, engine port and attestation port, which the fleet file's `spec.engines.fabricInterface` and `spec.engines.ports`, or the engine's own entry of `spec.engines.nodes`, give.
+Discovery builds both URLs from each engine's fabric interface, engine port and attestation port. It derives them, as [Engine topology](04-Deployment-Inputs.md#engine-topology) describes, unless the fleet file's `spec.engines.fabricInterface` and `spec.engines.ports`, or the engine's own entry of `spec.engines.nodes`, give them.
 
 For each engine `<n>`, discovery writes `NARWHAL_NODE_<n>_IP` to `config/deployment.env` with the global address of the selected interface, leaving out loopback, link-local and multicast addresses. It writes `NARWHAL_NODE_<n>_URL` and `NARWHAL_NODE_<n>_ATTESTATION_URL` as HTTP URLs on that address, with brackets around an IPv6 host.
 

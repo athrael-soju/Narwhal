@@ -1595,7 +1595,10 @@ class Controller:
             directory = run_directory(self.state, self.namespace, uid)
             if (directory / run_record.RECORD).is_file():
                 check_directory(directory)
-                roles = self._deployment(directory, env).start_roles()
+                deployment = self._deployment(directory, env)
+                roles = deployment.start_roles()
+                # The engines' nodes, as the fleet places them or discover derived them.
+                env = deployment.topology_env()
             nodes = EngineNodes.read(lambda name: self.client.get(NODE, name), env, roles)
         except (InputError, KubernetesError, OSError, ValueError, KeyError) as exc:
             log.warning("the engine nodes were not read: %s", exc)

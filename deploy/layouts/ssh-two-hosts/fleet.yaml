@@ -23,45 +23,14 @@ spec:
       name: "CHANGE-ME"
       # Set: the checkpoint's model_tree_sha256, which init cannot compute
       treeSha256: "CHANGE-ME"
-    # From discovery: one engine on each of the 2 hosts.
-    nodes:
-      # From: discovery: node-1
-      - node: "node-1"
-        # Set: the interface of node-1's HCA port, which carries KV
-        fabricInterface: "CHANGE-ME"
-        rdma:
-          # Set: the HCA port's GID index
-          gidIndex: "CHANGE-ME"
-          # Set: v2, v1 or infiniband, the HCA port's link
-          roceMode: "CHANGE-ME"
-      # From: discovery: node-2
-      - node: "node-2"
-        # Set: the interface of node-2's HCA port, which carries KV
-        fabricInterface: "CHANGE-ME"
-        rdma:
-          # Set: the HCA port's GID index
-          gidIndex: "CHANGE-ME"
-          # Set: v2, v1 or infiniband, the HCA port's link
-          roceMode: "CHANGE-ME"
     launch:
-      # From: engines on several hosts send KV over RDMA
-      - name: "NARWHAL_TRANSFER_TRANSPORT"
-        value: "ucx_rdma"
-      # Set: the HCA and port the engines send KV through, such as <hca>:1, the same on every engine host; give each engine its own NARWHAL_NODE_<n>_TRANSFER_NET_DEVICES when they differ
-      - name: "NARWHAL_TRANSFER_NET_DEVICES"
-        value: "CHANGE-ME"
-      # Set: that HCA's verbs device, as a JSON list such as ["/dev/infiniband/uverbs0"]
-      - name: "NARWHAL_TRANSFER_DEVICES"
-        value: "CHANGE-ME"
-      # From: discovery: node-1 has 2 GPUs
-      - name: "NARWHAL_NODE_1_GPU_IDS"
-        value: "0,1"
-      # From: discovery: node-2 has 2 GPUs
-      - name: "NARWHAL_NODE_2_GPU_IDS"
-        value: "0,1"
       # From: the longest context the launch discovers; give --model to read the model's own
       - name: "NARWHAL_CONTEXT_LENGTH"
         value: "16384"
+    # From: the engines discover derives from the engine hosts, listed so that the witness host runs none
+    nodes:
+      - node: "node-1"
+      - node: "node-2"
   slo:
     # Set: the first-token SLO target, in seconds
     ttftS: "CHANGE-ME"

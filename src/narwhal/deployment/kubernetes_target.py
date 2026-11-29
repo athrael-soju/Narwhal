@@ -92,6 +92,7 @@ from . import (
     reuse,
     router_settings,
     run_record,
+    topology,
 )
 from .attestation_contract.pod_engine import CONTAINERS
 from .deploy import InputError, settings
@@ -157,6 +158,7 @@ from .runner import (
     Unobserved,
     check_directory,
 )
+from .topology import SERVING_ENGINES, node_not_ready
 
 TARGET = "kubernetes"
 LAST_STAGE = "router-start"
@@ -375,6 +377,9 @@ class NodeLost(Interrupted):
 # What a failed `discover` adds once it stopped the engines.
 ENGINES_STOPPED = "engines stopped for discovery; the fleet is not serving"
 ENGINES_STOPPED_FILE = "engines-stopped.json"
+# The topology discover derived, under its attempt's config directory: each variable the fleet
+# leaves to discover, such as an engine's node, GPU IDs, ports, interface and RDMA port.
+TOPOLOGY_ENV = "topology.env"
 
 
 class EnginesStopped(remote.StepFailed):
@@ -408,12 +413,13 @@ LISTENING_SCRIPT = (
 PROBE_TOOLS = (("ip", "iproute2"), ("tr", "coreutils"), ("cat", "coreutils"))
 
 
-def interface_script(interface: str, image: str, hca_ports: Sequence[str] = ()) -> str:
-    """The interface probe's script: the fabric interface's addresses as one JSON line, a
-    `narwhal-hca <hca>:<port> <reading>` line for each of `hca_ports` with its transmit
-    counter or the reason `cat` could not read it, then the ports in use. It checks for each
-    tool first, and gives each command's output its own variable, so `set -e` stops at a
-    failed command rather than print what it left.
+def interface_script(image: str, hca_ports: Sequence[str] = ()) -> str:
+    """The interface probe's script: `topology.NODE_PROBE`, which prints the node's addresses
+    as one JSON line, its default routes and its HCA ports, each with its transmit counter;
+    then a `narwhal-hca <hca>:<port> <reading>` line for each of `hca_ports` with its counter
+    or the reason `cat` could not read it, and the ports in use. It checks for each tool
+    first, and gives each command's output its own variable, so `set -e` stops at a failed
+    command rather than print what it left.
 
     The probe runs on the node's host network, as the engine pods do: a pod in a network
     namespace of its own lists the node's HCAs without their counters."""
@@ -435,14 +441,7 @@ def interface_script(interface: str, image: str, hca_ports: Sequence[str] = ()) 
             f"if reading=$(cat {path} 2>&1); then :; fi\n"
             f"printf 'narwhal-hca %s %s\\n' {name} \"$(printf '%s' \"$reading\" | tr -d '\\n')\"\n"
         )
-    return (
-        checks
-        + f"addresses=$(ip -json address show dev {shlex.quote(interface)})\n"
-        + "addresses=$(printf '%s' \"$addresses\" | tr -d '\\n')\n"
-        + "printf 'narwhal-interfaces %s\\n' \"$addresses\"\n"
-        + counters
-        + LISTENING_SCRIPT
-    )
+    return checks + topology.NODE_PROBE + counters + LISTENING_SCRIPT
 
 
 def hca_readings(output: str) -> dict[str, str | None]:
@@ -1116,25 +1115,6 @@ def engine_nodes(env: Mapping[str, str]) -> dict[str, str]:
     return dict(sorted(found.items(), key=lambda item: _node(item[0])))
 
 
-# The engines a fleet needs to serve: one prefill and one decode, the routers' default role
-# floors. Engine monitoring moves an engine between roles to fill a floor, so after a node
-# loss the fleet serves while this many engines remain on the other nodes.
-SERVING_ENGINES = 2
-
-
-def node_not_ready(node: Mapping[str, Any] | None) -> str:
-    """Why a Node is not Ready, or "" when it is."""
-    if node is None:
-        return "is gone from the cluster"
-    for condition in (node.get("status") or {}).get("conditions") or []:
-        if condition.get("type") == "Ready":
-            if condition.get("status") == "True":
-                return ""
-            since = condition.get("lastTransitionTime")
-            return f"is Ready {condition.get('status')}" + (f" since {since}" if since else "")
-    return "reports no Ready condition"
-
-
 def node_loss_risks(nodes: Mapping[str, str]) -> list[str]:
     """For each node whose loss would leave the other nodes fewer than SERVING_ENGINES of the
     engine roles in `nodes`, what losing it leaves."""
@@ -1279,20 +1259,15 @@ TRANSPORT = "TRANSFER_TRANSPORT"
 
 
 def target_env(env: Mapping[str, str]) -> dict[str, str]:
-    """The environment as the cluster's containers see it: the model at /model, the first
-    router pod's address unless the router URL is set, and `ucx_rdma` for engines on several
-    nodes unless the fleet names their transport."""
-    found = {
+    """The environment as the cluster's containers see it: the model at /model, and the first
+    router pod's address unless the router URL is set. `discover` derives the engines'
+    transport where the fleet names none."""
+    return {
         **env,
         "NARWHAL_MODEL_DIR": MODEL,
         "NARWHAL_RUN_DIR": env.get("NARWHAL_RUN_DIR") or STATE,
         "NARWHAL_ROUTER_URL": env.get("NARWHAL_ROUTER_URL") or ROUTER_URL,
     }
-    nodes = engine_nodes(env)
-    named = any(discovery.value(env, _node(role), TRANSPORT) for role in nodes)
-    if len(set(nodes.values())) > 1 and not named:
-        found[f"NARWHAL_{TRANSPORT}"] = "ucx_rdma"
-    return found
 
 
 def _object(env: Mapping[str, str], name: str) -> dict[str, Any]:
@@ -1476,14 +1451,13 @@ def port_problems(env: Mapping[str, str], nodes: Mapping[str, str]) -> list[str]
 
 
 def transport_problems(env: Mapping[str, str], nodes: Mapping[str, str]) -> list[str]:
-    """What keeps the engines' KV transport from serving on Kubernetes, in `env` as
-    `target_env` gives it.
+    """What keeps the engines' KV transport from serving on Kubernetes, in `env` with the
+    topology `discover` derived.
 
     Engines send KV over `ucx_rdma` through the HCA the RDMA resource holds, or over `ucx_tcp`
-    through their node's network, which needs no HCA and no HCA port counters. Engines on one
-    node take `ucx_tcp` unless the fleet names another, as on one SSH host; engines on several
-    nodes take `ucx_rdma` unless the fleet names `ucx_tcp`. The engine pods share one pod
-    template, so every engine takes the same transport.
+    through their node's network, which needs no HCA and no HCA port counters. Where the fleet
+    names no transport, `discover` derives it as `topology.transport` says. The engine pods
+    share one pod template, so every engine takes the same transport.
     """
     problems: list[str] = []
     named = {role: discovery.value(env, _node(role), TRANSPORT) for role in nodes}
@@ -1551,12 +1525,16 @@ def inputs(env: Mapping[str, str], *, policy: VolumePolicy | None = None) -> dic
             f"{API_KEY_ENV} holds the engine API key; the fleet reads it from the Secret "
             f"{API_KEY_SECRET_ENV} names, so unset it"
         )
+    # The engines the fleet places itself; without any, discover derives them from the nodes,
+    # and these checks run on the first engine's fleet-wide values.
     nodes = engine_nodes(env)
-    if len(nodes) < 2:
+    if len(nodes) == 1:
         problems.append("set NARWHAL_NODE_<n>_KUBERNETES_NODE for each engine, at least two")
-    for role, node in nodes.items():
+    if [_node(role) for role in nodes] != list(range(1, len(nodes) + 1)):
+        problems.append("number the engines' NARWHAL_NODE_<n>_KUBERNETES_NODE from 1, with no gap")
+    for role, node in nodes.items() or {"engine-1": ""}.items():
         n = _node(role)
-        if not DNS_NAME.fullmatch(node):
+        if node and not DNS_NAME.fullmatch(node):
             problems.append(f"NARWHAL_NODE_{n}_KUBERNETES_NODE must name a Kubernetes node")
         try:
             discovery.expected_tree(env, n)
@@ -1567,12 +1545,8 @@ def inputs(env: Mapping[str, str], *, policy: VolumePolicy | None = None) -> dic
         problems.extend(
             f"{role}: set NARWHAL_NODE_{n}_{field}"
             for field in ("URL", "ATTESTATION_URL")
-            if not env.get(f"NARWHAL_NODE_{n}_{field}")
+            if node and not env.get(f"NARWHAL_NODE_{n}_{field}")
         )
-        if not discovery.value(env, n, "FABRIC_INTERFACE"):
-            problems.append(
-                f"{role}: set NARWHAL_FABRIC_INTERFACE or NARWHAL_NODE_{n}_FABRIC_INTERFACE"
-            )
     problems.extend(port_problems(env, nodes))
     problems.extend(transport_problems(env, nodes))
     problems.extend(
@@ -1945,6 +1919,8 @@ class KubernetesDeployment:
         self.key_check = True
         # When this deployment's key check last returned, on the wall clock.
         self.key_checked_at: float | None = None
+        # The variables of the topology discover derived, once read or derived.
+        self._topology: dict[str, str] | None = None
 
     # The runner.
 
@@ -2022,11 +1998,22 @@ class KubernetesDeployment:
 
     # Recorded outputs.
 
+    def topology_env(self) -> dict[str, str]:
+        """The fleet's variables with the topology the last passed `discover` derived, or the
+        one this pass's `discover` derives. Before any, the fleet's own."""
+        if self._topology is None:
+            try:
+                path = self.recorded("discover") / "config" / TOPOLOGY_ENV
+                self._topology = read_environment(path)
+            except (OSError, ValueError, KeyError):
+                return self.env
+        return {**self.env, **self._topology}
+
     def engines(self) -> list[str]:
-        return list(engine_nodes(self.env))
+        return list(engine_nodes(self.topology_env()))
 
     def node(self, role: str) -> str:
-        return engine_nodes(self.env)[role]
+        return engine_nodes(self.topology_env())[role]
 
     def recorded(self, stage: str, instance: str = "") -> Path:
         """The attempt directory of a stage's last passed attempt, from the run record."""
@@ -2246,7 +2233,9 @@ class KubernetesDeployment:
                 cluster_domain=str(haproxy.get("clusterDomain", "cluster.local")),
                 haproxy_replicas=int(
                     haproxy.get("replicas")
-                    or kubernetes_objects.haproxy_replicas(engine_nodes(env).values())
+                    or kubernetes_objects.haproxy_replicas(
+                        engine_nodes(self.topology_env()).values()
+                    )
                 ),
                 run_as_user=run_as(env)[0],
                 run_as_group=run_as(env)[1],
@@ -2259,7 +2248,7 @@ class KubernetesDeployment:
 
     def placement(self, roles: Sequence[str]) -> dict[str, str]:
         """The node discovery measured each engine role on, where engine-start pins its pod."""
-        nodes = engine_nodes(self.env)
+        nodes = engine_nodes(self.topology_env())
         if missing := [role for role in roles if role not in nodes]:
             raise ValueError(
                 f"{', '.join(missing)}: no discovered node; set NARWHAL_NODE_<n>_KUBERNETES_NODE "
@@ -2811,7 +2800,8 @@ class KubernetesDeployment:
 
     def access(self, context: StageContext) -> None:
         """Check that the namespace holds the fleet this run deploys, and that each engine's
-        node offers the engine pods' resources."""
+        node offers the engine pods' resources. Record the inventory `discover` derives the
+        topology from: the nodes the fleet names, else every Ready, schedulable GPU node."""
         cluster = self.cluster(context)
         problems = []
         found = cluster.get(FLEET, fleet_resource.NAME)
@@ -2829,13 +2819,17 @@ class KubernetesDeployment:
         nodes = {}
         resource = self.env[GPU_RESOURCE]
         rdma = self.env.get(RDMA_RESOURCE, "")
-        for role, name in engine_nodes(self.env).items():
+        inventory: list[dict[str, Any]] = []
+        named = engine_nodes(self.env)
+        for role, name in named.items():
             node = cluster.get(NODE, name)
             if node is None:
                 problems.append(f"the cluster has no node {name} for {role}")
                 continue
             allocatable = node.get("status", {}).get("allocatable", {})
             nodes[role] = {"node": name, "allocatable": allocatable}
+            if name not in [entry["node"] for entry in inventory]:
+                inventory.append({"node": name, "allocatable": allocatable})
             if (
                 not str(allocatable.get(resource, "0")).isdigit()
                 or int(allocatable.get(resource, "0")) < 1
@@ -2843,12 +2837,28 @@ class KubernetesDeployment:
                 problems.append(f"node {name} of {role} offers no {resource}")
             if rdma and not str(allocatable.get(rdma, "0")).strip("0"):
                 problems.append(f"node {name} of {role} offers no {rdma}")
+        if not named:
+            # The inventory discover derives the engines from: every Ready, schedulable node
+            # that offers the GPU resource.
+            listed = cluster.list(NODE)
+            try:
+                machines, skipped = topology.node_machines(listed, (), resource)
+            except ValueError as error:
+                problems.append(str(error))
+                machines, skipped = [], []
+            by_name = {str(node["metadata"]["name"]): node for node in listed}
+            for machine in machines:
+                allocatable = (by_name[machine.name].get("status") or {}).get("allocatable") or {}
+                inventory.append({"node": machine.name, "allocatable": allocatable})
+            for line in skipped:
+                self.announce(f"access: skipped {line}")
         _private(
             context.directory / "access.json",
             {
                 "namespace": cluster.namespace,
                 "fleet": {"name": fleet_resource.NAME, "uid": uid},
                 "nodes": nodes,
+                "inventory": inventory,
             },
         )
         if problems:
@@ -2870,11 +2880,11 @@ class KubernetesDeployment:
         found = model_source(self.env)
         assert found is not None
         volume = json.loads(self.env[MODEL_VOLUME])
-        expected = discovery.expected_tree(self.env, _node(self.engines()[0]))
+        expected = discovery.expected_tree(self.env, 1)
         request = {"tree_sha256": expected, "source": model_fetch.source_fields(found)}
         nodes: list[str | None] = [None]
         if "hostPath" in volume:
-            nodes = [*sorted({self.node(role) for role in self.engines()})]
+            nodes = [*sorted(self.inventory())]
         archive = {
             kubernetes_gate.INPUTS: kubernetes_gate.pack(
                 {"model.json": json.dumps(request).encode()}
@@ -2920,7 +2930,7 @@ class KubernetesDeployment:
         """The inspection Job of `role`'s node, its interface probe Job and the inspection's
         inputs. Every engine of a node takes the same inputs, so its first engine's Job
         inspects the node for all of them."""
-        env = self.env
+        env = self.topology_env()
         n = _node(role)
         node = self.node(role)
         engine = engine_backend(env.get("NARWHAL_ENGINE_BACKEND")).engine_launcher()
@@ -2945,8 +2955,7 @@ class KubernetesDeployment:
             "packages": packages,
         }
         # Discovery inspects every GPU the node offers, as an SSH host shows them all.
-        allocatable = _json(self.recorded("access") / "access.json")["nodes"][role]["allocatable"]
-        count = str(allocatable[env[GPU_RESOURCE]])
+        count = str(self.inventory()[node][env[GPU_RESOURCE]])
         script = (
             "mkdir -p /tmp/narwhal-out\n"
             f"python3 {INPUT}/probe.py < {INPUT}/inputs.json > /tmp/narwhal-out/observed.json\n"
@@ -2988,7 +2997,6 @@ class KubernetesDeployment:
             f"{role}-interfaces",
             _shell(
                 interface_script(
-                    discovery.value(env, n, "FABRIC_INTERFACE"),
                     env.get(FABRIC_IMAGE_ENV, ""),
                     discovery.rdma_ports(env, n),
                 )
@@ -3036,10 +3044,10 @@ class KubernetesDeployment:
         component = {kubernetes_objects.COMPONENT_LABEL: kubernetes_objects.ENGINE}
         return not any(self.controls(cluster, pod) for pod in cluster.list(POD, component))
 
-    def discover(self, context: StageContext) -> None:
+    def discover(self, context: StageContext) -> Outcome:
         cluster = self.cluster(context)
         try:
-            self._discover(context, cluster)
+            return self._discover(context, cluster)
         except (Interrupted, Cancelled):
             raise
         except Exception as error:
@@ -3051,8 +3059,90 @@ class KubernetesDeployment:
                 raise
             raise EnginesStopped(error) from error
 
-    def _discover(self, context: StageContext, cluster: Cluster) -> None:
+    def inventory(self) -> dict[str, dict[str, Any]]:
+        """Each node of the inventory `access` recorded, with what it can allocate."""
+        recorded = _json(self.recorded("access") / "access.json")
+        found = {entry["node"]: entry["allocatable"] for entry in recorded.get("inventory", [])}
+        # An access record from before the inventory names the engines' nodes alone.
+        for entry in recorded["nodes"].values():
+            found.setdefault(entry["node"], entry["allocatable"])
+        return found
+
+    def _layout(self) -> tuple[list[topology.Machine], list[topology.Engine], str]:
+        """The machines of the inventory `access` recorded and the engines on them: those the
+        fleet places, or the layout that keeps the fleet serving through a node loss where
+        the GPUs allow."""
         env = self.env
+        resource = env[GPU_RESOURCE]
+        machines = [
+            topology.Machine(
+                name,
+                f"node {name}",
+                [str(index) for index in range(int(str(allocatable.get(resource, "0"))))],
+                gpu_resource=resource,
+            )
+            for name, allocatable in self.inventory().items()
+        ]
+        named = engine_nodes(env)
+        if not named:
+            engines, why = topology.layout(machines, node_loss=True)
+            return machines, engines, why
+        index = {machine.name: at for at, machine in enumerate(machines)}
+        engines = topology.assign(machines, [index[node] for node in named.values()])
+        return machines, engines, "the engines spec.engines.nodes places"
+
+    def _derive(
+        self,
+        machines: Sequence[topology.Machine],
+        engines: Sequence[topology.Engine],
+        observed: Mapping[str, Mapping[str, Any]],
+    ) -> tuple[topology.Derived, str]:
+        """Each engine's node, GPU IDs, ports, URLs, interface, transport and RDMA port, from
+        each node's interface probe, `observed` by node, where the fleet sets none; and why
+        the engines take their transport."""
+        env = self.env
+        for machine in machines:
+            topology.network(machine, observed.get(machine.name, {}), True)
+
+        def lacking(machine: topology.Machine) -> str:
+            if not env.get(RDMA_RESOURCE):
+                return "the fleet names no engines.resources.rdma"
+            return topology.no_hca(machine)
+
+        chosen, reason = topology.transport(env, machines, engines, lacking=lacking)
+        if chosen != topology.RDMA:
+            for machine in machines:
+                topology.network(machine, observed.get(machine.name, {}), False)
+        derived = topology.derive(env, machines, engines, node_variable="KUBERNETES_NODE")
+        namespace = env[NAMESPACE]
+        for engine in engines:
+            n = engine.n
+            merged = {**env, **derived.values}
+            host = f"engine-{n}.{fleet_resource.ENGINE_SERVICE}.{namespace}.svc"
+            port = discovery.value(merged, n, "ENGINE_PORT")
+            attest = discovery.value(merged, n, "ATTEST_PORT")
+            derived.put(env, n, "URL", f"http://{host}:{port}", "the engine's Service and port")
+            derived.put(
+                env,
+                n,
+                "ATTESTATION_URL",
+                f"http://{host}:{attest}{fleet_resource.ATTESTATION_PATH}",
+                "the engine's Service and attestation port",
+            )
+        merged = {**env, **derived.values}
+        nodes = engine_nodes(merged)
+        problems = [*port_problems(merged, nodes), *transport_problems(merged, nodes)]
+        if problems:
+            raise ValueError("; ".join(fleet_resource.fleet_terms(p) for p in problems))
+        return derived, f"the engines send KV over {chosen}: {reason}"
+
+    def _discover(self, context: StageContext, cluster: Cluster) -> Outcome:
+        """Derive the topology and inspect each engine's node. The layout, GPU IDs and ports
+        come from the inventory before any Job runs; the interface, HCA port and transport
+        from the interface probes."""
+        machines, engines, why = self._layout()
+        derived, _ = self._derive(machines, engines, {})
+        self._topology = dict(derived.values)
         roles = self.engines()
         # One inspection Job for each node, which its engines share, and one interface probe
         # for each engine: two Jobs that each take every GPU of one node could not both run.
@@ -3081,6 +3171,23 @@ class KubernetesDeployment:
             at += 1 + len(node_roles)
         for role in roles:
             remote.write(context.directory / "inspection" / role, results[role][0].files)
+        # Each node's interfaces, routes and HCA ports, from the first interface probe there.
+        probed: dict[str, dict[str, Any]] = {}
+        for role in roles:
+            node, output = self.node(role), results[role][1].output
+            if node not in probed and topology.NODE_PROBE_DONE in output.splitlines():
+                probed[node] = topology.node_observation(output)
+        derived, transport = self._derive(machines, engines, probed)
+        self._topology = dict(derived.values)
+        self.announce(f"discover: {why}; {transport}")
+        env = self.topology_env()
+        if missing := [r for r in roles if not discovery.value(env, _node(r), "FABRIC_INTERFACE")]:
+            raise ValueError(
+                f"{', '.join(missing)}: discovery found no single global address on the "
+                "default route's interface of its node; set spec.engines.fabricInterface, or "
+                "fabricInterface in the engine's entry of spec.engines.nodes"
+            )
+        _private(context.directory / "inspection" / "topology.json", derived.record())
         observations: dict[str, dict] = {}
         checkpoints: dict[str, dict] = {}
         for role in roles:
@@ -3107,16 +3214,23 @@ class KubernetesDeployment:
                 if line.startswith("narwhal-interfaces ")
             )
             self._ports_free(role, interfaces)
-            observed["hca_counters"] = hca_readings(interfaces.output)
+            readings = hca_readings(interfaces.output)
+            ports = discovery.rdma_ports(env, _node(role))
+            observed["hca_counters"] = {port: readings[port] for port in ports if port in readings}
+            # The probe lists every interface of the node; the engine's fabric interface is
+            # the one its KV takes.
+            interface = discovery.value(env, _node(role), "FABRIC_INTERFACE")
+            listed = gate_json(
+                interfaces, lines.get("narwhal-interfaces", "[]"), "interface list", node
+            )
             observed.update(
                 hostname=self.node(role),
                 image_id=image,
-                interfaces=gate_json(
-                    interfaces,
-                    lines.get("narwhal-interfaces", "[]"),
-                    "interface list",
-                    self.node(role),
-                ),
+                interfaces=[
+                    entry
+                    for entry in listed
+                    if isinstance(entry, Mapping) and entry.get("ifname") == interface
+                ],
                 model_tree_sha256=checkpoint["model_tree_sha256"],
                 model_file_count=checkpoint["file_count"],
             )
@@ -3142,6 +3256,8 @@ class KubernetesDeployment:
             _private(context.directory / "inspection" / f"{role}.json", observed)
             _private(context.directory / "inspection" / f"{role}-checkpoint.json", checkpoint)
         self._write_records(context, observations)
+        write_environment(context.directory / "config" / TOPOLOGY_ENV, derived.values)
+        return Outcome({"topology": derived.record()})
 
     def _discovery_jobs(
         self,
@@ -3212,11 +3328,12 @@ class KubernetesDeployment:
             if (match := re.fullmatch(rf"{LISTENING} ([0-9A-Fa-f]{{1,4}})", line))
         }
         n = _node(role)
+        env = self.topology_env()
         wanted: dict[str, range] = {}
         for name, what in _ENGINE_PORTS:
-            bound = int(discovery.value(self.env, n, name))
+            bound = int(discovery.value(env, n, name))
             wanted[what] = range(bound, bound + 1)
-        low, high = discovery.value(self.env, n, "UCX_TCP_PORT_RANGE").split("-")
+        low, high = discovery.value(env, n, "UCX_TCP_PORT_RANGE").split("-")
         wanted["UCX TCP port range"] = range(int(low), int(high) + 1)
         busy = [
             f"its {what} {', '.join(str(port) for port in sorted(listening & set(span)))}"
@@ -3237,14 +3354,14 @@ class KubernetesDeployment:
     def hosts(self) -> list[Host]:
         """One host for each engine node, holding its engine roles, as the fabric reads them."""
         grouped: dict[str, list[str]] = {}
-        for role, node in engine_nodes(self.env).items():
+        for role, node in engine_nodes(self.topology_env()).items():
             grouped.setdefault(node, []).append(role)
         return [Host(node, NAMESPACE, None, tuple(roles)) for node, roles in grouped.items()]
 
     def _write_records(self, context: StageContext, observations: dict[str, dict]) -> None:
         """Write the fleet, launch records and role files discovery derives, as `package`
         writes them for SSH hosts."""
-        env = self.env
+        env = self.topology_env()
         hosts = self.hosts()
         out = context.directory / "inspection"
         fleet, launches, sources, derived = discovery.build_records(hosts, env, observations, out)
@@ -3300,7 +3417,7 @@ class KubernetesDeployment:
         _private(config / "fleet.json", fleet)
         _private(package / "fleet.json", resolved)
         _private(config / "engine-launch.sources.json", sources)
-        write_environment(config / "deployment.env", derived)
+        write_environment(config / "deployment.env", {**(self._topology or {}), **derived})
 
     # engine-prepare
 
@@ -4278,7 +4395,7 @@ class KubernetesDeployment:
         local = self.directory / deployment_status.LOCAL_NAME
         previous = _json(local) if local.is_file() else None
         cluster = self.cluster()
-        nodes = EngineNodes.read(lambda name: cluster.get(NODE, name), self.env)
+        nodes = EngineNodes.read(lambda name: cluster.get(NODE, name), self.topology_env())
         status = deployment_status.build(
             record,
             self.directory,

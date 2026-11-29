@@ -515,7 +515,7 @@ def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> di
                 )
             problems.extend(
                 f"{role}: set NARWHAL_{field} or NARWHAL_NODE_{node}_{field}"
-                for field in ("MODEL_DIR", "RUN_DIR", "FABRIC_INTERFACE")
+                for field in ("MODEL_DIR", "RUN_DIR")
                 if not discovery.value(env, node, field)
             )
             if trial is not None and discovery.value(env, node, "PREFIX_CACHING") != "false":
@@ -988,7 +988,7 @@ class Deployment:
         _private(context.directory / "staged.json", staged)
         return Outcome({"staged_model": staged})
 
-    def discover(self, context: StageContext) -> None:
+    def discover(self, context: StageContext) -> Outcome:
         config = context.directory / "config"
         config.mkdir(mode=0o700)
         env = {
@@ -997,7 +997,9 @@ class Deployment:
             "NARWHAL_FLEET": str(config / "fleet.json"),
             "NARWHAL_LAUNCH_CONFIG": str(config / "engine-launch.local.json"),
         }
-        discovery.discover(env, (context.directory / "discovery").resolve())
+        out = (context.directory / "discovery").resolve()
+        discovery.discover(env, out)
+        return Outcome({"topology": _json(out / "topology.json")})
 
     def package(self, context: StageContext) -> None:
         env = self.stage_env(context.outputs("discover"))

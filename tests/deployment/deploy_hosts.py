@@ -290,6 +290,9 @@ class Fleet:
         # The discovery records the host fingerprints read.
         roles = [f"engine-{n}" for n in (1, 2)]
         write_private(out / "manifest.json", json.dumps({"roles": roles}).encode())
+        engines = [{"role": role, "machine": f"node-{n}"} for n, role in enumerate(roles, 1)]
+        record = {"engines": engines, "derived": {}}
+        write_private(out / "topology.json", json.dumps(record).encode())
         for n, role in enumerate(roles, 1):
             observed = {
                 "hostname": f"node-{n}",

@@ -1314,7 +1314,7 @@ class DeployTests(unittest.TestCase):
         (self.run / run_record.SALT).unlink()
         self.assertEqual(self.ran(self.keyed_run("stub-key-1")), set())
         written = json.loads((self.run / "run.json").read_text())
-        self.assertEqual(written["schema_version"], 5)
+        self.assertEqual(written["schema_version"], 6)
         text = (self.run / "run.json").read_text()
         for value in unkeyed.values():
             self.assertNotIn(value.digest, text)

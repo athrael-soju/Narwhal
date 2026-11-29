@@ -11,8 +11,6 @@ secrets file `spec.ssh.secretsFile` names on SSH hosts.
 from __future__ import annotations
 
 import base64
-import inspect
-import ipaddress
 import json
 import shlex
 import uuid
@@ -25,16 +23,15 @@ from typing import Any
 
 from ..profiling.calibration import MIN_OUTPUT_TOKENS
 from ..runtime.kubernetes_api import NODE
-from . import discovery, fleet_resource, kubernetes_target, model_fetch
+from . import discovery, fleet_resource, kubernetes_target, model_fetch, topology
 from .hosts import SSH, Host, parallel, write_private
-from .launch_engine.accelerators import gpu_inventory, hca_inventory
 from .launch_engine.backend import engine_backend
 from .launch_engine.plan import MAX_DISCOVERED_CONTEXT, model_context_length
 from .placeholders import PLACEHOLDER
+from .topology import PROBE, RDMA, TCP, Engine, Machine, host_machine, layout, node_machines
 
 DOCS = "https://athrael-soju.github.io/Narwhal/"
 FLEET_PAGE = DOCS + "deploy/NarwhalFleet/"
-TCP, RDMA = "ucx_tcp", "ucx_rdma"
 # The sources `--model` may name for the model stage to fetch.
 FETCHED = ("hf://", "s3://")
 # The starting values of Getting started.
@@ -42,61 +39,13 @@ PREFILL_LENS = (1024, 1300, 2300, 4096, 4300, 8192, 8300, 12300)
 DECODE_INPUT_LENS = (512, 4096, 8192)
 SHORT_CALIBRATION = 256
 # Over ucx_tcp the KV of each prompt crosses TCP before its first token, so the first-token
-# deadline grows with the longest calibration length; a fleet on one node starts here.
+# deadline grows with the longest calibration length; a fleet over ucx_tcp starts here.
 TCP_CONTEXT = 8192
-ENGINE_PORT, ATTEST_PORT, SIDE_CHANNEL_PORT, UCX_PORT = 8001, 9001, 5601, 20000
 ROUTER_PORT, BALANCER_PORT = 8000, 8080
 FLEET_NAME = "first-fleet"
 # The Secrets init generates, as the fleet names them.
 API_KEY_SECRET = {"name": "engine-key-v1", "key": "key"}
 CONTROL_TOKEN_SECRET = {"name": "router-token-v1", "key": "token"}
-
-# Read-only inspection of one host: its GPUs, network interfaces, default route and RDMA HCA
-# ports, and the model's config.json when the model directory is there. It reuses discovery's
-# GPU inventory.
-PROBE = (
-    inspect.getsource(gpu_inventory)
-    + inspect.getsource(hca_inventory)
-    + r"""
-import json, subprocess, sys
-from pathlib import Path
-
-inputs = json.loads(sys.argv[1])
-
-
-def command(args):
-    result = subprocess.run(args, capture_output=True, text=True)
-    if result.returncode:
-        raise RuntimeError("Inspection failed: " + args[0])
-    return result.stdout
-
-
-try:
-    runtime, gpus, _ = gpu_inventory(command)
-    gpu_error = None
-except (OSError, RuntimeError) as error:
-    runtime, gpus, gpu_error = None, [], str(error)
-model = None
-if inputs["model_dir"]:
-    path = Path(inputs["model_dir"]) / "config.json"
-    if path.is_file():
-        model = json.loads(path.read_text())
-print(
-    json.dumps(
-        {
-            "hostname": command(["hostname"]).strip(),
-            "runtime": runtime,
-            "gpus": gpus,
-            "gpu_error": gpu_error,
-            "interfaces": json.loads(command(["ip", "-json", "address", "show"])),
-            "routes": json.loads(command(["ip", "-json", "route", "show", "default"])),
-            "hcas": hca_inventory(),
-            "model": model,
-        }
-    )
-)
-"""
-)
 
 
 @dataclass(frozen=True)
@@ -234,140 +183,6 @@ def fitting(lengths: Sequence[int], context: int) -> list[int]:
 # Discovery.
 
 
-@dataclass
-class Machine:
-    """An SSH host or a Kubernetes node that runs engines."""
-
-    name: str
-    label: str
-    gpus: list[str]
-    product: str = ""
-    interface: str = ""
-    interface_source: str = ""
-    address: str = ""
-    hca: dict[str, Any] | None = None
-    hca_source: str = ""
-    rdma_resource: str = ""
-    gpu_resource: str = ""
-    # The address of the default route's interface, where the routers listen on SSH hosts.
-    route_address: str = ""
-
-
-def _global_addresses(interfaces: Sequence[Mapping[str, Any]], name: str) -> list[str]:
-    found = []
-    for interface in interfaces:
-        if interface.get("ifname") != name:
-            continue
-        for entry in interface.get("addr_info", []):
-            try:
-                address = ipaddress.ip_address(entry.get("local", ""))
-            except ValueError:
-                continue
-            if entry.get("scope") == "global" and not (
-                address.is_loopback or address.is_link_local or address.is_multicast
-            ):
-                found.append(str(address))
-    return found
-
-
-def _family(route: Mapping[str, Any]) -> int:
-    """The IP version of a default route: its source or gateway's, otherwise 4, since
-    `ip route show default` lists IPv4 routes."""
-    for key in ("prefsrc", "gateway"):
-        try:
-            return ipaddress.ip_address(route.get(key, "")).version
-        except ValueError:
-            continue
-    return 4
-
-
-def _one_address(
-    interfaces: Sequence[Mapping[str, Any]], name: str, family: int, source: str = ""
-) -> str:
-    """The global address of interface `name`: `source` when the interface holds it, its only
-    global address, or on a dual-stack interface its only one of IP version `family`."""
-    addresses = _global_addresses(interfaces, name)
-    if source in addresses:
-        return source
-    if len(addresses) == 1:
-        return addresses[0]
-    same = [address for address in addresses if ipaddress.ip_address(address).version == family]
-    return same[0] if len(same) == 1 else ""
-
-
-def _active(port: Mapping[str, Any]) -> bool:
-    return str(port.get("state", "")).endswith("ACTIVE") and bool(port.get("verbs"))
-
-
-def choose_hca(observed: Mapping[str, Any]) -> tuple[dict[str, Any] | None, str]:
-    """The HCA port the engine sends KV through: the first ACTIVE port with a verbs device,
-    preferring one whose HCA has a network interface with a global address."""
-    ports = [port for port in observed.get("hcas", []) if _active(port)]
-    if not ports:
-        return None, "no ACTIVE HCA port with a verbs device"
-    addressed = [
-        port
-        for port in ports
-        if any(_global_addresses(observed["interfaces"], dev) for dev in port.get("netdevs", []))
-    ]
-    chosen = (addressed or ports)[0]
-    where = f"discovery: the first of {len(ports)} ACTIVE HCA ports with a verbs device"
-    if addressed:
-        where += ", with an addressed interface"
-    return dict(chosen), where
-
-
-def roce(port: Mapping[str, Any], interface: str) -> tuple[str, int] | None:
-    """The RoCE mode and GID index of `port`, as Fabric qualification inputs describes."""
-    if port.get("link_layer") == "InfiniBand":
-        return "infiniband", 0
-    for gid in port.get("gids", []):
-        if gid.get("type") == "RoCE v2" and (not interface or gid.get("ndev") == interface):
-            return "v2", int(gid["index"])
-    return None
-
-
-def _host_machine(host: Host, observed: Mapping[str, Any], rdma: bool) -> Machine:
-    if not observed.get("gpus"):
-        cause = observed.get("gpu_error") or "no GPU"
-        raise ValueError(f"{host.id}: GPU inspection found no GPU: {cause}")
-    products = {gpu["name"] for gpu in observed["gpus"]}
-    machine = Machine(
-        host.id,
-        host.id,
-        [gpu["id"] for gpu in observed["gpus"]],
-        product=", ".join(sorted(products)),
-    )
-    if rdma:
-        machine.hca, machine.hca_source = choose_hca(observed)
-    routes = [route for route in observed.get("routes", []) if route.get("dev")]
-    # On a dual-stack interface, the address of the default route's IP version.
-    family = _family(routes[0]) if routes else 4
-    candidates: list[tuple[str, str, int, str]] = []
-    if machine.hca is not None:
-        candidates += [
-            (dev, "the chosen HCA's interface", family, "") for dev in machine.hca["netdevs"]
-        ]
-    candidates += [
-        (route["dev"], "the default route's interface", _family(route), route.get("prefsrc", ""))
-        for route in routes
-    ]
-    for name, why, version, source in candidates:
-        address = _one_address(observed["interfaces"], name, version, source)
-        if address:
-            machine.interface, machine.address = name, address
-            machine.interface_source = f"discovery: {why} on {host.id}, {address}"
-            break
-    for route in routes:
-        address = _one_address(
-            observed["interfaces"], route["dev"], _family(route), route.get("prefsrc", "")
-        )
-        if address:
-            machine.route_address = address
-            break
-    return machine
-
-
 def inspect_hosts(
     env: Mapping[str, str], hosts: Sequence[Host], model_dir: str | None, logs: Path
 ) -> dict[str, dict[str, Any]]:
@@ -394,120 +209,6 @@ def cluster_nodes(env: Mapping[str, str], logs: Path) -> list[dict[str, Any]]:
     return cluster.list(NODE)
 
 
-def _resource(allocatable: Mapping[str, Any], match: Callable[[str], bool]) -> dict[str, int]:
-    found = {}
-    for name, amount in allocatable.items():
-        try:
-            count = int(str(amount))
-        except ValueError:
-            continue
-        if count > 0 and match(name):
-            found[name] = count
-    return found
-
-
-def _gpu(name: str) -> bool:
-    return name.endswith("/gpu")
-
-
-def _rdma(name: str) -> bool:
-    return "rdma" in name or "hca" in name
-
-
-def node_machines(
-    nodes: Sequence[Mapping[str, Any]], chosen: Sequence[str]
-) -> tuple[list[Machine], list[str]]:
-    """The Ready, schedulable GPU nodes, or the ones `chosen` names, and what init skipped."""
-    machines, skipped = [], []
-    by_name = {str(node["metadata"]["name"]): node for node in nodes}
-    missing = [name for name in chosen if name not in by_name]
-    if missing:
-        raise ValueError(f"--hosts names no node {', '.join(missing)} of the cluster")
-    for name in chosen or sorted(by_name):
-        node = by_name[name]
-        allocatable = (node.get("status") or {}).get("allocatable") or {}
-        gpus = _resource(allocatable, _gpu)
-        why = kubernetes_target.node_not_ready(node)
-        if (node.get("spec") or {}).get("unschedulable"):
-            why = "is cordoned"
-        if not gpus:
-            why = why or "offers no GPU resource"
-        if why:
-            if chosen:
-                raise ValueError(f"node {name} {why}")
-            skipped.append(f"node {name} {why}")
-            continue
-        resource, count = sorted(gpus.items())[0]
-        rdma = _resource(allocatable, _rdma)
-        machines.append(
-            Machine(
-                name,
-                f"node {name}",
-                [str(index) for index in range(count)],
-                gpu_resource=resource,
-                rdma_resource=sorted(rdma)[0] if rdma else "",
-            )
-        )
-    if not machines:
-        raise ValueError("the cluster has no Ready, schedulable node with a GPU resource")
-    return machines, skipped
-
-
-# The layout.
-
-
-@dataclass(frozen=True)
-class Engine:
-    """Engine `n` on machine `machine`, the `slot`-th there, with its GPU IDs."""
-
-    n: int
-    machine: int
-    slot: int
-    gpu_ids: tuple[str, ...]
-
-
-def layout(machines: Sequence[Machine], *, node_loss: bool) -> tuple[list[Engine], str]:
-    """The engines on `machines` and why: two engines on one machine, two on each of two
-    machines when `node_loss` asks for the layout that survives a node loss and each has two
-    GPUs, else one engine on each machine."""
-    if len(machines) == 1:
-        [only] = machines
-        if len(only.gpus) < 2:
-            raise ValueError(
-                f"{only.label} has {len(only.gpus)} GPU; two engines on one machine need two, "
-                "one each"
-            )
-        per, why = 2, f"two engines on {only.label}, each with half its GPUs"
-    elif len(machines) == 2 and node_loss and all(len(m.gpus) >= 2 for m in machines):
-        per = 2
-        why = (
-            "two engines on each of the two nodes, each with half its GPUs, so the fleet keeps "
-            "two engines through the loss of either node"
-        )
-    else:
-        per = 1
-        why = f"one engine on each of the {len(machines)} {'nodes' if node_loss else 'hosts'}"
-        if node_loss and len(machines) >= kubernetes_target.SERVING_ENGINES + 1:
-            why += ", so the fleet keeps two engines through the loss of any one node"
-    share = min(len(machine.gpus) // per for machine in machines)
-    engines: list[Engine] = []
-    for slot in range(per):
-        for index, machine in enumerate(machines):
-            ids = tuple(machine.gpus[slot * share : (slot + 1) * share])
-            engines.append(Engine(len(engines) + 1, index, slot, ids))
-    return engines, why
-
-
-def _ports(slot: int) -> dict[str, Any]:
-    low = UCX_PORT + 100 * slot
-    return {
-        "engine": ENGINE_PORT + slot,
-        "attestation": ATTEST_PORT + slot,
-        "sideChannel": SIDE_CHANNEL_PORT + slot,
-        "ucxTcpPortRange": f"{low}-{low + 99}",
-    }
-
-
 # The derivation: what the machines and the model give, apart from any file format.
 
 
@@ -528,8 +229,10 @@ class Derivation:
     # holds the model's config.json there.
     destinations: list[str] = field(default_factory=list)
     model_dir: str | None = None
-    # Why the engines use `transport`, when --transport chose it.
+    # Why the engines use `transport`: --transport, or the rule discover derives it by.
     transport_source: str = ""
+    # On Kubernetes, whether --hosts chose the nodes, which the fleet then names.
+    chosen: bool = False
 
     @property
     def calibration(self) -> list[int]:
@@ -553,11 +256,24 @@ def _derive(
     backend: str,
     notes: list[str],
     transport: str | None = None,
+    lacking: Callable[[Machine], str] = topology.no_hca,
 ) -> Derivation:
+    """The layout `discover` derives from `machines`, and the context the transport allows:
+    `transport` from --transport, else the one discover derives, as `lacking` says which
+    machine cannot send KV over ucx_rdma."""
     engines, why = layout(machines, node_loss=node_loss)
-    transport = transport or (RDMA if len(machines) > 1 else TCP)
+    reason = "--transport"
+    if transport is None:
+        transport, reason = topology.transport({}, machines, engines, lacking=lacking)
     context, source = context_length(config, config_source, transport)
-    return Derivation(machines, engines, why, transport, context, source, backend, model, notes)
+    derived = Derivation(machines, engines, why, transport, context, source, backend, model, notes)
+    derived.transport_source = reason
+    derived.notes.append(
+        f"discover derives the engines from the {'nodes' if node_loss else 'hosts'}: {why}; "
+        f"they send KV over {transport}: {reason}. Set spec.engines.nodes, or a "
+        "NARWHAL_NODE_<n>_ launch entry, only to override a derived value"
+    )
+    return derived
 
 
 def derive_kubernetes(
@@ -569,8 +285,8 @@ def derive_kubernetes(
     transport: str | None = None,
 ) -> Derivation:
     """Derive a fleet from the cluster's Node objects, read with the workstation's kubectl.
-    `transport`, from --transport, replaces the layout's own: ucx_rdma across several nodes,
-    ucx_tcp on one."""
+    `transport`, from --transport, replaces the one discover derives. init cannot inspect a
+    node's HCAs, so it takes a node that offers an RDMA resource as one with an HCA."""
     model = Model.read(model_argument)
     machines, skipped = node_machines(cluster_nodes(env, logs), _split(hosts))
     notes = [f"Private command logs: {logs}", *(f"Skipped {line}" for line in skipped)]
@@ -583,9 +299,9 @@ def derive_kubernetes(
         backend=env.get("NARWHAL_ENGINE_BACKEND", ""),
         notes=notes,
         transport=transport,
+        lacking=lambda machine: "" if machine.rdma_resource else "it offers no RDMA resource",
     )
-    if transport:
-        derived.transport_source = "--transport"
+    derived.chosen = bool(_split(hosts))
     if note := kubernetes_target.node_loss_note(derived.nodes()):
         derived.notes.append(note[0].upper() + note[1:])
     if model.fetch:
@@ -609,8 +325,7 @@ def derive_ssh(
 ) -> Derivation:
     """Derive a fleet from read-only inspection of the SSH hosts, reached through the
     known-hosts file and the optional jump host, as the stages reach them. `transport`, from
-    --transport, replaces the layout's own: ucx_rdma across several hosts that each have an
-    HCA, ucx_tcp otherwise."""
+    --transport, replaces the one discover derives from the hosts' HCAs."""
     destinations = _split(hosts)
     if not destinations:
         raise ValueError("--hosts: name each engine host's SSH destination, such as deploy@host-a")
@@ -621,8 +336,7 @@ def derive_ssh(
     probe_env.update({f"NARWHAL_NODE_{n}_SSH": d for n, d in enumerate(destinations, start=1)})
     inventory = discovery.derive_hosts(probe_env)
     observations = inspect_hosts(probe_env, inventory, model.directory, logs)
-    rdma = transport == RDMA if transport else len(inventory) > 1
-    machines = [_host_machine(host, observations[host.id], rdma) for host in inventory]
+    machines = [host_machine(host.id, observations[host.id], True) for host in inventory]
     products = {machine.product for machine in machines}
     if len(products) > 1:
         raise ValueError(
@@ -630,18 +344,11 @@ def derive_ssh(
             + "; ".join(f"{m.label}: {m.product}" for m in machines)
         )
     notes = [f"Private command logs: {logs}"]
-    chosen = transport
-    missing = [m.label for m in machines if m.hca is None] if rdma else []
-    if chosen == RDMA and missing:
+    missing = [m.label for m in machines if m.hca is None]
+    if transport == RDMA and missing:
         raise ValueError(
             f"--transport {RDMA}: {', '.join(missing)} has no ACTIVE HCA port with a verbs "
             "device, which ucx_rdma needs"
-        )
-    if not chosen and len(machines) > 1 and missing:
-        transport = TCP
-        notes.append(
-            f"The engines send KV over ucx_tcp: {', '.join(missing)} has no ACTIVE HCA port "
-            "with a verbs device, which ucx_rdma needs"
         )
     config, source = model.config, model.source
     found = [observations[host.id].get("model") for host in inventory]
@@ -659,8 +366,9 @@ def derive_ssh(
         notes=notes,
         transport=transport,
     )
-    if chosen:
-        derived.transport_source = "--transport"
+    if derived.transport != RDMA:
+        for machine, host in zip(machines, inventory, strict=True):
+            topology.network(machine, observations[host.id], False)
     derived.destinations = [probe_env[host.ssh_env] for host in inventory]
     derived.model_dir = model.directory if held else None
     if model.fetch:
@@ -855,73 +563,18 @@ def fleet_spec(derived: Derivation, *, engine_key: bool, target: str = "kubernet
                 ("engines", "resources", "rdma"),
                 "the RDMA resource that holds the HCA the engines send KV through on each node",
             )
-    if cluster:
-        for key, value in _ports(0).items():
-            tree.put(("engines", "ports", key), value, STARTING)
-    tree.note(("engines", "nodes"), f"From discovery: {derived.layout}.")
-    for index, engine in enumerate(engines):
-        machine = machines[engine.machine]
-        here = ("engines", "nodes", index)
-        tree.put((*here, "node"), machine.name, f"discovery: {machine.label}")
-        if machine.interface:
-            tree.put((*here, "fabricInterface"), machine.interface, machine.interface_source)
-        else:
-            tree.todo(
-                (*here, "fabricInterface"),
-                f"the interface that carries KV on {machine.label}, which the API does not show"
-                if cluster
-                else f"the interface that carries KV on {machine.label}; discovery found no "
-                "single global address on its HCA's or default route's interface",
-            )
-        if engine.slot and cluster:
-            for key, value in _ports(engine.slot).items():
-                tree.put(
-                    (*here, "ports", key),
-                    value,
-                    "its own port: engines on one node share its host network",
-                )
-        if derived.rdma:
-            hca = machine.hca
-            mode = roce(hca, machine.interface) if hca else None
-            if hca is None or mode is None:
-                tree.todo((*here, "rdma", "gidIndex"), "the HCA port's GID index")
-                tree.todo((*here, "rdma", "roceMode"), "v2, v1 or infiniband")
-            else:
-                link = f"discovery: the {hca['link_layer']} port of {machine.label}"
-                tree.put((*here, "rdma", "gidIndex"), mode[1], link)
-                tree.put((*here, "rdma", "roceMode"), mode[0], link)
+    if cluster and derived.chosen:
+        # The nodes --hosts chose: discover places the engines on these alone.
+        tree.note(("engines", "nodes"), "The nodes --hosts chose; discover derives the rest.")
+        for index, engine in enumerate(engines):
+            machine = machines[engine.machine]
+            tree.put(("engines", "nodes", index, "node"), machine.name, f"--hosts: {machine.label}")
     if engine_key and cluster:
         tree.put(("engines", "apiKeySecret"), dict(API_KEY_SECRET), "the Secret init generated")
     if derived.backend:
         tree.launch("NARWHAL_ENGINE_BACKEND", derived.backend, "NARWHAL_ENGINE_BACKEND")
-    tree.launch(
-        "NARWHAL_TRANSFER_TRANSPORT",
-        derived.transport,
-        derived.transport_source
-        or (
-            f"engines on several {'nodes' if cluster else 'hosts'} send KV over RDMA"
-            if derived.rdma
-            else f"engines on one {'node' if cluster else 'host'} send KV over TCP"
-            if len(machines) == 1
-            else "a host has no HCA for ucx_rdma, so the engines send KV over TCP"
-        ),
-    )
-    if derived.rdma:
-        _transfer_devices(tree, derived)
-    # Each engine's GPU IDs, also when it takes every GPU of its machine, so that the count
-    # prices plan's prefill estimate.
-    for engine in engines:
-        machine = machines[engine.machine]
-        picks = (
-            "; on a cluster the device plugin picks which, and the IDs set how many"
-            if cluster
-            else ""
-        )
-        tree.launch(
-            f"NARWHAL_NODE_{engine.n}_GPU_IDS",
-            ",".join(engine.gpu_ids),
-            f"discovery: {machine.label} has {len(machine.gpus)} GPUs{picks}",
-        )
+    if derived.transport_source == "--transport":
+        tree.launch("NARWHAL_TRANSFER_TRANSPORT", derived.transport, "--transport")
     tree.launch("NARWHAL_CONTEXT_LENGTH", derived.context, derived.context_source)
     _run_settings(tree, derived)
     if cluster:
@@ -998,7 +651,8 @@ def ssh_section(
         else:
             tree.todo(
                 (*here, "lease", "witnessHost"),
-                "a third host for narwhal-witness, on port 8470, added to spec.ssh.hosts; a "
+                "a third host for narwhal-witness, on port 8470, added to spec.ssh.hosts, where "
+                "discover places engines too unless spec.engines.nodes lists the engines; a "
                 "witness on either router host survives the loss of neither. Without a third "
                 "host, set kind to file and give path, a lease file on NFS both router hosts "
                 "mount, and remove witnessHost",
@@ -1034,34 +688,6 @@ def ssh_section(
 
 def _url_host(address: str) -> str:
     return f"[{address}]" if ":" in address else address
-
-
-def _transfer_devices(tree: _Tree, derived: Derivation) -> None:
-    """The HCA and verbs device of each engine: one pair for every engine when discovery found
-    the same on each node, one pair for each engine otherwise, else placeholders."""
-    found = [derived.machines[engine.machine].hca for engine in derived.engines]
-    pairs = [(f"{h['device']}:{h['port']}", json.dumps([h["verbs"]])) for h in found if h]
-    if len(pairs) < len(found):
-        tree.launch(
-            "NARWHAL_TRANSFER_NET_DEVICES",
-            PLACEHOLDER,
-            "the HCA and port the RDMA resource holds, such as mlx5_0:1",
-        )
-        tree.launch(
-            "NARWHAL_TRANSFER_DEVICES",
-            PLACEHOLDER,
-            'that HCA\'s verbs device, as a JSON list such as ["/dev/infiniband/uverbs0"]',
-        )
-        return
-    if len(set(pairs)) == 1:
-        source = derived.machines[0].hca_source
-        tree.launch("NARWHAL_TRANSFER_NET_DEVICES", pairs[0][0], source)
-        tree.launch("NARWHAL_TRANSFER_DEVICES", pairs[0][1], source)
-        return
-    for engine, (net, devices) in zip(derived.engines, pairs, strict=True):
-        source = derived.machines[engine.machine].hca_source
-        tree.launch(f"NARWHAL_NODE_{engine.n}_TRANSFER_NET_DEVICES", net, source)
-        tree.launch(f"NARWHAL_NODE_{engine.n}_TRANSFER_DEVICES", devices, source)
 
 
 def _run_settings(tree: _Tree, derived: Derivation) -> None:

@@ -61,6 +61,22 @@ def observation(runtime="rocm", address="10.0.0.1"):
     }
 
 
+def topology_observation(host_id, hcas=()):
+    """What the topology probe finds on a synthetic host: the GPUs and fabric interface of
+    `observation`, a default route through it, and the HCA ports `hcas`."""
+    observed = observation(address="10.0.0." + host_id.split("-")[-1])
+    return {
+        "hostname": "synthetic-host",
+        "runtime": observed["runtime"],
+        "gpus": observed["gpus"],
+        "gpu_error": None,
+        "interfaces": observed["interfaces"],
+        "routes": [{"dst": "default", "dev": "fabric0"}],
+        "hcas": list(hcas),
+        "model": None,
+    }
+
+
 def sglang_observation(address="10.0.0.1"):
     observed = observation(runtime="cuda", address=address)
     observed.update(
@@ -128,6 +144,7 @@ def environment_file(path):
 # The stage whose time limit bounds each remote discovery operation.
 STAGES = {
     "management access": "access",
+    "inspect GPUs, interfaces and HCAs": "discover",
     "inspect GPU and image": "discover",
     "hash checkpoint files": "discover",
 }
@@ -141,6 +158,8 @@ class FakeInspectionSSH:
     def run(self, host, stage, operation, script, payload=None, reason=None):
         assert STAGES[operation] == stage
         self.calls.append((host.id, operation))
+        if operation == "inspect GPUs, interfaces and HCAs":
+            return json.dumps(topology_observation(host.id))
         if payload:
             if operation == "hash checkpoint files":
                 return json.dumps(

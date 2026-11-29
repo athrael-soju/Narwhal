@@ -29,15 +29,14 @@ narwhal deploy init --target ssh --hosts deploy@<host-a>,deploy@<host-b> \
   --known-hosts config/ssh.known_hosts --model /srv/models/<model> --engine-key --out config/fleet.yaml
 ```
 
-`init` logs in to each host once and runs one read-only command, which lists the host's GPUs, interfaces, default route and HCA ports, and reads `config.json` in the `--model` directory. It changes nothing on the hosts, and refuses hosts with different GPU products. It writes one engine on each host, with every GPU of it named in `NARWHAL_NODE_<n>_GPU_IDS`, and these values:
+`init` logs in to each host once and runs one read-only command, which lists the host's GPUs, interfaces, default route and HCA ports, and reads `config.json` in the `--model` directory. It changes nothing on the hosts, and refuses hosts with different GPU products. It writes no engine topology: `discover` derives it on every run, as [Engine topology](../../configuration/04-Deployment-Inputs.md#engine-topology) describes, and `init` prints what it will be. Here that is one engine on each host with every GPU of it, `ucx_rdma` through the first ACTIVE HCA port with a verbs device on each host, with its interface, GID index and RoCE mode, or `ucx_tcp` when a host has no such port. `init` writes these values:
 
-- `NARWHAL_TRANSFER_TRANSPORT` `ucx_rdma`, and on each host the first ACTIVE HCA port with a verbs device as `NARWHAL_TRANSFER_NET_DEVICES` and `NARWHAL_TRANSFER_DEVICES`, its interface as `fabricInterface`, and its GID index and RoCE mode. When a host has no such port, the engines send KV over `ucx_tcp` instead, and `init` says so.
 - The context, the model's or 16,384 tokens, whichever is shorter, and the calibration lengths to fit it, `[256, 8192, 16382]` at 16,384.
 - `spec.ssh.router.url` and `spec.ssh.standby.url`, port 8000 at the address of the first and second hosts' default routes, and `spec.ssh.loadBalancer.url`, port 8080 on the first host.
 - `spec.ssh.lease.kind` `witness`, and with three or more hosts `spec.ssh.lease.witnessHost`, the third host. With two hosts, `witnessHost` holds `CHANGE-ME`.
 - `spec.ssh.modelDir`, the `--model` directory, when every host holds `config.json` there.
 
-It prints each value with its source, and each placeholder it left. Check the HCA it chose against [Fabric qualification inputs](../../configuration/04-Deployment-Inputs.md#fabric-qualification-inputs) when a host has several.
+It prints each value with its source, and each placeholder it left. Check the HCA `discover` chose, in `topology.json` of its attempt, against [Fabric qualification inputs](../../configuration/04-Deployment-Inputs.md#fabric-qualification-inputs) when a host has several.
 
 `init` also writes `config/fleet-secrets.yaml` at mode 0600, which `spec.ssh.secretsFile` names: `routerToken`, a new control token, and with `--engine-key`, `engineKey`, a new engine API key. It prints neither.
 
@@ -51,9 +50,13 @@ Each value `init` could not derive holds `CHANGE-ME`, with a `Set:` comment abov
 - `engines.model.treeSha256`: the checkpoint's digest, as [Staging and identifying the checkpoint](../01-Discover.md#staging-and-identifying-the-checkpoint) shows.
 - `ssh.package`: the release's wheel and its dependency lock on the workstation, and the SHA-256 of each, as [Building the deployment package](../02-Install.md#building-the-deployment-package) describes.
 - `ssh.runDir`: an existing directory on each host for the engines' runs.
-- `ssh.lease.witnessHost`, with two hosts: the witness needs a third host. A witness on the first host, beside HAProxy, survives only the loss of the second host, and a witness on the second host survives neither. Add the third host to `spec.ssh.hosts` and name it here:
+- `ssh.lease.witnessHost`, with two hosts: the witness needs a third host. A witness on the first host, beside HAProxy, survives only the loss of the second host, and a witness on the second host survives neither. Add the third host to `spec.ssh.hosts` and name it here. `discover` places engines on every host of `spec.ssh.hosts`, so list the engines in `spec.engines.nodes` to keep the third host for the witness alone:
 
     ```yaml
+    engines:
+      nodes:
+        - node: node-1
+        - node: node-2
     ssh:
       hosts:
         - name: witness
@@ -72,7 +75,7 @@ Each value `init` could not derive holds `CHANGE-ME`, with a `Set:` comment abov
     Without a third host, use a lease file on NFS that both router hosts mount at the same path instead: set `kind` to `file`, replace `witnessHost` with `path`, such as `/srv/shared/narwhal/router.lease`, and mount it as [Mount options for the lease](../07-Serve-and-Measure.md#mount-options-for-the-lease) shows.
 - `slo.ttftS` and `slo.tpotS`: the SLO targets, as [Setting production SLOs](../../measure/02-Targets-and-Freeze.md#setting-production-slos) describes.
 
-A host whose HCA `init` could not read leaves its `fabricInterface`, `rdma` and transfer devices as placeholders too. For a host that logs in with a password, add it under `sshPasswords` in the secrets file, by the host's name in `spec.ssh.hosts`.
+When `discover` finds no single global address on a host's HCA or default route interface, it names the engine and asks for `spec.engines.fabricInterface` or the engine's entry of `spec.engines.nodes`. For a host that logs in with a password, add it under `sshPasswords` in the secrets file, by the host's name in `spec.ssh.hosts`.
 
 ## Checking the fleet with plan
 

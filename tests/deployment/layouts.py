@@ -1,9 +1,11 @@
 """The reference layouts under `deploy/layouts`, one for each getting-started page.
 
 Each layout's `fleet.yaml` is the NarwhalFleet `narwhal deploy init` writes for the page's
-machines, from faked discovery, with each value that names the site, such as a node's name, an
-address or an interface, set back to the placeholder `plan` refuses. The two-host SSH layout
-also adds the witness host, as its page tells the operator to. A Kubernetes layout's
+machines, from faked discovery, with each value that names the site, such as a host's SSH
+destination or an address, set back to the placeholder `plan` refuses. init writes no engine
+topology, which `discover` derives; `engines` records the layout it derives from the faked
+machines. The two-host SSH layout also adds the witness host, and the engines that keep it for
+the witness alone, as its page tells the operator to. A Kubernetes layout's
 `values.yaml` holds the narwhal chart's values its page installs the controller with.
 
 `python -m tests.deployment.layouts` writes the layouts, and `test_reference_layouts` fails
@@ -31,7 +33,7 @@ from unittest.mock import patch
 
 import yaml
 
-from narwhal.deployment import deploy_init, placeholders
+from narwhal.deployment import deploy_init, placeholders, topology
 from narwhal.dev import cli
 from narwhal.observability.stack.chart_dashboard import chart_dashboard
 
@@ -70,7 +72,7 @@ class Site:
 @dataclass(frozen=True)
 class Layout:
     """One getting-started layout: its page, the machines the faked discovery finds, each
-    engine's machine in init's layout, and the site values the operator sets."""
+    engine's machine in the layout discover derives, and the site values the operator sets."""
 
     name: str
     page: str
@@ -146,17 +148,6 @@ def _host(public: str, fabric: str = "") -> dict[str, Any]:
     }
 
 
-def _engine_nodes(count: int, first: str, second: str = "") -> tuple[Site, ...]:
-    which = [first, second or first]
-    return tuple(
-        Site(("engines", "nodes", index, "node"), which[index % 2]) for index in range(count)
-    )
-
-
-def _interfaces(count: int, what: str) -> tuple[Site, ...]:
-    return tuple(Site(("engines", "nodes", i, "fabricInterface"), what) for i in range(count))
-
-
 GPU = Site(
     ("engines", "resources", "gpu"),
     "the extended resource the nodes' GPU device plugin offers, the same on every engine node",
@@ -172,9 +163,6 @@ LAYOUTS = (
         machines_text="one host with two GPUs",
         engines=(0, 0),
         site=(
-            *_interfaces(
-                2, "the interface of node-1's default route, which carries KV between its engines"
-            ),
             Site(("ssh", "hosts", 0, "destination"), DESTINATION.format("node-1")),
             Site(
                 ("ssh", "router", "url"),
@@ -192,31 +180,6 @@ LAYOUTS = (
         machines_text="two hosts with two GPUs and an ACTIVE HCA port each",
         engines=(0, 1),
         site=(
-            *(
-                site
-                for n in (0, 1)
-                for site in (
-                    Site(
-                        ("engines", "nodes", n, "fabricInterface"),
-                        f"the interface of node-{n + 1}'s HCA port, which carries KV",
-                    ),
-                    Site(("engines", "nodes", n, "rdma", "gidIndex"), "the HCA port's GID index"),
-                    Site(
-                        ("engines", "nodes", n, "rdma", "roceMode"),
-                        "v2, v1 or infiniband, the HCA port's link",
-                    ),
-                )
-            ),
-            Site(
-                ("engines", "launch", "NARWHAL_TRANSFER_NET_DEVICES"),
-                "the HCA and port the engines send KV through, such as <hca>:1, the same on "
-                "every engine host; give each engine its own NARWHAL_NODE_<n>_TRANSFER_NET_DEVICES "
-                "when they differ",
-            ),
-            Site(
-                ("engines", "launch", "NARWHAL_TRANSFER_DEVICES"),
-                'that HCA\'s verbs device, as a JSON list such as ["/dev/infiniband/uverbs0"]',
-            ),
             *(
                 Site(("ssh", "hosts", n, "destination"), DESTINATION.format(f"node-{n + 1}"))
                 for n in (0, 1)
@@ -249,7 +212,7 @@ LAYOUTS = (
         title="one Kubernetes node",
         machines_text="a cluster with one GPU node that offers two GPUs",
         engines=(0, 0),
-        site=(GPU, *_engine_nodes(2, "the GPU node's name, the same for both engines")),
+        site=(GPU,),
         labels={"node gpu-a": "the node"},
         nodes=(_node("gpu-a", 2),),
     ),
@@ -269,7 +232,6 @@ LAYOUTS = (
                 "the RDMA resource every engine node offers, which must hold only the HCA the "
                 "engines send KV through",
             ),
-            *_engine_nodes(4, "the first GPU node's name", "the second GPU node's name"),
         ),
         labels={"node gpu-a": "the first node", "node gpu-b": "the second node"},
         nodes=(_node("gpu-a", 2, rdma=2), _node("gpu-b", 2, rdma=2)),
@@ -331,14 +293,18 @@ def initialize(layout: Layout) -> Initialized:
     return Initialized(captured["tree"], captured["namespace"], text)
 
 
-def _engine_machines(layout: Layout, spec: Mapping[str, Any]) -> tuple[int, ...]:
-    """Each engine's machine in `spec`, by the machine's order in discovery."""
-    names = (
-        [str(node["metadata"]["name"]) for node in layout.nodes]
-        if layout.kubernetes
-        else [f"node-{n}" for n in range(1, len(layout.hosts) + 1)]
-    )
-    return tuple(names.index(entry["node"]) for entry in spec["engines"]["nodes"])
+def engine_machines(layout: Layout) -> tuple[int, ...]:
+    """Each engine's machine in the layout discover derives from the faked machines, by the
+    machine's order in discovery."""
+    if layout.kubernetes:
+        machines, _ = topology.node_machines(layout.nodes, ())
+    else:
+        machines = [
+            topology.host_machine(f"node-{n}", dict(found), True)
+            for n, found in enumerate(layout.hosts.values(), start=1)
+        ]
+    engines, _ = topology.layout(machines, node_loss=layout.kubernetes)
+    return tuple(engine.machine for engine in engines)
 
 
 def _mask(tree: Any, site: Site) -> None:
@@ -359,8 +325,15 @@ def _mask(tree: Any, site: Site) -> None:
     tree.comments[where] = [f"Set: {site.what}"]
 
 
-def _add_witness(tree: Any) -> None:
-    """The third host that runs narwhal-witness, as the two-host page adds it."""
+def _add_witness(tree: Any, layout: Layout) -> None:
+    """The third host that runs narwhal-witness, as the two-host page adds it, and the engines,
+    which keep discover from placing one on it."""
+    engines = tree.root["engines"]
+    engines["nodes"] = [{"node": f"node-{index + 1}"} for index in layout.engines]
+    tree.comments[("spec", "engines", "nodes")] = [
+        "From: the engines discover derives from the engine hosts, listed so that the witness "
+        "host runs none"
+    ]
     ssh = tree.root["ssh"]
     index = len(ssh["hosts"])
     ssh["hosts"].append({"name": WITNESS, "destination": PLACEHOLDER})
@@ -423,13 +396,15 @@ def fleet_text(layout: Layout) -> str:
     masked and its machines named as the layout names them."""
     written = initialize(layout)
     tree = written.tree
-    machines = _engine_machines(layout, tree.root)
+    if "nodes" in tree.root["engines"]:
+        raise ValueError(f"init wrote {layout.name}'s engines, which discover derives")
+    machines = engine_machines(layout)
     if machines != layout.engines:
-        raise ValueError(f"init placed {layout.name}'s engines on {machines}")
+        raise ValueError(f"discover places {layout.name}'s engines on {machines}")
     for site in layout.site:
         _mask(tree, site)
     if layout.witness:
-        _add_witness(tree)
+        _add_witness(tree, layout)
     for path, lines in tree.comments.items():
         for label, name in layout.labels.items():
             lines = [line.replace(label, name) for line in lines]

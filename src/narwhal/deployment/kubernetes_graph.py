@@ -71,7 +71,13 @@ STAGES = (
         _own("model", WORKSTATION, "Fetching the checkpoint into the model volume", ("access",)),
         capability=MODEL_FETCH,
     ),
-    _own("discover", WORKSTATION, "Discovering the engine nodes", ("access", "model")),
+    _own(
+        "discover",
+        WORKSTATION,
+        "Discovering the engine nodes",
+        ("access", "model"),
+        ("topology",),
+    ),
     _own("engine-prepare", ENGINE, "Preparing the engine pods", ("discover",), ("launch",)),
     _own("install", WORKSTATION, "Applying the engines", ("engine-prepare",)),
     _own("engine-start", ENGINE, "Starting the engine pods", ("install",), ("engine_identity",)),
@@ -164,6 +170,15 @@ FACTS = (
         "The fleet's `engines.model.fetch` fields other than `tokenSecret`, and "
         "`engines.model.treeSha256`",
         (Rerun("model", onward=True),),
+    ),
+    Fact(
+        "topology",
+        PRODUCT,
+        WORKSTATION,
+        "Topology discover derived",
+        "Each engine's node, GPU IDs, ports, fabric interface, transport, HCA port, GID index "
+        "and RoCE mode, and the source of each derived value",
+        (Rerun("engine-prepare", onward=True),),
     ),
     Fact(
         "revision",

@@ -29,7 +29,7 @@ from urllib.parse import urlsplit
 import yaml
 
 from ..serving.control_token import ROUTER_TOKEN_ENV
-from . import fabric, fleet_resource, model_fetch, placeholders, router_settings
+from . import fabric, fleet_resource, model_fetch, placeholders, router_settings, topology
 from .deploy import CALIBRATION, MARGIN, PROFILE, SLO, InputError, claimed_by
 from .fleet_resource import (
     API_VERSION,
@@ -724,6 +724,10 @@ def ssh_env(fleet: Mapping[str, Any], secrets: Mapping[str, Any]) -> dict[str, s
     ssh = _block(spec, "ssh")
     engines = _block(spec, "engines")
     nodes = [node for node in engines.get("nodes") or [] if isinstance(node, Mapping)]
+    if not nodes:
+        # The engines discover derives: every host runs engines, as the layout places them.
+        names = [str(entry.get("name", "")) for entry in ssh.get("hosts") or []]
+        nodes = [{"node": names[index]} for index in topology.placement(len(names))]
     env: dict[str, str] = {}
 
     # Hosts and roles, in the order discovery assigns them to hosts.
@@ -863,10 +867,6 @@ def ssh_env(fleet: Mapping[str, Any], secrets: Mapping[str, Any]) -> dict[str, s
                 env[prefix + name] = _text(ports[key])
             elif key not in shared_ports:
                 env[prefix + name] = _text(defaults[key])
-        if "fabricInterface" not in node and "fabricInterface" not in engines:
-            problems.append(
-                f"set spec.engines.fabricInterface, or spec.engines.nodes[{n - 1}].fabricInterface"
-            )
 
     # The stage inputs both targets share.
     slo = _block(spec, "slo")

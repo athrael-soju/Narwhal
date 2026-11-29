@@ -38,97 +38,11 @@ spec:
       gpu: "CHANGE-ME"
       # Set: the RDMA resource every engine node offers, which must hold only the HCA the engines send KV through
       rdma: "CHANGE-ME"
-    ports:
-      # From: documented starting value
-      engine: 8001
-      # From: documented starting value
-      attestation: 9001
-      # From: documented starting value
-      sideChannel: 5601
-      # From: documented starting value
-      ucxTcpPortRange: "20000-20099"
-    # From discovery: two engines on each of the two nodes, each with half its GPUs, so the fleet keeps two engines through the loss of either node.
-    nodes:
-      # Set: the first GPU node's name
-      - node: "CHANGE-ME"
-        # Set: the interface that carries KV on the first node, which the API does not show
-        fabricInterface: "CHANGE-ME"
-        rdma:
-          # Set: the HCA port's GID index
-          gidIndex: "CHANGE-ME"
-          # Set: v2, v1 or infiniband
-          roceMode: "CHANGE-ME"
-      # Set: the second GPU node's name
-      - node: "CHANGE-ME"
-        # Set: the interface that carries KV on the second node, which the API does not show
-        fabricInterface: "CHANGE-ME"
-        rdma:
-          # Set: the HCA port's GID index
-          gidIndex: "CHANGE-ME"
-          # Set: v2, v1 or infiniband
-          roceMode: "CHANGE-ME"
-      # Set: the first GPU node's name
-      - node: "CHANGE-ME"
-        # Set: the interface that carries KV on the first node, which the API does not show
-        fabricInterface: "CHANGE-ME"
-        ports:
-          # From: its own port: engines on one node share its host network
-          engine: 8002
-          # From: its own port: engines on one node share its host network
-          attestation: 9002
-          # From: its own port: engines on one node share its host network
-          sideChannel: 5602
-          # From: its own port: engines on one node share its host network
-          ucxTcpPortRange: "20100-20199"
-        rdma:
-          # Set: the HCA port's GID index
-          gidIndex: "CHANGE-ME"
-          # Set: v2, v1 or infiniband
-          roceMode: "CHANGE-ME"
-      # Set: the second GPU node's name
-      - node: "CHANGE-ME"
-        # Set: the interface that carries KV on the second node, which the API does not show
-        fabricInterface: "CHANGE-ME"
-        ports:
-          # From: its own port: engines on one node share its host network
-          engine: 8002
-          # From: its own port: engines on one node share its host network
-          attestation: 9002
-          # From: its own port: engines on one node share its host network
-          sideChannel: 5602
-          # From: its own port: engines on one node share its host network
-          ucxTcpPortRange: "20100-20199"
-        rdma:
-          # Set: the HCA port's GID index
-          gidIndex: "CHANGE-ME"
-          # Set: v2, v1 or infiniband
-          roceMode: "CHANGE-ME"
     # From: the Secret init generated
     apiKeySecret:
       name: "engine-key-v1"
       key: "key"
     launch:
-      # From: engines on several nodes send KV over RDMA
-      - name: "NARWHAL_TRANSFER_TRANSPORT"
-        value: "ucx_rdma"
-      # Set: the HCA and port the RDMA resource holds, such as mlx5_0:1
-      - name: "NARWHAL_TRANSFER_NET_DEVICES"
-        value: "CHANGE-ME"
-      # Set: that HCA's verbs device, as a JSON list such as ["/dev/infiniband/uverbs0"]
-      - name: "NARWHAL_TRANSFER_DEVICES"
-        value: "CHANGE-ME"
-      # From: discovery: the first node has 2 GPUs; on a cluster the device plugin picks which, and the IDs set how many
-      - name: "NARWHAL_NODE_1_GPU_IDS"
-        value: "0"
-      # From: discovery: the second node has 2 GPUs; on a cluster the device plugin picks which, and the IDs set how many
-      - name: "NARWHAL_NODE_2_GPU_IDS"
-        value: "0"
-      # From: discovery: the first node has 2 GPUs; on a cluster the device plugin picks which, and the IDs set how many
-      - name: "NARWHAL_NODE_3_GPU_IDS"
-        value: "1"
-      # From: discovery: the second node has 2 GPUs; on a cluster the device plugin picks which, and the IDs set how many
-      - name: "NARWHAL_NODE_4_GPU_IDS"
-        value: "1"
       # From: the longest context the launch discovers; give --model to read the model's own
       - name: "NARWHAL_CONTEXT_LENGTH"
         value: "16384"

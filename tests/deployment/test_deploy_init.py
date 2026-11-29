@@ -19,9 +19,9 @@ from unittest.mock import patch
 
 import yaml
 
-from narwhal.deployment import deploy, deploy_init, kubernetes_cli, placeholders
+from narwhal.deployment import deploy, deploy_init, kubernetes_cli, placeholders, topology
 from narwhal.deployment.deploy import InputError
-from narwhal.deployment.deploy_init import Machine, Model, layout
+from narwhal.deployment.deploy_init import Model
 from narwhal.deployment.hosts import Host
 from narwhal.dev import cli
 from narwhal.serving.control_token import token_problem
@@ -66,47 +66,6 @@ def model_dir(root: Path, context: int = 32768, name: str = "served-model") -> P
     }
     (directory / "config.json").write_text(json.dumps(config))
     return directory
-
-
-def machine(name: str, gpus: int) -> Machine:
-    return Machine(name, f"node {name}", [str(i) for i in range(gpus)], gpu_resource=GPU)
-
-
-class LayoutTests(unittest.TestCase):
-    def test_one_machine_runs_two_engines_each_with_half_its_gpus(self):
-        engines, why = layout([machine("a", 4)], node_loss=True)
-        self.assertEqual(
-            [(e.machine, e.slot, e.gpu_ids) for e in engines],
-            [(0, 0, ("0", "1")), (0, 1, ("2", "3"))],
-        )
-        self.assertIn("two engines on node a", why)
-
-    def test_one_machine_with_one_gpu_is_refused(self):
-        with self.assertRaisesRegex(ValueError, "node a has 1 GPU"):
-            layout([machine("a", 1)], node_loss=True)
-
-    def test_two_nodes_with_two_gpus_each_take_the_node_loss_layout(self):
-        engines, why = layout([machine("a", 2), machine("b", 2)], node_loss=True)
-        # Engines alternate between the nodes, so engine-1 and engine-2 sit apart.
-        self.assertEqual(
-            [(e.n, e.machine, e.slot) for e in engines],
-            [(1, 0, 0), (2, 1, 0), (3, 0, 1), (4, 1, 1)],
-        )
-        self.assertIn("through the loss of either node", why)
-
-    def test_two_hosts_run_one_engine_each_with_every_gpu(self):
-        engines, _ = layout([machine("a", 2), machine("b", 2)], node_loss=False)
-        # Each engine names its GPUs, so plan's estimate prices its prefill on all of them.
-        self.assertEqual([e.gpu_ids for e in engines], [("0", "1"), ("0", "1")])
-
-    def test_three_nodes_run_one_engine_each_and_survive_a_node_loss(self):
-        engines, why = layout([machine(n, 1) for n in "abc"], node_loss=True)
-        self.assertEqual(len(engines), 3)
-        self.assertIn("loss of any one node", why)
-
-    def test_nodes_with_different_gpu_counts_give_each_engine_the_same_share(self):
-        engines, _ = layout([machine("a", 4), machine("b", 2), machine("c", 2)], node_loss=True)
-        self.assertEqual([e.gpu_ids for e in engines], [("0", "1"), ("0", "1"), ("0", "1")])
 
 
 class ModelTests(unittest.TestCase):
@@ -197,10 +156,10 @@ class SshDerivationTests(unittest.TestCase):
         first = derived.machines[0]
         self.assertEqual(first.hca["device"], "mlx5_1")
         self.assertEqual((first.interface, first.address), ("fabric0", "10.0.0.1"))
-        self.assertEqual(deploy_init.roce(first.hca, first.interface), ("infiniband", 0))
+        self.assertEqual(topology.roce(first.hca, first.interface), ("infiniband", 0))
         ethernet = hca("mlx5_2", link="Ethernet")
-        self.assertEqual(deploy_init.roce(ethernet, "fabric0"), ("v2", 3))
-        self.assertIsNone(deploy_init.roce(ethernet, "other0"))
+        self.assertEqual(topology.roce(ethernet, "fabric0"), ("v2", 3))
+        self.assertIsNone(topology.roce(ethernet, "other0"))
 
     def test_one_host_sends_kv_over_tcp_through_its_default_route(self):
         derived = self.derive({"deploy@h1": observation()})
@@ -240,7 +199,7 @@ class SshDerivationTests(unittest.TestCase):
         )
         self.assertEqual(derived.transport, "ucx_tcp")
         self.assertEqual(derived.context, 8192)
-        self.assertTrue(any("node-2 has no ACTIVE HCA port" in note for note in derived.notes))
+        self.assertTrue(any("node-2: no ACTIVE HCA port" in note for note in derived.notes))
 
     def test_transport_replaces_the_layouts_own(self):
         both = {
@@ -250,7 +209,8 @@ class SshDerivationTests(unittest.TestCase):
         derived = self.derive(both, transport="ucx_tcp")
         self.assertEqual((derived.transport, derived.context), ("ucx_tcp", 8192))
         self.assertEqual(derived.transport_source, "--transport")
-        self.assertEqual([m.hca for m in derived.machines], [None, None])
+        # Over ucx_tcp each engine's KV takes the default route's interface.
+        self.assertEqual([m.interface for m in derived.machines], ["eth0", "eth0"])
         one = self.derive({"deploy@h1": observation([hca("mlx5_0")])}, transport="ucx_rdma")
         self.assertEqual(one.transport, "ucx_rdma")
         with self.assertRaisesRegex(ValueError, "--transport ucx_rdma: node-2 has no ACTIVE HCA"):
@@ -343,15 +303,14 @@ class InitTests(InitRig):
     def test_one_node_init_then_plan_passes(self):
         _, document, stdout = self.layout([node(NODES["engine-1"], 2), node("cpu-only", 0)])
         spec = document["spec"]
-        self.assertEqual([n["node"] for n in spec["engines"]["nodes"]], [NODES["engine-1"]] * 2)
-        self.assertEqual(spec["engines"]["nodes"][1]["ports"]["engine"], 8002)
+        # discover derives the engines, their ports, GPUs, interface and transport.
+        for field in ("nodes", "ports", "fabricInterface", "rdma"):
+            self.assertNotIn(field, spec["engines"])
         self.assertNotIn("rdma", spec["engines"]["resources"])
         launch = {entry["name"]: entry["value"] for entry in spec["engines"]["launch"]}
-        self.assertEqual(launch["NARWHAL_TRANSFER_TRANSPORT"], "ucx_tcp")
+        self.assertEqual(sorted(launch), ["NARWHAL_CONTEXT_LENGTH"])
         self.assertEqual(launch["NARWHAL_CONTEXT_LENGTH"], "8192")
-        self.assertEqual(
-            (launch["NARWHAL_NODE_1_GPU_IDS"], launch["NARWHAL_NODE_2_GPU_IDS"]), ("0", "1")
-        )
+        self.assertIn("2 engines on each of 1 node, each engine with 1 GPU", stdout)
         self.assertEqual(spec["calibration"]["inputTokens"], [256, 4096, 8190])
         self.assertEqual(spec["profiling"]["prefillLens"], [1024, 1300, 2300, 4096, 4300])
         self.assertIn("Skipped node cpu-only offers no GPU resource", stdout)
@@ -365,10 +324,11 @@ class InitTests(InitRig):
         _, document, _ = self.layout(nodes)
         spec = document["spec"]
         self.assertEqual(spec["engines"]["resources"], {"gpu": GPU, "rdma": RDMA})
-        self.assertEqual([n["node"] for n in spec["engines"]["nodes"]], list(NODES.values()))
+        self.assertNotIn("nodes", spec["engines"])
         launch = {entry["name"]: entry["value"] for entry in spec["engines"]["launch"]}
-        self.assertEqual(launch["NARWHAL_TRANSFER_TRANSPORT"], "ucx_rdma")
-        self.assertEqual(launch["NARWHAL_TRANSFER_NET_DEVICES"], PLACEHOLDER)
+        self.assertNotIn("NARWHAL_TRANSFER_TRANSPORT", launch)
+        self.assertNotIn("NARWHAL_TRANSFER_NET_DEVICES", launch)
+        # Nodes that offer the RDMA resource keep the context ucx_rdma allows.
         self.assertEqual(spec["calibration"]["inputTokens"], [256, 8192, 16382])
         code, result, err = self.plan_file(self.filled(document))
         self.assertEqual(code, 0, (result, err))
@@ -376,7 +336,8 @@ class InitTests(InitRig):
     def test_two_nodes_with_two_gpus_each_take_the_node_loss_layout_and_plan_passes(self):
         nodes = [node(NODES["engine-1"], 2, rdma=4), node(NODES["engine-2"], 2, rdma=4)]
         _, document, stdout = self.layout(nodes)
-        self.assertEqual(len(document["spec"]["engines"]["nodes"]), 4)
+        self.assertIn("2 engines on each of 2 nodes", stdout)
+        self.assertIn("through the loss of any one node", stdout)
         self.assertNotIn("node loss can stop", stdout)
         code, result, err = self.plan_file(self.filled(document))
         self.assertEqual(code, 0, (result, err))
@@ -386,9 +347,8 @@ class InitTests(InitRig):
         nodes = [node(NODES["engine-1"], 2, rdma=4), node(NODES["engine-2"], 2, rdma=4)]
         out, document, stdout = self.layout(nodes, "--transport", "ucx_tcp")
         spec = document["spec"]
-        self.assertEqual(len(spec["engines"]["nodes"]), 4)
+        self.assertNotIn("nodes", spec["engines"])
         self.assertEqual(spec["engines"]["resources"], {"gpu": GPU})
-        self.assertFalse([n for n in spec["engines"]["nodes"] if "rdma" in n])
         launch = {entry["name"]: entry["value"] for entry in spec["engines"]["launch"]}
         self.assertEqual(launch["NARWHAL_TRANSFER_TRANSPORT"], "ucx_tcp")
         self.assertNotIn("NARWHAL_TRANSFER_NET_DEVICES", launch)
@@ -413,7 +373,7 @@ class InitTests(InitRig):
         code, result, _ = self.plan_file(out)
         messages = [error["message"] for error in result["errors"]]
         self.assertTrue(any("spec.images.haproxy" in m for m in messages), messages)
-        self.assertTrue(any("spec.engines.nodes[1].fabricInterface" in m for m in messages))
+        self.assertFalse(any("fabricInterface" in m for m in messages), messages)
 
     def test_init_writes_private_files_never_overwrites_and_prints_no_secret(self):
         out, _, stdout = self.layout([node(NODES["engine-1"], 2)], "--engine-key")
@@ -606,13 +566,14 @@ class SshInitTests(unittest.TestCase):
         spec = document["spec"]
         self.assertEqual(self.probed[1], "/models/checkpoint")
         self.assertEqual(self.probed[0]["NARWHAL_SSH_KNOWN_HOSTS"], self.known)
-        self.assertEqual([n["node"] for n in spec["engines"]["nodes"]], ["node-1", "node-1"])
-        self.assertNotIn("ports", spec["engines"])
+        for field in ("nodes", "ports", "fabricInterface"):
+            self.assertNotIn(field, spec["engines"])
         self.assertNotIn("images", spec)
         self.assertNotIn("controlTokenSecret", spec)
         launch = {entry["name"]: entry["value"] for entry in spec["engines"]["launch"]}
-        self.assertEqual(launch["NARWHAL_TRANSFER_TRANSPORT"], "ucx_tcp")
+        self.assertEqual(sorted(launch), ["NARWHAL_CONTEXT_LENGTH"])
         self.assertEqual(launch["NARWHAL_CONTEXT_LENGTH"], "8192")
+        self.assertIn("2 engines on each of 1 host", stdout)
         self.assertEqual(spec["calibration"]["inputTokens"], [256, 4096, 8190])
         ssh = spec["ssh"]
         self.assertEqual(ssh["hosts"], [{"name": "node-1", "destination": "deploy@h1"}])
@@ -642,17 +603,11 @@ class SshInitTests(unittest.TestCase):
             "sglang",
         )
         spec = document["spec"]
-        self.assertEqual([n["node"] for n in spec["engines"]["nodes"]], ["node-1", "node-2"])
-        self.assertEqual(
-            [n["fabricInterface"] for n in spec["engines"]["nodes"]], ["fabric0", "fabric0"]
-        )
-        self.assertEqual(
-            spec["engines"]["nodes"][0]["rdma"], {"gidIndex": 0, "roceMode": "infiniband"}
-        )
+        self.assertNotIn("nodes", spec["engines"])
         launch = {entry["name"]: entry["value"] for entry in spec["engines"]["launch"]}
-        self.assertEqual(launch["NARWHAL_TRANSFER_TRANSPORT"], "ucx_rdma")
-        self.assertEqual(launch["NARWHAL_TRANSFER_NET_DEVICES"], "mlx5_0:1")
+        self.assertEqual(sorted(launch), ["NARWHAL_CONTEXT_LENGTH", "NARWHAL_ENGINE_BACKEND"])
         self.assertEqual(launch["NARWHAL_ENGINE_BACKEND"], "sglang")
+        self.assertIn("they send KV over ucx_rdma", stdout)
         self.assertEqual(spec["calibration"]["inputTokens"], [256, 8192, 16376])
         ssh = spec["ssh"]
         self.assertEqual(ssh["router"], {"url": "http://192.0.2.10:8000"})
@@ -690,7 +645,8 @@ class SshInitTests(unittest.TestCase):
         ssh = document["spec"]["ssh"]
         self.assertEqual(ssh["lease"], {"kind": "witness", "witnessHost": "node-3"})
         self.assertEqual(ssh["standby"]["host"], "node-2")
-        self.assertEqual(len(document["spec"]["engines"]["nodes"]), 3)
+        self.assertNotIn("nodes", document["spec"]["engines"])
+        self.assertEqual(len(document["spec"]["ssh"]["hosts"]), 3)
         code, result = self.plan(document)
         self.assertEqual(code, 0, (result, self.stderr.getvalue()))
 
