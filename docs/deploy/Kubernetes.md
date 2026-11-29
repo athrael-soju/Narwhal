@@ -408,6 +408,8 @@ helm install kps prometheus-community/kube-prometheus-stack --version 94.2.0 \
 
 Its defaults select monitors labelled `release: kps` in every namespace, and its dashboard sidecar searches every namespace. Set `monitoring.serviceMonitors.labels.release=kps`, and admit its namespace to the routers with `--set-json 'networkPolicy.monitoring=[{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"monitoring"}}}]'`.
 
+Expect kube-prometheus-stack's own `PrometheusSDRefreshFailure` warning for the `<release>-engines` ScrapeConfig while no router serves. That ScrapeConfig discovers the engines from `/narwhal/targets` through HAProxy, which `router-start` creates and `spec.stopped` deletes, so until then each refresh fails with `no such host`. The rule fires once `prometheus_sd_refresh_failures_total` has grown within a 10-minute window for 20 minutes, which a bring-up that takes longer than that reaches, as does a stopped fleet. It clears about 10 minutes after HAProxy answers.
+
 Both modes need the dashboard rendered for the installed engine backends:
 
 ```bash

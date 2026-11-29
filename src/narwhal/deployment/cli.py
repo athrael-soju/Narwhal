@@ -489,6 +489,14 @@ def _init_options(action: argparse.ArgumentParser) -> None:
         help=f"the namespace the fleet runs in, which the file's metadata.namespace and its "
         f"Secrets name (default: a {deploy_init.PLACEHOLDER} placeholder to set)",
     )
+    action.add_argument(
+        "--transport",
+        choices=(deploy_init.TCP, deploy_init.RDMA),
+        help="how the engines send KV, which init writes as the launch entry "
+        f"NARWHAL_TRANSFER_TRANSPORT; with {deploy_init.TCP} it writes no RDMA fields and caps "
+        f"the context at {deploy_init.TCP_CONTEXT} tokens (default: {deploy_init.RDMA} across "
+        f"several nodes or hosts, {deploy_init.TCP} on one or when a host has no HCA)",
+    )
 
 
 def _init(args: argparse.Namespace, env: dict[str, str]) -> int:
@@ -524,6 +532,7 @@ def _init(args: argparse.Namespace, env: dict[str, str]) -> int:
             jump=args.jump,
             engine_key=args.engine_key,
             backend=args.backend or "",
+            transport=args.transport,
         )
     else:
         if args.known_hosts or args.jump:
@@ -538,6 +547,7 @@ def _init(args: argparse.Namespace, env: dict[str, str]) -> int:
             args.model,
             engine_key=args.engine_key,
             namespace=args.namespace,
+            transport=args.transport,
         )
     results.add_artifact("fleet", written.out)
     results.add_artifact("secrets", written.secrets)
@@ -1167,7 +1177,16 @@ def _local(args: argparse.Namespace) -> int:
 def _local_init(args: argparse.Namespace, directory: Path) -> int:
     refused = [
         f"--{option.replace('_', '-')} does not apply to --target local"
-        for option in ("out", "hosts", "known_hosts", "jump", "engine_key", "backend", "namespace")
+        for option in (
+            "out",
+            "hosts",
+            "known_hosts",
+            "jump",
+            "engine_key",
+            "backend",
+            "namespace",
+            "transport",
+        )
         if getattr(args, option)
     ]
     if refused:

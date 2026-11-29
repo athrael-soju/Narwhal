@@ -499,6 +499,8 @@ class Derivation:
     # holds the model's config.json there.
     destinations: list[str] = field(default_factory=list)
     model_dir: str | None = None
+    # Why the engines use `transport`, when --transport chose it.
+    transport_source: str = ""
 
     @property
     def calibration(self) -> list[int]:
@@ -530,9 +532,16 @@ def _derive(
 
 
 def derive_kubernetes(
-    env: Mapping[str, str], hosts: Sequence[str], model_argument: str | None, logs: Path
+    env: Mapping[str, str],
+    hosts: Sequence[str],
+    model_argument: str | None,
+    logs: Path,
+    *,
+    transport: str | None = None,
 ) -> Derivation:
-    """Derive a fleet from the cluster's Node objects, read with the workstation's kubectl."""
+    """Derive a fleet from the cluster's Node objects, read with the workstation's kubectl.
+    `transport`, from --transport, replaces the layout's own: ucx_rdma across several nodes,
+    ucx_tcp on one."""
     model = Model.read(model_argument)
     machines, skipped = node_machines(cluster_nodes(env, logs), _split(hosts))
     notes = [f"Private command logs: {logs}", *(f"Skipped {line}" for line in skipped)]
@@ -544,7 +553,10 @@ def derive_kubernetes(
         config_source=model.source,
         backend=env.get("NARWHAL_ENGINE_BACKEND", ""),
         notes=notes,
+        transport=transport,
     )
+    if transport:
+        derived.transport_source = "--transport"
     if note := kubernetes_target.node_loss_note(derived.nodes()):
         derived.notes.append(note[0].upper() + note[1:])
     if model.fetch:
@@ -564,9 +576,12 @@ def derive_ssh(
     known_hosts: str,
     jump: str | None = None,
     backend: str = "",
+    transport: str | None = None,
 ) -> Derivation:
     """Derive a fleet from read-only inspection of the SSH hosts, reached through the
-    known-hosts file and the optional jump host, as the stages reach them."""
+    known-hosts file and the optional jump host, as the stages reach them. `transport`, from
+    --transport, replaces the layout's own: ucx_rdma across several hosts that each have an
+    HCA, ucx_tcp otherwise."""
     destinations = _split(hosts)
     if not destinations:
         raise ValueError("--hosts: name each engine host's SSH destination, such as deploy@host-a")
@@ -577,7 +592,7 @@ def derive_ssh(
     probe_env.update({f"NARWHAL_NODE_{n}_SSH": d for n, d in enumerate(destinations, start=1)})
     inventory = discovery.derive_hosts(probe_env)
     observations = inspect_hosts(probe_env, inventory, model.directory, logs)
-    rdma = len(inventory) > 1
+    rdma = transport == RDMA if transport else len(inventory) > 1
     machines = [_host_machine(host, observations[host.id], rdma) for host in inventory]
     products = {machine.product for machine in machines}
     if len(products) > 1:
@@ -586,8 +601,14 @@ def derive_ssh(
             + "; ".join(f"{m.label}: {m.product}" for m in machines)
         )
     notes = [f"Private command logs: {logs}"]
-    transport = None
-    if len(machines) > 1 and (missing := [m.label for m in machines if m.hca is None]):
+    chosen = transport
+    missing = [m.label for m in machines if m.hca is None] if rdma else []
+    if chosen == RDMA and missing:
+        raise ValueError(
+            f"--transport {RDMA}: {', '.join(missing)} has no ACTIVE HCA port with a verbs "
+            "device, which ucx_rdma needs"
+        )
+    if not chosen and len(machines) > 1 and missing:
         transport = TCP
         notes.append(
             f"The engines send KV over ucx_tcp: {', '.join(missing)} has no ACTIVE HCA port "
@@ -609,6 +630,8 @@ def derive_ssh(
         notes=notes,
         transport=transport,
     )
+    if chosen:
+        derived.transport_source = "--transport"
     derived.destinations = [probe_env[host.ssh_env] for host in inventory]
     derived.model_dir = model.directory if held else None
     if model.fetch:
@@ -845,11 +868,14 @@ def fleet_spec(derived: Derivation, *, engine_key: bool, target: str = "kubernet
     tree.launch(
         "NARWHAL_TRANSFER_TRANSPORT",
         derived.transport,
-        f"engines on several {'nodes' if cluster else 'hosts'} send KV over RDMA"
-        if derived.rdma
-        else f"engines on one {'node' if cluster else 'host'} send KV over TCP"
-        if len(machines) == 1
-        else "a host has no HCA for ucx_rdma, so the engines send KV over TCP",
+        derived.transport_source
+        or (
+            f"engines on several {'nodes' if cluster else 'hosts'} send KV over RDMA"
+            if derived.rdma
+            else f"engines on one {'node' if cluster else 'host'} send KV over TCP"
+            if len(machines) == 1
+            else "a host has no HCA for ucx_rdma, so the engines send KV over TCP"
+        ),
     )
     if derived.rdma:
         _transfer_devices(tree, derived)
@@ -1102,13 +1128,14 @@ def kubernetes_init(
     *,
     engine_key: bool = False,
     namespace: str | None = None,
+    transport: str | None = None,
 ) -> Written:
     """Derive a fleet from the cluster's nodes and write it at `out`, and its generated
     credentials as Secrets beside it, both at mode 0600."""
     secrets_file = secrets_path(out)
     _check_out(out, secrets_file)
     logs = Path("runs") / f"init-{uuid.uuid4().hex}"
-    derived = derive_kubernetes(env, hosts, model, logs)
+    derived = derive_kubernetes(env, hosts, model, logs, transport=transport)
     tree = fleet_spec(derived, engine_key=engine_key)
     generated = {CONTROL_TOKEN_SECRET["name"]: (CONTROL_TOKEN_SECRET["key"], token_hex(32))}
     if engine_key:
@@ -1172,6 +1199,7 @@ def ssh_init(
     jump: str | None = None,
     engine_key: bool = False,
     backend: str = "",
+    transport: str | None = None,
 ) -> Written:
     """Derive a fleet from read-only discovery of the SSH hosts and write it at `out`, with
     `spec.ssh`, and the secrets file beside it, both at mode 0600."""
@@ -1183,7 +1211,9 @@ def ssh_init(
             "accepts only the host keys it holds"
         )
     logs = Path("runs") / f"init-{uuid.uuid4().hex}"
-    derived = derive_ssh(hosts, model, logs, known_hosts=known_hosts, jump=jump, backend=backend)
+    derived = derive_ssh(
+        hosts, model, logs, known_hosts=known_hosts, jump=jump, backend=backend, transport=transport
+    )
     tree = fleet_spec(derived, engine_key=engine_key, target="ssh")
     ssh_section(tree, derived, known_hosts=known_hosts, jump=jump, secrets_file=secrets_file)
     generated = {ROUTER_TOKEN_KEY: token_hex(32)}
