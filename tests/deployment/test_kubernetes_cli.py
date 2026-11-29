@@ -585,6 +585,17 @@ class PlanTests(WorkstationTest):
         self.assertTrue(all(row["runs"] for row in result["data"]["stages"]))
         self.assertFalse(self.run_dir.exists())
 
+    def test_plan_of_a_new_fleet_leaves_out_the_stages_its_backend_lacks(self):
+        code, result, err = self.deploy("plan")
+        self.assertEqual(code, 0, (result, err))
+        stages = [row["stage"] for row in result["data"]["stages"]]
+        # vLLM captures its cache layout and measures no handoffs, and the fleet fetches no
+        # model: the plan names the stages run runs.
+        self.assertIn("cache-capture", stages)
+        self.assertNotIn("transfer-measure", stages)
+        self.assertEqual(self.deploy("run")[0], 0)
+        self.assertEqual(stages, list(self.status()["stages"]))
+
     def test_plan_warns_that_two_engines_on_two_nodes_do_not_survive_a_node_loss(self):
         code, result, _ = self.deploy("plan")
         self.assertEqual(code, 0, result)
