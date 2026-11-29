@@ -27,9 +27,7 @@ from narwhal.dev import cli
 from narwhal.serving.control_token import token_problem
 from tests.deployment import fleet_files, test_deploy
 from tests.deployment.kubernetes_cluster import (
-    FABRIC_IMAGE,
     GPU,
-    HAPROXY_IMAGE,
     IMAGE,
     NAMESPACE,
     NODES,
@@ -241,8 +239,6 @@ def fill(document: Any, values: dict[str, Any], path: str = "") -> Any:
 
 # What an operator sets in each layout's fleet for the stub cluster.
 SETTINGS = {
-    "spec.images.haproxy": HAPROXY_IMAGE,
-    "spec.images.fabric": FABRIC_IMAGE,
     "spec.engines.image": IMAGE,
     "spec.engines.model.treeSha256": TREE,
     "spec.engines.modelVolume.persistentVolumeClaim.claimName": "model",
@@ -372,7 +368,8 @@ class InitTests(InitRig):
         self.assertIn("spec.slo.ttftS still holds CHANGE-ME", error["message"])
         code, result, _ = self.plan_file(out)
         messages = [error["message"] for error in result["errors"]]
-        self.assertTrue(any("spec.images.haproxy" in m for m in messages), messages)
+        # The release's images stand in for HAProxy and narwhal-host: init writes neither.
+        self.assertFalse(any("spec.images" in m for m in messages), messages)
         self.assertFalse(any("fabricInterface" in m for m in messages), messages)
 
     def test_init_writes_private_files_never_overwrites_and_prints_no_secret(self):

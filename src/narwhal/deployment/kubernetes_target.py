@@ -88,6 +88,7 @@ from . import (
     kubernetes_objects,
     model_fetch,
     placeholders,
+    release_manifest,
     remote,
     reuse,
     router_settings,
@@ -409,7 +410,7 @@ LISTENING_SCRIPT = (
 )
 
 
-# The tools the interface probe runs in the fabric image, and the package of each.
+# The tools the interface probe runs in the narwhal-host image, and the package of each.
 PROBE_TOOLS = (("ip", "iproute2"), ("tr", "coreutils"), ("cat", "coreutils"))
 
 
@@ -426,8 +427,8 @@ def interface_script(image: str, hca_ports: Sequence[str] = ()) -> str:
     checks = ""
     for tool, package in PROBE_TOOLS:
         missing = shlex.quote(
-            f"{HOST_CAUSE}the fabric image {image or '(unset)'} has no {tool}; build it with "
-            f"the {package} package"
+            f"{HOST_CAUSE}the narwhal-host image {image or '(unset)'} has no {tool}; build it "
+            f"with the {package} package"
         )
         checks += f"command -v {tool} > /dev/null 2>&1 || {{ echo {missing} >&2; exit 1; }}\n"
     counters = ""
@@ -1356,7 +1357,9 @@ def settings_env(fleet: Mapping[str, Any], settings: Mapping[str, Any]) -> dict[
     controller's own image in `image`, the cluster admin's model volume allow-lists and, with
     an endpoint picker, its lease safety margin in `pickerLeaseSafetyMargin`. Every Job and
     sidecar that runs Narwhal code runs that image, so a fleet's editor never chooses the code
-    that writes the state volume.
+    that writes the state volume. `haproxyImage` and `hostImage`, the chart's images.haproxy
+    and images.host, stand in for the fleet's spec.images.haproxy and spec.images.host when it
+    leaves them out; HAProxy falls back to this build's own pin.
     """
     policy = VolumePolicy.from_values(settings)
     picker = settings.get("pickerLeaseSafetyMargin")
@@ -1369,6 +1372,12 @@ def settings_env(fleet: Mapping[str, Any], settings: Mapping[str, Any]) -> dict[
     env[ENGINE_ACCOUNT] = str(settings["engineServiceAccount"])
     if settings.get("image"):
         env[SIDECAR_IMAGE_ENV] = str(settings["image"])
+    # The chart's images, stamped from the release manifest, for those the fleet leaves out.
+    env.setdefault(
+        HAPROXY_IMAGE_ENV, str(settings.get("haproxyImage") or release_manifest.HAPROXY_IMAGE)
+    )
+    if settings.get("hostImage"):
+        env.setdefault(FABRIC_IMAGE_ENV, str(settings["hostImage"]))
     if "sidecarUser" in settings:
         env[SIDECAR_USER] = str(settings["sidecarUser"])
     for name, variable in (("runAsUser", RUN_AS_USER), ("runAsGroup", RUN_AS_GROUP)):
@@ -1498,7 +1507,7 @@ def inputs(env: Mapping[str, str], *, policy: VolumePolicy | None = None) -> dic
         f"set {name} to the {what} image by registry digest"
         for name, what in (
             (SIDECAR_IMAGE_ENV, "Narwhal"),
-            (FABRIC_IMAGE_ENV, "fabric"),
+            (FABRIC_IMAGE_ENV, "narwhal-host"),
             (HAPROXY_IMAGE_ENV, "HAProxy"),
         )
         if not DIGEST.fullmatch(env.get(name, ""))
@@ -4682,7 +4691,7 @@ def held_hca(rdma: fabric.Rdma | None, roles: Sequence[str]) -> str:
 class JobShell:
     """The SSH runner's `run` over gate Jobs, for the fabric stages' host scripts.
 
-    Each script runs in a Job on the host's node, on the host network, in the fabric image.
+    Each script runs in a Job on the host's node, on the host network, in the narwhal-host image.
     `sample` runs a directed sample's server and client as their own Jobs.
     """
 

@@ -27,6 +27,7 @@ MEMBERSHIP = "membership"
 DEPLOYMENT_RUN = "deployment_run"
 DEPLOYMENT_STATUS = "deployment_status"
 TRIAL = "trial"
+RELEASE_MANIFEST = "release_manifest"
 
 # The API group of the `NarwhalFleet` resource, and of every Kubernetes label, annotation,
 # condition type, scheduling gate and Lease name Narwhal writes. It is a placeholder under
@@ -75,6 +76,8 @@ CONTRACTS: dict[str, Contract] = {
     DEPLOYMENT_RUN: Contract("narwhal.deployment-run", 6, older=(2, 3, 4, 5)),
     DEPLOYMENT_STATUS: Contract("narwhal.deployment-status"),
     TRIAL: Contract("narwhal.capacity-trial"),
+    # The images and charts one release pins, which a fleet pins in spec.release.
+    RELEASE_MANIFEST: Contract("narwhal.release-manifest"),
 }
 
 

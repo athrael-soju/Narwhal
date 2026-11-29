@@ -44,6 +44,7 @@ Interface versions in this release:
 | Deployment run record | `narwhal.deployment-run` | 6 | `deployment_run` |
 | Deployment status | `narwhal.deployment-status` | 1 | `deployment_status` |
 | Capacity trial definition | `narwhal.capacity-trial` | 1 | `trial` |
+| Release manifest | `narwhal.release-manifest` | 1 | `release_manifest` |
 
 To compare manifests:
 

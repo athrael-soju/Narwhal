@@ -56,7 +56,7 @@ help:
 	  '  chart-check  Lint, render and validate the Helm charts, and run their tests' \
 	  '  chart-e2e    Run both charts and the fleet controller on kind, and fail over its routers' \
 	  '  release-tools    Install the pinned helm, cosign and syft into local/bin' \
-	  '  release-dry-run  Publish the image and charts to a throwaway local registry and verify them' \
+	  '  release-dry-run  Publish both images, the charts and the manifest to a throwaway local registry and verify them' \
 	  '  observe      Start provisioned Prometheus and Grafana services' \
 	  '  help         Show this command list without setting up an environment' \
 	  '' \
@@ -175,9 +175,10 @@ chart-e2e-tools:
 chart-e2e: $(BOOTSTRAP) chart-e2e-tools
 	$(VENV_PYTHON) tools/maintenance/chart_e2e.py --tools $(CHART_TOOLS)
 
-# The release workflow's image and chart publishing, rehearsed against a registry:3 container on
-# a loopback port with a throwaway cosign key. Needs Docker; writes nothing to a public registry
-# or transparency log, and removes the registry, the keys and the image tag at the end.
+# The release workflow's image, chart and manifest publishing, rehearsed against a registry:3
+# container on a loopback port with a throwaway cosign key. Needs Docker with buildx; writes
+# nothing to a public registry or transparency log, and removes the registry, the keys and the
+# image tags at the end.
 RELEASE_TOOLS ?= $(CHART_TOOLS)
 
 release-tools:

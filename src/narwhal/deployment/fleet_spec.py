@@ -20,7 +20,7 @@ import posixpath
 import re
 import shlex
 import stat
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -29,7 +29,15 @@ from urllib.parse import urlsplit
 import yaml
 
 from ..serving.control_token import ROUTER_TOKEN_ENV
-from . import fabric, fleet_resource, model_fetch, placeholders, router_settings, topology
+from . import (
+    fabric,
+    fleet_resource,
+    model_fetch,
+    placeholders,
+    release_manifest,
+    router_settings,
+    topology,
+)
 from .deploy import CALIBRATION, MARGIN, PROFILE, SLO, InputError, claimed_by
 from .fleet_resource import (
     API_VERSION,
@@ -329,7 +337,7 @@ MAPPING: tuple[Row, ...] = (
     Row(
         fleet_resource.FABRIC_IMAGE_ENV,
         fleet_resource.FABRIC_IMAGE_ENV,
-        "spec.images.fabric",
+        "spec.images.host",
         "kubernetes",
     ),
     Row(
@@ -715,9 +723,14 @@ def _launch_owner(name: str, env: Mapping[str, str]) -> str | None:
     return None
 
 
-def ssh_env(fleet: Mapping[str, Any], secrets: Mapping[str, Any]) -> dict[str, str]:
-    """The deployment variables the SSH target reads, from a checked fleet document and its
-    secrets. Raises `InputError` naming each field that does not fit."""
+def ssh_env(
+    fleet: Mapping[str, Any],
+    secrets: Mapping[str, Any],
+    release: release_manifest.Manifest | None = None,
+) -> dict[str, str]:
+    """The deployment variables the SSH target reads, from a checked fleet document, its
+    secrets and the release manifest `spec.release` pins, whose images stand in for those the
+    fleet leaves out. Raises `InputError` naming each field that does not fit."""
     problems: list[str] = []
     raw_spec = _block(fleet, "spec")
     spec = _block(with_defaults(dict(fleet)), "spec")
@@ -795,7 +808,8 @@ def ssh_env(fleet: Mapping[str, Any], secrets: Mapping[str, Any]) -> dict[str, s
         _put(env, name, monitoring, key)
     # A single router runs no HAProxy, so the image's default applies to a router pair only.
     if "haproxy" in _block(raw_spec, "images") or "standby" in ssh:
-        _put(env, "NARWHAL_HAPROXY_IMAGE", _block(spec, "images"), "haproxy")
+        images = {**release_manifest.image_defaults(release), **_block(spec, "images")}
+        _put(env, "NARWHAL_HAPROXY_IMAGE", images, "haproxy")
 
     # The engines' host paths and addresses.
     _put(env, "NARWHAL_MODEL_DIR", ssh, "modelDir")
@@ -931,18 +945,32 @@ def ssh_env(fleet: Mapping[str, Any], secrets: Mapping[str, Any]) -> dict[str, s
 
 @dataclass(frozen=True)
 class Loaded:
-    """A fleet file read for one target: the document, and the variables it gives there."""
+    """A fleet file read for one target: the document, the variables it gives there, and the
+    release manifest its `spec.release` pins."""
 
     path: Path
     document: dict[str, Any]
     env: dict[str, str]
+    release: release_manifest.Manifest | None = None
 
 
-def load(path: Path, *, target: str, environ: Mapping[str, str] | None = None) -> Loaded:
+def load(
+    path: Path,
+    *,
+    target: str,
+    environ: Mapping[str, str] | None = None,
+    manifest: bool = False,
+    release: str | None = None,
+    release_file: Path | None = None,
+    fetcher: Callable[[str], bytes] = release_manifest.fetch,
+) -> Loaded:
     """Read and check the fleet file at `path` for `target`, `ssh` or `kubernetes`, and give
     the variables its target reads: `ssh_env`'s on SSH hosts, and on Kubernetes those the fleet
-    controller would read, with the workstation's settings from `environ`. Raises `InputError`
-    naming every problem by field."""
+    controller would read, with the workstation's settings from `environ`. With `manifest`,
+    as `plan` and `run` read the fleet, a fleet with `spec.release` reads the release manifest
+    that `release_file` holds, or that `fetcher` reads for the pinned version or `release`, and
+    it must match the pin; the other subcommands read no manifest and use this build's image
+    defaults. Raises `InputError` naming every problem by field."""
     document = read_document(path)
     marked = [
         f"{where} still holds {placeholders.PLACEHOLDER}, the placeholder narwhal deploy init "
@@ -954,14 +982,23 @@ def load(path: Path, *, target: str, environ: Mapping[str, str] | None = None) -
     problems = check_document(document, target=target)
     if problems:
         raise InputError(problems)
+    found_manifest = None
+    if manifest:
+        try:
+            found_manifest = release_manifest.resolve(
+                document, version=release, path=release_file, fetcher=fetcher
+            )
+        except (release_manifest.ManifestError, OSError) as error:
+            raise InputError([f"spec.release: {error}"]) from None
     if target != "ssh":
         from .kubernetes_cli import fleet_env, permissive
 
         settings = workstation(environ or {})
-        return Loaded(path, document, fleet_env(document, settings, permissive([document])))
+        found = fleet_env(document, settings, permissive([document]))
+        return Loaded(path, document, found, found_manifest)
     secrets_path = Path(str(document["spec"]["ssh"]["secretsFile"]))
     secrets = read_secrets(secrets_path)
-    return Loaded(path, document, ssh_env(document, secrets))
+    return Loaded(path, document, ssh_env(document, secrets, found_manifest), found_manifest)
 
 
 def workstation(environ: Mapping[str, str]) -> dict[str, str]:

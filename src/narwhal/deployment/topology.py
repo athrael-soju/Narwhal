@@ -84,7 +84,8 @@ print(
 )
 
 # The node probe: the same network inspection, as a shell script for the interface probe Job
-# on a node's host network, in the fabric image, which holds `ip` but no Python. Each HCA port
+# on a node's host network, in the narwhal-host image or the fleet's spec.images.host, which
+# needs only `ip`, not Python. Each HCA port
 # prints one `narwhal-hca-port` line, one `narwhal-hca-gid` line for each of its GID entries,
 # and its transmit counter as a `narwhal-hca` line. A pod lists the HCA's verbs device by name
 # only: the RDMA resource gives the engine pods the device.

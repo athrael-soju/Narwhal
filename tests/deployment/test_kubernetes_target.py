@@ -3879,7 +3879,7 @@ class InterfaceProbeTests(unittest.TestCase):
         self.assertNotIn("narwhal-interfaces", ran.stdout)
         self.assertEqual(
             kubernetes_target.failure_cause(ran.stderr),
-            f"the fabric image {self.IMAGE} has no ip; build it with the iproute2 package",
+            f"the narwhal-host image {self.IMAGE} has no ip; build it with the iproute2 package",
         )
 
     def test_a_failed_ip_stops_the_probe_before_it_prints(self):

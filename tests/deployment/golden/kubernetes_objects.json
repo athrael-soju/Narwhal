@@ -979,8 +979,8 @@
    "replicas": 2
   },
   "images": {
-   "fabric": "registry.example/perftest@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
    "haproxy": "registry.example/haproxy@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "host": "registry.example/perftest@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
    "narwhal": "registry.example/narwhal@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
   }
  },

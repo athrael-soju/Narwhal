@@ -216,7 +216,10 @@ class KubernetesLayoutTests(InitRig):
         schema = json.loads(crd_schema.chart_values_schema())
         released = release_artifacts.stamp_values(
             (ROOT / "deploy/helm/narwhal/values.yaml").read_text(),
-            "ghcr.io/athrael-soju/narwhal@sha256:" + "0" * 64,
+            {
+                ("images", "narwhal"): "ghcr.io/athrael-soju/narwhal@sha256:" + "0" * 64,
+                ("images", "host"): "ghcr.io/athrael-soju/narwhal-host@sha256:" + "0" * 64,
+            },
         )
         defaults = yaml.safe_load(released)
         for layout in layouts.KUBERNETES:
@@ -228,11 +231,7 @@ class KubernetesLayoutTests(InitRig):
                 )
                 self.assertEqual(
                     sorted(placeholders.paths(unfilled)),
-                    [
-                        "monitoring.grafana.image",
-                        "monitoring.prometheus.image",
-                        "state.storageClassName",
-                    ],
+                    ["state.storageClassName"],
                 )
 
 

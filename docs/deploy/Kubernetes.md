@@ -19,7 +19,7 @@ The cluster admin provides:
 - A ReadWriteMany storage class for the state volume, which the controller and its gate Jobs mount on every node. On NFS, mount it `soft`, as [Storage on a lost node](#storage-on-a-lost-node) explains. The storage must keep the numeric user and group each client gives a file. No engine, router or HAProxy pod mounts it: the engine pods keep their records in an emptyDir that their attestation sidecar serves to the gate Jobs, and the routers keep their journal and handoff state on their own node unless `spec.routers.storageClassName` names a storage class for a ReadWriteOnce claim each, as [Router volumes](#router-volumes) describes.
 - A volume that serves the checkpoint, a PersistentVolumeClaim in the namespace by default. When `spec.engines.model.fetch` names a source, the controller's user, `controller.runAsUser`, must be able to write the volume, and a volume shared by several engine nodes must be ReadWriteMany. Engine pods mount it for as long as they run, so on NFS mount it `soft` too.
 - A network plugin that enforces NetworkPolicy. The chart's policy is what keeps the routers' control routes away from everything but HAProxy, the gate Jobs, the other router and monitoring.
-- Images in a registry the nodes pull from, each pinned by digest: the engine image, HAProxy, and an image with `ib_write_bw` for the fabric Jobs, plus Prometheus and Grafana when the chart runs them. The released narwhal chart names the Narwhal image on `ghcr.io` by digest; a cluster that cannot pull from `ghcr.io` runs one [built from the repository's `Dockerfile`](#building-the-image-yourself). Any image with perftest's `ib_write_bw` and iproute2's `ip` serves as `images.fabric`, such as one built `FROM ubuntu:24.04` with `apt-get install -y perftest iproute2`, and with `iperf3` too for `ucx_tcp` engines on several nodes. The fabric probe Jobs of `discover` run `ip` from the same image, and fail naming the image when it has none. `make observe` pins Prometheus v3.16.0 and Grafana 13.3.2, and the chart's own monitoring runs the same configuration files. The router pair is tested with HAProxy 3.4 (`haproxy:3.4-alpine`). The chart has no default HAProxy image: `images.haproxy` names one by digest.
+- Images in a registry the nodes pull from, each pinned by digest: the engine image, and the images the release names. The released narwhal chart sets every other image by digest from its [release manifest](#the-release-manifest): the Narwhal image and the narwhal-host image on `ghcr.io`, HAProxy 3.4 (`haproxy:3.4-alpine`), Prometheus v3.16.0 and Grafana 13.3.2, the versions `make observe` pins. The fabric Jobs run perftest's `ib_write_bw`, `iperf3` and iproute2's `ip` from the narwhal-host image, and the fabric probe Jobs of `discover` run `ip` from it too. A fleet's `spec.images.host` and `spec.images.haproxy` replace the chart's. A cluster that cannot pull from `ghcr.io` runs images [built from the repository's `Dockerfile`](#building-the-image-yourself).
 - A namespace for each fleet, labelled `pod-security.kubernetes.io/enforce=privileged` when the cluster enforces the Pod Security `baseline` level by default. The engine pods need the host network and `IPC_LOCK`, which `baseline` refuses, and the chart's admission policy applies the baseline's other rules instead.
 
 The workstation needs `helm` and `kubectl`, and cosign v3 to check the release's signatures. It installs the charts from `ghcr.io` and needs no checkout of the repository.
@@ -53,7 +53,7 @@ kubectl get node <node> -o jsonpath='{.status.allocatable}'
 
 ## Installing the charts
 
-Each release publishes both charts as OCI artifacts at `oci://ghcr.io/athrael-soju/charts`, at the release's version, and the Narwhal image at `ghcr.io/athrael-soju/narwhal`. The narwhal chart's default `images.narwhal` names that image by digest. The release workflow signs the image and both charts keylessly, and [Verifying a release](#verifying-a-release) checks them. Install the CRD chart once for the cluster, then the narwhal chart in the fleet's namespace:
+Each release publishes both charts as OCI artifacts at `oci://ghcr.io/athrael-soju/charts`, at the release's version, the Narwhal and narwhal-host images at `ghcr.io/athrael-soju/narwhal` and `ghcr.io/athrael-soju/narwhal-host`, and [the release manifest](#the-release-manifest), which names every image and chart by digest. The narwhal chart's image defaults are the manifest's images. The release workflow signs both images, both charts and the manifest keylessly, and [Verifying a release](#verifying-a-release) checks them. Install the CRD chart once for the cluster, then the narwhal chart in the fleet's namespace:
 
 ```bash
 helm install narwhal-crds oci://ghcr.io/athrael-soju/charts/narwhal-crds --version <version> \
@@ -68,44 +68,76 @@ The chart creates the controller, its RBAC, the namespace's admission policy, th
 
 ### Verifying a release
 
-Check that Narwhal's release workflow signed the image and both charts before you install them. Read the image's digest from the chart:
+Check that Narwhal's release workflow signed the images and both charts before you install them. Read the images' digests from the chart:
 
 ```bash
-helm show values oci://ghcr.io/athrael-soju/charts/narwhal --version <version> | grep -A3 '^images:'
+helm show values oci://ghcr.io/athrael-soju/charts/narwhal --version <version> | grep -A9 '^images:'
 ```
 
 Then verify the signatures with cosign v3:
 
 ```bash
-cosign verify ghcr.io/athrael-soju/narwhal@sha256:<digest> \
+cosign verify ghcr.io/athrael-soju/narwhal@sha256:<digest> ghcr.io/athrael-soju/narwhal-host@sha256:<host digest> \
   ghcr.io/athrael-soju/charts/narwhal:<version> ghcr.io/athrael-soju/charts/narwhal-crds:<version> \
   --certificate-identity-regexp '^https://github\.com/athrael-soju/Narwhal/\.github/workflows/release\.yml@refs/heads/main$' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
-cosign fails unless each signature's certificate names the release workflow running on `main` and the signature is in Sigstore's transparency log. The same flags with `cosign verify-attestation --type spdxjson` check the image's SBOM, and `gh attestation verify oci://ghcr.io/athrael-soju/narwhal@sha256:<digest> --repo athrael-soju/Narwhal` checks its SLSA build provenance.
+cosign fails unless each signature's certificate names the release workflow running on `main` and the signature is in Sigstore's transparency log. The same flags with `cosign verify-attestation --type spdxjson` check each image's SBOM, and `gh attestation verify oci://ghcr.io/athrael-soju/narwhal@sha256:<digest> --repo athrael-soju/Narwhal` checks its SLSA build provenance, as it does the narwhal-host image's.
+
+### The release manifest
+
+Each GitHub release carries `narwhal-release-manifest.json`, a `narwhal.release-manifest` document that names every image and chart of the release by digest, and its keyless cosign bundle. Download both from the release and verify the bundle with the same identity:
+
+```bash
+gh release download v<version> --repo athrael-soju/Narwhal \
+  --pattern 'narwhal-release-manifest.json*'
+cosign verify-blob narwhal-release-manifest.json \
+  --bundle narwhal-release-manifest.json.sigstore.json \
+  --certificate-identity-regexp '^https://github\.com/athrael-soju/Narwhal/\.github/workflows/release\.yml@refs/heads/main$' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+sha256sum narwhal-release-manifest.json
+```
+
+The manifest holds the version, and under `images` the entries `narwhal`, `narwhal-host`, `haproxy`, `prometheus`, `grafana` and `grafana-image-renderer`. Each entry has the `reference` that nodes and hosts pull, `<repository>@sha256:<digest>`, the `digest` itself, and for each platform the platform `manifest` digest and the `image_id`, the image's config digest. `charts` holds each chart's `oci://` reference and manifest digest. `engines`, empty until a release names one, holds a tested engine image for a backend in the same shape.
+
+A pulled image is the manifest's when its ID is the `digest`, as Docker's containerd image store and `RepoDigests` show it, or the host platform's `image_id`, as the classic image store and the kubelet's `imageID` show it. Any other ID is another image.
+
+A fleet pins the manifest it deploys in `spec.release`, with the version and the `sha256sum` above:
+
+```yaml
+spec:
+  release:
+    version: <version>
+    manifestSha256: <64 hex digits>
+```
+
+`narwhal deploy plan` and `run` then read the manifest from the release over HTTPS, or from a copy with `--release-manifest FILE` for an air-gapped or pre-release deploy, and refuse it unless its SHA-256 and version equal the pin. On Kubernetes the controller runs the chart's images, which the release stamped from the same manifest.
 
 ### Building the image yourself
 
-A cluster that cannot reach `ghcr.io` runs a Narwhal image from your own registry. Build it from a checkout at the release tag, push it, and note the digest the push prints:
+A cluster that cannot reach `ghcr.io` runs the Narwhal and narwhal-host images from your own registry. Build both from a checkout at the release tag, push them, and note the digests the pushes print:
 
 ```bash
 git clone --branch v<version> https://github.com/athrael-soju/Narwhal
 cd Narwhal
 docker build -t <registry>/narwhal:<version> .
+docker build --target host -t <registry>/narwhal-host:<version> .
 docker push <registry>/narwhal:<version>
+docker push <registry>/narwhal-host:<version>
 ```
 
-Install both charts from the checkout, with the image by digest. The namespaces and the values file are those of the getting-started pages, [One Kubernetes node](getting-started/Kubernetes-One-Node.md#installing-the-charts) and [Two or more Kubernetes nodes](getting-started/Kubernetes-Two-Nodes.md#installing-the-charts):
+Install both charts from the checkout, with the images by digest. The namespaces and the values file are those of the getting-started pages, [One Kubernetes node](getting-started/Kubernetes-One-Node.md#installing-the-charts) and [Two or more Kubernetes nodes](getting-started/Kubernetes-Two-Nodes.md#installing-the-charts):
 
 ```bash
 helm install narwhal-crds deploy/helm/narwhal-crds --namespace narwhal-system --create-namespace
 helm install narwhal deploy/helm/narwhal --namespace narwhal --values config/helm/controller.yaml \
   --set images.narwhal=<registry>/narwhal@sha256:<digest> \
+  --set images.host=<registry>/narwhal-host@sha256:<host digest> \
   --set-file monitoring.grafana.dashboard=config/helm/dashboard.json
 ```
 
-The chart in the checkout has no default image, so the install fails without `images.narwhal`. You can instead copy the published image and charts into your registry, with a tool such as `crane copy` and `helm pull`, once they verify as above. The copy keeps the image's digest, so set `images.narwhal` to `<registry>/narwhal@sha256:<digest>` with the published digest.
+The chart in the checkout has no default Narwhal or narwhal-host image, so the install fails without `images.narwhal`, and the fabric Jobs fail without `images.host` unless the fleet sets `spec.images.host`. It names the HAProxy, Prometheus and Grafana images the release pins; set `images.haproxy`, `monitoring.prometheus.image` and `monitoring.grafana.image` to copies in your registry if the nodes cannot pull from Docker Hub. You can instead copy the published images and charts into your registry, with a tool such as `crane copy` and `helm pull`, once they verify as above. The copy keeps each image's digest, so set each value to `<registry>/<image>@sha256:<digest>` with the published digest.
 
 ## Applying the fleet
 
@@ -131,19 +163,13 @@ Then give the controller the fleet in one of these ways. Each holds the same `sp
 
   monitoring:
     enabled: true
-    prometheus:
-      image: <registry>/prometheus@sha256:<digest>
     grafana:
-      image: <registry>/grafana@sha256:<digest>
       admin:
         secretName: grafana-admin
         userKey: user
         passwordKey: password
 
   fleet:
-    images:
-      haproxy: <registry>/haproxy@sha256:<digest>
-      fabric: <registry>/perftest@sha256:<digest>
     engines:
       image: <registry>/engine@sha256:<digest>
       model:
@@ -606,7 +632,7 @@ kubectl create rolebinding fleet-editors --namespace <namespace> \
 
 **The engines' ServiceAccount** `<release>-engine` may get the namespace's pods and nothing else. The attestation sidecars and the `sidecar-verify` Jobs run as it, to bind each engine process to its pod. No other gate Job mounts a token.
 
-Write access to a `NarwhalFleet` is close to write access to the namespace's nodes. Whoever writes the fleet chooses the engine image, and that image receives the engine API key. The controller starts it in host-network engine pods with `IPC_LOCK` on the nodes the fleet names, starts the fleet's fabric image in host-network Jobs, and hands the engines and routers the Secrets that `apiKeySecret` and `controlTokenSecret` name. That amounts to read access to every Secret in the namespace. The fleet does not choose the code that writes the state volume: the routers, the gate Jobs, the export Jobs and the attestation sidecars run the controller's own image, the chart's `images.narwhal`, the fabric image mounts only its own directory of the volume, and the engine image none of it.
+Write access to a `NarwhalFleet` is close to write access to the namespace's nodes. Whoever writes the fleet chooses the engine image, and that image receives the engine API key. The controller starts it in host-network engine pods with `IPC_LOCK` on the nodes the fleet names, starts the fleet's `spec.images.host`, when it names one in place of the chart's, in host-network Jobs, and hands the engines and routers the Secrets that `apiKeySecret` and `controlTokenSecret` name. That amounts to read access to every Secret in the namespace. The fleet does not choose the code that writes the state volume: the routers, the gate Jobs, the export Jobs and the attestation sidecars run the controller's own image, the chart's `images.narwhal`, the narwhal-host image mounts only its own directory of the volume, and the engine image none of it.
 
 The namespace's admission policy bounds the rest: only the controller's engine StatefulSet and its fabric and `transfer-measure` Jobs may use the host network or add `IPC_LOCK`, no pod is privileged, every image is named by digest, and the model volume follows the admin's allow-lists, which must keep it off the state claim's storage. Only an engine pod that requests an `amd.com` GPU may run without a seccomp filter. Only the controller's Deployment and the ReplicaSets and pods made for it run as the controller's ServiceAccount, and the policy takes a Deployment of that name as the controller's only from someone who may update the policy, as the chart's installer may. Only the router StatefulSet the controller applies and its pods run as the routers' ServiceAccount, whose token renews the router Lease. Only the controller's workloads and its Deployment mount the state claim, and of those only the controller's own pods mount its root. No one adds an ephemeral container to the controller's pod or to a pod the controller made, even after trying to take the pod's component label off, and only the Job controller makes a pod that names a Job as its controller or carries its `job-name` labels. The [chart's README](https://github.com/athrael-soju/Narwhal/blob/main/deploy/helm/narwhal/README.md#who-may-write-the-fleet) lists every rule.
 
@@ -689,7 +715,7 @@ spec:
 
 A Job runs once, within its kind's time limit, and `spec.timeouts` limits how long a whole stage may run. It receives its inputs in a ConfigMap mounted at `/narwhal-input`, which the controller deletes once the Job finishes. Its outputs come back in its log: each file gzip-compressed and base64-encoded on a `narwhal-file-gz` line, then a manifest of their uncompressed SHA-256 values and sizes. A log whose files differ from the manifest fails the stage, so a log the kubelet rotated or truncated is never read as complete.
 
-A Narwhal Job mounts only the directories of the state volume it uses, as [Evidence and logs](#evidence-and-logs) describes. A fabric Job runs the third-party `images.fabric`, so it mounts only its own keep directory, drops every capability but `IPC_LOCK`, which an RDMA sample needs, and may not gain more. The engine API key reaches only the key check, the Jobs that call engines (`transfer-measure`, `sidecar-verify`, `finalize-fleet`, `profile`, `calibrate` and `preflight`) and the Jobs that read an engine pod's evidence from its sidecar (`engine-check`, `cache-capture` and `attest-capture`). The model token reaches only the `model-fetch` Job, which is also the one workload the admission policy lets mount the model volume read-write.
+A Narwhal Job mounts only the directories of the state volume it uses, as [Evidence and logs](#evidence-and-logs) describes. A fabric Job runs the narwhal-host image, which a fleet may replace with `spec.images.host`, so it mounts only its own keep directory, drops every capability but `IPC_LOCK`, which an RDMA sample needs, and may not gain more. The engine API key reaches only the key check, the Jobs that call engines (`transfer-measure`, `sidecar-verify`, `finalize-fleet`, `profile`, `calibrate` and `preflight`) and the Jobs that read an engine pod's evidence from its sidecar (`engine-check`, `cache-capture` and `attest-capture`). The model token reaches only the `model-fetch` Job, which is also the one workload the admission policy lets mount the model volume read-write.
 
 A Job or pod that cannot run fails its stage at once: a container whose configuration the kubelet cannot build, such as one that names a missing Secret, a Job pod the kubelet refuses at admission on its pinned node, such as `OutOf<resource>`, and an engine or router pod that no node can schedule. A router pod may wait up to five minutes for a node, as for a cluster autoscaler.
 

@@ -16,11 +16,6 @@ metadata:
   name: "fleet"
   namespace: "CHANGE-ME"
 spec:
-  images:
-    # Set: the HAProxy image by registry digest
-    haproxy: "CHANGE-ME"
-    # Set: an image with ib_write_bw and ip, by registry digest
-    fabric: "CHANGE-ME"
   engines:
     # Set: the engine image by registry digest
     image: "CHANGE-ME"

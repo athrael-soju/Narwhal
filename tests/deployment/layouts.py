@@ -418,9 +418,7 @@ CHART_VALUES: dict[str, Any] = {
     "state": {"storageClassName": PLACEHOLDER, "size": "200Gi"},
     "monitoring": {
         "enabled": True,
-        "prometheus": {"image": PLACEHOLDER},
         "grafana": {
-            "image": PLACEHOLDER,
             "admin": {"secretName": "grafana-admin", "userKey": "user", "passwordKey": "password"},
         },
     },
@@ -428,8 +426,6 @@ CHART_VALUES: dict[str, Any] = {
 CHART_COMMENTS = {
     ("state",): ["The volume of the controller's run directories, profiles and calibration."],
     ("state", "storageClassName"): ["Set: a ReadWriteMany storage class"],
-    ("monitoring", "prometheus", "image"): ["Set: the Prometheus image by registry digest"],
-    ("monitoring", "grafana", "image"): ["Set: the Grafana image by registry digest"],
     ("monitoring", "grafana", "admin"): [
         "The Secret of Grafana's admin login, which the page creates."
     ],
@@ -497,19 +493,19 @@ def machine_settings(layout: Layout, machines: Sequence[str]) -> dict[str, str]:
 def filled_values(layout: Layout, settings: Mapping[str, Any]) -> dict[str, Any]:
     """The layout's chart values with its fleet, as one release, every placeholder set: the
     chart's own synthetic images and storage, and the fleet filled from `settings`."""
-    from tests.deployment import chart_fixtures, kubernetes_cluster
+    from tests.deployment import kubernetes_cluster
 
     values = fill(
         document(layout, VALUES),
-        {
-            "state.storageClassName": "shared",
-            "monitoring.prometheus.image": chart_fixtures.PROMETHEUS_IMAGE,
-            "monitoring.grafana.image": chart_fixtures.GRAFANA_IMAGE,
-        },
+        {"state.storageClassName": "shared"},
     )
     fleet = fill(document(layout), settings)
-    # The release stamps images.narwhal, and the page gives the dashboard with --set-file.
-    values["images"] = {"narwhal": kubernetes_cluster.NARWHAL_IMAGE}
+    # The release stamps images.narwhal and images.host, and the page gives the dashboard with
+    # --set-file.
+    values["images"] = {
+        "narwhal": kubernetes_cluster.NARWHAL_IMAGE,
+        "host": kubernetes_cluster.FABRIC_IMAGE,
+    }
     values["monitoring"]["grafana"]["dashboard"] = chart_dashboard()
     values["fleet"] = fleet["spec"]
     return values
@@ -521,8 +517,6 @@ def synthetic(layout: Layout) -> dict[str, Any]:
 
     return {
         "metadata.namespace": stub.NAMESPACE,
-        "spec.images.haproxy": stub.HAPROXY_IMAGE,
-        "spec.images.fabric": stub.FABRIC_IMAGE,
         "spec.engines.image": stub.IMAGE,
         "spec.engines.model.name": "served-model",
         "spec.engines.model.treeSha256": stub.TREE,

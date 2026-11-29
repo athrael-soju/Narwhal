@@ -156,8 +156,8 @@ jobs:
         with:
           skip-existing: ${{ needs.publish.outputs.pypi_status == 'partial' }}
 
-  # The controller image, built from the release commit and pushed to GHCR by tag. The digest
-  # it reports is what the charts stamp and the sign job signs.
+  # Both images, built from the release commit and pushed to GHCR by tag: narwhal, the
+  # default target, and narwhal-host. The digests they report are what the manifest names.
   image:
     needs: [inspect, publish]
     if: needs.inspect.outputs.release == 'true'
@@ -168,23 +168,30 @@ jobs:
       packages: write
     env:
       IMAGE: ghcr.io/athrael-soju/narwhal
+      HOST_IMAGE: ghcr.io/athrael-soju/narwhal-host
       VERSION: ${{ needs.inspect.outputs.version }}
       SHA: ${{ needs.inspect.outputs.sha }}
     outputs:
       digest: ${{ steps.push.outputs.digest }}
+      host-digest: ${{ steps.push.outputs.host-digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.inspect.outputs.sha }}
           persist-credentials: false
-      - name: Build the controller image from the release commit
+      - name: Build both images from the release commit
         run: |
-          docker build \
-            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
-            --label "org.opencontainers.image.revision=$SHA" \
-            --label "org.opencontainers.image.version=$VERSION" \
-            --tag "$IMAGE:$VERSION" .
-      - name: Push the image to GHCR
+          set -euo pipefail
+          for target in narwhal host; do
+            image=$IMAGE
+            if [ "$target" = host ]; then image=$HOST_IMAGE; fi
+            docker build --target "$target" \
+              --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+              --label "org.opencontainers.image.revision=$SHA" \
+              --label "org.opencontainers.image.version=$VERSION" \
+              --tag "$image:$VERSION" .
+          done
+      - name: Push both images to GHCR
         id: push
         env:
           GH_TOKEN: ${{ github.token }}
@@ -192,12 +199,15 @@ jobs:
           set -euo pipefail
           printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           docker push "$IMAGE:$VERSION"
+          docker push "$HOST_IMAGE:$VERSION"
           digest=$(python3 tools/maintenance/release_artifacts.py image-digest "$IMAGE:$VERSION")
+          host=$(python3 tools/maintenance/release_artifacts.py image-digest "$HOST_IMAGE:$VERSION")
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
-          echo "Pushed $IMAGE@$digest"
+          echo "host-digest=$host" >> "$GITHUB_OUTPUT"
+          echo "Pushed $IMAGE@$digest and $HOST_IMAGE@$host"
 
-  # Both charts at the release version, the narwhal chart's default images.narwhal naming the
-  # image by digest, pushed to GHCR as OCI artifacts.
+  # Both charts at the release version, every image default of the narwhal chart naming the
+  # release manifest's image by digest, pushed to GHCR as OCI artifacts.
   charts:
     needs: [inspect, image]
     if: needs.inspect.outputs.release == 'true'
@@ -208,9 +218,11 @@ jobs:
       packages: write
     env:
       IMAGE: ghcr.io/athrael-soju/narwhal
+      HOST_IMAGE: ghcr.io/athrael-soju/narwhal-host
       CHARTS: oci://ghcr.io/athrael-soju/charts
       VERSION: ${{ needs.inspect.outputs.version }}
       DIGEST: ${{ needs.image.outputs.digest }}
+      HOST_DIGEST: ${{ needs.image.outputs.host-digest }}
     outputs:
       narwhal: ${{ steps.push.outputs.narwhal }}
       narwhal-crds: ${{ steps.push.outputs.narwhal-crds }}
@@ -223,21 +235,28 @@ jobs:
         run: |
           python3 tools/maintenance/chart_tools.py "$RUNNER_TEMP/tools"
           echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
-      - name: Package and check both charts
-        run: |
-          set -euo pipefail
-          python3 tools/maintenance/release_artifacts.py package --version "$VERSION" \
-            --image "$IMAGE@$DIGEST" --out "$RUNNER_TEMP/charts"
-          python3 tools/maintenance/release_artifacts.py verify --version "$VERSION" \
-            --image "$IMAGE@$DIGEST" "$RUNNER_TEMP/charts"
-      - name: Push both charts to GHCR
-        id: push
+      - name: Log in to GHCR
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           printf '%s' "$GH_TOKEN" |
             helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - name: Package and check both charts from the release's images
+        run: |
+          set -euo pipefail
+          python3 tools/maintenance/release_artifacts.py manifest --version "$VERSION" \
+            --image "narwhal=$IMAGE@$DIGEST" --image "narwhal-host=$HOST_IMAGE@$HOST_DIGEST" \
+            --out "$RUNNER_TEMP/images.json"
+          python3 tools/maintenance/release_artifacts.py package \
+            --manifest "$RUNNER_TEMP/images.json" --out "$RUNNER_TEMP/charts"
+          python3 tools/maintenance/release_artifacts.py verify \
+            --manifest "$RUNNER_TEMP/images.json" "$RUNNER_TEMP/charts"
+      - name: Push both charts to GHCR
+        id: push
+        run: |
+          set -euo pipefail
           for chart in narwhal narwhal-crds; do
             digest=$(python3 tools/maintenance/release_artifacts.py push-chart \
               "$RUNNER_TEMP/charts/$chart-$VERSION.tgz" "$CHARTS")
@@ -245,11 +264,52 @@ jobs:
             echo "Pushed ${CHARTS#oci://}/$chart@$digest"
           done
 
-  # The only job that requests an OIDC token for the image and charts: cosign signs each
-  # keylessly as this workflow, attaches the image's SBOM as a signed attestation, and GitHub
-  # attests the image's SLSA build provenance.
-  sign:
+  # The release manifest: both images, the upstream images and both charts, by digest.
+  manifest:
     needs: [inspect, image, charts]
+    if: needs.inspect.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: read
+    env:
+      IMAGE: ghcr.io/athrael-soju/narwhal
+      HOST_IMAGE: ghcr.io/athrael-soju/narwhal-host
+      CHARTS: oci://ghcr.io/athrael-soju/charts
+      VERSION: ${{ needs.inspect.outputs.version }}
+      DIGEST: ${{ needs.image.outputs.digest }}
+      HOST_DIGEST: ${{ needs.image.outputs.host-digest }}
+      NARWHAL_CHART_DIGEST: ${{ needs.charts.outputs.narwhal }}
+      CRDS_CHART_DIGEST: ${{ needs.charts.outputs.narwhal-crds }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.inspect.outputs.sha }}
+          persist-credentials: false
+      - name: Write the release manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          mkdir -p "$RUNNER_TEMP/manifest"
+          python3 tools/maintenance/release_artifacts.py manifest --version "$VERSION" \
+            --image "narwhal=$IMAGE@$DIGEST" --image "narwhal-host=$HOST_IMAGE@$HOST_DIGEST" \
+            --chart "narwhal-crds=$CHARTS/narwhal-crds:$VERSION@$CRDS_CHART_DIGEST" \
+            --chart "narwhal=$CHARTS/narwhal:$VERSION@$NARWHAL_CHART_DIGEST" \
+            --out "$RUNNER_TEMP/manifest/narwhal-release-manifest.json"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: release-manifest
+          path: ${{ runner.temp }}/manifest/narwhal-release-manifest.json
+          if-no-files-found: error
+
+  # The only job that requests an OIDC token for the images, charts and manifest: cosign signs
+  # each keylessly as this workflow, attaches each image's SBOM as a signed attestation, writes
+  # the manifest's bundle, and GitHub attests each image's SLSA build provenance.
+  sign:
+    needs: [inspect, image, charts, manifest]
     if: needs.inspect.outputs.release == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -260,8 +320,10 @@ jobs:
       attestations: write
     env:
       IMAGE: ghcr.io/athrael-soju/narwhal
+      HOST_IMAGE: ghcr.io/athrael-soju/narwhal-host
       CHARTS: ghcr.io/athrael-soju/charts
       DIGEST: ${{ needs.image.outputs.digest }}
+      HOST_DIGEST: ${{ needs.image.outputs.host-digest }}
       NARWHAL_CHART_DIGEST: ${{ needs.charts.outputs.narwhal }}
       CRDS_CHART_DIGEST: ${{ needs.charts.outputs.narwhal-crds }}
       CERTIFICATE_IDENTITY_REGEXP: '^https://github\.com/athrael-soju/Narwhal/\.github/workflows/release\.yml@refs/heads/main$'
@@ -271,6 +333,10 @@ jobs:
         with:
           ref: ${{ needs.inspect.outputs.sha }}
           persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: release-manifest
+          path: ${{ runner.temp }}/manifest
       - name: Install the pinned cosign and syft
         run: |
           python3 tools/maintenance/chart_tools.py --release "$RUNNER_TEMP/tools"
@@ -279,36 +345,89 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-      - name: Write the image's SBOM
+      - name: Write each image's SBOM
         env:
           SYFT_CHECK_FOR_APP_UPDATE: 'false'
-        run: syft scan "registry:$IMAGE@$DIGEST" --quiet --output "spdx-json=$RUNNER_TEMP/sbom.spdx.json"
-      - name: Sign the image and both charts, and attach the SBOM
         run: |
           set -euo pipefail
-          for reference in "$IMAGE@$DIGEST" "$CHARTS/narwhal@$NARWHAL_CHART_DIGEST" \
-            "$CHARTS/narwhal-crds@$CRDS_CHART_DIGEST"; do
+          syft scan "registry:$IMAGE@$DIGEST" --quiet --output "spdx-json=$RUNNER_TEMP/sbom.spdx.json"
+          syft scan "registry:$HOST_IMAGE@$HOST_DIGEST" --quiet \
+            --output "spdx-json=$RUNNER_TEMP/host-sbom.spdx.json"
+      - name: Sign both images, both charts and the manifest, and attach the SBOMs
+        run: |
+          set -euo pipefail
+          for reference in "$IMAGE@$DIGEST" "$HOST_IMAGE@$HOST_DIGEST" \
+            "$CHARTS/narwhal@$NARWHAL_CHART_DIGEST" "$CHARTS/narwhal-crds@$CRDS_CHART_DIGEST"; do
             cosign sign --yes "$reference"
           done
           cosign attest --yes --type spdxjson --predicate "$RUNNER_TEMP/sbom.spdx.json" "$IMAGE@$DIGEST"
-      - name: Attest the image's build provenance
+          cosign attest --yes --type spdxjson --predicate "$RUNNER_TEMP/host-sbom.spdx.json" \
+            "$HOST_IMAGE@$HOST_DIGEST"
+          cosign sign-blob --yes \
+            --bundle "$RUNNER_TEMP/manifest/narwhal-release-manifest.json.sigstore.json" \
+            "$RUNNER_TEMP/manifest/narwhal-release-manifest.json"
+      - name: Attest the narwhal image's build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ghcr.io/athrael-soju/narwhal
           subject-digest: ${{ needs.image.outputs.digest }}
           push-to-registry: true
-      - name: Verify each signature as the getting-started page does
+      - name: Attest the narwhal-host image's build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/athrael-soju/narwhal-host
+          subject-digest: ${{ needs.image.outputs.host-digest }}
+          push-to-registry: true
+      - name: Verify each signature as the deployment page does
         run: |
           set -euo pipefail
-          for reference in "$IMAGE@$DIGEST" "$CHARTS/narwhal@$NARWHAL_CHART_DIGEST" \
-            "$CHARTS/narwhal-crds@$CRDS_CHART_DIGEST"; do
+          for reference in "$IMAGE@$DIGEST" "$HOST_IMAGE@$HOST_DIGEST" \
+            "$CHARTS/narwhal@$NARWHAL_CHART_DIGEST" "$CHARTS/narwhal-crds@$CRDS_CHART_DIGEST"; do
             cosign verify "$reference" \
               --certificate-identity-regexp "$CERTIFICATE_IDENTITY_REGEXP" \
               --certificate-oidc-issuer "$CERTIFICATE_OIDC_ISSUER" > /dev/null
           done
-          cosign verify-attestation --type spdxjson "$IMAGE@$DIGEST" \
+          for reference in "$IMAGE@$DIGEST" "$HOST_IMAGE@$HOST_DIGEST"; do
+            cosign verify-attestation --type spdxjson "$reference" \
+              --certificate-identity-regexp "$CERTIFICATE_IDENTITY_REGEXP" \
+              --certificate-oidc-issuer "$CERTIFICATE_OIDC_ISSUER" > /dev/null
+          done
+          cosign verify-blob "$RUNNER_TEMP/manifest/narwhal-release-manifest.json" \
+            --bundle "$RUNNER_TEMP/manifest/narwhal-release-manifest.json.sigstore.json" \
             --certificate-identity-regexp "$CERTIFICATE_IDENTITY_REGEXP" \
-            --certificate-oidc-issuer "$CERTIFICATE_OIDC_ISSUER" > /dev/null
+            --certificate-oidc-issuer "$CERTIFICATE_OIDC_ISSUER"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: release-manifest-bundle
+          path: ${{ runner.temp }}/manifest/narwhal-release-manifest.json.sigstore.json
+          if-no-files-found: error
+
+  # The signed manifest and its bundle, attached to the GitHub release that publish made.
+  attach:
+    needs: [inspect, manifest, sign]
+    if: needs.inspect.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.inspect.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: release-manifest
+          path: manifest
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: release-manifest-bundle
+          path: manifest
+      - name: Attach the manifest and its bundle to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "v$VERSION" --repo "$GITHUB_REPOSITORY" \
+            manifest/narwhal-release-manifest.json \
+            manifest/narwhal-release-manifest.json.sigstore.json
 
   release-pr:
     needs: [inspect, publish, pypi]

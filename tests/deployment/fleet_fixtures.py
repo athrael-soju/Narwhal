@@ -36,7 +36,7 @@ def fleet() -> dict:
         "kind": fleet_resource.KIND,
         "metadata": {"name": fleet_resource.NAME, "namespace": NAMESPACE, "uid": UID},
         "spec": {
-            "images": {"haproxy": HAPROXY_IMAGE, "fabric": FABRIC_IMAGE},
+            "images": {"haproxy": HAPROXY_IMAGE, "host": FABRIC_IMAGE},
             "engines": {
                 "image": IMAGE,
                 "model": {"name": "served-model", "treeSha256": TREE},

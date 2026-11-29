@@ -15,3 +15,4 @@ Narwhal writes these artifacts and telemetry streams:
 | Contract manifest | `narwhal-check --print-contract-versions` | `narwhal.contract-manifest` | [Interface versions and compatibility](telemetry/05-Compatibility.md) |
 | Deployment run record | `run.json` in a stage run's directory | `narwhal.deployment-run` | [Deployment run record](telemetry/06-Deployment-Runs.md) |
 | Deployment status | `runs/deployment/deployment-status.json` on each router host | `narwhal.deployment-status` | [Deployment status](telemetry/06-Deployment-Runs.md#deployment-status) |
+| Release manifest | `narwhal-release-manifest.json` on each GitHub release, which `narwhal deploy` reads | `narwhal.release-manifest` | [The release manifest](deploy/Kubernetes.md#the-release-manifest) |

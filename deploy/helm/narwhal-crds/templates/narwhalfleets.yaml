@@ -11,7 +11,7 @@ metadata:
     helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
   annotations:
     "helm.sh/resource-policy": "keep"
-    "narwhal.example.com/schema-sha256": "0445ff67bcb870293ddbef39a5d12969d248442751a6bccc366c0a08258e57e2"
+    "narwhal.example.com/schema-sha256": "dd1ab06689812fcbbf1d5bffa6bae1f90e9b00e154b10a24c73dad7c353e14b9"
 spec:
   group: "narwhal.example.com"
   names:
@@ -45,19 +45,35 @@ spec:
               type: "object"
               description: "The deployment inputs of the fleet"
               properties:
+                release:
+                  type: "object"
+                  description: "The Narwhal release the fleet deploys: narwhal deploy reads its release manifest, from --release-manifest or the GitHub release, and refuses one whose SHA-256 differs"
+                  properties:
+                    version:
+                      type: "string"
+                      description: "The release, MAJOR.MINOR.PATCH"
+                      maxLength: 32
+                      pattern: "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
+                    manifestSha256:
+                      type: "string"
+                      description: "The SHA-256 of the release's narwhal-release-manifest.json"
+                      maxLength: 64
+                      pattern: "^[0-9a-f]{64}$"
+                  required:
+                    - "version"
+                    - "manifestSha256"
                 images:
                   type: "object"
-                  description: "The third-party images the fleet runs besides the engine's. The routers, gate Jobs and attestation sidecars run the controller's own image on Kubernetes, which the narwhal chart's images.narwhal pins"
+                  description: "The images the fleet runs besides the engine's, each in place of the release's. The routers, gate Jobs and attestation sidecars run the controller's own image on Kubernetes, which the narwhal chart's images.narwhal pins"
                   properties:
                     haproxy:
                       type: "string"
-                      description: "The HAProxy image of a router pair, by registry digest, or on SSH hosts by image ID"
+                      description: "The HAProxy image of a router pair, by registry digest, or on SSH hosts by image ID. On Kubernetes the narwhal chart's images.haproxy by default; on SSH hosts the release manifest's, or this build's own pin without spec.release"
                       maxLength: 512
                       pattern: "^(sha256:[0-9a-f]{64}|[^\\s@\\x00-\\x1f\\x7f-\\x9f]+@sha256:[0-9a-f]{64})$"
-                      default: "haproxy:3.4-alpine@sha256:8aa6458a9d22a8364a2d2ee9ce93de0cc4a2789e3cf63f0b44adc972863724d7"
-                    fabric:
+                    host:
                       type: "string"
-                      description: "The image the fabric Jobs run iperf3 and ib_write_bw from, by registry digest"
+                      description: "The narwhal-host image, by registry digest, which the fabric Jobs run iperf3 and ib_write_bw from. The narwhal chart's images.host by default"
                       maxLength: 512
                       pattern: "^[^\\s@\\x00-\\x1f\\x7f-\\x9f]+@sha256:[0-9a-f]{64}$"
                   default: {}
@@ -1496,11 +1512,9 @@ spec:
                   message: "spec.engines.modelVolume is required on Kubernetes"
                 - rule: "has(self.controlTokenSecret)"
                   message: "spec.controlTokenSecret is required on Kubernetes"
-                - rule: "has(self.images.fabric)"
-                  message: "spec.images.fabric is required on Kubernetes"
                 - rule: "!self.engines.image.startsWith('sha256:')"
                   message: "a cluster pulls spec.engines.image, so name it by registry digest, not image ID"
-                - rule: "!self.images.haproxy.startsWith('sha256:')"
+                - rule: "!has(self.images.haproxy) || !self.images.haproxy.startsWith('sha256:')"
                   message: "a cluster pulls spec.images.haproxy, so name it by registry digest, not image ID"
                 - rule: "!has(self.engines.apiKeySecret) || !has(self.controlTokenSecret) || self.engines.apiKeySecret.name != self.controlTokenSecret.name || self.engines.apiKeySecret.key != self.controlTokenSecret.key"
                   message: "controlTokenSecret names the Secret and key of engines.apiKeySecret; keep the control token in its own Secret"

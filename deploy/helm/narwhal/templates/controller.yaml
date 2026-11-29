@@ -24,6 +24,8 @@ Jobs also run as, and the Narwhal image's own. */ -}}
   "admissionPolicy" (printf "%s-narwhal" .Release.Namespace)
   "keyCheckPeriodSeconds" .Values.controller.keyCheckPeriodSeconds
   "image" .Values.images.narwhal
+  "hostImage" .Values.images.host
+  "haproxyImage" .Values.images.haproxy
   "runAsUser" .Values.controller.runAsUser
   "runAsGroup" .Values.controller.runAsGroup
   "fleet" (.Values.monitoring.fleet | default .Release.Name)
@@ -51,7 +53,8 @@ data:
   # The chart's settings: its state claim, the engines' ServiceAccount, the cluster admin's
   # model volume and RuntimeClass allow-lists, the admission policy that bounds the fleet, how
   # often the controller checks the engine API key, the controller's image, user and
-  # group, which its export Jobs run as, and the fleet label of its monitoring.
+  # group, which its export Jobs run as, the narwhal-host and HAProxy images a fleet that
+  # names none runs, and the fleet label of its monitoring.
   controller.json: {{ $config | quote }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
