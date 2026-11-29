@@ -563,7 +563,7 @@ Complete the activation:
 
 When `recovery.liveness_every` is above `0`, a liveness sweep runs every `recovery.liveness_every * controller.monitor_interval_s` seconds. `recovery.liveness_every` defaults to `10` and must be above `0` under `whole_wave`.
 
-The sweep probes `/health` on each engine that is not ejected or draining. An engine whose `/health` stays silent is ejected after `recovery.liveness_misses` consecutive sweeps (default `2`).
+The sweep probes `/health` on each engine that is not ejected or draining. An engine whose `/health` stays silent is ejected after `recovery.liveness_misses` consecutive sweeps (default `2`). In a fleet with an `engine_contract`, one refused connection ejects the engine at once with cause `process_identity`, since the process behind the address may have changed. Readmission attests it again before it gets the engine key or any request.
 
 In a fleet with an [`engine_contract`](../configuration/01-Fleet-Schema.md#engine-shape-and-compatibility-contract), the sweep also checks each engine that answered. The router ejects the engine with cause `process_identity` when one of these checks fails:
 

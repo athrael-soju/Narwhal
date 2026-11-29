@@ -32,6 +32,7 @@ from narwhal.runtime.witness import (
     StateFile,
     Witness,
     respond,
+    signed_headers,
 )
 from narwhal.runtime.witness_lease import WitnessLease, check_settings, check_url
 from tests import CONTROL_TOKEN
@@ -153,7 +154,11 @@ class Pair:
         self.real = Real()
         self.witness_clock = HostClock(self.real, *clocks["W"][:2])
         wall = clocks["W"][2] if len(clocks["W"]) > 2 else 0.0
-        self.gate = Gate(CONTROL_TOKEN, HostClock(self.real, 1.7e9 + wall, clocks["W"][1]))
+        self.gate_clock = HostClock(self.real, 1.7e9 + wall, clocks["W"][1])
+        # The witness has run for a minute before the routers start.
+        self.real.now = -60.0
+        self.gate = Gate(CONTROL_TOKEN, self.gate_clock)
+        self.real.now = 0.0
         self.state = StateFile(directory / "witness.json")
         self.state.save({"epoch": 0, "holder": "", "ttl_s": 0.0, "released": True})
         self.witness: Witness | None = Witness(self.state, clock=self.witness_clock)
@@ -223,6 +228,8 @@ class Pair:
         self.witness = None
 
     def start_witness(self) -> None:
+        # A new process: the gate forgets the nonces it saw.
+        self.gate = Gate(CONTROL_TOKEN, self.gate_clock)
         self.witness = Witness(self.state, clock=self.witness_clock)
 
 
@@ -394,6 +401,32 @@ class CaseTableTests(unittest.TestCase):
         self.assertEqual(
             respond(pair.witness, pair.gate, "POST", "/lease/renew", headers, forged)[0], 401
         )
+
+    def test_a_restarted_witness_refuses_a_lease_change_signed_before_it_started(self):
+        pair = self.pair()
+        pair.a.link.hold = True
+        pair.run(RENEW_S + STEP_S)
+        [request] = pair.a.link.held_requests
+        pair.a.link.hold = False
+        headers = {n: request.headers[n] for n in (TIME_HEADER, NONCE_HEADER, SIGNATURE_HEADER)}
+        assert pair.witness is not None
+        first = respond(pair.witness, pair.gate, "POST", "/lease/renew", headers, request.content)
+        self.assertEqual(first[0], 200)
+        # The restart forgets the nonce, and the renewal is still inside the time window.
+        pair.stop_witness()
+        pair.start_witness()
+        assert pair.witness is not None
+        again = respond(pair.witness, pair.gate, "POST", "/lease/renew", headers, request.content)
+        self.assertEqual(again[0], 401)
+        self.assertIn(b"signed before the witness started", again[1])
+        self.assertEqual(pair.witness.requests[("renew", "unauthenticated")], 1)
+        # A read changes nothing and stays open, and the primary renews once its clock passes
+        # the start.
+        reading = signed_headers(CONTROL_TOKEN, "GET", "/lease", b"", at=pair.gate_clock())
+        self.assertEqual(respond(pair.witness, pair.gate, "GET", "/lease", reading, b"")[0], 200)
+        pair.run(5.0)
+        self.assertTrue(pair.a.serving())
+        self.assertIsNone(pair.b.first_valid)
 
     def test_a_forged_answer_is_not_believed(self):
         pair = Pair(self.directory)

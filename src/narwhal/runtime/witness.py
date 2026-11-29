@@ -18,7 +18,8 @@ Every lease request and its answer are signed with HMAC-SHA256 under the router 
 which never crosses the network: a request over its method, path, body digest, time and nonce,
 and the answer over its status, body digest and the request's nonce. The witness refuses a
 request whose time is more than `SIGNATURE_WINDOW_S` from its own clock, or whose nonce it has
-seen. `/health` and `/metrics` are unsigned. This module needs only the standard library.
+seen. It forgets the nonces when it restarts, so it also refuses a lease change signed before
+it started. `/health` and `/metrics` are unsigned. This module needs only the standard library.
 """
 
 from __future__ import annotations
@@ -113,6 +114,9 @@ class Gate:
         self._lock = threading.Lock()
         # Each nonce seen, with the time after which a request carrying it is stale anyway.
         self._nonces: dict[str, float] = {}
+        # The nonces of requests heard before this start are lost, so a lease change signed
+        # before it may be a replay.
+        self.started_at = wall_clock()
 
     def problem(
         self, method: str, path: str, headers: Mapping[str, str], body: bytes
@@ -131,6 +135,9 @@ class Gate:
                 f"the request's time is {now - float(at):+.1f}s from the witness's clock, past "
                 f"{SIGNATURE_WINDOW_S:g}s; synchronise the hosts' clocks"
             )
+        if method == "POST" and float(at) < self.started_at:
+            # A read changes nothing, so a replayed one does no harm.
+            return "the request was signed before the witness started: a possible replay"
         with self._lock:
             if nonce in self._nonces:
                 return "the request repeats a nonce: a replay"

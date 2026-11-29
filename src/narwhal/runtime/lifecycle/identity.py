@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -14,6 +15,7 @@ from ...engines.attestation import (
     read_attestation,
     read_process_start_of,
 )
+from ...engines.trust import endpoint
 from ...profiling.generation import (
     AttestationMismatch,
     binding_digest,
@@ -25,6 +27,8 @@ from .manager import LifecycleManager
 
 if TYPE_CHECKING:
     from ...serving.router.routing import NarwhalRouter
+
+log = logging.getLogger("narwhal.lifecycle")
 
 
 async def attest_member(
@@ -58,6 +62,27 @@ async def attest_member(
     if attested.failures or not router.trust.observe(spec.url, start):
         router.trust.revoke(spec.url)
     return attested
+
+
+def exclude_refused(router: NarwhalRouter, url: str) -> None:
+    """Eject the member at `url` once a refused health connection revoked its trust.
+
+    The router sends it no engine credential until its attestation verifies again, so every
+    leg placed on it would fail. Readmission attests it before it takes work again.
+    """
+    for spec in router.membership:
+        if endpoint(spec.url) != endpoint(url) or spec.iid in router.scheduler.draining:
+            continue
+        if router.scheduler.eject(spec.iid, "process_identity"):
+            reason = "health connection refused; the engine must attest again"
+            log.warning("ejected %s: %s", spec.iid, reason)
+            router.lifecycle._emit(
+                "process_excluded",
+                iid=spec.iid,
+                reason=reason,
+                previous_process_start=router.lifecycle.process_starts.get(spec.iid),
+                observed_process_start=None,
+            )
 
 
 async def check_process_identities(

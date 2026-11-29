@@ -119,7 +119,7 @@ Ejection `cause` values:
 | `health_probe` | A health verification probe failed on a covered engine. |
 | `inference_probe` | An inference verification probe failed on a covered engine. |
 | `drift` | Decode drift stayed outside the engine's band on a covered engine. |
-| `process_identity` | The engine's process identity changed or could not be read. |
+| `process_identity` | The engine's process identity changed or could not be read, or, under an `engine_contract`, its `/health` refused a connection. |
 | `profile_generation` | The loaded profiles do not match the live process generation. |
 | `role_switch` | On SGLang with engine-side role switching, the engine's role switch failed. |
 

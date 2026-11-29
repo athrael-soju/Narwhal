@@ -55,10 +55,10 @@ The router sorts each failed leg into a class and keeps a separate streak of con
 | First-token deadline while the engine emits other output | `overload` | Run a health probe |
 | First-token deadline from a silent engine, silence between tokens, or a stream that ends without `[DONE]` or before any token | `stream` | Run an inference probe under a placement hold |
 | HTTP 408 or 429 | `overload` | Run a health probe |
-| Other HTTP 5xx response | `inference_status` | Run an inference probe under a placement hold |
+| HTTP 401, which refuses the router's engine key, or another HTTP 5xx response | `inference_status` | Run an inference probe under a placement hold |
 | vLLM prefill response without a readable KV handoff | `kv_handoff` | Run an inference probe under a placement hold |
 
-A 4xx response other than 408 or 429 counts as a successful answer and [clears failure evidence](#clearing-failure-evidence).
+A 4xx response other than 401, 408 or 429 counts as a successful answer and [clears failure evidence](#clearing-failure-evidence). The router forwards no client credential to an engine, so a 401 always refuses its own.
 
 Whether a failure can take an engine out of placement depends on coverage. An engine is covered when the other live engines can still place every role it places. On vLLM, a pinned engine places its own role, so it is covered when another live engine holds that role or is unpinned, and an unpinned engine places both roles, so it is covered when prefill and decode each have another live engine that holds the role or is unpinned. On SGLang, only an engine that holds a role places it, so a pinned engine is covered when another live engine holds its role, and an unpinned engine when other live engines hold both roles. An uncovered engine has [last-engine protection](#last-engine-protection).
 
@@ -74,13 +74,13 @@ An inference probe sends one request through a prefill leg and a decode leg to r
 
 Every `recovery.liveness_every` monitor intervals, the router probes `/health` on each engine except ejected and draining ones, and ejects an engine after `recovery.liveness_misses` consecutive misses. A probe that waits out the control pool leaves the miss count unchanged. A successful probe resets the miss count and clears the connection, timeout and overload streaks. On an engine in timed quarantine that meets the profile-match rule, it also ends the quarantine.
 
-On a fleet with `engine_contract`, the same sweep checks the process identity, attestation and profile generation of each engine that answers, and ejects an engine whose process start changed or whose identity it cannot verify. The router reads a vLLM engine's version from `/version` and its process start from `/metrics`. It reads an SGLang engine's version from `/server_info` and its process start from the attestation sidecar.
+On a fleet with `engine_contract`, the same sweep checks the process identity, attestation and profile generation of each engine that answers, and ejects an engine whose process start changed or whose identity it cannot verify. A refused connection to `/health`, from the sweep or any other health probe, ejects the engine at once with cause `process_identity`: nothing listens, so the attested process may be gone, and the router sends the engine key to that address only after readmission verifies the attestation again. The router reads a vLLM engine's version from `/version` and its process start from `/metrics`. It reads an SGLang engine's version from `/server_info` and its process start from the attestation sidecar.
 
 ### Last-engine protection
 
 Coverage keeps the last engine for a role serving. An uncovered engine stays in placement when it drifts past its profile, when a failure would start a timed quarantine or an inference hold, and after a failed health or inference probe. When another engine's ejection or drain leaves a held engine uncovered, the hold ends and the engine returns to placement.
 
-These ejections take an engine out of placement whether or not it is covered: a connection-class streak, missed liveness probes, a changed or unverifiable process identity, a profile generation mismatch, and a failed SGLang role switch.
+These ejections take an engine out of placement whether or not it is covered: a connection-class streak, missed liveness probes, a changed or unverifiable process identity, a refused health connection under `engine_contract`, a profile generation mismatch, and a failed SGLang role switch.
 
 At zero serving capacity, `/ready` and new completion requests return HTTP 503.
 
@@ -94,7 +94,7 @@ A successful answer resets the streaks of the classes it shows to be healthy:
 
 | Successful response | Failure evidence cleared |
 | --- | --- |
-| 4xx response other than 408 or 429 | Connection and inference-status |
+| 4xx response other than 401, 408 or 429 | Connection and inference-status |
 | Health 200 | Connection, timeout, overload, and liveness |
 | Prefill with an extracted KV handoff | Connection, inference-status, and KV-handoff |
 | Decode stream reaching its terminal marker | Connection, inference-status, and stream |

@@ -95,6 +95,9 @@ def leg_failure_class(exc: BaseException) -> str | None:
     if isinstance(exc, httpx.TimeoutException | TimeoutError):
         return LEG_TIMEOUT
     if isinstance(exc, EngineError):
+        if exc.status == 401:
+            # The router forwards no client credential, so a refused one is the engine's fault.
+            return LEG_INFERENCE_STATUS
         if 400 <= exc.status < 500:
             return LEG_OVERLOAD if exc.status in (408, 429) else None
         detail = exc.detail
@@ -196,6 +199,7 @@ class EngineClient:
         engine_api_key: str | None = None,
         dial: Dial = dial_tcp,
         trust: EngineTrust | None = None,
+        on_refused: Callable[[str], None] | None = None,
     ) -> None:
         self.kv = kv
         self.dialect = dialect
@@ -234,6 +238,8 @@ class EngineClient:
         self._engine_api_key = engine_api_key
         # With `trust`, the credential goes only to the engines it trusts.
         self.trust = trust
+        # Called with an engine's base URL once a refused health connection revoked its trust.
+        self.on_refused = on_refused
         self._calls = _HandoffCalls(self)
 
     def _auth(self, headers: dict[str, str] | None, url: str) -> dict[str, str]:
@@ -281,9 +287,12 @@ class EngineClient:
                 return None
             return False
         except httpx.ConnectError:
-            # Nothing listens: the attested process is gone, and the next one must attest.
-            if self.trust is not None:
+            # Nothing listens: the attested process may be gone, and the next one must attest.
+            # Until it does, it gets no credential, so `on_refused` takes it out of placement.
+            if self.trust is not None and self.trust.attested:
                 self.trust.revoke(url)
+                if self.on_refused is not None:
+                    self.on_refused(url)
             return False
         except httpx.HTTPError:
             return False

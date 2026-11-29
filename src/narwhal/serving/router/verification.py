@@ -86,7 +86,8 @@ class SuspectVerifier:
         if prefill_iid is not None and prefill_iid not in self.router.membership:
             prefill_iid = None
         status = exc.status if isinstance(exc, EngineError) else 500
-        if 400 <= status < 500 and status not in (408, 429):
+        # A 401 refuses the router's own engine credential, so it is no healthy answer.
+        if 400 <= status < 500 and status not in (401, 408, 429):
             self.router.scheduler.record_answer(iid, "transport")
             return
         # Decode read timeouts, including those before headers, need inference verification.
@@ -159,6 +160,9 @@ class SuspectVerifier:
                 return
             self.router.scheduler.record_answer(iid, "health")
             log.info("suspect %s passed health verification; health failure classes cleared", iid)
+            return
+        if iid in self.router.scheduler.ejected:
+            # A refused connection already took it out of placement until it attests again.
             return
         if not self.router.scheduler.role_covered_without(iid):
             log.warning("%s stays live after a failed /health probe: it alone serves its role", iid)
