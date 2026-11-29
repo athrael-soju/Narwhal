@@ -208,6 +208,32 @@ class SshDerivationTests(unittest.TestCase):
         self.assertEqual(derived.machines[0].interface, "eth0")
         self.assertEqual([e.gpu_ids for e in derived.engines], [("0",), ("1",)])
 
+    def test_a_dual_stack_interface_gives_the_address_of_the_default_routes_family(self):
+        v6 = [
+            {"family": "inet6", "local": "2001:db8::10", "scope": "global"},
+            {"family": "inet6", "local": "fe80::1", "scope": "link"},
+        ]
+        found = observation([hca("mlx5_0")])
+        for interface in found["interfaces"]:
+            interface["addr_info"] = interface["addr_info"] + v6
+        found["routes"] = [{"dst": "default", "gateway": "192.0.2.1", "dev": "eth0"}]
+        tcp = self.derive({"deploy@h1": found}, transport="ucx_tcp").machines[0]
+        self.assertEqual((tcp.interface, tcp.address), ("eth0", "192.0.2.10"))
+        self.assertEqual(tcp.route_address, "192.0.2.10")
+        rdma = self.derive({"deploy@h1": found}, transport="ucx_rdma").machines[0]
+        self.assertEqual((rdma.interface, rdma.address), ("fabric0", "10.0.0.1"))
+        # The route's source address wins, and an IPv6 default route takes the IPv6 address.
+        sourced = [{"dst": "default", "gateway": "192.0.2.1", "dev": "eth0"}]
+        sourced[0]["prefsrc"] = "192.0.2.10"
+        found["interfaces"][0]["addr_info"].append({"local": "192.0.2.11", "scope": "global"})
+        for routes, address in (
+            (sourced, "192.0.2.10"),
+            ([{"dst": "default", "gateway": "fe80::ff", "dev": "eth0"}], "2001:db8::10"),
+        ):
+            with self.subTest(routes=routes):
+                machine = self.derive({"deploy@h1": {**found, "routes": routes}}).machines[0]
+                self.assertEqual((machine.interface, machine.route_address), ("eth0", address))
+
     def test_two_hosts_without_an_hca_send_kv_over_tcp(self):
         derived = self.derive(
             {"deploy@h1": observation([hca("mlx5_0")]), "deploy@h2": observation()}

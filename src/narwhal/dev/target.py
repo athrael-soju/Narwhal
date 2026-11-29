@@ -550,15 +550,71 @@ def status(root: Path) -> dict[str, Any]:
     return {**found, "record": record, "checks": checks}
 
 
+# What `init` writes in a run directory before any run prepares an instance there.
+INIT_PATHS = (FLEET_FILE, "assets")
+
+
+def _not_local(path: Path, *, strict: bool) -> list[str]:
+    """Why the fleet file at `path` is no local fleet: with `strict`, every problem `check`
+    finds, otherwise only a file that names another target."""
+    try:
+        document = read_document(path)
+    except InputError as error:
+        return list(error.problems)
+    spec = document.get("spec")
+    if not isinstance(spec, dict):
+        return ["it holds no spec"]
+    foreign = [
+        f"it sets spec.{name}, which the local target does not use"
+        for name in spec
+        if name in REFUSED
+    ]
+    if foreign or "local" not in spec:
+        return foreign or ["it sets no spec.local"]
+    return check(document) if strict else []
+
+
+def _deletable(root: Path, prepared: bool) -> None:
+    """Refuse to delete a directory that is no local run directory, naming what it holds."""
+    fleet = root / FLEET_FILE
+    if fleet.is_symlink() or (fleet.exists() and not fleet.is_file()):
+        raise ValueError(f"{fleet} is not a regular file; {root} was not deleted")
+    if fleet.is_file():
+        problems = _not_local(fleet, strict=not prepared)
+        if problems:
+            raise ValueError(
+                f"{fleet} is no local fleet ({'; '.join(problems)}), so {root} is not a local "
+                f"run directory and was not deleted"
+            )
+    if prepared:
+        return
+    assets = root / "assets"
+    foreign = sorted(entry.name for entry in root.iterdir() if entry.name not in INIT_PATHS)
+    if assets.is_symlink() or (assets.exists() and not assets.is_dir()):
+        foreign.append("assets")
+    if foreign:
+        raise ValueError(
+            f"{root} holds {', '.join(foreign)}, which narwhal deploy init --target local did "
+            f"not write; {root} was not deleted"
+        )
+
+
 def down(root: Path, *, delete: bool = False) -> dict[str, Any]:
     """Stop the fleet's processes; with `delete`, then delete the run directory with its
-    downloads and logs."""
+    downloads and logs. A directory that holds a fleet file of another target, or no
+    instance and anything `init` did not write, is refused and left as it is."""
     if not (root / "instance.json").is_file():
         # A run directory that init wrote and no run prepared holds nothing that runs.
-        if delete and (root / FLEET_FILE).is_file():
-            shutil.rmtree(root)
+        if delete and (root / FLEET_FILE).exists():
+            _deletable(root, prepared=False)
+            if (root / "assets").is_dir():
+                shutil.rmtree(root / "assets")
+            (root / FLEET_FILE).unlink()
+            root.rmdir()
             return {"status": "removed", "run": str(root), "stopped": []}
         return {"status": "stopped", "run": str(root), "stopped": []}
+    if delete:
+        _deletable(root, prepared=True)
     found = lifecycle.down(root)
     stopped = (
         list(lifecycle._read_state(root).get("stopped", []))

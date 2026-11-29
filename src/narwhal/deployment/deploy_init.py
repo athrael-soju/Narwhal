@@ -270,6 +270,31 @@ def _global_addresses(interfaces: Sequence[Mapping[str, Any]], name: str) -> lis
     return found
 
 
+def _family(route: Mapping[str, Any]) -> int:
+    """The IP version of a default route: its source or gateway's, otherwise 4, since
+    `ip route show default` lists IPv4 routes."""
+    for key in ("prefsrc", "gateway"):
+        try:
+            return ipaddress.ip_address(route.get(key, "")).version
+        except ValueError:
+            continue
+    return 4
+
+
+def _one_address(
+    interfaces: Sequence[Mapping[str, Any]], name: str, family: int, source: str = ""
+) -> str:
+    """The global address of interface `name`: `source` when the interface holds it, its only
+    global address, or on a dual-stack interface its only one of IP version `family`."""
+    addresses = _global_addresses(interfaces, name)
+    if source in addresses:
+        return source
+    if len(addresses) == 1:
+        return addresses[0]
+    same = [address for address in addresses if ipaddress.ip_address(address).version == family]
+    return same[0] if len(same) == 1 else ""
+
+
 def _active(port: Mapping[str, Any]) -> bool:
     return str(port.get("state", "")).endswith("ACTIVE") and bool(port.get("verbs"))
 
@@ -315,24 +340,30 @@ def _host_machine(host: Host, observed: Mapping[str, Any], rdma: bool) -> Machin
     )
     if rdma:
         machine.hca, machine.hca_source = choose_hca(observed)
-    candidates: list[tuple[str, str]] = []
+    routes = [route for route in observed.get("routes", []) if route.get("dev")]
+    # On a dual-stack interface, the address of the default route's IP version.
+    family = _family(routes[0]) if routes else 4
+    candidates: list[tuple[str, str, int, str]] = []
     if machine.hca is not None:
-        candidates += [(dev, "the chosen HCA's interface") for dev in machine.hca["netdevs"]]
+        candidates += [
+            (dev, "the chosen HCA's interface", family, "") for dev in machine.hca["netdevs"]
+        ]
     candidates += [
-        (route["dev"], "the default route's interface")
-        for route in observed.get("routes", [])
-        if route.get("dev")
+        (route["dev"], "the default route's interface", _family(route), route.get("prefsrc", ""))
+        for route in routes
     ]
-    for name, why in candidates:
-        addresses = _global_addresses(observed["interfaces"], name)
-        if len(addresses) == 1:
-            machine.interface, machine.address = name, addresses[0]
-            machine.interface_source = f"discovery: {why} on {host.id}, {addresses[0]}"
+    for name, why, version, source in candidates:
+        address = _one_address(observed["interfaces"], name, version, source)
+        if address:
+            machine.interface, machine.address = name, address
+            machine.interface_source = f"discovery: {why} on {host.id}, {address}"
             break
-    for route in observed.get("routes", []):
-        addresses = _global_addresses(observed["interfaces"], route.get("dev", ""))
-        if len(addresses) == 1:
-            machine.route_address = addresses[0]
+    for route in routes:
+        address = _one_address(
+            observed["interfaces"], route["dev"], _family(route), route.get("prefsrc", "")
+        )
+        if address:
+            machine.route_address = address
             break
     return machine
 
