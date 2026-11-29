@@ -130,6 +130,44 @@ class WalkthroughTests(unittest.TestCase):
         self.assertIn("No calibration length fits", found.message)
 
 
+# The small hybrid model of the qualification layouts, as its config.json gives the fields the
+# estimate reads.
+QUALIFIED = {
+    "hidden_size": 1024,
+    "num_hidden_layers": 24,
+    "num_attention_heads": 8,
+    "num_key_value_heads": 2,
+    "head_dim": 256,
+    "intermediate_size": 3584,
+    "max_position_embeddings": 262144,
+    "dtype": "bfloat16",
+}
+TCP_LENGTHS, RDMA_LENGTHS = (256, 4096, 8190), (256, 8192, 16382)
+
+
+class MeasuredBandTests(unittest.TestCase):
+    """Preflight's measured budget on each layout lies between the estimate divided by
+    1 + MARGIN and the estimate, with a 2 s TTFT, 0.1 s margin, 0.05 s overhead and two GPUs
+    an engine."""
+
+    MEASURED = (
+        ("one node, two engines, ucx_tcp", TCP_LENGTHS, "ucx_tcp", 8192, 1.154),
+        ("two nodes, four engines, ucx_tcp", TCP_LENGTHS, "ucx_tcp", 8192, 1.264),
+        ("two nodes, four engines, ucx_rdma", RDMA_LENGTHS, "ucx_rdma", 16384, 0.829),
+        ("two nodes, two engines, ucx_rdma", RDMA_LENGTHS, "ucx_rdma", 16384, 0.840),
+        ("one node, two engines, ucx_tcp to 16,382", RDMA_LENGTHS, "ucx_tcp", 16384, 2.130),
+    )
+
+    def test_each_measured_budget_lies_in_the_band(self):
+        shape = ModelShape.of(QUALIFIED)
+        for name, lengths, transport, context, measured in self.MEASURED:
+            with self.subTest(name):
+                found = estimate(shape, Settings(2.0, 0.05, 0.1, lengths, transport, 2, context))
+                total = found.terms.total_s
+                self.assertLessEqual(total / (1 + feasibility.MARGIN), measured, found.message)
+                self.assertLessEqual(measured, total, found.message)
+
+
 class SettingsTests(unittest.TestCase):
     def test_settings_take_the_slowest_transport_and_the_fewest_gpus(self):
         env = {

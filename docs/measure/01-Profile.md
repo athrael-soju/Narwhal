@@ -163,7 +163,7 @@ Keep `profiles.json` and `profiles.samples.json` from `narwhal-profile` with the
 - sweep configuration
 - every prefill repeat
 - the per-length medians used for the TTFT fit
-- decode intervals and cell medians
+- decode cell medians, each repetition's mean token interval, and the raw token intervals of the repetition at the median
 - `max_num_seqs` and `limits_path`: the engine's sequence limit from `--limits` and the absolute path of that file, present only with `--limits`
 - `decode_skipped`: the decode cells skipped because their streams exceed the engine's KV capacity or leave fewer than two cohorts at their input length, and the cells dropped after measurement, present only when the sweep skipped a cell. Each cell has a `reason` unless its streams exceed the KV capacity.
 - fitted profiles
@@ -218,6 +218,8 @@ Activate the refitted pair:
 ### Decode fit
 
 Near scheduler saturation, compare the profiler's client-side active-request count and resident KV memory with the engine's request and inter-token metrics.
+
+Each decode cell is the median of `--decode-repeats` cohorts, three by default. On a two-engine fleet, a slowdown that held every stream of one cohort for part of its run, about 16 to 23 ms per token against 12 ms, lifted a single-cohort cell 15% above the fit and the engine's `decode_fit_mape` to 0.052 against the 0.05 limit; a fit without that cell has a mean error of 2.7%. The median of three leaves such a cohort out.
 
 The leave-one-cell-out error measures interpolation between cells within one run. Repeated sweeps measure run-to-run stability and tail behavior.
 

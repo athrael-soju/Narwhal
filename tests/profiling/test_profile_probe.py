@@ -1315,6 +1315,42 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
             )
         self.assertAlmostEqual(samples[0][2], 0.03)
 
+    async def test_a_slowdown_through_one_cohort_stays_out_of_the_cell(self):
+        # The second of three measured cohorts runs while the engine slows every stream, as a
+        # live sweep's first concurrent cell did; the warm-up cohort comes first.
+        cohorts: list[int] = []
+
+        async def slowed(client, url, model, prompt, input_len, state, observed, *_):
+            cohorts.append(1)
+            gap = 0.03 if len(cohorts) == 3 else 0.01
+            observed.extend((1.0, float(input_len + index), gap) for index in range(3))
+
+        self.assertEqual(Sweep().decode_repeats, 3)
+        evidence: list[dict[str, object]] = []
+        with (
+            patch.object(decode_probe, "make_prompt", AsyncMock(return_value=("p", 128))),
+            patch.object(decode_probe, "_one_decode_stream", side_effect=slowed),
+        ):
+            samples = await probe_decode(
+                None,
+                "http://e",
+                "stub",
+                DIALECT,
+                concurrency=(1,),
+                input_lens=(128,),
+                tokens=4,
+                repeats=Sweep().decode_repeats,
+                evidence=evidence,
+            )
+        self.assertEqual(len(cohorts), 4)
+        self.assertAlmostEqual(samples[0][2], 0.01)
+        # Each replicate keeps its mean; only the one the cell takes keeps its raw intervals.
+        self.assertEqual(
+            [(row["repeat"], round(row["mean_interval_s"], 3)) for row in evidence],
+            [(0, 0.01), (1, 0.03), (2, 0.01)],
+        )
+        self.assertEqual([("intervals" in row) for row in evidence], [False, False, True])
+
     async def test_a_first_batch_size_compile_stays_out_of_the_fit(self):
         seen: set[int] = set()
 

@@ -23,6 +23,7 @@ from .sweep import (
     CACHED_SUFFIX_LENS,
     DECODE_CONCURRENCY,
     DECODE_INPUT_LENS,
+    DECODE_REPEATS,
     DECODE_TOKENS,
     PREFILL_LENS,
     PREFILL_REPEATS,
@@ -159,8 +160,9 @@ def _main(argv: list[str]) -> int:
     ap.add_argument(
         "--decode-repeats",
         type=int,
-        default=1,
-        help="repetitions per decode input/concurrency point, at least 1 (default: %(default)s)",
+        default=DECODE_REPEATS,
+        help="repetitions per decode input/concurrency point, whose median the fit takes, at "
+        "least 1 (default: %(default)s)",
     )
     ap.add_argument(
         "--warmup-requests",

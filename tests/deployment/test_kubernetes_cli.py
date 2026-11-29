@@ -499,7 +499,7 @@ class RunTests(WorkstationTest):
         # down refuses to stop a fleet another manager owns.
         code, result, _ = self.deploy("down")
         self.assertEqual(code, 2, result)
-        self.assertIn("helm (Update) own the fleet's spec", result["errors"][0]["message"])
+        self.assertIn("helm (Update) owns the fleet's spec", result["errors"][0]["message"])
         self.assertFalse(self.live()["spec"]["stopped"])
 
     def test_a_failed_stage_stalls_the_run_with_its_recovery_and_mirrored_evidence(self):

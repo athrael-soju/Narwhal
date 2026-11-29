@@ -396,10 +396,15 @@ LISTENING_SCRIPT = (
 PROBE_TOOLS = (("ip", "iproute2"), ("tr", "coreutils"), ("cat", "coreutils"))
 
 
-def interface_script(interface: str, image: str) -> str:
-    """The interface probe's script: the fabric interface's addresses as one JSON line, then
-    the ports in use. It checks for each tool first, and gives each command's output its own
-    variable, so `set -e` stops at a failed command rather than print what it left."""
+def interface_script(interface: str, image: str, hca_ports: Sequence[str] = ()) -> str:
+    """The interface probe's script: the fabric interface's addresses as one JSON line, a
+    `narwhal-hca <hca>:<port> <reading>` line for each of `hca_ports` with its transmit
+    counter or the reason `cat` could not read it, then the ports in use. It checks for each
+    tool first, and gives each command's output its own variable, so `set -e` stops at a
+    failed command rather than print what it left.
+
+    The probe runs on the node's host network, as the engine pods do: a pod in a network
+    namespace of its own lists the node's HCAs without their counters."""
     checks = ""
     for tool, package in PROBE_TOOLS:
         missing = shlex.quote(
@@ -407,13 +412,38 @@ def interface_script(interface: str, image: str) -> str:
             f"the {package} package"
         )
         checks += f"command -v {tool} > /dev/null 2>&1 || {{ echo {missing} >&2; exit 1; }}\n"
+    counters = ""
+    for entry in hca_ports:
+        device, _, port = entry.partition(":")
+        path = shlex.quote(
+            f"/sys/class/infiniband/{device}/ports/{port or 1}/counters/port_xmit_data"
+        )
+        name = shlex.quote(entry)
+        counters += (
+            f"if reading=$(cat {path} 2>&1); then :; fi\n"
+            f"printf 'narwhal-hca %s %s\\n' {name} \"$(printf '%s' \"$reading\" | tr -d '\\n')\"\n"
+        )
     return (
         checks
         + f"addresses=$(ip -json address show dev {shlex.quote(interface)})\n"
         + "addresses=$(printf '%s' \"$addresses\" | tr -d '\\n')\n"
         + "printf 'narwhal-interfaces %s\\n' \"$addresses\"\n"
+        + counters
         + LISTENING_SCRIPT
     )
+
+
+def hca_readings(output: str) -> dict[str, str | None]:
+    """Each HCA port the interface probe read, with None for a counter that read as a number
+    and otherwise what `cat` said."""
+    found: dict[str, str | None] = {}
+    for line in output.splitlines():
+        if not line.startswith("narwhal-hca "):
+            continue
+        _, port, reading = [*line.split(" ", 2), "", ""][:3]
+        reading = reading.strip()
+        found[port] = None if reading.isdigit() else reading or "the counter read as empty"
+    return found
 
 
 def transient(error: GateFailed) -> bool:
@@ -2726,7 +2756,9 @@ class KubernetesDeployment:
             f"{role}-interfaces",
             _shell(
                 interface_script(
-                    discovery.value(env, n, "FABRIC_INTERFACE"), env.get(FABRIC_IMAGE_ENV, "")
+                    discovery.value(env, n, "FABRIC_INTERFACE"),
+                    env.get(FABRIC_IMAGE_ENV, ""),
+                    discovery.rdma_ports(env, n),
                 )
             ),
             node=node,
@@ -2843,6 +2875,7 @@ class KubernetesDeployment:
                 if line.startswith("narwhal-interfaces ")
             )
             self._ports_free(role, interfaces)
+            observed["hca_counters"] = hca_readings(interfaces.output)
             observed.update(
                 hostname=self.node(role),
                 image_id=image,

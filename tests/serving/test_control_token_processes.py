@@ -128,6 +128,56 @@ class Processes:
             log.close()
 
 
+def start_simulated_engines(processes, root, roles):
+    """Start a simulated engine and its attestation sidecar for each (iid, role) in `roles`,
+    and write a profile bound to each attestation to `root/profiles.json`. Return the fleet
+    file's engine entries and each engine's attestation payload."""
+    engines = []
+    payloads = {}
+    store = ProfileStore(root / "profiles.json")
+    for iid, role in roles:
+        engine = processes.start(
+            [sys.executable, str(SIMULATED_ENGINE), "--iid", iid], iid, ready_line=True
+        )
+        readable, _, _ = select.select([engine.stdout], [], [], TIMEOUT_S)
+        if not readable:
+            raise AssertionError(f"{iid} printed no ready line within {TIMEOUT_S}s")
+        ready = json.loads(engine.stdout.readline())
+        document = root / f"attestation-{iid}.json"
+        document.write_text(
+            json.dumps(
+                {
+                    "schema": "narwhal.attestation",
+                    "schema_version": 1,
+                    "contract": CONTRACT,
+                    "sources": {
+                        name: "test"
+                        for name, value in CONTRACT.items()
+                        if isinstance(value, bool) or value not in (None, "", 0)
+                    },
+                }
+            )
+        )
+        port = free_port()
+        sidecar = processes.start(
+            [
+                *(sys.executable, "-m", "narwhal.engines.attestation"),
+                *("--document", str(document), "--engine-base", ready["url"]),
+                *("--backend", "vllm", "--port", str(port)),
+            ],
+            f"sidecar-{iid}",
+        )
+        attestation = f"http://127.0.0.1:{port}/v1/attestation"
+        processes.wait_for(attestation, sidecar, f"sidecar-{iid}")
+        payload = httpx.get(attestation, timeout=TIMEOUT_S).json()
+        payloads[iid] = payload
+        engines.append(
+            {"iid": iid, "url": ready["url"], "attestation_url": attestation, "role": role}
+        )
+        store.put(replace(profile(iid), generation_digest=payload["attestation_digest"]))
+    return engines, payloads
+
+
 class Attacker(ThreadingHTTPServer):
     """Answers like a vLLM engine, its sidecar and a primary router, and records the method,
     path and authorization header of every request it receives."""
@@ -218,49 +268,9 @@ class RouterProcessTests(unittest.TestCase):
 
     @classmethod
     def start_engines(cls):
-        cls.engines = []
-        cls.payloads = {}
-        store = ProfileStore(cls.root / "profiles.json")
-        for iid, role in (("e0", "prefill"), ("e1", "decode"), ("e2", "decode")):
-            engine = cls.engine_processes.start(
-                [sys.executable, str(SIMULATED_ENGINE), "--iid", iid], iid, ready_line=True
-            )
-            readable, _, _ = select.select([engine.stdout], [], [], TIMEOUT_S)
-            if not readable:
-                raise AssertionError(f"{iid} printed no ready line within {TIMEOUT_S}s")
-            ready = json.loads(engine.stdout.readline())
-            document = cls.root / f"attestation-{iid}.json"
-            document.write_text(
-                json.dumps(
-                    {
-                        "schema": "narwhal.attestation",
-                        "schema_version": 1,
-                        "contract": CONTRACT,
-                        "sources": {
-                            name: "test"
-                            for name, value in CONTRACT.items()
-                            if isinstance(value, bool) or value not in (None, "", 0)
-                        },
-                    }
-                )
-            )
-            port = free_port()
-            sidecar = cls.engine_processes.start(
-                [
-                    *(sys.executable, "-m", "narwhal.engines.attestation"),
-                    *("--document", str(document), "--engine-base", ready["url"]),
-                    *("--backend", "vllm", "--port", str(port)),
-                ],
-                f"sidecar-{iid}",
-            )
-            attestation = f"http://127.0.0.1:{port}/v1/attestation"
-            cls.engine_processes.wait_for(attestation, sidecar, f"sidecar-{iid}")
-            payload = httpx.get(attestation, timeout=TIMEOUT_S).json()
-            cls.payloads[iid] = payload
-            cls.engines.append(
-                {"iid": iid, "url": ready["url"], "attestation_url": attestation, "role": role}
-            )
-            store.put(replace(profile(iid), generation_digest=payload["attestation_digest"]))
+        cls.engines, cls.payloads = start_simulated_engines(
+            cls.engine_processes, cls.root, (("e0", "prefill"), ("e1", "decode"), ("e2", "decode"))
+        )
 
     def setUp(self):
         self.attacker.log.clear()

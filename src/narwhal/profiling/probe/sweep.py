@@ -13,6 +13,9 @@ DECODE_CONCURRENCY = (1, 4, 16, 48)
 DECODE_INPUT_LENS = (512, 4096, 8192)
 DECODE_TOKENS = 64
 PREFILL_REPEATS = 3
+# A decode cell is the median of three cohorts, so a slowdown that holds one cohort for part of
+# its run stays out of the fit.
+DECODE_REPEATS = 3
 # Warm sweep grid.
 CACHED_PREFIX_LENS = (2048, 4096, 8192)
 CACHED_SUFFIX_LENS = (700, 1300, 2600)
@@ -30,7 +33,7 @@ class Sweep:
     decode_tokens: int = DECODE_TOKENS
     prefill_repeats: int = PREFILL_REPEATS
     decode_input_lens: tuple[int, ...] = DECODE_INPUT_LENS
-    decode_repeats: int = 1
+    decode_repeats: int = DECODE_REPEATS
     cached_prefix_lens: tuple[int, ...] = CACHED_PREFIX_LENS
     cached_suffix_lens: tuple[int, ...] = CACHED_SUFFIX_LENS
     cached_repeats: int = CACHED_REPEATS

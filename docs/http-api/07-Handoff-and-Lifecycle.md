@@ -138,7 +138,7 @@ Drains one engine, or every member engine as a whole wave.
 | `engines`    | Array of engine IDs | `[]`    | Engines to drain                          |
 | `wave`       | Boolean             | `false` | Drain every member engine as one wave     |
 | `deadline_s` | Number of seconds   | `300`   | Drain deadline, positive and finite       |
-| `restart`    | Boolean             | `true`  | `false` holds a running engine out of placement and readmits the same process, as for a [calibration under client traffic](../operate/08-Joining-and-Removing-Engines.md#calibrate-the-first-token-deadline). A whole-wave drain requires `true`. |
+| `restart`    | Boolean             | `true`  | `false` holds a running engine out of placement and readmits the same process, as for a [calibration under client traffic](../operate/08-Joining-and-Removing-Engines.md#calibrate-the-first-token-deadline) and every [`narwhal fleet drain`](../cli/Fleet.md). A whole-wave drain requires `true`. |
 
 A drain request follows these rules:
 

@@ -23,6 +23,8 @@ narwhal deploy init --target kubernetes --model models/<model> --engine-key \
   --namespace narwhal --out config/helm/fleet.yaml
 ```
 
+On a cluster with other GPU nodes, add `--hosts <node>`. Without it, `init` takes every Ready, schedulable GPU node and writes the [two-node layout](Kubernetes-Two-Nodes.md).
+
 `init` reads the cluster's Node objects with `kubectl get nodes`, and changes nothing in the cluster. On a node with two GPUs it writes two engines on that node, `NARWHAL_NODE_1_GPU_IDS` `0` and `NARWHAL_NODE_2_GPU_IDS` `1`, and gives the second engine its own ports, since engine pods run on the node's host network. It sets `NARWHAL_TRANSFER_TRANSPORT` to `ucx_tcp`, the context to the model's or 8,192 tokens, whichever is shorter, and the calibration lengths to fit it, `[256, 4096, 8190]` at 8,192. It prints each value with its source, and each placeholder it left.
 
 The context stops at 8,192 because over `ucx_tcp` the first token of a long prompt waits for its KV to cross TCP. With calibration lengths up to 16,382 tokens, a small model on one node calibrated a first-token deadline of about 1.9 s, and preflight's `slo` gate failed a 2 s TTFT target:
@@ -42,7 +44,7 @@ Each value `init` could not derive holds `CHANGE-ME`, with a `Set:` comment abov
 - `images.haproxy`, `images.fabric` and `engines.image`: the HAProxy image, an image with perftest's `ib_write_bw` and iproute2's `ip`, and the engine image, each by registry digest. The fabric probe Jobs of `discover` run `ip` from the fabric image. The router pair is tested with HAProxy 3.0.
 - `engines.model.treeSha256`: the checkpoint's digest, which the `model` stage also checks a fetched tree against, computed on a node that sees it, as [Staging and identifying the checkpoint](../01-Discover.md#staging-and-identifying-the-checkpoint) shows for a host.
 - With a fetched model, `engines.model.fetch.revision`, the full commit hash of a `hf://` source. A private or gated source also needs `engines.model.fetch.tokenSecret`, a Secret that holds its token, as [Fetching the checkpoint into the model volume](../Kubernetes.md#fetching-the-checkpoint-into-the-model-volume) describes, and the claim must be writable by the controller's user, `controller.runAsUser`.
-- `engines.modelVolume.persistentVolumeClaim.claimName`: the claim that serves the checkpoint. A `hostPath`, `nfs` or `csi` volume also works once the narwhal chart's values allow it.
+- `engines.modelVolume.persistentVolumeClaim.claimName`: the claim that serves the checkpoint. To serve it from a directory on the node instead, replace `persistentVolumeClaim` with `hostPath`, and set the narwhal chart's `modelVolumeSources: [hostPath]` and `modelHostPathPrefixes` to a list with a directory that holds it, such as `[/models]`. An `nfs` or `csi` volume takes `modelNfsServers` or `modelCsiDrivers` the same way, as the [chart's README](https://github.com/athrael-soju/Narwhal/tree/main/deploy/helm/narwhal) describes.
 - `engines.nodes[].fabricInterface`: the node's interface that carries KV, the same for both engines.
 - `slo.ttftS` and `slo.tpotS`: the SLO targets, as [Setting production SLOs](../../measure/02-Targets-and-Freeze.md#setting-production-slos) describes.
 
