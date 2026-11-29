@@ -27,7 +27,7 @@ narwhal deploy init --target ssh --hosts deploy@<host-a>,deploy@<host-b> \
   --known-hosts config/ssh.known_hosts --model /srv/models/<model> --engine-key --out config/fleet.yaml
 ```
 
-`init` logs in to each host once and runs one read-only command, which lists the host's GPUs, interfaces, default route and HCA ports, and reads `config.json` in the `--model` directory. It changes nothing on the hosts, and refuses hosts with different GPU products. It writes one engine on each host, with every GPU of it, and these values:
+`init` logs in to each host once and runs one read-only command, which lists the host's GPUs, interfaces, default route and HCA ports, and reads `config.json` in the `--model` directory. It changes nothing on the hosts, and refuses hosts with different GPU products. It writes one engine on each host, with every GPU of it named in `NARWHAL_NODE_<n>_GPU_IDS`, and these values:
 
 - `NARWHAL_TRANSFER_TRANSPORT` `ucx_rdma`, and on each host the first ACTIVE HCA port with a verbs device as `NARWHAL_TRANSFER_NET_DEVICES` and `NARWHAL_TRANSFER_DEVICES`, its interface as `fabricInterface`, and its GID index and RoCE mode. When a host has no such port, the engines send KV over `ucx_tcp` instead, and `init` says so.
 - The context, the model's or 16,384 tokens, whichever is shorter, and the calibration lengths to fit it, `[256, 8192, 16382]` at 16,384.

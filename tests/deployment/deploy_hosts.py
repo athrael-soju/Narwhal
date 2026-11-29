@@ -154,8 +154,9 @@ class Fleet:
     def __init__(self, root: Path) -> None:
         self.root = root
         self.env = environment(root)
-        # The argv of each unit's last start, by unit name.
+        # The argv and stop timeout of each unit's last start, by unit name.
         self.argv: dict[str, list[str]] = {}
+        self.stop_timeouts: dict[str, int] = {}
         self.calls: Counter[str] = Counter()
         # Each engine role's running container: (container ID, start time).
         self.containers: dict[str, tuple[str, str]] = {}
@@ -1068,18 +1069,27 @@ class _Units(Supervisor[SystemdUnit]):
     def unit(self, name: str) -> str:
         return f"{self.host}:narwhal-{self.run_id}-{name}.service"
 
-    def start(self, spec: supervision.ProcessSpec) -> SystemdUnit:
+    def start(self, spec: supervision.ProcessSpec, *, replace: bool = False) -> SystemdUnit:
         unit = self.unit(spec.name)
+        if replace and self.fleet.units.pop(unit, None) is not None:
+            # The stop and the start are one host command: nothing runs in between.
+            self.fleet.calls[f"replace {spec.name}"] += 1
         assert unit not in self.fleet.units, f"{unit} is already loaded"
         nonce, invocation = uuid.uuid4().hex, uuid.uuid4().hex
         self.fleet.units[unit] = (nonce, invocation, 0)
         self.fleet.calls[f"start {spec.name}"] += 1
         self.fleet.argv[spec.name] = list(spec.argv)
+        self.fleet.stop_timeouts[spec.name] = spec.stop_timeout_s
         return self._identity(unit)
+
+    def release(self, recorded: SystemdUnit) -> None:
+        self.fleet.calls[f"release {recorded.unit}"] += 1
 
     def _identity(self, unit: str) -> SystemdUnit:
         nonce, invocation, restarts = self.fleet.units[unit]
-        return SystemdUnit(unit, nonce, invocation, 100 + restarts, 5, "boot", restarts, "/env")
+        return SystemdUnit(
+            unit, nonce, invocation, 100 + restarts, 5, "boot", restarts, f"/runs/{nonce}.env"
+        )
 
     def check(self, recorded: SystemdUnit) -> Observation[SystemdUnit]:
         if recorded.unit not in self.fleet.units:

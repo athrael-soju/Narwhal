@@ -427,13 +427,12 @@ def node_machines(
 
 @dataclass(frozen=True)
 class Engine:
-    """Engine `n` on machine `machine`, the `slot`-th there, with its GPU IDs or None for every
-    GPU of the machine."""
+    """Engine `n` on machine `machine`, the `slot`-th there, with its GPU IDs."""
 
     n: int
     machine: int
     slot: int
-    gpu_ids: tuple[str, ...] | None
+    gpu_ids: tuple[str, ...]
 
 
 def layout(machines: Sequence[Machine], *, node_loss: bool) -> tuple[list[Engine], str]:
@@ -460,11 +459,10 @@ def layout(machines: Sequence[Machine], *, node_loss: bool) -> tuple[list[Engine
         if node_loss and len(machines) >= kubernetes_target.SERVING_ENGINES + 1:
             why += ", so the fleet keeps two engines through the loss of any one node"
     share = min(len(machine.gpus) // per for machine in machines)
-    whole = per == 1 and len({len(machine.gpus) for machine in machines}) == 1
     engines: list[Engine] = []
     for slot in range(per):
         for index, machine in enumerate(machines):
-            ids = None if whole else tuple(machine.gpus[slot * share : (slot + 1) * share])
+            ids = tuple(machine.gpus[slot * share : (slot + 1) * share])
             engines.append(Engine(len(engines) + 1, index, slot, ids))
     return engines, why
 
@@ -879,19 +877,20 @@ def fleet_spec(derived: Derivation, *, engine_key: bool, target: str = "kubernet
     )
     if derived.rdma:
         _transfer_devices(tree, derived)
+    # Each engine's GPU IDs, also when it takes every GPU of its machine, so that the count
+    # prices plan's prefill estimate.
     for engine in engines:
-        if engine.gpu_ids is not None:
-            machine = machines[engine.machine]
-            picks = (
-                "; on a cluster the device plugin picks which, and the IDs set how many"
-                if cluster
-                else ""
-            )
-            tree.launch(
-                f"NARWHAL_NODE_{engine.n}_GPU_IDS",
-                ",".join(engine.gpu_ids),
-                f"discovery: {machine.label} has {len(machine.gpus)} GPUs{picks}",
-            )
+        machine = machines[engine.machine]
+        picks = (
+            "; on a cluster the device plugin picks which, and the IDs set how many"
+            if cluster
+            else ""
+        )
+        tree.launch(
+            f"NARWHAL_NODE_{engine.n}_GPU_IDS",
+            ",".join(engine.gpu_ids),
+            f"discovery: {machine.label} has {len(machine.gpus)} GPUs{picks}",
+        )
     tree.launch("NARWHAL_CONTEXT_LENGTH", derived.context, derived.context_source)
     _run_settings(tree, derived)
     if cluster:

@@ -78,6 +78,8 @@ These fields set the state handoff file, resume at startup and the shutdown drai
 | `recovery.resume`            | `false`             | Applies a compatible state handoff file at startup.                            |
 | `serving.graceful_timeout_s` | `30.0`              | Uvicorn drain interval after `SIGTERM`, in zero or more whole seconds.         |
 
+A supervisor that stops the router must wait out `serving.graceful_timeout_s` before it sends SIGKILL, or the streams still open end without their last frames. `narwhal deploy` gives the router's systemd unit, or its Kubernetes pods, that timeout plus 10 seconds.
+
 With resume off, the router starts with the role split declared in the fleet configuration. With resume on and a compatible state handoff at `recovery.state_path`, the router restores the split from the state handoff, and a saved [engine membership](../http-api/07-Handoff-and-Lifecycle.md#membership-in-the-handoff) at generation 1 or higher replaces the fleet file's engines. With resume on, the router starts an uncontracted development fleet with the declared split when the saved handoff's engines differ from the fleet file's and its `membership` is missing or at generation 0.
 
 Contracted resume and automatic takeover require:

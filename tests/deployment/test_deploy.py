@@ -11,12 +11,13 @@ import sys
 import tempfile
 import time
 import unittest
+import uuid
 from pathlib import Path
 from unittest.mock import patch
 
 import yaml
 
-from narwhal.deployment import deploy, discovery, run_record
+from narwhal.deployment import deploy, discovery, run_record, supervision
 from narwhal.deployment.launch_engine.runtime import digest
 from narwhal.dev import cli
 from narwhal.observability.stack.start import cli as stack_cli
@@ -565,6 +566,22 @@ class DeployTests(unittest.TestCase):
         # router holding the lease, stops it and reads the lease again.
         self.assertEqual(self.fleet.calls["remove the lease"], 0)
         self.assertEqual(self.fleet.calls["read the pair's lease"], 5)
+
+    def test_systemd_lets_a_stopping_router_finish_its_streams(self):
+        code, result = self.deploy("run")
+        self.assertEqual(code, 0, result)
+        # The router's default 30 s graceful timeout and the 10 s stop grace; the sidecars
+        # drain nothing and keep the grace alone.
+        self.assertEqual(self.fleet.stop_timeouts["router"], 40)
+        self.assertEqual(self.fleet.stop_timeouts["sidecar-1"], supervision.STOP_GRACE_SECONDS)
+        # The fleet file the routers load sets the timeout, so the unit follows it.
+        limits = run_record.read(self.run)["stages"]["fleet-limits"]["directory"]
+        fleet = self.run / limits / "fleet.json"
+        document = json.loads(fleet.read_text())
+        self.assertEqual(deploy.Deployment._router_stop_timeout(fleet), 40)
+        document.setdefault("serving", {})["graceful_timeout_s"] = 90.0
+        fleet.write_text(json.dumps(document))
+        self.assertEqual(deploy.Deployment._router_stop_timeout(fleet), 100)
 
     def test_a_changed_profiling_sweep_reaches_the_fleet_the_routers_load(self):
         self.deploy("run")
@@ -1212,6 +1229,25 @@ class WitnessPairTests(unittest.TestCase):
         code, result = self.deploy("run")
         self.assertEqual(code, 0, result)
         self.assertEqual(self.ran(result), {"witness-start"})
+
+    def test_a_witness_replaced_for_a_real_change_stops_and_starts_in_one_command(self):
+        self.deploy("run")
+        starts = self.fleet.calls["start router"]
+        # Another start took the unit's name, so the recorded witness is gone and its stage
+        # starts its own again.
+        unit = next(n for n in self.fleet.units if n.endswith("-witness.service"))
+        _, invocation, restarts = self.fleet.units[unit]
+        self.fleet.units[unit] = (uuid.uuid4().hex, invocation, restarts)
+        code, result = self.deploy("run")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(self.ran(result), {"witness-start"})
+        # The old witness stopped in the command that started the new one, not on its own,
+        # and its record's environment file went after.
+        self.assertEqual(self.fleet.calls["replace witness"], 1)
+        self.assertEqual(self.fleet.calls[f"stop {unit}"], 0)
+        self.assertEqual(self.fleet.calls[f"release {unit}"], 1)
+        # The primary's router kept its unit throughout.
+        self.assertEqual(self.fleet.calls["start router"], starts)
 
     def test_down_stops_the_witness_after_the_routers(self):
         self.deploy("run")

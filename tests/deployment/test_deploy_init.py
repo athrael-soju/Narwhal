@@ -96,7 +96,8 @@ class LayoutTests(unittest.TestCase):
 
     def test_two_hosts_run_one_engine_each_with_every_gpu(self):
         engines, _ = layout([machine("a", 2), machine("b", 2)], node_loss=False)
-        self.assertEqual([e.gpu_ids for e in engines], [None, None])
+        # Each engine names its GPUs, so plan's estimate prices its prefill on all of them.
+        self.assertEqual([e.gpu_ids for e in engines], [("0", "1"), ("0", "1")])
 
     def test_three_nodes_run_one_engine_each_and_survive_a_node_loss(self):
         engines, why = layout([machine(n, 1) for n in "abc"], node_loss=True)

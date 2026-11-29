@@ -149,25 +149,32 @@ TCP_LENGTHS, RDMA_LENGTHS = (256, 4096, 8190), (256, 8192, 16382)
 
 class MeasuredBandTests(unittest.TestCase):
     """Preflight's measured budget on each layout lies between the estimate divided by
-    1 + MARGIN and the estimate, with a 2 s TTFT, 0.1 s margin, 0.05 s overhead and two GPUs
-    an engine."""
+    1 + MARGIN and the estimate, with a 2 s TTFT, 0.1 s margin and 0.05 s overhead: engine
+    pods on Kubernetes nodes with two GPUs an engine, and engines on SSH hosts."""
 
+    NET, HOST = feasibility.NETWORK, feasibility.ONE_HOST
     MEASURED = (
-        ("one node, two engines, ucx_tcp", TCP_LENGTHS, "ucx_tcp", 8192, 1.154),
-        ("two nodes, four engines, ucx_tcp", TCP_LENGTHS, "ucx_tcp", 8192, 1.264),
-        ("two nodes, four engines, ucx_rdma", RDMA_LENGTHS, "ucx_rdma", 16384, 0.829),
-        ("two nodes, two engines, ucx_rdma", RDMA_LENGTHS, "ucx_rdma", 16384, 0.840),
-        ("one node, two engines, ucx_tcp to 16,382", RDMA_LENGTHS, "ucx_tcp", 16384, 1.554),
-        ("two nodes, four engines, ucx_tcp to 4,096", (256, 4096), "ucx_tcp", 16384, 1.135),
-        ("two nodes, four engines, ucx_tcp to 14,394", (256, 8192, 14394), "ucx_tcp", 16384, 1.608),
-        ("two nodes, four engines, ucx_tcp to 16,382", RDMA_LENGTHS, "ucx_tcp", 16384, 1.682),
+        ("pods, one node, two engines, ucx_tcp", TCP_LENGTHS, "ucx_tcp", 2, NET, 8192, 1.154),
+        ("pods, two nodes, four engines, ucx_tcp", TCP_LENGTHS, "ucx_tcp", 2, NET, 8192, 1.264),
+        ("pods, two nodes, four engines, ucx_rdma", RDMA_LENGTHS, "ucx_rdma", 2, NET, 16384, 0.829),
+        ("pods, two nodes, two engines, ucx_rdma", RDMA_LENGTHS, "ucx_rdma", 2, NET, 16384, 0.840),
+        ("pods, one node, ucx_tcp to 16,382", RDMA_LENGTHS, "ucx_tcp", 2, NET, 16384, 1.554),
+        ("pods, two nodes, ucx_tcp to 4,096", (256, 4096), "ucx_tcp", 2, NET, 16384, 1.135),
+        ("pods, two nodes, ucx_tcp to 14,394", (256, 8192, 14394), "ucx_tcp", 2, NET, 16384, 1.608),
+        ("pods, two nodes, ucx_tcp to 16,382", RDMA_LENGTHS, "ucx_tcp", 2, NET, 16384, 1.682),
+        # Host networking: one host's engines cross ucx_tcp far faster than pods do.
+        ("one SSH host, two engines, ucx_tcp", TCP_LENGTHS, "ucx_tcp", 2, HOST, 8192, 0.857),
+        # Each engine takes the four GPUs of its host.
+        ("two SSH hosts, two engines, ucx_rdma", RDMA_LENGTHS, "ucx_rdma", 4, NET, 16384, 0.861),
     )
 
     def test_each_measured_budget_lies_in_the_band(self):
         shape = ModelShape.of(QUALIFIED)
-        for name, lengths, transport, context, measured in self.MEASURED:
+        for name, lengths, transport, gpus, path, context, measured in self.MEASURED:
             with self.subTest(name):
-                found = estimate(shape, Settings(2.0, 0.05, 0.1, lengths, transport, 2, context))
+                found = estimate(
+                    shape, Settings(2.0, 0.05, 0.1, lengths, transport, gpus, context, path)
+                )
                 total = found.terms.total_s
                 self.assertLessEqual(total / (1 + feasibility.MARGIN), measured, found.message)
                 self.assertLessEqual(measured, total, found.message)
@@ -192,6 +199,42 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(found.transport, "ucx_tcp")
         one_host = {**env, "NARWHAL_NODE_2_SSH": "deploy@h1"}
         self.assertEqual(feasibility.settings(one_host).transport, "ucx_tcp")
+
+    def test_only_engines_on_one_ssh_host_take_the_hosts_own_tcp_path(self):
+        env = {
+            "NARWHAL_TTFT_S": "2",
+            "NARWHAL_CALIBRATION_INPUT_TOKENS": "256,8190",
+            "NARWHAL_TRANSFER_TRANSPORT": "ucx_tcp",
+            "NARWHAL_NODE_1_SSH": "deploy@h1",
+            "NARWHAL_NODE_2_SSH": "deploy@h1",
+        }
+        one_host = feasibility.settings(env)
+        self.assertEqual(one_host.path, feasibility.ONE_HOST)
+        self.assertEqual(one_host.transfer(), feasibility.ONE_HOST_TCP)
+        two_hosts = feasibility.settings({**env, "NARWHAL_NODE_2_SSH": "deploy@h2"})
+        self.assertEqual(two_hosts.path, feasibility.NETWORK)
+        self.assertEqual(two_hosts.transfer(), feasibility.TRANSFER["ucx_tcp"])
+        pods = {name.replace("_SSH", "_KUBERNETES_NODE"): value for name, value in env.items()}
+        self.assertEqual(feasibility.settings(pods).path, feasibility.NETWORK)
+        # RDMA has one price on every path.
+        rdma = feasibility.settings({**env, "NARWHAL_TRANSFER_TRANSPORT": "ucx_rdma"})
+        self.assertEqual(rdma.transfer(), feasibility.TRANSFER["ucx_rdma"])
+        shape = ModelShape.of(QUALIFIED)
+        self.assertLess(
+            feasibility.terms(shape, one_host, 8190).deadline_s,
+            feasibility.terms(shape, two_hosts, 8190).deadline_s,
+        )
+
+    def test_the_gpu_ids_init_writes_for_whole_hosts_price_the_prefill(self):
+        env = {
+            "NARWHAL_TTFT_S": "2",
+            "NARWHAL_CALIBRATION_INPUT_TOKENS": "256,16382",
+            "NARWHAL_NODE_1_SSH": "deploy@h1",
+            "NARWHAL_NODE_2_SSH": "deploy@h2",
+        }
+        self.assertEqual(feasibility.settings(env).gpus, 1)
+        written = {**env, "NARWHAL_NODE_1_GPU_IDS": "0,1,2,3", "NARWHAL_NODE_2_GPU_IDS": "0,1,2,3"}
+        self.assertEqual(feasibility.settings(written).gpus, 4)
 
 
 class SshPlanTests(unittest.TestCase):

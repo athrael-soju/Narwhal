@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import re
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -334,6 +334,44 @@ def read(env: Mapping[str, str]) -> dict[str, Any]:
     if not isinstance(found, dict) or set(found) - set(SECTIONS):
         raise ValueError(f"{ENV} must hold the sections {', '.join(SECTIONS)}")
     return found
+
+
+def _option(args: Sequence[str], name: str) -> str | None:
+    """The last value `args` give the narwhal-serve option `name`, as argparse takes it."""
+    found = None
+    for index, argument in enumerate(args):
+        if argument == name and index + 1 < len(args):
+            found = args[index + 1]
+        elif argument.startswith(name + "="):
+            found = argument.split("=", 1)[1]
+    return found
+
+
+def drain_seconds(fleet: Mapping[str, Any], args: Sequence[str] = ()) -> float:
+    """Seconds a stopping router may spend on its requests in flight: its `--shutdown-drain`
+    when `args` set it, and its graceful timeout, `--graceful-timeout` in `args` or else the
+    fleet file's `serving.graceful_timeout_s`, which defaults as `narwhal.config` does.
+
+    `fleet` is the routers' fleet file and `args` the narwhal-serve options a fleet adds. A
+    supervisor gives the router this long, and its stop grace on top, before SIGKILL.
+    """
+    from ..config.model import FleetConfig
+
+    serving = fleet.get("serving")
+    configured = serving.get("graceful_timeout_s") if isinstance(serving, Mapping) else None
+    values = {
+        "--graceful-timeout": _option(args, "--graceful-timeout"),
+        "--shutdown-drain": _option(args, "--shutdown-drain"),
+    }
+    try:
+        graceful = float(
+            values["--graceful-timeout"]
+            or (configured if configured is not None else FleetConfig.graceful_timeout_s)
+        )
+        drain = float(values["--shutdown-drain"] or 0)
+    except (TypeError, ValueError) as error:
+        raise ValueError(f"the router's graceful timeout or shutdown drain: {error}") from None
+    return graceful + drain
 
 
 def problems(env: Mapping[str, str]) -> list[str]:

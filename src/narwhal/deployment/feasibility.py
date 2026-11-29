@@ -8,7 +8,8 @@ lengths, the KV transport and the router overhead:
 - The first-token deadline follows calibration's own rule, `P99_FACTOR` times a decode leg's
   first token plus `CANDIDATE_PAD_S`, plus `firstTokenMarginS`. A decode leg's first token
   waits for the input's KV to arrive, priced as the transport's fixed latency plus the KV's
-  bytes over its rate, `TRANSFER`. The KV counts every layer of the model.
+  bytes over its rate, `TRANSFER`, or `ONE_HOST_TCP` for `ucx_tcp` between engines on one SSH
+  host. The KV counts every layer of the model.
 - The prefill is the input's floating-point operations over `PREFILL_FLOPS_PER_GPU` on each
   of the engine's GPUs: two for each active weight per token, and the causal attention's
   quadratic term.
@@ -39,6 +40,13 @@ TRANSFER: dict[str, tuple[float, float]] = {
     "ucx_tcp": (0.3, 1.6e9),
     "ucx_rdma": (0.05, 10e9),
 }
+# Over ucx_tcp between engines on one SSH host, which run on the host's network rather than a
+# pod network, KV crosses much faster: with two engines on one host at 8,190 tokens, the
+# measured budget came to 0.92 times this estimate, against 0.62 with the pods' figures.
+# Engines on several SSH hosts cross a link this has not measured, so they keep TRANSFER.
+ONE_HOST_TCP = (0.05, 3e9)
+# The network path between the engines: one SSH host's, or a network between pods or hosts.
+ONE_HOST, NETWORK = "one host", "network"
 # Floating-point operations per second of prefill on each GPU: well below the dense 16-bit
 # rate of a current data-centre GPU.
 PREFILL_FLOPS_PER_GPU = 100e12
@@ -139,6 +147,13 @@ class Settings:
     transport: str
     gpus: int
     context: int | None
+    path: str = NETWORK
+
+    def transfer(self) -> tuple[float, float]:
+        """The transport's fixed latency and rate over this network path."""
+        if self.transport == "ucx_tcp" and self.path == ONE_HOST:
+            return ONE_HOST_TCP
+        return TRANSFER[self.transport]
 
 
 @dataclass(frozen=True)
@@ -157,6 +172,7 @@ class Estimate:
             "verdict": self.verdict,
             "tokens": self.terms.tokens,
             "transport": self.settings.transport,
+            "path": self.settings.path,
             "deadline_s": round(self.terms.deadline_s, 6),
             "prefill_s": round(self.terms.prefill_s, 6),
             "overhead_s": round(self.terms.overhead_s, 6),
@@ -168,7 +184,7 @@ class Estimate:
 
 
 def terms(shape: ModelShape, settings: Settings, tokens: int) -> Terms:
-    fixed, rate = TRANSFER[settings.transport]
+    fixed, rate = settings.transfer()
     first_token = fixed + tokens * shape.kv_bytes_per_token / rate
     deadline = P99_FACTOR * first_token + CANDIDATE_PAD_S + settings.margin_s
     return Terms(tokens, deadline, shape.prefill_s(tokens, settings.gpus), settings.overhead_s)
@@ -242,13 +258,15 @@ def _engines(env: Mapping[str, str]) -> list[int]:
 
 def settings(env: Mapping[str, str]) -> Settings:
     """The estimate's inputs from deployment variables that `plan` has already checked: the
-    slowest transport any engine uses, and the fewest GPUs any engine has, one when unknown."""
+    slowest transport any engine uses, the network path between the engines, and the fewest
+    GPUs any engine has, one when unknown."""
     engines = _engines(env)
 
     def value(node: int, field: str) -> str:
         return env.get(f"NARWHAL_NODE_{node}_{field}", env.get(f"NARWHAL_{field}", ""))
 
     hosts = {value(n, "SSH") or value(n, "KUBERNETES_NODE") for n in engines}
+    ssh = bool(engines) and all(value(n, "SSH") for n in engines)
     default = "ucx_rdma" if len(hosts) > 1 else "ucx_tcp"
     transports = {value(n, "TRANSFER_TRANSPORT") or default for n in engines} or {default}
     transport = (
@@ -268,4 +286,5 @@ def settings(env: Mapping[str, str]) -> Settings:
         transport,
         max(1, min(counts, default=1)),
         int(context) if context.isdigit() else None,
+        ONE_HOST if ssh and len(hosts) == 1 else NETWORK,
     )

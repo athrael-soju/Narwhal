@@ -1466,6 +1466,11 @@ class RouterTests(unittest.TestCase):
         del built[files]
         self.assertEqual(sorted(built), [("Service", "routers"), ("StatefulSet", "router")])
         self.assertEqual(sorted(built), sorted(rendered))
+        # The chart's router pods took the kubelet's 30 s grace, no longer than the router's
+        # default graceful timeout, so a stopping router could be killed mid-stream.
+        self.assertEqual(
+            template(built[("StatefulSet", "router")]).pop("terminationGracePeriodSeconds"), 40
+        )
         # The chart's router had no readiness probe; its pod stayed Ready while it was fenced.
         [router] = template(built[("StatefulSet", "router")])["containers"]
         self.assertEqual(
@@ -1490,6 +1495,20 @@ class RouterTests(unittest.TestCase):
         )
         [built_container] = template(router_set())["containers"]
         self.assertEqual(built_container["command"][3], objects.ROUTER_START)
+
+    def test_a_router_pod_outlasts_its_graceful_timeout(self):
+        def grace(fleet: bytes, *args: str) -> int:
+            files = {**ROUTER_FILES, "fleet.json": fleet}
+            settings = router_settings(files=files, args=args)
+            return template(router_set(settings=settings))["terminationGracePeriodSeconds"]
+
+        # The router's default 30 s, then the fleet file's, then a fleet's own option, each
+        # with the 10 s stop grace on top; a longer shutdown drain counts too.
+        self.assertEqual(grace(ROUTER_FILES["fleet.json"]), 40)
+        configured = b'{"model": "m", "serving": {"graceful_timeout_s": 90.0}}'
+        self.assertEqual(grace(configured), 100)
+        self.assertEqual(grace(configured, "--graceful-timeout", "5"), 15)
+        self.assertEqual(grace(configured, "--graceful-timeout=5", "--shutdown-drain", "2.5"), 18)
 
     def test_the_routers_export_the_runs_status(self):
         statefulset = router_set()
