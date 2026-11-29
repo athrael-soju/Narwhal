@@ -1779,6 +1779,20 @@ class RouterTests(unittest.TestCase):
         self.assertEqual(name, objects.ROUTER_ACCOUNT)
         self.assertEqual(objects.ROUTER_LEASE, objects.ROUTER_ACCOUNT)
 
+    def test_the_cold_start_procedure_makes_the_lease_the_routers_cannot_create(self):
+        access = (ROOT / "deploy/helm/narwhal/templates/router-access.yaml").read_text()
+        [verbs] = re.findall(
+            r"resources: \[leases\]\n\s+resourceNames: \[.+\]\n\s+verbs: (.+)", access
+        )
+        self.assertNotIn("create", verbs)
+        # After the documented delete, only a chart upgrade makes the Lease again.
+        guide = (ROOT / "docs/deploy/Kubernetes.md").read_text()
+        [step] = [line for line in guide.splitlines() if "start the pair cold" in line]
+        cold = step[step.index("start the pair cold") :]
+        self.assertLess(
+            cold.index("delete the router claims and the Lease"), cold.index("helm upgrade")
+        )
+
     def test_router_0_claims_the_lease_first_until_it_holds_a_handoff(self):
         [container] = template(router_set())["containers"]
         self.assertEqual(container["workingDir"], "/narwhal-router")
