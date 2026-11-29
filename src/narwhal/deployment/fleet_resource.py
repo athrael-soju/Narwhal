@@ -1952,7 +1952,11 @@ SHARED_FIELDS = {
     "RDMA_ROCE_MODE": "spec.engines.rdma.roceMode",
     **{name: f"spec.engines.ports.{field}" for field, name in PORT_FIELDS},
 }
-_VARIABLE = re.compile(r"\bNARWHAL_(?:NODE_([1-9][0-9]*)_)?([A-Z][A-Z0-9_]*[A-Z0-9])\b")
+# A variable the message already names as a launch entry stays as it is.
+_VARIABLE = re.compile(
+    r"(?<!spec\.engines\.launch entry )"
+    r"\bNARWHAL_(?:NODE_([1-9][0-9]*)_)?([A-Z][A-Z0-9_]*[A-Z0-9])\b"
+)
 # `NARWHAL_X or NARWHAL_NODE_<n>_X`, as a message on SSH hosts names an input of one engine.
 _EITHER = re.compile(r"\bNARWHAL_([A-Z][A-Z0-9_]*[A-Z0-9]) or NARWHAL_NODE_([1-9][0-9]*)_\1\b")
 

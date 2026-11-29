@@ -228,6 +228,17 @@ class Names(unittest.TestCase):
         )
 
 
+class FleetTerms(unittest.TestCase):
+    def test_a_variable_becomes_its_field_once(self):
+        self.assertEqual(
+            fleet_resource.fleet_terms("set NARWHAL_TRANSFER_DEVICES"),
+            "set the spec.engines.launch entry NARWHAL_TRANSFER_DEVICES",
+        )
+        # A placeholder message already names the entry.
+        named = "spec.engines.launch entry NARWHAL_TRANSFER_DEVICES still holds CHANGE-ME"
+        self.assertEqual(fleet_resource.fleet_terms(named), named)
+
+
 class Bounds(unittest.TestCase):
     """Unbounded input would let a fleet grow without limit and push a CEL rule over the API
     server's cost budget, which refuses the CRD."""

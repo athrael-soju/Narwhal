@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -13,9 +15,13 @@ from typing import Any
 
 from narwhal.contracts import ContractVersionError
 from narwhal.deployment import deploy, run_record
+from narwhal.deployment.attestation_contract.document import planned_launch
 from narwhal.deployment.deploy_graph import CAPABILITIES, DEPLOY_GRAPH
+from narwhal.deployment.discovery import build_records, derive_hosts
+from narwhal.deployment.engine_launch import selected_launch
 from narwhal.deployment.graph import INPUT, LIVE, PRODUCT, Fact, Rerun, Scope, Stage, StageGraph
 from narwhal.deployment.kubernetes_graph import KUBERNETES_GRAPH
+from narwhal.deployment.launch_engine.plan import load, prepare
 from narwhal.deployment.runner import (
     Adoptable,
     Input,
@@ -24,6 +30,9 @@ from narwhal.deployment.runner import (
     StageContext,
     StaticTopology,
 )
+from narwhal.engines.attestation import launch_digest
+from tests.deployment.fixtures import launcher_inputs
+from tests.deployment.test_discovery import environment, observation
 
 ENGINES = ("engine-1", "engine-2")
 EDGES = ("e1-to-e2", "e2-to-e1")
@@ -533,6 +542,81 @@ class StructureTests(unittest.TestCase):
             self.assertNotIn("profile", rig.calls)
             self.assertEqual(rig.calls["discover"], 1)
         self.assertTrue(KUBERNETES_GRAPH.facts["cluster"].per_run)
+
+
+def prepared_launch(root: Path, run: str, **settings: str) -> tuple[str, str]:
+    """Discover engine-1 into run directory `run` and prepare its launch, as `discover` and
+    `engine-prepare` do in each new run; return the container name and attested binding."""
+    env = {**environment(Path("/synthetic")), **settings}
+    observations = {}
+    for node in (1, 2):
+        observed = observation(runtime="cuda", address=f"10.0.0.{node}")
+        observed.update(
+            packages={"vllm": "0.29.0+test", "nixl": "1.0.0", "torch": "2.12.0"},
+            gpus=[
+                {"id": str(i), "name": "test GPU", "uuid": f"GPU-{i}", "device": f"/dev/nvidia{i}"}
+                for i in range(8)
+            ],
+            common_devices=["/dev/nvidiactl"],
+        )
+        observations[f"engine-{node}"] = observed
+    inspection = Path("/state/runs") / run / "stages/discover/attempt-1/inspection"
+    _, launches, _, _ = build_records(derive_hosts(env), env, observations, inspection)
+    record = selected_launch(launches, "engine-1", {"NARWHAL_FABRIC_INTERFACE": "fabric0"})
+    folder = root / run
+    folder.mkdir(parents=True)
+    _, launch_env = launcher_inputs(folder)
+    source = folder / "engine-launch.engine-1.json"
+    source.write_text(json.dumps(record, indent=2))
+    with contextlib.redirect_stdout(io.StringIO()):
+        prepare(folder / "launch", {**launch_env, "NARWHAL_ENGINE_LAUNCH_CONFIG": str(source)})
+    plan = load(folder / "launch")
+    contract = {"engine_version": "0.29.0+test", "image_digest": "sha256:" + "a" * 64}
+    return plan["name"], launch_digest(contract, planned_launch(plan, contract["image_digest"]))
+
+
+class PreparedLaunchTests(unittest.TestCase):
+    """Reuse decided on the bindings two real discover and prepare passes attest."""
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        (self.root / "runs").mkdir(mode=0o700)
+        self.rig = Rig(self.root / "runs")
+        self.first = prepared_launch(self.root / "launches", "uid-1")
+        self.rig.binding["engine-1"] = self.first[1]
+        self.rig.run("first")
+        self.rig.calls.clear()
+
+    def test_preparing_an_unchanged_fleet_again_reuses_its_evidence(self):
+        name, binding = prepared_launch(self.root / "launches", "uid-2")
+        # Each prepare names its own container, and both attest one launch.
+        self.assertNotEqual(name, self.first[0])
+        self.rig.binding["engine-1"] = binding
+        found = decisions(self.rig.run("second", reuse_from="first"))
+        for stage in ("profile", "calibrate"):
+            self.assertFalse(found[stage].ran, stage)
+            self.assertNotIn(stage, self.rig.calls)
+
+    def test_a_changed_launch_setting_refuses_reuse(self):
+        _, binding = prepared_launch(self.root / "launches", "uid-2", NARWHAL_MAX_SEQUENCES="16")
+        self.assertNotEqual(binding, self.first[1])
+        self.rig.binding["engine-1"] = binding
+        found = decisions(self.rig.run("second", reuse_from="first"))
+        record = run_record.read(self.root / "runs/second")
+        for stage in ("profile", "calibrate"):
+            self.assertTrue(found[stage].ran, stage)
+            # The record says why reuse failed, for `status` and the fleet's condition.
+            self.assertIn(
+                f"reuse of run {record_id(self.root / 'runs/first')} blocked: "
+                "binding[engine-1] differs",
+                record["stages"][stage]["reasons"],
+            )
+
+
+def record_id(directory: Path) -> str:
+    return str(run_record.read(directory)["run_id"])
 
 
 class RecordTests(unittest.TestCase):

@@ -8,7 +8,7 @@ This page deploys engine pods on two or more GPU nodes, sending KV between nodes
 
 The cluster admin provides the nodes, with a GPU device plugin and an RDMA device plugin on each, a ReadWriteMany storage class, a PersistentVolumeClaim for the checkpoint, a network plugin that enforces NetworkPolicy and the images, each pinned by digest. On each node the RDMA resource must hold only the HCA the engines send KV through, and the engine pods and the fabric Jobs must be able to hold it at once: [An RDMA resource from the generic device plugin](../Kubernetes.md#an-rdma-resource-from-the-generic-device-plugin) gives a plugin configuration that does this, and [Cluster requirements](../Kubernetes.md#cluster-requirements) the rest.
 
-With two engines on a node, as `init` writes for nodes with two GPUs or more, each node also needs readable HCA port counters: `cat /sys/class/infiniband/<hca>/ports/<port>/counters/port_xmit_data` must print a number on the node. Those engines reach each other only through the HCA, and preflight reads the counter to check that their KV crossed it. A node that runs as a container on a shared kernel lists its HCAs without counters. `discover` refuses such a fleet and names the port, so on those nodes send KV over `ucx_tcp`, or run one engine on each node. The workstation needs `kubectl`, `helm`, cosign v3 and the `narwhal-inference` package:
+With two engines on a node, as `init` writes for nodes with two GPUs or more, each node also needs readable HCA port counters: `cat /sys/class/infiniband/<hca>/ports/<port>/counters/port_xmit_data` must print a number on the node. Those engines reach each other only through the HCA, and preflight reads the counter to check that their KV crossed it. A node that runs as a container on a shared kernel lists its HCAs without counters. `discover` refuses such a fleet and names the port, so on those nodes [send KV over `ucx_tcp`](#sending-kv-over-ucx_tcp), or run one engine on each node. The workstation needs `kubectl`, `helm`, cosign v3 and the `narwhal-inference` package:
 
 ```bash
 python3 -m venv .venv && . .venv/bin/activate
@@ -38,6 +38,18 @@ The routers need one prefill and one decode engine, so the fleet serves while tw
 `init` also writes `config/helm/fleet-secrets.yaml` at mode 0600: a Secret `router-token-v1` with a new control token and, with `--engine-key`, a Secret `engine-key-v1` with a new engine API key, which the fleet names. It prints neither. Without `--engine-key` the engines run without an API key.
 
 To read the whole file before you run `init`, or to write it by hand, start from the reference layout [`deploy/layouts/kubernetes-two-nodes`](https://github.com/athrael-soju/Narwhal/tree/main/deploy/layouts/kubernetes-two-nodes). Its `fleet.yaml` is the file `init --engine-key` writes for two nodes with two GPUs and an RDMA resource each: four engines, two on each node, so the fleet serves through the loss of either. Each value that names your site, such as the nodes' names, their GPU and RDMA resources and the namespace, is left as `CHANGE-ME`, and its `values.yaml` holds the chart values of [Installing the charts](#installing-the-charts). Copy the fleet to `config/helm/fleet.yaml`, and create the Secrets it names yourself: `router-token-v1` with key `token` and `engine-key-v1` with key `key`, each holding 32 random bytes in hex.
+
+### Sending KV over ucx_tcp
+
+Add `--transport ucx_tcp` to send KV over TCP instead. `init` then writes no RDMA resource, `rdma` blocks or transfer device entries, and caps the context at 8,192 tokens with calibration lengths `[256, 4096, 8190]`, as on [one node](Kubernetes-One-Node.md). To change a file `init` already wrote for RDMA, set `NARWHAL_TRANSFER_TRANSPORT` to `ucx_tcp` and delete `engines.resources.rdma`, each node's `rdma` block and the `NARWHAL_TRANSFER_NET_DEVICES` and `NARWHAL_TRANSFER_DEVICES` entries; then run `plan --model` and follow its calibration advice.
+
+That file keeps the context at 16,384 tokens and the calibration lengths at `[256, 8192, 16382]`, which can be too long for TCP. With a small model, two GPUs for each engine and a 2 s TTFT target, `plan` warned:
+
+```text
+narwhal: deploy plan: warning: the first-token budget may not fit slo.ttft_s 2.000s: the estimate first-token deadline 1.948s + prefill of 16382 tokens 0.196s + router overhead 0.050s = 2.194s is within its 25% margin of it. The longest calibration length the estimate fits is 14394; end spec.calibration.inputTokens there, or raise spec.slo.ttftS
+```
+
+At the 8,190 tokens `--transport ucx_tcp` writes, it estimated 1.419 s.
 
 ## Setting the placeholders
 

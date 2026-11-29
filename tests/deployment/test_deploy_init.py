@@ -168,7 +168,9 @@ def hca(device: str, *, link: str = "InfiniBand", state: str = "4: ACTIVE", verb
 class SshDerivationTests(unittest.TestCase):
     """The SSH target's derivation; its fleet file follows the fleet spec's ssh section."""
 
-    def derive(self, observations: dict[str, dict]) -> deploy_init.Derivation:
+    def derive(
+        self, observations: dict[str, dict], transport: str | None = None
+    ) -> deploy_init.Derivation:
         def inspect(env: dict, hosts: list[Host], model: str | None, logs: Path) -> dict:
             return {host.id: observations[env[host.ssh_env]] for host in hosts}
 
@@ -176,7 +178,11 @@ class SshDerivationTests(unittest.TestCase):
         known.write_text("h1 ssh-ed25519 AAAA\n")
         with patch.object(deploy_init, "inspect_hosts", inspect):
             return deploy_init.derive_ssh(
-                list(observations), None, Path("logs"), known_hosts=str(known)
+                list(observations),
+                None,
+                Path("logs"),
+                known_hosts=str(known),
+                transport=transport,
             )
 
     def test_two_hosts_send_kv_over_the_active_hca_with_its_interface(self):
@@ -208,6 +214,23 @@ class SshDerivationTests(unittest.TestCase):
         self.assertEqual(derived.transport, "ucx_tcp")
         self.assertEqual(derived.context, 8192)
         self.assertTrue(any("node-2 has no ACTIVE HCA port" in note for note in derived.notes))
+
+    def test_transport_replaces_the_layouts_own(self):
+        both = {
+            "deploy@h1": observation([hca("mlx5_0")]),
+            "deploy@h2": observation([hca("mlx5_0")]),
+        }
+        derived = self.derive(both, transport="ucx_tcp")
+        self.assertEqual((derived.transport, derived.context), ("ucx_tcp", 8192))
+        self.assertEqual(derived.transport_source, "--transport")
+        self.assertEqual([m.hca for m in derived.machines], [None, None])
+        one = self.derive({"deploy@h1": observation([hca("mlx5_0")])}, transport="ucx_rdma")
+        self.assertEqual(one.transport, "ucx_rdma")
+        with self.assertRaisesRegex(ValueError, "--transport ucx_rdma: node-2 has no ACTIVE HCA"):
+            self.derive(
+                {"deploy@h1": observation([hca("mlx5_0")]), "deploy@h2": observation()},
+                transport="ucx_rdma",
+            )
 
     def test_a_host_without_gpus_is_named(self):
         missing = {**observation(), "gpus": [], "gpu_error": "Inspection failed: nvidia-smi"}
@@ -331,6 +354,24 @@ class InitTests(InitRig):
         code, result, err = self.plan_file(self.filled(document))
         self.assertEqual(code, 0, (result, err))
         self.assertFalse([note for note in result["data"]["notes"] if "node loss" in note])
+
+    def test_two_nodes_over_tcp_name_no_rdma_field_and_plan_passes(self):
+        nodes = [node(NODES["engine-1"], 2, rdma=4), node(NODES["engine-2"], 2, rdma=4)]
+        out, document, stdout = self.layout(nodes, "--transport", "ucx_tcp")
+        spec = document["spec"]
+        self.assertEqual(len(spec["engines"]["nodes"]), 4)
+        self.assertEqual(spec["engines"]["resources"], {"gpu": GPU})
+        self.assertFalse([n for n in spec["engines"]["nodes"] if "rdma" in n])
+        launch = {entry["name"]: entry["value"] for entry in spec["engines"]["launch"]}
+        self.assertEqual(launch["NARWHAL_TRANSFER_TRANSPORT"], "ucx_tcp")
+        self.assertNotIn("NARWHAL_TRANSFER_NET_DEVICES", launch)
+        self.assertNotIn("NARWHAL_TRANSFER_DEVICES", launch)
+        self.assertEqual(launch["NARWHAL_CONTEXT_LENGTH"], "8192")
+        self.assertEqual(spec["calibration"]["inputTokens"], [256, 4096, 8190])
+        self.assertIn('NARWHAL_TRANSFER_TRANSPORT: "ucx_tcp", from --transport', stdout)
+        self.assertNotIn("rdma", out.read_text().replace("ucx_rdma", ""))
+        code, result, err = self.plan_file(self.filled(document))
+        self.assertEqual(code, 0, (result, err))
 
     def test_plan_refuses_each_placeholder_by_its_field(self):
         out, document, _ = self.layout([node(NODES["engine-1"], 2)])

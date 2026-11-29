@@ -411,6 +411,10 @@ def build_records(
                 "inspection": str(out / f"{role}.json"),
                 "policy": "workstation .env and documented discovery defaults",
             }
+            # The record names its inspection file relative to the discovery output's parent,
+            # such as the discover attempt: a path that names the run would change the record's
+            # digest, and so the attested launch, in every new run of an unchanged fleet.
+            inspected = f"{out.name}/{role}.json"
             launches[role] = {
                 "accelerator": product,
                 "gpu_ids": ids,
@@ -422,10 +426,10 @@ def build_records(
                 "network_mode": "host",
                 "transfer": {"transport": transport, "net_devices": net, "devices": devices},
                 "sources": {
-                    "allocation": sources[role]["inspection"],
-                    "devices": sources[role]["inspection"],
+                    "allocation": inspected,
+                    "devices": inspected,
                     "transfer": sources[role]["policy"],
-                    "runtime": sources[role]["inspection"],
+                    "runtime": inspected,
                 },
                 "runtime": runtime,
             }
