@@ -65,6 +65,7 @@ from . import (
     kubernetes_export,
     kubernetes_fleet,
     placeholders,
+    release_manifest,
     run_record,
 )
 from . import kubernetes_target as target
@@ -123,6 +124,7 @@ DEFAULT_STATE_CLAIM = "narwhal-state"
 _ENGINE_ACCOUNT = "narwhal-engine"
 # The controller's own image, which the chart pins; inputs() checks only its form.
 _NARWHAL_IMAGE = "narwhal@sha256:" + "0" * 64
+_HOST_IMAGE = "narwhal-host@sha256:" + "0" * 64
 _PLACEHOLDER_UID = "00000000-0000-4000-8000-000000000000"
 
 # The export Jobs, which the controller makes on request.
@@ -439,7 +441,7 @@ def build(env: Mapping[str, str], *, until: str | None = None) -> Built:
     images: dict[str, Any] = {}
     for key, name in (
         ("haproxy", HAPROXY_IMAGE_ENV),
-        ("fabric", FABRIC_IMAGE_ENV),
+        ("host", FABRIC_IMAGE_ENV),
     ):
         _put(images, key, env.get(name))
     model: dict[str, Any] = {}
@@ -676,6 +678,9 @@ def fleet_env(
     found = fleet_resource.spec_env(stored, state_claim=claim, policy=policy)
     found[target.ENGINE_ACCOUNT] = _ENGINE_ACCOUNT
     found[SIDECAR_IMAGE_ENV] = _NARWHAL_IMAGE
+    # The chart's images.haproxy and images.host stand in for those the fleet leaves out.
+    found.setdefault(HAPROXY_IMAGE_ENV, release_manifest.HAPROXY_IMAGE)
+    found.setdefault(FABRIC_IMAGE_ENV, _HOST_IMAGE)
     return found
 
 

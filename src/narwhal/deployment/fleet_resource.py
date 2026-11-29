@@ -638,10 +638,6 @@ _NODE = _object(
 # The digest forms an SSH host's engine image may take: an image ID, or a registry digest. A
 # cluster pulls the image, so it needs a registry digest.
 _ENGINE_IMAGE = r"^(sha256:[0-9a-f]{64}|[^\s@\x00-\x1f\x7f-\x9f]+@sha256:[0-9a-f]{64})$"
-# The HAProxy image the shipped configuration is checked with, by takeover_check.
-HAPROXY_IMAGE = (
-    "haproxy:3.4-alpine@sha256:8aa6458a9d22a8364a2d2ee9ce93de0cc4a2789e3cf63f0b44adc972863724d7"
-)
 GPU_RESOURCE = "nvidia.com/gpu"
 
 _ENGINES = _object(
@@ -747,23 +743,41 @@ _ENGINES = _object(
 )
 
 _IMAGES = _object(
-    "The third-party images the fleet runs besides the engine's. The routers, gate Jobs and "
-    "attestation sidecars run the controller's own image on Kubernetes, which the narwhal "
-    "chart's images.narwhal pins",
+    "The images the fleet runs besides the engine's, each in place of the release's. The "
+    "routers, gate Jobs and attestation sidecars run the controller's own image on Kubernetes, "
+    "which the narwhal chart's images.narwhal pins",
     {
         "haproxy": _string(
-            "The HAProxy image of a router pair, by registry digest, or on SSH hosts by image ID",
+            "The HAProxy image of a router pair, by registry digest, or on SSH hosts by image ID. "
+            "On Kubernetes the narwhal chart's images.haproxy by default; on SSH hosts the "
+            "release manifest's, or this build's own pin without spec.release",
             512,
             pattern=_ENGINE_IMAGE,
-            default=HAPROXY_IMAGE,
         ),
-        "fabric": _string(
-            "The image the fabric Jobs run iperf3 and ib_write_bw from, by registry digest",
+        "host": _string(
+            "The narwhal-host image, by registry digest, which the fabric Jobs run iperf3 and "
+            "ib_write_bw from. The narwhal chart's images.host by default",
             512,
             pattern=_DIGEST,
         ),
     },
     default={},
+)
+
+_RELEASE = _object(
+    "The Narwhal release the fleet deploys: narwhal deploy reads its release manifest, from "
+    "--release-manifest or the GitHub release, and refuses one whose SHA-256 differs",
+    {
+        "version": _string(
+            "The release, MAJOR.MINOR.PATCH",
+            32,
+            pattern=r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$",
+        ),
+        "manifestSha256": _string(
+            "The SHA-256 of the release's narwhal-release-manifest.json", 64, pattern=_SHA256
+        ),
+    },
+    required=["version", "manifestSha256"],
 )
 
 _SLO = _object(
@@ -1214,20 +1228,18 @@ LOCAL_SPEC = _object(
 KUBERNETES_REQUIRED = (
     ("has(self.engines.modelVolume)", "spec.engines.modelVolume is required on Kubernetes"),
     ("has(self.controlTokenSecret)", "spec.controlTokenSecret is required on Kubernetes"),
-    ("has(self.images.fabric)", "spec.images.fabric is required on Kubernetes"),
     (
         "!self.engines.image.startsWith('sha256:')",
         "a cluster pulls spec.engines.image, so name it by registry digest, not image ID",
     ),
     (
-        "!self.images.haproxy.startsWith('sha256:')",
+        "!has(self.images.haproxy) || !self.images.haproxy.startsWith('sha256:')",
         "a cluster pulls spec.images.haproxy, so name it by registry digest, not image ID",
     ),
 )
 # The fields the rules above require on Kubernetes, and every engine's interface unless
 # engines.fabricInterface gives it.
 KUBERNETES_REQUIRED_FIELDS = (
-    "spec.images.fabric",
     "spec.engines.modelVolume",
     "spec.controlTokenSecret",
 )
@@ -1239,7 +1251,7 @@ TARGET_ONLY = {
     "spec.engines.resources": "Kubernetes",
     "spec.engines.apiKeySecret": "Kubernetes",
     "spec.engines.model.fetch.tokenSecret": "Kubernetes",
-    "spec.images.fabric": "Kubernetes",
+    "spec.images.host": "Kubernetes",
     "spec.routers": "Kubernetes",
     "spec.controlTokenSecret": "Kubernetes",
     "spec.haproxy": "Kubernetes",
@@ -1251,6 +1263,7 @@ TARGET_ONLY = {
 _SPEC = _object(
     "The deployment inputs of the fleet",
     {
+        "release": _RELEASE,
         "images": _IMAGES,
         "engines": _ENGINES,
         "slo": _SLO,
@@ -1959,7 +1972,7 @@ def spec_env(
 
     images = _block(spec, "images")
     _set(env, HAPROXY_IMAGE_ENV, images, "haproxy")
-    _set(env, FABRIC_IMAGE_ENV, images, "fabric")
+    _set(env, FABRIC_IMAGE_ENV, images, "host")
 
     _set(env, "NARWHAL_ENGINE_IMAGE", engines, "image")
     model = _block(engines, "model")

@@ -21,7 +21,7 @@ from unittest.mock import patch
 import yaml
 
 from narwhal.backends import load as load_backend
-from narwhal.deployment import direct_engine_set, fleet_resource
+from narwhal.deployment import direct_engine_set, fleet_resource, release_manifest
 from narwhal.deployment import kubernetes_objects as objects
 from narwhal.deployment.direct_start import DirectEngine
 from narwhal.deployment.fleet_resource import VolumePolicy
@@ -479,6 +479,9 @@ class ChartTests(Rendering, unittest.TestCase):
                 "keyCheckPeriodSeconds": 900,
                 # Export Jobs run the controller's own image, user and group.
                 "image": values["images"]["narwhal"],
+                # The release's images for a fleet that names none.
+                "hostImage": values["images"].get("host", ""),
+                "haproxyImage": values["images"].get("haproxy", release_manifest.HAPROXY_IMAGE),
                 "runAsUser": 10001,
                 "runAsGroup": 10001,
                 "fleet": "fleet",
@@ -498,6 +501,7 @@ class ChartTests(Rendering, unittest.TestCase):
         )
         default = json.loads(self.find("ConfigMap", CONTROLLER)["data"]["controller.json"])
         self.assertEqual(VolumePolicy.from_values(default), VolumePolicy())
+
         [deployment] = [
             d
             for d in documents
@@ -518,6 +522,31 @@ class ChartTests(Rendering, unittest.TestCase):
             return document["spec"]["template"]["metadata"]["annotations"][annotation]
 
         self.assertNotEqual(digest(deployment), digest(self.find("Deployment", CONTROLLER)))
+
+    def test_the_monitoring_images_default_to_the_release_s(self):
+        values = copy.deepcopy(self.values)
+        values["images"].pop("haproxy", None)
+        values["monitoring"]["prometheus"].pop("image")
+        values["monitoring"]["grafana"].pop("image")
+        images = {
+            d["metadata"]["name"]: d["spec"]["template"]["spec"]["containers"][0]["image"]
+            for d in self.render(values)
+            if d["kind"] == "Deployment" and d["metadata"]["name"] in ("prometheus", "grafana")
+        }
+        self.assertEqual(
+            images,
+            {
+                "prometheus": release_manifest.UPSTREAM["prometheus"],
+                "grafana": release_manifest.UPSTREAM["grafana"],
+            },
+        )
+        [config] = [
+            d
+            for d in self.render(values)
+            if d["kind"] == "ConfigMap" and d["metadata"]["name"] == CONTROLLER
+        ]
+        settings = json.loads(config["data"]["controller.json"])
+        self.assertEqual(settings["haproxyImage"], release_manifest.HAPROXY_IMAGE)
 
     def test_the_deployment_status_names_the_fleet_label_of_its_series(self):
         # The controller names the fleet in the status the routers export by the label the
@@ -1200,7 +1229,7 @@ class ChartTests(Rendering, unittest.TestCase):
         self.assertNotIn("grafana", claims)
         source = (OBSERVABILITY / "grafana-narwhal.json").read_text()
         cases = {
-            "image": ("prometheus", "image", None),
+            "image": ("prometheus", "image", ""),
             "dashboard": ("grafana", "dashboard", None),
             "admin": ("grafana", "admin", None),
             "unrendered placeholders": ("grafana", "dashboard", source),
@@ -1211,7 +1240,7 @@ class ChartTests(Rendering, unittest.TestCase):
             with self.subTest(message):
                 values = copy.deepcopy(self.values)
                 if value is None:
-                    del values["monitoring"][part][field]
+                    values["monitoring"][part].pop(field)
                 else:
                     values["monitoring"][part][field] = value
                 result = self.helm(values)
@@ -1578,7 +1607,7 @@ class ClusterMonitoringTests(Rendering, unittest.TestCase):
         self.assertIn(("ConfigMap", "fleet-dashboard"), kinds)
         self.assertNotIn(("Deployment", "grafana"), kinds)
         self.assertFalse({kind for kind, _ in kinds} & set(OPERATOR_KINDS))
-        del values["monitoring"]["prometheus"]["image"]
+        values["monitoring"]["prometheus"]["image"] = ""
         self.assertNotEqual(self.helm(values).returncode, 0)
         # The dashboard is required in either mode, and labels are Kubernetes labels.
         cases = {

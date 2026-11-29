@@ -105,10 +105,13 @@ class DocFleetExampleTests(unittest.TestCase):
         # A fleet file for this workstation holds spec.local, which the CRD does not hold.
         cls.local_spec = dict(crd_schema._json_schema(copy.deepcopy(fleet_resource.LOCAL_SPEC)))
         cls.values = json.loads(crd_schema.chart_values_schema())
-        # The pages install the released chart, whose default images.narwhal the release stamps.
+        # The pages install the released chart, whose image defaults the release stamps.
         released = release_artifacts.stamp_values(
             (ROOT / "deploy/helm/narwhal/values.yaml").read_text(),
-            "ghcr.io/athrael-soju/narwhal@sha256:" + "0" * 64,
+            {
+                ("images", "narwhal"): "ghcr.io/athrael-soju/narwhal@sha256:" + "0" * 64,
+                ("images", "host"): "ghcr.io/athrael-soju/narwhal-host@sha256:" + "0" * 64,
+            },
         )
         cls.defaults = yaml.safe_load(released)
         engines = cls.spec["properties"]["engines"]

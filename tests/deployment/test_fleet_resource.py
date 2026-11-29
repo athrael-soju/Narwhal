@@ -11,7 +11,13 @@ from pathlib import Path
 
 import yaml
 
-from narwhal.deployment import discovery, fleet_resource, kubernetes_target, stages
+from narwhal.deployment import (
+    discovery,
+    fleet_resource,
+    kubernetes_target,
+    release_manifest,
+    stages,
+)
 from narwhal.deployment.deploy import InputError
 from narwhal.deployment.fleet_resource import (
     GROUP,
@@ -470,6 +476,9 @@ class Rules(unittest.TestCase):
         witness = fleet_fixtures.full_fleet()
         witness["spec"]["ssh"]["lease"] = {"kind": "witness", "witnessHost": "node-2"}
         documents.append(witness)
+        released = fleet_fixtures.full_fleet()
+        released["spec"]["release"] = {"version": "1.2.3", "manifestSha256": "a" * 64}
+        documents.append(released)
         checked = set()
         for document in documents:
             for path, value in strings(document["spec"], "spec"):
@@ -760,7 +769,6 @@ class Variables(unittest.TestCase):
             policy=POLICY,
         )
         defaults = {
-            fleet_resource.HAPROXY_IMAGE_ENV: fleet_resource.HAPROXY_IMAGE,
             "NARWHAL_FIRST_TOKEN_MARGIN_S": "0.1",
             "NARWHAL_PROFILE_PREFILL_LENS": "1024,1300,2300,4096,4300,8192,8300,12300",
             "NARWHAL_PROFILE_DECODE_INPUT_LENS": "512,4096,8192",
@@ -791,7 +799,58 @@ SETTINGS = {
     "stateClaim": CLAIM,
     "engineServiceAccount": kubernetes_cluster.ENGINE_ACCOUNT,
     "image": kubernetes_cluster.NARWHAL_IMAGE,
+    "hostImage": kubernetes_cluster.FABRIC_IMAGE,
+    "haproxyImage": "registry.example/chart-haproxy@sha256:" + "d" * 64,
 }
+
+
+class ChartImageTests(unittest.TestCase):
+    """The chart's images.host and images.haproxy stand in for a fleet that names neither."""
+
+    def env(self, images: dict | None, settings: dict = SETTINGS) -> dict[str, str]:
+        def change(document: dict) -> None:
+            document["spec"].pop("images", None)
+            if images is not None:
+                document["spec"]["images"] = images
+
+        return kubernetes_target.settings_env(fleet_fixtures.changed(change), settings)
+
+    def test_a_fleet_without_images_runs_the_chart_s(self) -> None:
+        env = self.env(None)
+        self.assertEqual(env[fleet_resource.FABRIC_IMAGE_ENV], SETTINGS["hostImage"])
+        self.assertEqual(env[fleet_resource.HAPROXY_IMAGE_ENV], SETTINGS["haproxyImage"])
+
+    def test_the_fleet_s_own_images_win(self) -> None:
+        env = self.env(
+            {"host": fleet_fixtures.FABRIC_IMAGE, "haproxy": fleet_fixtures.HAPROXY_IMAGE}
+        )
+        self.assertEqual(env[fleet_resource.FABRIC_IMAGE_ENV], fleet_fixtures.FABRIC_IMAGE)
+        self.assertEqual(env[fleet_resource.HAPROXY_IMAGE_ENV], fleet_fixtures.HAPROXY_IMAGE)
+
+    def test_the_controller_refuses_chart_images_not_by_digest(self) -> None:
+        from narwhal.deployment.kubernetes_controller import Settings
+
+        values = {**SETTINGS, "admissionPolicy": "fleet-narwhal"}
+        self.assertEqual(Settings.of(values).values["hostImage"], SETTINGS["hostImage"])
+        self.assertEqual(Settings.of({**values, "hostImage": ""}).values["hostImage"], "")
+        for name in ("hostImage", "haproxyImage"):
+            with self.subTest(name), self.assertRaisesRegex(ValueError, f"{name} must name"):
+                Settings.of({**values, name: "haproxy:3.4-alpine"})
+
+    def test_without_a_chart_host_image_the_fleet_is_refused(self) -> None:
+        settings = {k: v for k, v in SETTINGS.items() if k not in ("hostImage", "haproxyImage")}
+        env = self.env(None, settings)
+        # HAProxy falls back to this build's own pin; the narwhal-host image has none.
+        self.assertEqual(env[fleet_resource.HAPROXY_IMAGE_ENV], release_manifest.HAPROXY_IMAGE)
+        self.assertNotIn(fleet_resource.FABRIC_IMAGE_ENV, env)
+        with self.assertRaises(InputError) as caught:
+            kubernetes_target.inputs(env, policy=POLICY)
+        self.assertIn(
+            f"set {fleet_resource.FABRIC_IMAGE_ENV} to the narwhal-host image by registry digest",
+            caught.exception.problems,
+        )
+
+
 # Optional fields a rule of the schema sets only together.
 TOGETHER = {
     "spec.engines.model.file": ("spec.engines.model.fileSha256",),

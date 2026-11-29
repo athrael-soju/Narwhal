@@ -25,6 +25,7 @@ from narwhal.deployment import (
     fleet_resource,
     fleet_spec,
     kubernetes_cli,
+    release_manifest,
     router_settings,
 )
 from narwhal.deployment.deploy import InputError
@@ -33,7 +34,7 @@ from narwhal.deployment.hosts import write_private
 from narwhal.dev import cli
 from narwhal.serving.control_token import ROUTER_TOKEN_ENV
 from tests import CONTROL_TOKEN
-from tests.deployment import fleet_files, fleet_fixtures
+from tests.deployment import fleet_files, fleet_fixtures, test_release_manifest
 from tests.deployment.deploy_hosts import environment
 
 
@@ -244,6 +245,69 @@ class Files(unittest.TestCase):
     def test_the_file_loads_to_the_variables_of_the_env(self):
         loaded = fleet_spec.load(self.path, target="ssh")
         self.assertEqual(loaded.env, self.env)
+
+    def release(self) -> tuple[dict, Path, bytes]:
+        """The fleet without an HAProxy image, pinned to a manifest in a file beside it."""
+        data = test_release_manifest.encode(test_release_manifest.document())
+        manifest = self.root / release_manifest.FILE_NAME
+        manifest.write_bytes(data)
+        document = copy.deepcopy(self.document)
+        del document["spec"]["images"]
+        document["spec"]["release"] = {
+            "version": "1.2.3",
+            "manifestSha256": release_manifest.sha256(data),
+        }
+        return document, manifest, data
+
+    def test_a_pinned_manifest_gives_the_images_the_fleet_leaves_out(self):
+        document, manifest, _ = self.release()
+        loaded = fleet_spec.load(
+            self.write(document), target="ssh", manifest=True, release_file=manifest
+        )
+        assert loaded.release is not None
+        self.assertEqual(loaded.release.version, "1.2.3")
+        self.assertEqual(loaded.env["NARWHAL_HAPROXY_IMAGE"], release_manifest.HAPROXY_IMAGE)
+        # Without the file, the pinned version is read from its release.
+        fetched: list[str] = []
+
+        def fetch(version: str) -> bytes:
+            fetched.append(version)
+            return manifest.read_bytes()
+
+        fleet_spec.load(self.write(document), target="ssh", manifest=True, fetcher=fetch)
+        self.assertEqual(fetched, ["1.2.3"])
+        # The subcommands other than plan and run read no manifest.
+        loaded = fleet_spec.load(self.write(document), target="ssh", fetcher=fetch)
+        self.assertEqual(fetched, ["1.2.3"])
+        self.assertIsNone(loaded.release)
+        # The fleet's own image wins over the manifest's.
+        document["spec"]["images"] = {"haproxy": "haproxy@sha256:" + "e" * 64}
+        loaded = fleet_spec.load(
+            self.write(document), target="ssh", manifest=True, release_file=manifest
+        )
+        self.assertEqual(loaded.env["NARWHAL_HAPROXY_IMAGE"], "haproxy@sha256:" + "e" * 64)
+
+    def test_a_manifest_that_differs_from_the_pin_is_refused_by_field(self):
+        document, manifest, data = self.release()
+        manifest.write_bytes(data + b"\n")
+        with self.assertRaises(InputError) as caught:
+            fleet_spec.load(
+                self.write(document), target="ssh", manifest=True, release_file=manifest
+            )
+        [problem] = caught.exception.problems
+        self.assertTrue(problem.startswith("spec.release: the release manifest's SHA-256"))
+        del document["spec"]["release"]
+        with self.assertRaises(InputError) as caught:
+            fleet_spec.load(
+                self.write(document), target="ssh", manifest=True, release_file=manifest
+            )
+        self.assertIn("spec.release is unset", caught.exception.problems[0])
+
+    def test_without_a_release_the_build_s_own_haproxy_pin_applies(self):
+        document = copy.deepcopy(self.document)
+        del document["spec"]["images"]
+        env = fleet_spec.load(self.write(document), target="ssh").env
+        self.assertEqual(env["NARWHAL_HAPROXY_IMAGE"], release_manifest.HAPROXY_IMAGE)
 
     def refused_launch(self, name: str) -> list[str]:
         """The problems of the fleet with one more launch entry, `name`, set to a value."""

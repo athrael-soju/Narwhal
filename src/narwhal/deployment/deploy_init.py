@@ -488,14 +488,13 @@ STARTING = "documented starting value"
 def fleet_spec(derived: Derivation, *, engine_key: bool, target: str = "kubernetes") -> _Tree:
     """The fleet spec of `derived` for `target`: every derived value with its source, each
     starting value Getting started gives, and a placeholder for each value init cannot derive.
-    On SSH hosts the engines take the default ports, HAProxy the default image, and the
-    `ssh` section, which `ssh_section` writes, holds the hosts and credentials."""
+    HAProxy and, on Kubernetes, the narwhal-host image take the release's images. On SSH hosts
+    the engines take the default ports, and the `ssh` section, which `ssh_section` writes,
+    holds the hosts and credentials."""
     cluster = target == "kubernetes"
     tree = _Tree(("spec",))
     machines, engines = derived.machines, derived.engines
     if cluster:
-        tree.todo(("images", "haproxy"), "the HAProxy image by registry digest")
-        tree.todo(("images", "fabric"), "an image with ib_write_bw and ip, by registry digest")
         tree.todo(("engines", "image"), "the engine image by registry digest")
     else:
         tree.todo(

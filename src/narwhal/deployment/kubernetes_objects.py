@@ -686,7 +686,10 @@ def job(fleet: Fleet, gate: GateJob) -> dict[str, Any]:
     # runs over TCP.
     rdma = fabric and gate.kind != "fabric-probe" and not gate.tcp
     if fabric and not fleet.fabric_image:
-        raise ValueError(f"gate {gate.name} needs the fabric image, the image with ib_write_bw")
+        raise ValueError(
+            f"gate {gate.name} needs the narwhal-host image: spec.images.host, or the narwhal "
+            "chart's images.host"
+        )
     if rdma and not fleet.rdma_resource:
         raise ValueError(f"gate {gate.name} measures the engines' RDMA resource; name it first")
     if gate.service_account and not fleet.engine_account:

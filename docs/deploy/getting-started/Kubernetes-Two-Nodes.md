@@ -55,7 +55,7 @@ Place the engines yourself with `spec.engines.nodes`, one entry naming each node
 
 Each value `init` could not derive holds `CHANGE-ME`, with a `Set:` comment above it. The fabric interface, HCA port, GID index and RoCE mode are no placeholders: `discover` derives them, and a wrong one is overridden with `engines.nodes[].fabricInterface` and `rdma`, or the `NARWHAL_NODE_<n>_TRANSFER_NET_DEVICES` and `NARWHAL_NODE_<n>_TRANSFER_DEVICES` entries of `engines.launch`, as [Fabric qualification inputs](../../configuration/04-Deployment-Inputs.md#fabric-qualification-inputs) shows how to read from sysfs on the node:
 
-- `images.haproxy`, `images.fabric` and `engines.image`: the HAProxy image, an image with perftest's `ib_write_bw` and iproute2's `ip`, and the engine image, each by registry digest. The router pair is tested with HAProxy 3.4.
+- `engines.image`: the engine image by registry digest. HAProxy and the fabric Jobs run the images the released chart names, unless `images.haproxy` or `images.host` names another.
 - `engines.model.treeSha256`: the checkpoint's digest, which the `model` stage also checks a fetched tree against, computed on a node that sees it, as [Staging and identifying the checkpoint](../01-Discover.md#staging-and-identifying-the-checkpoint) shows for a host.
 - With a fetched model, `engines.model.fetch.revision`, the full commit hash of a `hf://` source. A private or gated source also needs `engines.model.fetch.tokenSecret`, a Secret that holds its token, as [Fetching the checkpoint into the model volume](../Kubernetes.md#fetching-the-checkpoint-into-the-model-volume) describes, and the claim must be writable by the controller's user, `controller.runAsUser`.
 - `engines.modelVolume.persistentVolumeClaim.claimName`: the claim that serves the checkpoint.
@@ -75,17 +75,14 @@ state:
   size: 200Gi
 monitoring:
   enabled: true
-  prometheus:
-    image: <registry>/prometheus@sha256:<digest>
   grafana:
-    image: <registry>/grafana@sha256:<digest>
     admin:
       secretName: grafana-admin
       userKey: user
       passwordKey: password
 ```
 
-The released chart sets `images.narwhal` to the release's Narwhal image by digest. Check the image's and both charts' signatures first, as [Verifying a release](../Kubernetes.md#verifying-a-release) shows. A cluster that cannot reach `ghcr.io` runs [an image you build yourself](../Kubernetes.md#building-the-image-yourself). Leave out `runtimeClassNames` where the default runtime exposes the GPUs. Then create the namespace, the Secrets and the dashboard, and install both charts:
+The released chart names every image by digest from its [release manifest](../Kubernetes.md#the-release-manifest): the Narwhal and narwhal-host images, HAProxy, Prometheus and Grafana. Check the images' and both charts' signatures first, as [Verifying a release](../Kubernetes.md#verifying-a-release) shows. A cluster that cannot reach `ghcr.io` runs [images you build yourself](../Kubernetes.md#building-the-image-yourself). Leave out `runtimeClassNames` where the default runtime exposes the GPUs. Then create the namespace, the Secrets and the dashboard, and install both charts:
 
 ```bash
 kubectl create namespace narwhal

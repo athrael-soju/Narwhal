@@ -96,7 +96,7 @@ Each variable maps to one field:
 | `NARWHAL_NODE_<n>_ENGINE_IMAGE`, `_ENGINE_MODEL_NAME`, `_MODEL_TREE_SHA256`, `_MODEL_PATH`, `_MODEL_SHA256` | Nothing: every engine of a fleet serves one image and model, so set `spec.engines.image` and `spec.engines.model` |
 | `NARWHAL_KUBERNETES_NAMESPACE` | `metadata.namespace` |
 | `NARWHAL_KUBERNETES_HAPROXY_IMAGE` | `spec.images.haproxy` |
-| `NARWHAL_KUBERNETES_FABRIC_IMAGE` | `spec.images.fabric` |
+| `NARWHAL_KUBERNETES_FABRIC_IMAGE` | `spec.images.host` |
 | `NARWHAL_KUBERNETES_MODEL_VOLUME` | `spec.engines.modelVolume` |
 | `NARWHAL_KUBERNETES_GPU_RESOURCE` | `spec.engines.resources.gpu` |
 | `NARWHAL_KUBERNETES_RDMA_RESOURCE` | `spec.engines.resources.rdma` |

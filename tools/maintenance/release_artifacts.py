@@ -1,15 +1,20 @@
-"""Package, stamp, check and push the release's controller image and Helm charts.
+"""Write the release manifest, and package, stamp, check and push the release's Helm charts.
 
 The release workflow and `make release-dry-run` both run these commands, so the dry run checks
-the same packaging and stamping that a release publishes:
+the same manifest, packaging and stamping that a release publishes:
 
 - `image-digest <repository>:<tag>` prints the registry digest of an image docker pushed.
-- `package --version V --image <repository>@sha256:<hex> --out DIR` packages both charts at
-  version and appVersion V, with the narwhal chart's default `images.narwhal` set to the image.
-- `verify --version V --image <repository>@sha256:<hex> DIR` checks those packages.
+- `manifest --version V --image narwhal=<repository>@sha256:<hex>
+  --image narwhal-host=<repository>@sha256:<hex> [--chart <name>=oci://<path>:<V>@sha256:<hex>]
+  --out FILE` writes the `narwhal.release-manifest`: both built images and the upstream images
+  `release_manifest.UPSTREAM` pins, each with its platforms' manifest and config digests from
+  the registry, and the charts once they are pushed.
+- `package --manifest FILE --out DIR` packages both charts at the manifest's version, with
+  every image default of the narwhal chart set to the manifest's image.
+- `verify --manifest FILE DIR` checks those packages.
 - `push-chart <package> oci://<registry>/<path>` pushes one package and prints its digest.
 
-Every command uses only the standard library, docker and helm.
+Every command uses only the standard library, docker (with buildx) and helm.
 """
 
 from __future__ import annotations
@@ -19,19 +24,37 @@ import json
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-CHARTS = ("narwhal", "narwhal-crds")
-VERSION = re.compile(r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)")
-# The pattern of `images.narwhal` in the narwhal chart's values.schema.json.
+if str(ROOT / "src") not in sys.path:
+    sys.path.insert(0, str(ROOT / "src"))
+
+from narwhal.deployment import release_manifest
+from narwhal.deployment.release_manifest import Chart, Image, Manifest, Platform
+
+CHARTS = release_manifest.CHARTS
+VERSION = release_manifest.VERSION
 IMAGE = re.compile(r"[^\s@\"]+@sha256:[0-9a-f]{64}")
-DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
-# The narwhal chart's default image: the line under `images:`, after its comments.
-DEFAULT_IMAGE = re.compile(r'(?m)^(images:\n(?:  #[^\n]*\n)*  narwhal: )"([^"\n]*)"$')
+DIGEST = release_manifest.DIGEST
 CHART_FIELD = r'(?m)^{}: ["\']?([^"\'\s]+)["\']?$'
+# Each image default of the narwhal chart's values.yaml, and the manifest image it takes.
+STAMPS: dict[tuple[str, ...], str] = {
+    ("images", "narwhal"): release_manifest.NARWHAL,
+    ("images", "host"): release_manifest.HOST,
+    ("images", "haproxy"): "haproxy",
+    ("monitoring", "prometheus", "image"): "prometheus",
+    ("monitoring", "grafana", "image"): "grafana",
+}
+_KEY = re.compile(r"^( *)([A-Za-z][A-Za-z0-9]*):(.*)$")
+_INDEX_TYPES = (
+    "application/vnd.oci.image.index.v1+json",
+    "application/vnd.docker.distribution.manifest.list.v2+json",
+)
 
 
 def checked_version(value: str) -> str:
@@ -46,26 +69,57 @@ def checked_image(value: str) -> str:
     return value
 
 
-def stamp_values(text: str, image: str) -> str:
-    """The narwhal chart's values.yaml with `images.narwhal` set to `image`."""
-    checked_image(image)
-    if len(DEFAULT_IMAGE.findall(text)) != 1:
-        raise ValueError("values.yaml has no single images.narwhal line to stamp")
-    return DEFAULT_IMAGE.sub(lambda match: f'{match[1]}"{image}"', text)
+def _value_lines(text: str) -> dict[tuple[str, ...], list[int]]:
+    """The line numbers of each mapping key in `text`, by key path, for the block-style YAML
+    of values.yaml: two-space indents, no flow mapping spanning lines."""
+    found: dict[tuple[str, ...], list[int]] = {}
+    stack: list[tuple[int, str]] = []
+    for number, line in enumerate(text.splitlines()):
+        match = _KEY.match(line)
+        if match is None:
+            continue
+        indent = len(match[1])
+        while stack and stack[-1][0] >= indent:
+            stack.pop()
+        stack.append((indent, match[2]))
+        found.setdefault(tuple(key for _, key in stack), []).append(number)
+    return found
 
 
-def stamped_image(text: str) -> str:
-    """The `images.narwhal` default in a narwhal chart's values.yaml."""
-    found = DEFAULT_IMAGE.findall(text)
-    if len(found) != 1:
-        raise ValueError("values.yaml has no single images.narwhal line")
-    return found[0][1]
+def _line(text: str, path: tuple[str, ...]) -> int:
+    lines = _value_lines(text).get(path, [])
+    if len(lines) != 1:
+        raise ValueError(f"values.yaml has no single {'.'.join(path)} line")
+    return lines[0]
 
 
-def package(version: str, image: str, out: Path, helm: str = "helm") -> dict[str, Path]:
-    """Package both charts at `version`, the narwhal chart naming `image` by default."""
-    checked_version(version)
-    checked_image(image)
+def stamp_values(text: str, images: Mapping[tuple[str, ...], str]) -> str:
+    """The narwhal chart's values.yaml with each image default in `images` set, by key path."""
+    lines = text.splitlines(keepends=True)
+    for path, image in images.items():
+        checked_image(image)
+        number = _line(text, path)
+        match = _KEY.match(lines[number].rstrip("\n"))
+        assert match is not None
+        lines[number] = f'{match[1]}{match[2]}: "{image}"\n'
+    return "".join(lines)
+
+
+def stamped_image(text: str, path: tuple[str, ...] = ("images", "narwhal")) -> str:
+    """The image default at `path` in a narwhal chart's values.yaml."""
+    match = _KEY.match(text.splitlines()[_line(text, path)])
+    assert match is not None
+    return match[3].strip().strip('"')
+
+
+def stamps(manifest: Manifest) -> dict[tuple[str, ...], str]:
+    return {path: manifest.reference(name) for path, name in STAMPS.items()}
+
+
+def package(manifest: Manifest, out: Path, helm: str = "helm") -> dict[str, Path]:
+    """Package both charts at the manifest's version, every image default of the narwhal
+    chart naming the manifest's image."""
+    version = checked_version(manifest.version)
     out.mkdir(parents=True, exist_ok=True)
     packages = {}
     with tempfile.TemporaryDirectory() as staging:
@@ -74,7 +128,7 @@ def package(version: str, image: str, out: Path, helm: str = "helm") -> dict[str
             shutil.copytree(ROOT / "deploy" / "helm" / name, chart)
             if name == "narwhal":
                 values = chart / "values.yaml"
-                values.write_text(stamp_values(values.read_text(), image))
+                values.write_text(stamp_values(values.read_text(), stamps(manifest)))
             subprocess.run(
                 [
                     helm,
@@ -111,10 +165,9 @@ def chart_field(text: str, field: str) -> str:
     return found[0]
 
 
-def verify(directory: Path, version: str, image: str) -> None:
-    """Check both packages in `directory`: their versions, and the narwhal chart's image."""
-    checked_version(version)
-    checked_image(image)
+def verify(directory: Path, manifest: Manifest) -> None:
+    """Check both packages in `directory`: their versions, and the narwhal chart's images."""
+    version = checked_version(manifest.version)
     for name in CHARTS:
         archive = directory / f"{name}-{version}.tgz"
         if not archive.is_file():
@@ -125,9 +178,12 @@ def verify(directory: Path, version: str, image: str) -> None:
             if chart_field(chart, field) != expected:
                 raise ValueError(f"{archive.name} has {field} {chart_field(chart, field)}")
         if name == "narwhal":
-            found = stamped_image(member(archive, "narwhal/values.yaml"))
-            if found != image:
-                raise ValueError(f"{archive.name} names image {found!r}, not {image}")
+            values = member(archive, "narwhal/values.yaml")
+            for path, image in stamps(manifest).items():
+                found = stamped_image(values, path)
+                if found != image:
+                    where = ".".join(path)
+                    raise ValueError(f"{archive.name} names {where} {found!r}, not {image}")
 
 
 def repository(reference: str) -> str:
@@ -157,6 +213,80 @@ def image_digest(reference: str, docker: str = "docker") -> str:
     return digests.pop()
 
 
+def registry_fetch(docker: str = "docker") -> Callable[[str, bool], dict]:
+    """A reader of a registry's documents through `docker buildx imagetools inspect`: the raw
+    manifest or index of a reference, or with `config` true the image config docker shows."""
+
+    def fetch(reference: str, config: bool) -> dict:
+        command = [docker, "buildx", "imagetools", "inspect", reference]
+        command += ["--format", "{{json .Image}}"] if config else ["--raw"]
+        result = subprocess.run(command, check=True, capture_output=True, text=True)
+        found = json.loads(result.stdout)
+        if not isinstance(found, dict):
+            raise ValueError(f"{reference}: the registry returned no JSON object")
+        return found
+
+    return fetch
+
+
+def _platform(entry: Mapping) -> str:
+    platform = entry.get("platform") or {}
+    name = f"{platform.get('os', '')}/{platform.get('architecture', '')}"
+    return f"{name}/{platform['variant']}" if platform.get("variant") else name
+
+
+def inspect_image(reference: str, fetch: Callable[[str, bool], dict]) -> Image:
+    """The manifest entry of `reference`, `<repository>[:<tag>]@sha256:<hex>`: its digest and,
+    for each platform it holds, the platform manifest's digest and the config digest."""
+    checked_image(reference)
+    repo = reference.split("@", 1)[0]
+    if ":" in repo.rsplit("/", 1)[-1]:
+        repo = repo.rsplit(":", 1)[0]
+    digest = reference.split("@", 1)[1]
+    top = fetch(reference, False)
+    platforms: dict[str, Platform] = {}
+    if top.get("mediaType") in _INDEX_TYPES or "manifests" in top:
+        for entry in top.get("manifests") or []:
+            name = _platform(entry)
+            # Build attestations are listed as unknown/unknown; they are not images.
+            if name.startswith("unknown/") or not release_manifest.PLATFORM.fullmatch(name):
+                continue
+            found = fetch(f"{repo}@{entry['digest']}", False)
+            platforms[name] = Platform(entry["digest"], found["config"]["digest"])
+    else:
+        config = fetch(reference, True)
+        name = f"{config.get('os', '')}/{config.get('architecture', '')}"
+        if config.get("variant"):
+            name += f"/{config['variant']}"
+        platforms[name] = Platform(digest, top["config"]["digest"])
+    if not platforms:
+        raise ValueError(f"{reference} holds no image for any platform")
+    return Image(reference, digest, platforms)
+
+
+def write_manifest(
+    version: str,
+    built: Mapping[str, str],
+    fetch: Callable[[str, bool], dict],
+    charts: Mapping[str, str] | None = None,
+) -> Manifest:
+    """The manifest of release `version`: `built`, each built image by name, and the upstream
+    pins, all inspected through `fetch`, and `charts`, each chart by
+    `oci://<path>:<version>@sha256:<hex>`."""
+    checked_version(version)
+    if set(built) != set(release_manifest.BUILT):
+        raise ValueError(f"name the built images {', '.join(release_manifest.BUILT)}, each once")
+    references = {**built, **release_manifest.UPSTREAM}
+    images = {name: inspect_image(references[name], fetch) for name in release_manifest.IMAGES}
+    found: dict[str, Chart] = {}
+    for name, value in (charts or {}).items():
+        reference, _, digest = value.rpartition("@")
+        found[name] = Chart(reference, digest)
+    manifest = Manifest(version, images, found)
+    # Parse what is written, so a release never attaches a manifest a deploy refuses.
+    return release_manifest.parse(manifest.encode(), charts=bool(charts))
+
+
 def push_chart(archive: Path, remote: str, helm: str = "helm", plain_http: bool = False) -> str:
     """Push one chart package to an OCI registry and return its manifest digest."""
     if not remote.startswith("oci://"):
@@ -173,15 +303,34 @@ def push_chart(archive: Path, remote: str, helm: str = "helm", plain_http: bool 
     return found[0]
 
 
+def read_manifest(path: Path, *, charts: bool = False) -> Manifest:
+    return release_manifest.parse(path.read_bytes(), charts=charts)
+
+
+def _pairs(values: Sequence[str], what: str) -> dict[str, str]:
+    found = {}
+    for value in values:
+        name, separator, reference = value.partition("=")
+        if not separator or name in found:
+            raise ValueError(f"--{what} {value!r}: give NAME=REFERENCE, once for each name")
+        found[name] = reference
+    return found
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     commands = parser.add_subparsers(dest="command", required=True)
     digest = commands.add_parser("image-digest", help="print a pushed image's digest")
     digest.add_argument("reference")
+    write = commands.add_parser("manifest", help="write the release manifest")
+    write.add_argument("--version", required=True)
+    write.add_argument("--image", action="append", default=[], metavar="NAME=REFERENCE")
+    write.add_argument("--chart", action="append", default=[], metavar="NAME=REFERENCE")
+    write.add_argument("--docker", default="docker")
+    write.add_argument("--out", type=Path, required=True)
     for name in ("package", "verify"):
         command = commands.add_parser(name, help=f"{name} both chart packages")
-        command.add_argument("--version", required=True)
-        command.add_argument("--image", required=True)
+        command.add_argument("--manifest", type=Path, required=True)
         command.add_argument("--helm", default="helm")
         if name == "package":
             command.add_argument("--out", type=Path, required=True)
@@ -196,15 +345,25 @@ def main() -> None:
     try:
         if args.command == "image-digest":
             print(image_digest(args.reference))
+        elif args.command == "manifest":
+            manifest = write_manifest(
+                args.version,
+                _pairs(args.image, "image"),
+                registry_fetch(args.docker),
+                _pairs(args.chart, "chart"),
+            )
+            args.out.write_bytes(manifest.encode())
+            print(f"{args.out} sha256 {release_manifest.sha256(manifest.encode())}")
         elif args.command == "package":
-            for path in package(args.version, args.image, args.out, args.helm).values():
+            for path in package(read_manifest(args.manifest), args.out, args.helm).values():
                 print(path)
         elif args.command == "verify":
-            verify(args.directory, args.version, args.image)
-            print(f"both charts are at {args.version} and name {args.image}")
+            manifest = read_manifest(args.manifest)
+            verify(args.directory, manifest)
+            print(f"both charts are at {manifest.version} and name the manifest's images")
         else:
             print(push_chart(args.archive, args.remote, args.helm, args.plain_http))
-    except (ValueError, subprocess.CalledProcessError) as error:
+    except (ValueError, OSError, subprocess.CalledProcessError) as error:
         raise SystemExit(str(error)) from error
 
 

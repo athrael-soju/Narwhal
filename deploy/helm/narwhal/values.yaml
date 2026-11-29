@@ -1,10 +1,16 @@
 # Every value without a default is a deployment input; values.schema.json refuses a release
 # that leaves one out. Keep a filled values file in the ignored config/helm/ directory.
 
+# The images by registry digest, <repository>@sha256:<hex>. A released chart sets each to the
+# image its release manifest names; a fleet's spec.images overrides host and haproxy.
 images:
-  # The Narwhal image by registry digest, <repository>@sha256:<hex>. The controller runs it,
-  # and so do the routers, gate Jobs, export Jobs and attestation sidecars it makes.
+  # The Narwhal image. The controller runs it, and so do the routers, gate Jobs, export Jobs
+  # and attestation sidecars it makes.
   narwhal: ""
+  # The narwhal-host image, which the fabric Jobs run iperf3, ib_write_bw and ip from.
+  host: ""
+  # The HAProxy image of the router pair.
+  haproxy: "haproxy:3.4-alpine@sha256:8aa6458a9d22a8364a2d2ee9ce93de0cc4a2789e3cf63f0b44adc972863724d7"
 
 # The fleet controller, which runs the stage graph for the namespace's NarwhalFleet and owns
 # the engines, gate Jobs and HAProxy it derives.
@@ -149,8 +155,8 @@ monitoring:
     label: grafana_dashboard
     labelValue: "1"
   prometheus:
-    # The Prometheus image by registry digest. Required with monitoring.
-    image: ""
+    # The Prometheus image by registry digest.
+    image: "prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06"
     # {"storageClassName", "size"} for a data claim; without it, data lives as long as the pod.
     # storage: {}
     resources: {}
@@ -161,8 +167,8 @@ monitoring:
     tolerations: []
     affinity: {}
   grafana:
-    # The Grafana image by registry digest. Required with monitoring.
-    image: ""
+    # The Grafana image by registry digest.
+    image: "grafana/grafana:13.3.2@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101"
     # The rendered dashboard. Pass it with
     # --set-file monitoring.grafana.dashboard=<file from python -m narwhal.observability.stack.chart_dashboard>.
     dashboard: ""

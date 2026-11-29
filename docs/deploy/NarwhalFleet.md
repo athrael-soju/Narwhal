@@ -77,7 +77,7 @@ sshPasswords:
 
 ## On Kubernetes
 
-This fleet runs two engines on two nodes. Every image is pinned by digest, and both Secrets exist before the fleet does:
+This fleet runs two engines on two nodes. The engine image is pinned by digest, HAProxy and the fabric Jobs run the narwhal chart's images, and both Secrets exist before the fleet does:
 
 ```yaml
 apiVersion: narwhal.example.com/v1alpha1
@@ -86,9 +86,6 @@ metadata:
   name: fleet
   namespace: narwhal
 spec:
-  images:
-    haproxy: registry.example.com/haproxy@sha256:<64 hex digits>
-    fabric: registry.example.com/perftest@sha256:<64 hex digits>
   engines:
     image: registry.example.com/engine@sha256:<64 hex digits>
     model:
@@ -187,7 +184,6 @@ Each GPU node runs the engines of one fleet only. The engine pods use the host n
 - a namespace holds one NarwhalFleet, and it is named fleet.
 - spec.engines.modelVolume is required on Kubernetes.
 - spec.controlTokenSecret is required on Kubernetes.
-- spec.images.fabric is required on Kubernetes.
 - a cluster pulls spec.engines.image, so name it by registry digest, not image ID.
 - a cluster pulls spec.images.haproxy, so name it by registry digest, not image ID.
 - controlTokenSecret names the Secret and key of engines.apiKeySecret; keep the control token in its own Secret.
@@ -198,9 +194,12 @@ Target names which target reads a field: SSH hosts, Kubernetes, or both. A field
 
 | Field | Type | Target | Required | Description |
 | --- | --- | --- | --- | --- |
-| `spec.images` | object | Both |  | The third-party images the fleet runs besides the engine's. The routers, gate Jobs and attestation sidecars run the controller's own image on Kubernetes, which the narwhal chart's images.narwhal pins. Default `{}`. |
-| `spec.images.haproxy` | string | Both |  | The HAProxy image of a router pair, by registry digest, or on SSH hosts by image ID. At most 512 characters. Default `haproxy:3.4-alpine@sha256:8aa6458a9d22a8364a2d2ee9ce93de0cc4a2789e3cf63f0b44adc972863724d7`. |
-| `spec.images.fabric` | string | Kubernetes | Kubernetes | The image the fabric Jobs run iperf3 and ib_write_bw from, by registry digest. At most 512 characters. |
+| `spec.release` | object | Both |  | The Narwhal release the fleet deploys: narwhal deploy reads its release manifest, from --release-manifest or the GitHub release, and refuses one whose SHA-256 differs. |
+| `spec.release.version` | string | Both | Yes | The release, MAJOR.MINOR.PATCH. At most 32 characters. |
+| `spec.release.manifestSha256` | string | Both | Yes | The SHA-256 of the release's narwhal-release-manifest.json. At most 64 characters. |
+| `spec.images` | object | Both |  | The images the fleet runs besides the engine's, each in place of the release's. The routers, gate Jobs and attestation sidecars run the controller's own image on Kubernetes, which the narwhal chart's images.narwhal pins. Default `{}`. |
+| `spec.images.haproxy` | string | Both |  | The HAProxy image of a router pair, by registry digest, or on SSH hosts by image ID. On Kubernetes the narwhal chart's images.haproxy by default; on SSH hosts the release manifest's, or this build's own pin without spec.release. At most 512 characters. |
+| `spec.images.host` | string | Kubernetes |  | The narwhal-host image, by registry digest, which the fabric Jobs run iperf3 and ib_write_bw from. The narwhal chart's images.host by default. At most 512 characters. |
 | `spec.engines` | object | Both | Yes | The engines. |
 | `spec.engines.image` | string | Both | Yes | The engine image: on SSH hosts its image ID, sha256:<hex>, or a registry digest; on Kubernetes a registry digest, <repository>@sha256:<hex>. At most 512 characters. |
 | `spec.engines.model` | object | Both | Yes | The checkpoint the engines serve. API server rule: set file and fileSha256 together. |

@@ -116,17 +116,22 @@ class NarwhalImageTests(unittest.TestCase):
     def setUp(self) -> None:
         self.text = (ROOT / "Dockerfile").read_text()
 
-    def test_both_stages_start_from_one_base_digest(self) -> None:
-        bases = re.findall(r"(?m)^FROM (\S+)", self.text)
-        self.assertEqual(len(bases), 2)
-        self.assertEqual(bases[0], bases[1])
-        self.assertRegex(bases[0], r"^python:3\.15-slim-trixie@sha256:[0-9a-f]{64}$")
+    def test_every_stage_starts_from_one_base_digest(self) -> None:
+        # One Python for both images: code digests differ between Python versions.
+        stages = re.findall(r"(?m)^FROM (\S+) AS (\S+)$", self.text)
+        self.assertEqual([name for _, name in stages], ["build", "tools", "host", "narwhal"])
+        self.assertEqual({base for base, _ in stages}, {stages[0][0]})
+        self.assertRegex(stages[0][0], r"^python:3\.15-slim-trixie@sha256:[0-9a-f]{64}$")
+        self.assertEqual(len(re.findall(r"(?m)^FROM ", self.text)), 4)
+        # The narwhal image stays the default target.
+        self.assertTrue(self.text.rstrip().endswith('CMD ["narwhal-serve", "--help"]'))
 
     def test_every_pip_install_uses_the_constraints(self) -> None:
         installs = re.findall(r"pip install ([^\n\\&]+)", self.text)
-        self.assertEqual(len(installs), 2)
+        self.assertEqual(len(installs), 3)
         self.assertIn("-c constraints-dev.txt", installs[0])
         self.assertIn("-c /tmp/constraints-dev.txt", installs[1])
+        self.assertIn("-c /tmp/constraints-dev.txt", installs[2])
         self.assertIn("python -m build --wheel --no-isolation", self.text)
         pins = constraint_pins()
         for package in installs[0].split():
@@ -163,11 +168,47 @@ class NarwhalImageTests(unittest.TestCase):
             parsed = Requirement(item)
             self.assertIn(pins.get(canonicalize_name(parsed.name)), parsed.specifier, item)
 
-    def test_runtime_runs_as_uid_10001(self) -> None:
+    def test_both_images_run_as_uid_10001(self) -> None:
         self.assertIn("useradd --system --uid 10001 --gid 10001", self.text)
         users = re.findall(r"(?m)^USER (\S+)", self.text)
-        self.assertEqual(users, ["10001:10001"])
+        self.assertEqual(users, ["10001:10001", "10001:10001"])
         self.assertLess(self.text.index("RUN pip install"), self.text.rindex("USER 10001"))
+
+
+class HostImageTests(unittest.TestCase):
+    def setUp(self) -> None:
+        text = (ROOT / "Dockerfile").read_text()
+        self.tools = text.split(" AS tools\n", 1)[1].split("\nFROM ", 1)[0]
+        self.host = text.split(" AS host\n", 1)[1].split("\nFROM ", 1)[0]
+
+    def test_every_download_is_checked_by_sha256(self) -> None:
+        downloads = re.findall(
+            r"(?m)^ADD (?:--checksum=sha256:[0-9a-f]{64} \\\n\s+)?(\S+)", self.tools + self.host
+        )
+        checked = re.findall(
+            r"(?m)^ADD --checksum=sha256:[0-9a-f]{64} \\\n\s+(https://\S+)", self.tools + self.host
+        )
+        self.assertEqual(len(downloads), 3)
+        self.assertEqual(downloads, checked)
+        self.assertNotIn("curl", self.tools + self.host)
+
+    def test_the_tools_are_their_current_upstream_releases(self) -> None:
+        # Trixie's perftest 25.01.0 and iperf3 3.18 are behind; t41's version notes record why.
+        self.assertIn("esnet/iperf/releases/download/3.22.1/iperf-3.22.1.tar.gz", self.tools)
+        self.assertIn("linux-rdma/perftest/releases/download/26.07.8/", self.tools)
+        self.assertIn("ARG DOCKER_CLI=5:29.10.1-1~debian.13~trixie", self.host)
+        self.assertIn("ARG COMPOSE=5.8.1-1~debian.13~trixie", self.host)
+        self.assertIn('"docker-ce-cli=${DOCKER_CLI}"', self.host)
+        self.assertIn('"docker-compose-plugin=${COMPOSE}"', self.host)
+
+    def test_the_rdma_userspace_includes_its_providers(self) -> None:
+        # --no-install-recommends leaves out ibverbs-providers, which holds the mlx5 provider.
+        for package in ("ibverbs-providers", "libibverbs1", "librdmacm1t64", "iproute2", "procps"):
+            self.assertIn(package, self.host)
+
+    def test_the_host_image_installs_no_gateway_extra(self) -> None:
+        self.assertIn('-c /tmp/constraints-dev.txt "${wheel}" \\\n', self.host)
+        self.assertNotIn("[gateway]", self.host)
 
 
 class BuildContextTests(unittest.TestCase):

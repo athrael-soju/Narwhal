@@ -66,7 +66,7 @@ def fleet(owner: Owner = OWNER, **overrides: Any) -> Fleet:
         "owner": owner,
         "narwhal_image": INPUTS["images"]["narwhal"],
         "haproxy_image": INPUTS["images"]["haproxy"],
-        "fabric_image": INPUTS["images"]["fabric"],
+        "fabric_image": INPUTS["images"]["host"],
         "state_claim": STATE_CLAIM,
         "api_key": ApiKey(key["env"], key["secretName"], key["key"]),
         "control_token": CONTROL,
@@ -900,7 +900,7 @@ class GateTests(unittest.TestCase):
                     gate(preflight, **overrides)
         server = gate(entry("fabric-node-a-node-b-server"))
         for target, message in (
-            (fleet(fabric_image=None), "needs the fabric image"),
+            (fleet(fabric_image=None), "needs the narwhal-host image"),
             (fleet(rdma_resource=None), "RDMA resource"),
         ):
             with self.subTest(message), self.assertRaisesRegex(ValueError, message):

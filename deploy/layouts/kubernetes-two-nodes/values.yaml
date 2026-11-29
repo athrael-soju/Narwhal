@@ -13,12 +13,7 @@ state:
   size: "200Gi"
 monitoring:
   enabled: true
-  prometheus:
-    # Set: the Prometheus image by registry digest
-    image: "CHANGE-ME"
   grafana:
-    # Set: the Grafana image by registry digest
-    image: "CHANGE-ME"
     # The Secret of Grafana's admin login, which the page creates.
     admin:
       secretName: "grafana-admin"

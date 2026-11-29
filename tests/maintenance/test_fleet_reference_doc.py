@@ -50,7 +50,8 @@ class TargetTests(unittest.TestCase):
             ("spec.ssh", "SSH", "SSH"),
             ("spec.ssh.knownHosts", "SSH", "Yes"),
             ("spec.controlTokenSecret", "Kubernetes", "Kubernetes"),
-            ("spec.images.fabric", "Kubernetes", "Kubernetes"),
+            ("spec.images.host", "Kubernetes", ""),
+            ("spec.release.manifestSha256", "Both", "Yes"),
             ("spec.engines.image", "Both", "Yes"),
             ("spec.serving.maxAttempts", "Both", ""),
         ):

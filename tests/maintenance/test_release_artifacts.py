@@ -14,12 +14,16 @@ from unittest.mock import patch
 
 import yaml
 
+from narwhal.deployment import release_manifest
+from narwhal.deployment.release_manifest import Image, Manifest, Platform
+from narwhal.observability.stack.start import services
 from tools.maintenance import chart_tools, release_artifacts, release_dry_run
 
 ROOT = Path(__file__).resolve().parents[2]
 VALUES = ROOT / "deploy" / "helm" / "narwhal" / "values.yaml"
 IMAGE = "ghcr.io/athrael-soju/narwhal@sha256:" + "a" * 64
 OTHER = "ghcr.io/athrael-soju/narwhal@sha256:" + "b" * 64
+HOST = "ghcr.io/athrael-soju/narwhal-host@sha256:" + "e" * 64
 
 
 def helm() -> str | None:
@@ -40,33 +44,84 @@ def write_package(directory: Path, name: str, version: str, values: str | None =
             archive.addfile(info, io.BytesIO(data))
 
 
+def manifest(narwhal: str = IMAGE, version: str = "1.2.3") -> Manifest:
+    """A manifest naming `narwhal`, a host image and the upstream pins, with no charts."""
+
+    def entry(reference: str) -> Image:
+        digest = reference.rsplit("@", 1)[1]
+        return Image(reference, digest, {"linux/amd64": Platform(digest, "sha256:" + "f" * 64)})
+
+    built = {"narwhal": narwhal, "narwhal-host": HOST}
+    references = {**built, **release_manifest.UPSTREAM}
+    return Manifest(version, {name: entry(references[name]) for name in release_manifest.IMAGES})
+
+
 class StampTests(unittest.TestCase):
-    def test_the_stamp_sets_only_the_default_image(self) -> None:
-        text = VALUES.read_text()
-        stamped = release_artifacts.stamp_values(text, IMAGE)
-        before, after = yaml.safe_load(text), yaml.safe_load(stamped)
+    def setUp(self) -> None:
+        self.text = VALUES.read_text()
+        self.manifest = manifest()
+
+    def test_the_stamp_sets_only_the_image_defaults(self) -> None:
+        stamped = release_artifacts.stamp_values(self.text, release_artifacts.stamps(self.manifest))
+        before, after = yaml.safe_load(self.text), yaml.safe_load(stamped)
         self.assertEqual(before["images"]["narwhal"], "")
+        self.assertEqual(before["images"]["host"], "")
         self.assertEqual(after["images"]["narwhal"], IMAGE)
-        after["images"]["narwhal"] = ""
+        self.assertEqual(after["images"]["host"], HOST)
+        self.assertEqual(after["images"]["haproxy"], release_manifest.HAPROXY_IMAGE)
+        self.assertEqual(after["monitoring"]["prometheus"]["image"], services.PROMETHEUS_IMAGE)
+        self.assertEqual(after["monitoring"]["grafana"]["image"], services.GRAFANA_IMAGE)
+        for path in release_artifacts.STAMPS:
+            self.assertEqual(
+                release_artifacts.stamped_image(stamped, path),
+                self.manifest.reference(release_artifacts.STAMPS[path]),
+            )
+        after["images"]["narwhal"] = after["images"]["host"] = ""
         self.assertEqual(after, before)
-        self.assertEqual(release_artifacts.stamped_image(stamped), IMAGE)
-        self.assertEqual(len(stamped.splitlines()), len(text.splitlines()))
+        self.assertEqual(len(stamped.splitlines()), len(self.text.splitlines()))
+
+    def test_the_source_chart_defaults_the_upstream_images_to_the_release_pins(self) -> None:
+        # Packaging re-stamps them from the manifest, which takes them from the same pins.
+        for path, name in release_artifacts.STAMPS.items():
+            if name in release_manifest.UPSTREAM:
+                self.assertEqual(
+                    release_artifacts.stamped_image(self.text, path),
+                    release_manifest.UPSTREAM[name],
+                    path,
+                )
 
     def test_the_stamp_takes_only_an_image_by_digest(self) -> None:
-        text = VALUES.read_text()
         for image in ("ghcr.io/athrael-soju/narwhal:0.13.0", "narwhal@sha256:abc", 'x"@sha256:'):
             with self.assertRaises(ValueError, msg=image):
-                release_artifacts.stamp_values(text, image)
+                release_artifacts.stamp_values(self.text, {("images", "narwhal"): image})
 
     def test_the_stamp_refuses_values_without_one_image_line(self) -> None:
-        with self.assertRaisesRegex(ValueError, "no single"):
-            release_artifacts.stamp_values("images:\n  haproxy: x\n", IMAGE)
+        with self.assertRaisesRegex(ValueError, "no single images.narwhal"):
+            release_artifacts.stamp_values(
+                "images:\n  haproxy: x\n", {("images", "narwhal"): IMAGE}
+            )
+        twice = "images:\n  narwhal: x\nimages:\n  narwhal: y\n"
+        with self.assertRaisesRegex(ValueError, "no single images.narwhal"):
+            release_artifacts.stamp_values(twice, {("images", "narwhal"): IMAGE})
 
-    def test_the_stamped_image_satisfies_the_chart_schema(self) -> None:
+    def test_the_stamp_follows_the_key_path_not_the_key(self) -> None:
+        text = "monitoring:\n  prometheus:\n    image: a\n  grafana:\n    image: b\n"
+        stamped = release_artifacts.stamp_values(text, {("monitoring", "grafana", "image"): IMAGE})
+        self.assertEqual(
+            yaml.safe_load(stamped),
+            {"monitoring": {"prometheus": {"image": "a"}, "grafana": {"image": IMAGE}}},
+        )
+
+    def test_the_stamped_images_satisfy_the_chart_schema(self) -> None:
         schema = json.loads((VALUES.parent / "values.schema.json").read_text())
-        pattern = schema["properties"]["images"]["properties"]["narwhal"]["pattern"]
-        self.assertIsNotNone(re.match(pattern, IMAGE))
-        self.assertIsNone(re.match(pattern, ""))
+        images = schema["properties"]["images"]
+        self.assertEqual(set(images["required"]), {"narwhal", "haproxy"})
+        for name in ("narwhal", "host", "haproxy"):
+            pattern = images["properties"][name]["pattern"]
+            self.assertIsNotNone(re.match(pattern, IMAGE), name)
+            self.assertIsNone(re.match(pattern, "narwhal:1.2.3"), name)
+        self.assertIsNone(re.match(images["properties"]["narwhal"]["pattern"], ""))
+        self.assertIsNotNone(re.match(images["properties"]["host"]["pattern"], ""))
 
 
 class VerifyTests(unittest.TestCase):
@@ -74,7 +129,10 @@ class VerifyTests(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.directory = Path(folder.name)
-        self.values = release_artifacts.stamp_values(VALUES.read_text(), IMAGE)
+        self.manifest = manifest()
+        self.values = release_artifacts.stamp_values(
+            VALUES.read_text(), release_artifacts.stamps(self.manifest)
+        )
 
     def packages(self, version: str = "1.2.3", values: str | None = None) -> None:
         write_package(self.directory, "narwhal", version, values or self.values)
@@ -82,47 +140,135 @@ class VerifyTests(unittest.TestCase):
 
     def test_matching_packages_pass(self) -> None:
         self.packages()
-        release_artifacts.verify(self.directory, "1.2.3", IMAGE)
+        release_artifacts.verify(self.directory, self.manifest)
 
     def test_another_image_digest_fails(self) -> None:
         self.packages()
-        with self.assertRaisesRegex(ValueError, "names image"):
-            release_artifacts.verify(self.directory, "1.2.3", OTHER)
+        with self.assertRaisesRegex(ValueError, "names images.narwhal"):
+            release_artifacts.verify(self.directory, manifest(OTHER))
 
     def test_an_unstamped_chart_fails(self) -> None:
         self.packages(values=VALUES.read_text())
-        with self.assertRaisesRegex(ValueError, "names image ''"):
-            release_artifacts.verify(self.directory, "1.2.3", IMAGE)
+        with self.assertRaisesRegex(ValueError, "names images.narwhal ''"):
+            release_artifacts.verify(self.directory, self.manifest)
+
+    def test_an_upstream_image_the_manifest_does_not_name_fails(self) -> None:
+        values = self.values.replace(services.GRAFANA_IMAGE, "grafana/grafana@sha256:" + "0" * 64)
+        self.packages(values=values)
+        with self.assertRaisesRegex(ValueError, "names monitoring.grafana.image"):
+            release_artifacts.verify(self.directory, self.manifest)
 
     def test_another_version_fails(self) -> None:
         self.packages(version="1.2.3")
-        with self.assertRaisesRegex(ValueError, "holds no narwhal-1.2.4.tgz"):
-            release_artifacts.verify(self.directory, "1.2.4", IMAGE)
+        with self.assertRaisesRegex(ValueError, "holds no narwhal-crds-1.2.4.tgz"):
+            release_artifacts.verify(self.directory, manifest(version="1.2.4"))
         write_package(self.directory, "narwhal-crds", "1.2.3")
         os.replace(
             self.directory / "narwhal-crds-1.2.3.tgz", self.directory / "narwhal-crds-1.2.5.tgz"
         )
         write_package(self.directory, "narwhal", "1.2.5", self.values)
         with self.assertRaisesRegex(ValueError, "narwhal-crds-1.2.5.tgz has version 1.2.3"):
-            release_artifacts.verify(self.directory, "1.2.5", IMAGE)
+            release_artifacts.verify(self.directory, manifest(version="1.2.5"))
 
     def test_a_version_must_be_major_minor_patch(self) -> None:
         for version in ("v1.2.3", "1.2", "1.2.3-rc1", "01.2.3"):
             with self.assertRaises(ValueError, msg=version):
-                release_artifacts.verify(self.directory, version, IMAGE)
+                release_artifacts.verify(self.directory, manifest(version=version))
 
     @unittest.skipUnless(helm(), "no helm: run make chart-tools")
     def test_helm_packages_both_charts_at_the_release_version(self) -> None:
-        packages = release_artifacts.package("9.8.7", IMAGE, self.directory, str(helm()))
+        found = manifest(version="9.8.7")
+        packages = release_artifacts.package(found, self.directory, str(helm()))
         self.assertEqual(set(packages), {"narwhal", "narwhal-crds"})
-        release_artifacts.verify(self.directory, "9.8.7", IMAGE)
+        release_artifacts.verify(self.directory, found)
         shown = subprocess.run(
             [str(helm()), "show", "values", str(packages["narwhal"])],
             check=True, capture_output=True, text=True,
         ).stdout  # fmt: skip
         self.assertEqual(yaml.safe_load(shown)["images"]["narwhal"], IMAGE)
-        # The source chart keeps its empty default.
+        self.assertEqual(yaml.safe_load(shown)["images"]["host"], HOST)
+        # The source chart keeps its empty defaults.
         self.assertEqual(yaml.safe_load(VALUES.read_text())["images"]["narwhal"], "")
+
+
+class ManifestWriterTests(unittest.TestCase):
+    """`write_manifest` reads each image's platforms from the registry."""
+
+    def registry(self, single: bool = False) -> tuple[dict, list[str]]:
+        calls: list[str] = []
+        documents: dict = {}
+
+        def fetch(reference: str, config: bool) -> dict:
+            calls.append(reference)
+            digest = reference.rsplit("@", 1)[1]
+            if config:
+                return {"os": "linux", "architecture": "amd64"}
+            if digest in documents:
+                return documents[digest]
+            if single:
+                return {
+                    "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                    "config": {"digest": "sha256:" + digest[-64:-1][::-1] + "9"},
+                }
+            amd64 = {"os": "linux", "architecture": "amd64"}
+            arm64 = {"os": "linux", "architecture": "arm64", "variant": "v8"}
+            unknown = {"os": "unknown", "architecture": "unknown"}
+            return {
+                "mediaType": "application/vnd.oci.image.index.v1+json",
+                "manifests": [
+                    {"digest": "sha256:" + number * 64, "platform": platform}
+                    for number, platform in (("1", amd64), ("2", arm64), ("3", unknown))
+                ],
+            }
+
+        for number in "12":
+            documents["sha256:" + number * 64] = {
+                "config": {"digest": "sha256:" + number * 63 + "c"}
+            }
+        return {"fetch": fetch}, calls
+
+    def test_an_index_gives_each_platform_and_skips_attestations(self) -> None:
+        stub, calls = self.registry()
+        found = release_artifacts.write_manifest(
+            "1.2.3", {"narwhal": IMAGE, "narwhal-host": HOST}, stub["fetch"]
+        )
+        entry = found.images["narwhal"]
+        self.assertEqual(entry.digest, IMAGE.rsplit("@", 1)[1])
+        self.assertEqual(set(entry.platforms), {"linux/amd64", "linux/arm64/v8"})
+        self.assertEqual(entry.platforms["linux/amd64"].image_id, "sha256:" + "1" * 63 + "c")
+        self.assertEqual(set(found.images), set(release_manifest.IMAGES))
+        self.assertEqual(found.images["haproxy"].reference, release_manifest.HAPROXY_IMAGE)
+        # The platform manifests are read from the image's own repository.
+        self.assertIn("ghcr.io/athrael-soju/narwhal@sha256:" + "1" * 64, calls)
+        self.assertIn("haproxy@sha256:" + "1" * 64, calls)
+
+    def test_a_single_manifest_gives_its_config_s_platform(self) -> None:
+        stub, _ = self.registry(single=True)
+        found = release_artifacts.write_manifest(
+            "1.2.3", {"narwhal": IMAGE, "narwhal-host": HOST}, stub["fetch"]
+        )
+        entry = found.images["narwhal-host"]
+        self.assertEqual(list(entry.platforms), ["linux/amd64"])
+        self.assertEqual(entry.platforms["linux/amd64"].manifest, entry.digest)
+
+    def test_the_written_manifest_parses_and_names_the_charts(self) -> None:
+        stub, _ = self.registry()
+        digest = "sha256:" + "d" * 64
+        charts = {
+            name: f"oci://ghcr.io/athrael-soju/charts/{name}:1.2.3@{digest}"
+            for name in release_manifest.CHARTS
+        }
+        found = release_artifacts.write_manifest(
+            "1.2.3", {"narwhal": IMAGE, "narwhal-host": HOST}, stub["fetch"], charts
+        )
+        again = release_manifest.parse(found.encode())
+        self.assertEqual(again, found)
+        self.assertEqual(again.charts["narwhal"].digest, digest)
+
+    def test_both_built_images_are_required(self) -> None:
+        stub, _ = self.registry()
+        with self.assertRaisesRegex(ValueError, "name the built images"):
+            release_artifacts.write_manifest("1.2.3", {"narwhal": IMAGE}, stub["fetch"])
 
 
 class RegistryOutputTests(unittest.TestCase):
@@ -206,9 +352,27 @@ class DryRunOfflineTests(unittest.TestCase):
             self.assertNotIn("GITHUB_TOKEN", env)
             self.assertNotIn("ACTIONS_ID_TOKEN_REQUEST_URL", env)
 
+    def test_blob_signing_uses_the_key_and_no_transparency_log(self) -> None:
+        bundle, blob = Path("manifest.sigstore.json"), Path("manifest.json")
+        sign = release_dry_run.sign_blob_command("cosign", self.key, bundle, blob)
+        verify = release_dry_run.verify_blob_command("cosign", Path("cosign.pub"), bundle, blob)
+        self.assertIn("--tlog-upload=false", sign)
+        self.assertIn("--use-signing-config=false", sign)
+        self.assertIn("--insecure-ignore-tlog=true", verify)
+        for command in (sign, verify):
+            self.assertEqual(command[command.index("--bundle") + 1], str(bundle))
+            self.assertEqual(command[-1], str(blob))
+
+    def test_an_existing_registry_must_be_on_loopback(self) -> None:
+        for address in ("localhost:5000", "127.0.0.1:41000"):
+            self.assertEqual(release_dry_run.loopback(address), address)
+        for address in ("ghcr.io", "registry.example:5000", "10.0.0.1:5000", "localhost:0"):
+            with self.assertRaises(SystemExit, msg=address):
+                release_dry_run.loopback(address)
+
     def test_the_registry_listens_on_loopback_only(self) -> None:
         source = Path(release_dry_run.__file__).read_text()
-        self.assertIn('"--publish", "127.0.0.1::5000"', source)
+        self.assertIn('"127.0.0.1::5000"', source)
         self.assertRegex(
             release_dry_run.REGISTRY_IMAGE, r"^registry:3\.\d+\.\d+@sha256:[0-9a-f]{64}$"
         )

@@ -680,7 +680,7 @@ def fleet_document(narwhal_image: str, cluster: Cluster, **changes: Any) -> dict
     document["metadata"] = {"name": fleet_resource.NAME, "namespace": NAMESPACE}
     spec = document["spec"]
     # The controller runs its own image, the chart's images.narwhal, in every Narwhal Job.
-    spec["images"] = {"haproxy": HAPROXY_IMAGE, "fabric": narwhal_image}
+    spec["images"] = {"haproxy": HAPROXY_IMAGE, "host": narwhal_image}
     engines = spec["engines"]
     # The engine image only has to run the discovery Job's Python.
     engines["image"] = narwhal_image
@@ -1375,7 +1375,7 @@ def layout_document(layout: reference_layouts.Layout, image: str, cluster: Clust
     settings = {
         "metadata.namespace": NAMESPACE,
         "spec.images.haproxy": HAPROXY_IMAGE,
-        "spec.images.fabric": image,
+        "spec.images.host": image,
         "spec.engines.image": image,
         "spec.engines.model.name": template["model"]["served_name"],
         "spec.engines.model.treeSha256": hashlib.sha256(layout.name.encode()).hexdigest(),
@@ -1711,7 +1711,7 @@ def serving_objects(cluster: Cluster, fleet: Fleet) -> list[dict]:
         narwhal_image=fleet.image,
         state_claim="narwhal-state",
         haproxy_image=spec["images"]["haproxy"],
-        fabric_image=spec["images"]["fabric"],
+        fabric_image=spec["images"]["host"],
         control_token=objects.ApiKey(
             ROUTER_TOKEN_ENV, spec["controlTokenSecret"]["name"], spec["controlTokenSecret"]["key"]
         ),

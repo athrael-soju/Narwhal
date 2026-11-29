@@ -75,7 +75,11 @@ def main(arguments: Sequence[str]) -> int:
         ):
 
             def load(
-                path: Path, *, target: str, environ: Mapping[str, str] | None = None
+                path: Path,
+                *,
+                target: str,
+                environ: Mapping[str, str] | None = None,
+                **release: object,
             ) -> fleet_spec.Loaded:
                 return fleet_spec.Loaded(path, {}, variables)
 
@@ -92,7 +96,7 @@ def controller_main(arguments: Sequence[str]) -> int:
     variables = {name: value for name, value in os.environ.items() if name.startswith("NARWHAL_")}
 
     def load(
-        path: Path, *, target: str, environ: Mapping[str, str] | None = None
+        path: Path, *, target: str, environ: Mapping[str, str] | None = None, **release: object
     ) -> fleet_spec.Loaded:
         return fleet_spec.Loaded(path, {}, variables)
 

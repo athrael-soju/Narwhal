@@ -19,6 +19,7 @@ RELEASE_GATE = "needs.inspect.outputs.release == 'true'"
 # A step that writes to a registry, a package index or a release, or that signs.
 PUBLISHING_RUN = re.compile(
     r"\bdocker push\b|\bhelm push\b|push-chart|\bcosign (?:sign|attest)\b|release\.py publish"
+    r"|\bgh release upload\b"
 )
 PUBLISHING_ACTIONS = ("pypa/gh-action-pypi-publish@", "actions/attest-build-provenance@")
 STATUS_FUNCTIONS = re.compile(r"\b(?:always|failure|cancelled)\(\)")
@@ -112,15 +113,18 @@ class ReleaseTriggerTests(unittest.TestCase):
 
     def test_every_publishing_job_runs_only_on_a_release(self) -> None:
         publishers = {name for name, job in self.jobs.items() if publishes(job)}
-        self.assertEqual(publishers, {"publish", "pypi", "image", "charts", "sign"})
+        self.assertEqual(publishers, {"publish", "pypi", "image", "charts", "sign", "attach"})
         self.assertEqual(ungated_publishers(self.workflow), [])
 
     def test_the_image_and_chart_jobs_name_the_release_gate_themselves(self) -> None:
-        for name in ("image", "charts", "sign"):
+        for name in ("image", "charts", "manifest", "sign", "attach"):
             self.assertEqual(self.jobs[name]["if"], RELEASE_GATE, name)
             self.assertIn("inspect", needs(self.jobs[name]), name)
         self.assertIn("publish", needs(self.jobs["image"]))
-        self.assertEqual(set(needs(self.jobs["sign"])), {"inspect", "image", "charts"})
+        self.assertEqual(set(needs(self.jobs["manifest"])), {"inspect", "image", "charts"})
+        self.assertEqual(set(needs(self.jobs["sign"])), {"inspect", "image", "charts", "manifest"})
+        # The release gets the manifest only once its bundle is signed.
+        self.assertEqual(set(needs(self.jobs["attach"])), {"inspect", "manifest", "sign"})
 
     def test_the_gate_check_catches_an_ungated_publisher(self) -> None:
         for name, change in (
@@ -133,7 +137,7 @@ class ReleaseTriggerTests(unittest.TestCase):
             self.assertIn(name, ungated_publishers(workflow), change)
 
     def test_the_image_and_charts_come_from_the_release_commit_and_version(self) -> None:
-        for name in ("image", "charts", "sign"):
+        for name in ("image", "charts", "manifest", "sign"):
             checkout = self.jobs[name]["steps"][0]
             self.assertTrue(checkout["uses"].startswith("actions/checkout@"), name)
             self.assertEqual(checkout["with"]["ref"], "${{ needs.inspect.outputs.sha }}", name)
@@ -143,9 +147,32 @@ class ReleaseTriggerTests(unittest.TestCase):
                 self.jobs[name]["env"]["VERSION"], "${{ needs.inspect.outputs.version }}", name
             )
         charts = "\n".join(step.get("run", "") for step in self.jobs["charts"]["steps"])
-        self.assertIn('package --version "$VERSION"', charts)
-        self.assertIn('verify --version "$VERSION"', charts)
-        self.assertEqual(self.jobs["charts"]["env"]["DIGEST"], "${{ needs.image.outputs.digest }}")
+        self.assertIn('manifest --version "$VERSION"', charts)
+        self.assertIn('package \\\n  --manifest "$RUNNER_TEMP/images.json"', charts)
+        self.assertIn('verify \\\n  --manifest "$RUNNER_TEMP/images.json"', charts)
+        for name in ("charts", "manifest"):
+            env = self.jobs[name]["env"]
+            self.assertEqual(env["DIGEST"], "${{ needs.image.outputs.digest }}", name)
+            self.assertEqual(env["HOST_DIGEST"], "${{ needs.image.outputs.host-digest }}", name)
+            self.assertEqual(env["VERSION"], "${{ needs.inspect.outputs.version }}", name)
+
+    def test_the_image_job_builds_both_targets(self) -> None:
+        build = "\n".join(step.get("run", "") for step in self.jobs["image"]["steps"])
+        self.assertIn("for target in narwhal host; do", build)
+        self.assertIn('docker build --target "$target"', build)
+        self.assertEqual(set(self.jobs["image"]["outputs"]), {"digest", "host-digest"})
+
+    def test_the_manifest_names_both_charts_and_the_sign_job_bundles_it(self) -> None:
+        written = "\n".join(step.get("run", "") for step in self.jobs["manifest"]["steps"])
+        for chart in ("narwhal", "narwhal-crds"):
+            self.assertIn(f'--chart "{chart}=$CHARTS/{chart}:$VERSION@', written)
+        signed = "\n".join(step.get("run", "") for step in self.jobs["sign"]["steps"])
+        self.assertIn("cosign sign-blob --yes", signed)
+        self.assertIn("narwhal-release-manifest.json.sigstore.json", signed)
+        self.assertIn("cosign verify-blob", signed)
+        attached = "\n".join(step.get("run", "") for step in self.jobs["attach"]["steps"])
+        self.assertIn('gh release upload "v$VERSION"', attached)
+        self.assertNotIn("--clobber", attached)
 
 
 class ReleasePermissionTests(unittest.TestCase):
@@ -173,6 +200,10 @@ class ReleasePermissionTests(unittest.TestCase):
         self.assertEqual(
             self.jobs["charts"]["permissions"], {"contents": "read", "packages": "write"}
         )
+        self.assertEqual(
+            self.jobs["manifest"]["permissions"], {"contents": "read", "packages": "read"}
+        )
+        self.assertEqual(self.jobs["attach"]["permissions"], {"contents": "write"})
         self.assertEqual(
             self.jobs["sign"]["permissions"],
             {
@@ -266,16 +297,33 @@ class KeylessIdentityTests(unittest.TestCase):
         self.assertIn('--certificate-identity-regexp "$CERTIFICATE_IDENTITY_REGEXP"', steps)
         self.assertIn('--certificate-oidc-issuer "$CERTIFICATE_OIDC_ISSUER"', steps)
 
+    def test_the_documented_manifest_check_is_the_one_the_sign_job_runs(self) -> None:
+        text = KUBERNETES.read_text()
+        commands = re.findall(r"(?m)^cosign verify-blob (?:[^\n]*\\\n)*[^\n]*$", text)
+        self.assertEqual(len(commands), 1)
+        verify = shlex.split(commands[0].replace("\\\n", " "))
+        self.assertEqual(verify[2], "narwhal-release-manifest.json")
+        self.assertEqual(option(verify, "--bundle"), "narwhal-release-manifest.json.sigstore.json")
+        self.assertEqual(
+            option(verify, "--certificate-identity-regexp"),
+            self.sign["env"]["CERTIFICATE_IDENTITY_REGEXP"],
+        )
+        self.assertEqual(
+            option(verify, "--certificate-oidc-issuer"), self.sign["env"]["CERTIFICATE_OIDC_ISSUER"]
+        )
+
     def test_the_pages_install_and_verify_what_the_workflow_publishes(self) -> None:
         image = self.sign["env"]["IMAGE"]
+        host = self.sign["env"]["HOST_IMAGE"]
         charts = self.sign["env"]["CHARTS"]
         verified = [
             argument for argument in self.verify if "/" in argument and "://" not in argument
         ]
-        self.assertEqual(len(verified), 3, self.verify)
+        self.assertEqual(len(verified), 4, self.verify)
         self.assertTrue(verified[0].startswith(f"{image}@sha256:"), verified)
+        self.assertTrue(verified[1].startswith(f"{host}@sha256:"), verified)
         self.assertEqual(
-            sorted(reference.rsplit(":", 1)[0] for reference in verified[1:]),
+            sorted(reference.rsplit(":", 1)[0] for reference in verified[2:]),
             [f"{charts}/narwhal", f"{charts}/narwhal-crds"],
         )
         self.assertEqual(len(LAYOUTS), 2, LAYOUTS)

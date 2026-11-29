@@ -272,8 +272,9 @@ _QUANTITY = re.compile(r"([0-9]+(?:\.[0-9]+)?)([kKMGTPE]i?)?")
 class Settings:
     """controller.json, as the narwhal chart writes it: the state claim, the engines'
     ServiceAccount, the sidecars' user, the cluster admin's model volume and RuntimeClass
-    allow-lists, the admission policy that bounds the fleet's pods, and the `fleet` label its
-    monitoring gives every series, which the deployment status names."""
+    allow-lists, the admission policy that bounds the fleet's pods, the narwhal-host and
+    HAProxy images a fleet that names none runs, and the `fleet` label its monitoring gives
+    every series, which the deployment status names."""
 
     values: Mapping[str, Any]
     policy: VolumePolicy
@@ -321,6 +322,12 @@ class Settings:
         image = values.get("image", "")
         if not (isinstance(image, str) and kubernetes_objects.DIGEST.fullmatch(image)):
             problems.append("image must name the controller's image by registry digest")
+        for name, what in (("hostImage", "narwhal-host"), ("haproxyImage", "HAProxy")):
+            found = values.get(name, "")
+            if not isinstance(found, str) or (
+                found and not kubernetes_objects.DIGEST.fullmatch(found)
+            ):
+                problems.append(f"{name} must name the {what} image by registry digest")
         ids = [values.get(name, 0) for name in ("runAsUser", "runAsGroup")]
         if not all(type(n) is int and 0 <= n < 2**31 for n in ids):
             problems.append("runAsUser and runAsGroup must be user and group IDs")

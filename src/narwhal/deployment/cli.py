@@ -32,6 +32,7 @@ from . import (
     install,
     kubernetes_cli,
     kubernetes_target,
+    release_manifest,
     remote,
     run_record,
     stages,
@@ -278,6 +279,22 @@ def add_commands(commands: Any) -> None:
                     "work",
                 )
             if name in ("plan", "run"):
+                release = action.add_mutually_exclusive_group()
+                release.add_argument(
+                    "--release",
+                    metavar="VERSION",
+                    help="the Narwhal release whose manifest to read from its GitHub release "
+                    "over HTTPS; it must equal spec.release.version (default: "
+                    "spec.release.version)",
+                )
+                release.add_argument(
+                    "--release-manifest",
+                    type=Path,
+                    metavar="FILE",
+                    help=f"read the release manifest from FILE, a {release_manifest.FILE_NAME} "
+                    "copied for an air-gapped or pre-release deploy, instead of the GitHub "
+                    "release; its SHA-256 must equal spec.release.manifestSha256",
+                )
                 action.add_argument(
                     "--until",
                     choices=RUN_STAGES,
@@ -1886,7 +1903,16 @@ STAGE_COMMANDS: dict[str, Any] = {"plan": _plan, "run": _run, "status": _status,
 def _check_options(args: argparse.Namespace) -> None:
     """Refuse the options of another target."""
     if args.target == "local":
-        for option in ("timeout", "namespace", "until", "trial", "model", "reuse_from"):
+        for option in (
+            "timeout",
+            "namespace",
+            "until",
+            "trial",
+            "model",
+            "reuse_from",
+            "release",
+            "release_manifest",
+        ):
             if getattr(args, option, None):
                 name = option.replace("_", "-")
                 raise ValueError(f"--{name} does not apply to --target local")
@@ -1952,7 +1978,14 @@ def _environment(args: argparse.Namespace, environ: Mapping[str, str]) -> dict[s
             _invalid([f"--fleet: name the fleet file, a {fleet_resource.KIND} in YAML"])
             return None
         try:
-            loaded = fleet_spec.load(args.fleet, target=target, environ=environ)
+            loaded = fleet_spec.load(
+                args.fleet,
+                target=target,
+                environ=environ,
+                manifest=args.action in ("plan", "run"),
+                release=getattr(args, "release", None),
+                release_file=getattr(args, "release_manifest", None),
+            )
             args.fleet_document = loaded.document
             env.update(loaded.env)
         except fleet_spec.EnvFileRefused as error:
