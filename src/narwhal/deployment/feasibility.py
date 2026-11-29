@@ -29,11 +29,14 @@ from typing import Any
 from ..profiling.calibration import CANDIDATE_PAD_S, MIN_OUTPUT_TOKENS, P99_FACTOR
 from .launch_engine.plan import MAX_DISCOVERED_CONTEXT, model_context_length
 
-# Seconds before the first KV byte arrives, and bytes per second after, for each transport.
-# Over ucx_tcp, a KV transfer between engine pods on one node ran at about 0.8 GB/s, counting
-# every layer's KV, after about 0.16 s; over ucx_rdma between two nodes, at about 24 GB/s.
+# Seconds before the first KV byte arrives, and bytes per second after, for each transport,
+# counting every layer's KV. Over ucx_tcp, engine pods measured the same pace on one node and
+# across two: UCX's TCP path bounds it, not the link, so the interface speed cannot price it.
+# With 0.05 s plus 0.75 GB/s, preflight's measured budget came to 0.81 to 0.97 times the
+# estimate, at 8,190 tokens on one node and on two and at 16,382 tokens on one node. Over
+# ucx_rdma between two nodes, a transfer ran at about 24 GB/s.
 TRANSFER: dict[str, tuple[float, float]] = {
-    "ucx_tcp": (0.2, 0.75e9),
+    "ucx_tcp": (0.05, 0.75e9),
     "ucx_rdma": (0.05, 10e9),
 }
 # Floating-point operations per second of prefill on each GPU: well below the dense 16-bit
