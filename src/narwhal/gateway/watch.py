@@ -31,6 +31,9 @@ POLL_S = 0.5
 MIN_WATCH_S = 1.0
 # The shortest silence a Lease watch waits out before it reads the Lease again.
 MIN_SILENCE_S = 1.0
+# The silence a watch of a released Lease waits out. Nobody renews it, so a quiet watch is
+# expected; the bound only limits how long a lost connection could hide the next claim.
+RELEASED_SILENCE_S = 30.0
 
 
 class WatchClient(Protocol):
@@ -140,10 +143,14 @@ class NamedWatch:
 def lease_silence(lease: Mapping[str, Any], picker: Picker) -> float | None:
     """How long the Lease watch may hear nothing: until the picker stops picking an unrenewed
     holder. The holder renews more often than that, so a quiet watch is a lost connection, not a
-    quiet Lease. None for a Lease with no duration, whose holder the picker never picks."""
-    duration = (lease.get("spec") or {}).get("leaseDurationSeconds")
+    quiet Lease. A released Lease waits `RELEASED_SILENCE_S`, and a Lease with no duration, whose
+    holder the picker never picks, waits for the server to end the watch: None."""
+    spec = lease.get("spec") or {}
+    duration = spec.get("leaseDurationSeconds")
     if not isinstance(duration, int | float) or isinstance(duration, bool) or duration <= 0:
         return None
+    if not spec.get("holderIdentity"):
+        return RELEASED_SILENCE_S
     return max(MIN_SILENCE_S, picker.stale_after(float(duration)))
 
 

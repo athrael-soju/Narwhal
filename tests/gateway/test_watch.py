@@ -173,6 +173,13 @@ class HalfOpenTests(unittest.TestCase):
         self.assertIsNone(w.lease_silence(lease("router-0", duration=0), picker))
         self.assertIsNone(w.lease_silence({"metadata": {}}, picker))
 
+    def test_a_released_lease_is_read_again_only_after_a_long_silence(self):
+        # Nobody renews a released Lease: its quiet watch is no lost connection.
+        picker = p.Picker(PODS, 8000, safety_margin_s=1.0)
+        released = lease("", duration=5)
+        self.assertEqual(w.lease_silence(released, picker), w.RELEASED_SILENCE_S)
+        self.assertGreater(w.RELEASED_SILENCE_S, 5)
+
     def test_a_router_pod_watch_waits_for_its_server_to_end_it(self):
         picker = p.Picker(PODS, 8000)
         _, *pods = w.watches(lambda: None, picker, "narwhal-router")
