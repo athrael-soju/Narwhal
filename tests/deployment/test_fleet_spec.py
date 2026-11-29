@@ -95,6 +95,15 @@ class Mapping(unittest.TestCase):
         )
         self.assertEqual(fleet_spec.terms("NARWHAL_KUBECTL is unset"), "NARWHAL_KUBECTL is unset")
 
+    def test_a_named_launch_entry_is_not_named_twice(self):
+        # A placeholder refusal already names the entry, as fleet_resource.fleet_terms keeps it.
+        named = "spec.engines.launch entry NARWHAL_TRANSFER_DEVICES still holds CHANGE-ME"
+        self.assertEqual(fleet_spec.terms(named), named)
+        self.assertEqual(
+            fleet_spec.terms("set NARWHAL_TRANSFER_DEVICES"),
+            "set the spec.engines.launch entry NARWHAL_TRANSFER_DEVICES",
+        )
+
     def test_the_workstation_keeps_only_its_own_variables(self):
         kept = fleet_spec.workstation(
             {"PATH": "/bin", "NARWHAL_KUBECTL": "kubectl", "NARWHAL_TTFT_S": "4"}
