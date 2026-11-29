@@ -21,6 +21,13 @@ downloads to `<name>.narwhal-part` and is renamed only once whole and checked, a
 fetch resumes a part with an HTTP range request. The tree counts as fetched only once its
 digest equals `NARWHAL_MODEL_TREE_SHA256`.
 
+Beside the tree, the cache records each file's source version: the SHA-256 or Git blob ID the
+Hub lists, or the object's ETag, with the SHA-256 of the bytes that arrived. A cached file is
+kept only while the source still lists that version and the file still holds those bytes. A
+part resumes only onto the version it started from, and a resumed object request carries
+`If-Range`. When the tree's digest differs, the files whose bytes no longer match their record,
+and those whose source names no version, download again once before the fetch fails.
+
 On Kubernetes, `python -m narwhal.deployment.model_fetch volume` runs in the model Job and
 fetches into the model volume, under the `.cache/huggingface/` directory the tree digest leaves
 out, then links the files into place.
@@ -92,6 +99,8 @@ _TIMEOUT_S = 60
 _WORKERS = 4
 _CHUNK = 8 * 1024 * 1024
 _PART = ".narwhal-part"
+# The directory beside the tree that holds one record for each file of the source.
+_RECORDS = "files"
 # The manifest of the last tree a cache directory fetched whose digest matched.
 _FETCHED = "fetched.json"
 _S3 = "{http://s3.amazonaws.com/doc/2006-03-01/}"
@@ -253,6 +262,79 @@ class _Remote:
     url: str
     sha256: str | None = None
     git_sha1: str | None = None
+    # The object's entity tag from the listing, which changes whenever the object does.
+    etag: str | None = None
+
+    def version(self) -> dict[str, Any]:
+        """What names this version of the file at the source."""
+        return {
+            "size": self.size,
+            "sha256": self.sha256,
+            "git_sha1": self.git_sha1,
+            "etag": self.etag,
+        }
+
+    def vouched(self) -> bool:
+        """Whether the source names the version beyond its size, so a change shows."""
+        return any(value is not None for value in (self.sha256, self.git_sha1, self.etag))
+
+
+class _Records:
+    """Each file's record: the source version it came from and, once whole, the SHA-256 of
+    its bytes with the file status they were hashed at. Each record is its own file, so the
+    download threads never write the same one."""
+
+    def __init__(self, directory: Path) -> None:
+        self.directory = directory
+
+    def _path(self, name: str) -> Path:
+        return self.directory / (hashlib.sha256(name.encode()).hexdigest()[:32] + ".json")
+
+    def read(self, name: str) -> dict[str, Any] | None:
+        try:
+            record = json.loads(self._path(name).read_text())
+        except (OSError, ValueError):
+            return None
+        return record if isinstance(record, dict) and record.get("path") == name else None
+
+    def write(self, name: str, version: Mapping[str, Any], digest: str | None, path: Path) -> None:
+        self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        status = _status(path) if digest is not None else None
+        record = {"path": name, "source": dict(version), "sha256": digest, "status": status}
+        target = self._path(name)
+        temporary = target.with_name(f".{target.name}-{uuid.uuid4().hex}")
+        temporary.write_text(json.dumps(record) + "\n")
+        temporary.replace(target)
+
+    def drop(self, name: str) -> None:
+        self._path(name).unlink(missing_ok=True)
+
+    def digest(self, name: str) -> str | None:
+        record = self.read(name)
+        return None if record is None else record.get("sha256")
+
+
+def _status(path: Path) -> list[int]:
+    info = path.stat()
+    return [info.st_size, info.st_ino, info.st_mtime_ns, info.st_ctime_ns]
+
+
+def _digests(path: Path, size: int) -> tuple[str, str]:
+    """The SHA-256 and the Git blob ID of the file at `path`, of `size` bytes."""
+    content = hashlib.sha256()
+    blob = hashlib.sha1(f"blob {size}\0".encode(), usedforsecurity=False)
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(_CHUNK), b""):
+            content.update(chunk)
+            blob.update(chunk)
+    return content.hexdigest(), blob.hexdigest()
+
+
+def _listed(remote: _Remote, sha256: str, git_sha1: str) -> bool:
+    """Whether the digests agree with every one the listing gives."""
+    return (remote.sha256 is None or sha256 == remote.sha256) and (
+        remote.git_sha1 is None or git_sha1 == remote.git_sha1
+    )
 
 
 class _Client:
@@ -326,18 +408,34 @@ class _Client:
                 raise FetchError(f"GET {url} answered {response.status} {response.reason}")
         return body
 
-    def download(self, remote: _Remote, destination: Path) -> None:
-        """Download `remote` to `destination`, resuming the part an earlier fetch left."""
-        if destination.is_file() and destination.stat().st_size == remote.size:
-            return
+    def download(self, remote: _Remote, destination: Path, records: _Records) -> None:
+        """Download `remote` to `destination`, resuming the part an earlier fetch left of the
+        same source version. A cached file stays only while it holds the source's version."""
+        version = remote.version()
+        record = records.read(remote.path)
+        if destination.is_file():
+            if _holds(remote, destination, record, records):
+                return
+            destination.unlink()
         part = destination.with_name(destination.name + _PART)
         destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        offset = part.stat().st_size if part.is_file() else 0
-        if offset > remote.size:
+        resumable = (
+            remote.vouched()
+            and record is not None
+            and record.get("source") == version
+            and record.get("sha256") is None
+        )
+        if part.is_file() and (not resumable or part.stat().st_size > remote.size):
+            # The part may hold the bytes of another version, which a resume would splice.
             part.unlink()
-            offset = 0
+        offset = part.stat().st_size if part.is_file() else 0
+        if offset == 0:
+            records.write(remote.path, version, None, part)
         if offset < remote.size or remote.size == 0:
             headers = {"Range": f"bytes={offset}-"} if offset else {}
+            if offset and remote.etag is not None:
+                # An object that changed since the listing answers whole instead.
+                headers["If-Range"] = remote.etag
             with self.get(remote.url, headers) as response:
                 if response.status == 206 and offset:
                     resumed = re.match(r"bytes (\d+)-", response.getheader("Content-Range", ""))
@@ -369,25 +467,40 @@ class _Client:
                 f"{remote.path}: the source sent {size} of {remote.size} bytes; fetch again "
                 "to resume"
             )
-        _check_file(remote, part)
+        sha256, git_sha1 = _digests(part, remote.size)
+        if not _listed(remote, sha256, git_sha1):
+            part.unlink()
+            records.drop(remote.path)
+            raise FetchError(f"{remote.path}: the downloaded file differs from the listed one")
         os.replace(part, destination)
+        records.write(remote.path, version, sha256, destination)
 
 
-def _check_file(remote: _Remote, path: Path) -> None:
-    """Refuse a downloaded file whose SHA-256 or Git blob ID differs from the source's."""
+def _holds(
+    remote: _Remote, path: Path, record: Mapping[str, Any] | None, records: _Records
+) -> bool:
+    """Whether the cached file at `path` holds the version of `remote` the source lists.
+
+    A record of the same version vouches for the bytes while the file keeps the status they
+    were hashed at, or still hashes to them. Without one, the listing's digests decide.
+    """
+    if path.stat().st_size != remote.size:
+        return False
+    if record is not None and record.get("source") == remote.version() and record.get("sha256"):
+        if record.get("status") == _status(path):
+            return True
+        sha256, _ = _digests(path, remote.size)
+        if sha256 == record["sha256"]:
+            records.write(remote.path, remote.version(), sha256, path)
+            return True
+        return False
     if remote.sha256 is None and remote.git_sha1 is None:
-        return
-    content = hashlib.sha256()
-    blob = hashlib.sha1(f"blob {remote.size}\0".encode(), usedforsecurity=False)
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(_CHUNK), b""):
-            content.update(chunk)
-            blob.update(chunk)
-    if (remote.sha256 is not None and content.hexdigest() != remote.sha256) or (
-        remote.git_sha1 is not None and blob.hexdigest() != remote.git_sha1
-    ):
-        path.unlink()
-        raise FetchError(f"{remote.path}: the downloaded file differs from the listed one")
+        return False
+    sha256, git_sha1 = _digests(path, remote.size)
+    if not _listed(remote, sha256, git_sha1):
+        return False
+    records.write(remote.path, remote.version(), sha256, path)
+    return True
 
 
 # The Hub.
@@ -538,13 +651,16 @@ def _objects(source: Source, client: _Client) -> list[_Remote]:
         for item in root.iter(f"{_S3}Contents"):
             name = item.findtext(f"{_S3}Key") or ""
             size = item.findtext(f"{_S3}Size") or ""
+            etag = item.findtext(f"{_S3}ETag") or None
             if name.endswith("/"):
                 continue
             relative = name[len(prefix) :]
             model_host.safe_name(relative)
             if not size.isdigit():
                 raise FetchError(f"s3://{source.location}: the listing gives no size for {name}")
-            files.append(_Remote(relative, int(size), f"{base}/{quote(name)}"))
+            if etag is not None and not re.fullmatch(r'(W/)?"[\x21\x23-\x7e]*"', etag):
+                raise FetchError(f"s3://{source.location}: the listing gives a bad ETag for {name}")
+            files.append(_Remote(relative, int(size), f"{base}/{quote(name)}", etag=etag))
         if root.findtext(f"{_S3}IsTruncated") != "true":
             break
         token = root.findtext(f"{_S3}NextContinuationToken") or ""
@@ -556,12 +672,16 @@ def _objects(source: Source, client: _Client) -> list[_Remote]:
 # The fetch.
 
 
-def _verify(root: Path, expected: str) -> dict[str, Any]:
-    """The manifest of the tree at `root`, refused unless its digest is `expected`."""
+def _inspect(root: Path) -> dict[str, Any]:
     try:
-        manifest = checkpoint.inspect_checkpoint(root)
+        return dict(checkpoint.inspect_checkpoint(root))
     except (OSError, ValueError) as error:
         raise FetchError(f"the tree at {root} is no checkpoint: {error}") from None
+
+
+def _verify(root: Path, expected: str, manifest: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """The manifest of the tree at `root`, refused unless its digest is `expected`."""
+    manifest = dict(manifest) if manifest is not None else _inspect(root)
     if manifest["model_tree_sha256"] != expected:
         raise FetchError(
             f"the tree's digest {manifest['model_tree_sha256']} differs from "
@@ -651,11 +771,25 @@ def fetch(
             if len({remote.path for remote in files}) != len(files):
                 raise FetchError(f"{source.describe()} lists a file twice")
             tree.mkdir(mode=0o700, exist_ok=True)
+            records = _Records(directory / _RECORDS)
             _prune(tree, {remote.path for remote in files})
             announce(f"model: fetching {len(files)} files from {source.describe()}")
-            _download_all(client, files, tree, stop)
+            _download_all(client, files, tree, records, stop)
             _prune(tree, {remote.path for remote in files})
-            manifest = _verify(tree, expected)
+            manifest = _inspect(tree)
+            if manifest["model_tree_sha256"] != expected:
+                again = _suspect(files, manifest, records)
+                if again:
+                    announce(
+                        f"model: the tree's digest differs; fetching {len(again)} files again "
+                        "whose bytes the source does not vouch for"
+                    )
+                    for remote in again:
+                        tree.joinpath(*PurePosixPath(remote.path).parts).unlink(missing_ok=True)
+                        records.drop(remote.path)
+                    _download_all(client, again, tree, records, stop)
+                    manifest = _inspect(tree)
+            manifest = _verify(tree, expected, manifest)
             record = directory / _FETCHED
             temporary = record.with_name(f".{record.name}-{uuid.uuid4().hex}")
             temporary.write_text(json.dumps(manifest) + "\n")
@@ -668,10 +802,32 @@ def fetch(
         raise FetchError(redact(f"{type(error).__name__}: {error}", token)) from None
 
 
-def _download_all(client: _Client, files: list[_Remote], tree: Path, stop: threading.Event) -> None:
+def _suspect(
+    files: Sequence[_Remote], manifest: Mapping[str, Any], records: _Records
+) -> list[_Remote]:
+    """The files of a tree whose digest differs that may be the cause: each whose bytes differ
+    from its record, and each whose source names no version beyond its size."""
+    hashed = {row["path"]: row["sha256"] for row in manifest["files"]}
+    return [
+        remote
+        for remote in files
+        if not remote.vouched()
+        or (remote.path in hashed and records.digest(remote.path) != hashed[remote.path])
+    ]
+
+
+def _download_all(
+    client: _Client,
+    files: Sequence[_Remote],
+    tree: Path,
+    records: _Records,
+    stop: threading.Event,
+) -> None:
     pool = ThreadPoolExecutor(max_workers=_WORKERS)
     futures = [
-        pool.submit(client.download, remote, tree.joinpath(*PurePosixPath(remote.path).parts))
+        pool.submit(
+            client.download, remote, tree.joinpath(*PurePosixPath(remote.path).parts), records
+        )
         for remote in files
     ]
     try:

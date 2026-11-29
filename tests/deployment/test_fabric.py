@@ -5,15 +5,19 @@ import hashlib
 import io
 import json
 import os
+import re
+import shutil
 import stat
+import subprocess
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
-from narwhal.deployment import fabric
-from narwhal.deployment.hosts import RemoteError
+from narwhal.deployment import fabric, fleet_resource
+from narwhal.deployment.hosts import Host, RemoteError
 from tests.deployment.fabric_hosts import REMOTE_DIR, Fleet, address
 from tests.deployment.fleet_files import main
 
@@ -727,3 +731,52 @@ def _alive(pid):
     except OSError:
         return False
     return state != "Z"
+
+
+class ProbeQuotingTests(unittest.TestCase):
+    """The host probe's shell text quotes every value from the fleet or a host."""
+
+    def run_probe(
+        self, interface: str, device: str, ip_answers: bool = False
+    ) -> tuple[subprocess.CompletedProcess, Path]:
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        tools = root / "bin"
+        tools.mkdir()
+        for name in ("ip", "ss", "setsid", "ib_write_bw"):
+            # Every tool is present; `ip` fails, as for an interface the host lacks, unless
+            # it answers.
+            stub = tools / name
+            fails = name == "ip" and not ip_answers
+            stub.write_text("#!/bin/sh\nexit 1\n" if fails else "#!/bin/sh\necho '[]'\n")
+            stub.chmod(0o755)
+        host = Host("node-1", "NARWHAL_NODE_1_SSH", None, ("engine-1",))
+        rdma = fabric.Rdma(device, 1, 3, "")
+        local = fabric.Endpoint(host, "10.0.0.1", interface, "ucx_rdma", rdma)
+        peer = fabric.Endpoint(host, "10.0.0.2", "eth0", "ucx_rdma", rdma)
+        script = fabric._probe_script(SimpleNamespace(remote_dir=str(root)), local, peer)
+        done = subprocess.run(
+            ["sh", "-c", script],
+            env={"PATH": f"{tools}:/usr/bin:/bin", "HOME": str(root)},
+            capture_output=True,
+            text=True,
+        )
+        return done, root
+
+    def test_an_interface_name_that_holds_shell_text_reaches_the_message_as_text(self):
+        done, root = self.run_probe("eth0$(touch ran)`touch ran2`", "mlx5_0")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn(
+            "the host has no interface eth0$(touch ran)`touch ran2`", done.stderr, done.stderr
+        )
+        self.assertEqual(sorted(path.name for path in root.iterdir()), ["bin"])
+        done, root = self.run_probe("eth0", "mlx5_$(touch ran)", ip_answers=True)
+        self.assertIn("the host has no RDMA port mlx5_$(touch ran):1", done.stderr, done.stderr)
+        self.assertEqual(sorted(path.name for path in root.iterdir()), ["bin"])
+
+    def test_the_schema_takes_only_linux_interface_names(self):
+        pattern = re.compile(fleet_resource._FABRIC_INTERFACE)
+        for name in ("eth0", "enp65s0f0np0", "bond0.100", "ib0", "veth-a_b@1", "a" * 15):
+            self.assertTrue(pattern.fullmatch(name), name)
+        for name in ("eth0$(id)", "eth 0", "eth0/1", "eth0;id", "`id`", "a" * 16, ""):
+            self.assertFalse(pattern.fullmatch(name), name)

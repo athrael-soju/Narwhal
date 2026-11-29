@@ -11,7 +11,7 @@ metadata:
     helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
   annotations:
     "helm.sh/resource-policy": "keep"
-    "narwhal.example.com/schema-sha256": "269520b2c709ce777e14f0eb86bb1ef1aff21e2953d1a8cb3122950030780d06"
+    "narwhal.example.com/schema-sha256": "34d4f1def3df98a67e48b6b747c527f144e63bf56a4988550a5a927192081dfc"
 spec:
   group: "narwhal.example.com"
   names:
@@ -291,7 +291,7 @@ spec:
                       type: "string"
                       description: "The network interface that carries every engine's KV transfers, unless its entry of nodes sets its own"
                       maxLength: 15
-                      pattern: "^[^\\s/:\\x00-\\x1f\\x7f-\\x9f]+$"
+                      pattern: "^[A-Za-z0-9_.@-]{1,15}$"
                     rdma:
                       type: "object"
                       description: "The RDMA port settings of every ucx_rdma engine, unless its entry of nodes sets its own"
@@ -354,7 +354,7 @@ spec:
                             type: "string"
                             description: "The network interface that carries this engine's KV transfers, in place of engines.fabricInterface"
                             maxLength: 15
-                            pattern: "^[^\\s/:\\x00-\\x1f\\x7f-\\x9f]+$"
+                            pattern: "^[A-Za-z0-9_.@-]{1,15}$"
                           rdma:
                             type: "object"
                             description: "This engine's RDMA port settings, in place of engines.rdma"

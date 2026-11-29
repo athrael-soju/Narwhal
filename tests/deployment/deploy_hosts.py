@@ -154,10 +154,13 @@ class Fleet:
     def __init__(self, root: Path) -> None:
         self.root = root
         self.env = environment(root)
-        # The argv and stop timeout of each unit's last start, by unit name.
+        # The argv and stop timeout of each unit's last start, by unit name; and the argv by
+        # host and unit name, as `node-1:router`.
         self.argv: dict[str, list[str]] = {}
         self.stop_timeouts: dict[str, int] = {}
         self.calls: Counter[str] = Counter()
+        # The last host step of each operation, as `remote.run` received it.
+        self.steps: dict[str, remote.Step] = {}
         # Each engine role's running container: (container ID, start time).
         self.containers: dict[str, tuple[str, str]] = {}
         # Containers that exited and were not removed, by ID, with their engine role; and the
@@ -212,6 +215,8 @@ class Fleet:
         # The overhead measurement scripts, in order.
         self.measured: list[str] = []
         self.monitoring_up = False
+        # The monitoring containers, by ID, that exited while the stack is up.
+        self.monitoring_exited: set[str] = set()
         self.monitoring_command = ""
         # The script that listed the monitoring stack's containers.
         self.monitoring_listing = ""
@@ -410,6 +415,7 @@ class Fleet:
 
     def step(self, ssh: Any, step: remote.Step, directory: Path) -> str:
         stage, role = step.stage, step.role
+        self.steps[step.operation] = step
         self.calls[f"{stage}[{role}]" if role and role.startswith("engine-") else stage] += 1
         if self.fail_stage == stage:
             raise remote.StepFailed(
@@ -814,14 +820,24 @@ class _SSH:
                     del fleet.containers[role]
                     fleet.removed.append(cid)
             return ""
-        if operation.startswith("remove the run's exited "):
-            role = operation.split()[4]
-            assert f"stages/engine-prepare/{role}/attempt-*/launch/container.id" in script, script
-            gone = [cid for cid, owner in fleet.exited.items() if owner == role]
-            for cid in gone:
+        if operation.startswith("remove the run's ") and operation.endswith(" containers"):
+            # Every container a launch directory of the role started: the exited ones, those
+            # an interrupted start created, and one an unrecorded start left running.
+            role = operation.split()[3]
+            assert f"stages/engine-prepare/{role}/attempt-*/launch;" in script, script
+            assert "label=io.narwhal.launch=$owner" in script, script
+            lines = []
+            for cid in [cid for cid, owner in fleet.exited.items() if owner == role]:
                 del fleet.exited[cid]
-                fleet.removed.append(cid)
-            return "\n".join(gone)
+                lines.append(f"false {cid}")
+            strays = [launch for launch in fleet.strays if f"/{role}/" in launch]
+            lines.extend(f"false {fleet.strays.pop(launch)}" for launch in strays)
+            cid, _ = fleet.containers.get(role, ("", ""))
+            if cid in fleet.used.values():
+                del fleet.containers[role]
+                lines.append(f"true {cid}")
+            fleet.removed += [line.split()[1] for line in lines]
+            return "\n".join(lines)
         if operation.startswith("remove ") and operation.endswith(" container"):
             for role, (cid, _) in list(fleet.containers.items()):
                 if cid in script:
@@ -891,7 +907,7 @@ class _SSH:
             return f"present\n{fleet.mount(host.id)}"
         if operation == "read the witness lease":
             fleet.calls[operation] += 1
-            assert "host_http witness http://10.0.0.1:8470" in script, script
+            assert "host_http witness http://10.0.0." in script, script
             assert ". ./runs/deployment/.env." in script, script
             if host.id in fleet.witness_unreachable:
                 raise RemoteError(host.id, stage, operation, self.log(host), ": HTTP 0")
@@ -950,10 +966,22 @@ class _SSH:
             if "docker ps" in script:
                 fleet.monitoring_listing = script
                 return "p1 prometheus\ng1 grafana\nr1 renderer"
-            return "true\ntrue\ntrue" if fleet.monitoring_up else ""
+            if not fleet.monitoring_up:
+                return ""
+            return "\n".join(
+                str(cid not in fleet.monitoring_exited).lower() for cid in ("p1", "g1", "r1")
+            )
         if operation == "remove the monitoring containers":
+            removed = []
+            if fleet.monitoring_up:
+                removed = [
+                    f"{str(cid not in fleet.monitoring_exited).lower()} {cid}"
+                    for cid in ("p1", "g1", "r1")
+                    if cid in script
+                ]
             fleet.monitoring_up = False
-            return ""
+            fleet.monitoring_exited = set()
+            return "\n".join(removed)
         if operation.startswith("verify the restarted"):
             fleet.verified.append(operation)
             if fleet.fail_verify:
@@ -1082,6 +1110,7 @@ class _Units(Supervisor[SystemdUnit]):
         self.fleet.units[unit] = (nonce, invocation, 0)
         self.fleet.calls[f"start {spec.name}"] += 1
         self.fleet.argv[spec.name] = list(spec.argv)
+        self.fleet.argv[f"{self.host}:{spec.name}"] = list(spec.argv)
         self.fleet.stop_timeouts[spec.name] = spec.stop_timeout_s
         return self._identity(unit)
 

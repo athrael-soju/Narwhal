@@ -1139,6 +1139,11 @@ def _down(args: argparse.Namespace, env: dict[str, str]) -> int:
     stopped = TARGETS[args.target].Deployment(directory, env).down()
     for process in stopped:
         state = "stopped" if process["stopped"] else "not running"
+        if removed := process.get("removed_unrecorded"):
+            state += (
+                f"; removed {len(removed)} running container{'s' * (len(removed) > 1)} "
+                "of a start the run never recorded"
+            )
         if removed := process.get("removed_exited"):
             state += f"; removed {len(removed)} exited container{'s' * (len(removed) > 1)}"
         print(f"{process['name']} on {process['host']}: {state}")

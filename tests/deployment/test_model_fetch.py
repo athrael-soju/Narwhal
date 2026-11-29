@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 from urllib.parse import parse_qs, quote, unquote, urlsplit
+from xml.sax.saxutils import escape
 
 from narwhal.deployment import deploy, kubernetes_objects, model_fetch, model_host
 from narwhal.deployment.deploy_graph import DEPLOY_GRAPH
@@ -63,6 +64,11 @@ def write_tree(root: Path, files: dict[str, bytes]) -> None:
 EXPECTED = tree_digest(FILES)
 
 
+def etag(data: bytes) -> str:
+    """The ETag S3 gives an object uploaded in one part: its quoted MD5."""
+    return '"' + hashlib.md5(data, usedforsecurity=False).hexdigest() + '"'
+
+
 def git_blob(data: bytes) -> str:
     return hashlib.sha1(f"blob {len(data)}\0".encode() + data, usedforsecurity=False).hexdigest()
 
@@ -80,6 +86,8 @@ class Served:
         self.cdn = ""
         # A listed SHA-256 that the served bytes do not match.
         self.lie: set[str] = set()
+        # Whether the object store lists each object's ETag.
+        self.etags = True
         self.lock = threading.Lock()
 
 
@@ -103,6 +111,9 @@ class _Handler(BaseHTTPRequestHandler):
         start = 0
         if found := self.headers.get("Range"):
             start = int(found.removeprefix("bytes=").split("-")[0])
+        if (condition := self.headers.get("If-Range")) is not None and condition != etag(data):
+            # The object changed since the client's version: send it whole.
+            start = 0
         if start >= len(data) and data:
             return self.send(416, b"")
         body = data[start:]
@@ -188,7 +199,12 @@ class _Store(_Handler):
             more = at + 1 < len(keys)
             items = "".join(
                 f"<Contents><Key>{key}</Key><Size>{len(self.state.files[key[5:]])}</Size>"
-                "</Contents>"
+                + (
+                    f"<ETag>{escape(etag(self.state.files[key[5:]]))}</ETag>"
+                    if self.state.etags
+                    else ""
+                )
+                + "</Contents>"
                 for key in page
             )
             body = (
@@ -431,6 +447,93 @@ class FetchTests(unittest.TestCase):
         self.assertEqual(
             (tree / "tokenizer/tokenizer.json").read_bytes(), FILES["tokenizer/tokenizer.json"]
         )
+
+    def store_source(self, store: str) -> Source:
+        return Source(model_fetch.OBJECT, "models/tiny", endpoint=store, region="eu-west-1")
+
+    def test_a_cached_file_of_the_right_size_but_other_bytes_is_fetched_again(self):
+        with servers() as (state, hub, _):
+            tree, _ = model_fetch.fetch(hub_source(hub), None, self.cache, EXPECTED)
+            shard = tree / "model.safetensors"
+            shard.write_bytes(bytes(reversed(FILES["model.safetensors"])))
+            config = tree / "config.json"
+            config.write_bytes(b"x" * len(FILES["config.json"]))
+            state.requests.clear()
+            _, manifest = model_fetch.fetch(hub_source(hub), None, self.cache, EXPECTED)
+            fetched = {
+                path.rsplit("/", 1)[1] for _, path, _ in state.requests if "/api/" not in path
+            }
+        self.assertEqual(manifest["model_tree_sha256"], EXPECTED)
+        self.assertEqual(shard.read_bytes(), FILES["model.safetensors"])
+        self.assertEqual(config.read_bytes(), FILES["config.json"])
+        # The files that kept their bytes were not downloaded again.
+        self.assertEqual(fetched, {"config.json", "model.safetensors"})
+
+    def test_an_object_replaced_by_one_of_the_same_size_is_fetched_again(self):
+        fixed = {**FILES, "model.safetensors": bytes(reversed(FILES["model.safetensors"]))}
+        with servers() as (state, _, store):
+            model_fetch.fetch(self.store_source(store), None, self.cache, EXPECTED)
+            state.files = dict(fixed)
+            tree, manifest = model_fetch.fetch(
+                self.store_source(store), None, self.cache, tree_digest(fixed)
+            )
+        self.assertEqual(manifest["model_tree_sha256"], tree_digest(fixed))
+        self.assertEqual((tree / "model.safetensors").read_bytes(), fixed["model.safetensors"])
+
+    def test_a_part_resumes_only_onto_the_object_version_it_started_from(self):
+        fixed = {**FILES, "model.safetensors": bytes(reversed(FILES["model.safetensors"]))}
+        with servers() as (state, _, store):
+            state.drop.add("model.safetensors")
+            with self.assertRaises(FetchError):
+                model_fetch.fetch(self.store_source(store), None, self.cache, EXPECTED)
+            [part] = self.cache.rglob("model.safetensors.narwhal-part")
+            self.assertGreater(part.stat().st_size, 0)
+            # The object changes before the next fetch, at the same size. A resume would
+            # splice the old half onto the new one.
+            state.files = dict(fixed)
+            state.requests.clear()
+            tree, manifest = model_fetch.fetch(
+                self.store_source(store), None, self.cache, tree_digest(fixed)
+            )
+            ranged = [headers for _, _, headers in state.requests if "Range" in headers]
+        self.assertEqual(ranged, [])
+        self.assertEqual((tree / "model.safetensors").read_bytes(), fixed["model.safetensors"])
+        self.assertEqual(manifest["model_tree_sha256"], tree_digest(fixed))
+
+    def test_a_resumed_object_request_names_the_version_it_resumes(self):
+        with servers() as (state, _, store):
+            state.drop.add("model.safetensors")
+            with self.assertRaises(FetchError):
+                model_fetch.fetch(self.store_source(store), None, self.cache, EXPECTED)
+            # The object changes between the listing and the resumed request.
+            listed = etag(FILES["model.safetensors"])
+            state.requests.clear()
+            tree, _ = model_fetch.fetch(self.store_source(store), None, self.cache, EXPECTED)
+            [resumed] = [headers for _, _, headers in state.requests if "Range" in headers]
+        self.assertEqual(resumed["If-Range"], listed)
+        self.assertEqual((tree / "model.safetensors").read_bytes(), FILES["model.safetensors"])
+
+    def test_a_tree_digest_that_differs_fetches_the_unversioned_files_again_once(self):
+        fixed = {**FILES, "model.safetensors": bytes(reversed(FILES["model.safetensors"]))}
+        lines: list[str] = []
+        with servers() as (state, _, store):
+            # A store that names no version: a same-size change shows only in the tree digest.
+            state.etags = False
+            model_fetch.fetch(self.store_source(store), None, self.cache, EXPECTED)
+            state.files = dict(fixed)
+            tree, manifest = model_fetch.fetch(
+                self.store_source(store),
+                None,
+                self.cache,
+                tree_digest(fixed),
+                announce=lines.append,
+            )
+            self.assertEqual(manifest["model_tree_sha256"], tree_digest(fixed))
+            self.assertTrue(any("fetching 4 files again" in line for line in lines), lines)
+            # A source that holds another tree still fails, after one more download.
+            with self.assertRaisesRegex(FetchError, "differs from"):
+                model_fetch.fetch(self.store_source(store), None, self.cache, EXPECTED)
+        self.assertEqual((tree / "model.safetensors").read_bytes(), fixed["model.safetensors"])
 
     def test_a_workstation_path_is_checked_where_it_is(self):
         write_tree(self.root / "local", FILES)

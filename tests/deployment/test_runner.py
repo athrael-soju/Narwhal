@@ -97,7 +97,7 @@ SERVING = ("preflight", "router-start", "trial")
 # instance.
 ROWS = {
     "access": {"all": ("access",)},
-    "destinations": {"all": ("access", *ORDER[3:])},
+    "destinations": {"all": ORDER},
     "discovery": {"all": ORDER[2:]},
     "model": {"all": ("model",)},
     "staged_model": {"all": ("model", *ORDER[2:])},

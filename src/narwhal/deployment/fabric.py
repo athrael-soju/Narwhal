@@ -692,31 +692,39 @@ def _probe_script(fabric: Fabric, local: Endpoint, peer: Endpoint) -> str:
         f"need {name} {package_name}" for name, package_name in (*HOST_TOOLS, (tool, package))
     )
     interface, address, target = map(shlex.quote, (local.interface, local.address, peer.address))
+    # Every value from the fleet or a host reaches the shell quoted, in the messages too.
+    no_interface = shlex.quote(f"the host has no interface {local.interface}")
+    no_route = shlex.quote(f"no route from {local.address} to {peer.address}: ")
     script = f"""need() {{
   command -v "$1" > /dev/null 2>&1 || fail "the host lacks $1; install the $2 package"
 }}
 {needs}
 printf 'narwhal-tool %s\\n' "$({tool} --version 2>&1 | head -n 1)"
 addresses=$(ip -json address show dev {interface} 2>&1) ||
-  fail "the host has no interface {local.interface}"
+  fail {no_interface}
 printf 'narwhal-addresses %s\\n' "$(printf '%s' "$addresses" | tr -d '\\n')"
 route=$(ip -json route get {target} from {address} 2>&1) ||
-  fail "no route from {local.address} to {peer.address}: $route"
+  fail {no_route}"$route"
 printf 'narwhal-route %s\\n' "$(printf '%s' "$route" | tr -d '\\n')"
 """
     if local.rdma is not None:
         rdma = local.rdma
         port = shlex.quote(f"{INFINIBAND}/{rdma.device}/ports/{rdma.port}")
-        index = rdma.gid_index
+        index = shlex.quote(str(rdma.gid_index))
+        no_port = shlex.quote(f"the host has no RDMA port {rdma.device}:{rdma.port}")
+        no_gid = shlex.quote(
+            f"the GID table of {rdma.device}:{rdma.port} has no index {rdma.gid_index}"
+        )
         script += f"""port={port}
-test -d "$port" || fail "the host has no RDMA port {rdma.device}:{rdma.port}"
-test -r "$port/gids/{index}" ||
-  fail "the GID table of {rdma.device}:{rdma.port} has no index {index}"
+index={index}
+test -d "$port" || fail {no_port}
+test -r "$port/gids/$index" ||
+  fail {no_gid}
 printf 'narwhal-rdma-link %s\\n' "$(cat "$port/link_layer")"
 printf 'narwhal-rdma-state %s\\n' "$(cat "$port/state")"
-printf 'narwhal-rdma-gid %s\\n' "$(cat "$port/gids/{index}")"
-printf 'narwhal-rdma-type %s\\n' "$(cat "$port/gid_attrs/types/{index}" 2> /dev/null || true)"
-printf 'narwhal-rdma-ndev %s\\n' "$(cat "$port/gid_attrs/ndevs/{index}" 2> /dev/null || true)"
+printf 'narwhal-rdma-gid %s\\n' "$(cat "$port/gids/$index")"
+printf 'narwhal-rdma-type %s\\n' "$(cat "$port/gid_attrs/types/$index" 2> /dev/null || true)"
+printf 'narwhal-rdma-ndev %s\\n' "$(cat "$port/gid_attrs/ndevs/$index" 2> /dev/null || true)"
 """
     return _prelude(fabric.remote_dir) + script
 

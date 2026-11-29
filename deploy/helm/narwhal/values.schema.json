@@ -1037,7 +1037,7 @@
               "type": "string",
               "description": "The network interface that carries every engine's KV transfers, unless its entry of nodes sets its own",
               "maxLength": 15,
-              "pattern": "^[^\\s/:\\x00-\\x1f\\x7f-\\x9f]+$"
+              "pattern": "^[A-Za-z0-9_.@-]{1,15}$"
             },
             "rdma": {
               "type": "object",
@@ -1110,7 +1110,7 @@
                     "type": "string",
                     "description": "The network interface that carries this engine's KV transfers, in place of engines.fabricInterface",
                     "maxLength": 15,
-                    "pattern": "^[^\\s/:\\x00-\\x1f\\x7f-\\x9f]+$"
+                    "pattern": "^[A-Za-z0-9_.@-]{1,15}$"
                   },
                   "rdma": {
                     "type": "object",
