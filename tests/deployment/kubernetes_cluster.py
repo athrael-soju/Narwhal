@@ -3952,14 +3952,23 @@ class Rig:
                         "image": None,
                         "resources": None,
                         "env": [{"name": "VLLM_API_KEY", "valueFrom": key}],
-                        # The users the launch gives them, which the admission policy holds.
-                        "securityContext": {"runAsUser": 0, "runAsGroup": 0},
+                        # The users and seccomp profile the launch gives them on a GPU
+                        # other than AMD's, which the admission policy holds.
+                        "securityContext": {
+                            "runAsUser": 0,
+                            "runAsGroup": 0,
+                            "seccompProfile": {"type": "RuntimeDefault"},
+                        },
                     },
                     {
                         "name": kubernetes_target.SIDECAR_CONTAINER,
                         "image": NARWHAL_IMAGE,
                         "env": [{"name": "NARWHAL_ENGINE_KEY", "valueFrom": key}],
-                        "securityContext": {"runAsUser": SIDECAR_USER, "runAsGroup": 10001},
+                        "securityContext": {
+                            "runAsUser": SIDECAR_USER,
+                            "runAsGroup": 10001,
+                            "seccompProfile": {"type": "RuntimeDefault"},
+                        },
                     },
                 ],
                 "volumes": [{"name": "model"}],
