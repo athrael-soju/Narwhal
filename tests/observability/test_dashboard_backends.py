@@ -14,7 +14,7 @@ from narwhal.observability.stack import artifacts, make_targets
 from narwhal.observability.stack.start.readiness import _expressions
 
 SHIPPED = json.loads((artifacts.BASE / "grafana-narwhal.json").read_text())
-RENDERED_SHA256 = "5bd3fd7ba6af1c061eb71160587bd6fbe74d99e7b1ecc2fb4ea6a1079c4550a6"
+RENDERED_SHA256 = "62b82b58af93bcf7cf83d862faa8935e222144eba56c2009cb19ab65ce2233b7"
 
 
 def charted() -> set[str]:
@@ -34,6 +34,17 @@ def engine_prefixes(dashboard: dict) -> set[str]:
 
 
 class BackendDashboardTests(unittest.TestCase):
+    def test_prefill_rate_leaves_out_decode_engines(self):
+        # A disaggregated decode engine counts each prompt it receives or already holds, so
+        # Prefill/s would count every prompt twice.
+        for name in ("vllm", "sglang", "trtllm"):
+            with self.subTest(backend=name):
+                query = load_backend(name).metrics.dashboard_series["prompt_tokens"]
+                self.assertRegex(
+                    query, r"\) unless on\(iid\) \(max by\(iid\) \(narwhal_instance_role"
+                )
+                self.assertTrue(query.endswith('role="decode"}) == 1))'))
+
     def test_rendering_is_pinned(self):
         text = json.dumps(artifacts.render_dashboard(SHIPPED), indent=2) + "\n"
         self.assertEqual(hashlib.sha256(text.encode()).hexdigest(), RENDERED_SHA256)
