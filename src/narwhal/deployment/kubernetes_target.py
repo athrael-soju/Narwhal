@@ -1218,18 +1218,22 @@ def _pointer(key: str) -> str:
     return key.replace("~", "~0").replace("/", "~1")
 
 
-def recorded_engine_nodes(directory: Path) -> dict[str, str]:
-    """Each engine role and its node, as the last passed `discover` of the run directory
-    derived them, or none before one passed."""
+def recorded_topology(directory: Path) -> dict[str, str]:
+    """The variables the last passed `discover` of the run directory derived, or none before
+    one passed."""
     try:
         entry = run_record.read(directory)["stages"].get(key("discover", ""))
         if entry is None or entry["status"] != PASSED:
             return {}
-        return engine_nodes(
-            read_environment(directory / entry["directory"] / "config" / TOPOLOGY_ENV)
-        )
+        return read_environment(directory / entry["directory"] / "config" / TOPOLOGY_ENV)
     except (OSError, ValueError, KeyError):
         return {}
+
+
+def recorded_engine_nodes(directory: Path) -> dict[str, str]:
+    """Each engine role and its node, as the last passed `discover` of the run directory
+    derived them, or none before one passed."""
+    return engine_nodes(recorded_topology(directory))
 
 
 @dataclass(frozen=True)

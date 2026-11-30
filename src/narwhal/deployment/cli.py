@@ -834,6 +834,11 @@ _ESTIMATE_FIELDS = {
 }
 
 
+def _estimate_field(name: str) -> str:
+    """The fleet field of a variable the first-token estimate names."""
+    return _ESTIMATE_FIELDS.get(name, name)
+
+
 @dataclasses.dataclass
 class _Estimated:
     """The first-token estimate's result data, notes, and exit code when it failed."""
@@ -888,24 +893,64 @@ def _estimate(
     config: Mapping[str, Any] | None,
     missing: str,
     name: Any = lambda n: n,
+    basis: str = "",
 ) -> _Estimated:
     """Estimate the first-token budget from the model's configuration and the checked
     variables `env`; report a budget that cannot fit as a failed gate and a close one as a
-    warning. Without a configuration, `missing` says why."""
+    warning. Without a configuration, `missing` says why. `basis`, when given, says which
+    topology the estimate prices."""
     if config is None:
         return _Estimated(None, [missing])
     shape = feasibility.ModelShape.of(dict(config))
     found = feasibility.estimate(shape, feasibility.settings(env), name)
+    basis_notes = [basis] if basis else []
     if found.verdict == "exceeds":
         results.record_error("gate_failed", found.message, stage="plan", context=found.data())
         results.set_status("failed_gate")
         results.set_data({"run": str(args.run.resolve()), "estimate": found.data()})
         print(f"narwhal: deploy plan: {found.message}", file=sys.stderr)
-        return _Estimated(found.data(), [], 1)
+        for note in basis_notes:
+            print(f"Note: {note}")
+        return _Estimated(found.data(), basis_notes, 1)
     if found.verdict == "close":
         print(f"narwhal: deploy plan: warning: {found.message}", file=sys.stderr)
-        return _Estimated(found.data(), [f"warning: {found.message}"])
-    return _Estimated(found.data(), [found.message])
+        return _Estimated(found.data(), [f"warning: {found.message}", *basis_notes])
+    return _Estimated(found.data(), [found.message, *basis_notes])
+
+
+# What an estimate without the derived topology assumes.
+_UNDERIVED = (
+    "it counts one GPU for each engine whose GPUs the fleet does not name, so it can lean high"
+)
+
+
+def _priced(env: Mapping[str, str], source: str) -> str:
+    """The note that names the topology the estimate prices from `env`, and its source."""
+    found = feasibility.settings(env)
+    gpus = f"{found.gpus} {'GPU' if found.gpus == 1 else 'GPUs'}"
+    return (
+        f"the estimate prices the topology {source}: {gpus} on the engine with the fewest, "
+        f"and KV over {found.transport}"
+    )
+
+
+def _derived_env(
+    args: argparse.Namespace, env: Mapping[str, str], ssh: SSH
+) -> tuple[dict[str, str], str]:
+    """The variables the estimate prices on SSH hosts, with the topology `discover` would
+    derive from the engine hosts over the fleet's own, and the note that says which."""
+    manifest = getattr(args, "release_loaded", None)
+    try:
+        if manifest is None:
+            raise ValueError("plan read no release manifest, whose host image inspects the hosts")
+        derived = stage_run.planned_topology(env, ssh, manifest)
+    except (ValueError, RemoteError) as error:
+        return dict(env), (
+            f"the estimate prices the fleet's own variables, not the topology discover derives: "
+            f"{error}; {_UNDERIVED}"
+        )
+    priced = topology.overlay(env, derived.values)
+    return priced, _priced(priced, "discover derives from the engine hosts")
 
 
 def _plan(args: argparse.Namespace, env: dict[str, str]) -> int:
@@ -916,21 +961,21 @@ def _plan(args: argparse.Namespace, env: dict[str, str]) -> int:
     config: Mapping[str, Any] | None = None
     missing = "no first-token budget estimate: give --model with the model's config.json"
     estimated: _Estimated | None = None
+    # On SSH hosts the estimate prices the GPUs and transport discover derives for a fleet that
+    # leaves them out, which needs the hosts.
+    derives = args.target == "ssh" and not feasibility.named(env)
     if args.model is not None:
-        # A copy on the workstation is judged before any host is reached.
-        estimated = _estimate(
-            args,
-            env,
-            _workstation_config(args.model),
-            missing,
-            lambda n: _ESTIMATE_FIELDS.get(n, n),
-        )
-        if estimated.code is not None:
-            return estimated.code
+        config = _workstation_config(args.model)
+        if not derives:
+            # A copy on the workstation is judged before any host is reached.
+            estimated = _estimate(args, env, config, missing, _estimate_field)
+            if estimated.code is not None:
+                return estimated.code
     problems = {}
     # Each SSH host runs its supervised processes as Docker containers; on a cluster, access
     # checks the cluster when `run` starts. Without --model, engine 1's host gives the model's
     # configuration.
+    priced, basis = dict(env), ""
     if args.target == "ssh":
         ssh = SSH(env, _access_logs())
         hosts = discovery.derive_hosts(env)
@@ -939,10 +984,12 @@ def _plan(args: argparse.Namespace, env: dict[str, str]) -> int:
             found = supervision.check_docker_host(runner)
             if found:
                 problems[host.id] = found
-        if estimated is None:
+        if config is None:
             config, missing = _host_config(env, hosts)
+        if derives and config is not None:
+            priced, basis = _derived_env(args, env, ssh)
     if estimated is None:
-        estimated = _estimate(args, env, config, missing, lambda n: _ESTIMATE_FIELDS.get(n, n))
+        estimated = _estimate(args, priced, config, missing, _estimate_field, basis)
         if estimated.code is not None:
             return estimated.code
     directory = args.run.resolve()
@@ -1504,21 +1551,41 @@ def _evidence(session: kubernetes_cli.Session, action: str) -> dict[str, Any]:
         return {"error": str(error)}
 
 
+def _recorded_env(directory: Path, env: Mapping[str, str]) -> tuple[dict[str, str], str]:
+    """The variables the estimate prices on Kubernetes: the fleet's own, with the topology the
+    run's last `discover` derived where the fleet sets no value, and the note that says which.
+    The controller derives the topology from nodes the workstation does not read, so before a
+    `discover` has passed the estimate has only the fleet's variables."""
+    if feasibility.named(env):
+        return dict(env), ""
+    recorded = kubernetes_target.recorded_topology(directory) if directory.is_dir() else {}
+    if not recorded:
+        return dict(env), (
+            "the estimate prices the fleet's own variables: the controller derives the "
+            "engines' GPUs and transport from the nodes, which the workstation does not read, "
+            f"and the run directory holds no passed discover yet; {_UNDERIVED}"
+        )
+    priced = {**recorded, **env}
+    return priced, _priced(priced, "the run's last discover derived")
+
+
 def _cluster_plan(args: argparse.Namespace, env: dict[str, str]) -> int:
     built = _cluster_fleet(args, env)
     if built is None:
         return 2
-    # Before the cluster: the variables the controller would read from the fleet.
+    directory = args.run.resolve()
+    if directory.exists():
+        # The run directory's owner and mode checks hold before plan reads or logs into it.
+        check_directory(directory)
+    # Before the cluster: the variables the controller would read from the fleet, with the
+    # topology the run's last discover derived where the fleet leaves it out.
     fleet_env = kubernetes_cli.fleet_env(built.fleet, env, kubernetes_cli.permissive([built.fleet]))
     config = _workstation_config(args.model) if args.model is not None else None
     missing = "no first-token budget estimate: give --model with the model's config.json"
-    estimated = _estimate(args, fleet_env, config, missing, lambda n: _ESTIMATE_FIELDS.get(n, n))
+    priced, basis = _recorded_env(directory, fleet_env)
+    estimated = _estimate(args, priced, config, missing, _estimate_field, basis)
     if estimated.code is not None:
         return estimated.code
-    directory = args.run.resolve()
-    if directory.exists():
-        # The run directory's owner and mode checks hold before plan logs into it.
-        check_directory(directory)
     # Into a run directory, plan logs to a directory of its own there, as every command does.
     logs = None if directory.is_dir() else _access_logs() / kubernetes_cli.KUBECTL_LOGS
     session = kubernetes_cli.Session(directory, env, logs=logs)

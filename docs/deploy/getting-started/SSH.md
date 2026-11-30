@@ -66,7 +66,7 @@ narwhal deploy run
 narwhal deploy status
 ```
 
-Each reads `narwhal-fleet.yaml` and keeps its run in `.narwhal/runs/first-fleet`, after `spec.ssh.monitoring.fleetName`, which `init --name` sets. `plan` checks every field and each host's Docker daemon, reads `config.json` on engine 1's host to [estimate the first-token budget](../06-Profile-and-Preflight.md#estimating-the-budget-before-the-run), and prints each stage and why `run` would run it. `run` takes the stages from `access` to `monitoring`, which takes as long as hashing the checkpoint, starting the engines, profiling and calibrating. When a stage fails, fix the cause it prints and run `run` again; it resumes at the failed stage.
+Each reads `narwhal-fleet.yaml` and keeps its run in `.narwhal/runs/first-fleet`, after `spec.ssh.monitoring.fleetName`, which `init --name` sets. `plan` checks every field and each host's Docker daemon, reads `config.json` on engine 1's host and the GPUs and HCA ports of each engine host to [estimate the first-token budget](../06-Profile-and-Preflight.md#estimating-the-budget-before-the-run), and prints each stage and why `run` would run it. `run` takes the stages from `access` to `monitoring`, which takes as long as hashing the checkpoint, starting the engines, profiling and calibrating. When a stage fails, fix the cause it prints and run `run` again; it resumes at the failed stage.
 
 Once `status` shows every stage passed, open a tunnel to the router, and one to Prometheus and Grafana on its host, each in its own terminal:
 

@@ -370,6 +370,20 @@ esac""",
         code, out, _ = host_shell(self.root, images.pull_script(wanted))
         self.assertEqual((code, len(pulls.read_text().split())), (0, 1))
 
+    def test_a_read_without_pull_names_only_the_images_the_host_holds(self):
+        wanted = images.wanted(Host("node-2", "B", None, ("engine-2",)), {}, self.release)
+        host_image = self.release.images[release_manifest.HOST]
+        pulls = self.docker({})
+        code, out, stderr = host_shell(self.root, images.pull_script(wanted, pull=False))
+        self.assertEqual(code, 0, stderr)
+        self.assertEqual(images.found_images(out), (PLATFORM, {}))
+        self.assertFalse(pulls.exists())
+        self.docker({host_image.reference: host_image.digest})
+        code, out, _ = host_shell(self.root, images.pull_script(wanted, pull=False))
+        found = images.found_images(out)
+        self.assertEqual((code, found), (0, (PLATFORM, {release_manifest.HOST: host_image.digest})))
+        self.assertFalse(pulls.exists())
+
     def test_a_user_without_the_docker_daemon_is_named(self):
         stand_in(
             self.root, "docker", "echo 'permission denied while trying to connect' >&2; exit 1"

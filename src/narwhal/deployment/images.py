@@ -223,12 +223,22 @@ def recorded(imaged: Path, name: str) -> str:
     return str(found[name])
 
 
-def pull_script(images: Mapping[str, release_manifest.Image]) -> str:
+def pull_script(images: Mapping[str, release_manifest.Image], *, pull: bool = True) -> str:
     """The host script that checks Docker access, pulls each image by its reference when the
-    host lacks it, and prints the host's platform and each image's ID."""
+    host lacks it, and prints the host's platform and each image's ID. Without `pull` it
+    changes nothing on the host, and prints no ID for an image the host lacks."""
     pulls = "\n".join(
         f"find {shlex.quote(name)} {shlex.quote(image.reference)}"
         for name, image in sorted(images.items())
+    )
+    # A host that lacks the image pulls it, or without `pull` reports no ID for it.
+    missing = (
+        '    pulled=$(docker pull --quiet "$2" 2>&1) ||\n'
+        '      fail "cannot pull $2: $(printf \'%s\' "$pulled" | tail -n 1)"\n'
+        "    id=$(docker image inspect --format '{{.Id}}' \"$2\") || "
+        'fail "$2 is missing after its pull"'
+        if pull
+        else "    return 0"
     )
     return f"""set -eu
 fail() {{ printf '{HOST_CAUSE}%s\\n' "$1" >&2; exit 4; }}
@@ -239,9 +249,7 @@ add the user to the docker group"
 printf 'narwhal-platform %s\\n' "$platform"
 find() {{
   if ! id=$(docker image inspect --format '{{{{.Id}}}}' "$2" 2> /dev/null); then
-    pulled=$(docker pull --quiet "$2" 2>&1) ||
-      fail "cannot pull $2: $(printf '%s' "$pulled" | tail -n 1)"
-    id=$(docker image inspect --format '{{{{.Id}}}}' "$2") || fail "$2 is missing after its pull"
+{missing}
   fi
   printf 'narwhal-image %s %s\\n' "$1" "$id"
 }}

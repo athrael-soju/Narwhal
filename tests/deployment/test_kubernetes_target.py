@@ -2679,6 +2679,9 @@ class DerivedTopologyTests(KubernetesTest):
             kubernetes_target.recorded_engine_nodes(deployment.directory),
             {"engine-1": "gpu-a", "engine-2": "gpu-b", "engine-3": "gpu-c"},
         )
+        # plan prices the first-token estimate from the GPUs that discover derived.
+        recorded = kubernetes_target.recorded_topology(deployment.directory)
+        self.assertEqual(recorded["NARWHAL_NODE_3_GPU_IDS"], "0,1")
         addresses = [
             f"engine-{n}.{fleet_resource.ENGINE_SERVICE}.{NAMESPACE}.svc:{9000 + n}"
             for n in (1, 2, 3)
@@ -2690,6 +2693,7 @@ class DerivedTopologyTests(KubernetesTest):
         )
         # Before discover has passed, a run directory holds no derived engines.
         self.assertEqual(kubernetes_target.recorded_engine_nodes(self.root / "none"), {})
+        self.assertEqual(kubernetes_target.recorded_topology(self.root / "none"), {})
 
     def test_one_gpu_node_runs_two_engines_each_with_half_its_gpus(self):
         for name in ("gpu-b", "gpu-c"):
