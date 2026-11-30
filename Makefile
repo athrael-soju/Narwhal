@@ -179,5 +179,5 @@ RELEASE_TOOLS ?= $(CHART_TOOLS)
 release-tools:
 	$(PYTHON) tools/maintenance/chart_tools.py --release $(RELEASE_TOOLS)
 
-release-dry-run: release-tools
-	$(PYTHON) tools/maintenance/release_dry_run.py --tools $(RELEASE_TOOLS)
+release-dry-run: $(BOOTSTRAP) release-tools
+	$(VENV_PYTHON) tools/maintenance/release_dry_run.py --tools $(RELEASE_TOOLS)
