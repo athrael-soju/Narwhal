@@ -101,13 +101,6 @@ WORKSTATION_NAME = re.compile(
 # The generated files the stages of `run` name for each other, and the standalone subcommands
 # find under `--config`.
 GENERATED = ("NARWHAL_HOSTS", "NARWHAL_FLEET", "NARWHAL_LAUNCH_CONFIG")
-SHARED_ONLY = (
-    "ENGINE_IMAGE",
-    "ENGINE_MODEL_NAME",
-    "MODEL_TREE_SHA256",
-    "MODEL_PATH",
-    "MODEL_SHA256",
-)
 ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
@@ -467,11 +460,6 @@ def row_of(name: str) -> tuple[Row, re.Match[str]] | None:
         if match := re.fullmatch(row.pattern, name):
             return row, match
     return None
-
-
-def is_input(name: str) -> bool:
-    """Whether `name` is a variable the `.env` could hold as a deployment input."""
-    return name.startswith("NARWHAL_") and not WORKSTATION_NAME.fullmatch(name)
 
 
 def replacement(name: str) -> str | None:

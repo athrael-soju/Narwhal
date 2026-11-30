@@ -348,7 +348,6 @@ class CapacityTrialTests(unittest.TestCase):
                 "NARWHAL_STANDBY_ROUTER_SSH",
                 "NARWHAL_STANDBY_ROUTER_URL",
                 "NARWHAL_LOAD_BALANCER_URL",
-                "NARWHAL_LEASE_PATH",
                 "NARWHAL_HAPROXY_IMAGE",
             )
         }

@@ -470,7 +470,6 @@ class SshTests(unittest.TestCase):
             patch("narwhal.deployment.hosts.subprocess.Popen", Exited),
             patch("narwhal.deployment.hosts.os.killpg", gone),
             patch.object(SSH, "stop"),
-            patch("narwhal.deployment.hosts._read_line", side_effect=KeyboardInterrupt),
             self.assertRaises(KeyboardInterrupt),
         ):
             ssh.run(self.hosts[1], "router-start", "management access", "true")
