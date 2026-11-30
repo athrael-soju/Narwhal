@@ -205,9 +205,10 @@ def render_prometheus(text: str, contract: TargetContract) -> str:
     scheme, authority, path = contract.alertmanager or ("http", "", "/")
     for placeholder, value in (
         ("<<targets>>", contract.targets),
-        ("<<fleet>>", contract.fleet),
+        # Quoted, so YAML reads a fleet named `null` or `true` as that name.
+        ("<<fleet>>", json.dumps(contract.fleet)),
         ("<<alertmanager_scheme>>", scheme),
-        ("<<alertmanager_path>>", path),
+        ("<<alertmanager_path>>", json.dumps(path)),
         ("<<alertmanagers>>", json.dumps(authority) if authority else ""),
     ):
         if placeholder not in text:

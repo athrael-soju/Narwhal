@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import os
+import secrets
 import shlex
 import stat
 import subprocess
@@ -643,11 +644,90 @@ class DeployTests(unittest.TestCase):
         self.assertIn(model, reading.paths)
         self.assertEqual(reading.writable, ())
 
+    def units(self) -> list[str]:
+        """Each supervised container of the fake fleet, as its host and its name."""
+        return sorted(u.split(":")[0] + ":" + u.rsplit("-", 1)[-1] for u in self.fleet.units)
+
+    def test_a_witness_moved_to_another_host_stops_on_the_first(self):
+        code, result = self.deploy("run")
+        self.assertEqual(code, 0, result)
+        self.assertIn("node-1:witness", self.units())
+        # spec.ssh.lease.witnessHost moves the witness from node-1 to node-2.
+        os.environ["NARWHAL_WITNESS_SSH"] = "deploy@h2"
+        code, result = self.deploy("run")
+        self.assertEqual(code, 0, result)
+        self.assertIn("node-2:witness", self.units())
+        self.assertNotIn("node-1:witness", self.units())
+        code, result = self.deploy("down")
+        self.assertEqual((code, self.units()), (0, []))
+
+    def test_a_standby_moved_to_another_host_leaves_the_pair_s_lease(self):
+        code, result = self.deploy("run")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(
+            [u for u in self.units() if u.endswith(":router")], ["node-1:router", "node-2:router"]
+        )
+        os.environ["NARWHAL_STANDBY_ROUTER_SSH"] = "deploy@h3"
+        os.environ["NARWHAL_STANDBY_ROUTER_URL"] = "http://10.0.0.3:8000"
+        with patch.dict(deploy_hosts._ROUTER_HOSTS, {"10.0.0.3:8000": "standby-router"}):
+            code, result = self.deploy("run")
+            self.assertEqual(code, 0, result)
+            # The router node-2 ran no longer stands by on the lease.
+            self.assertEqual(
+                [u for u in self.units() if u.endswith(":router")],
+                ["node-1:router", "standby-router:router"],
+            )
+            # Its record stays, since no stage runs for that host's router again; status
+            # does not count what it left as a fault of the fleet that runs.
+            code, result = self.deploy("status")
+            self.assertEqual(code, 0, result["data"]["live"])
+            self.assertNotIn("router_identity[node-2]", [r["key"] for r in result["data"]["live"]])
+
+    def test_a_load_balancer_moved_to_another_host_stops_on_the_first(self):
+        code, result = self.deploy("run")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(self.fleet.balancer_of[0], "node-1")
+        first = self.fleet.containers["load-balancer"][0]
+        os.environ["NARWHAL_LOAD_BALANCER_SSH"] = "deploy@h2"
+        os.environ["NARWHAL_LOAD_BALANCER_URL"] = "http://10.0.0.2:8080"
+        code, result = self.deploy("run")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(self.fleet.balancer_of[0], "node-2")
+        # The first host's HAProxy was removed by its recorded container, not left on its port.
+        self.assertIn(first, self.fleet.removed)
+
+    def test_a_host_named_like_an_engine_role_keeps_its_own_facts(self):
+        # A host's facts take its ID as their instance; a host may be named engine-b.
+        deployment = deploy.Deployment(self.run, dict(os.environ))
+        named = [
+            hosts.Host("engine-b", "NARWHAL_NODE_1_SSH", None, ("router", "engine-1")),
+            hosts.Host("engine-2", "NARWHAL_NODE_2_SSH", None, ("engine-3",)),
+        ]
+        seen = []
+
+        def probe(instance, recorded):
+            seen.append(instance)
+            return recorded
+
+        with patch.object(deploy.Deployment, "hosts", lambda self: named):
+            host_fact = deployment._hosted(probe)
+            engine_fact = deployment._hosted(probe, role=True)
+            for instance in ("engine-b", "engine-2"):
+                recorded = {"host": instance}
+                self.assertIs(host_fact(instance, recorded), recorded)
+            # An engine's fact holds on the host that runs the role, and is gone elsewhere.
+            self.assertIsNotNone(engine_fact("engine-1", {"host": "engine-b"}))
+            self.assertIsNone(engine_fact("engine-1", {"host": "engine-2"}))
+            self.assertIsNone(engine_fact("engine-3", {"host": "node-9"}))
+        self.assertEqual(seen, ["engine-b", "engine-2", "engine-1"])
+
     def test_an_engine_moved_to_another_host_rediscovers_before_the_role_files(self):
         # The stages read the inventory that discover wrote, not one derived again.
         with patch.object(deploy, "load_hosts", hosts.load_hosts):
             self.deploy("run")
             os.environ["NARWHAL_NODE_2_SSH"] = os.environ["NARWHAL_NODE_1_SSH"]
+            # On one host, engine 2 takes ports of its own.
+            os.environ.update(SECOND_ENGINE_PORTS)
             code, result = self.deploy("run")
         self.assertEqual((code, result["status"]), (0, "success"), result)
         self.assertLessEqual({"images[node-1]", "discover", "roles[node-1]"}, self.ran(result))
@@ -788,7 +868,7 @@ class DeployTests(unittest.TestCase):
     def test_a_changed_router_pair_setting_restarts_each_router_on_it(self):
         changes = (
             ("NARWHAL_WITNESS_SSH", "deploy@h2", "--lease-url"),
-            ("NARWHAL_STANDBY_ROUTER_URL", "http://10.0.0.2:8001", "--port"),
+            ("NARWHAL_STANDBY_ROUTER_URL", "http://10.0.0.2:8002", "--port"),
         )
         self.deploy("run")
         for name, value, option in changes:
@@ -803,7 +883,7 @@ class DeployTests(unittest.TestCase):
                 # Both routers start again, the primary first, each draining the old one.
                 self.assertEqual(self.fleet.calls["start router"], starts + 2)
                 argv = {host: self.fleet.argv[f"{host}:router"] for host in ROUTERS}
-                expected = "http://10.0.0.2:8470" if option == "--lease-url" else "8001"
+                expected = "http://10.0.0.2:8470" if option == "--lease-url" else "8002"
                 restarted = ROUTERS if option == "--lease-url" else ("node-2",)
                 for host in restarted:
                     self.assertEqual(argv[host][argv[host].index(option) + 1], expected)
@@ -824,7 +904,7 @@ class DeployTests(unittest.TestCase):
     def test_a_changed_lease_stops_the_standby_before_the_primary_starts(self):
         changes = (
             ("NARWHAL_WITNESS_SSH", "deploy@h2"),
-            ("NARWHAL_STANDBY_ROUTER_URL", "http://10.0.0.2:8001"),
+            ("NARWHAL_STANDBY_ROUTER_URL", "http://10.0.0.2:8002"),
         )
         self.deploy("run")
         for name, value in changes:
@@ -1165,6 +1245,20 @@ class DeployTests(unittest.TestCase):
             code, result = self.deploy("plan")
         self.assertEqual((code, result["status"]), (1, "failed_gate"))
         self.assertIn("node-1: no docker", [error["message"] for error in result["errors"]])
+
+    def test_plan_names_a_monitoring_image_this_build_does_not_run(self):
+        manifest = self.fleet.release
+        other = dataclasses.replace(
+            manifest.images["prometheus"], reference="prom/prometheus@sha256:" + "d" * 64
+        )
+        self.fleet.release = deploy.release_manifest.Manifest(
+            manifest.version, {**manifest.images, "prometheus": other}
+        )
+        code, result = self.deploy("plan")
+        self.assertEqual((code, result["status"]), (1, "failed_gate"))
+        [message] = [error["message"] for error in result["errors"]]
+        self.assertIn("node-1: release", message)
+        self.assertIn("pins prometheus", message)
 
     def test_plan_names_what_holds_a_port_the_fleet_listens_on(self):
         # An older monitoring stack holds Grafana's and Prometheus's ports on the primary
@@ -1832,7 +1926,7 @@ class DeployTests(unittest.TestCase):
         return result
 
     def test_the_run_record_digests_of_the_engine_key_need_the_run_salt(self):
-        key = "stub-key-3"
+        key = "3" * 64
         self.keyed_run(key)
         text = (self.run / "run.json").read_text()
         record = run_record.read(self.run)
@@ -1848,7 +1942,7 @@ class DeployTests(unittest.TestCase):
         env = dict(os.environ)
         guesses = {
             guess: deploy.inputs({**env, "NARWHAL_ENGINE_KEY": guess})["discovery"].digest
-            for guess in ("stub-key-1", "stub-key-2", key, "stub-key-4")
+            for guess in (("1" * 64), ("2" * 64), key, ("4" * 64))
         }
         # Offline, no guess matches a digest the record holds, the right one included.
         self.assertEqual([g for g, d in guesses.items() if d.split(":")[1] in text], [])
@@ -1965,15 +2059,15 @@ class DeployTests(unittest.TestCase):
         self.assertEqual(self.ran(self.deploy("run")[1]), set())
 
     def test_a_changed_engine_key_reruns_the_stages_its_input_feeds(self):
-        self.keyed_run("stub-key-1")
+        self.keyed_run("1" * 64)
         salt = (self.run / run_record.SALT).read_bytes()
-        self.assertEqual(self.ran(self.keyed_run("stub-key-1")), set())
-        self.assertTrue({"discover", "roles[node-1]"} <= self.ran(self.keyed_run("stub-key-2")))
+        self.assertEqual(self.ran(self.keyed_run("1" * 64)), set())
+        self.assertTrue({"discover", "roles[node-1]"} <= self.ran(self.keyed_run("2" * 64)))
         # The salt is made once.
         self.assertEqual((self.run / run_record.SALT).read_bytes(), salt)
 
     def test_a_record_of_an_earlier_version_is_refused_with_the_way_on(self):
-        self.keyed_run("stub-key-1")
+        self.keyed_run("1" * 64)
         document = json.loads((self.run / "run.json").read_text())
         self.assertEqual(document["schema_version"], 7)
         for version in (2, 6):
@@ -1982,7 +2076,7 @@ class DeployTests(unittest.TestCase):
                 (self.run / "run.json").write_text(
                     json.dumps({**document, "schema_version": version})
                 )
-                os.environ["NARWHAL_ENGINE_KEY"] = "stub-key-1"
+                os.environ["NARWHAL_ENGINE_KEY"] = "1" * 64
                 code, result = self.deploy("run", "--until", "images")
                 self.assertEqual(code, 2, result)
                 message = result["errors"][0]["message"]
@@ -1990,9 +2084,9 @@ class DeployTests(unittest.TestCase):
                 self.assertIn("start a new run directory", message)
 
     def test_a_salt_other_users_can_read_is_refused(self):
-        self.keyed_run("stub-key-1")
+        self.keyed_run("1" * 64)
         (self.run / run_record.SALT).chmod(0o644)
-        os.environ["NARWHAL_ENGINE_KEY"] = "stub-key-1"
+        os.environ["NARWHAL_ENGINE_KEY"] = "1" * 64
         code, result = self.deploy("run", "--until", "images")
         self.assertEqual(code, 2, result)
         self.assertIn("run.salt must be a regular file", result["errors"][0]["message"])
@@ -2236,10 +2330,18 @@ PAIR_INPUTS = (
 )
 
 
+# Engine 2's own ports where it shares a host with engine 1, which holds the fleet's.
+SECOND_ENGINE_PORTS = {
+    "NARWHAL_NODE_2_ENGINE_PORT": "8002",
+    "NARWHAL_NODE_2_ATTEST_PORT": "9002",
+    "NARWHAL_NODE_2_KV_SIDE_CHANNEL_PORT": "5602",
+}
+
+
 def one_host(env: dict[str, str]) -> dict[str, str]:
     """`env` with both engines and the only router on node 1's host, and no standby."""
     single = {name: value for name, value in env.items() if name not in PAIR_INPUTS}
-    return {**single, "NARWHAL_NODE_2_SSH": single["NARWHAL_NODE_1_SSH"]}
+    return {**single, **SECOND_ENGINE_PORTS, "NARWHAL_NODE_2_SSH": single["NARWHAL_NODE_1_SSH"]}
 
 
 class SingleRouterTests(unittest.TestCase):
@@ -2310,6 +2412,20 @@ class InputTests(unittest.TestCase):
     def setUp(self):
         self.env = Fleet(Path(tempfile.mkdtemp())).env
 
+    def test_a_weak_engine_key_is_refused_and_a_generated_one_passes(self):
+        # A copy of the run directory holds a keyed digest of the key beside the key's salt.
+        for weak in ("hunter2-secret", "s3cret", "a" * 63, "sk-" + "x" * 30):
+            with self.subTest(weak=weak), self.assertRaises(deploy.InputError) as refused:
+                deploy.inputs({**self.env, "NARWHAL_ENGINE_KEY": weak})
+            problems = refused.exception.problems
+            self.assertEqual(len(problems), 1, problems)
+            self.assertIn("NARWHAL_ENGINE_KEY must hold at least 32 random bytes", problems[0])
+            self.assertIn("narwhal deploy init --engine-key", problems[0])
+            self.assertNotIn(weak, problems[0])
+        # What init --engine-key writes, a base64url key of that length, and no key at all.
+        for strong in (secrets.token_hex(32), secrets.token_urlsafe(32), ""):
+            deploy.inputs({**self.env, "NARWHAL_ENGINE_KEY": strong})
+
     def changed(self, **values: str) -> set[str]:
         before = deploy.inputs(self.env)
         after = deploy.inputs({**self.env, **values})
@@ -2342,8 +2458,8 @@ class InputTests(unittest.TestCase):
         self.assertEqual(self.changed(NARWHAL_STAGE_TIMEOUT_SECONDS="60"), set())
 
     def test_secrets_enter_only_as_digests(self):
-        inputs = deploy.inputs({**self.env, "NARWHAL_ENGINE_KEY": "secret-value"})
-        self.assertNotIn("secret-value", json.dumps({k: vars(v) for k, v in inputs.items()}))
+        inputs = deploy.inputs({**self.env, "NARWHAL_ENGINE_KEY": ("5" * 64)})
+        self.assertNotIn(("5" * 64), json.dumps({k: vars(v) for k, v in inputs.items()}))
         self.assertNotIn(CONTROL_TOKEN, json.dumps({k: vars(v) for k, v in inputs.items()}))
         self.assertEqual(self.changed(NARWHAL_ROUTER_TOKEN="d4" * 32), {"discovery"})
 

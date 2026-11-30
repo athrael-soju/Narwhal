@@ -862,6 +862,45 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(hosts[-1].roles, ("router",))
         self.assertEqual(hosts[-1].ssh_env, "NARWHAL_ROUTER_SSH")
 
+    def test_a_dual_stack_interface_takes_the_address_of_the_default_route_s_version(self):
+        def addresses(host_id):
+            n = host_id.split("-")[-1]
+            return [
+                {"family": "inet", "local": f"10.0.0.{n}", "scope": "global"},
+                {"family": "inet6", "local": f"2001:db8::{n}", "scope": "global"},
+                {"family": "inet6", "local": f"fe80::{n}", "scope": "link"},
+            ]
+
+        class DualStack(FakeInspectionSSH):
+            def run(self, host, stage, operation, script, payload=None, reason=None):
+                text = super().run(host, stage, operation, script, payload=payload, reason=reason)
+                if operation in ("inspect GPUs, interfaces and HCAs", "inspect GPU and image"):
+                    found = json.loads(text)
+                    found["interfaces"] = [{"ifname": "fabric0", "addr_info": addresses(host.id)}]
+                    if "routes" in found:
+                        found["routes"] = [
+                            {"dst": "default", "gateway": "10.0.0.254", "dev": "fabric0"}
+                        ]
+                    return json.dumps(found)
+                return text
+
+        # The fleet leaves the interface to discover, or names it: either way the engine
+        # takes the IPv4 address, as its default route is an IPv4 one.
+        for named in (False, True):
+            with self.subTest(named=named), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                env = environment(root)
+                if not named:
+                    del env["NARWHAL_FABRIC_INTERFACE"]
+                with (
+                    patch("narwhal.deployment.discovery.SSH", DualStack),
+                    redirect_stdout(io.StringIO()),
+                ):
+                    discover(env, root / "discovery")
+                derived = json.loads((root / "discovery" / "topology.json").read_text())["derived"]
+                self.assertEqual(derived["NARWHAL_NODE_1_IP"], "10.0.0.1")
+                self.assertEqual(derived["NARWHAL_NODE_2_IP"], "10.0.0.2")
+
     def test_fabric_address_requires_unique_interface_address_or_checked_override(self):
         env = environment(Path("/synthetic"))
         interfaces = observation()["interfaces"]

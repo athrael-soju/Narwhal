@@ -723,19 +723,36 @@ def derive(
         rdma = _value(merged, n, "TRANSFER_TRANSPORT", TCP) == RDMA
         hca, source = machine.hca, machine.hca_source + f" of {machine.label}"
         interface, interface_source = machine.interface, machine.interface_source
+        address = machine.address
         named = _value(env, n, "TRANSFER_NET_DEVICES", "")
         if rdma and named and (hca is None or named != f"{hca['device']}:{hca['port']}"):
             # The fleet names the HCA port: the verbs device, interface and GID are that
             # port's, and none is derived when the inspection lists no such port.
             hca = machine.port(named)
             source = f"discovery: the HCA port {named} the fleet names, on {machine.label}"
-            interface, _, interface_source = (
+            interface, address, interface_source = (
                 fabric_interface(machine.observed, machine.label, hca, f"the interface of {named}")
                 if hca is not None
                 else ("", "", "")
             )
         if interface:
             found.put(env, n, "FABRIC_INTERFACE", interface, interface_source)
+        # The engine's address on its interface. Where the interface holds addresses of both
+        # IP versions, this is the one of the default route's version, so `discover` asks
+        # for no selection.
+        chosen = _value({**merged, **found.values}, n, "FABRIC_INTERFACE", "")
+        if node_variable is None and chosen:
+            if chosen != interface or not address:
+                # The interface the fleet names, by the default route's IP version.
+                routes = _routes(machine.observed)
+                address = _one_address(
+                    machine.observed.get("interfaces") or [],
+                    chosen,
+                    _family(routes[0]) if routes else 4,
+                )
+                interface_source = f"discovery: {chosen} on {machine.label}, {address}"
+            if address:
+                found.put(env, n, "IP", address, interface_source)
         if rdma and hca is not None:
             found.put(env, n, "TRANSFER_NET_DEVICES", f"{hca['device']}:{hca['port']}", source)
             if hca.get("verbs"):

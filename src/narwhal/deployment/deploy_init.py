@@ -191,7 +191,8 @@ def calibration_lengths(context: int, shortfall: int = 0) -> list[int]:
 
 
 def fitting(lengths: Sequence[int], context: int) -> list[int]:
-    return [length for length in lengths if length < context]
+    """The lengths below `context`, or half of it where none is."""
+    return [length for length in lengths if length < context] or [max(1, context // 2)]
 
 
 # The release.
@@ -788,8 +789,28 @@ def ssh_section(
         f"http://{_url_host(router.route_address)}:{ROUTER_PORT}",
         f"discovery: the default route's address on {router.label}, port {ROUTER_PORT}",
     )
+    serving = {router.name}
     if derived.router_pair:
-        _router_pair(tree, router, listed)
+        serving |= _router_pair(tree, router, listed)
+    # A host that runs no engine must run a router, HAProxy or the witness: `plan` refuses a
+    # host of the fleet file that runs nothing.
+    idle = [
+        machine.label
+        for machine, _, engines in listed
+        if not engines and machine.name not in serving
+    ]
+    if idle:
+        one = len(idle) == 1
+        raise ValueError(
+            f"{' and '.join(idle)} {'has' if one else 'have'} no GPU and "
+            f"{'takes' if one else 'take'} no role: "
+            + (
+                "one host without GPUs runs HAProxy and the witness of the router pair; "
+                if derived.router_pair
+                else "with --router-pair, a host without GPUs runs HAProxy and the witness; "
+            )
+            + "leave out of --hosts a host the fleet does not use"
+        )
     release = derived.release
     assert release is not None
     tree.put(("release", "version"), release.manifest.version, "the installed Narwhal's release")
@@ -815,11 +836,14 @@ def _pair_hosts(count: int) -> None:
         )
 
 
-def _router_pair(tree: _Tree, router: Machine, hosts: Sequence[tuple[Machine, str, bool]]) -> None:
+def _router_pair(
+    tree: _Tree, router: Machine, hosts: Sequence[tuple[Machine, str, bool]]
+) -> set[str]:
     """With `--router-pair`, a standby router on another host than the primary's, and HAProxy
     and the witness that grants the pair's lease on a third, so the fleet survives the loss of
     any one. HAProxy and the witness take the first host without engines where one is listed,
-    else the third host; the standby takes the first host left."""
+    else the third host; the standby takes the first host left. Returns the names of the two
+    hosts it gave a role."""
     _pair_hosts(len(hosts))
     others = [machine for machine, _, _ in hosts if machine.name != router.name]
     spare = [machine for machine, _, engines in hosts if not engines]
@@ -862,6 +886,7 @@ def _router_pair(tree: _Tree, router: Machine, hosts: Sequence[tuple[Machine, st
         balancer.name,
         "--router-pair: the load balancer's host, which runs neither router",
     )
+    return {standby.name, balancer.name}
 
 
 def _host_directories(tree: _Tree, derived: Derivation) -> None:
@@ -911,8 +936,10 @@ def _run_settings(tree: _Tree, derived: Derivation) -> None:
     tree.put(("slo", "routerOverheadS"), "0.05", STARTING + "; router-start measures it")
     tree.put(("firstTokenMarginS",), "0.1", STARTING)
     lengths = f"the documented starting lengths below the context of {context} tokens"
-    tree.put(("profiling", "prefillLens"), fitting(PREFILL_LENS, context), lengths)
-    tree.put(("profiling", "decodeInputLens"), fitting(DECODE_INPUT_LENS, context), lengths)
+    half = f"half the context of {context} tokens, which no documented starting length is below"
+    for name, starting in (("prefillLens", PREFILL_LENS), ("decodeInputLens", DECODE_INPUT_LENS)):
+        note = lengths if min(starting) < context else half
+        tree.put(("profiling", name), fitting(starting, context), note)
     tree.put(("profiling", "warmupRequests"), 2, STARTING)
     backend = engine_backend(derived.backend)
     live = (

@@ -35,11 +35,11 @@ sshPasswords:
 | Key | Value |
 | --- | --- |
 | `routerToken` | Required. The router's [control token](../HTTP-API.md#control-token), at least 32 random bytes: 64 hex digits or 43 base64url characters. Generate it with `python -c 'import secrets; print(secrets.token_hex(32))'` |
-| `engineKey` | Optional engine API key, which every engine requires of its callers and discovery names in `engine.engine_api_key_env` |
+| `engineKey` | Optional engine API key, which every engine requires of its callers and discovery names in `engine.engine_api_key_env`. When set, at least 32 random bytes in the control token's form, as `narwhal deploy init --engine-key` generates |
 | `modelToken` | Optional access token of a private [model source](#model-fetch-inputs) |
 | `sshPasswords` | Optional SSH password of each host, by its name in `spec.ssh.hosts`. Without one, the host's connection uses a key or the SSH agent |
 
-The control token is a credential, and `plan` refuses one equal to `engineKey`, which every engine holds. It reaches only the router role files, `.env.router` and `.env.standby-router` at mode 0600, which the routers and the readmission in `router-start` read. The run record holds only its HMAC under the run's salt, as part of the `discovery` input, so changing the token reruns `discover` and every stage after it, as changing `engineKey` does. A Kubernetes fleet takes the token and the engine key from Secrets instead, `spec.controlTokenSecret` and `spec.engines.apiKeySecret`.
+The control token is a credential, and `plan` refuses one equal to `engineKey`, which every engine holds. `plan` also refuses a shorter `engineKey`: the run record holds the key's HMAC beside the run's salt, and a short key could be guessed from a copy of the run directory. It reaches only the router role files, `.env.router` and `.env.standby-router` at mode 0600, which the routers and the readmission in `router-start` read. The run record holds only its HMAC under the run's salt, as part of the `discovery` input, so changing the token reruns `discover` and every stage after it, as changing `engineKey` does. A Kubernetes fleet takes the token and the engine key from Secrets instead, `spec.controlTokenSecret` and `spec.engines.apiKeySecret`. `plan` reads neither Secret, so give `apiKeySecret` a key of the same length.
 
 `spec.ssh.jump` is optional. It names the one jump host, an alias or `user@host`, through which every connection reaches its destination, as in [Jump host](#jump-host).
 

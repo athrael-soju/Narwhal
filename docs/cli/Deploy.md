@@ -95,19 +95,21 @@ Before its first stage, `run` makes [the checks `plan` makes on each host](#what
 
 ### What plan checks on each host
 
-`plan` reads each host once over SSH, changes nothing there, and starts no GPU work. Each check below failed a later stage before `plan` made it.
+`plan` reads each host once over SSH, changes nothing there, and starts no GPU work.
 
 | Check | The stage that would fail |
 | --- | --- |
 | The SSH user reaches a rootful Docker daemon that neither runs rootless nor remaps user namespaces | Every stage that starts a container |
 | Nothing else listens on a port the fleet will listen on: the router, the engines, their KV side channels and attestation sidecars, the load balancer, the witness, and Prometheus, Grafana and its image renderer on the primary router's host | The stage that starts the listener, `monitoring` last |
+| No two of the fleet's own processes on a host listen on one port | The stage that starts the second |
 | Nothing listens on `spec.fabric.testPort` on a fleet with two or more engine hosts | `fabric-edge` |
 | The host holds the address in `spec.ssh.router.url`, `spec.ssh.standby.url`, `spec.ssh.loadBalancer.url`, `spec.ssh.monitoring.prometheusListenAddress` and `spec.ssh.monitoring.grafanaBindAddress`, or resolves the name there to an address it holds | `router-start`, `load-balancer` or `monitoring` |
 | The checkpoint directory exists and holds a file, unless `spec.engines.model.fetch` stages it | `discover` |
 | The engine image is on the host, unless it is the release's tested image, which `images` pulls | `discover` |
+| The release pins the Prometheus, Grafana and renderer images this Narwhal's monitoring stack runs | `images` |
 | The release's host image inspects the engine host's GPUs, interfaces and HCA ports, with the GPUs passed to the container, and `discover` accepts the layout | `discover` |
 
-A port held by a container this run recorded for that process, as on a fleet that already serves, passes. For any other holder, `plan` names the process that `ss` shows, or the container that publishes the port or whose command or environment names it, and otherwise lists the host's other host-network containers, since the SSH user cannot see the processes of other users.
+A port passes when a container this run recorded for that process publishes it, or the process that listens runs in that container, as on a fleet that already serves. A port the fleet file moved onto another process's listener does not pass. For any other holder, `plan` names the process that `ss` shows, or the container that publishes the port or whose command or environment names it, and otherwise lists the host's other host-network containers, since the SSH user cannot see the processes of other users.
 
 An address problem lists the addresses the host holds:
 
@@ -289,7 +291,7 @@ A `--model` of `hf://<owner>/<name>` or `s3://<bucket>/<prefix>` is fetched inst
 | `engines.model.name` | The `--model` directory's name, or the last segment of its source |
 | `engines.model.treeSha256` | The tree digest every host's checkpoint shares, or that of the fetched tree |
 | `engines.model.fetch` | A `--model` source, with a Hub source's commit in `revision` |
-| `spec.ssh.hosts` | Each `--hosts` destination, named `node-1`, `node-2` and so on as discovery names them, with `engines: false` on each host whose inspection finds no GPU device node. `init` refuses hosts that all lack one, and a host whose GPUs it cannot read |
+| `spec.ssh.hosts` | Each `--hosts` destination, named `node-1`, `node-2` and so on as discovery names them, with `engines: false` on each host whose inspection finds no GPU device node. `init` refuses hosts that all lack one, a host whose GPUs it cannot read, and a host without GPUs that takes no role: leave it out of `--hosts` |
 | `spec.ssh.router.url` | Port 8000 at the address of the default route's interface on engine 1's host. The fleet runs one router there |
 | `spec.ssh.standby`, `spec.ssh.loadBalancer`, `spec.ssh.lease.witnessHost` | With `--router-pair`, a standby router at port 8000 on a host besides the primary's, and HAProxy at port 8080 and the witness on a third, the first host without GPUs where one is listed, each at its default route's address. Without it, none: the fleet runs one router, with no failover |
 | `spec.ssh.modelDir`, `spec.ssh.runDir` | The `--model` directory, or `~/narwhal/models/<name>` for a source, and `~/narwhal/runs`, below the SSH user's home. When the homes differ, `spec.ssh.engines` gives each engine its own host's |

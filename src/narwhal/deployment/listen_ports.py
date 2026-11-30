@@ -61,8 +61,9 @@ _LISTED = 6
 _CANDIDATES = 3
 
 # One round trip: the Docker daemon's security options, the TCP listeners from `ss`, or from
-# /proc where the host has no `ss`, the running containers, and the addresses the host holds,
-# from `ip` or `hostname -I`. Each comes back as a file. `script` adds what a host is asked
+# /proc where the host has no `ss`, the control group of each process `ss` names, which holds
+# its container's ID, the running containers, and the addresses the host holds, from `ip` or
+# `hostname -I`. Each comes back as a file. `script` adds what a host is asked
 # besides, before the files are printed.
 _READ = r"""set -u
 d=$(mktemp -d) || exit 4
@@ -71,6 +72,9 @@ docker info --format '{{json .SecurityOptions}}' > "$d/info" 2> "$d/info.err" < 
 echo "$?" > "$d/info.status"
 if command -v ss > /dev/null 2>&1; then
   ss -H -ltnp > "$d/listeners" 2> /dev/null
+  for pid in $(grep -o 'pid=[0-9]*' "$d/listeners" | cut -d = -f 2 | sort -u); do
+    printf '%s %s\n' "$pid" "$(tr '\n' ' ' < "/proc/$pid/cgroup" 2> /dev/null)"
+  done > "$d/cgroups" 2> /dev/null
 else
   cat /proc/net/tcp /proc/net/tcp6 > "$d/proc" 2> /dev/null
 fi
@@ -115,6 +119,8 @@ class Listener:
     address: str
     port: int
     process: str = ""
+    # The first process `ss` names for the listener, where it names one.
+    pid: int | None = None
 
 
 def _origin(url: str) -> tuple[str | None, int] | None:
@@ -343,8 +349,74 @@ def parse_ss(text: str) -> list[Listener]:
             continue
         users = re.search(r'\("([^"]*)",pid=(\d+)', line)
         process = f"process {users[1]} (PID {users[2]})" if users else ""
-        found.append(Listener(split[0], split[1], process))
+        found.append(Listener(split[0], split[1], process, int(users[2]) if users else None))
     return found
+
+
+_CONTAINER_ID = re.compile(r"(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])")
+
+
+def parse_cgroups(text: str) -> dict[int, str]:
+    """The container each listed process runs in, by PID: the container's ID from the
+    process's control group, or nothing for a process of the host itself."""
+    found = {}
+    for line in text.splitlines():
+        pid, _, groups = line.partition(" ")
+        if pid.isdecimal() and groups.strip():
+            match = _CONTAINER_ID.search(groups)
+            found[int(pid)] = match[0] if match else ""
+    return found
+
+
+def clashes(ports: Sequence[Port]) -> list[str]:
+    """The ports of one host that two of the fleet's own processes would both listen on.
+    Each process runs on the host's network, so the second to start could not bind."""
+    found = []
+    for index, first in enumerate(ports):
+        for second in ports[index + 1 :]:
+            same = (first.what, first.process) == (second.what, second.process)
+            if first.number != second.number or same:
+                continue
+            if _overlaps(first.address, second.address or "*"):
+                found.append(
+                    f"port {first.number}: {first.what} and {second.what} would both listen "
+                    f"on it on this host; give one of them {second.move}"
+                )
+    return found
+
+
+def _ours(
+    port: Port,
+    held: Sequence[Listener],
+    mine: set[str],
+    containers: Sequence[Mapping[str, Any]],
+    owners: Mapping[int, str],
+) -> bool:
+    """Whether the run's own container of `port.process`, whose recorded IDs are `mine`,
+    holds the port, so that it is free for the run that replaces it.
+
+    It does when a running container of `mine` publishes the port, or runs the process that
+    listens on it. It does not when every listener's process is known and none runs in such
+    a container: the fleet moved the port onto one another process holds. Where `ss` names
+    no process, as for a user who is not root, a running container of `mine` gets the
+    benefit of the doubt."""
+
+    def recorded(cid: str) -> bool:
+        return any(cid.startswith(found) for found in mine if found)
+
+    running = [c for c in containers if recorded(str(c.get("ID", "")))]
+    if not running:
+        return False
+    if any(re.search(rf":{port.number}->", str(c.get("Ports", ""))) for c in running):
+        return True
+    known = [
+        owners[listener.pid]
+        for listener in held
+        if listener.pid is not None and listener.pid in owners
+    ]
+    if any(cid and recorded(cid) for cid in known):
+        return True
+    return len(known) < len(held)
 
 
 def parse_proc(text: str) -> list[Listener]:
@@ -379,9 +451,13 @@ def _overlaps(ours: str | None, theirs: str) -> bool:
     if ours is None or ours.strip("[]") in _WILDCARDS or theirs in _WILDCARDS:
         return True
     try:
-        return ipaddress.ip_address(ours.strip("[]")) == ipaddress.ip_address(theirs)
+        mine, held = ipaddress.ip_address(ours.strip("[]")), ipaddress.ip_address(theirs)
     except ValueError:
         return True
+    # A listener on an IPv4-mapped address holds the IPv4 address.
+    return (getattr(mine, "ipv4_mapped", None) or mine) == (
+        getattr(held, "ipv4_mapped", None) or held
+    )
 
 
 def _mentions(document: Mapping[str, Any], port: int) -> bool:
@@ -528,10 +604,12 @@ def inspect_host(
     own: Mapping[str, set[str]],
     asks: Asked | None = None,
 ) -> Checked:
-    """What keeps `host` from running the fleet: its Docker daemon's problems, each port the
-    fleet listens on that another process holds, each address a process binds that the host
-    does not hold, and each checkpoint directory and engine image of `asks` that it lacks.
-    `own` holds the run's recorded containers on the host, by process name."""
+    """What keeps `host` from running the fleet: its Docker daemon's problems, each port two
+    of the fleet's own processes would share, each port the fleet listens on that another
+    process holds, each address a process binds that the host does not hold, and each
+    checkpoint directory and engine image of `asks` that it lacks. `own` holds the run's
+    recorded containers on the host, by process name: a port one of them holds is free for
+    the run."""
     asks = asks or Asked()
     files = remote.files(ssh.run(host, "access", OPERATION, script(asks)))
 
@@ -550,8 +628,9 @@ def inspect_host(
     docker = not problems
     listeners = parse_ss(text("listeners")) if "listeners" in files else parse_proc(text("proc"))
     containers = [json.loads(line) for line in text("containers").splitlines() if line.strip()]
-    running = {str(c.get("ID", "")) for c in containers}
+    owners = parse_cgroups(text("cgroups"))
     inspected = json.loads(text("inspect") or "[]")
+    problems += clashes(ports)
     for port in ports:
         held = [
             listener
@@ -560,8 +639,7 @@ def inspect_host(
         ]
         if not held:
             continue
-        mine = own.get(port.process, set())
-        if any(cid.startswith(recorded) for cid in running for recorded in mine if recorded):
+        if _ours(port, held, own.get(port.process, set()), containers, owners):
             continue
         others = [
             d

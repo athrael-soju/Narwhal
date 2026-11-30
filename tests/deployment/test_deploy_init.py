@@ -95,6 +95,9 @@ class ModelTests(unittest.TestCase):
         self.assertEqual(context, 4096)
         self.assertEqual(deploy_init.fitting(deploy_init.PREFILL_LENS, context), [1024, 1300, 2300])
 
+    def test_a_context_below_every_starting_length_takes_half_of_it(self):
+        self.assertEqual(deploy_init.fitting(deploy_init.PREFILL_LENS, 1024), [512])
+
     def test_without_a_model_config_the_launch_cap_is_the_context(self):
         context, _ = deploy_init.context_length(None, "", "ucx_rdma")
         self.assertEqual(context, 16384)
@@ -591,6 +594,46 @@ class SshInitTests(unittest.TestCase):
             "router), and stops when node-3 (load balancer, witness) is lost",
             survival,
         )
+
+    def test_a_host_without_gpus_that_takes_no_role_is_refused(self):
+        def small(n: int) -> dict:
+            found = host(f"10.0.0.{n}", f"192.0.2.{9 + n}")
+            found.update(gpus=[], gpu_devices=False)
+            return found
+
+        gpus = {
+            f"deploy@h{n}": host(f"10.0.0.{n}", f"192.0.2.{9 + n}", model=self.config)
+            for n in (1, 2)
+        }
+        out = self.root / "fleet.yaml"
+        cases = (
+            # Without a router pair, a host without GPUs runs nothing.
+            ({**gpus, "deploy@h3": small(3)}, (), "node-3 has no GPU and takes no role: with"),
+            # A router pair uses one such host.
+            (
+                {**gpus, "deploy@h3": small(3), "deploy@h4": small(4)},
+                ("--router-pair",),
+                "node-4 has no GPU and takes no role: one host without GPUs runs HAProxy",
+            ),
+            (
+                {"deploy@h1": gpus["deploy@h1"], "deploy@h3": small(3), "deploy@h4": small(4)},
+                (),
+                "node-2 and node-3 have no GPU and take no role",
+            ),
+        )
+        for observations, options, said in cases:
+            with self.subTest(said):
+                self.observations = observations
+                hosts = ",".join(observations)
+                code, _, err = self.init(
+                    "--hosts", hosts, "--out", str(out), "--model", "/models/checkpoint", *options
+                )
+                self.assertEqual(code, 2)
+                self.assertIn(said, err)
+                self.assertIn("leave out of --hosts a host the fleet does not use", err)
+                # Nothing is written that plan would then refuse.
+                self.assertFalse(out.exists())
+                self.assertFalse((self.root / "fleet-secrets.yaml").exists())
 
     def test_a_host_without_gpus_runs_no_engine_and_takes_haproxy_and_the_witness(self):
         small = host("10.0.0.3", "192.0.2.12")

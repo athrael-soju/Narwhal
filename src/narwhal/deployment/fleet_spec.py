@@ -28,6 +28,7 @@ from urllib.parse import urlsplit
 
 import yaml
 
+from ..backends import RETIRED_SIDE_CHANNEL_PORTS
 from ..serving.control_token import ROUTER_TOKEN_ENV
 from . import (
     fabric,
@@ -294,6 +295,17 @@ MAPPING: tuple[Row, ...] = (
             node=True,
         )
         for key, name in PORT_FIELDS
+    ),
+    Row(
+        f"NARWHAL_({'|'.join(RETIRED_SIDE_CHANNEL_PORTS)})",
+        ", ".join(f"NARWHAL_{name}" for name in RETIRED_SIDE_CHANNEL_PORTS),
+        "spec.engines.ports.sideChannel",
+    ),
+    Row(
+        _node(f"({'|'.join(RETIRED_SIDE_CHANNEL_PORTS)})"),
+        ", ".join(f"NARWHAL_NODE_<n>_{name}" for name in RETIRED_SIDE_CHANNEL_PORTS),
+        "spec.engines.nodes[<n-1>].ports.sideChannel",
+        node=True,
     ),
     Row("NARWHAL_FABRIC_INTERFACE", "NARWHAL_FABRIC_INTERFACE", "spec.engines.fabricInterface"),
     Row(
@@ -634,10 +646,25 @@ def read_secrets(path: Path) -> dict[str, Any]:
         )
     if problems:
         raise InputError(problems)
-    document = yaml.safe_load(path.read_text()) or {}
+    # No message below quotes the file: a parser's error shows the line it stopped at, and a
+    # key the file misplaces may be a secret's value.
+    try:
+        document = yaml.safe_load(path.read_text()) or {}
+    except yaml.YAMLError as error:
+        mark = getattr(error, "problem_mark", None)
+        where = f" at line {mark.line + 1}" if mark is not None else ""
+        raise InputError(
+            [
+                f"spec.ssh.secretsFile: {path} is not valid YAML{where}; quote a value that "
+                "starts with a punctuation mark, and indent with spaces"
+            ]
+        ) from None
+    except UnicodeDecodeError:
+        raise InputError([f"spec.ssh.secretsFile: {path} is not a text file"]) from None
     if not isinstance(document, dict):
         raise InputError([f"spec.ssh.secretsFile: {path} holds no mapping of secrets"])
-    for key, value in document.items():
+    known = ", ".join([*SECRET_KEYS, MODEL_TOKEN, PASSWORDS])
+    for number, (key, value) in enumerate(document.items(), start=1):
         if key in SECRET_KEYS or key == MODEL_TOKEN:
             if not isinstance(value, str):
                 problems.append(f"{path}: {key} must be a string")
@@ -648,8 +675,9 @@ def read_secrets(path: Path) -> dict[str, Any]:
             ):
                 problems.append(f"{path}: {PASSWORDS} maps host names to passwords")
         else:
-            known = ", ".join([*SECRET_KEYS, MODEL_TOKEN, PASSWORDS])
-            problems.append(f"{path}: {key} is no secret a fleet reads; use {known}")
+            problems.append(
+                f"{path}: entry {number} is no secret a fleet reads; its keys are {known}"
+            )
     if problems:
         raise InputError(problems)
     return document
@@ -1043,6 +1071,11 @@ def load(
     problems = check_document(document, target=target)
     if problems:
         raise InputError(problems)
+    # The secrets file is on this workstation, so it is read before the release manifest,
+    # which may come over the network.
+    secrets: dict[str, Any] = {}
+    if target == "ssh":
+        secrets = read_secrets(Path(str(document["spec"]["ssh"]["secretsFile"])))
     found_manifest = None
     if manifest:
         try:
@@ -1057,8 +1090,6 @@ def load(
         settings = workstation(environ or {})
         found = fleet_env(document, settings, permissive([document]))
         return Loaded(path, document, found, found_manifest)
-    secrets_path = Path(str(document["spec"]["ssh"]["secretsFile"]))
-    secrets = read_secrets(secrets_path)
     return Loaded(path, document, ssh_env(document, secrets, found_manifest), found_manifest)
 
 

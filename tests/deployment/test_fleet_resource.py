@@ -250,6 +250,14 @@ class Bounds(unittest.TestCase):
     """Unbounded input would let a fleet grow without limit and push a CEL rule over the API
     server's cost budget, which refuses the CRD."""
 
+    def test_a_pattern_ends_at_the_end_of_the_text(self):
+        schema = {"type": "string", "maxLength": 63, "pattern": "^[a-z0-9-]+$"}
+        self.assertEqual(fleet_resource.structural_problems("node-1", schema, "name"), [])
+        self.assertEqual(
+            fleet_resource.structural_problems("node-1\n", schema, "name"),
+            ["name: 'node-1\\n' is not of the form the field takes"],
+        )
+
     def test_every_list_string_and_map_is_bounded(self):
         for path, node in nodes(SCHEMA):
             with self.subTest(path or "/"):

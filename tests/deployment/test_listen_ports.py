@@ -200,10 +200,26 @@ class ParseTests(unittest.TestCase):
             found,
             [
                 Listener("127.0.0.1", 9090),
-                Listener("::", 3000, "process grafana (PID 4242)"),
+                Listener("::", 3000, "process grafana (PID 4242)", 4242),
                 Listener("127.0.0.53", 53),
             ],
         )
+
+    def test_a_listening_process_s_control_group_names_its_container(self):
+        cid = "a" * 64
+        found = listen_ports.parse_cgroups(
+            f"11 0::/system.slice/docker-{cid}.scope \n"
+            f"12 12:pids:/docker/{cid} 0::/docker/{cid} \n"
+            "13 0::/system.slice/sshd.service \n"
+            "14 \n"
+            "not a line\n"
+        )
+        # A process whose control group could not be read is left out, not called the host's.
+        self.assertEqual(found, {11: cid, 12: cid, 13: ""})
+
+    def test_a_listener_on_an_ipv4_mapped_address_holds_the_ipv4_address(self):
+        self.assertTrue(listen_ports._overlaps("192.0.2.1", "::ffff:192.0.2.1"))
+        self.assertFalse(listen_ports._overlaps("192.0.2.1", "::ffff:192.0.2.2"))
 
     def test_proc_net_tcp_gives_listeners_without_processes(self):
         text = (
@@ -427,6 +443,73 @@ class CheckHostTests(unittest.TestCase):
         problems = self.check(answer(listeners, running[1:]), own)
         self.assertEqual(len(problems), 1)
         self.assertTrue(problems[0].startswith("port 8001, where engine-1's HTTP server"))
+
+    def test_a_port_moved_onto_another_process_is_not_the_run_s_own(self):
+        # The monitoring stack runs and publishes 9090; the fleet now asks for 9191, which a
+        # process of the host holds. The stack's containers do not make that port free.
+        env = {**ENV, "NARWHAL_PROMETHEUS_LISTEN_ADDRESS": "127.0.0.1:9191"}
+        ports = listen_ports.wanted(env, [ROUTER_HOST])["node-1"]
+        stack = {"ID": "f" * 64, "Names": "prometheus", "Ports": "127.0.0.1:9090->9090/tcp"}
+        own = {"monitoring": {"f" * 64}}
+        exporter = 'users:(("node_exporter",pid=4242,fd=3))'
+
+        def check(files: dict[str, bytes]) -> list[str]:
+            return listen_ports.inspect_host(FakeSSH(files), ROUTER_HOST, ports, own).problems  # type: ignore[arg-type]
+
+        files = answer(ss("127.0.0.1:9191", exporter), [stack])
+        files["cgroups"] = b"4242 0::/system.slice/node_exporter.service \n"
+        problems = check(files)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertTrue(
+            problems[0].startswith(
+                "port 9191, where Prometheus will listen, is held by process node_exporter "
+                "(PID 4242)"
+            )
+        )
+        # The stack's own process on that port, by its control group, holds it for the run.
+        files["cgroups"] = f"4242 0::/system.slice/docker-{'f' * 64}.scope \n".encode()
+        self.assertEqual(check(files), [])
+        # So does the port the stack publishes, which Docker's proxy listens on.
+        files = answer(ss("127.0.0.1:9191", 'users:(("docker-proxy",pid=77,fd=4))'), [stack])
+        files["cgroups"] = b"77 0::/system.slice/docker.service \n"
+        self.assertEqual(len(check(files)), 1)
+        published = {**stack, "Ports": "127.0.0.1:9191->9090/tcp"}
+        files = answer(ss("127.0.0.1:9191", 'users:(("docker-proxy",pid=77,fd=4))'), [published])
+        files["cgroups"] = b"77 0::/system.slice/docker.service \n"
+        self.assertEqual(check(files), [])
+        # A listener whose process the SSH user cannot see leaves the run's container the
+        # benefit of the doubt, as before.
+        self.assertEqual(check(answer(ss("127.0.0.1:9191"), [stack])), [])
+
+    def test_two_of_the_fleet_s_own_processes_on_one_port_are_a_problem(self):
+        both = Host("node-1", "NARWHAL_NODE_1_SSH", None, ("engine-1", "engine-2", "router"))
+        shared = {
+            **ENV,
+            "NARWHAL_ENGINE_PORT": "8001",
+            "NARWHAL_ROUTER_URL": "http://192.0.2.1:8001",
+        }
+        shared.pop("NARWHAL_NODE_2_ENGINE_PORT")
+        ports = listen_ports.wanted(shared, [both])["node-1"]
+        problems = listen_ports.inspect_host(FakeSSH(answer()), both, ports, {}).problems  # type: ignore[arg-type]
+        self.assertEqual(
+            problems,
+            [
+                "port 8001: engine-1's HTTP server and engine-2's HTTP server would both listen "
+                "on it on this host; give one of them another port or address",
+                "port 8001: engine-1's HTTP server and the router would both listen on it on "
+                "this host; give one of them another port or address",
+                "port 8001: engine-2's HTTP server and the router would both listen on it on "
+                "this host; give one of them another port or address",
+            ],
+        )
+        # The same number on two addresses that differ is no clash.
+        apart = {
+            **ENV,
+            "NARWHAL_ROUTER_URL": "http://192.0.2.1:9090",
+            "NARWHAL_PROMETHEUS_LISTEN_ADDRESS": "127.0.0.1:9090",
+        }
+        ports = listen_ports.wanted(apart, [ROUTER_HOST])["node-1"]
+        self.assertEqual(listen_ports.clashes(ports), [])
 
     def test_an_unnamed_holder_lists_the_other_host_network_containers(self):
         mystery = {"Id": "9" * 64, "Name": "/cache", "Config": {"Image": "cache:1", "Cmd": []}}

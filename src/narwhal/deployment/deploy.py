@@ -48,7 +48,13 @@ from ..profiling.calibration import MIN_SAMPLES_PER_GROUP
 from ..runtime.lease import DEFAULT_SAFETY_MARGIN_S
 from ..runtime.standby import MAX_HANDOFF_AGE_S
 from ..runtime.witness import DEFAULT_MAX_TTL_S
-from ..serving.control_token import ROUTER_TOKEN_ENV, token_problem
+from ..serving.control_token import (
+    BASE64URL_CHARACTERS,
+    GENERATE,
+    HEX_DIGITS,
+    ROUTER_TOKEN_ENV,
+    token_problem,
+)
 from . import (
     balancer,
     cache_groups,
@@ -358,6 +364,21 @@ def planned_topology(
     return discovery.derive_topology(env, hosts, cast(SSH, shell))
 
 
+def refused_images(
+    env: Mapping[str, str], hosts: Sequence[Host], manifest: release_manifest.Manifest | None
+) -> dict[str, str]:
+    """What the `images` stage refuses of the release's images on each host, by host ID."""
+    found: dict[str, str] = {}
+    if manifest is None:
+        return found
+    for host in hosts:
+        try:
+            images.wanted(host, env, manifest)
+        except ValueError as error:
+            found[host.id] = str(error)
+    return found
+
+
 def pulled_engine_images(
     env: Mapping[str, str], hosts: Sequence[Host], manifest: release_manifest.Manifest | None
 ) -> dict[str, tuple[str, ...] | None]:
@@ -563,6 +584,14 @@ def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> di
         problems.append(
             f"{ROUTER_TOKEN_ENV} equals the engine API key in {ENGINE_KEY_ENV}; the engines hold "
             "that key, so generate a separate control token"
+        )
+    # The engine key is optional. The run record keeps a keyed digest of it beside the key's
+    # salt, so a key short enough to guess could be found from a copy of the run directory.
+    if env.get(ENGINE_KEY_ENV) and token_problem(env[ENGINE_KEY_ENV], ENGINE_KEY_ENV):
+        problems.append(
+            f"{ENGINE_KEY_ENV} must hold at least 32 random bytes: {HEX_DIGITS} hex digits or "
+            f"{BASE64URL_CHARACTERS} base64url characters, as narwhal deploy init --engine-key "
+            f"generates; generate one with {GENERATE}"
         )
     known = Path(env.get("NARWHAL_SSH_KNOWN_HOSTS", ""))
     if not env.get("NARWHAL_SSH_KNOWN_HOSTS") or not known.is_file():
@@ -881,10 +910,10 @@ class Deployment:
             probes={
                 "staged_model": self.model_staged,
                 "host_images": self._hosted(self.host_images_now),
-                "launch": self._hosted(self.launch_usable),
-                "engine_identity": self._hosted(self.engine_running),
+                "launch": self._hosted(self.launch_usable, role=True),
+                "engine_identity": self._hosted(self.engine_running, role=True),
                 "link": self.link_now,
-                "sidecar_identity": self._hosted(self.sidecar_running),
+                "sidecar_identity": self._hosted(self.sidecar_running, role=True),
                 "router_identity": self._hosted(self.router_running),
                 "witness_identity": self._hosted(self.witness_running),
                 "load_balancer_identity": self._hosted(self.balancer_running),
@@ -895,14 +924,19 @@ class Deployment:
             observer=self.reporter,
         )
 
-    def _hosted(self, probe: Callable[[str, Any], Any]) -> Callable[[str, Any], Any]:
+    def _hosted(
+        self, probe: Callable[[str, Any], Any], *, role: bool = False
+    ) -> Callable[[str, Any], Any]:
         """`probe`, for a fact recorded on a host: the fact is gone once the inventory has no
-        host of that ID, or the engine role moved to another host."""
+        host of that ID. With `role`, for a fact whose instance is an engine role, it is gone
+        too once that role moved to another host. A host's own facts take its ID as their
+        instance, and a host may be named like a role, so the instance's spelling decides
+        nothing."""
 
         def probed(instance: str, recorded: Any) -> Any:
             hosts = {host.id: host for host in self.hosts()}
             host = hosts.get(str(recorded["host"]))
-            if host is None or (instance.startswith("engine-") and instance not in host.roles):
+            if host is None or (role and instance not in host.roles):
                 return None
             return probe(instance, recorded)
 
@@ -1754,6 +1788,61 @@ class Deployment:
             raise
         return started
 
+    def _stop_moved(self, context: StageContext, ssh: SSH, owner: Host) -> None:
+        """Stop what an earlier attempt of this stage started on another host than `owner`.
+
+        The fleet file moved the process there, so this attempt starts it on `owner` and its
+        record names `owner` alone: nothing else would stop the one the earlier attempt left,
+        which keeps its port and, for a witness, a second lease. A host the fleet no longer
+        names is out of reach; `down` reports what it recorded there."""
+        hosts = {host.id: host for host in self.hosts()}
+        for record in (context.previous or {}).get("processes", []):
+            earlier = hosts.get(str(record.get("host", "")))
+            if earlier is None or earlier.id == owner.id:
+                continue
+            self._stop_recorded(
+                context, ssh, earlier, record, f"which the fleet moved to {owner.id}"
+            )
+
+    def _stop_recorded(
+        self, context: StageContext, ssh: SSH, host: Host, record: Mapping[str, Any], why: str
+    ) -> None:
+        """Stop the process `record` names on `host`: a supervised container by its identity
+        and its name, which carries the run ID, and HAProxy by its recorded container."""
+        name = str(record["name"])
+        if "kind" in record:
+            units = self.supervisor(ssh, host, context.stage, context.run_id)
+            stopped = False
+            with contextlib.suppress(supervision.IdentityMismatch):
+                stopped = units.stop(supervision.identity_from_record(record))  # type: ignore[arg-type]
+            stopped = units.discard(name) or stopped
+        else:
+            stopped = self._remove_container(ssh, host, context.stage, record, name) is not None
+        if stopped:
+            self.announce(f"{context.stage}: stopped the {name} on {host.id}, {why}")
+
+    def _stop_former_routers(self, context: StageContext, ssh: SSH) -> None:
+        """Stop the router an earlier pass started on a host that is no longer a router host.
+
+        A router's instance is its host, so a router role that moved leaves the earlier
+        instance's record passed and its router running, still a member of the pair's lease.
+        No stage runs for that instance again, so the primary's start stops it first."""
+        from . import run_record
+
+        routers = {
+            host.id for host in self.hosts() if any(role in ROUTER_ROLES for role in host.roles)
+        }
+        hosts = {host.id: host for host in self.hosts()}
+        for entry in run_record.read(self.directory)["stages"].values():
+            if entry["stage"] != context.stage or entry["instance"] in routers:
+                continue
+            for record in entry.get("processes", []):
+                former = hosts.get(str(record.get("host", "")))
+                if former is not None and former.id not in routers:
+                    self._stop_recorded(
+                        context, ssh, former, record, "which is no longer a router host"
+                    )
+
     @staticmethod
     def _stop_earlier(context: StageContext, units: supervision.Containers, name: str) -> bool:
         """Stop the container `name` that an earlier attempt of this stage started; return
@@ -2011,6 +2100,7 @@ class Deployment:
         host = self.owner("witness")
         env, remote_dir, package = self.package_of(context)
         ssh = self.image_ssh(context, env)
+        self._stop_moved(context, self.ssh(context, env), host)
         address = urlsplit(routers.witness_url)
         argv = [
             "narwhal-witness",
@@ -2078,6 +2168,8 @@ class Deployment:
         env, remote_dir, package = self.package_of(context)
         ssh = self.ssh(context, env)
         units = self.supervisor(ssh, host, context.stage, context.run_id)
+        if primary:
+            self._stop_former_routers(context, ssh)
         if not paired(self.env):
             return self._single_router(context, host, units, values, url)
         routers = pair(self.env)
@@ -2483,6 +2575,7 @@ class Deployment:
         host = self.owner("load-balancer")
         env, remote_dir, _ = self.package_of(context)
         ssh = self.ssh(context, env)
+        self._stop_moved(context, ssh, host)
         config = balancer.render(
             balancer.shipped(),
             routers.balancer_bind,
@@ -2947,8 +3040,12 @@ class Deployment:
 
     def model_staged(self, instance: str, recorded: Any) -> Any:
         """The staged checkpoint holds while each host's model directory keeps the file status
-        it had when staged, which a read of each file's status shows without hashing one."""
-        ssh = self.live_ssh()
+        it had when staged, which a read of each file's status shows without hashing one.
+
+        The read runs in the host image, as the `model` stage does, so a host needs no Python
+        of its own. Each model directory's parent is bound, as for staging, so a directory
+        that is gone reads as gone and Docker creates none in its place."""
+        ssh = self.live_image_ssh(staging=True)
         hosts = {host.id: host for host in self.hosts()}
         for host_id, directories in recorded["hosts"].items():
             if host_id not in hosts:

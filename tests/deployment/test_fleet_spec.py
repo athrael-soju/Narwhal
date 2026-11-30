@@ -118,7 +118,7 @@ class Conversion(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
         self.env = environment(self.root)
-        self.env["NARWHAL_ENGINE_KEY"] = "engine-key-value"
+        self.env["NARWHAL_ENGINE_KEY"] = ENGINE_KEY
         self.env["NARWHAL_NODE_1_SSH_PASSWORD"] = "host-password"
 
     def test_a_converted_env_gives_back_its_inputs_and_digests(self):
@@ -138,15 +138,35 @@ class Conversion(unittest.TestCase):
     def test_the_fleet_file_holds_no_secret(self):
         converted = env_fleets.convert(self.env)
         text = env_fleets.dump(converted.fleet)
-        for secret in (CONTROL_TOKEN, "engine-key-value", "host-password"):
+        for secret in (CONTROL_TOKEN, ENGINE_KEY, "host-password"):
             self.assertNotIn(secret, text)
         self.assertEqual(
             converted.secrets,
             {
                 "routerToken": CONTROL_TOKEN,
-                "engineKey": "engine-key-value",
+                "engineKey": ENGINE_KEY,
                 "sshPasswords": {"node-1": "host-password"},
             },
+        )
+
+    def test_the_earlier_side_channel_variables_are_refused_by_name(self):
+        self.assertEqual(
+            fleet_spec.retired(
+                {
+                    "NARWHAL_NIXL_SIDE_CHANNEL_PORT": "5600",
+                    "NARWHAL_NODE_2_NIXL_SIDE_CHANNEL_PORT": "5601",
+                    "NARWHAL_SGLANG_BOOTSTRAP_PORT": "5600",
+                    "NARWHAL_NODE_1_SGLANG_BOOTSTRAP_PORT": "5602",
+                }
+            ),
+            [
+                "NARWHAL_NIXL_SIDE_CHANNEL_PORT is retired: set spec.engines.ports.sideChannel",
+                "NARWHAL_NODE_1_SGLANG_BOOTSTRAP_PORT is retired: set "
+                "spec.engines.nodes[0].ports.sideChannel",
+                "NARWHAL_NODE_2_NIXL_SIDE_CHANNEL_PORT is retired: set "
+                "spec.engines.nodes[1].ports.sideChannel",
+                "NARWHAL_SGLANG_BOOTSTRAP_PORT is retired: set spec.engines.ports.sideChannel",
+            ],
         )
 
     def test_a_model_source_converts_and_its_token_moves_to_the_secrets(self):
@@ -206,6 +226,26 @@ class Conversion(unittest.TestCase):
         self.assertNotIn("stopped", converted.fleet["spec"])
         self.assertEqual(fleet_spec.check_document(converted.fleet, target="kubernetes"), [])
         self.assertEqual(converted.fleet["spec"]["engines"], fleet["spec"]["engines"])
+
+
+# An engine API key of the strength the inputs ask for.
+ENGINE_KEY = "0123456789abcdef" * 4
+# A secret no message may hold, in a secrets file that is wrong in each of these ways.
+HIDDEN = "Hunter2-s3cret"
+MALFORMED = {
+    "an alias": f"sshPasswords:\n  node-1: *{HIDDEN}!\n",
+    "a tag": f"routerToken: !{HIDDEN}\n",
+    "a directive": f"routerToken: abc\n%{HIDDEN}\n",
+    "a reserved mark": f"engineKey: @{HIDDEN}\n",
+    "a tab indent": f"sshPasswords:\n\tnode-1: {HIDDEN}\n",
+    "an unclosed quote": f'routerToken: "{HIDDEN}\n',
+    "a second colon": f"routerToken: {HIDDEN}: more\n",
+    "a misplaced value": f"{HIDDEN}: routerToken\n",
+    "a value for a key": f"routerToken:\n  {HIDDEN}: x\n",
+    "a list": f"- {HIDDEN}\n",
+    "a bare value": f"{HIDDEN}\n",
+    "bytes that are no text": b"routerToken: \xff\xfe" + HIDDEN.encode() + b"\n",
+}
 
 
 class Files(unittest.TestCase):
@@ -442,8 +482,43 @@ class Files(unittest.TestCase):
             fleet_spec.read_secrets(link)
         other = self.root / "other.secrets"
         write_private(other, b"routerToken: x\napiToken: y\n")
-        with self.assertRaisesRegex(InputError, "apiToken is no secret a fleet reads"):
+        with self.assertRaisesRegex(InputError, "entry 2 is no secret a fleet reads"):
             fleet_spec.read_secrets(other)
+
+    def test_no_malformed_secrets_file_puts_its_content_in_a_message(self):
+        for name, content in MALFORMED.items():
+            with self.subTest(name):
+                path = self.root / "malformed.secrets"
+                path.unlink(missing_ok=True)
+                write_private(path, content if isinstance(content, bytes) else content.encode())
+                with self.assertRaises(InputError) as refused:
+                    fleet_spec.read_secrets(path)
+                said = " ".join(refused.exception.problems) + str(refused.exception)
+                self.assertNotIn(HIDDEN, said)
+                self.assertIn(str(path), said)
+
+    def test_a_secrets_file_that_is_no_yaml_names_its_line_and_no_command_shows_it(self):
+        secrets = Path(self.document["spec"]["ssh"]["secretsFile"])
+        secrets.write_text(f"routerToken: {CONTROL_TOKEN}\nsshPasswords:\n  node-1: *{HIDDEN}!\n")
+        with self.assertRaisesRegex(InputError, "is not valid YAML at line 3; quote a value"):
+            fleet_spec.read_secrets(secrets)
+        for words in (("plan",), ("plan", "--format", "json"), ("run",), ("status",), ("down",)):
+            with self.subTest(words):
+                out, err = io.StringIO(), io.StringIO()
+                with (
+                    # No deployment variable of the test process: the fleet file gives them.
+                    patch.dict(os.environ, fleet_spec.workstation(os.environ), clear=True),
+                    contextlib.redirect_stdout(out),
+                    contextlib.redirect_stderr(err),
+                ):
+                    run = str(self.root / "run")
+                    fleet = ["--run", run, "--fleet", str(self.path)]
+                    code = cli.main(["deploy", words[0], *fleet, *words[1:]])
+                self.assertEqual(code, 2, err.getvalue())
+                shown = out.getvalue() + err.getvalue()
+                self.assertNotIn(HIDDEN, shown)
+                self.assertNotIn("Traceback", shown)
+                self.assertIn("is not valid YAML at line 3", shown)
 
     def test_a_node_must_name_a_host_and_every_host_must_serve(self):
         secrets = fleet_spec.read_secrets(Path(self.document["spec"]["ssh"]["secretsFile"]))

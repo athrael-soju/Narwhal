@@ -859,10 +859,13 @@ class StageTests(unittest.TestCase):
             write_private(context.directory / deploy.images.EVIDENCE, json.dumps(found).encode())
             return deploy.Outcome({"host_images": found})
 
+        wrap = getattr(self, "wrap", None) or patch.object(
+            deploy.remote, "in_image", lambda container, script: script
+        )
         with (
             patch.object(deploy.Deployment, "images", images),
             patch.object(deploy.Deployment, "host_images_now", lambda self, i, recorded: recorded),
-            patch.object(deploy.remote, "in_image", lambda container, script: script),
+            wrap,
         ):
             yield
 
@@ -896,6 +899,30 @@ class StageTests(unittest.TestCase):
             # Rotating the token changes nothing.
             state.token = TOKEN + "x"
             self.assertNotIn("model", self.deploy({**env, "HF_TOKEN": state.token}))
+
+    def test_the_live_check_reads_the_checkpoint_in_the_host_image_as_the_stage_does(self):
+        ran: list[tuple[str, bool]] = []
+        mark = "# in the host image\n"
+        real = deploy.SSH.run
+
+        def run(ssh, host, stage, operation, script, **options):
+            if stage == "model":
+                ran.append((operation, script.startswith(mark)))
+            return real(ssh, host, stage, operation, script, **options)
+
+        with servers() as (state, hub, _), patch.object(deploy.SSH, "run", run):
+            state.token = TOKEN
+            env = self.env(hub)
+            # A shell comment, which the fake host ignores, marks a script the image runs.
+            wrap = patch.object(deploy.remote, "in_image", lambda container, script: mark + script)
+            self.wrap = wrap
+            self.assertEqual(self.deploy(env)["model"], ["no attempt yet"])
+            staged = dict(ran)
+            ran.clear()
+            self.assertNotIn("model", self.deploy(env))
+        self.assertTrue(staged["stage the checkpoint"])
+        # No Python of the host's own: the next pass reads each file's status in the image.
+        self.assertEqual(dict(ran), {"read the staged checkpoint's file status": True})
 
     def test_the_token_reaches_no_record_log_command_line_or_process(self):
         seen: list[str] = []
