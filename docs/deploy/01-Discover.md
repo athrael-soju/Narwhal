@@ -118,7 +118,7 @@ For an empty directory with a Hugging Face source:
       python3 -I -m narwhal.deployment.launch_engine.checkpoint
     ```
 
-    The image refuses to run without the host's user namespace and its `/dev` mounted read-only, as every host step runs.
+    The image refuses to run without the host's user namespace and its `/dev` mounted read-only, as every host step runs. On a host that is itself a container, such as an LXD instance, `/dev` is a tmpfs. Add `-e NARWHAL_HOST_DEV="$(stat -c %Hd:%Ld /dev)"` to the command so the image accepts it.
 
 6. Set `spec.engines.model.treeSha256` to the output's `model_tree_sha256`.
 
