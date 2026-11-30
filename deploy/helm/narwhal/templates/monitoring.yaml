@@ -18,10 +18,11 @@ for a router pair, so Prometheus scrapes each engine once. */}}
 {{- fail "src/narwhal/observability/stack/prometheus.yml has no <<targets>> placeholder" }}
 {{- end }}
 {{- $config = replace "<<targets>>" (printf "haproxy.%s:8000" $suffix) $config }}
-{{- $config = replace "<<fleet>>" (.fleet | default $.Release.Name) $config }}
+{{- /* Quoted, as `make observe` stages them, so YAML reads a fleet named `null` or `true` as that name. */}}
+{{- $config = replace "<<fleet>>" (.fleet | default $.Release.Name | toJson) $config }}
 {{- $alertmanager := urlParse (.alertmanagerUrl | default "http://none:0/") }}
 {{- $config = replace "<<alertmanager_scheme>>" $alertmanager.scheme $config }}
-{{- $config = replace "<<alertmanager_path>>" ($alertmanager.path | trimSuffix "/" | default "/") $config }}
+{{- $config = replace "<<alertmanager_path>>" ($alertmanager.path | trimSuffix "/" | default "/" | toJson) $config }}
 {{- $config = replace "<<alertmanagers>>" (ternary (quote $alertmanager.host) "" (ne .alertmanagerUrl "")) $config }}
 {{- /* The discovery files, byte for byte as src/narwhal/observability/stack/artifacts.py stages them.
 The sidecars' file comes from the ConfigMap the controller writes from the engines discover
