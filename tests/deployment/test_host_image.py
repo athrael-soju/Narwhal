@@ -54,7 +54,25 @@ class UserNamespaceTests(unittest.TestCase):
         self.assertIn("gid_map", host_image.problems(proc(gid="0 100000 65536\n"))[0])
 
 
+# A container host's /dev, a tmpfs LXD made, bind-mounted read-only, and a tmpfs Docker made.
+CONTAINER_HOST_DEV_RO = "506 500 0:61 / /dev ro,relatime master:3 - tmpfs none rw,size=492k\n"
+DOCKER_TMPFS_RO = "507 500 0:62 / /dev ro,relatime - tmpfs tmpfs rw,mode=755\n"
+
+
 class DeviceTests(unittest.TestCase):
+    def test_a_container_host_s_dev_passes_by_its_device_number(self) -> None:
+        # The host step passes its /dev's major:minor; a bind keeps it, Docker's tmpfs does not.
+        self.assertTrue(host_image.host_dev(ROOT + CONTAINER_HOST_DEV_RO, "0:61"))
+        self.assertFalse(host_image.host_dev(ROOT + CONTAINER_HOST_DEV_RO))
+        self.assertFalse(host_image.host_dev(ROOT + DOCKER_TMPFS_RO, "0:61"))
+        writable = CONTAINER_HOST_DEV_RO.replace(" ro,", " rw,")
+        self.assertFalse(host_image.host_dev(ROOT + writable, "0:61"))
+        with patch.dict("os.environ", {host_image.HOST_DEV_ENV: "0:61"}):
+            self.assertEqual(host_image.problems(proc(dev=CONTAINER_HOST_DEV_RO)), [])
+        with patch.dict("os.environ", {host_image.HOST_DEV_ENV: ""}):
+            [problem] = host_image.problems(proc(dev=CONTAINER_HOST_DEV_RO))
+        self.assertIn(host_image.HOST_DEV_ENV, problem)
+
     def test_only_a_read_only_bind_of_the_hosts_dev_passes(self) -> None:
         self.assertTrue(host_image.host_dev(ROOT + HOST_DEV_RO))
         # Docker's own /dev, with --device alone, holds no ACL; a writable host /dev is unsafe.

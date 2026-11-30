@@ -11,12 +11,15 @@ itself after two checks:
   the engine cannot use. Run the container with `--userns host` where the daemon remaps;
   rootless Docker is not supported.
 - `/dev` is the host's, mounted read-only, as `-v /dev:/dev:ro` mounts it: a read-only bind
-  of the root of a devtmpfs. `inspect-host` reads each device node's mode, owner and POSIX
-  ACL there. Docker's own `/dev`, and any tmpfs such as `--tmpfs /dev:ro,dev`, holds fresh
-  nodes that `--device` adds with no ACL, so a device the host refuses would pass. A writable
-  bind of the host's `/dev` would let the container change the host's devices. `--device`
-  still gives the container's device cgroup access to a device beside the read-only mount.
-  A host whose own `/dev` is no devtmpfs, such as a container, is not supported.
+  of the root of a devtmpfs, or of the filesystem whose device number the host step passes
+  in `NARWHAL_HOST_DEV`, `<major>:<minor>` of the host's own `/dev`. A host that is itself a
+  container, such as an LXD instance, has a tmpfs for `/dev`; a bind of it keeps its device
+  number, which no tmpfs Docker makes shares. `inspect-host` reads each device node's mode,
+  owner and POSIX ACL there. Docker's own `/dev`, and any tmpfs such as
+  `--tmpfs /dev:ro,dev`, holds fresh nodes that `--device` adds with no ACL, so a device the
+  host refuses would pass. A writable bind of the host's `/dev` would let the container change
+  the host's devices. `--device` still gives the container's device cgroup access to a device
+  beside the read-only mount.
 """
 
 from __future__ import annotations
@@ -26,6 +29,8 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+# The device number of the host's /dev, `<major>:<minor>`, which the host step passes in.
+HOST_DEV_ENV = "NARWHAL_HOST_DEV"
 # The identity map of all 2^32 IDs, as the initial user namespace shows it.
 IDENTITY = ("0", "0", "4294967295")
 
@@ -36,9 +41,10 @@ def identity_map(text: str) -> bool:
     return rows == [list(IDENTITY)]
 
 
-def host_dev(mountinfo: str) -> bool:
+def host_dev(mountinfo: str, host_device: str = "") -> bool:
     """Whether `mountinfo` mounts the host's /dev read-only: the last mount at /dev, which
-    hides any earlier one, has the `ro` mount option, and binds the root of a devtmpfs."""
+    hides any earlier one, has the `ro` mount option, and binds the root of a devtmpfs, or of
+    the filesystem with device number `host_device`, the host's own /dev."""
     found = False
     for line in mountinfo.splitlines():
         head, separator, tail = line.partition(" - ")
@@ -48,7 +54,7 @@ def host_dev(mountinfo: str) -> bool:
                 bool(separator)
                 and fields[3] == "/"
                 and "ro" in fields[5].split(",")
-                and source[:1] == ["devtmpfs"]
+                and (source[:1] == ["devtmpfs"] or (bool(host_device) and fields[2] == host_device))
             )
     return found
 
@@ -73,11 +79,12 @@ def problems(proc: Path = Path("/proc/self")) -> list[str]:
     except OSError as error:
         found.append(f"cannot read {proc / 'mountinfo'}: {error}")
     else:
-        if not host_dev(mountinfo):
+        if not host_dev(mountinfo, os.environ.get(HOST_DEV_ENV, "")):
             found.append(
-                "/dev is not the host's devtmpfs mounted read-only, so inspect-host would read "
+                "/dev is not the host's /dev mounted read-only, so inspect-host would read "
                 "device nodes the container was given, which carry no ACL, or could change the "
-                "host's; mount the host's with -v /dev:/dev:ro"
+                f"host's; mount the host's with -v /dev:/dev:ro, and on a host whose /dev is no "
+                f"devtmpfs pass its device number in {HOST_DEV_ENV}"
             )
     return found
 
