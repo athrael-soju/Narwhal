@@ -196,6 +196,14 @@ class Fleet:
         self.listening: dict[str, str] = {}
         self.running: dict[str, list[dict[str, Any]]] = {}
         self.host_network: dict[str, list[dict[str, Any]]] = {}
+        # What else that round trip reads on a host, by host ID and file name: its
+        # `addresses`, and its answer about each name, checkpoint directory and engine image
+        # `plan` asks about. A host without a file gives no answer to judge by. The scripts
+        # `plan` ran are kept by host ID.
+        self.host_files: dict[str, dict[str, bytes]] = {}
+        self.host_scripts: dict[str, str] = {}
+        # The hosts whose topology probe fails, as where Docker passes no GPU to a container.
+        self.uninspectable: set[str] = set()
         self.readmitted: list[list[str]] = []
         # The script of each readmission, as the router host runs it.
         self.readmissions: list[str] = []
@@ -825,6 +833,35 @@ def _document(path: Path) -> _Document:
     return _Document(json.loads(Path(path).read_text())["launch"], _Contract())
 
 
+def inspection(gpus: int, fabric: str, interface: str = "ib0") -> dict:
+    """What the topology probe reports for a host with `gpus` GPUs and one ACTIVE InfiniBand
+    HCA port on `interface` at `fabric`."""
+    return {
+        "hostname": "synthetic",
+        "runtime": "cuda",
+        "gpus": [{"id": str(i), "name": "GPU", "device": f"/dev/gpu{i}"} for i in range(gpus)],
+        "gpu_error": None,
+        "gpu_devices": True,
+        "interfaces": [
+            {"ifname": "eth0", "addr_info": [{"local": "192.0.2.10", "scope": "global"}]},
+            {"ifname": interface, "addr_info": [{"local": fabric, "scope": "global"}]},
+        ],
+        "routes": [{"dst": "default", "dev": "eth0"}],
+        "hcas": [
+            {
+                "device": "hca0",
+                "port": 1,
+                "state": "4: ACTIVE",
+                "link_layer": "InfiniBand",
+                "verbs": "/dev/infiniband/uverbs0",
+                "netdevs": [interface],
+                "gids": [],
+            }
+        ],
+        "model": None,
+    }
+
+
 class _SSH:
     def __init__(self, fleet: Fleet, logs: Path) -> None:
         self.fleet = fleet
@@ -871,6 +908,7 @@ class _SSH:
         if operation == "read the release's host image":
             return fleet.held(host, script)
         if operation == listen_ports.OPERATION:
+            fleet.host_scripts[host.id] = script
             returned = {
                 "info": b'["name=seccomp,profile=builtin"]',
                 "info.err": b"",
@@ -880,6 +918,7 @@ class _SSH:
                     json.dumps(c) + "\n" for c in fleet.running.get(host.id, [])
                 ).encode(),
                 "inspect": json.dumps(fleet.host_network.get(host.id, [])).encode(),
+                **fleet.host_files.get(host.id, {}),
             }
             return "\n".join(
                 f"{remote.FILE}{name} {base64.b64encode(data).decode()}"
@@ -887,7 +926,13 @@ class _SSH:
             )
         if operation == "inspect GPUs, interfaces and HCAs":
             fleet.calls[operation] += 1
-            return json.dumps(fleet.inspected[host.id])
+            if host.id in fleet.uninspectable:
+                cause = ": could not select device driver with capabilities: [[gpu]]"
+                raise RemoteError(host.id, stage, operation, self.log(host), cause)
+            # A host no test describes has one GPU and the fleet's fabric interface.
+            number = int(host.id.rsplit("-", 1)[1])
+            default = inspection(1, f"198.51.100.{number}", "fabric0")
+            return json.dumps(fleet.inspected.get(host.id, default))
         if operation == "read the installed fleet":
             assert fleet.package_dir is not None
             data = (fleet.package_dir / host.id / "fleet.local.json").read_bytes()

@@ -13,6 +13,7 @@ from narwhal.deployment.listen_ports import Listener
 
 ROUTER_HOST = Host("node-1", "NARWHAL_NODE_1_SSH", None, ("engine-1", "router"))
 STANDBY_HOST = Host("node-2", "NARWHAL_NODE_2_SSH", None, ("engine-2", "standby-router"))
+BALANCER_HOST = Host("node-3", "NARWHAL_LOAD_BALANCER_SSH", None, ("load-balancer", "witness"))
 ENV = {
     "NARWHAL_ROUTER_URL": "http://192.0.2.1:8000",
     "NARWHAL_STANDBY_ROUTER_URL": "http://192.0.2.2:8000",
@@ -114,6 +115,78 @@ class WantedTests(unittest.TestCase):
         ]
         self.assertEqual(renderer.address, "::1")
 
+    def test_engine_hosts_with_an_edge_between_them_take_the_fabric_test_port(self):
+        env = {**ENV, "NARWHAL_FABRIC_TEST_PORT": "5201"}
+        found = listen_ports.wanted(env, [ROUTER_HOST, STANDBY_HOST, BALANCER_HOST])
+        for host in ("node-1", "node-2"):
+            [port] = [p for p in found[host] if p.number == 5201]
+            self.assertEqual(
+                (port.what, port.address), ("fabric qualification's test listener", None)
+            )
+        # A host without an engine runs no sample, and one engine host has no edge to sample.
+        self.assertEqual([p for p in found["node-3"] if p.number == 5201], [])
+        alone = listen_ports.wanted(env, [ROUTER_HOST])["node-1"]
+        self.assertEqual([p for p in alone if p.number == 5201], [])
+
+    def test_a_port_names_the_variable_of_the_address_its_process_binds(self):
+        env = {**ENV, "NARWHAL_LOAD_BALANCER_URL": "http://192.0.2.3:8080"}
+        env["NARWHAL_WITNESS_URL"] = "http://192.0.2.3:8470"
+        found = listen_ports.wanted(env, [ROUTER_HOST, STANDBY_HOST, BALANCER_HOST])
+        binds = {p.what: p.binds for ports in found.values() for p in ports if p.binds}
+        self.assertEqual(
+            binds,
+            {
+                "the router": "NARWHAL_ROUTER_URL",
+                "the standby router": "NARWHAL_STANDBY_ROUTER_URL",
+                "the load balancer": "NARWHAL_LOAD_BALANCER_URL",
+                "Prometheus": "NARWHAL_PROMETHEUS_LISTEN_ADDRESS",
+                "Grafana": "NARWHAL_GRAFANA_BIND_ADDRESS",
+            },
+        )
+
+
+class AskedTests(unittest.TestCase):
+    IMAGE = "registry.example/engine@sha256:" + "1" * 64
+
+    def asked(self, env: dict[str, str], pulled: Any = ()) -> listen_ports.Asked:
+        ports = listen_ports.wanted(env, [ROUTER_HOST])["node-1"]
+        return listen_ports.asked(env, ROUTER_HOST, ports, pulled)
+
+    def test_a_host_is_asked_about_names_checkpoints_and_engine_images(self):
+        env = {
+            "NARWHAL_ROUTER_URL": "http://router.example:8000",
+            "NARWHAL_GRAFANA_BIND_ADDRESS": "grafana.example",
+            "NARWHAL_MODEL_DIR": "/models/served",
+            "NARWHAL_ENGINE_IMAGE": self.IMAGE,
+        }
+        self.assertEqual(
+            self.asked(env),
+            listen_ports.Asked(
+                ("router.example", "grafana.example"),
+                (("/models/served", ("engine-1",)),),
+                ((self.IMAGE, ("engine-1",)),),
+            ),
+        )
+
+    def test_what_a_stage_brings_is_not_asked_about(self):
+        env = {**ENV, "NARWHAL_MODEL_DIR": "/models/served", "NARWHAL_ENGINE_IMAGE": self.IMAGE}
+        # The model stage stages the checkpoint of a fleet that names a source.
+        staged = self.asked({**env, "NARWHAL_MODEL_SOURCE": "hf://org/model"})
+        self.assertEqual(staged.directories, ())
+        # The images stage pulls the release's tested engine image.
+        self.assertEqual(self.asked(env, pulled=(self.IMAGE,)).images, ())
+        # Without the release manifest, nothing tells which image a stage pulls.
+        self.assertEqual(self.asked(env, pulled=None).images, ())
+        # Addresses need no resolving.
+        self.assertEqual(self.asked(env).names, ())
+
+    def test_the_script_quotes_what_it_asks(self):
+        asks = listen_ports.Asked(("a.example",), (("/models/it's", ("engine-1",)),))
+        script = listen_ports.script(asks)
+        self.assertIn('getent ahosts a.example > "$d/name.0"', script)
+        self.assertIn("""[ ! -d '/models/it'"'"'s' ]""", script)
+        self.assertEqual(listen_ports.script(listen_ports.Asked()), listen_ports.SCRIPT)
+
 
 class ParseTests(unittest.TestCase):
     def test_ss_names_the_process_it_can_see(self):
@@ -143,6 +216,159 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(
             listen_ports.parse_proc(text), [Listener("127.0.0.1", 9090), Listener("::", 3000)]
         )
+
+    def test_addresses_come_from_ip_or_from_hostname(self):
+        from_ip = (
+            "1: lo    inet 127.0.0.1/8 scope host lo\\       valid_lft forever\n"
+            "2: eth0    inet 192.0.2.5/24 brd 192.0.2.255 scope global eth0\\ valid_lft forever\n"
+            "2: eth0    inet6 fe80::1/64 scope link \\       valid_lft forever\n"
+        )
+        self.assertEqual(
+            {str(a) for a in listen_ports.parse_addresses(from_ip)},
+            {"127.0.0.1", "192.0.2.5", "fe80::1"},
+        )
+        self.assertEqual(
+            {str(a) for a in listen_ports.parse_addresses("192.0.2.5 2001:db8::5 \n")},
+            {"192.0.2.5", "2001:db8::5"},
+        )
+        self.assertEqual(listen_ports.parse_addresses(""), set())
+
+
+ADDRESSES = (
+    b"1: lo    inet 127.0.0.1/8 scope host lo\n2: eth0    inet 192.0.2.1/24 scope global eth0\n"
+)
+
+
+class HeldAddressTests(unittest.TestCase):
+    """Each address a router, the load balancer, Prometheus or Grafana binds is one the host
+    holds; a bind to any other once failed in the last stages of a run."""
+
+    def check(self, env: dict[str, str], files: dict[str, bytes]) -> list[str]:
+        ports = listen_ports.wanted(env, [ROUTER_HOST])["node-1"]
+        asks = listen_ports.asked(env, ROUTER_HOST, ports)
+        return listen_ports.check_host(FakeSSH(files), ROUTER_HOST, ports, {}, asks)  # type: ignore[arg-type]
+
+    def test_an_address_the_host_does_not_hold_is_a_problem(self):
+        env = {**ENV, "NARWHAL_ROUTER_URL": "http://192.0.2.9:8000"}
+        self.assertEqual(
+            self.check(env, {**answer(), "addresses": ADDRESSES}),
+            [
+                "the router will listen on 192.0.2.9, an address this host does not hold; it "
+                "holds 127.0.0.1, 192.0.2.1, so set NARWHAL_ROUTER_URL to one of them"
+            ],
+        )
+        env = {**ENV, "NARWHAL_GRAFANA_BIND_ADDRESS": "192.0.2.77"}
+        env["NARWHAL_PROMETHEUS_LISTEN_ADDRESS"] = "192.0.2.78:9090"
+        self.assertEqual(
+            self.check(env, {**answer(), "addresses": ADDRESSES}),
+            [
+                "Prometheus will listen on 192.0.2.78, an address this host does not hold; it "
+                "holds 127.0.0.1, 192.0.2.1, so set NARWHAL_PROMETHEUS_LISTEN_ADDRESS to one "
+                "of them, or to 0.0.0.0 for every address",
+                "Grafana will listen on 192.0.2.77, an address this host does not hold; it "
+                "holds 127.0.0.1, 192.0.2.1, so set NARWHAL_GRAFANA_BIND_ADDRESS to one of "
+                "them, or to 0.0.0.0 for every address",
+            ],
+        )
+
+    def test_held_loopback_and_every_address_pass(self):
+        for grafana in ("192.0.2.1", "127.0.0.2", "0.0.0.0", "::", "[::]"):
+            with self.subTest(grafana=grafana):
+                env = {**ENV, "NARWHAL_GRAFANA_BIND_ADDRESS": grafana}
+                self.assertEqual(self.check(env, {**answer(), "addresses": ADDRESSES}), [])
+
+    def test_a_host_that_lists_no_address_is_not_judged(self):
+        env = {**ENV, "NARWHAL_ROUTER_URL": "http://192.0.2.9:8000"}
+        self.assertEqual(self.check(env, answer()), [])
+        self.assertEqual(self.check(env, {**answer(), "addresses": b""}), [])
+
+    def test_a_name_the_host_cannot_resolve_is_a_problem(self):
+        env = {**ENV, "NARWHAL_GRAFANA_BIND_ADDRESS": "grafana.example"}
+        files = {**answer(), "addresses": ADDRESSES, "name.0": b"", "name.0.status": b"2\n"}
+        self.assertEqual(
+            self.check(env, files),
+            [
+                "Grafana will listen on grafana.example, a name this host cannot resolve; it "
+                "holds 127.0.0.1, 192.0.2.1, so set NARWHAL_GRAFANA_BIND_ADDRESS to one of "
+                "them, or to 0.0.0.0 for every address, or add the name to the host's "
+                "/etc/hosts"
+            ],
+        )
+
+    def test_a_name_must_resolve_to_an_address_the_host_holds(self):
+        env = {**ENV, "NARWHAL_ROUTER_URL": "http://router.example:8000"}
+        files = {**answer(), "addresses": ADDRESSES, "name.0.status": b"0\n"}
+        other = b"192.0.2.9       STREAM router.example\n192.0.2.9       DGRAM\n"
+        self.assertEqual(
+            self.check(env, {**files, "name.0": other}),
+            [
+                "the router will listen on router.example, which this host resolves to "
+                "192.0.2.9, no address it holds; it holds 127.0.0.1, 192.0.2.1, so set "
+                "NARWHAL_ROUTER_URL to one of them"
+            ],
+        )
+        own = b"192.0.2.1       STREAM router.example\n"
+        self.assertEqual(self.check(env, {**files, "name.0": own}), [])
+        # A host without getent gives no answer to judge by.
+        self.assertEqual(self.check(env, {**files, "name.0": b"", "name.0.status": b"127\n"}), [])
+
+
+STAGED_ENV = {
+    **ENV,
+    "NARWHAL_MODEL_DIR": "/models/served",
+    "NARWHAL_ENGINE_IMAGE": "sha256:" + "2" * 64,
+}
+
+
+class StagedTests(unittest.TestCase):
+    """The checkpoint directory and the engine image that no stage brings are on the host."""
+
+    IMAGE = STAGED_ENV["NARWHAL_ENGINE_IMAGE"]
+    HOST = Host("node-1", "NARWHAL_NODE_1_SSH", None, ("engine-1", "engine-2", "router"))
+
+    def check(self, files: dict[str, bytes], env: dict[str, str] | None = None) -> list[str]:
+        env = env or STAGED_ENV
+        ports = listen_ports.wanted(env, [self.HOST])["node-1"]
+        asks = listen_ports.asked(env, self.HOST, ports)
+        return listen_ports.check_host(FakeSSH(files), self.HOST, ports, {}, asks)  # type: ignore[arg-type]
+
+    def test_a_host_that_holds_both_passes(self):
+        self.assertEqual(
+            self.check({**answer(), "directory.0": b"present\n", "image.0": b"0\n"}), []
+        )
+
+    def test_a_missing_or_empty_checkpoint_directory_is_a_problem(self):
+        for state, lacks in (("absent", "does not exist"), ("empty", "holds no file")):
+            with self.subTest(state=state):
+                files = {**answer(), "directory.0": f"{state}\n".encode(), "image.0": b"0\n"}
+                self.assertEqual(
+                    self.check(files),
+                    [
+                        "the model directory /models/served, which engine-1 and engine-2 "
+                        f"serve, {lacks} on this host, and the fleet names no model source to "
+                        "stage it from; stage the checkpoint there, or set NARWHAL_MODEL_SOURCE"
+                    ],
+                )
+
+    def test_a_fleet_with_a_model_source_may_lack_the_directory(self):
+        env = {**STAGED_ENV, "NARWHAL_MODEL_SOURCE": "hf://org/model"}
+        self.assertEqual(self.check({**answer(), "image.0": b"0\n"}, env), [])
+
+    def test_an_engine_image_the_host_lacks_is_a_problem(self):
+        files = {**answer(), "directory.0": b"present\n", "image.0": b"1\n"}
+        self.assertEqual(
+            self.check(files),
+            [
+                f"the engine image {self.IMAGE}, which engine-1 and engine-2 run, is not on "
+                "this host, and the release does not pull it; pull or load it there, or set "
+                "NARWHAL_ENGINE_IMAGE to an image the host holds"
+            ],
+        )
+
+    def test_a_docker_daemon_that_gives_no_answer_leaves_the_image_unjudged(self):
+        problems = self.check({**answer(docker=1), "directory.0": b"present\n"})
+        self.assertEqual(len(problems), 1, problems)
+        self.assertTrue(problems[0].startswith("the user cannot reach the Docker daemon"))
 
 
 class CheckHostTests(unittest.TestCase):

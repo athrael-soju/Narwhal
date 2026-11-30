@@ -962,22 +962,64 @@ def _priced(env: Mapping[str, str], source: str) -> str:
     )
 
 
-def _derived_env(
-    args: argparse.Namespace, env: Mapping[str, str], ssh: SSH
-) -> tuple[dict[str, str], str]:
-    """The variables the estimate prices on SSH hosts, with the topology `discover` would
-    derive from the engine hosts over the fleet's own, and the note that says which."""
+@dataclasses.dataclass
+class _Inspected:
+    """What `plan` learned by inspecting the engine hosts as `discover` will.
+
+    `derived` is the topology, or None with why in `unchecked` when `plan` made no inspection,
+    or with what `discover` would refuse: in `hosts` by host ID where one host fails, else in
+    `fleet`.
+    """
+
+    derived: topology.Derived | None = None
+    unchecked: str = ""
+    hosts: dict[str, str] = dataclasses.field(default_factory=dict)
+    fleet: str = ""
+
+    @property
+    def why(self) -> str:
+        """Why there is no topology."""
+        return self.unchecked or self.fleet or "; ".join(self.hosts.values())
+
+
+def _inspect(args: argparse.Namespace, env: Mapping[str, str], ssh: SSH) -> _Inspected:
+    """Inspect each engine host in the release's host image, with its GPUs passed through,
+    as `discover` will. It reads the hosts and starts no GPU work."""
     manifest = getattr(args, "release_loaded", None)
     try:
         if manifest is None:
-            raise ValueError("plan read no release manifest, whose host image inspects the hosts")
-        derived = stage_run.planned_topology(env, ssh, manifest)
-    except (ValueError, RemoteError) as error:
+            raise stage_run.Uninspected(
+                "plan read no release manifest, whose host image inspects the hosts"
+            )
+        return _Inspected(stage_run.planned_topology(env, ssh, manifest))
+    except stage_run.Uninspected as error:
+        return _Inspected(unchecked=str(error))
+    except RemoteError as error:
+        host = str(error.context["host"])
+        detail = str(error).removeprefix(f"{host}: ")
+        return _Inspected(
+            hosts={
+                host: "plan could not inspect this host in the release's host image, as "
+                f"discover does: {detail}; when Docker cannot pass the host's GPUs to a "
+                "container, install or configure the NVIDIA Container Toolkit"
+            }
+        )
+    except ValueError as error:
+        return _Inspected(fleet=f"discover would refuse this fleet: {error}")
+
+
+def _derived_env(
+    env: Mapping[str, str], inspected: _Inspected | None
+) -> tuple[dict[str, str], str]:
+    """The variables the estimate prices on SSH hosts, with the topology `discover` would
+    derive from the engine hosts over the fleet's own, and the note that says which."""
+    if inspected is None or inspected.derived is None:
+        why = inspected.why if inspected else "an engine host's Docker daemon gave no answer"
         return dict(env), (
             f"the estimate prices the fleet's own variables, not the topology discover derives: "
-            f"{error}; {_UNDERIVED}"
+            f"{why}; {_UNDERIVED}"
         )
-    priced = topology.overlay(env, derived.values)
+    priced = topology.overlay(env, inspected.derived.values)
     return priced, _priced(priced, "discover derives from the engine hosts")
 
 
@@ -999,25 +1041,49 @@ def _plan(args: argparse.Namespace, env: dict[str, str]) -> int:
             estimated = _estimate(args, env, config, missing, _estimate_field)
             if estimated.code is not None:
                 return estimated.code
-    problems = {}
-    # Each SSH host runs its supervised processes as Docker containers, and each port the fleet
-    # listens on must be free or held by the run's own container; on a cluster, access checks
-    # the cluster when `run` starts. Without --model, engine 1's host gives the model's
-    # configuration.
+    problems: dict[str, list[str]] = {}
+    # What `discover` would refuse of the fleet as a whole.
+    refused: list[str] = []
+    unchecked = ""
+    # Each SSH host runs its supervised processes as Docker containers. Each port the fleet
+    # listens on must be free or held by the run's own container, each address a process binds
+    # must be one the host holds, and each checkpoint directory and engine image that no stage
+    # brings must be there; on a cluster, access checks the cluster when `run` starts. Without
+    # --model, engine 1's host gives the model's configuration.
     priced, basis = dict(env), ""
     if args.target == "ssh":
         ssh = SSH(env, _access_logs())
         hosts = discovery.derive_hosts(env)
         ports = listen_ports.wanted(env, hosts)
         own = listen_ports.recorded_in(args.run.resolve())
+        pulled = stage_run.pulled_engine_images(env, hosts, getattr(args, "release_loaded", None))
+        usable = True
         for host in hosts:
-            found = listen_ports.check_host(ssh, host, ports[host.id], own.get(host.id, {}))
-            if found:
-                problems[host.id] = found
+            asks = listen_ports.asked(env, host, ports[host.id], pulled[host.id])
+            checked = listen_ports.inspect_host(
+                ssh, host, ports[host.id], own.get(host.id, {}), asks
+            )
+            if checked.problems:
+                problems[host.id] = [fleet_spec.terms(problem) for problem in checked.problems]
+            if not checked.docker and any(role.startswith("engine-") for role in host.roles):
+                usable = False
         if config is None:
             config, missing = _host_config(env, hosts)
+        # The inspection runs in a container on each engine host, so a host whose Docker
+        # daemon plan could not use is left to its own problem above.
+        inspected = _inspect(args, env, ssh) if usable else None
+        if inspected is not None:
+            for name, problem in inspected.hosts.items():
+                problems.setdefault(name, []).append(problem)
+            if inspected.fleet:
+                refused.append(fleet_spec.terms(inspected.fleet))
         if derives and config is not None:
-            priced, basis = _derived_env(args, env, ssh)
+            priced, basis = _derived_env(env, inspected)
+        elif inspected is not None and inspected.unchecked:
+            unchecked = (
+                "plan did not check that Docker passes each engine host's GPUs to a "
+                f"container, or the layout discover derives: {inspected.unchecked}"
+            )
     if estimated is None:
         estimated = _estimate(args, priced, config, missing, _estimate_field, basis)
         if estimated.code is not None:
@@ -1027,6 +1093,8 @@ def _plan(args: argparse.Namespace, env: dict[str, str]) -> int:
     result = deployment.runner().plan(inputs, until=_until(args), reuse_from=_reuse_from(args))
     rows = _decisions(result.decisions)
     notes = [*estimated.notes, *_topology_notes(args, env), *result.notes]
+    if unchecked:
+        notes.append(unchecked)
     for note in notes:
         print(f"Note: {note}")
     results.set_data(
@@ -1038,12 +1106,15 @@ def _plan(args: argparse.Namespace, env: dict[str, str]) -> int:
             "estimate": estimated.data,
         }
     )
-    if problems:
+    if problems or refused:
         for name, found in problems.items():
             for problem in found:
                 message = f"{name}: {problem}"
                 results.record_error("gate_failed", message, stage="plan")
                 print(f"narwhal: deploy plan: {message}", file=sys.stderr)
+        for message in refused:
+            results.record_error("gate_failed", message, stage="plan")
+            print(f"narwhal: deploy plan: {message}", file=sys.stderr)
         results.set_status("failed_gate")
         return 1
     return 0

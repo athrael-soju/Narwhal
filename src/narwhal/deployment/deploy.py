@@ -30,7 +30,12 @@ from urllib.parse import urlsplit
 from narwhal import provenance
 from narwhal.engines.attestation import AttestationDocument, launch_digest
 
-from ..observability.stack.make_targets import FLEET_NAME, alertmanager_origin
+from ..observability.stack.make_targets import (
+    FLEET_NAME,
+    TARGETS_URL_ENV,
+    alertmanager_origin,
+    metrics_authority,
+)
 from ..observability.stack.start.services import (
     DEFAULT_GRAFANA_BIND_ADDRESS,
     DEFAULT_PROMETHEUS_LISTEN_ADDRESS,
@@ -314,13 +319,19 @@ def limits_slo(
     return targets
 
 
+class Uninspected(ValueError):
+    """`plan` cannot inspect the engine hosts as `discover` will, and says why."""
+
+
 def planned_topology(
     env: Mapping[str, str], ssh: SSH, manifest: release_manifest.Manifest
 ) -> topology.Derived:
     """The topology `discover` would derive now, which `plan` prices the first-token estimate
-    from: each engine host inspected as `discover` inspects it, in the release's host image.
-    `plan` pulls no image, so this raises ValueError naming an engine host that does not hold
-    the host image yet, and whatever `discover` would refuse."""
+    from: each engine host inspected as `discover` inspects it, in the release's host image
+    with the host's GPUs passed through. `plan` pulls no image, so this raises `Uninspected`
+    naming an engine host that does not hold the host image yet. It raises ValueError for
+    whatever `discover` would refuse, and `RemoteError` for a host where the inspection
+    fails, as where Docker cannot pass the GPUs to a container."""
     hosts = discovery.derive_hosts(env)
     engine_hosts = [host for host in hosts if any(r.startswith("engine-") for r in host.roles)]
     wanted = {release_manifest.HOST: manifest.images[release_manifest.HOST]}
@@ -330,7 +341,7 @@ def planned_topology(
         output = ssh.run(host, "access", "read the release's host image", script)
         platform, found = images.found_images(output)
         if release_manifest.HOST not in found:
-            raise ValueError(
+            raise Uninspected(
                 f"{host.id} does not hold the release's host image yet, which init and the "
                 "images stage pull"
             )
@@ -342,6 +353,26 @@ def planned_topology(
     return discovery.derive_topology(env, hosts, cast(SSH, shell))
 
 
+def pulled_engine_images(
+    env: Mapping[str, str], hosts: Sequence[Host], manifest: release_manifest.Manifest | None
+) -> dict[str, tuple[str, ...] | None]:
+    """The engine images the `images` stage pulls on each host, by host ID: the release's
+    tested engine image where the fleet names it, which a host may lack until then. None for
+    a host where nothing tells, as without the release manifest."""
+    found: dict[str, tuple[str, ...] | None] = {}
+    for host in hosts:
+        found[host.id] = None
+        if manifest is None:
+            continue
+        try:
+            wanted = images.wanted(host, env, manifest)
+        except (ValueError, OSError):
+            continue
+        tested = any(name.startswith("engine-") for name in wanted)
+        found[host.id] = (env.get("NARWHAL_ENGINE_IMAGE", ""),) if tested else ()
+    return found
+
+
 # The requests the primary router serves at once, and in each round, while router-start
 # measures the time it adds before the first token. The median round is judged, after the
 # unmeasured warm-up completions.
@@ -350,6 +381,9 @@ OVERHEAD_REQUESTS = 64
 OVERHEAD_ROUNDS = 5
 OVERHEAD_WARMUP = 16
 _LOOPBACK = re.compile(r"localhost|127\.[0-9.]+|::1|\[::1\]")
+_PORT_RANGE = re.compile(r"([0-9]{1,5})-([0-9]{1,5})")
+# What `docker run -v` or a shell would misread in a directory a step binds.
+_UNBOUND = re.compile(r"[:,\x00-\x1f\x7f]").search
 _IMAGE = re.compile(r"(?:sha256:|[^\s]+@sha256:)[0-9a-f]{64}")
 
 
@@ -551,6 +585,24 @@ def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> di
                 for field in ("MODEL_DIR", "RUN_DIR")
                 if not discovery.value(env, node, field)
             )
+            # Each step in the host image binds these directories at their own path.
+            for field in ("MODEL_DIR", "RUN_DIR"):
+                path = discovery.value(env, node, field)
+                if path and (not path.startswith("/") or not path.strip("/") or _UNBOUND(path)):
+                    own = f"NARWHAL_NODE_{node}_{field}"
+                    problems.append(
+                        f"{role}: {own if own in env else f'NARWHAL_{field}'} {path!r} must be "
+                        "an absolute path below /, without ':', ',' or a control character"
+                    )
+            span = discovery.value(env, node, "UCX_TCP_PORT_RANGE")
+            bounds = _PORT_RANGE.fullmatch(span)
+            if span and (bounds is None or not 1 <= int(bounds[1]) <= int(bounds[2]) <= 65535):
+                own = f"NARWHAL_NODE_{node}_UCX_TCP_PORT_RANGE"
+                problems.append(
+                    f"{role}: {own if own in env else 'NARWHAL_UCX_TCP_PORT_RANGE'} {span!r} "
+                    "must be a port range LOW-HIGH, with LOW no greater than HIGH and both "
+                    "from 1 to 65535"
+                )
             if trial is not None and discovery.value(env, node, "PREFIX_CACHING") != "false":
                 problems.append(
                     f"{role}: the capacity trial needs prefix caching off; set "
@@ -584,6 +636,12 @@ def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> di
             parse_prometheus_listener(env["NARWHAL_PROMETHEUS_LISTEN_ADDRESS"])
         except StartupError as error:
             problems.append(f"NARWHAL_PROMETHEUS_LISTEN_ADDRESS: {error}")
+    # The origin a monitoring stack started by hand reads the engine targets from.
+    if env.get(TARGETS_URL_ENV):
+        try:
+            metrics_authority(env[TARGETS_URL_ENV])
+        except ValueError as error:
+            problems.append(f"{TARGETS_URL_ENV}: {error}")
     problems.extend(router_settings.problems(env))
     if problems:
         raise InputError(list(dict.fromkeys(problems)))
@@ -683,7 +741,8 @@ def claimed_by(name: str) -> str | None:
 def model_inputs(env: Mapping[str, str], hosts: Sequence[Host]) -> dict[str, Any] | None:
     """What the `model` input digests, or None when no source turns the stage on: the source
     variables, the token's variable name but never the token, and each engine's tree digest
-    and model directory. Raises `ValueError` for a source the stage cannot fetch."""
+    and model directory, which `inputs` has checked. Raises `ValueError` for a source the stage
+    cannot fetch."""
     found = model_fetch.source(env)
     if found is None:
         return None
@@ -701,11 +760,6 @@ def model_inputs(env: Mapping[str, str], hosts: Sequence[Host]) -> dict[str, Any
             "the model stage stages one tree on every engine host; set one "
             "NARWHAL_MODEL_TREE_SHA256 for every engine"
         )
-    problems.extend(
-        f"{role}: the model stage needs an absolute NARWHAL_MODEL_DIR below /"
-        for role, engine in engines.items()
-        if engine["dir"] and (not engine["dir"].startswith("/") or not engine["dir"].strip("/"))
-    )
     if problems:
         raise ValueError("; ".join(problems))
     return {**_values(env, model_fetch.INPUTS), "engines": engines}

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import ipaddress
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 
@@ -81,6 +83,21 @@ class Container:
     listener: str
 
 
+# A host name: labels of letters, digits and hyphens, joined by dots.
+_HOST_NAME = re.compile(
+    r"[A-Za-z0-9]([-A-Za-z0-9]*[A-Za-z0-9])?(\.[A-Za-z0-9]([-A-Za-z0-9]*[A-Za-z0-9])?)*"
+)
+
+
+def bindable(host: str) -> bool:
+    """Whether `host` is an IPv4 or IPv6 address or a host name, which a listener can bind."""
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return _HOST_NAME.fullmatch(host) is not None
+    return True
+
+
 def parse_prometheus_listener(value: str) -> Listener:
     """Return the listener for an address:port or [address]:port value."""
     raw = value.strip()
@@ -99,6 +116,10 @@ def parse_prometheus_listener(value: str) -> Listener:
         raise StartupError(f"invalid Prometheus listener port in {value!r}") from exc
     if not host or not 1 <= port <= 65535:
         raise StartupError(f"invalid Prometheus listener {value!r}")
+    if not bindable(host):
+        raise StartupError(
+            f"invalid Prometheus listener {value!r}: {host!r} is no IP address or host name"
+        )
     return Listener(host, port)
 
 
@@ -114,16 +135,21 @@ def grafana_bind_host(value: str) -> str:
     raw = value.strip()
     if not raw:
         raise StartupError("NARWHAL_GRAFANA_BIND_ADDRESS requires an address")
-    if raw.startswith("[") and raw.endswith("]"):
-        return raw[1:-1]
     # One colon is `host:port`, and a bracketed address followed by `:` carries a port too;
     # a bare IPv6 address has two or more.
-    if raw.startswith("[") or raw.count(":") == 1:
+    bracketed = raw.startswith("[") and raw.endswith("]")
+    if not bracketed and (raw.startswith("[") or raw.count(":") == 1):
         raise StartupError(
             f"NARWHAL_GRAFANA_BIND_ADDRESS {value!r} carries a port; give the address alone, "
             f"since Grafana always listens on port {GRAFANA_PORT}"
         )
-    return raw
+    host = raw[1:-1] if bracketed else raw
+    if not bindable(host):
+        raise StartupError(
+            f"NARWHAL_GRAFANA_BIND_ADDRESS {value!r} is no IP address or host name; give the "
+            "address Grafana listens on"
+        )
+    return host
 
 
 def configured_services(env: Mapping[str, str]) -> tuple[Service, Service]:
