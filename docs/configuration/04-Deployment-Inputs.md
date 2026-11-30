@@ -47,7 +47,7 @@ The control token is a credential, and `plan` refuses one equal to `engineKey`, 
 
 | Field | Value |
 | --- | --- |
-| `spec.ssh.hosts` | Each host's `name` and SSH `destination`: an alias, `user@host`, or `ssh://user@host:port` for a port other than 22. Each host must run an engine, a router, the load balancer or the lease witness |
+| `spec.ssh.hosts` | Each host's `name` and SSH `destination`: an alias, `user@host`, or `ssh://user@host:port` for a port other than 22. Each host must run an engine, a router, the load balancer or the lease witness. `engines: false` keeps engines off a host, such as one without GPUs that runs HAProxy and the witness; `init` sets it on each host whose inspection finds no GPU device |
 | `spec.engines.nodes[].node` | Optional. The host each engine runs on, by name. Engines that name one host share it. Without it, `discover` places the engines on every host of `spec.ssh.hosts`, as [Engine topology](#engine-topology) describes |
 | `spec.ssh.router.host` | Optional host of the primary router. It defaults to engine 1's host |
 | `spec.ssh.standby.host`, `spec.ssh.loadBalancer.host`, `spec.ssh.lease.witnessHost` | The hosts of the [router pair](#router-pair)'s standby, load balancer and lease witness |

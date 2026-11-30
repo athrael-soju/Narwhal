@@ -55,7 +55,7 @@ narwhal deploy init --hosts deploy@<host-a>,deploy@<host-b>,deploy@<host-c> \
   --known-hosts ssh.known_hosts --model /srv/models/<model> --engine-key --router-pair
 ```
 
-The standby router runs on the second host, and HAProxy and [`narwhal-witness`](../../cli/Witness.md), which grants the pair's lease, on the third. Clients send requests to HAProxy at `spec.ssh.loadBalancer.url`, port 8080 on the third host, and the fleet keeps serving through the loss of any one host. Open port 8470 on the third host to both router hosts. [Starting the router pair](../07-Serve-and-Measure.md#starting-the-router-pair) covers the stages it adds.
+The standby router runs on the second host, and HAProxy and [`narwhal-witness`](../../cli/Witness.md), which grants the pair's lease, on the third. The third host needs no GPU and no checkpoint: list a small host with Docker, and `init` marks it `engines: false`, places no engine on it and gives it HAProxy and the witness wherever it comes in `--hosts`. Clients send requests to HAProxy at `spec.ssh.loadBalancer.url`, port 8080 on that host, and the fleet keeps serving through the loss of any one host. Open port 8470 on it to both router hosts. [Starting the router pair](../07-Serve-and-Measure.md#starting-the-router-pair) covers the stages it adds.
 
 ## Checking, running and following the fleet
 

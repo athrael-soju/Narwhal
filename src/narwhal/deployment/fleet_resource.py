@@ -1078,6 +1078,11 @@ _SSH = _object(
                         253,
                         pattern=_DESTINATION,
                     ),
+                    "engines": _boolean(
+                        "Whether discover places engines on the host. false for a host without "
+                        "GPUs that runs only a router, HAProxy or the witness",
+                        default=True,
+                    ),
                 },
                 required=["name", "destination"],
             ),

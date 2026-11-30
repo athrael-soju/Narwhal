@@ -56,11 +56,14 @@ def command(args):
     return result.stdout
 
 
-try:
-    runtime, gpus, _ = gpu_inventory(command)
-    gpu_error = None
-except (OSError, RuntimeError) as error:
-    runtime, gpus, gpu_error = None, [], str(error)
+# A host with neither driver's device node has no GPU, which is not an inspection failure.
+gpu_devices = any(Path(node).exists() for node in ("/dev/kfd", "/dev/nvidiactl"))
+runtime, gpus, gpu_error = None, [], None
+if gpu_devices:
+    try:
+        runtime, gpus, _ = gpu_inventory(command)
+    except (OSError, RuntimeError) as error:
+        gpu_error = str(error)
 model = None
 if inputs["model_dir"]:
     path = Path(inputs["model_dir"]) / "config.json"
@@ -73,6 +76,7 @@ print(
             "runtime": runtime,
             "gpus": gpus,
             "gpu_error": gpu_error,
+            "gpu_devices": gpu_devices,
             "interfaces": json.loads(command(["ip", "-json", "address", "show"])),
             "routes": json.loads(command(["ip", "-json", "route", "show", "default"])),
             "hcas": hca_inventory(),
@@ -331,11 +335,19 @@ def network(machine: Machine, observed: Mapping[str, Any], rdma: bool) -> Machin
     return machine
 
 
+def without_gpus(observed: Mapping[str, Any]) -> bool:
+    """Whether the inspection `observed` shows a host with no GPU at all, rather than one
+    whose GPUs it failed to read."""
+    return observed.get("gpu_devices") is False and not observed.get("gpus")
+
+
 def host_machine(name: str, observed: Mapping[str, Any], rdma: bool) -> Machine:
     """The SSH host `name` as the inspection `observed` shows it. Raises `ValueError` for a
     host whose inspection found no GPU."""
     if not observed.get("gpus"):
         cause = observed.get("gpu_error") or "no GPU"
+        if observed.get("gpu_devices") is False:
+            cause = "the host has no GPU device node, /dev/nvidiactl or /dev/kfd"
         raise ValueError(f"{name}: GPU inspection found no GPU: {cause}")
     products = {gpu["name"] for gpu in observed["gpus"]}
     machine = Machine(

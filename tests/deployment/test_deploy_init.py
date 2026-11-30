@@ -512,6 +512,45 @@ class SshInitTests(unittest.TestCase):
             survival,
         )
 
+    def test_a_host_without_gpus_runs_no_engine_and_takes_haproxy_and_the_witness(self):
+        small = host("10.0.0.3", "192.0.2.12")
+        small.update(gpus=[], gpu_devices=False)
+        observations = {
+            "deploy@h3": small,
+            **{
+                f"deploy@h{n}": host(f"10.0.0.{n}", f"192.0.2.{9 + n}", model=self.config)
+                for n in (1, 2)
+            },
+        }
+        # The host without GPUs comes first, and holds no checkpoint.
+        out, document, stdout = self.layout(observations, "--router-pair")
+        ssh = document["spec"]["ssh"]
+        self.assertEqual(
+            ssh["hosts"],
+            [
+                {"name": "node-1", "destination": "deploy@h3", "engines": False},
+                {"name": "node-2", "destination": "deploy@h1"},
+                {"name": "node-3", "destination": "deploy@h2"},
+            ],
+        )
+        # The primary router runs on engine 1's host, the first with GPUs.
+        self.assertEqual(ssh["router"], {"url": "http://192.0.2.10:8000"})
+        self.assertEqual(ssh["standby"], {"host": "node-3", "url": "http://192.0.2.11:8000"})
+        self.assertEqual(ssh["loadBalancer"], {"host": "node-1", "url": "http://192.0.2.12:8080"})
+        self.assertEqual(ssh["lease"], {"witnessHost": "node-1"})
+        self.assertIn("node-1 has no GPU, so it runs no engine", stdout)
+        self.assertIn("the host has no GPU, so it runs no engine", out.read_text())
+        code, result = self.deploy("plan", "--fleet", str(out))
+        self.assertEqual(code, 0, (result, self.stderr.getvalue()))
+
+    def test_hosts_without_any_gpu_are_refused(self):
+        small = host("10.0.0.1", "192.0.2.10")
+        small.update(gpus=[], gpu_devices=False)
+        self.observations = {"deploy@h1": small}
+        code, _, err = self.init("--hosts", "deploy@h1", "--model", "/models/checkpoint")
+        self.assertEqual(code, 2)
+        self.assertIn("none of --hosts has a GPU for an engine: node-1 show no GPU device", err)
+
     def test_a_router_pair_on_fewer_than_three_hosts_is_refused_before_any_host(self):
         self.observations = {"deploy@h1": host("10.0.0.1", "192.0.2.10", model=self.config)}
         self.probed = None

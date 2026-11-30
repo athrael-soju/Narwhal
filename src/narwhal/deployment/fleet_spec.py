@@ -768,10 +768,27 @@ def ssh_env(
     ssh = _block(spec, "ssh")
     engines = _block(spec, "engines")
     nodes = [node for node in engines.get("nodes") or [] if isinstance(node, Mapping)]
-    if not nodes:
-        # The engines discover derives: every host runs engines, as the layout places them.
-        names = [str(entry.get("name", "")) for entry in ssh.get("hosts") or []]
-        nodes = [{"node": names[index]} for index in topology.placement(len(names))]
+    serving = [
+        str(entry.get("name", ""))
+        for entry in ssh.get("hosts") or []
+        if isinstance(entry, Mapping) and entry.get("engines", True) is not False
+    ]
+    if not serving:
+        problems.append(
+            "spec.ssh.hosts: every host sets engines: false; leave it out on the hosts with GPUs"
+        )
+    problems.extend(
+        f"spec.engines.nodes[{index}].node: {node.get('node')} sets engines: false in "
+        "spec.ssh.hosts, so it runs no engine"
+        for index, node in enumerate(nodes)
+        if node.get("node") not in serving
+        and str(node.get("node", ""))
+        in {str(entry.get("name", "")) for entry in ssh.get("hosts") or []}
+    )
+    if not nodes and serving:
+        # The engines discover derives: every host that may run engines, as the layout
+        # places them.
+        nodes = [{"node": serving[index]} for index in topology.placement(len(serving))]
     env: dict[str, str] = {}
 
     # Hosts and roles, in the order discovery assigns them to hosts.

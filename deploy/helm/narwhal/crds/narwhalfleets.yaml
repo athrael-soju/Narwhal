@@ -7,7 +7,7 @@ metadata:
     "app.kubernetes.io/name": "narwhal"
     "app.kubernetes.io/part-of": "narwhal"
   annotations:
-    "narwhal.example.com/schema-sha256": "156165e89871f80a17a9fd7fd4852f7958dbfb412bbe146c4ae7d09775290473"
+    "narwhal.example.com/schema-sha256": "72dc904b4a3b9af04f17d5f0926e1ffa7f9e9eaff69790aff2b32e7e326b6540"
 spec:
   group: "narwhal.example.com"
   names:
@@ -1259,6 +1259,10 @@ spec:
                             description: "The SSH destination: an alias of your SSH config, user@host, or ssh://user@host:port"
                             maxLength: 253
                             pattern: "^[^-\\s\\x00-\\x1f\\x7f-\\x9f][^\\s\\x00-\\x1f\\x7f-\\x9f]*$"
+                          engines:
+                            type: "boolean"
+                            description: "Whether discover places engines on the host. false for a host without GPUs that runs only a router, HAProxy or the witness"
+                            default: true
                         required:
                           - "name"
                           - "destination"
