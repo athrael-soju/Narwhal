@@ -328,6 +328,22 @@ def _answering_process(run: Path, plan: dict, state: dict) -> str:
     return ""
 
 
+_EXCEPTION = re.compile(r"\b[A-Z]\w*(?:Error|Exception): .+")
+
+
+def exit_cause(logs: str) -> str:
+    """The engine's last exception line, for the line a stage reports as the failure's cause.
+
+    A warning printed at shutdown can follow the exception, and a wrapper that only points back
+    at it ("See root cause above") can too, so neither is the cause.
+    """
+    for line in reversed(logs.splitlines()):
+        found = _EXCEPTION.search(line)
+        if found and "root cause above" not in found.group():
+            return found.group().strip()
+    return ""
+
+
 def wait_ready(run: Path, plan: dict, cid: str, seconds: int) -> None:
     """Wait for the container's own engine to answer `/health`: the container must still run
     after the answer, and the answering process must be the container's."""
@@ -340,10 +356,10 @@ def wait_ready(run: Path, plan: dict, cid: str, seconds: int) -> None:
             docker(["inspect", "--format", "{{json .State}}", cid], run, "launch.log")
         )
         if not state.get("Running"):
-            logs = docker(["logs", "--tail", "80", cid], run, "launch.log", include_stderr=True)
-            raise ValueError(
-                f"{plan['role']}: container exited {state.get('ExitCode')}: {logs[-2000:]}"
-            )
+            logs = docker(["logs", "--tail", "200", cid], run, "launch.log", include_stderr=True)
+            message = f"{plan['role']}: container exited {state.get('ExitCode')}: {logs[-2000:]}"
+            cause = exit_cause(logs)
+            raise ValueError(f"{message}\n{plan['role']}: {cause}" if cause else message)
         return state
 
     while time.monotonic() < deadline:
