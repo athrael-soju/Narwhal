@@ -33,10 +33,10 @@ Helm installs the CRD from `crds/` before the chart's templates, but never upgra
 helm show crds oci://ghcr.io/athrael-soju/charts/narwhal --version <version> \
   | kubectl apply --server-side --force-conflicts -f -
 helm upgrade narwhal oci://ghcr.io/athrael-soju/charts/narwhal --version <version> \
-  --namespace narwhal
+  --namespace narwhal --reset-then-reuse-values
 ```
 
-`--force-conflicts` takes the CRD's fields from Helm, which applied them at install. Until the CRD matches the controller's schema, the fleet is `Stalled` with reason `SchemaStale` and the controller starts nothing. The CRD is cluster-wide, so every namespace's controller needs the release whose CRD is installed. `helm uninstall` leaves the CRD and every fleet in place; `kubectl delete crd narwhalfleets.narwhal.example.com` deletes the CRD and every fleet of every namespace.
+`--reset-then-reuse-values` keeps the values you set and takes the new chart's image digests, which `--reuse-values` would leave at the old release's. `--force-conflicts` takes the CRD's fields from Helm, which applied them at install. Until the CRD matches the controller's schema, the fleet is `Stalled` with reason `SchemaStale` and the controller starts nothing. The CRD is cluster-wide, so every namespace's controller needs the release whose CRD is installed. `helm uninstall` leaves the CRD and every fleet in place; `kubectl delete crd narwhalfleets.narwhal.example.com` deletes the CRD and every fleet of every namespace.
 
 ## Controller
 
@@ -202,7 +202,7 @@ Its defaults select monitors labelled `release: kps` in every namespace, and its
 
 ```bash
 helm upgrade --install narwhal oci://ghcr.io/athrael-soju/charts/narwhal --version <version> \
-  --namespace <namespace> \
+  --namespace <namespace> --reset-then-reuse-values \
   --set monitoring.serviceMonitors.enabled=true \
   --set monitoring.serviceMonitors.labels.release=kps \
   --set monitoring.dashboardConfigMap.enabled=true \

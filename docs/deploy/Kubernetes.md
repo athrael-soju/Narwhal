@@ -86,8 +86,10 @@ Helm never upgrades or deletes a CRD from `crds/`, so apply the new release's CR
 helm show crds oci://ghcr.io/athrael-soju/charts/narwhal --version <version> \
   | kubectl apply --server-side --force-conflicts -f -
 helm upgrade narwhal oci://ghcr.io/athrael-soju/charts/narwhal --version <version> \
-  --namespace <namespace>
+  --namespace <namespace> --reset-then-reuse-values
 ```
+
+`--reset-then-reuse-values` keeps the settings you gave at install, such as `runtimeClassNames`, and takes the new chart's image digests. `--reuse-values` would keep the old release's images, since the chart holds them as values, and an upgrade with neither drops your settings.
 
 Helm applied the CRD at install under its own field manager, so a changed field conflicts unless `--force-conflicts` takes it over. A controller whose schema differs from the installed CRD's stalls the fleet with reason `SchemaStale` and starts nothing, so apply the CRD first. The CRD is cluster-wide: upgrade every namespace's release to the version whose CRD you applied. `helm uninstall` leaves the CRD and the fleets in place.
 
@@ -141,7 +143,8 @@ spec:
 
 ```bash
 helm upgrade narwhal oci://ghcr.io/athrael-soju/charts/narwhal --version <version> \
-  --namespace <namespace> --reuse-values --set-file releaseManifest=narwhal-release-manifest.json
+  --namespace <namespace> --reset-then-reuse-values \
+  --set-file releaseManifest=narwhal-release-manifest.json
 ```
 
 The controller then runs the manifest's HAProxy and narwhal-host images, and its engine image for the engines' backend, wherever the fleet names none; `spec.images.haproxy`, `spec.images.host` and `spec.engines.image` still override each. A manifest that names no engine image for the backend leaves `spec.engines.image` required. The chart's own pods run images the controller cannot choose, so it also refuses the fleet unless the chart's `images.narwhal`, which every router, gate Job and sidecar runs, and with the chart's own monitoring its `monitoring.prometheus.image` and `monitoring.grafana.image`, have the manifest's digests. A copy in your own registry at the same digest passes.
