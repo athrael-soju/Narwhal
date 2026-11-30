@@ -49,10 +49,14 @@ class TargetTests(unittest.TestCase):
         for field, target, required in (
             ("spec.ssh", "SSH", "SSH"),
             ("spec.ssh.knownHosts", "SSH", "Yes"),
-            ("spec.controlTokenSecret", "Kubernetes", "Kubernetes"),
+            ("spec.engines.modelVolume", "Kubernetes", "Kubernetes"),
+            # The controller generates the Secret, derives the nodes and pins the tree.
+            ("spec.controlTokenSecret", "Kubernetes", ""),
+            ("spec.engines.nodeCount", "Kubernetes", ""),
             ("spec.images.host", "Kubernetes", ""),
             ("spec.release.manifestSha256", "Both", "Yes"),
-            ("spec.engines.image", "Both", "Yes"),
+            ("spec.engines.image", "Both", "SSH"),
+            ("spec.engines.model.treeSha256", "Both", "SSH"),
             ("spec.serving.maxAttempts", "Both", ""),
         ):
             with self.subTest(field):

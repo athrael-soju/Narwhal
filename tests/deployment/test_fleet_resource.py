@@ -504,9 +504,14 @@ class Rules(unittest.TestCase):
                 if node.get("type") == "string" and "enum" not in node
             }
             - checked
-            - {"spec.engines.modelVolume.csi.volumeAttributes{}"}
+            # Map values: a driver's attributes, and node labels, which inputs() checks.
+            - {"spec.engines.modelVolume.csi.volumeAttributes{}", "spec.engines.nodeSelector{}"}
         )
         self.assertEqual(unchecked, set())
+        label = at(schema_path("spec.engines.nodeSelector"))["additionalProperties"]["pattern"]
+        self.assertTrue(go_match(label, "gpu-pool.a"))
+        for control in ("\x00", "\n", "\x7f", "\x85"):
+            self.assertFalse(go_match(label, "gpu" + control))
 
     def test_a_control_character_never_reaches_a_variable(self):
         document = fleet_fixtures.changed(
@@ -764,6 +769,7 @@ SETTINGS = {
     "image": kubernetes_cluster.NARWHAL_IMAGE,
     "hostImage": kubernetes_cluster.FABRIC_IMAGE,
     "haproxyImage": "registry.example/chart-haproxy@sha256:" + "d" * 64,
+    "engineImages": {"vllm": "registry.example/chart-vllm@sha256:" + "e" * 64},
 }
 
 
@@ -812,6 +818,134 @@ class ChartImageTests(unittest.TestCase):
             f"set {fleet_resource.FABRIC_IMAGE_ENV} to the narwhal-host image by registry digest",
             caught.exception.problems,
         )
+
+
+class ControllerDefaultTests(unittest.TestCase):
+    """What the controller gives a fleet that leaves the engine image, the Secrets, the
+    checkpoint digest or the nodes out."""
+
+    def env(self, change, settings: dict = SETTINGS) -> dict[str, str]:
+        return kubernetes_target.settings_env(fleet_fixtures.changed(change), settings)
+
+    def test_a_fleet_without_an_engine_image_runs_the_chart_s_for_its_backend(self) -> None:
+        env = self.env(lambda d: d["spec"]["engines"].pop("image"))
+        self.assertEqual(env["NARWHAL_ENGINE_IMAGE"], SETTINGS["engineImages"]["vllm"])
+        kubernetes_target.inputs(env, policy=POLICY)
+        # The fleet's own image wins.
+        env = self.env(lambda d: None)
+        self.assertEqual(env["NARWHAL_ENGINE_IMAGE"], fleet_fixtures.IMAGE)
+
+    def test_a_backend_the_chart_names_no_image_for_is_refused(self) -> None:
+        def change(document: dict) -> None:
+            engines = document["spec"]["engines"]
+            engines.pop("image")
+            engines["launch"][0]["value"] = "sglang"
+
+        env = self.env(change)
+        self.assertNotIn("NARWHAL_ENGINE_IMAGE", env)
+        with self.assertRaises(InputError) as caught:
+            kubernetes_target.inputs(env, policy=POLICY)
+        self.assertIn(
+            "engine-1: set spec.engines.image to an image by registry digest; neither the "
+            "release spec.release pins nor the narwhal chart names an engine image for the "
+            "backend sglang",
+            caught.exception.problems,
+        )
+
+    def test_the_controller_refuses_engine_images_not_by_digest(self) -> None:
+        from narwhal.deployment.kubernetes_controller import Settings
+
+        values = {**SETTINGS, "admissionPolicy": "fleet-narwhal"}
+        for images in ({"vllm": "vllm/vllm-openai:latest"}, ["vllm"], {"vllm": 3}):
+            with self.subTest(images), self.assertRaisesRegex(ValueError, "engineImages"):
+                Settings.of({**values, "engineImages": images})
+
+    def test_a_fleet_without_secrets_names_those_the_controller_generates(self) -> None:
+        def change(document: dict) -> None:
+            document["spec"].pop("controlTokenSecret")
+            document["spec"]["engines"].pop("apiKeySecret", None)
+
+        env = self.env(change)
+        self.assertEqual(env[fleet_resource.CONTROL_TOKEN_SECRET_ENV], "narwhal-router-token/token")
+        self.assertEqual(env[kubernetes_target.API_KEY_SECRET_ENV], "narwhal-engine-key/key")
+        self.assertEqual(
+            kubernetes_target.generated_secrets(env), list(fleet_resource.GENERATED_SECRETS)
+        )
+        kubernetes_target.inputs(env, policy=POLICY)
+        # A fleet that names its own generates none of them.
+        named = self.env(
+            lambda d: d["spec"]["engines"].update(apiKeySecret={"name": "key", "key": "key"})
+        )
+        self.assertEqual(kubernetes_target.generated_secrets(named), [])
+
+    def test_a_fleet_without_a_tree_leaves_it_to_discover(self) -> None:
+        env = self.env(lambda d: d["spec"]["engines"]["model"].pop("treeSha256"))
+        self.assertNotIn("NARWHAL_MODEL_TREE_SHA256", env)
+        kubernetes_target.inputs(env, policy=POLICY)
+
+    def test_a_fetch_needs_the_tree_it_checks(self) -> None:
+        def change(document: dict) -> None:
+            model = document["spec"]["engines"]["model"]
+            model.pop("treeSha256")
+            model["fetch"] = {"source": "hf://example/tiny", "revision": "a" * 40}
+
+        rule = "!has(self.fetch) || has(self.treeSha256)"
+        self.assertIn(rule, rules(at("spec.engines.model")))
+        with self.assertRaises(InputError) as caught:
+            kubernetes_target.inputs(self.env(change), policy=POLICY)
+        self.assertTrue(any("one treeSha256" in p for p in caught.exception.problems))
+
+    def test_node_count_and_selector_reach_the_controller(self) -> None:
+        def change(document: dict) -> None:
+            engines = document["spec"]["engines"]
+            engines.pop("nodes")
+            engines.update(nodeCount=2, nodeSelector={"pool": "gpu", "example.com/zone": "a"})
+
+        env = self.env(change)
+        self.assertEqual(env[fleet_resource.NODE_COUNT_ENV], "2")
+        self.assertEqual(
+            kubernetes_target.node_choice(env), (2, {"example.com/zone": "a", "pool": "gpu"})
+        )
+        # A new count or selector reruns access, which lists the nodes, and every stage after.
+        for name in (fleet_resource.NODE_COUNT_ENV, fleet_resource.NODE_SELECTOR_ENV):
+            self.assertEqual(kubernetes_target.fact_of(name), "cluster")
+        self.assertEqual(kubernetes_target.node_choice(self.env(lambda d: None)), (None, {}))
+
+    def test_nodes_and_a_node_choice_are_refused_together(self) -> None:
+        rule = "!has(self.nodes) || !(has(self.nodeCount) || has(self.nodeSelector))"
+        self.assertIn(rule, rules(at("spec.engines")))
+        env = self.env(lambda d: d["spec"]["engines"].update(nodeCount=1))
+        with self.assertRaises(InputError) as caught:
+            kubernetes_target.inputs(env, policy=POLICY)
+        self.assertIn(
+            "spec.engines.nodes places every engine itself; leave out nodeCount and nodeSelector",
+            caught.exception.problems,
+        )
+
+    def test_a_label_the_api_server_would_refuse_is_refused(self) -> None:
+        for selector in ({"bad key!": "a"}, {"pool": "-a"}, {"a/b/c": "x"}):
+            env = {fleet_resource.NODE_SELECTOR_ENV: json.dumps(selector)}
+            with self.subTest(selector), self.assertRaisesRegex(ValueError, "nodeSelector"):
+                kubernetes_target.node_choice(env)
+        with self.assertRaisesRegex(ValueError, "nodeCount"):
+            kubernetes_target.node_choice({fleet_resource.NODE_COUNT_ENV: "0"})
+
+    def test_ssh_hosts_still_need_the_image_and_the_tree(self) -> None:
+        from narwhal.deployment import fleet_spec
+
+        document = fleet_fixtures.changed(
+            lambda d: (
+                d["spec"]["engines"].pop("image"),
+                d["spec"]["engines"]["model"].pop("treeSha256"),
+                d["spec"]["engines"].update(nodeCount=2),
+            )
+        )
+        problems = fleet_spec.check_document(document, target="ssh")
+        for wanted in ("set spec.engines.image", "set spec.engines.model.treeSha256"):
+            self.assertIn(wanted, problems)
+        self.assertTrue(any(p.startswith("spec.engines.nodeCount chooses") for p in problems))
+        for field in fleet_resource.SSH_REQUIRED_FIELDS:
+            self.assertNotIn(field, fleet_resource.KUBERNETES_REQUIRED_FIELDS)
 
 
 # Optional fields a rule of the schema sets only together.
@@ -950,11 +1084,11 @@ class SchemaAgreesWithController(unittest.TestCase):
 
     def test_the_walk_finds_a_field_the_schema_leaves_optional(self):
         schema = copy.deepcopy(SCHEMA["properties"]["spec"])
-        schema["properties"]["engines"]["properties"]["model"]["required"].remove("treeSha256")
+        schema["properties"]["engines"]["properties"]["model"]["required"].remove("name")
         document = fleet_fixtures.fleet()
         walked = dict(optional_fields(schema, "spec", document["spec"]))
-        self.assertIn("spec.engines.model.treeSha256", walked)
-        self.assertNotEqual(refusals(without(document, "spec.engines.model.treeSha256")), [])
+        self.assertIn("spec.engines.model.name", walked)
+        self.assertNotEqual(refusals(without(document, "spec.engines.model.name")), [])
 
 
 def volume(source):

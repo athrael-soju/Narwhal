@@ -1,16 +1,15 @@
-"""`narwhal deploy init`: write a commented NarwhalFleet file for a first fleet.
+"""`narwhal deploy init`: write a commented NarwhalFleet file for a first fleet on SSH hosts.
 
-It derives every value it can from read-only discovery of the SSH hosts or the cluster's nodes
-and from the model's `config.json`, writes each documented starting value, and leaves a marked
-placeholder, `placeholders.PLACEHOLDER`, for every value it cannot derive, such as the SLO
-targets, paths on the hosts and digests. `plan` refuses each placeholder by name. It generates
-the credentials and writes them beside the fleet: as Secret manifests for a cluster, and as the
-secrets file `spec.ssh.secretsFile` names on SSH hosts.
+It derives every value it can from read-only discovery of the SSH hosts and from the model's
+`config.json`, writes each documented starting value, and leaves a marked placeholder,
+`placeholders.PLACEHOLDER`, for every value it cannot derive, such as the SLO targets, paths on
+the hosts and digests. `plan` refuses each placeholder by name. It generates the credentials
+into the secrets file `spec.ssh.secretsFile` names, beside the fleet. A Kubernetes fleet needs
+no init: the controller derives its nodes, defaults its images and generates its Secrets.
 """
 
 from __future__ import annotations
 
-import base64
 import json
 import shlex
 import uuid
@@ -24,11 +23,9 @@ from typing import Any
 import narwhal
 
 from ..profiling.calibration import MIN_OUTPUT_TOKENS
-from ..runtime.kubernetes_api import NODE
 from . import (
     discovery,
     fleet_resource,
-    kubernetes_target,
     model_fetch,
     release_manifest,
     topology,
@@ -37,7 +34,7 @@ from .hosts import SSH, Host, parallel, write_private
 from .launch_engine.backend import engine_backend
 from .launch_engine.plan import MAX_DISCOVERED_CONTEXT, model_context_length
 from .placeholders import PLACEHOLDER
-from .topology import PROBE, RDMA, TCP, Engine, Machine, host_machine, layout, node_machines
+from .topology import PROBE, RDMA, TCP, Engine, Machine, host_machine, layout
 
 DOCS = "https://athrael-soju.github.io/Narwhal/"
 FLEET_PAGE = DOCS + "deploy/NarwhalFleet/"
@@ -52,9 +49,6 @@ SHORT_CALIBRATION = 256
 TCP_CONTEXT = 8192
 ROUTER_PORT, BALANCER_PORT = 8000, 8080
 FLEET_NAME = "first-fleet"
-# The Secrets init generates, as the fleet names them.
-API_KEY_SECRET = {"name": "engine-key-v1", "key": "key"}
-CONTROL_TOKEN_SECRET = {"name": "router-token-v1", "key": "token"}
 
 
 @dataclass(frozen=True)
@@ -209,15 +203,6 @@ def inspect_hosts(
     return {host.id: found for host, found in parallel(ssh, probe, list(hosts), 6)}
 
 
-def cluster_nodes(env: Mapping[str, str], logs: Path) -> list[dict[str, Any]]:
-    """The cluster's Node objects, read with the workstation's kubectl."""
-    cluster = kubernetes_target.KubectlCluster(
-        {**env, kubernetes_target.NAMESPACE: env.get(kubernetes_target.NAMESPACE) or "default"},
-        logs,
-    )
-    return cluster.list(NODE)
-
-
 # The derivation: what the machines and the model give, apart from any file format.
 
 
@@ -240,8 +225,6 @@ class Derivation:
     model_dir: str | None = None
     # Why the engines use `transport`: --transport, or the rule discover derives it by.
     transport_source: str = ""
-    # On Kubernetes, whether --hosts chose the nodes, which the fleet then names.
-    chosen: bool = False
 
     @property
     def calibration(self) -> list[int]:
@@ -258,7 +241,6 @@ class Derivation:
 def _derive(
     machines: list[Machine],
     *,
-    node_loss: bool,
     model: Model,
     config: Mapping[str, Any] | None,
     config_source: str,
@@ -270,7 +252,7 @@ def _derive(
     """The layout `discover` derives from `machines`, and the context the transport allows:
     `transport` from --transport, else the one discover derives, as `lacking` says which
     machine cannot send KV over ucx_rdma."""
-    engines, why = layout(machines, node_loss=node_loss)
+    engines, why = layout(machines, node_loss=False)
     reason = "--transport"
     if transport is None:
         transport, reason = topology.transport({}, machines, engines, lacking=lacking)
@@ -278,47 +260,10 @@ def _derive(
     derived = Derivation(machines, engines, why, transport, context, source, backend, model, notes)
     derived.transport_source = reason
     derived.notes.append(
-        f"discover derives the engines from the {'nodes' if node_loss else 'hosts'}: {why}; "
+        f"discover derives the engines from the hosts: {why}; "
         f"they send KV over {transport}: {reason}. Set spec.engines.nodes, or a "
         "NARWHAL_NODE_<n>_ launch entry, only to override a derived value"
     )
-    return derived
-
-
-def derive_kubernetes(
-    env: Mapping[str, str],
-    hosts: Sequence[str],
-    model_argument: str | None,
-    logs: Path,
-    *,
-    transport: str | None = None,
-) -> Derivation:
-    """Derive a fleet from the cluster's Node objects, read with the workstation's kubectl.
-    `transport`, from --transport, replaces the one discover derives. init cannot inspect a
-    node's HCAs, so it takes a node that offers an RDMA resource as one with an HCA."""
-    model = Model.read(model_argument)
-    machines, skipped = node_machines(cluster_nodes(env, logs), _split(hosts))
-    notes = [f"Private command logs: {logs}", *(f"Skipped {line}" for line in skipped)]
-    derived = _derive(
-        machines,
-        node_loss=True,
-        model=model,
-        config=model.config,
-        config_source=model.source,
-        backend=env.get("NARWHAL_ENGINE_BACKEND", ""),
-        notes=notes,
-        transport=transport,
-        lacking=lambda machine: "" if machine.rdma_resource else "it offers no RDMA resource",
-    )
-    derived.chosen = bool(_split(hosts))
-    if note := kubernetes_target.node_loss_note(derived.nodes()):
-        derived.notes.append(note[0].upper() + note[1:])
-    if model.fetch:
-        derived.notes.append(
-            f"The model stage fetches {model.fetch}; a private or gated source also needs "
-            "spec.engines.model.fetch.tokenSecret, a Secret that holds its token. init reads no "
-            "config.json from a source, so the context is not the model's own"
-        )
     return derived
 
 
@@ -367,7 +312,6 @@ def derive_ssh(
         source = f"{model.directory}/config.json on {inventory[0].id}"
     derived = _derive(
         machines,
-        node_loss=False,
         model=model,
         config=config,
         config_source=source,
@@ -494,22 +438,16 @@ def yaml_lines(
 STARTING = "documented starting value"
 
 
-def fleet_spec(derived: Derivation, *, engine_key: bool, target: str = "kubernetes") -> _Tree:
-    """The fleet spec of `derived` for `target`: every derived value with its source, each
-    starting value Getting started gives, and a placeholder for each value init cannot derive.
-    HAProxy and, on Kubernetes, the narwhal-host image take the release's images. On SSH hosts
-    the engines take the default ports, and the `ssh` section, which `ssh_section` writes,
-    holds the hosts and credentials."""
-    cluster = target == "kubernetes"
+def fleet_spec(derived: Derivation) -> _Tree:
+    """The fleet spec of `derived`: every derived value with its source, each starting value
+    Getting started gives, and a placeholder for each value init cannot derive. HAProxy takes
+    the release's image, the engines take the default ports, and the `ssh` section, which
+    `ssh_section` writes, holds the hosts and credentials."""
     tree = _Tree(("spec",))
-    machines, engines = derived.machines, derived.engines
-    if cluster:
-        tree.todo(("engines", "image"), "the engine image by registry digest")
-    else:
-        tree.todo(
-            ("engines", "image"),
-            "the engine image's ID, the same on every engine host, or its registry digest",
-        )
+    tree.todo(
+        ("engines", "image"),
+        "the engine image's ID, the same on every engine host, or its registry digest",
+    )
     model = derived.model
     if model.name:
         named = "the last segment of the --model source" if model.fetch else None
@@ -532,61 +470,17 @@ def fleet_spec(derived: Derivation, *, engine_key: bool, target: str = "kubernet
                 ("engines", "model", "fetch", "revision"),
                 "the full 40-character commit hash to fetch; a branch or tag can move",
             )
-        if cluster:
-            tree.todo(
-                ("engines", "modelVolume", "persistentVolumeClaim", "claimName"),
-                "the PersistentVolumeClaim the model stage fetches the checkpoint into, "
-                "writable by the controller's user",
-            )
     else:
         tree.todo(
             ("engines", "model", "treeSha256"),
             "the checkpoint's model_tree_sha256, which init cannot compute",
         )
-        if cluster:
-            tree.todo(
-                ("engines", "modelVolume", "persistentVolumeClaim", "claimName"),
-                "the PersistentVolumeClaim that serves the staged checkpoint",
-            )
-    gpu = sorted({machine.gpu_resource for machine in machines if machine.gpu_resource})
-    if gpu:
-        tree.put(
-            ("engines", "resources", "gpu"),
-            gpu[0],
-            "discovery: the GPU resource of every engine node"
-            if len(gpu) == 1
-            else f"discovery: the first of the nodes' GPU resources, {', '.join(gpu)}",
-        )
-    if derived.rdma and cluster:
-        offered = {machine.rdma_resource for machine in machines}
-        if len(offered) == 1 and "" not in offered:
-            tree.put(
-                ("engines", "resources", "rdma"),
-                offered.pop(),
-                "discovery: the RDMA resource every engine node offers; it must hold only the "
-                "HCA the engines send KV through",
-            )
-        else:
-            tree.todo(
-                ("engines", "resources", "rdma"),
-                "the RDMA resource that holds the HCA the engines send KV through on each node",
-            )
-    if cluster and derived.chosen:
-        # The nodes --hosts chose: discover places the engines on these alone.
-        tree.note(("engines", "nodes"), "The nodes --hosts chose; discover derives the rest.")
-        for index, engine in enumerate(engines):
-            machine = machines[engine.machine]
-            tree.put(("engines", "nodes", index, "node"), machine.name, f"--hosts: {machine.label}")
-    if engine_key and cluster:
-        tree.put(("engines", "apiKeySecret"), dict(API_KEY_SECRET), "the Secret init generated")
     if derived.backend:
         tree.launch("NARWHAL_ENGINE_BACKEND", derived.backend, "NARWHAL_ENGINE_BACKEND")
     if derived.transport_source == "--transport":
         tree.launch("NARWHAL_TRANSFER_TRANSPORT", derived.transport, "--transport")
     tree.launch("NARWHAL_CONTEXT_LENGTH", derived.context, derived.context_source)
     _run_settings(tree, derived)
-    if cluster:
-        tree.put(("controlTokenSecret",), dict(CONTROL_TOKEN_SECRET), "the Secret init generated")
     return tree
 
 
@@ -752,24 +646,6 @@ def fleet_text(tree: _Tree, namespace: str, header: Sequence[str]) -> str:
 # The secrets.
 
 
-def secret_text(namespace: str, secrets: Mapping[str, tuple[str, str]]) -> str:
-    """Kubernetes Secret manifests, one for each name, each holding one key and value."""
-    documents = []
-    for name, (key, value) in secrets.items():
-        metadata: dict[str, Any] = {"name": name}
-        if namespace:
-            metadata["namespace"] = namespace
-        manifest = {
-            "apiVersion": "v1",
-            "kind": "Secret",
-            "metadata": metadata,
-            "type": "Opaque",
-            "data": {key: base64.b64encode(value.encode()).decode()},
-        }
-        documents.append("\n".join(yaml_lines(manifest, {})))
-    return "---\n" + "\n---\n".join(documents) + "\n"
-
-
 def secrets_path(out: Path) -> Path:
     """Where init writes the Secrets of the fleet at `out`."""
     return out.with_name(f"{out.stem}-secrets{out.suffix or '.yaml'}")
@@ -781,59 +657,6 @@ def _check_out(*paths: Path) -> None:
             raise FileExistsError(f"{path} exists; init never overwrites a file")
         if not path.parent.is_dir():
             raise ValueError(f"{path}: create the directory {path.parent} first")
-
-
-def kubernetes_init(
-    env: Mapping[str, str],
-    out: Path,
-    hosts: Sequence[str],
-    model: str | None,
-    *,
-    engine_key: bool = False,
-    namespace: str | None = None,
-    transport: str | None = None,
-) -> Written:
-    """Derive a fleet from the cluster's nodes and write it at `out`, and its generated
-    credentials as Secrets beside it, both at mode 0600."""
-    secrets_file = secrets_path(out)
-    _check_out(out, secrets_file)
-    logs = Path("runs") / f"init-{uuid.uuid4().hex}"
-    derived = derive_kubernetes(env, hosts, model, logs, transport=transport)
-    tree = fleet_spec(derived, engine_key=engine_key)
-    generated = {CONTROL_TOKEN_SECRET["name"]: (CONTROL_TOKEN_SECRET["key"], token_hex(32))}
-    if engine_key:
-        generated[API_KEY_SECRET["name"]] = (API_KEY_SECRET["key"], token_hex(32))
-    else:
-        derived.notes.append(
-            "The engines run without an API key; give --engine-key to generate one and name "
-            "its Secret in spec.engines.apiKeySecret"
-        )
-    if not namespace:
-        derived.notes.append(
-            f"metadata.namespace holds {PLACEHOLDER}: set it to the fleet's namespace, or run "
-            "init again with --namespace"
-        )
-    header = [
-        "narwhal deploy init wrote this NarwhalFleet from the cluster's Node objects.",
-        f"Set each {PLACEHOLDER}, then check it with narwhal deploy plan --target kubernetes "
-        f"--fleet {out}.",
-        f"Its Secrets are in {secrets_file}. Every field: {FLEET_PAGE}",
-    ]
-    write_private(secrets_file, secret_text(namespace or "", generated).encode())
-    # The fleet file names its namespace; without --namespace that is a placeholder too.
-    write_private(out, fleet_text(tree, namespace or PLACEHOLDER, header).encode())
-    return Written(
-        "kubernetes",
-        out,
-        secrets_file,
-        sorted(generated),
-        tree.values,
-        derived.notes,
-        [
-            f"kubectl apply --namespace {namespace or '<namespace>'} -f {secrets_file}",
-            f"narwhal deploy plan --target kubernetes --run runs/deploy/first-deploy --fleet {out}",
-        ],
-    )
 
 
 # The SSH target's secrets file: the keys `fleet_spec.SECRET_KEYS` reads.
@@ -877,7 +700,7 @@ def ssh_init(
     derived = derive_ssh(
         hosts, model, logs, known_hosts=known_hosts, jump=jump, backend=backend, transport=transport
     )
-    tree = fleet_spec(derived, engine_key=engine_key, target="ssh")
+    tree = fleet_spec(derived)
     ssh_section(tree, derived, known_hosts=known_hosts, jump=jump, secrets_file=secrets_file)
     generated = {ROUTER_TOKEN_KEY: token_hex(32)}
     if engine_key:

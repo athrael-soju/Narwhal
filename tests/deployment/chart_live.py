@@ -100,11 +100,33 @@ def cluster_rules(namespace: str) -> frozenset[tuple[str, str, str, str]]:
     )
 
 
+# What the controller's Secrets Role grants: create, which RBAC cannot limit to a name, and get
+# on the Secrets it generates.
+SECRET_RULES: frozenset[tuple[str, str, str, str]] = frozenset(
+    {
+        ("", "secrets", "create", ""),
+        *(("", "secrets", "get", secret["name"]) for secret in fleet_resource.GENERATED_SECRETS),
+    }
+)
+
+
+def secret_policy_rules(namespace: str) -> frozenset[tuple[str, str, str, str]]:
+    """What the controller's Secret policy ClusterRole grants for a release in `namespace`."""
+    policy = f"{namespace}-narwhal-secrets"
+    return frozenset(
+        ("admissionregistration.k8s.io", resource, "get", policy)
+        for resource in ("validatingadmissionpolicies", "validatingadmissionpolicybindings")
+    )
+
+
 # What the controller must not do, in its namespace unless the entry says cluster-wide.
 FORBIDDEN: tuple[tuple[str, str, str, str], ...] = (
     ("", "secrets", "get", ""),
     ("", "secrets", "list", ""),
     ("", "secrets", "watch", ""),
+    # Only the Secrets it generates, which it never changes.
+    ("", "secrets", "get", "grafana-admin"),
+    *(("", "secrets", verb, "") for verb in ("update", "patch", "delete")),
     ("", "pods/exec", "create", ""),
     ("", "pods/attach", "create", ""),
     ("", "pods/portforward", "create", ""),
@@ -1104,9 +1126,11 @@ def _can(run: Run, account: str, rule: tuple[str, str, str, str], namespace: str
 def check_rbac(run: Run, namespace: str, release: str) -> list[str]:
     account = f"system:serviceaccount:{namespace}:{release}-controller"
     grants: list[tuple[tuple[str, str, str, str], str | None]] = [
-        (rule, namespace) for rule in sorted(CONTROLLER_RULES)
+        (rule, namespace) for rule in sorted(CONTROLLER_RULES | SECRET_RULES)
     ]
-    grants += [(rule, None) for rule in sorted(cluster_rules(namespace))]
+    grants += [
+        (rule, None) for rule in sorted(cluster_rules(namespace) | secret_policy_rules(namespace))
+    ]
     denials: list[tuple[tuple[str, str, str, str], str | None]] = [
         (rule, namespace) for rule in FORBIDDEN
     ]

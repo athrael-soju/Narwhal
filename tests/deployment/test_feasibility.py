@@ -9,7 +9,6 @@ import unittest
 from contextlib import redirect_stdout
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
 from unittest.mock import patch
 
 import yaml
@@ -24,9 +23,8 @@ from narwhal.profiling.calibration import CalibrationCheck
 from narwhal.profiling.fitting import MAX_PREFILL_FIT_MAPE
 from narwhal.profiling.store import ProfileStore
 from tests import fixtures
-from tests.deployment import test_deploy, test_deploy_init
-from tests.deployment.kubernetes_cluster import NODES
-from tests.deployment.test_deploy_init import SETTINGS, fill, model_dir, node
+from tests.deployment import layouts, test_deploy, test_deploy_init
+from tests.deployment.test_deploy_init import fill, model_dir
 
 # A small dense model: 48 KiB of KV per token over every layer, about a billion active weights.
 CONFIG = {
@@ -289,31 +287,27 @@ class SshPlanTests(unittest.TestCase):
         self.assertTrue(any("give --model" in n for n in result["data"]["notes"]))
 
 
-class KubernetesPlanTests(test_deploy_init.InitRig):
-    """`plan --target kubernetes --model` on the fleet init wrote for one node."""
+class KubernetesPlanTests(test_deploy_init.PlanRig):
+    """`plan --target kubernetes --model` on the one-node reference layout."""
 
-    def one_node(self, **changes: Any) -> Path:
-        _, document, _ = self.layout([node(NODES["engine-1"], 2)])
-        filled = fill(document, {**SETTINGS, "spec.slo.ttftS": changes.get("ttft", "2")})
-        for entry in filled["spec"]["engines"]["launch"]:
-            if entry["name"] == "NARWHAL_CONTEXT_LENGTH" and "context" in changes:
-                entry["value"] = str(changes["context"])
-        if "lengths" in changes:
-            filled["spec"]["calibration"]["inputTokens"] = changes["lengths"]
-        path = self.work / "estimated.yaml"
+    def one_node(self, *, ttft: str, context: int, lengths: list[int]) -> Path:
+        layout = layouts.BY_NAME["kubernetes-one-node"]
+        filled = fill(
+            layouts.document(layout), {**layouts.synthetic(layout), "spec.slo.ttftS": ttft}
+        )
+        engines = filled["spec"]["engines"]
+        engines["launch"] = [{"name": "NARWHAL_CONTEXT_LENGTH", "value": str(context)}]
+        filled["spec"]["calibration"] = {"inputTokens": lengths}
+        path = self.work / f"estimated-{context}.yaml"
         path.write_text(yaml.safe_dump(filled))
         return path
 
-    def test_init_lengths_fit_and_long_tcp_lengths_fail_a_short_target(self):
-        code, result, err = self.deploy(
-            "plan", "--fleet", str(self.one_node()), "--model", str(self.model)
-        )
+    def test_short_tcp_lengths_fit_and_long_ones_fail_a_short_target(self):
+        path = self.one_node(ttft="2", context=8192, lengths=[256, 4096, 8190])
+        code, result, err = self.deploy("plan", "--fleet", str(path), "--model", str(self.model))
         self.assertEqual(code, 0, (result, err))
         self.assertEqual(result["data"]["estimate"]["verdict"], "fits")
-        (self.work / "estimated.yaml").unlink()
-        (self.work / "fleet.yaml").unlink()
-        (self.work / "fleet-secrets.yaml").unlink()
-        path = self.one_node(context=16384, lengths=[256, 8192, 16382], ttft="1.5")
+        path = self.one_node(ttft="1.5", context=16384, lengths=[256, 8192, 16382])
         code, result, err = self.deploy("plan", "--fleet", str(path), "--model", str(self.model))
         self.assertEqual((code, result["status"]), (1, "failed_gate"), result)
         message = result["errors"][0]["message"]

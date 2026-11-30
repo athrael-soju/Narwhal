@@ -1,10 +1,9 @@
 """`narwhal deploy init`: the derivation from discovery and the model's configuration, the
-NarwhalFleet and the secrets it writes, and `plan` on the result for each getting-started
-layout, on SSH hosts and on Kubernetes."""
+NarwhalFleet and the secrets it writes on SSH hosts, and `plan` on the result for each
+getting-started layout. A Kubernetes fleet needs no init."""
 
 from __future__ import annotations
 
-import base64
 import contextlib
 import io
 import json
@@ -31,7 +30,6 @@ from tests.deployment.kubernetes_cluster import (
     GPU,
     IMAGE,
     NAMESPACE,
-    NODES,
     RDMA,
     TREE,
 )
@@ -238,7 +236,7 @@ def fill(document: Any, values: dict[str, Any], path: str = "") -> Any:
     return document
 
 
-# What an operator sets in each layout's fleet for the stub cluster.
+# What an operator sets in a fleet for the stub cluster.
 SETTINGS = {
     "spec.engines.image": IMAGE,
     "spec.engines.model.treeSha256": TREE,
@@ -254,8 +252,8 @@ SETTINGS = {
 }
 
 
-class InitRig(WorkstationTest):
-    """init against faked Node objects, then plan against the stub API server."""
+class PlanRig(WorkstationTest):
+    """`plan --target kubernetes` on a fleet file, against the stub API server."""
 
     def setUp(self):
         super().setUp()
@@ -265,220 +263,21 @@ class InitRig(WorkstationTest):
         os.chdir(self.work)
         self.addCleanup(os.chdir, cwd)
         self.model = model_dir(self.work)
-        self.nodes: list[dict] = []
-        stack = contextlib.ExitStack()
-        self.addCleanup(stack.close)
-        stack.enter_context(
-            patch.object(deploy_init, "cluster_nodes", lambda env, logs: self.nodes)
-        )
-
-    def init(self, *args: str) -> tuple[int, str, str]:
-        out, err = io.StringIO(), io.StringIO()
-        argv = ["deploy", "init", "--target", "kubernetes", "--model", str(self.model), *args]
-        argv += ["--namespace", NAMESPACE]
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = cli.main(argv)
-        return code, out.getvalue(), err.getvalue()
 
     def plan_file(self, path: Path) -> tuple[int, dict, str]:
         return self.deploy("plan", "--fleet", str(path))
 
-    def layout(self, nodes: list[dict], *args: str) -> tuple[Path, dict, str]:
-        self.nodes = nodes
-        out = self.work / "fleet.yaml"
-        code, stdout, err = self.init("--out", str(out), *args)
-        self.assertEqual(code, 0, err)
-        return out, yaml.safe_load(out.read_text()), stdout
 
-    def filled(self, document: dict) -> Path:
-        path = self.work / "filled.yaml"
-        path.write_text(yaml.safe_dump(fill(document, SETTINGS)))
-        return path
-
-
-class InitTests(InitRig):
-    def test_one_node_init_then_plan_passes(self):
-        _, document, stdout = self.layout([node(NODES["engine-1"], 2), node("cpu-only", 0)])
-        spec = document["spec"]
-        # discover derives the engines, their ports, GPUs, interface and transport.
-        for field in ("nodes", "ports", "fabricInterface", "rdma"):
-            self.assertNotIn(field, spec["engines"])
-        self.assertNotIn("rdma", spec["engines"]["resources"])
-        launch = {entry["name"]: entry["value"] for entry in spec["engines"]["launch"]}
-        self.assertEqual(sorted(launch), ["NARWHAL_CONTEXT_LENGTH"])
-        self.assertEqual(launch["NARWHAL_CONTEXT_LENGTH"], "8192")
-        self.assertIn("2 engines on each of 1 node, each engine with 1 GPU", stdout)
-        self.assertEqual(spec["calibration"]["inputTokens"], [256, 4096, 8190])
-        self.assertEqual(spec["profiling"]["prefillLens"], [1024, 1300, 2300, 4096, 4300])
-        self.assertIn("Skipped node cpu-only offers no GPU resource", stdout)
-        self.assertIn("a node loss can stop serving", stdout.lower())
-        code, result, err = self.plan_file(self.filled(document))
-        self.assertEqual(code, 0, (result, err))
-        self.assertIsNone(self.live())
-
-    def test_two_node_init_then_plan_passes(self):
-        nodes = [node(NODES["engine-1"], 1, rdma=4), node(NODES["engine-2"], 1, rdma=4)]
-        _, document, _ = self.layout(nodes)
-        spec = document["spec"]
-        self.assertEqual(spec["engines"]["resources"], {"gpu": GPU, "rdma": RDMA})
-        self.assertNotIn("nodes", spec["engines"])
-        launch = {entry["name"]: entry["value"] for entry in spec["engines"]["launch"]}
-        self.assertNotIn("NARWHAL_TRANSFER_TRANSPORT", launch)
-        self.assertNotIn("NARWHAL_TRANSFER_NET_DEVICES", launch)
-        # Nodes that offer the RDMA resource keep the context ucx_rdma allows.
-        self.assertEqual(spec["calibration"]["inputTokens"], [256, 8192, 16382])
-        code, result, err = self.plan_file(self.filled(document))
-        self.assertEqual(code, 0, (result, err))
-
-    def test_two_nodes_with_two_gpus_each_take_the_node_loss_layout_and_plan_passes(self):
-        nodes = [node(NODES["engine-1"], 2, rdma=4), node(NODES["engine-2"], 2, rdma=4)]
-        _, document, stdout = self.layout(nodes)
-        self.assertIn("2 engines on each of 2 nodes", stdout)
-        self.assertIn("through the loss of any one node", stdout)
-        self.assertNotIn("node loss can stop", stdout)
-        code, result, err = self.plan_file(self.filled(document))
-        self.assertEqual(code, 0, (result, err))
-        self.assertFalse([note for note in result["data"]["notes"] if "node loss" in note])
-
-    def test_two_nodes_over_tcp_name_no_rdma_field_and_plan_passes(self):
-        nodes = [node(NODES["engine-1"], 2, rdma=4), node(NODES["engine-2"], 2, rdma=4)]
-        out, document, stdout = self.layout(nodes, "--transport", "ucx_tcp")
-        spec = document["spec"]
-        self.assertNotIn("nodes", spec["engines"])
-        self.assertEqual(spec["engines"]["resources"], {"gpu": GPU})
-        launch = {entry["name"]: entry["value"] for entry in spec["engines"]["launch"]}
-        self.assertEqual(launch["NARWHAL_TRANSFER_TRANSPORT"], "ucx_tcp")
-        self.assertNotIn("NARWHAL_TRANSFER_NET_DEVICES", launch)
-        self.assertNotIn("NARWHAL_TRANSFER_DEVICES", launch)
-        self.assertEqual(launch["NARWHAL_CONTEXT_LENGTH"], "8192")
-        self.assertEqual(spec["calibration"]["inputTokens"], [256, 4096, 8190])
-        self.assertIn('NARWHAL_TRANSFER_TRANSPORT: "ucx_tcp", from --transport', stdout)
-        self.assertNotIn("rdma", out.read_text().replace("ucx_rdma", ""))
-        code, result, err = self.plan_file(self.filled(document))
-        self.assertEqual(code, 0, (result, err))
-
-    def test_plan_refuses_each_placeholder_by_its_field(self):
-        out, document, _ = self.layout([node(NODES["engine-1"], 2)])
-        unset = fill(document, SETTINGS)
-        unset["spec"]["slo"]["ttftS"] = PLACEHOLDER
-        path = self.work / "unset.yaml"
-        path.write_text(yaml.safe_dump(unset))
-        code, result, _ = self.plan_file(path)
-        self.assertEqual((code, result["status"]), (2, "invalid_input"))
-        [error] = result["errors"]
-        self.assertIn("spec.slo.ttftS still holds CHANGE-ME", error["message"])
-        code, result, _ = self.plan_file(out)
-        messages = [error["message"] for error in result["errors"]]
-        # The release's images stand in for HAProxy and narwhal-host: init writes neither.
-        self.assertFalse(any("spec.images" in m for m in messages), messages)
-        self.assertFalse(any("fabricInterface" in m for m in messages), messages)
-
-    def test_init_writes_private_files_never_overwrites_and_prints_no_secret(self):
-        out, _, stdout = self.layout([node(NODES["engine-1"], 2)], "--engine-key")
-        secrets = self.work / "fleet-secrets.yaml"
-        for path in (out, secrets):
-            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
-        manifests = list(yaml.safe_load_all(secrets.read_text()))
-        self.assertEqual(
-            {m["metadata"]["name"] for m in manifests}, {"router-token-v1", "engine-key-v1"}
-        )
-        values = [base64.b64decode(next(iter(m["data"].values()))).decode() for m in manifests]
-        for value in values:
-            self.assertIsNone(token_problem(value))
-            self.assertNotIn(value, stdout)
-            self.assertNotIn(value, out.read_text())
-        spec = yaml.safe_load(out.read_text())["spec"]
-        self.assertEqual(spec["engines"]["apiKeySecret"], {"name": "engine-key-v1", "key": "key"})
-        self.assertIn("spec.engines.resources.gpu", stdout)
-        self.assertIn("from discovery", stdout)
-        before = (out.read_bytes(), secrets.read_bytes())
-        code, _, err = self.init("--out", str(out))
-        self.assertEqual(code, 2)
-        self.assertIn("never overwrites", err)
-        out.unlink()
-        code, _, err = self.init("--out", str(out))
-        self.assertEqual(code, 2)
-        self.assertFalse(out.exists())
-        self.assertEqual(secrets.read_bytes(), before[1])
-
-    def test_without_engine_key_the_fleet_names_no_key(self):
-        _, document, stdout = self.layout([node(NODES["engine-1"], 2)])
-        self.assertNotIn("apiKeySecret", document["spec"]["engines"])
-        self.assertIn("--engine-key", stdout)
-
-    def test_hosts_choose_the_nodes_and_a_node_not_ready_is_named(self):
-        self.nodes = [node("gpu-a", 2), node("gpu-b", 2, ready=False)]
-        code, _, err = self.init("--out", str(self.work / "x.yaml"), "--hosts", "gpu-b")
-        self.assertEqual(code, 2)
-        self.assertIn("node gpu-b is Ready Unknown", err)
-        self.assertFalse((self.work / "x.yaml").exists())
-
-    def test_an_sglang_fleet_names_its_backend_and_calibrates_below_its_live_context(self):
-        self.nodes = [node(NODES["engine-1"], 2)]
-        out = self.work / "sglang.yaml"
-        code, _, err = self.init("--out", str(out), "--backend", "sglang")
-        self.assertEqual(code, 0, err)
-        spec = yaml.safe_load(out.read_text())["spec"]
-        launch = {entry["name"]: entry["value"] for entry in spec["engines"]["launch"]}
-        self.assertEqual(launch["NARWHAL_ENGINE_BACKEND"], "sglang")
-        self.assertEqual(spec["calibration"]["inputTokens"], [256, 4096, 8184])
-
-    def test_a_hub_model_is_fetched_at_a_revision_the_operator_pins(self):
-        _, document, stdout = self.layout(
-            [node(NODES["engine-1"], 2)], "--model", "hf://example-org/served-model"
-        )
-        model = document["spec"]["engines"]["model"]
-        self.assertEqual(model["name"], "served-model")
-        self.assertEqual(
-            model["fetch"], {"source": "hf://example-org/served-model", "revision": PLACEHOLDER}
-        )
-        self.assertIn("tokenSecret", stdout)
-        code, result, err = self.plan_file(self.filled(document))
-        self.assertEqual(code, 0, (result, err))
-        unpinned = fill(document, {**SETTINGS, "spec.engines.model.fetch.revision": PLACEHOLDER})
-        path = self.work / "unpinned.yaml"
-        path.write_text(yaml.safe_dump(unpinned))
-        code, result, _ = self.plan_file(path)
-        self.assertEqual(code, 2)
-        self.assertIn("spec.engines.model.fetch.revision", result["errors"][0]["message"])
-
-    def test_an_object_store_model_names_only_its_source(self):
-        _, document, _ = self.layout(
-            [node(NODES["engine-1"], 2)], "--model", "s3://models-bucket/team/served-model/"
-        )
-        model = document["spec"]["engines"]["model"]
-        self.assertEqual(model["fetch"], {"source": "s3://models-bucket/team/served-model/"})
-        self.assertEqual(model["name"], "served-model")
-        code, result, err = self.plan_file(self.filled(document))
-        self.assertEqual(code, 0, (result, err))
-
-    def test_a_source_the_model_stage_cannot_fetch_is_refused(self):
-        self.nodes = [node(NODES["engine-1"], 2)]
-        code, _, err = self.init("--out", str(self.work / "bad.yaml"), "--model", "hf://-bad/")
-        self.assertEqual(code, 2)
-        self.assertIn("--model hf://-bad/", err)
-        self.assertFalse((self.work / "bad.yaml").exists())
-
-    def test_json_result_lists_values_and_placeholders(self):
-        self.nodes = [node(NODES["engine-1"], 2)]
-        out = io.StringIO()
-        argv = [
-            "deploy",
-            "init",
-            "--target",
-            "kubernetes",
-            "--out",
-            str(self.work / "j.yaml"),
-            "--format",
-            "json",
-        ]
-        with contextlib.redirect_stdout(out):
-            self.assertEqual(cli.main(argv), 0)
-        data = json.loads(out.getvalue())["data"]
-        names = {row["name"] for row in data["placeholders"]}
-        self.assertIn("spec.slo.ttftS", names)
-        self.assertIn("spec.engines.model.name", names)
-        self.assertEqual(data["secrets"]["names"], ["router-token-v1"])
+class KubernetesInitTests(unittest.TestCase):
+    def test_init_writes_no_kubernetes_fleet(self):
+        # The controller derives the nodes, defaults the images and generates the Secrets.
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as caught:
+            cli.main(["deploy", "init", "--target", "kubernetes", "--out", "fleet.yaml"])
+        self.assertEqual(caught.exception.code, 2)
+        self.assertIn("invalid choice: 'kubernetes'", err.getvalue())
+        for name in ("kubernetes_init", "derive_kubernetes", "secret_text", "cluster_nodes"):
+            self.assertFalse(hasattr(deploy_init, name), name)
 
 
 def host(fabric: str, public: str, hcas: list[dict] | None = None, model: Any = None) -> dict:
@@ -691,13 +490,12 @@ class SshInitTests(unittest.TestCase):
 
     def test_init_needs_the_hosts_and_their_keys(self):
         out = str(self.root / "fleet.yaml")
-        for args, named in (
-            (["--out", out], "--hosts"),
-            (["--hosts", "deploy@h1", "--out", out, "--namespace", "n"], "--namespace"),
-        ):
-            code, _, err = self.init(*args)
-            self.assertEqual(code, 2)
-            self.assertIn(named, err)
+        code, _, err = self.init("--out", out)
+        self.assertEqual(code, 2)
+        self.assertIn("--hosts", err)
+        # init writes no namespace: no Kubernetes fleet comes from init.
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.init("--hosts", "deploy@h1", "--out", out, "--namespace", "n")
         code, _, err = self.init(
             "--hosts", "deploy@h1", "--out", out, "--known-hosts", str(self.root / "missing")
         )

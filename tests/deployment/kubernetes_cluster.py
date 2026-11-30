@@ -3468,6 +3468,8 @@ class Rig:
                     "data": {key: base64.b64encode(value.encode()).decode()},
                 }
             )
+        # The engine image the prepared plans name, as the last engine objects read it.
+        self.engine_image = IMAGE
         # The controller's settings, as the narwhal chart writes controller.json.
         self.settings = {
             "fleet": "narwhal",
@@ -3905,6 +3907,16 @@ class Rig:
             stack.enter_context(
                 patch.object(target.engine_set, "statefulset_values", self.statefulset_values)
             )
+            engine_objects = target.KubernetesDeployment.engine_objects
+
+            def engines(deployment: target.KubernetesDeployment) -> list[dict]:
+                # The prepared plans name the engine image the fleet's variables give.
+                self.engine_image = deployment.env.get("NARWHAL_ENGINE_IMAGE") or IMAGE
+                return engine_objects(deployment)
+
+            stack.enter_context(
+                patch.object(target.KubernetesDeployment, "engine_objects", engines)
+            )
             stack.enter_context(patch.object(target.cache_groups, "derive", self.derive))
             stack.enter_context(patch.object(target.fabric, "load", self.load_fabric))
             stack.enter_context(patch.object(target.fabric, "budget", self.budget))
@@ -3925,7 +3937,7 @@ class Rig:
             "schema": "narwhal.engine-set",
             "schemaVersion": 1,
             "count": len(runs),
-            "image": IMAGE,
+            "image": self.engine_image,
             "gpuResource": GPU,
             "gpus": 1,
             "rdmaResource": RDMA,

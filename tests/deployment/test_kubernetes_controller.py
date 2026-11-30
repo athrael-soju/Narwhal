@@ -17,7 +17,13 @@ from pathlib import Path
 from typing import ClassVar
 from unittest.mock import patch
 
-from narwhal.deployment import fleet_resource, kubernetes_controller, kubernetes_target, run_record
+from narwhal.deployment import (
+    fleet_resource,
+    kubernetes_controller,
+    kubernetes_target,
+    release_manifest,
+    run_record,
+)
 from narwhal.deployment import kubernetes_objects as objects
 from narwhal.deployment.kubernetes_controller import (
     VALIDATING_ADMISSION_POLICY,
@@ -30,7 +36,7 @@ from narwhal.runtime import kubernetes_lease
 from narwhal.runtime.kubernetes_api import ApiClient, Connection
 from narwhal.runtime.kubernetes_lease import KubernetesLease
 from narwhal.serving.control_token import ROUTER_TOKEN_ENV
-from tests.deployment import chart_live
+from tests.deployment import chart_live, kubernetes_cluster, test_release_manifest
 from tests.deployment.kubernetes_cluster import (
     CONFIG_MAP,
     CRD,
@@ -38,6 +44,7 @@ from tests.deployment.kubernetes_cluster import (
     JOB,
     LEASE,
     NAMESPACE,
+    NARWHAL_IMAGE,
     NODE,
     PERSISTENT_VOLUME_CLAIM,
     POD,
@@ -111,19 +118,19 @@ class ControllerTest(unittest.TestCase):
         self.rig.state = self.state
         self.exits: list[tuple[str, int]] = []
 
-    def install_policy(self) -> None:
+    def install_policy(self, name: str = POLICY) -> None:
         for kind, spec in (
             (VALIDATING_ADMISSION_POLICY, {"failurePolicy": "Fail"}),
             (
                 VALIDATING_ADMISSION_POLICY_BINDING,
-                {"policyName": POLICY, "validationActions": ["Deny"]},
+                {"policyName": name, "validationActions": ["Deny"]},
             ),
         ):
             self.store.create(
                 {
                     "apiVersion": kind.api_version,
                     "kind": kind.kind,
-                    "metadata": {"name": POLICY},
+                    "metadata": {"name": name},
                     "spec": spec,
                 },
                 field_manager="helm",
@@ -1286,14 +1293,6 @@ class StallTests(ControllerTest):
         writes = {resource for _, _, resource in self.writes(since)}
         self.assertEqual(writes, {"leases", f"{fleet_resource.PLURAL}/status"})
 
-    def test_a_fleet_without_the_control_token_secret_is_refused(self):
-        self.edit({"controlTokenSecret": None})
-        self.work(self.leader())
-        stalled = self.condition(fleet_resource.STALLED)
-        self.assertEqual((stalled["status"], stalled["reason"]), ("True", "InputRefused"))
-        self.assertIn("spec.controlTokenSecret", stalled["message"])
-        self.assertEqual(self.rig.workloads, [])
-
     def test_a_control_token_in_the_engine_keys_secret_key_is_refused(self):
         token = self.fleet()["spec"]["controlTokenSecret"]
         self.edit({"engines": {"apiKeySecret": dict(token)}})
@@ -1432,6 +1431,304 @@ class StallTests(ControllerTest):
         self.assertEqual((stalled["status"], stalled["reason"]), ("True", "RouterStorageImmutable"))
         self.assertIn("storageClassName is unset", stalled["message"])
         self.assertNotIn(("apply", "apps", "statefulsets"), self.writes(since))
+
+
+SECRET_POLICY = POLICY + kubernetes_controller.SECRET_POLICY_SUFFIX
+
+
+class GeneratedSecretTests(ControllerTest):
+    """A fleet that names no Secret runs with the ones the controller generates, which the fleet
+    owns; the controller adopts no Secret of those names that it does not own."""
+
+    def setUp(self):
+        super().setUp()
+        self.install_policy(SECRET_POLICY)
+        self.edit({"controlTokenSecret": None, "engines": {"apiKeySecret": None}})
+        self.rig.secret = dict(fleet_resource.ENGINE_KEY_SECRET)
+        self.rig.control_secret = dict(fleet_resource.ROUTER_TOKEN_SECRET)
+
+    def secret(self, name: str) -> dict | None:
+        try:
+            return self.store.get(SECRET_KIND, NAMESPACE, name)
+        except ApiError:
+            return None
+
+    def plant(self, name: str, owners: list[dict] | None = None) -> None:
+        metadata: dict = {"name": name, "namespace": NAMESPACE}
+        if owners is not None:
+            metadata["ownerReferences"] = owners
+        self.store.create(
+            {
+                "apiVersion": "v1",
+                "kind": "Secret",
+                "metadata": metadata,
+                "type": "Opaque",
+                "data": {"token": base64.b64encode(b"0" * 64).decode()},
+            }
+        )
+
+    def test_the_fleet_runs_with_secrets_it_owns(self):
+        since = len(self.rig.requests)
+        controller = self.ready()
+        owner = objects.Owner.of(self.fleet())
+        values = {}
+        for generated in fleet_resource.GENERATED_SECRETS:
+            secret = self.secret(generated["name"])
+            self.assertIsNotNone(secret, generated["name"])
+            self.assertTrue(objects.controlled(owner, secret))
+            self.assertEqual((secret["type"], secret["immutable"]), ("Opaque", True))
+            value = base64.b64decode(secret["data"][generated["key"]]).decode()
+            self.assertRegex(value, r"^[0-9a-f]{64}$")
+            values[generated["name"]] = value
+        self.assertNotEqual(*values.values())
+        # The routers and the engines read them by reference.
+        [router] = [obj for obj in self.derived() if obj["metadata"]["name"] == "router"]
+        env = router["spec"]["template"]["spec"]["containers"][0]["env"]
+        [token] = [item for item in env if item["name"] == ROUTER_TOKEN_ENV]
+        self.assertEqual(
+            token["valueFrom"]["secretKeyRef"], dict(fleet_resource.ROUTER_TOKEN_SECRET)
+        )
+        # It creates each once and reads the two names alone: no list, watch, update or
+        # delete of any Secret.
+        verbs = {(verb, resource) for verb, _, resource in self.rig.requests[since:]}
+        self.assertEqual(
+            {verb for verb, resource in verbs if resource == "secrets"}, {"get", "create"}
+        )
+        creates = [r for r in self.rig.requests[since:] if r[0] == "create" and r[2] == "secrets"]
+        self.assertEqual(len(creates), 2)
+        self.annotate({fleet_resource.REQUESTED_AT: "again"})
+        since = len(self.rig.requests)
+        self.ready(controller)
+        self.assertFalse(
+            [r for r in self.rig.requests[since:] if r[0] == "create" and r[2] == "secrets"]
+        )
+        for name, value in values.items():
+            secret = self.secret(name)
+            key = next(iter(secret["data"]))
+            self.assertEqual(base64.b64decode(secret["data"][key]).decode(), value)
+
+    def test_a_secret_the_fleet_does_not_own_stalls_it(self):
+        name = fleet_resource.ROUTER_TOKEN_SECRET["name"]
+        self.plant(name)
+        controller = self.leader()
+        self.work(controller)
+        stalled = self.condition(fleet_resource.STALLED)
+        self.assertEqual((stalled["status"], stalled["reason"]), ("True", "SecretNotOwned"))
+        self.assertIn(f"the Secret {name} exists and the fleet does not own it", stalled["message"])
+        self.assertIn("spec.controlTokenSecret", stalled["message"])
+        self.assertEqual(self.rig.workloads, [])
+        self.assertEqual(self.rig.jobs, {})
+        # Deleting it lets the controller generate its own.
+        self.store.remove(SECRET_KIND, NAMESPACE, name)
+        self.annotate({fleet_resource.REQUESTED_AT: "again"})
+        self.ready(controller)
+        self.assertTrue(objects.controlled(objects.Owner.of(self.fleet()), self.secret(name)))
+
+    def test_an_earlier_fleets_secret_holds_the_pass_until_it_is_collected(self):
+        name = fleet_resource.ENGINE_KEY_SECRET["name"]
+        earlier = {
+            **objects.Owner.of(self.fleet()).reference(),
+            "uid": "0" * 8 + "-0000-4000-8000-" + "0" * 12,
+        }
+        with patch.object(self.store, "_collect", lambda: None):
+            self.plant(name, [earlier])
+            controller = self.leader()
+            controller.elect()
+            controller.pump()
+            controller.work_once()
+        self.assertNotEqual(self.condition(fleet_resource.STALLED).get("status"), "True")
+        reconciling = self.condition(fleet_resource.RECONCILING)
+        self.assertEqual((reconciling["status"], reconciling["reason"]), ("True", "Retrying"))
+        self.assertIn("belongs to an earlier NarwhalFleet", reconciling["message"])
+        self.assertEqual(self.rig.jobs, {})
+        # Once the garbage collector takes it, the fleet generates its own.
+        self.store.clock.advance(60)
+        self.ready(controller)
+        self.assertTrue(objects.controlled(objects.Owner.of(self.fleet()), self.secret(name)))
+
+    def test_nothing_is_generated_without_the_secret_policy(self):
+        self.store.remove(store_kind(VALIDATING_ADMISSION_POLICY_BINDING), None, SECRET_POLICY)
+        self.work(self.leader())
+        stalled = self.condition(fleet_resource.STALLED)
+        self.assertEqual((stalled["status"], stalled["reason"]), ("True", "AdmissionPolicyMissing"))
+        self.assertIn(SECRET_POLICY, stalled["message"])
+        for generated in fleet_resource.GENERATED_SECRETS:
+            self.assertIsNone(self.secret(generated["name"]))
+
+    def test_a_fleet_that_names_its_secrets_needs_no_secret_policy(self):
+        self.store.remove(store_kind(VALIDATING_ADMISSION_POLICY_BINDING), None, SECRET_POLICY)
+        self.rig.control_secret = {
+            "name": kubernetes_cluster.CONTROL_SECRET_NAME,
+            "key": kubernetes_cluster.CONTROL_SECRET_KEY,
+        }
+        self.rig.secret = {
+            "name": kubernetes_cluster.SECRET_NAME,
+            "key": kubernetes_cluster.SECRET_KEY,
+        }
+        self.edit(
+            {
+                "controlTokenSecret": dict(self.rig.control_secret),
+                "engines": {"apiKeySecret": dict(self.rig.secret)},
+            }
+        )
+        self.ready()
+        for generated in fleet_resource.GENERATED_SECRETS:
+            self.assertIsNone(self.secret(generated["name"]))
+
+
+class PinnedTreeTests(ControllerTest):
+    def test_status_reports_the_tree_and_the_engines_discover_pinned(self):
+        self.edit(
+            {
+                "until": "discover",
+                "engines": {
+                    "nodes": None,
+                    "ports": None,
+                    "fabricInterface": "fabric0",
+                    "nodeCount": 2,
+                    "model": {"treeSha256": None},
+                },
+            }
+        )
+        self.ready()
+        self.assertEqual(self.status()["model"], {"treeSha256": kubernetes_cluster.TREE})
+        # Two nodes of two GPUs keep two engines through the loss of either: four engines.
+        self.assertEqual(self.status()["engines"], "0/4")
+        # A fleet that sets its tree reports none.
+        self.edit({"engines": {"model": {"treeSha256": kubernetes_cluster.TREE}}})
+        self.work(self.leader("controller-b"))
+        self.assertNotIn("model", self.status())
+
+
+class ReleaseImageTests(ControllerTest):
+    """A fleet with spec.release runs the images of the release's manifest, which the chart
+    carries in releaseManifest, wherever it names none."""
+
+    HAPROXY = "registry.example/release-haproxy@sha256:" + "1" * 64
+    HOST = "registry.example/release-host@sha256:" + "2" * 64
+    ENGINE = "registry.example/release-engine@sha256:" + "3" * 64
+
+    def manifest(self, **images: str) -> bytes:
+        backend = kubernetes_target.engine_backend_name(self.rig.env)
+        references = {
+            # The controller's own image, copied to another registry at the same digest.
+            "narwhal": "ghcr.io/athrael-soju/narwhal@"
+            + kubernetes_target.image_digest(NARWHAL_IMAGE),
+            "narwhal-host": self.HOST,
+            **release_manifest.UPSTREAM,
+            "haproxy": self.HAPROXY,
+            **images,
+        }
+        document = test_release_manifest.document("1.2.3")
+        document["images"] = {
+            name: test_release_manifest.entry(reference) for name, reference in references.items()
+        }
+        document["engines"] = {backend: test_release_manifest.entry(self.ENGINE)}
+        return test_release_manifest.encode(document)
+
+    def pinned(self, data: bytes, settings: dict | None = None) -> dict:
+        """The fleet's variables with spec.release pinning `data`, and no image of its own."""
+        fleet = copy.deepcopy(self.rig.fleet)
+        fleet["spec"]["release"] = test_release_manifest.fleet(data)["spec"]["release"]
+        fleet["spec"]["images"] = {}
+        del fleet["spec"]["engines"]["image"]
+        found = {**self.rig.settings, "releaseManifest": data.decode(), **(settings or {})}
+        return kubernetes_target.settings_env(fleet, found)
+
+    def test_every_pod_runs_an_image_of_the_pinned_release(self):
+        data = self.manifest()
+        self.settings = Settings.of(
+            {**self.rig.settings, "admissionPolicy": POLICY, "releaseManifest": data.decode()}
+        )
+        release = test_release_manifest.fleet(data)["spec"]["release"]
+        self.edit({"release": release, "images": None, "engines": {"image": None}})
+        self.ready()
+        templates = [
+            (obj.get("spec") or {}).get("template", {}).get("spec") or {}
+            for obj in self.rig.workloads
+        ]
+        templates += [pod.get("spec") or {} for pod in self.store.live(POD, NAMESPACE)]
+        used = {
+            container["image"]
+            for spec in templates
+            for key in ("initContainers", "containers")
+            for container in spec.get(key) or []
+        }
+        # Every image comes from the manifest, the controller's own image included by digest.
+        self.assertEqual(used, {NARWHAL_IMAGE, self.HAPROXY, self.HOST, self.ENGINE})
+
+    def test_an_image_the_fleet_names_overrides_the_release(self):
+        data = self.manifest()
+        fleet = copy.deepcopy(self.rig.fleet)
+        fleet["spec"]["release"] = test_release_manifest.fleet(data)["spec"]["release"]
+        env = kubernetes_target.settings_env(
+            fleet, {**self.rig.settings, "releaseManifest": data.decode()}
+        )
+        images = fleet["spec"]["images"]
+        self.assertEqual(env[fleet_resource.HAPROXY_IMAGE_ENV], images["haproxy"])
+        self.assertEqual(env[fleet_resource.FABRIC_IMAGE_ENV], images["host"])
+        self.assertEqual(env["NARWHAL_ENGINE_IMAGE"], fleet["spec"]["engines"]["image"])
+        env = self.pinned(data)
+        self.assertEqual(env[fleet_resource.HAPROXY_IMAGE_ENV], self.HAPROXY)
+        self.assertEqual(env[fleet_resource.FABRIC_IMAGE_ENV], self.HOST)
+        self.assertEqual(env["NARWHAL_ENGINE_IMAGE"], self.ENGINE)
+
+    def test_the_release_replaces_the_charts_images_for_those_the_fleet_names_none_of(self):
+        chart = "registry.example/chart@sha256:" + "4" * 64
+        env = self.pinned(
+            self.manifest(),
+            {"haproxyImage": chart, "hostImage": chart, "engineImages": {"vllm": chart}},
+        )
+        self.assertNotIn(chart, env.values())
+
+    def test_a_release_the_chart_does_not_carry_is_refused(self):
+        data = self.manifest()
+        fleet = copy.deepcopy(self.rig.fleet)
+        fleet["spec"]["release"] = test_release_manifest.fleet(data)["spec"]["release"]
+        for settings, message in (
+            ({}, "carries no release manifest; install it with --set-file releaseManifest="),
+            (
+                {"releaseManifest": self.manifest(haproxy=self.HOST).decode()},
+                "the release manifest's SHA-256 is",
+            ),
+        ):
+            with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
+                kubernetes_target.settings_env(fleet, {**self.rig.settings, **settings})
+
+    def test_a_chart_that_runs_another_releases_images_is_refused(self):
+        other = "registry.example/other@sha256:" + "5" * 64
+        for name, value in (
+            ("narwhal", "images.narwhal"),
+            ("prometheus", "monitoring.prometheus.image"),
+            ("grafana", "monitoring.grafana.image"),
+        ):
+            data = self.manifest(**{name: other})
+            with (
+                self.subTest(image=name),
+                self.assertRaisesRegex(
+                    ValueError, f"names the {name} image sha256:5+, but the narwhal chart's {value}"
+                ),
+            ):
+                self.pinned(
+                    data,
+                    {
+                        "prometheusImage": release_manifest.UPSTREAM["prometheus"],
+                        "grafanaImage": release_manifest.UPSTREAM["grafana"],
+                    },
+                )
+
+    def test_the_controller_refuses_a_malformed_release_manifest_at_start(self):
+        with self.assertRaisesRegex(ValueError, "releaseManifest: the release manifest is not"):
+            Settings.of({**self.rig.settings, "admissionPolicy": POLICY, "releaseManifest": "{"})
+
+    def test_a_fleet_with_a_release_the_chart_does_not_carry_stalls(self):
+        release = test_release_manifest.fleet(self.manifest())["spec"]["release"]
+        self.edit({"release": release})
+        self.work(self.leader())
+        self.assertEqual(self.condition(fleet_resource.STALLED).get("reason"), "InputRefused")
+        self.assertIn(
+            "carries no release manifest", self.condition(fleet_resource.STALLED)["message"]
+        )
 
 
 class StopTests(ControllerTest):

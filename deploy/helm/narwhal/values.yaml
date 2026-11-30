@@ -14,6 +14,12 @@ images:
   # The HAProxy image of the router pair.
   haproxy: "haproxy:3.4-alpine@sha256:8aa6458a9d22a8364a2d2ee9ce93de0cc4a2789e3cf63f0b44adc972863724d7"
 
+# The release manifest, narwhal-release-manifest.json, of the release a fleet's spec.release
+# pins: install with --set-file releaseManifest=narwhal-release-manifest.json. The controller
+# refuses a fleet with spec.release unless this manifest's SHA-256 is the pin, and then runs
+# the manifest's HAProxy, narwhal-host and engine images wherever the fleet names none.
+releaseManifest: ""
+
 # The fleet controller, which runs the stage graph for the namespace's NarwhalFleet and owns
 # the engines, gate Jobs and HAProxy it derives.
 controller:

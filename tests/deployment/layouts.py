@@ -1,15 +1,18 @@
 """The reference layouts under `deploy/layouts`, one for each getting-started page.
 
-Each layout's `fleet.yaml` is the NarwhalFleet `narwhal deploy init` writes for the page's
+An SSH layout's `fleet.yaml` is the NarwhalFleet `narwhal deploy init` writes for the page's
 machines, from faked discovery, with each value that names the site, such as a host's SSH
 destination or an address, set back to the placeholder `plan` refuses. init writes no engine
 topology, which `discover` derives; `engines` records the layout it derives from the faked
 machines. The two-host SSH layout also adds the witness host, and the engines that keep it for
-the witness alone, as its page tells the operator to. A Kubernetes layout needs no chart
-values: its page installs the narwhal chart with its defaults.
+the witness alone, as its page tells the operator to.
+
+A Kubernetes fleet needs no init and no chart values: its page installs the narwhal chart with
+its defaults, and its `fleet.yaml` holds only the inputs the controller cannot default, derive
+or generate, each a placeholder.
 
 `python -m tests.deployment.layouts` writes the layouts, and `test_reference_layouts` fails
-while a file differs from what init writes now.
+while a file differs from what init and this module write now.
 """
 
 from __future__ import annotations
@@ -256,6 +259,9 @@ def initialize(layout: Layout) -> Initialized:
     captured: dict[str, Any] = {}
     real = deploy_init.fleet_text
 
+    if layout.kubernetes:
+        raise ValueError(f"{layout.name} is a Kubernetes layout, which init does not write")
+
     def capture(tree: Any, namespace: str, header: Sequence[str]) -> str:
         captured.update(tree=tree, namespace=namespace)
         return real(tree, namespace, header)
@@ -268,18 +274,14 @@ def initialize(layout: Layout) -> Initialized:
         stack.enter_context(patch.object(deploy_init, "fleet_text", capture))
         Path(layout.out).parent.mkdir(parents=True)
         argv = ["deploy", "init", "--target", layout.target, "--engine-key", "--out", layout.out]
-        if layout.kubernetes:
-            nodes = [copy.deepcopy(dict(node)) for node in layout.nodes]
-            stack.enter_context(patch.object(deploy_init, "cluster_nodes", lambda env, logs: nodes))
-        else:
-            known = Path("config/ssh.known_hosts")
-            known.write_text("")
+        known = Path("config/ssh.known_hosts")
+        known.write_text("")
 
-            def inspect(env: Mapping[str, str], hosts: Sequence[Any], *_: Any) -> dict:
-                return {h.id: copy.deepcopy(dict(layout.hosts[env[h.ssh_env]])) for h in hosts}
+        def inspect(env: Mapping[str, str], hosts: Sequence[Any], *_: Any) -> dict:
+            return {h.id: copy.deepcopy(dict(layout.hosts[env[h.ssh_env]])) for h in hosts}
 
-            stack.enter_context(patch.object(deploy_init, "inspect_hosts", inspect))
-            argv += ["--hosts", ",".join(layout.hosts), "--known-hosts", str(known)]
+        stack.enter_context(patch.object(deploy_init, "inspect_hosts", inspect))
+        argv += ["--hosts", ",".join(layout.hosts), "--known-hosts", str(known)]
         err = io.StringIO()
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
             code = cli.main(argv)
@@ -354,19 +356,14 @@ def _wrap(text: str) -> list[str]:
 
 
 def header(layout: Layout) -> list[str]:
-    command = f"narwhal deploy init --target {layout.target} --engine-key"
     if layout.kubernetes:
-        secrets = (
-            "The fleet names the Secrets router-token-v1, key token, and engine-key-v1, key key, "
-            "which init writes beside it: create each with 32 random bytes in hex."
-        )
-        check = f"narwhal deploy plan --target kubernetes --fleet {layout.out}"
-    else:
-        secrets = (
-            "spec.ssh.secretsFile names the secrets file init writes beside it: write it at "
-            "mode 0600 with routerToken and engineKey, each 32 random bytes in hex."
-        )
-        check = f"narwhal deploy plan --fleet {layout.out} --run runs/deploy/first-deploy"
+        return kubernetes_header(layout)
+    command = f"narwhal deploy init --target {layout.target} --engine-key"
+    secrets = (
+        "spec.ssh.secretsFile names the secrets file init writes beside it: write it at "
+        "mode 0600 with routerToken and engineKey, each 32 random bytes in hex."
+    )
+    check = f"narwhal deploy plan --fleet {layout.out} --run runs/deploy/first-deploy"
     paragraphs = [
         f"The reference layout for {layout.title}, which {layout.url} deploys.",
         f"It is the fleet {command} writes for {layout.machines_text}, with every value that "
@@ -376,20 +373,51 @@ def header(layout: Layout) -> list[str]:
             if layout.witness
             else ""
         )
-        + f" Running init on your own {'cluster' if layout.kubernetes else 'hosts'} fills in "
-        "what discovery finds.",
-        f"Copy it to {layout.out}, set each {PLACEHOLDER}"
-        + (", including metadata.namespace" if layout.kubernetes else "")
-        + f", and check it with {check}.",
+        + " Running init on your own hosts fills in what discovery finds.",
+        f"Copy it to {layout.out}, set each {PLACEHOLDER}, and check it with {check}.",
         secrets,
         f"Every field: {deploy_init.FLEET_PAGE}",
     ]
     return [line for text in paragraphs for line in _wrap(text)]
 
 
+def kubernetes_header(layout: Layout) -> list[str]:
+    paragraphs = [
+        f"The reference layout for {layout.title}, which {layout.url} deploys.",
+        f"It holds the inputs a fleet needs for {layout.machines_text}, each left as "
+        f"{PLACEHOLDER} under a Set: comment. discover derives the engines from every Ready, "
+        "schedulable node that offers the GPU resource, the first discover pins the "
+        "checkpoint's tree digest, and the controller generates the router token and engine "
+        "key Secrets, which the fleet owns.",
+        f"Copy it to {layout.out}, set each {PLACEHOLDER}, including metadata.namespace, and "
+        f"check it with narwhal deploy plan --target kubernetes --fleet {layout.out}.",
+        f"Every field: {deploy_init.FLEET_PAGE}",
+    ]
+    return [line for text in paragraphs for line in _wrap(text)]
+
+
+def kubernetes_tree(layout: Layout) -> Any:
+    """A Kubernetes layout's fleet spec: each input the controller cannot default, derive or
+    generate, as a placeholder."""
+    tree = deploy_init._Tree(("spec",))
+    tree.todo(("engines", "image"), "the engine image by registry digest")
+    tree.todo(("engines", "model", "name"), "the served model name")
+    tree.todo(
+        ("engines", "modelVolume", "persistentVolumeClaim", "claimName"),
+        "the PersistentVolumeClaim that serves the staged checkpoint",
+    )
+    for site in layout.site:
+        tree.todo(site.path, site.what)
+    tree.todo(("slo", "ttftS"), "the first-token SLO target, in seconds")
+    tree.todo(("slo", "tpotS"), "the time-per-output-token SLO target, in seconds")
+    return tree
+
+
 def fleet_text(layout: Layout) -> str:
-    """The layout's fleet.yaml: init's fleet for its faked discovery, with its site values
-    masked and its machines named as the layout names them."""
+    """The layout's fleet.yaml: for SSH hosts, init's fleet for its faked discovery, with its
+    site values masked and its machines named as the layout names them."""
+    if layout.kubernetes:
+        return deploy_init.fleet_text(kubernetes_tree(layout), PLACEHOLDER, header(layout))
     written = initialize(layout)
     tree = written.tree
     if "nodes" in tree.root["engines"]:
@@ -441,12 +469,6 @@ def fill(item: Any, settings: Mapping[str, Any], path: str = "") -> Any:
     return item
 
 
-def machine_settings(layout: Layout, machines: Sequence[str]) -> dict[str, str]:
-    """Each engine's node, from the machine names `machines` in discovery's order."""
-    return {
-        f"spec.engines.nodes[{index}].node": machines[machine]
-        for index, machine in enumerate(layout.engines)
-    }
 
 
 def synthetic(layout: Layout) -> dict[str, Any]:
@@ -457,18 +479,11 @@ def synthetic(layout: Layout) -> dict[str, Any]:
         "metadata.namespace": stub.NAMESPACE,
         "spec.engines.image": stub.IMAGE,
         "spec.engines.model.name": "served-model",
-        "spec.engines.model.treeSha256": stub.TREE,
         "spec.engines.modelVolume.persistentVolumeClaim.claimName": "model",
         "spec.engines.resources.gpu": stub.GPU,
         "spec.engines.resources.rdma": stub.RDMA,
-        "spec.engines.nodes[].fabricInterface": "fabric0",
-        "spec.engines.nodes[].rdma.gidIndex": 0,
-        "spec.engines.nodes[].rdma.roceMode": "infiniband",
         "spec.slo.ttftS": "4",
         "spec.slo.tpotS": "0.1",
-        "NARWHAL_TRANSFER_NET_DEVICES": "hca0:1",
-        "NARWHAL_TRANSFER_DEVICES": '["/dev/infiniband/uverbs0"]',
-        **machine_settings(layout, list(stub.NODES.values())),
     }
 
 

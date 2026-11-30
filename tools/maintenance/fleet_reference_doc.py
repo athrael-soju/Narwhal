@@ -111,7 +111,7 @@ def required(field: str, structural: bool) -> str:
         return "Yes"
     if field in fleet_resource.KUBERNETES_REQUIRED_FIELDS:
         return "Kubernetes"
-    if field == "spec.ssh":
+    if field == "spec.ssh" or field in fleet_resource.SSH_REQUIRED_FIELDS:
         return "SSH"
     return ""
 

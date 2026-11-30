@@ -125,6 +125,9 @@ _ENGINE_ACCOUNT = "narwhal-engine"
 # The controller's own image, which the chart pins; inputs() checks only its form.
 _NARWHAL_IMAGE = "narwhal@sha256:" + "0" * 64
 _HOST_IMAGE = "narwhal-host@sha256:" + "0" * 64
+# The chart's engine image, which a fleet that names none runs; the controller refuses the fleet
+# when the chart names none for its backend.
+_ENGINE_IMAGE = "engine@sha256:" + "0" * 64
 _PLACEHOLDER_UID = "00000000-0000-4000-8000-000000000000"
 
 # The export Jobs, which the controller makes on request.
@@ -678,9 +681,11 @@ def fleet_env(
     found = fleet_resource.spec_env(stored, state_claim=claim, policy=policy)
     found[target.ENGINE_ACCOUNT] = _ENGINE_ACCOUNT
     found[SIDECAR_IMAGE_ENV] = _NARWHAL_IMAGE
-    # The chart's images.haproxy and images.host stand in for those the fleet leaves out.
+    # The chart's images.haproxy and images.host stand in for those the fleet leaves out, and
+    # the Secrets the controller generates for those it names none of.
     found.setdefault(HAPROXY_IMAGE_ENV, release_manifest.HAPROXY_IMAGE)
     found.setdefault(FABRIC_IMAGE_ENV, _HOST_IMAGE)
+    target.controller_defaults(found, {target.engine_backend_name(found): _ENGINE_IMAGE})
     return found
 
 

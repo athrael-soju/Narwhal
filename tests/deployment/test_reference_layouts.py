@@ -1,6 +1,7 @@
-"""The reference layouts under `deploy/layouts`: each is the fleet `narwhal deploy init` writes
-for its getting-started layout, apart from the values that name the site, and each passes
-`plan` once those are set. A Kubernetes layout's chart values are the ones its page shows."""
+"""The reference layouts under `deploy/layouts`: each SSH layout is the fleet `narwhal deploy
+init` writes for its getting-started layout, apart from the values that name the site, each
+Kubernetes layout holds only what the controller cannot default, and each passes `plan` once
+its placeholders are set. A Kubernetes layout's chart values are the ones its page shows."""
 
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ import yaml
 
 from narwhal.deployment import placeholders
 from tests.deployment import layouts, test_deploy
-from tests.deployment.test_deploy_init import InitRig
+from tests.deployment.test_deploy_init import PlanRig
 
 ROOT = layouts.ROOT
 PLACEHOLDER = layouts.PLACEHOLDER
@@ -51,7 +52,11 @@ class LayoutFileTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.written = {layout.name: layouts.initialize(layout) for layout in layouts.LAYOUTS}
+        cls.written = {
+            layout.name: layouts.initialize(layout)
+            for layout in layouts.LAYOUTS
+            if not layout.kubernetes
+        }
 
     def test_each_layout_is_what_init_writes_now(self):
         for layout in layouts.LAYOUTS:
@@ -75,6 +80,8 @@ class LayoutFileTests(unittest.TestCase):
 
     def test_a_layout_differs_from_init_only_in_the_values_that_name_the_site(self):
         for layout in layouts.LAYOUTS:
+            if layout.kubernetes:
+                continue
             with self.subTest(layout=layout.name):
                 init = leaves(yaml.safe_load(self.written[layout.name].text))
                 shipped = leaves(layouts.document(layout))
@@ -101,6 +108,8 @@ class LayoutFileTests(unittest.TestCase):
 
     def test_every_value_init_could_not_derive_stays_a_placeholder(self):
         for layout in layouts.LAYOUTS:
+            if layout.kubernetes:
+                continue
             with self.subTest(layout=layout.name):
                 own = set(placeholders.paths(yaml.safe_load(self.written[layout.name].text)))
                 shipped = set(placeholders.paths(layouts.document(layout)))
@@ -111,6 +120,22 @@ class LayoutFileTests(unittest.TestCase):
             text = (layouts.DIRECTORY / layout.name / layouts.FLEET).read_text()
             with self.subTest(layout=layout.name):
                 self.assertEqual([fake for fake in layouts.FAKES if fake in text], [])
+
+    def test_a_kubernetes_layout_holds_only_what_the_controller_cannot_default(self):
+        for layout in layouts.KUBERNETES:
+            with self.subTest(layout=layout.name):
+                document = layouts.document(layout)
+                spec = document["spec"]
+                self.assertEqual(sorted(spec), ["engines", "slo"])
+                # The controller generates the Secrets, and the first discover pins the tree.
+                self.assertNotIn("controlTokenSecret", spec)
+                self.assertNotIn("apiKeySecret", spec["engines"])
+                self.assertNotIn("treeSha256", spec["engines"]["model"])
+                self.assertNotIn("nodeCount", spec["engines"])
+                self.assertEqual(
+                    set(placeholders.paths(document)) - {"metadata.namespace"},
+                    set(leaves(spec, "spec")),
+                )
 
     def test_discover_places_the_engines_as_each_layout_says(self):
         for layout in layouts.LAYOUTS:
@@ -155,13 +180,18 @@ class GettingStartedTests(unittest.TestCase):
     def page(self, layout: layouts.Layout) -> str:
         return (ROOT / "docs/deploy/getting-started" / f"{layout.page}.md").read_text()
 
-    def test_each_page_links_its_layout_after_init(self):
+    def test_each_page_links_its_layout_where_it_writes_the_fleet(self):
         for layout in layouts.LAYOUTS:
             with self.subTest(layout=layout.name):
                 text = self.page(layout)
                 # GitHub shows a directory under tree/ and a file under blob/.
                 kind = "tree" if layout.kubernetes else "blob"
                 link = text.find(REPOSITORY.format(kind) + layout.name)
+                if layout.kubernetes:
+                    # A Kubernetes fleet needs no init.
+                    self.assertGreater(link, text.index("## Writing the fleet"))
+                    self.assertNotIn("deploy init", text)
+                    continue
                 self.assertGreater(link, text.index("## Writing the fleet with init"))
                 self.assertLess(text.index("narwhal deploy init"), link)
 
@@ -179,7 +209,7 @@ class GettingStartedTests(unittest.TestCase):
                 self.assertNotIn("--set", install)
 
 
-class KubernetesLayoutTests(InitRig):
+class KubernetesLayoutTests(PlanRig):
     """Each Kubernetes layout, its placeholders set, against the stub cluster."""
 
     def test_each_layout_with_its_site_values_set_passes_plan(self):

@@ -845,9 +845,18 @@ def discovery_held(
 
 
 def gitops(cluster: Cluster, fleet: Fleet, summary: Summary) -> None:
-    """Apply the fleet with kubectl alone and wait until it is Ready up to access."""
+    """Apply the fleet with kubectl alone and wait until it is Ready up to access, with the
+    documented `kubectl wait --for=condition=Ready`."""
     generation = fleet.apply()
-    wait_for("the fleet to be Ready up to access", lambda: fleet.ready(generation), 180)
+    cluster.kubectl(
+        "wait",
+        "--for=condition=Ready",
+        f"narwhalfleet/{fleet_resource.NAME}",
+        "--timeout=180s",
+    )
+    # kubectl wait returns only for the Ready condition of the applied generation.
+    if not fleet.ready(generation):
+        raise Failure(f"kubectl wait returned before generation {generation} was Ready")
     printed = cluster.kubectl("get", "narwhalfleet", fleet_resource.NAME).strip()
     # The controller writes only status, so the applied spec has no drift.
     diff = subprocess.run(
@@ -869,6 +878,7 @@ def gitops(cluster: Cluster, fleet: Fleet, summary: Summary) -> None:
     summary.passed(
         "gitops-ready",
         generation=generation,
+        kubectl_wait=True,
         stages=(fleet.get().get("status") or {}).get("stages"),
         columns=printed.splitlines()[-1].split(),
         fleet_drift=False,
@@ -1059,6 +1069,34 @@ def stop(cluster: Cluster, fleet: Fleet, summary: Summary) -> None:
     summary.passed(
         "unstopped", discover_attempt=fleet.stage("discover").get("attempt"), access_reran=False
     )
+
+
+def generated_secrets(cluster: Cluster, uid: str, *, required: bool = True) -> list[str]:
+    """The Secrets the controller generated for the fleet `uid`: each Opaque, immutable, and
+    controlled by the fleet. With `required`, fail unless both exist."""
+    found = []
+    for secret in fleet_resource.GENERATED_SECRETS:
+        result = cluster.kubectl("get", "secret", secret["name"], "-o", "json", check=False)
+        if not result.strip():
+            if required:
+                raise Failure(f"the controller generated no Secret {secret['name']}")
+            continue
+        item = json.loads(result)
+        controllers = [
+            ref["uid"]
+            for ref in item["metadata"].get("ownerReferences") or []
+            if ref.get("controller")
+        ]
+        if controllers != [uid]:
+            if required:
+                raise Failure(f"the Secret {secret['name']} is controlled by {controllers}")
+            continue
+        if item.get("type") != "Opaque" or not item.get("immutable"):
+            raise Failure(f"the generated Secret {secret['name']} is not Opaque and immutable")
+        if secret["key"] not in (item.get("data") or {}):
+            raise Failure(f"the generated Secret {secret['name']} holds no {secret['key']}")
+        found.append(secret["name"])
+    return found
 
 
 def owned(cluster: Cluster, uid: str) -> dict[str, str]:
@@ -1387,52 +1425,41 @@ def layout_document(layout: reference_layouts.Layout, image: str, cluster: Clust
     template = json.loads(TEMPLATE.read_text())
     settings = {
         "metadata.namespace": NAMESPACE,
-        # The layouts name no spec.images: the fleet takes the chart's.
         "spec.engines.image": image,
         "spec.engines.model.name": template["model"]["served_name"],
-        "spec.engines.model.treeSha256": hashlib.sha256(layout.name.encode()).hexdigest(),
         "spec.engines.modelVolume.persistentVolumeClaim.claimName": FLEET_MODEL_CLAIM,
         "spec.engines.resources.gpu": GPU,
         "spec.engines.resources.rdma": RDMA,
-        "spec.engines.nodes[].fabricInterface": "eth0",
-        "spec.engines.nodes[].rdma.gidIndex": 0,
-        "spec.engines.nodes[].rdma.roceMode": "v2",
         "spec.slo.ttftS": "4",
         "spec.slo.tpotS": "0.1",
-        "NARWHAL_TRANSFER_NET_DEVICES": "hca0:1",
-        "NARWHAL_TRANSFER_DEVICES": '["/dev/infiniband/uverbs0"]',
-        **reference_layouts.machine_settings(layout, cluster.workers),
     }
     document: dict = reference_layouts.fill(reference_layouts.document(layout), settings)
-    document["spec"]["until"] = "discover"
+    spec = document["spec"]
+    spec["images"] = {"haproxy": HAPROXY_IMAGE, "host": image}
+    # The kind nodes' fake HCAs, which discover's probes cannot read.
+    spec["engines"]["launch"] = [
+        *spec["engines"].get("launch", []),
+        {"name": "NARWHAL_TRANSFER_NET_DEVICES", "value": "hca0:1"},
+        {"name": "NARWHAL_TRANSFER_DEVICES", "value": '["/dev/infiniband/uverbs0"]'},
+    ]
+    spec["until"] = "discover"
     return document
 
 
 def layouts(cluster: Cluster, image: str, summary: Summary) -> None:
     """Apply each Kubernetes reference layout as its page does, with kubectl alone, and follow
-    it as far as kind can: access passes on the layout's nodes, and discover starts one
+    it as far as kind can: the controller generates the fleet's Secrets, access takes every
+    node that offers a GPU, and discover derives the engines from them and starts one
     discovery Job for each node and an interface probe for each engine, which wait for the
-    model volume. Deleting it leaves its objects to garbage collection."""
+    model volume. Deleting it leaves its objects and Secrets to garbage collection."""
     for layout in reference_layouts.KUBERNETES:
         document = layout_document(layout, image, cluster)
-        spec = document["spec"]
-        # The engine key's Secret the layout names, sent on stdin; prepare made the control
-        # token's.
-        secret = spec["engines"]["apiKeySecret"]
-        cluster.apply(
-            {
-                "apiVersion": "v1",
-                "kind": "Secret",
-                "metadata": {"name": secret["name"]},
-                "type": "Opaque",
-                "stringData": {secret["key"]: secrets.token_hex(32)},
-            }
-        )
-        if spec["controlTokenSecret"] != CONTROL_SECRET:
-            raise Failure(f"{layout.name} names a control token Secret prepare did not make")
-        # The layout names no nodes: discover derives each engine's node from what the
-        # workers offer, as it does from the layout's own machines.
-        engine_nodes = [cluster.workers[m] for m in reference_layouts.engine_machines(layout)]
+        if "nodes" in document["spec"]["engines"]:
+            raise Failure(f"{layout.name} places its engines; discover derives them")
+        # The layout names no node: the workers that offer a GPU are the engine nodes.
+        engine_nodes = [
+            cluster.workers[machine] for machine in reference_layouts.engine_machines(layout)
+        ]
         offer(cluster, engine_nodes)
         path = cluster.work / f"{layout.name}.json"
         path.write_text(json.dumps(document))
@@ -1454,6 +1481,7 @@ def layouts(cluster: Cluster, image: str, summary: Summary) -> None:
         access = fleet.stage("access")
         if access.get("status") != "passed":
             raise Failure(f"{layout.name}: the run record holds access as {access}")
+        generated = generated_secrets(cluster, fleet.uid)
         before = owned(cluster, fleet.uid)
         cluster.kubectl(
             "delete", "narwhalfleet", fleet_resource.NAME, "--wait=true", "--timeout=60s"
@@ -1464,8 +1492,15 @@ def layouts(cluster: Cluster, image: str, summary: Summary) -> None:
             180,
             2,
         )
+        wait_for(
+            f"garbage collection of {layout.name}'s Secrets",
+            lambda uid=fleet.uid: not generated_secrets(cluster, uid, required=False),
+            180,
+            2,
+        )
         summary.passed(
             f"layout-{layout.name}",
+            generated_secrets=generated,
             engines=len(engine_nodes),
             nodes={node: engine_nodes.count(node) for node in sorted(set(engine_nodes))},
             jobs=sorted(f"{job['gate']}@{job['node']}" for job in jobs.values()),
