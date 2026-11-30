@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import functools
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -105,7 +106,18 @@ def require_live_process_start(run: Path, plan: dict, process_start: float) -> N
         )
 
 
-def hca_arguments(run: Path, plan: dict, engine: PodEngine | None = None) -> list[str]:
+def _unnamed(host: str) -> bool:
+    """Whether `host`, an address, is loopback or unspecified, which every host has."""
+    try:
+        address = ipaddress.ip_address(host.strip("[]"))
+    except ValueError:
+        return host in ("localhost", "")
+    return address.is_loopback or address.is_unspecified
+
+
+def hca_arguments(
+    run: Path, plan: dict, engine: PodEngine | None = None, host: str = ""
+) -> list[str]:
     """Return `--hca` when the plan sends KV through its one HCA port, even on its own host.
 
     UCX then has no shared-memory device and no GPU IPC, with `cuda_copy` on CUDA or
@@ -131,10 +143,14 @@ def hca_arguments(run: Path, plan: dict, engine: PodEngine | None = None) -> lis
         and len(devices) == 1
         and re.fullmatch(r"[A-Za-z0-9_.-]+:[1-9][0-9]{0,2}", devices[0])
     ):
-        if engine is None:
-            return ["--hca", devices[0]]
-        # Nodes can share a kernel, and with it a boot ID, so a pod's HCA names its node.
-        return ["--hca", devices[0], "--hca-host", engine.identity.node]
+        # Hosts can share a kernel, and with it a boot ID, such as containers on one machine,
+        # so the HCA names its host: a pod's node, or the address an SSH host's sidecar binds,
+        # which engines on one host share. A loopback or wildcard address names no host.
+        if engine is not None:
+            return ["--hca", devices[0], "--hca-host", engine.identity.node]
+        if host and not _unnamed(host):
+            return ["--hca", devices[0], "--hca-host", host]
+        return ["--hca", devices[0]]
     return []
 
 
@@ -386,7 +402,9 @@ def serve(run: Path, pod_evidence: Path | None = None) -> int:
         arguments += process
     # The sidecar reads the engine with the launch's key, as the readiness and capture reads do.
     return attest_main(
-        arguments + residency_arguments(plan, checked) + hca_arguments(run, plan, pod_engine),
+        arguments
+        + residency_arguments(plan, checked)
+        + hca_arguments(run, plan, pod_engine, "" if pod_engine else host),
         engine_headers=launch_headers(run, plan) or {},
         evidence=evidence,
     )

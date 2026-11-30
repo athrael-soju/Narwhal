@@ -270,7 +270,7 @@ class AttestationContractTests(unittest.TestCase):
         )
 
     def test_sidecar_publishes_the_hca_only_for_a_plan_that_sends_kv_through_it(self):
-        def arguments(env: str, backend: str = "container") -> list[str]:
+        def arguments(env: str, backend: str = "container", host: str = "") -> list[str]:
             with tempfile.TemporaryDirectory() as folder:
                 run = Path(folder)
                 name = "engine.env" if backend == "native" else "container.env"
@@ -279,9 +279,15 @@ class AttestationContractTests(unittest.TestCase):
                     "backend": backend,
                     "env_sha256": hashlib.sha256((run / name).read_bytes()).hexdigest(),
                 }
-                return hca_arguments(run, plan)
+                return hca_arguments(run, plan, host=host)
 
         self.assertEqual(arguments(HCA_ENV), ["--hca", "mlx5_0:1"])
+        # An SSH host's address names its HCA's host, since hosts can share a kernel's boot ID.
+        self.assertEqual(
+            arguments(HCA_ENV, host="10.0.0.2"), ["--hca", "mlx5_0:1", "--hca-host", "10.0.0.2"]
+        )
+        for unnamed in ("127.0.0.1", "0.0.0.0", "::", "[::1]", "localhost"):
+            self.assertEqual(arguments(HCA_ENV, host=unnamed), ["--hca", "mlx5_0:1"], unnamed)
         self.assertEqual(arguments(HCA_ENV, "native"), ["--hca", "mlx5_0:1"])
         rocm = HCA_ENV.replace("cuda_copy", "rocm_copy")
         self.assertEqual(arguments(rocm), ["--hca", "mlx5_0:1"])
