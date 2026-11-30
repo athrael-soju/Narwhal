@@ -106,7 +106,7 @@ umask 077
 printf 'routerToken: %s\n' "$(python -c 'import secrets; print(secrets.token_hex(32))')" > narwhal-fleet-secrets.yaml
 ```
 
-`narwhal deploy` refuses a secrets file that is not a regular file you own, or that other users can read or write. It also takes `engineKey`, the engine API key, `modelToken`, the access token of a private `spec.engines.model.fetch` source, and `sshPasswords`, a map from a host's name to its SSH password. Without a password, a host's connection uses a key or the SSH agent. No secret goes in the fleet file.
+`narwhal deploy` refuses a secrets file that is not a regular file you own, or that other users can read or write. A secrets file that is not valid YAML is refused with the line of the error, and no message shows a value from the file. It also takes `engineKey`, the engine API key, as long as the control token, `modelToken`, the access token of a private `spec.engines.model.fetch` source, and `sshPasswords`, a map from a host's name to its SSH password. Without a password, a host's connection uses a key or the SSH agent. No secret goes in the fleet file.
 
 Engine `n`, counted from 1, takes engine port `8000+n`, attestation port `9000+n`, side-channel port `5600+n` and the UCX TCP ports from `20000+100(n-1)`, so engines on one host never share a port. Set `spec.engines.ports`, or `ports` in an entry of `nodes`, to choose others. The fabric workload, profiling and calibration take the defaults the reference lists; the file above changes only the calibration lengths, for a live context of 16,384 tokens.
 

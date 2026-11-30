@@ -20,6 +20,8 @@ A router pair elects its primary through a [witness](../operate/01-Start-Routers
 
 A fleet without `spec.ssh.standby` runs one router instead, with no router failover, as `init` writes it by default. `witness-start` and `load-balancer` do not run. `router-start` starts the router at `spec.ssh.router.url` without `--standby-of`, `--lease-url` or `--first-start-primary`, waits for it to control the fleet and measures its overhead as below. Monitoring scrapes that router and reads its targets from it.
 
+When the fleet file moves the witness, the load balancer or a router to another host, the next `run` stops it on the earlier host before it starts it on the new one, and `status` leaves out what the earlier host recorded once that is gone. `run` reaches only the hosts in `spec.ssh.hosts`, so move a role and run before you remove its earlier host from the list.
+
 ## Starting the lease witness
 
 `witness-start` starts [`narwhal-witness`](../cli/Witness.md) on `spec.ssh.lease.witnessHost`, or on the load balancer's host when that is unset, as the container `narwhal-<run-id>-witness`, which Docker restarts on failure. It runs from the deployment directory with the witness's role environment, which holds only `NARWHAL_ROUTER_TOKEN`:

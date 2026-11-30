@@ -74,7 +74,7 @@ sshPasswords:
   host-a: <SSH password of host-a>
 ```
 
-`routerToken` is required. `engineKey` sets the engine API key, `modelToken` the access token of a private `spec.engines.model.fetch` source, and `sshPasswords` a password for each host by name; a host without one uses a key or the SSH agent. [Deployment inputs](../configuration/04-Deployment-Inputs.md) explains how the SSH target uses each field.
+`routerToken` is required. `engineKey` sets the engine API key, at least as long as the control token, `modelToken` the access token of a private `spec.engines.model.fetch` source, and `sshPasswords` a password for each host by name; a host without one uses a key or the SSH agent. [Deployment inputs](../configuration/04-Deployment-Inputs.md) explains how the SSH target uses each field.
 
 ## On Kubernetes
 
