@@ -2740,6 +2740,74 @@ class DerivedTopologyTests(KubernetesTest):
             [(e["machine"], e["gpu_ids"]) for e in engines], [("gpu-a", "0"), ("gpu-a", "1")]
         )
 
+    def test_a_node_that_left_the_cluster_is_left_out_once_discover_runs_again(self):
+        # `access` took its inventory once, so a discover rerun after a node was replaced or
+        # deleted ran a Job pinned to the gone node at every pass, and never recovered.
+        self.without_nodes()
+        code, result = self.deploy("run", "--until", "discover")
+        self.assertEqual(code, 0, result)
+        self.rig.store.remove(cluster_kinds.NODE, None, "gpu-c")
+        jobs = len(self.rig.jobs)
+        with patch.object(kubernetes_target.provenance, "source_digest", return_value="9" * 64):
+            code, result = self.deploy("run", "--until", "discover")
+            self.assertNotEqual(code, 0, result)
+            message = json.dumps(result)
+            self.assertIn("discover cannot run: node gpu-c is gone from the cluster", message)
+            self.assertIn("takes the Ready GPU nodes the cluster has now", message)
+            # It started no Job, and recorded the stale inventory for the next pass.
+            self.assertEqual(len(self.rig.jobs), jobs)
+            self.assertEqual(self.record()["stages"]["discover"]["status"], "interrupted")
+            stale = json.loads((self.run / kubernetes_target.STALE_INVENTORY_FILE).read_text())
+            self.assertEqual(stale, {"access": "stages/access/attempt-1", "gone": ["gpu-c"]})
+            code, result = self.deploy("run", "--until", "discover")
+            self.assertEqual(code, 0, result)
+            self.assertEqual(self.record()["stages"]["access"]["attempt"], 2)
+            inventory = json.loads(self.record_file("access", "access.json"))["inventory"]
+            self.assertEqual([entry["node"] for entry in inventory], ["gpu-a", "gpu-b"])
+            self.assertEqual(
+                sorted({e["machine"] for e in self.topology()["engines"]}), ["gpu-a", "gpu-b"]
+            )
+            # The record of the stale inventory reruns access once, not at every pass.
+            code, result = self.deploy("run", "--until", "discover")
+            self.assertEqual(code, 0, result)
+            self.assertEqual(result["data"]["ran"], [])
+            self.assertEqual(self.record()["stages"]["access"]["attempt"], 2)
+
+    def taint(self, name: str, **taint: str) -> None:
+        found = copy.deepcopy(self.rig.store.get(cluster_kinds.NODE, None, name))
+        found.setdefault("spec", {})["taints"] = [taint]
+        self.rig.store.put(found)
+
+    def test_a_tainted_gpu_node_runs_no_engine_of_a_fleet_that_names_no_nodes(self):
+        self.taint("gpu-c", key="dedicated", value="training", effect="NoSchedule")
+        self.without_nodes()
+        code, result = self.deploy("run", "--until", "discover")
+        self.assertEqual(code, 0, result)
+        inventory = json.loads(self.record_file("access", "access.json"))["inventory"]
+        self.assertEqual([entry["node"] for entry in inventory], ["gpu-a", "gpu-b"])
+        # No discovery or probe Job ran on the node the admin keeps workloads off.
+        self.assertEqual(
+            sorted({job["entry"].get("node") for job in self.rig.jobs.values()} - {None}),
+            ["gpu-a", "gpu-b"],
+        )
+
+    def test_a_named_node_with_a_taint_fails_access_and_names_it(self):
+        self.taint("gpu-b", key="dedicated", value="training", effect="NoSchedule")
+        code, result = self.deploy("run", "--until", "discover")
+        self.assertEqual(code, 1, result)
+        self.assertEqual(self.record()["stages"]["access"]["status"], "failed")
+        self.assertIn(
+            "node gpu-b of engine-2 carries the taint dedicated=training:NoSchedule, which the "
+            "engine pods do not tolerate: remove the taint, or place engine-2 on another node",
+            result["errors"][0]["message"],
+        )
+        self.assertEqual(self.entries("discovery"), [])
+
+    def test_a_condition_taint_on_a_named_node_is_left_to_the_stages_that_wait_for_it(self):
+        self.taint("gpu-b", key="node.kubernetes.io/unreachable", effect="NoSchedule")
+        code, result = self.deploy("run", "--until", "access")
+        self.assertEqual(code, 0, result)
+
     def test_a_node_selector_takes_the_gpu_nodes_with_its_labels(self):
         for name in ("gpu-b", "gpu-c", "cpu-a"):
             self.label(name, pool="serving")
@@ -3004,6 +3072,103 @@ class DiscoveryFailureTests(KubernetesTest):
         code, result = self.deploy("run")
         self.assertEqual(code, 1, result)
         self.assertNotIn(kubernetes_target.ENGINES_STOPPED, result["errors"][0]["message"])
+
+    def set_ready(self, name: str, status: str) -> None:
+        node = copy.deepcopy(self.rig.store.get(cluster_kinds.NODE, None, name))
+        node["status"]["conditions"] = [
+            {"type": "Ready", "status": status, "lastTransitionTime": "2026-11-28T20:28:33Z"}
+        ]
+        self.rig.store.put(node)
+
+    def stopped_markers(self) -> list[Path]:
+        return sorted(self.run.glob(f"stages/discover/*/{kubernetes_target.ENGINES_STOPPED_FILE}"))
+
+    def test_a_node_that_is_not_ready_stops_no_engine(self):
+        # discover deleted the engine StatefulSet first, then could not run its Job on the
+        # lost node, so a node loss the fleet tolerated became an outage at the next upgrade.
+        code, result = self.upgrade(lambda: self.set_ready("gpu-b", "Unknown"))
+        self.assertNotEqual(code, 0, result)
+        message = json.dumps(result)
+        self.assertIn(
+            "discover cannot run: node gpu-b is Ready Unknown since 2026-11-28T20:28:33Z", message
+        )
+        self.assertIn("delete its Node object once you know the node is off", message)
+        self.assertIn("take its engines out of spec.engines.nodes", message)
+        self.assertEqual(self.record()["stages"]["discover"]["status"], "interrupted")
+        self.assertNotIn("StatefulSet", {d.kind for d in self.rig.store.deletes})
+        self.assertEqual(len(self.discovery_jobs()), 2)
+        self.assertEqual(self.stopped_markers(), [])
+        self.assertTrue(self.serving())
+        self.assertIsNone(kubernetes_target.engines_stopped_at(self.run))
+        # Once the node is Ready again, the next pass runs discover and starts the engines.
+        self.set_ready("gpu-b", "True")
+        with patch.object(kubernetes_target.provenance, "source_digest", return_value="9" * 64):
+            code, result = self.deploy("run")
+        self.assertEqual(code, 0, result)
+        self.assertIn("StatefulSet", {d.kind for d in self.rig.store.deletes})
+        self.assertEqual(len(self.stopped_markers()), 1)
+        self.assertIsNotNone(kubernetes_target.engines_stopped_at(self.run))
+
+    def test_a_lost_node_that_still_holds_an_engine_pod_holds_discover(self):
+        # An edit that takes a lost node out of the fleet leaves its engine pod Terminating
+        # there, so the stop of the engines would wait for it and fail with every engine gone.
+        self.assertEqual(self.deploy("run")[0], 0)
+        deployment = self.deployment()
+        cluster = deployment.cluster()
+        deployment._nodes_hold(cluster, ["gpu-a"])
+        self.set_ready("gpu-b", "Unknown")
+        with self.assertRaisesRegex(
+            kubernetes_target.NodeLost,
+            "discover cannot run: node gpu-b is Ready Unknown since 2026-11-28T20:28:33Z and "
+            "holds the engine pod engine-2. .* delete its Node object once you know the node "
+            "is off, and take its engines out of spec.engines.nodes",
+        ):
+            deployment._nodes_hold(cluster, ["gpu-a"])
+        # A node whose object is gone takes its pods with it, and holds nothing.
+        self.rig.store.remove(cluster_kinds.NODE, None, "gpu-b")
+        deployment._nodes_hold(cluster, ["gpu-a"])
+
+    def test_a_named_node_that_is_gone_fails_access_and_stops_no_engine(self):
+        code, result = self.upgrade(
+            lambda: self.rig.store.remove(cluster_kinds.NODE, None, "gpu-b")
+        )
+        self.assertNotEqual(code, 0, result)
+        message = json.dumps(result)
+        self.assertIn("discover cannot run: node gpu-b is gone from the cluster", message)
+        self.assertIn("fails until spec.engines.nodes names only nodes the cluster has", message)
+        self.assertNotIn("StatefulSet", {d.kind for d in self.rig.store.deletes})
+        self.assertEqual(self.stopped_markers(), [])
+        with patch.object(kubernetes_target.provenance, "source_digest", return_value="9" * 64):
+            code, result = self.deploy("run")
+        self.assertEqual(code, 1, result)
+        self.assertEqual(self.record()["stages"]["access"]["status"], "failed")
+        self.assertIn(
+            "the cluster has no node gpu-b for engine-2: take engine-2 out of "
+            "spec.engines.nodes, or bring the node back",
+            result["errors"][0]["message"],
+        )
+        self.assertNotIn("StatefulSet", {d.kind for d in self.rig.store.deletes})
+
+    def test_engine_pods_that_outlast_the_wait_still_say_the_fleet_is_down(self):
+        # The marker was written only after the wait for the pods, so a pod that a node lost
+        # during the stop kept Terminating left a fleet without engines reporting that it served.
+        stop = kubernetes_target.KubernetesDeployment.stop_engines
+
+        def lose_a_node_then_stop(deployment, cluster, stopped=None):
+            self.set_ready("gpu-b", "Unknown")
+            return stop(deployment, cluster, stopped)
+
+        patched = patch.object(
+            kubernetes_target.KubernetesDeployment, "stop_engines", lose_a_node_then_stop
+        )
+        self.addCleanup(patched.stop)
+        code, result = self.upgrade(patched.start)
+        self.assertNotEqual(code, 0, result)
+        message = result["errors"][0]["message"]
+        self.assertIn("the engine pods was not deleted within", message)
+        self.assertTrue(message.endswith(kubernetes_target.ENGINES_STOPPED), message)
+        self.assertEqual(len(self.stopped_markers()), 1)
+        self.assertFalse(self.serving())
 
 
 class ForeignWorkloadTests(KubernetesTest):

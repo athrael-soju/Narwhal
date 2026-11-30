@@ -828,6 +828,12 @@ def refused(release: str, namespace: str = "example") -> dict[str, Case]:
     cases["an engine pod made with a checked launch"] = Case(
         checked.document, CHECKED, checked.user
     )
+    # The same holds for the sidecar's port, which the cluster's Prometheus scrapes on the node.
+    ported = made_by(_pod("engine-p", objects.ENGINE, _plain()), "StatefulSet", "engine")
+    ported.document["metadata"]["annotations"] = {ATTESTATION_PORT_ANNOTATION: "22"}
+    cases["an engine pod made with an attestation port"] = Case(
+        ported.document, ATTESTATION_PORT, ported.user
+    )
     annotated = _pod("apparmor", None, _plain())
     annotated["metadata"]["annotations"] = {
         "container.apparmor.security.beta.kubernetes.io/main": "unconfined"
@@ -940,6 +946,8 @@ def forged(release: str) -> dict[str, Case]:
 
 CHECKED_ANNOTATION = "narwhal.example.com/checked-launch"
 CHECKED = f"sets an engine pod's {CHECKED_ANNOTATION} annotation"
+ATTESTATION_PORT_ANNOTATION = "narwhal.example.com/attestation-port"
+ATTESTATION_PORT = f"sets an engine pod's {ATTESTATION_PORT_ANNOTATION} annotation"
 ACCOUNT = "run as the controller's ServiceAccount"
 ROUTER_ACCOUNT = "run as the routers' ServiceAccount"
 STATE = "mount the state claim"

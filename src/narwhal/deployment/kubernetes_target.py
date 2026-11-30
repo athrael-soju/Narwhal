@@ -164,7 +164,7 @@ from .runner import (
     Unobserved,
     check_directory,
 )
-from .topology import SERVING_ENGINES, node_not_ready
+from .topology import GONE, SERVING_ENGINES, node_not_ready
 
 TARGET = "kubernetes"
 LAST_STAGE = "router-start"
@@ -357,6 +357,8 @@ SPEC_ANNOTATION = fleet_resource.qualified("spec-sha256")
 # The time functions the deployment waits with.
 _sleep: Callable[[float], None] = time.sleep
 _clock: Callable[[], float] = time.monotonic
+# The time of day a marker records, to compare with the run record's own times.
+_wall: Callable[[], float] = time.time
 
 
 # A failed request to the cluster: the API's own errors, or a kubectl that failed.
@@ -385,6 +387,10 @@ class NodeLost(Interrupted):
 # What a failed `discover` adds once it stopped the engines.
 ENGINES_STOPPED = "engines stopped for discovery; the fleet is not serving"
 ENGINES_STOPPED_FILE = "engines-stopped.json"
+# In the run directory: the `access` attempt whose node inventory `discover` found stale,
+# because a node of it is gone from the cluster. It joins the `cluster` input, so the next
+# pass runs `access` again and takes the nodes the cluster holds now.
+STALE_INVENTORY_FILE = "stale-inventory.json"
 # The topology discover derived, under its attempt's config directory: each variable the fleet
 # leaves to discover, such as an engine's node, GPU IDs, ports, interface and RDMA port.
 TOPOLOGY_ENV = "topology.env"
@@ -392,6 +398,30 @@ TOPOLOGY_ENV = "topology.env"
 # run directory, and the source its topology gives the pinned value.
 TREE_PIN_FILE = "model-tree.json"
 PINNED_TREE = "the tree the first discover found on every engine node"
+
+
+def engines_stopped_at(directory: Path) -> float | None:
+    """When a `discover` attempt of the run directory last stopped the fleet's engines, in
+    seconds since the epoch as the run record counts them, or None when none did."""
+    found = []
+    for marker in (directory / "stages" / "discover").glob(f"attempt-*/{ENGINES_STOPPED_FILE}"):
+        try:
+            wall = _json(marker).get("wall")
+            # A marker from before it recorded the time of day has its file's own.
+            found.append(float(wall) if wall is not None else marker.stat().st_mtime)
+        except (OSError, ValueError, TypeError, AttributeError):
+            continue
+    return max(found, default=None)
+
+
+def stale_inventory(directory: Path) -> dict[str, Any] | None:
+    """What `discover` last recorded of a stale node inventory in the run directory: the
+    `access` attempt that took it and the nodes gone since, or None."""
+    try:
+        found = _json(directory / STALE_INVENTORY_FILE)
+    except (OSError, ValueError):
+        return None
+    return found if isinstance(found, dict) else None
 
 
 class EnginesStopped(remote.StepFailed):
@@ -2111,7 +2141,7 @@ class KeyedRunner(Runner):
         recorded = deployment.recorded_credential() or {}
         held = {"control_hmac", *(["hmac"] if api_key_secret(deployment.env) else [])}
         observe = deployment.key_check or not held <= set(recorded)
-        keyed = deployment.keyed(inputs, observe=observe)
+        keyed = deployment.located(deployment.keyed(inputs, observe=observe))
         return super().run(keyed, until=until, stop=stop, reuse_from=reuse_from)
 
     def plan(
@@ -2121,7 +2151,7 @@ class KeyedRunner(Runner):
         until: str | None = None,
         reuse_from: Path | None = None,
     ) -> RunResult:
-        keyed = self.deployment.keyed(inputs, observe=False)
+        keyed = self.deployment.located(self.deployment.keyed(inputs, observe=False))
         return super().plan(keyed, until=until, reuse_from=reuse_from)
 
 
@@ -2333,6 +2363,19 @@ class KubernetesDeployment:
                     {"reference": reference.digest, "key_hmac_sha256": digests[reported]},
                     reference.source,
                 )
+        return found
+
+    def located(self, inputs: Mapping[str, Input]) -> dict[str, Input]:
+        """`inputs` with the stale node inventory `discover` recorded added to `cluster`, so
+        `access` runs again once and takes the nodes the cluster holds now. A run directory
+        without that record keeps its `cluster` input as it was."""
+        found = dict(inputs)
+        stale = stale_inventory(self.directory)
+        if stale is not None and "cluster" in found:
+            reference = found["cluster"]
+            found["cluster"] = Input.value(
+                {"reference": reference.digest, "stale_inventory": stale}, reference.source
+            )
         return found
 
     def _fleet_holds(self) -> bool:
@@ -2966,7 +3009,7 @@ class KubernetesDeployment:
                     self.remove(cluster, CONFIG_MAP, name)
                 raise NodeLost(
                     f"Job {name} cannot run: node {gate.node} {why}; the controller tries again "
-                    "once the node is Ready"
+                    + ("at the next pass" if why == GONE else "once the node is Ready")
                 )
             if self.clock() > deadline:
                 raise GateFailed(
@@ -3089,7 +3132,10 @@ class KubernetesDeployment:
         for role, name in named.items():
             node = cluster.get(NODE, name)
             if node is None:
-                problems.append(f"the cluster has no node {name} for {role}")
+                problems.append(
+                    f"the cluster has no node {name} for {role}: take {role} out of "
+                    "spec.engines.nodes, or bring the node back"
+                )
                 continue
             allocatable = node.get("status", {}).get("allocatable", {})
             nodes[role] = {"node": name, "allocatable": allocatable}
@@ -3102,6 +3148,18 @@ class KubernetesDeployment:
                 problems.append(f"node {name} of {role} offers no {resource}")
             if rdma and not str(allocatable.get(rdma, "0")).strip("0"):
                 problems.append(f"node {name} of {role} offers no {rdma}")
+            # A taint Kubernetes sets for a node's condition passes, or the node is lost and
+            # the stages that run there wait for it.
+            taints = [
+                taint
+                for taint in topology.untolerated(node, [resource, rdma])
+                if not taint.startswith(topology.CONDITION_TAINTS)
+            ]
+            if taints:
+                problems.append(
+                    f"node {name} of {role} {topology.tainted(taints)}: remove the "
+                    f"{'taint' if len(taints) == 1 else 'taints'}, or place {role} on another node"
+                )
         if not named:
             # The inventory discover derives the engines from: every Ready, schedulable node
             # that offers the GPU resource and matches the selector, or the first of them.
@@ -3293,11 +3351,14 @@ class KubernetesDeployment:
         )
         return inspect_gate, interfaces, selected
 
-    def stop_engines(self, cluster: Cluster) -> bool:
+    def stop_engines(self, cluster: Cluster, stopped: Callable[[], None] | None = None) -> bool:
         """Delete the engine StatefulSet and wait for its pods to go; return whether any ran.
         Discovery's Jobs take every GPU of their nodes, which running engine pods hold, so
         `discover` stops the engines first, as `engine-inspect` does on SSH hosts. Every later
-        stage reruns after `discover`, and `install` and `engine-start` start them again."""
+        stage reruns after `discover`, and `install` and `engine-start` start them again.
+
+        `stopped` runs once the StatefulSet is deleted, before the wait for its pods, so a
+        wait that fails still leaves the record that the engines no longer serve."""
         component = {kubernetes_objects.COMPONENT_LABEL: kubernetes_objects.ENGINE}
         pods = {
             pod["metadata"]["uid"]
@@ -3315,6 +3376,8 @@ class KubernetesDeployment:
         # The garbage collector deletes the pods with their StatefulSet.
         for name in sets:
             self.remove(cluster, STATEFUL_SET, name)
+        if stopped is not None:
+            stopped()
         self._wait_gone(
             "the engine pods",
             lambda: any(pod["metadata"].get("uid") in pods for pod in cluster.list(POD, component)),
@@ -3328,7 +3391,11 @@ class KubernetesDeployment:
         if not any(path.is_file() for path in attempts):
             return False
         component = {kubernetes_objects.COMPONENT_LABEL: kubernetes_objects.ENGINE}
-        return not any(self.controls(cluster, pod) for pod in cluster.list(POD, component))
+        # A pod that is being deleted serves nothing, even while a lost node keeps it listed.
+        return not any(
+            self.controls(cluster, pod) and not pod["metadata"].get("deletionTimestamp")
+            for pod in cluster.list(POD, component)
+        )
 
     def discover(self, context: StageContext) -> Outcome:
         cluster = self.cluster(context)
@@ -3344,6 +3411,58 @@ class KubernetesDeployment:
             if not down:
                 raise
             raise EnginesStopped(error) from error
+
+    def _nodes_hold(self, cluster: Cluster, nodes: Sequence[str]) -> None:
+        """Raise `NodeLost` unless every node `discover` inspects is in the cluster and Ready.
+
+        `discover` runs a Job on each engine node and stops the fleet's engines first. With a
+        node that is not Ready it could not finish, so it stops nothing and the engines on
+        the other nodes keep serving until the node returns. The same holds for a lost node
+        that still holds one of the fleet's engine pods. A node that is gone from the
+        cluster makes the inventory `access` took stale: the record of that reruns `access`
+        at the next pass, which takes the nodes the cluster holds now, or fails for a node
+        the fleet names."""
+        found = {name: cluster.get(NODE, name) for name in nodes}
+        gone = sorted(name for name, node in found.items() if node is None)
+        named = bool(engine_nodes(self.env))
+        if gone:
+            access = self.recorded("access").relative_to(self.directory).as_posix()
+            _private(self.directory / STALE_INVENTORY_FILE, {"access": access, "gone": gone})
+            one = len(gone) == 1
+            raise NodeLost(
+                f"discover cannot run: {'node' if one else 'nodes'} {', '.join(gone)} "
+                f"{'is' if one else 'are'} gone from the cluster. It stopped no engine, and "
+                "the next pass runs access again, which "
+                + (
+                    "fails until spec.engines.nodes names only nodes the cluster has"
+                    if named
+                    else "takes the Ready GPU nodes the cluster has now"
+                )
+            )
+        lost = {name: why for name, node in found.items() if (why := node_not_ready(node))}
+        # An engine pod on a lost node stays Terminating until the node returns or its Node
+        # object is deleted, so the stop could not finish: such a node holds discover too,
+        # even once the fleet no longer places an engine there.
+        component = {kubernetes_objects.COMPONENT_LABEL: kubernetes_objects.ENGINE}
+        for pod in cluster.list(POD, component):
+            name = (pod.get("spec") or {}).get("nodeName")
+            if not name or name in found or name in lost or not self.controls(cluster, pod):
+                continue
+            node = cluster.get(NODE, name)
+            if node is not None and (why := node_not_ready(node)):
+                lost[name] = f"{why} and holds the engine pod {pod['metadata']['name']}"
+        if lost:
+            leave = "delete its Node object once you know the node is off"
+            if named:
+                leave += ", and take its engines out of spec.engines.nodes"
+            raise NodeLost(
+                "discover cannot run: "
+                + "; ".join(f"node {name} {why}" for name, why in sorted(lost.items()))
+                + ". It inspects every engine node and stops the fleet's engines to do it, and "
+                "an engine pod on a lost node cannot be deleted, so it stopped none, and the "
+                "controller tries again once every node is Ready. For a node that will not "
+                f"return, {leave}"
+            )
 
     def gpu_resource(self) -> str:
         """The GPU resource the engine pods request: the fleet's, or the one the nodes offered
@@ -3451,9 +3570,15 @@ class KubernetesDeployment:
         def stop() -> None:
             # Only once every Job is built: a fleet whose Jobs cannot be built keeps serving.
             marker = context.directory / ENGINES_STOPPED_FILE
-            if self.stop_engines(cluster) and not marker.exists():
-                _private(marker, {"at": self.clock()})
 
+            def stopped() -> None:
+                if not marker.exists():
+                    _private(marker, {"at": self.clock(), "wall": _wall()})
+
+            self.stop_engines(cluster, stopped)
+
+        # Nothing that serves is stopped for an inspection that cannot finish.
+        self._nodes_hold(cluster, list(by_node))
         finished = self._discovery_jobs(context, cluster, gates, stop)
         results: dict[str, tuple[GateResult, GateResult]] = {}
         at = 0

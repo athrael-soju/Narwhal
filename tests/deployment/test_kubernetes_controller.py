@@ -498,6 +498,101 @@ class ReconcileTests(ControllerTest):
         for edge in EDGES:
             self.assertEqual(self.rig.calls[f"observe[{edge}]"], observed[edge] + 1)
 
+    def engine_pods(self) -> list[str]:
+        """Each engine pod that is not being deleted."""
+        return sorted(
+            pod["metadata"]["name"]
+            for pod in self.store.live(POD, NAMESPACE)
+            if pod["metadata"]["name"].startswith("engine-")
+            and not pod["metadata"].get("deletionTimestamp")
+        )
+
+    def test_a_new_release_while_a_node_is_lost_keeps_the_engines_serving(self):
+        # discover deleted the engine StatefulSet, then could not finish while the node was
+        # lost: the engines on the Ready node were gone, the fleet stalled, and the status
+        # still said it served.
+        controller = self.ready()
+        self.set_ready("gpu-b", "Unknown")
+        self.resync(controller)
+        with patch.object(kubernetes_target.provenance, "source_digest", return_value="9" * 64):
+            for _ in range(2):
+                self.resync(controller)
+                self.assertEqual(self.engine_pods(), ["engine-1", "engine-2"])
+                self.assertEqual(self.record()["stages"]["discover"]["status"], "interrupted")
+                reconciling = self.condition(fleet_resource.RECONCILING)
+                self.assertEqual(
+                    (reconciling["status"], reconciling["reason"]), ("True", "Retrying")
+                )
+                self.assertIn(
+                    "discover cannot run: node gpu-b is Ready Unknown", reconciling["message"]
+                )
+                self.assertEqual(self.condition(fleet_resource.STALLED)["status"], "False")
+                status = self.status()
+                self.assertTrue(status["serving"])
+                self.assertEqual(status["engines"], "1/2")
+            # The node returns: the next pass runs the new release through.
+            self.set_ready("gpu-b", "True")
+            self.resync(controller)
+        self.assertEqual(self.condition(fleet_resource.READY)["status"], "True", self.status())
+        self.assertEqual(self.status()["engines"], "2/2")
+        self.assertTrue(self.status()["serving"])
+
+    def test_a_deleted_node_of_a_fleet_that_names_it_stalls_at_access_with_the_engines_up(self):
+        controller = self.ready()
+        self.store.remove(NODE, None, "gpu-b")
+        self.resync(controller)
+        with patch.object(kubernetes_target.provenance, "source_digest", return_value="9" * 64):
+            self.resync(controller)
+            self.assertEqual(self.record()["stages"]["discover"]["status"], "interrupted")
+            self.assertIn(
+                "discover cannot run: node gpu-b is gone from the cluster",
+                self.condition(fleet_resource.RECONCILING)["message"],
+            )
+            self.resync(controller)
+        stalled = self.condition(fleet_resource.STALLED)
+        self.assertEqual((stalled["status"], stalled["reason"]), ("True", "StageFailed"))
+        self.assertIn(
+            "the cluster has no node gpu-b for engine-2: take engine-2 out of "
+            "spec.engines.nodes, or bring the node back",
+            stalled["message"],
+        )
+        self.assertEqual(self.record()["stages"]["access"]["attempt"], 2)
+        # No engine was stopped for a discover that could not run.
+        self.assertIn("engine-1", self.engine_pods())
+        self.assertTrue(self.status()["serving"])
+
+    def test_the_status_says_nothing_serves_from_discover_s_stop_until_the_routers_start(self):
+        # A rerun kept the earlier pass's router-start and engine-check entries passed, so
+        # the status said the fleet served with every engine while discover had deleted them.
+        controller = self.ready()
+        seen: list[tuple[str, bool, str, tuple[str, ...]]] = []
+        publish = kubernetes_controller.Controller._publish_now
+
+        def published(inner, *args, **kwargs):
+            publish(inner, *args, **kwargs)
+            status = self.status()
+            row = (status["stage"], status["serving"], status["engines"], tuple(self.engine_pods()))
+            if not seen or seen[-1] != row:
+                seen.append(row)
+
+        with (
+            patch.object(kubernetes_controller.Controller, "_publish_now", published),
+            patch.object(kubernetes_target.provenance, "source_digest", return_value="9" * 64),
+        ):
+            self.resync(controller)
+        stages = [row[0] for row in seen]
+        stopped = next(at for at, row in enumerate(seen) if not row[3])
+        self.assertEqual(seen[stopped][0], "discover")
+        # Before the stop the fleet serves; from it until router-start passes it does not.
+        self.assertTrue(all(row[1] for row in seen[:stopped]), seen)
+        self.assertEqual([row for row in seen[stopped:-1] if row[1]], [], seen)
+        self.assertEqual(seen[stopped][2], "0/2")
+        # The count follows the engines of this pass: none until engine-check passes them.
+        before_check = [row for row in seen[stopped:] if row[0] in ("discover", "engine-start")]
+        self.assertEqual({row[2] for row in before_check}, {"0/2"}, seen)
+        self.assertIn("router-start", stages)
+        self.assertEqual(seen[-1], ("router-start", True, "2/2", ("engine-1", "engine-2")))
+
     def hold(self, engines: dict[str, str], epoch_offset: int = 0) -> None:
         """Write the engines the routers' Lease holder keeps out, as the holder's renewal
         writes them."""
@@ -1717,9 +1812,27 @@ class ReleaseImageTests(ControllerTest):
                     },
                 )
 
-    def test_the_controller_refuses_a_malformed_release_manifest_at_start(self):
-        with self.assertRaisesRegex(ValueError, "releaseManifest: the release manifest is not"):
-            Settings.of({**self.rig.settings, "admissionPolicy": POLICY, "releaseManifest": "{"})
+    def test_a_malformed_release_manifest_refuses_only_the_fleets_that_pin_a_release(self):
+        # The controller refused to start on it, so a truncated file, or a manifest kept from
+        # a release with another schema, took reconciliation away from every fleet.
+        values = {**self.rig.settings, "admissionPolicy": POLICY, "releaseManifest": "{"}
+        with self.assertLogs("narwhal.kubernetes_controller", "WARNING") as logged:
+            self.settings = Settings.of(values)
+        [line] = [record.getMessage() for record in logged.records]
+        self.assertIn("releaseManifest: the release manifest is not", line)
+        self.assertIn("a fleet that sets spec.release is refused", line)
+        # A fleet that pins no release reconciles as before.
+        controller = self.ready()
+        # One that pins a release is refused, and says what the chart's manifest holds.
+        release = test_release_manifest.fleet(self.manifest())["spec"]["release"]
+        self.edit({"release": release})
+        self.work(controller)
+        stalled = self.condition(fleet_resource.STALLED)
+        self.assertEqual((stalled["status"], stalled["reason"]), ("True", "InputRefused"), stalled)
+        self.assertIn("spec.release: the release manifest's SHA-256 is", stalled["message"])
+        # A setting of the wrong type is still the chart's error, and stops the controller.
+        with self.assertRaisesRegex(ValueError, "releaseManifest must hold a release manifest"):
+            Settings.of({**values, "releaseManifest": 3})
 
     def test_a_fleet_with_a_release_the_chart_does_not_carry_stalls(self):
         release = test_release_manifest.fleet(self.manifest())["spec"]["release"]
@@ -2250,6 +2363,50 @@ class ProgressTests(unittest.TestCase):
             at(run_record.RUNNING), until=None, engines=2, stopped=True, was_serving=True
         )
         self.assertFalse(stopped.serving)
+
+    def test_entries_from_before_discover_stopped_the_engines_serve_and_count_nothing(self):
+        def record(router: str, started: float) -> dict:
+            entries = {
+                "router-start": {**self.entry("router-start", "", router), "started_at": started},
+                "engine-check/engine-1": {
+                    **self.entry("engine-check", "engine-1", run_record.PASSED),
+                    "started_at": 30.0,
+                },
+                "engine-check/engine-2": self.entry("engine-check", "engine-2", run_record.PASSED),
+            }
+            return {"stages": entries}
+
+        progress = kubernetes_controller.progress
+        before = progress(record(run_record.PASSED, 1.0), until=None, engines=2)
+        self.assertEqual((before.serving, before.engines), (True, "2/2"))
+        # discover stopped the engines at 20: the router entry and engine-2's check are older.
+        down = progress(
+            record(run_record.PASSED, 1.0), until=None, engines=2, engines_stopped_at=20.0
+        )
+        self.assertEqual((down.serving, down.engines), (False, "1/2"))
+        # router-start runs again after the stop: the fleet served nothing in between, so it
+        # was not serving, and serves only once the stage passes.
+        running = progress(
+            record(run_record.RUNNING, 40.0), until=None, engines=2, engines_stopped_at=20.0
+        )
+        self.assertFalse(running.serving)
+        passed = progress(
+            record(run_record.PASSED, 40.0), until=None, engines=2, engines_stopped_at=20.0
+        )
+        self.assertTrue(passed.serving)
+        # The engines a lost node or the routers hold out count once, by the same entries.
+        self.assertEqual(
+            kubernetes_controller._without(
+                "1/2", record(run_record.PASSED, 1.0), {"engine-2"}, 20.0
+            ),
+            "1/2",
+        )
+        self.assertEqual(
+            kubernetes_controller._without(
+                "1/2", record(run_record.PASSED, 1.0), {"engine-1"}, 20.0
+            ),
+            "0/2",
+        )
 
 
 IMAGE = "registry.example/narwhal@sha256:" + "a" * 64

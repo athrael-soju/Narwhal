@@ -304,6 +304,39 @@ class ManifestWriterTests(unittest.TestCase):
         # init writes the default backend's into the fleet, so the release must name it.
         self.assertIn("vllm", found.engines)
 
+    def test_a_python_without_the_package_writes_no_manifest(self) -> None:
+        # The release workflow once ran the tool from the checkout alone, which registers no
+        # backend, and signed a manifest whose engines were empty.
+        stub, _ = self.registry()
+        with (
+            patch.object(release_artifacts.backends, "names", return_value=[]),
+            self.assertRaisesRegex(ValueError, "registers no engine backend .*vllm.*pip install"),
+        ):
+            release_artifacts.write_manifest(
+                "1.2.3", {"narwhal": IMAGE, "narwhal-host": HOST}, stub["fetch"]
+            )
+
+    def test_an_older_package_that_lacks_a_backend_writes_no_manifest(self) -> None:
+        stub, _ = self.registry()
+        registered = [name for name in release_artifacts.backends.names() if name != "sglang"]
+        with (
+            patch.object(release_artifacts.backends, "names", return_value=registered),
+            self.assertRaisesRegex(ValueError, "registers no engine backend sglang,"),
+        ):
+            release_artifacts.write_manifest(
+                "1.2.3", {"narwhal": IMAGE, "narwhal-host": HOST}, stub["fetch"]
+            )
+
+    def test_a_release_with_no_tested_engine_image_writes_no_manifest(self) -> None:
+        stub, _ = self.registry()
+        with (
+            patch.object(release_manifest, "tested_engines", return_value={}),
+            self.assertRaisesRegex(ValueError, "no engine backend names a tested engine image"),
+        ):
+            release_artifacts.write_manifest(
+                "1.2.3", {"narwhal": IMAGE, "narwhal-host": HOST}, stub["fetch"]
+            )
+
     def test_both_built_images_are_required(self) -> None:
         stub, _ = self.registry()
         with self.assertRaisesRegex(ValueError, "name the built images"):

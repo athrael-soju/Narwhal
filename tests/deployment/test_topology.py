@@ -342,6 +342,81 @@ class NodeProbeTests(unittest.TestCase):
         self.assertIsInstance(found["interfaces"], list)
 
 
+def gpu_node(name: str, *taints: dict, resource: str = "nvidia.com/gpu") -> dict:
+    return {
+        "metadata": {"name": name},
+        "spec": {"taints": list(taints)},
+        "status": {
+            "allocatable": {resource: "2"},
+            "conditions": [{"type": "Ready", "status": "True"}],
+        },
+    }
+
+
+class NodeSelectionTests(unittest.TestCase):
+    """The nodes a fleet that names none takes: those the engine pods can be scheduled on."""
+
+    def test_a_node_whose_taint_keeps_the_engine_pods_off_is_skipped(self):
+        # Discovery's Jobs name their node, so they ran on a tainted node the scheduler then
+        # refused the engine pod for, and the fleet failed only at engine-start.
+        nodes = [
+            gpu_node("gpu-a"),
+            gpu_node("gpu-b", {"key": "dedicated", "value": "training", "effect": "NoSchedule"}),
+            gpu_node(
+                "cp-1", {"key": "node-role.kubernetes.io/control-plane", "effect": "NoSchedule"}
+            ),
+            gpu_node("gpu-d", {"key": "maintenance", "effect": "NoExecute"}),
+        ]
+        machines, skipped = topology.node_machines(nodes, (), "nvidia.com/gpu")
+        self.assertEqual([m.name for m in machines], ["gpu-a"])
+        self.assertEqual(
+            skipped,
+            [
+                "node cp-1 carries the taint node-role.kubernetes.io/control-plane:NoSchedule, "
+                "which the engine pods do not tolerate",
+                "node gpu-b carries the taint dedicated=training:NoSchedule, which the engine "
+                "pods do not tolerate",
+                "node gpu-d carries the taint maintenance:NoExecute, which the engine pods do "
+                "not tolerate",
+            ],
+        )
+
+    def test_a_taint_that_only_prefers_or_names_the_gpu_resource_keeps_the_node(self):
+        nodes = [
+            # A soft taint: the scheduler still places a pod there.
+            gpu_node("gpu-a", {"key": "spot", "effect": "PreferNoSchedule"}),
+            # The taint of a GPU node pool by its resource name, whose toleration the cluster
+            # adds to each pod that requests the resource.
+            gpu_node(
+                "gpu-b", {"key": "nvidia.com/gpu", "value": "present", "effect": "NoSchedule"}
+            ),
+        ]
+        machines, skipped = topology.node_machines(nodes, (), "nvidia.com/gpu")
+        self.assertEqual([m.name for m in machines], ["gpu-a", "gpu-b"])
+        self.assertEqual(skipped, [])
+        # Another resource's taint is not one the engine pods' request answers.
+        other = gpu_node("gpu-c", {"key": "amd.com/gpu", "effect": "NoSchedule"})
+        _, skipped = topology.node_machines([*nodes, other], (), "nvidia.com/gpu")
+        self.assertEqual(len(skipped), 1)
+
+    def test_every_gpu_node_tainted_names_no_node(self):
+        nodes = [gpu_node("gpu-a", {"key": "dedicated", "effect": "NoSchedule"})]
+        with self.assertRaisesRegex(ValueError, "no Ready, schedulable node with a GPU resource"):
+            topology.node_machines(nodes, (), "nvidia.com/gpu")
+
+    def test_several_taints_are_all_named(self):
+        node = gpu_node(
+            "gpu-a",
+            {"key": "a", "effect": "NoSchedule"},
+            {"key": "b", "value": "c", "effect": "NoExecute"},
+        )
+        self.assertEqual(topology.untolerated(node), ["a:NoSchedule", "b=c:NoExecute"])
+        self.assertEqual(
+            topology.tainted(topology.untolerated(node)),
+            "carries the taints a:NoSchedule, b=c:NoExecute, which the engine pods do not tolerate",
+        )
+
+
 class DiscoveryFixtureTests(unittest.TestCase):
     """The derivation over the discovery fixtures of `test_discovery`."""
 

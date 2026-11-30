@@ -53,6 +53,7 @@ from narwhal.runtime.kubernetes_api import (
     Kind,
     KubernetesError,
     LogTooLarge,
+    Unavailable,
 )
 
 from . import (
@@ -129,6 +130,9 @@ EXPORT_FILE = "kubernetes-export.json"
 _sleep: Callable[[float], None] = time.sleep
 _clock: Callable[[], float] = time.monotonic
 POLL_SECONDS = 5.0
+# How long following a fleet waits out an API server it cannot reach, between two reads that
+# answer: the controller carries on meanwhile, so one failed read ends no follow.
+UNREACHABLE_SECONDS = 300.0
 JOB_POLL_SECONDS = 1.0
 FOLLOW_SECONDS = 24 * 3600
 STOP_SECONDS = 900
@@ -658,13 +662,28 @@ class Session:
     ) -> Followed:
         """Follow the fleet's status until it is ready, stalled, stopped with `stopped`, gone,
         or `timeout_s` passes. Each stage's progress is printed as it changes, and the
-        evidence is exported each time a stage instance passes. A stall whose transition time
-        is `stale_stall` began before a retry, and is waited out."""
+        evidence is exported each time a stage instance passes. A failed stage's stall whose
+        transition time is `stale_stall` began before a retry, and is waited out.
+
+        A read the API server does not answer is tried again for up to UNREACHABLE_SECONDS,
+        and within `timeout_s`; past that the error is raised."""
         deadline = self.clock() + timeout_s
         shown: dict[str, tuple[Any, ...]] = {}
         exported: tuple[Any, ...] | None = None
+        unreachable: float | None = None
         while True:
-            live = self.live()
+            try:
+                live = self.live()
+            except Unavailable as error:
+                now = self.clock()
+                if unreachable is None:
+                    unreachable = now
+                    self.announce(f"The cluster did not answer: {error}; still following.")
+                if now - unreachable >= UNREACHABLE_SECONDS or now >= deadline:
+                    raise
+                self.sleep(POLL_SECONDS)
+                continue
+            unreachable = None
             if live is None or (live.get("metadata") or {}).get("uid") != uid:
                 return Followed("gone", live)
             status = live.get("status") or {}
@@ -688,7 +707,13 @@ class Session:
                 if (
                     not stopped
                     and stall.get("status") == "True"
-                    and (stale_stall is None or stall.get("lastTransitionTime") != stale_stall)
+                    # A retried pass that is refused before it starts leaves the condition
+                    # true, with the old transition time and a reason of its own.
+                    and (
+                        stale_stall is None
+                        or stall.get("lastTransitionTime") != stale_stall
+                        or stall.get("reason") != STAGE_FAILED
+                    )
                 ):
                     return Followed("stalled", live, stall)
             if self.clock() >= deadline:

@@ -1592,5 +1592,96 @@ class KubectlWorkstationTests(unittest.TestCase):
         self.assertEqual(refused.exception.code, 422)
 
 
+class FollowTests(unittest.TestCase):
+    """Following a fleet from the workstation: what ends it and what it waits out."""
+
+    UID = "0b5b1b3e-6a0f-4a55-9a0e-3d4f4e6f7a11"
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.lines: list[str] = []
+        self.now = 0.0
+        self.session = kubernetes_cli.Session(self.root / "run", {}, announce=self.lines.append)
+        self.session.clock = lambda: self.now
+        self.session.sleep = self.sleep
+        self.session._export_quietly = lambda: None
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+    def fleet(self, **conditions: tuple[str, str, str]) -> dict:
+        found = [
+            {"type": kind, "status": status, "reason": reason, "lastTransitionTime": since}
+            for kind, (status, reason, since) in conditions.items()
+        ]
+        return {
+            "metadata": {"uid": self.UID, "generation": 1},
+            "status": {"observedGeneration": 1, "conditions": found},
+        }
+
+    def answers(self, *answers: object) -> None:
+        """Have each read of the fleet give the next of `answers`, raising an error."""
+        left = list(answers)
+
+        def live():
+            answer = left.pop(0) if len(left) > 1 else left[0]
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        self.session.live = live
+
+    def test_a_read_the_cluster_does_not_answer_is_tried_again(self):
+        # One kubectl call that timed out ended a follow of hours with exit 1, while the
+        # controller carried on.
+        down = kubernetes_cli.Unavailable(0, "Unavailable", "kubectl get timed out")
+        ready = self.fleet(Ready=("True", "Passed", "t1"))
+        self.answers(self.fleet(), down, down, ready)
+        followed = self.session.follow(uid=self.UID, stopped=False, timeout_s=3600)
+        self.assertEqual(followed.outcome, "ready")
+        # It says so once, not at every failed read.
+        said = [line for line in self.lines if line.startswith("The cluster did not answer")]
+        self.assertEqual(len(said), 1, self.lines)
+        self.assertIn("kubectl get timed out", said[0])
+
+    def test_a_cluster_that_stays_unreachable_ends_the_follow_with_its_error(self):
+        down = kubernetes_cli.Unavailable(0, "Unavailable", "connection refused")
+        self.answers(self.fleet(), down)
+        with self.assertRaises(kubernetes_cli.Unavailable):
+            self.session.follow(uid=self.UID, stopped=False, timeout_s=3600)
+        self.assertGreaterEqual(self.now, kubernetes_cli.UNREACHABLE_SECONDS)
+        self.assertLess(self.now, kubernetes_cli.UNREACHABLE_SECONDS + 60)
+
+    def test_an_unreachable_cluster_does_not_outlast_the_timeout(self):
+        self.answers(kubernetes_cli.Unavailable(0, "Unavailable", "connection refused"))
+        with self.assertRaises(kubernetes_cli.Unavailable):
+            self.session.follow(uid=self.UID, stopped=False, timeout_s=30)
+        self.assertLess(self.now, 60)
+
+    def test_another_error_of_the_read_is_not_waited_out(self):
+        self.answers(kubernetes_cli.KubernetesError(403, "Forbidden", "may not get the fleet"))
+        with self.assertRaises(kubernetes_cli.KubernetesError):
+            self.session.follow(uid=self.UID, stopped=False, timeout_s=3600)
+        self.assertEqual(self.now, 0.0)
+
+    def test_a_retried_pass_refused_before_it_starts_ends_the_follow(self):
+        # The refusal leaves Stalled true with the old transition time, so the follow took
+        # it for the stall from before the retry and waited until its timeout.
+        old = self.fleet(Stalled=("True", kubernetes_cli.STAGE_FAILED, "t1"))
+        refused = self.fleet(Stalled=("True", "InputRefused", "t1"))
+        self.answers(old, old, refused)
+        followed = self.session.follow(
+            uid=self.UID, stopped=False, timeout_s=3600, stale_stall="t1"
+        )
+        self.assertEqual(followed.outcome, "stalled")
+        self.assertEqual(followed.stall["reason"], "InputRefused")
+        # The failed stage's own stall from before the retry is still waited out.
+        self.now = 0.0
+        self.answers(old)
+        followed = self.session.follow(uid=self.UID, stopped=False, timeout_s=30, stale_stall="t1")
+        self.assertEqual(followed.outcome, "timeout")
+
+
 if __name__ == "__main__":
     unittest.main()
