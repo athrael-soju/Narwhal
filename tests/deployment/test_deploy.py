@@ -643,6 +643,58 @@ class DeployTests(unittest.TestCase):
         self.assertIn(model, reading.paths)
         self.assertEqual(reading.writable, ())
 
+    def units(self) -> list[str]:
+        """Each supervised container of the fake fleet, as its host and its name."""
+        return sorted(u.split(":")[0] + ":" + u.rsplit("-", 1)[-1] for u in self.fleet.units)
+
+    def test_a_witness_moved_to_another_host_stops_on_the_first(self):
+        code, result = self.deploy("run")
+        self.assertEqual(code, 0, result)
+        self.assertIn("node-1:witness", self.units())
+        # spec.ssh.lease.witnessHost moves the witness from node-1 to node-2.
+        os.environ["NARWHAL_WITNESS_SSH"] = "deploy@h2"
+        code, result = self.deploy("run")
+        self.assertEqual(code, 0, result)
+        self.assertIn("node-2:witness", self.units())
+        self.assertNotIn("node-1:witness", self.units())
+        code, result = self.deploy("down")
+        self.assertEqual((code, self.units()), (0, []))
+
+    def test_a_standby_moved_to_another_host_leaves_the_pair_s_lease(self):
+        code, result = self.deploy("run")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(
+            [u for u in self.units() if u.endswith(":router")], ["node-1:router", "node-2:router"]
+        )
+        os.environ["NARWHAL_STANDBY_ROUTER_SSH"] = "deploy@h3"
+        os.environ["NARWHAL_STANDBY_ROUTER_URL"] = "http://10.0.0.3:8000"
+        with patch.dict(deploy_hosts._ROUTER_HOSTS, {"10.0.0.3:8000": "standby-router"}):
+            code, result = self.deploy("run")
+            self.assertEqual(code, 0, result)
+            # The router node-2 ran no longer stands by on the lease.
+            self.assertEqual(
+                [u for u in self.units() if u.endswith(":router")],
+                ["node-1:router", "standby-router:router"],
+            )
+            # Its record stays, since no stage runs for that host's router again; status
+            # does not count what it left as a fault of the fleet that runs.
+            code, result = self.deploy("status")
+            self.assertEqual(code, 0, result["data"]["live"])
+            self.assertNotIn("router_identity[node-2]", [r["key"] for r in result["data"]["live"]])
+
+    def test_a_load_balancer_moved_to_another_host_stops_on_the_first(self):
+        code, result = self.deploy("run")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(self.fleet.balancer_of[0], "node-1")
+        first = self.fleet.containers["load-balancer"][0]
+        os.environ["NARWHAL_LOAD_BALANCER_SSH"] = "deploy@h2"
+        os.environ["NARWHAL_LOAD_BALANCER_URL"] = "http://10.0.0.2:8080"
+        code, result = self.deploy("run")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(self.fleet.balancer_of[0], "node-2")
+        # The first host's HAProxy was removed by its recorded container, not left on its port.
+        self.assertIn(first, self.fleet.removed)
+
     def test_a_host_named_like_an_engine_role_keeps_its_own_facts(self):
         # A host's facts take its ID as their instance; a host may be named engine-b.
         deployment = deploy.Deployment(self.run, dict(os.environ))

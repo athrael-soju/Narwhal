@@ -729,8 +729,29 @@ class Runner:
                     for _, entry, fact, together in live
                 ]
             )
+            present: dict[str, set[str] | None] = {}
+
+            def left(entry: Mapping[str, Any]) -> bool:
+                """Whether the topology no longer has the entry's instance, as after a host
+                or a role moved: no stage runs for it again, so its record stays."""
+                scope = self.graph.stages[entry["stage"]].scope
+                if not entry["instance"]:
+                    return False
+                if scope not in present:
+                    try:
+                        present[scope] = set(self.topology.instances(scope))
+                    except (ValueError, OSError, LookupError):
+                        # The instances come from a stage that has not passed: nothing tells.
+                        present[scope] = None
+                found = present[scope]
+                return found is not None and entry["instance"] not in found
+
             for (name, entry, fact, _), (found, current) in zip(live, observed, strict=True):
                 fact_key = key(fact, entry["instance"])
+                # What an instance that left the fleet recorded is expected to be gone, and
+                # its host may be out of reach: neither is a fault of the fleet that runs.
+                if (not found or current is None) and left(entry):
+                    continue
                 if not found:  # a probe's own failure is what status reports
                     checks.append(LiveCheck(fact_key, name, "unreadable", str(current)))
                     continue

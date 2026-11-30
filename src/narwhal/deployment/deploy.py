@@ -1759,6 +1759,61 @@ class Deployment:
             raise
         return started
 
+    def _stop_moved(self, context: StageContext, ssh: SSH, owner: Host) -> None:
+        """Stop what an earlier attempt of this stage started on another host than `owner`.
+
+        The fleet file moved the process there, so this attempt starts it on `owner` and its
+        record names `owner` alone: nothing else would stop the one the earlier attempt left,
+        which keeps its port and, for a witness, a second lease. A host the fleet no longer
+        names is out of reach; `down` reports what it recorded there."""
+        hosts = {host.id: host for host in self.hosts()}
+        for record in (context.previous or {}).get("processes", []):
+            earlier = hosts.get(str(record.get("host", "")))
+            if earlier is None or earlier.id == owner.id:
+                continue
+            self._stop_recorded(
+                context, ssh, earlier, record, f"which the fleet moved to {owner.id}"
+            )
+
+    def _stop_recorded(
+        self, context: StageContext, ssh: SSH, host: Host, record: Mapping[str, Any], why: str
+    ) -> None:
+        """Stop the process `record` names on `host`: a supervised container by its identity
+        and its name, which carries the run ID, and HAProxy by its recorded container."""
+        name = str(record["name"])
+        if "kind" in record:
+            units = self.supervisor(ssh, host, context.stage, context.run_id)
+            stopped = False
+            with contextlib.suppress(supervision.IdentityMismatch):
+                stopped = units.stop(supervision.identity_from_record(record))  # type: ignore[arg-type]
+            stopped = units.discard(name) or stopped
+        else:
+            stopped = self._remove_container(ssh, host, context.stage, record, name) is not None
+        if stopped:
+            self.announce(f"{context.stage}: stopped the {name} on {host.id}, {why}")
+
+    def _stop_former_routers(self, context: StageContext, ssh: SSH) -> None:
+        """Stop the router an earlier pass started on a host that is no longer a router host.
+
+        A router's instance is its host, so a router role that moved leaves the earlier
+        instance's record passed and its router running, still a member of the pair's lease.
+        No stage runs for that instance again, so the primary's start stops it first."""
+        from . import run_record
+
+        routers = {
+            host.id for host in self.hosts() if any(role in ROUTER_ROLES for role in host.roles)
+        }
+        hosts = {host.id: host for host in self.hosts()}
+        for entry in run_record.read(self.directory)["stages"].values():
+            if entry["stage"] != context.stage or entry["instance"] in routers:
+                continue
+            for record in entry.get("processes", []):
+                former = hosts.get(str(record.get("host", "")))
+                if former is not None and former.id not in routers:
+                    self._stop_recorded(
+                        context, ssh, former, record, "which is no longer a router host"
+                    )
+
     @staticmethod
     def _stop_earlier(context: StageContext, units: supervision.Containers, name: str) -> bool:
         """Stop the container `name` that an earlier attempt of this stage started; return
@@ -2016,6 +2071,7 @@ class Deployment:
         host = self.owner("witness")
         env, remote_dir, package = self.package_of(context)
         ssh = self.image_ssh(context, env)
+        self._stop_moved(context, self.ssh(context, env), host)
         address = urlsplit(routers.witness_url)
         argv = [
             "narwhal-witness",
@@ -2083,6 +2139,8 @@ class Deployment:
         env, remote_dir, package = self.package_of(context)
         ssh = self.ssh(context, env)
         units = self.supervisor(ssh, host, context.stage, context.run_id)
+        if primary:
+            self._stop_former_routers(context, ssh)
         if not paired(self.env):
             return self._single_router(context, host, units, values, url)
         routers = pair(self.env)
@@ -2488,6 +2546,7 @@ class Deployment:
         host = self.owner("load-balancer")
         env, remote_dir, _ = self.package_of(context)
         ssh = self.ssh(context, env)
+        self._stop_moved(context, ssh, host)
         config = balancer.render(
             balancer.shipped(),
             routers.balancer_bind,
