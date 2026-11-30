@@ -359,7 +359,7 @@ class WatchTests(DirectInstance):
             out = Terminal()
             with patch.dict("os.environ", {"LINES": lines, "COLUMNS": "100"}):
                 watch.run(self.root, frames=1, fetch=self.fetch, out=out, sleep=lambda s: None)
-            self.assertEqual("▝███▌" in out.getvalue(), shown, lines)
+            self.assertEqual("⠰⣶⣿⣿" in out.getvalue(), shown, lines)
 
     def test_watch_needs_a_launched_instance_and_a_positive_interval(self):
         for interval in (0, -1, math.inf, math.nan):
