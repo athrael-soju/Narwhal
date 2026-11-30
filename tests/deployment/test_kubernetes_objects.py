@@ -36,6 +36,7 @@ from narwhal.deployment.kubernetes_target import ROUTER_HOME, ROUTERS
 from narwhal.deployment.launch_engine import engine_set
 from narwhal.deployment.launch_engine import kubernetes as launch_kubernetes
 from narwhal.serving.control_token import ROUTER_TOKEN_ENV
+from tests import source_tree
 from tests.deployment import chart_fixtures
 from tests.deployment.pod_fixtures import POD_IP, SECRET_VALUE, expand
 from tests.deployment.test_helm_chart import Comparison
@@ -2285,7 +2286,7 @@ class RouterTests(unittest.TestCase):
             self.assertEqual(list(locked.iterdir()), [])
 
     def test_the_image_user_is_the_uid_the_routers_run_as(self):
-        dockerfile = (ROOT / "Dockerfile").read_text()
+        dockerfile = source_tree.checkout_file("Dockerfile").read_text()
         self.assertIn("groupadd --system --gid 10001 narwhal", dockerfile)
         self.assertIn("useradd --system --uid 10001 --gid 10001 --create-home narwhal", dockerfile)
         # A numeric user lets the kubelet check runAsNonRoot without the pod's runAsUser.

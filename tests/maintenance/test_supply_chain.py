@@ -19,6 +19,7 @@ from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 
 from narwhal.observability.stack.start import services
+from tests import source_tree
 from tools.maintenance import chart_e2e, release_dry_run
 from tools.measurement import takeover_check
 
@@ -89,16 +90,22 @@ class ImagePinTests(unittest.TestCase):
             "release_dry_run.REGISTRY_IMAGE": release_dry_run.REGISTRY_IMAGE,
             "chart_e2e.ISTIO_PILOT_IMAGE": chart_e2e.ISTIO_PILOT_IMAGE,
             "chart_e2e.ISTIO_PROXY_IMAGE": chart_e2e.ISTIO_PROXY_IMAGE,
-            "devcontainer": json.loads((ROOT / ".devcontainer/devcontainer.json").read_text())[
-                "image"
-            ],
         }
-        for dockerfile in ("Dockerfile", "deploy/vllm-gguf/Dockerfile"):
-            text = (ROOT / dockerfile).read_text()
-            for number, image in enumerate(re.findall(r"(?m)^FROM (\S+)", text)):
-                references[f"{dockerfile} FROM {number}"] = image
         for name, image in references.items():
             self.assertRegex(image, DIGEST, name)
+        for path in (
+            ".devcontainer/devcontainer.json",
+            "Dockerfile",
+            "deploy/vllm-gguf/Dockerfile",
+        ):
+            with self.subTest(path=path):
+                text = source_tree.checkout_file(path).read_text()
+                if path.endswith(".json"):
+                    images = [json.loads(text)["image"]]
+                else:
+                    images = re.findall(r"(?m)^FROM (\S+)", text)
+                for number, image in enumerate(images):
+                    self.assertRegex(image, DIGEST, f"{path} image {number}")
 
     def test_chart_requires_monitoring_images_by_digest(self) -> None:
         schema = json.loads((ROOT / "deploy/helm/narwhal/values.schema.json").read_text())
@@ -114,7 +121,7 @@ class ImagePinTests(unittest.TestCase):
 
 class NarwhalImageTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.text = (ROOT / "Dockerfile").read_text()
+        self.text = source_tree.checkout_file("Dockerfile").read_text()
 
     def test_every_stage_starts_from_one_base_digest(self) -> None:
         # One Python for both images: code digests differ between Python versions.
@@ -138,6 +145,17 @@ class NarwhalImageTests(unittest.TestCase):
             if not package.startswith("-") and package != "constraints-dev.txt":
                 self.assertIn(canonicalize_name(package), pins, package)
 
+    def test_the_image_installs_the_gateway_extra(self) -> None:
+        self.assertIn('"${wheel}[gateway]"', self.text)
+
+    def test_both_images_run_as_uid_10001(self) -> None:
+        self.assertIn("useradd --system --uid 10001 --gid 10001", self.text)
+        users = re.findall(r"(?m)^USER (\S+)", self.text)
+        self.assertEqual(users, ["10001:10001", "10001:10001"])
+        self.assertLess(self.text.index("RUN pip install"), self.text.rindex("USER 10001"))
+
+
+class ConstraintTests(unittest.TestCase):
     def test_constraints_pin_the_build_backend_and_every_runtime_dependency(self) -> None:
         project = tomllib.loads((ROOT / "pyproject.toml").read_text())
         pins = constraint_pins()
@@ -163,21 +181,14 @@ class NarwhalImageTests(unittest.TestCase):
                     pending.append(child)
         self.assertIn("pydantic-core", seen)
         # The image installs the gateway extra, whose packages the constraints pin as well.
-        self.assertIn('"${wheel}[gateway]"', (ROOT / "Dockerfile").read_text())
         for item in project["project"]["optional-dependencies"]["gateway"]:
             parsed = Requirement(item)
             self.assertIn(pins.get(canonicalize_name(parsed.name)), parsed.specifier, item)
 
-    def test_both_images_run_as_uid_10001(self) -> None:
-        self.assertIn("useradd --system --uid 10001 --gid 10001", self.text)
-        users = re.findall(r"(?m)^USER (\S+)", self.text)
-        self.assertEqual(users, ["10001:10001", "10001:10001"])
-        self.assertLess(self.text.index("RUN pip install"), self.text.rindex("USER 10001"))
-
 
 class HostImageTests(unittest.TestCase):
     def setUp(self) -> None:
-        text = (ROOT / "Dockerfile").read_text()
+        text = source_tree.checkout_file("Dockerfile").read_text()
         self.tools = text.split(" AS tools\n", 1)[1].split("\nFROM ", 1)[0]
         self.host = text.split(" AS host\n", 1)[1].split("\nFROM ", 1)[0]
 
@@ -216,7 +227,7 @@ class BuildContextTests(unittest.TestCase):
         def rules(path: str) -> set[str]:
             return {
                 line.rstrip("/")
-                for line in (ROOT / path).read_text().splitlines()
+                for line in source_tree.checkout_file(path).read_text().splitlines()
                 if line and not line.startswith("#")
             }
 
@@ -286,11 +297,14 @@ class DistributionTests(unittest.TestCase):
         shipped = {name for name in self.wheel if not name.split("/")[0].endswith(".dist-info")}
         self.assertEqual(shipped, package)
 
-    def test_sdist_holds_tracked_files_and_every_deploy_file(self) -> None:
+    @unittest.skipIf(source_tree.SDIST, "compares the sdist with the files the repository tracks")
+    def test_sdist_holds_tracked_files_and_every_deploy_and_test_file(self) -> None:
         files = set(tracked())
         generated = {name for name in self.sdist if ".egg-info/" in name}
         self.assertEqual(self.sdist - files - generated, {"PKG-INFO", "setup.cfg"})
-        self.assertEqual({name for name in files if name.startswith("deploy/")} - self.sdist, set())
+        # The sdist's tests run from it, so it holds every file they read under tests/.
+        shipped = {name for name in files if name.startswith(("deploy/", "tests/"))}
+        self.assertEqual(shipped - self.sdist, set())
 
 
 class PublicationTests(unittest.TestCase):

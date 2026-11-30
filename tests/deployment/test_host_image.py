@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from narwhal.deployment import host_image
+from tests import source_tree
 
 IDENTITY = "         0          0 4294967295\n"
 # A container's /proc/self/mountinfo rows: its root, then the /dev it was given.
@@ -115,7 +116,7 @@ class EntryTests(unittest.TestCase):
 
 class DockerfileTests(unittest.TestCase):
     def test_the_host_image_runs_the_entry_point(self) -> None:
-        text = (Path(__file__).resolve().parents[2] / "Dockerfile").read_text()
+        text = source_tree.checkout_file("Dockerfile").read_text()
         host = text.split(" AS host\n", 1)[1].split("\nFROM ", 1)[0]
         self.assertIn('ENTRYPOINT ["python3", "-I", "-m", "narwhal.deployment.host_image"]', host)
 

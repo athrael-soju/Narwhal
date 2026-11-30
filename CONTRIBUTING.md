@@ -91,7 +91,7 @@ On the GitHub-hosted runners, the suite covers:
 - the unit suite and installed-wheel checks on Python 3.11 through 3.15
 - the documentation build and unit suite from an extracted source distribution on Python 3.12
 
-The wheel checks exercise console commands, package data, and HTTP routes outside the checkout.
+The wheel checks exercise console commands, package data, and HTTP routes outside the checkout. The source distribution leaves out the image build files and the dev container, so the tests that read them skip there; `tests/source_tree.py` holds the check.
 
 CodeQL scans the Python source and GitHub Actions workflows weekly and on pushes and pull requests to `main` that change files outside `docs/`, Markdown, and `mkdocs.yml`.
 
