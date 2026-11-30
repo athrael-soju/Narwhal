@@ -456,6 +456,26 @@ class Files(unittest.TestCase):
         with self.assertRaisesRegex(InputError, "spare"):
             fleet_spec.ssh_env(document, secrets)
 
+    def test_a_host_spec_ssh_hosts_does_not_hold_is_named_once_with_the_hosts_it_holds(self):
+        secrets = fleet_spec.read_secrets(Path(self.document["spec"]["ssh"]["secretsFile"]))
+        document = copy.deepcopy(self.document)
+        ssh = document["spec"]["ssh"]
+        held = ", ".join(entry["name"] for entry in ssh["hosts"])
+        first = ssh["hosts"][0]["name"]
+        document["spec"]["engines"]["nodes"] = [{"node": "node-9"}] * 3 + [{"node": first}]
+        document["spec"]["engines"]["nodes"].append({"node": "node-9"})
+        ssh["router"]["host"] = "node-9"
+        with self.assertRaises(InputError) as raised:
+            fleet_spec.ssh_env(document, secrets)
+        # The other hosts run nothing only because of the misspelt name, so they go unreported.
+        self.assertEqual(
+            [problem for problem in raised.exception.problems if "spec.ssh.hosts" in problem],
+            [
+                "spec.engines.nodes[0..2, 4].node, spec.ssh.router.host: node-9 is no host of "
+                f"spec.ssh.hosts, which holds {held}"
+            ],
+        )
+
     def test_a_host_that_runs_no_engine_takes_no_derived_engine(self):
         secrets = fleet_spec.read_secrets(Path(self.document["spec"]["ssh"]["secretsFile"]))
         document = copy.deepcopy(self.document)
@@ -507,7 +527,7 @@ class Files(unittest.TestCase):
             "stops when node-1 (primary router, load balancer) or arbiter (witness) is lost",
             deploy.survival(env),
         )
-        with self.assertRaisesRegex(InputError, "witnessHost names nowhere"):
+        with self.assertRaisesRegex(InputError, "witnessHost: nowhere is no host"):
             self.lease_env({"witnessHost": "nowhere"})
 
     def test_a_lease_file_is_no_field(self):

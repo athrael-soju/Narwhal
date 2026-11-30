@@ -678,18 +678,46 @@ def _block(document: Mapping[str, Any], key: str) -> Mapping[str, Any]:
 
 @dataclass
 class Hosts:
-    """Each host's destination, and the destination variable of its first role, whose
-    `_PASSWORD` variable carries the host's password as discovery reads it."""
+    """Each host's destination, the destination variable of its first role, whose
+    `_PASSWORD` variable carries the host's password as discovery reads it, and the fields
+    that name each host `spec.ssh.hosts` does not hold: an engine's index into
+    `spec.engines.nodes`, or the field's name."""
 
     destinations: dict[str, str] = field(default_factory=dict)
     variables: dict[str, str] = field(default_factory=dict)
+    unknown: dict[str, list[int | str]] = field(default_factory=dict)
 
-    def role(self, env: dict[str, str], name: str, host: str, problems: list[str]) -> None:
+    def role(self, env: dict[str, str], name: str, host: str, where: int | str) -> None:
         if host not in self.destinations:
-            problems.append(f"{_where(name)} names {host}, which spec.ssh.hosts does not hold")
+            self.unknown.setdefault(host, []).append(where)
             return
         env[name] = self.destinations[host]
         self.variables.setdefault(host, name)
+
+    def problems(self) -> list[str]:
+        """One problem for each host name `spec.ssh.hosts` does not hold, naming the fields
+        that name it and the hosts it does hold."""
+        held = ", ".join(self.destinations)
+        holds = f"which holds {held}" if held else "which holds no host"
+        return [
+            f"{_naming(fields)}: {host} is no host of spec.ssh.hosts, {holds}"
+            for host, fields in self.unknown.items()
+        ]
+
+
+def _naming(fields: Sequence[int | str]) -> str:
+    """The fields that name one host, with the engines' indices into `spec.engines.nodes`
+    folded into runs: `spec.engines.nodes[0..7].node, spec.ssh.router.host`."""
+    indices = sorted(where for where in fields if isinstance(where, int))
+    runs: list[list[int]] = []
+    for index in indices:
+        if runs and index == runs[-1][-1] + 1:
+            runs[-1].append(index)
+        else:
+            runs.append([index])
+    spans = ", ".join(f"{run[0]}..{run[-1]}" if len(run) > 1 else str(run[0]) for run in runs)
+    named = [f"spec.engines.nodes[{spans}].node"] if runs else []
+    return ", ".join(named + [where for where in fields if isinstance(where, str)])
 
 
 def _where(name: str) -> str:
@@ -792,7 +820,7 @@ def ssh_env(
             )
         hosts.destinations[str(entry.get("name"))] = destination
     for n, node in enumerate(nodes, start=1):
-        hosts.role(env, f"NARWHAL_NODE_{n}_SSH", str(node.get("node", "")), problems)
+        hosts.role(env, f"NARWHAL_NODE_{n}_SSH", str(node.get("node", "")), n - 1)
     roles = (
         ("router", "NARWHAL_ROUTER_SSH", "NARWHAL_ROUTER_URL"),
         ("standby", "NARWHAL_STANDBY_ROUTER_SSH", "NARWHAL_STANDBY_ROUTER_URL"),
@@ -801,17 +829,13 @@ def ssh_env(
     for key, host_name, url_name in roles:
         block = _block(ssh, key)
         if block.get("host"):
-            hosts.role(env, host_name, str(block["host"]), problems)
+            hosts.role(env, host_name, str(block["host"]), f"spec.ssh.{key}.host")
         _put(env, url_name, block, "url")
     lease = _block(ssh, "lease")
     named = str(lease.get("witnessHost") or "")
     if "standby" in ssh:
-        if named and named not in hosts.destinations:
-            problems.append(
-                f"spec.ssh.lease.witnessHost names {named}, which spec.ssh.hosts does not hold"
-            )
-        elif named:
-            hosts.role(env, "NARWHAL_WITNESS_SSH", named, problems)
+        if named:
+            hosts.role(env, "NARWHAL_WITNESS_SSH", named, "spec.ssh.lease.witnessHost")
         if address := witness_address(ssh, nodes, hosts.destinations):
             env["NARWHAL_WITNESS_URL"] = f"http://{address}:{WITNESS_PORT}"
     elif named:
@@ -820,8 +844,11 @@ def ssh_env(
     env["NARWHAL_SSH_HOST_NAMES"] = json.dumps(
         {destination: name for name, destination in hosts.destinations.items()}, sort_keys=True
     )
+    problems.extend(hosts.problems())
     unused = sorted(set(hosts.destinations) - set(hosts.variables))
-    if unused:
+    # A host the fleet names nowhere may be one a misspelt name meant, so it is reported
+    # only once every name is a host's.
+    if unused and not hosts.unknown:
         problems.append(
             "spec.ssh.hosts: no engine, router, load balancer or witness runs on "
             + ", ".join(unused)
