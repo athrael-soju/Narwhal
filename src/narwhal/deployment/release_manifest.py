@@ -163,6 +163,15 @@ class Manifest:
         return self.images[name].reference
 
 
+def tested_engines() -> dict[str, str]:
+    """The engine image each backend's release qualification ran, by backend name, which a
+    release pins under `engines` and `init` writes into spec.engines.image."""
+    from ..backends import load, names
+
+    found = {name: load(name).tested_image for name in names()}
+    return {name: image for name, image in sorted(found.items()) if image}
+
+
 def sha256(data: bytes) -> str:
     """The pin of a manifest's bytes, as `spec.release.manifestSha256` holds it."""
     return hashlib.sha256(data).hexdigest()

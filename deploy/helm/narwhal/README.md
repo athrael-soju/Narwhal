@@ -107,6 +107,7 @@ The released chart needs none of these. Keep any values file you write in the ig
 | `images.narwhal` | The Narwhal image by registry digest, `<repository>@sha256:<hex>`. The controller runs it, and so do the routers, gate Jobs, export Jobs and attestation sidecars it makes |
 | `images.host` | The narwhal-host image by registry digest, which the fabric Jobs run `ib_write_bw`, `iperf3` and `ip` from. A fleet's `spec.images.host` replaces it |
 | `images.haproxy` | The HAProxy image of the router pair by registry digest, the release's `haproxy:3.4-alpine` by default. A fleet's `spec.images.haproxy` replaces it |
+| `images.engines` | Each backend's tested engine image by registry digest, under `vllm`, `sglang` and `trtllm`, as the release manifest's `engines` names them. A fleet's `spec.engines.image` replaces the one of its backend |
 | `releaseManifest` | The release manifest a fleet's `spec.release` pins, set with `--set-file releaseManifest=narwhal-release-manifest.json`. The controller refuses such a fleet until this manifest's SHA-256 is the pin, then runs its HAProxy, narwhal-host and engine images wherever the fleet names none. Empty by default |
 | `controller.runAsUser`, `controller.runAsGroup` | The controller's non-root user and group, default 10001. The group owns the run directories on the state volume |
 | `controller.keyCheckPeriodSeconds` | Seconds between the controller's checks of the engine API key, default 900. Each check runs a Job; an edit of the fleet or a new `requested-at` annotation also checks it |

@@ -124,7 +124,11 @@ def stamped_image(text: str, path: tuple[str, ...] = ("images", "narwhal")) -> s
 
 
 def stamps(manifest: Manifest) -> dict[tuple[str, ...], str]:
-    return {path: manifest.reference(name) for path, name in STAMPS.items()}
+    found = {path: manifest.reference(name) for path, name in STAMPS.items()}
+    found.update(
+        {("images", "engines", name): image.reference for name, image in manifest.engines.items()}
+    )
+    return found
 
 
 def package(manifest: Manifest, out: Path, helm: str = "helm") -> dict[str, Path]:
@@ -322,9 +326,9 @@ def write_manifest(
     fetch: Callable[[str, bool], dict],
     charts: Mapping[str, str] | None = None,
 ) -> Manifest:
-    """The manifest of release `version`: `built`, each built image by name, and the upstream
-    pins, all inspected through `fetch`, and `charts`, each chart by
-    `oci://<path>:<version>@sha256:<hex>`."""
+    """The manifest of release `version`: `built`, each built image by name, the upstream pins
+    and each backend's tested engine image, all inspected through `fetch`, and `charts`, each
+    chart by `oci://<path>:<version>@sha256:<hex>`."""
     checked_version(version)
     if set(built) != set(release_manifest.BUILT):
         raise ValueError(f"name the built images {', '.join(release_manifest.BUILT)}, each once")
@@ -334,7 +338,11 @@ def write_manifest(
     for name, value in (charts or {}).items():
         reference, _, digest = value.rpartition("@")
         found[name] = Chart(reference, digest)
-    manifest = Manifest(version, images, found)
+    engines = {
+        name: inspect_image(reference, fetch)
+        for name, reference in release_manifest.tested_engines().items()
+    }
+    manifest = Manifest(version, images, found, engines)
     # Parse what is written, so a release never attaches a manifest a deploy refuses.
     return release_manifest.parse(manifest.encode(), charts=bool(charts))
 

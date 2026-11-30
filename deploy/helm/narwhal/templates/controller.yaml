@@ -28,6 +28,7 @@ Jobs also run as, and the Narwhal image's own. */ -}}
   "image" .Values.images.narwhal
   "hostImage" .Values.images.host
   "haproxyImage" .Values.images.haproxy
+  "engineImages" .Values.images.engines
   "runAsUser" .Values.controller.runAsUser
   "runAsGroup" .Values.controller.runAsGroup
   "fleet" (.Values.monitoring.fleet | default .Release.Name)
