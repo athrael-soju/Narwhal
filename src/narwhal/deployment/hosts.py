@@ -76,6 +76,8 @@ KILL_AFTER_S = 5
 HOST_GRACE_S = 30.0
 # Seconds the workstation gives the host to stop an interrupted command.
 STOP_LIMIT_S = 30.0
+# Seconds between a thread's checks for another thread's interruption of its host command.
+INTERRUPT_POLL_S = 0.1
 # A tunnel stops on these signals as it does on Ctrl+C, and gives its `ssh` this many seconds
 # to exit before it kills it.
 TUNNEL_STOP_SIGNALS = (signal.SIGTERM, signal.SIGHUP)
@@ -376,6 +378,103 @@ def _kill_group(process: subprocess.Popen[bytes]) -> None:
         os.killpg(process.pid, signal.SIGKILL)
 
 
+class CommandCancelled(KeyboardInterrupt):
+    """Another thread interrupted this thread's host command through its `Interruption`.
+
+    The command stops on its host as it does after Ctrl+C, and the caller's cleanup runs with
+    its own host commands.
+    """
+
+
+class Interruption:
+    """Lets another thread interrupt the host commands one thread runs, as Ctrl+C interrupts
+    the main thread's.
+
+    A thread runs its commands under `interruptible(interruption)`. `interrupt()` reaches the
+    commands it has in flight within `INTERRUPT_POLL_S`: each is stopped on its host and
+    raises `CommandCancelled` in its thread. With none in flight, the thread's next command
+    raises it before it starts. Each `interrupt()` is delivered once, so the cleanup that
+    follows reaches its hosts.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._pending = False
+        self._running: set[str] = set()
+        self._hit: set[str] = set()
+
+    def interrupt(self) -> None:
+        with self._lock:
+            if not self._running:
+                self._pending = True
+            self._hit |= self._running
+
+    def _take(self) -> bool:
+        """Whether an interruption waits for the next command, which takes it."""
+        with self._lock:
+            pending, self._pending = self._pending, False
+            return pending
+
+    def _enter(self, token: str) -> None:
+        with self._lock:
+            self._running.add(token)
+            if self._pending:
+                self._pending = False
+                self._hit.add(token)
+
+    def _interrupted(self, token: str) -> bool:
+        with self._lock:
+            return token in self._hit
+
+    def _leave(self, token: str) -> None:
+        with self._lock:
+            self._running.discard(token)
+            self._hit.discard(token)
+
+
+def _communicate(
+    process: subprocess.Popen[bytes],
+    timeout: float,
+    interruption: Interruption | None,
+    token: str,
+    reached: str,
+) -> tuple[bytes, bytes]:
+    """`process.communicate(timeout)`, which raises `CommandCancelled` with `reached` once
+    `interruption` interrupts the command `token` names."""
+    if interruption is None:
+        return process.communicate(timeout=timeout)
+    deadline = time.monotonic() + timeout
+    while True:
+        wait = min(INTERRUPT_POLL_S, max(0.0, deadline - time.monotonic()))
+        try:
+            return process.communicate(timeout=wait)
+        except subprocess.TimeoutExpired:
+            if time.monotonic() >= deadline:
+                raise
+            if interruption._interrupted(token):
+                raise CommandCancelled(reached) from None
+
+
+_THREAD = threading.local()
+
+
+def current_interruption() -> Interruption | None:
+    """The `Interruption` this thread's host commands run under, if any."""
+    found: Interruption | None = getattr(_THREAD, "interruption", None)
+    return found
+
+
+@contextmanager
+def interruptible(interruption: Interruption | None) -> Iterator[None]:
+    """Run this thread's host commands under `interruption` until the block ends."""
+    previous = current_interruption()
+    _THREAD.interruption = interruption
+    try:
+        yield
+    finally:
+        _THREAD.interruption = previous
+
+
 def _end(process: subprocess.Popen[bytes]) -> None:
     """Stop `process` with SIGTERM, and with SIGKILL if it outlives TUNNEL_STOP_S."""
     try:
@@ -537,6 +636,9 @@ class SSH:
         limit = stage_limit(self.env, stage)
         log_path = self.log(host)
         token = uuid.uuid4().hex
+        interruption = current_interruption()
+        if interruption is not None and interruption._take():
+            raise CommandCancelled(f"{host.id}: {operation} was interrupted before it started")
         command = "sh -c " + shlex.quote(bounded(script, limit, token))
         # An interrupted or unanswered command may still run on the host, since sshd signals
         # no command that has no terminal. A second connection stops it before this one is
@@ -563,16 +665,25 @@ class SSH:
                     writer.start()
                 with self._lock:
                     self._running[token] = (host, stage, operation, process)
+                if interruption is not None:
+                    interruption._enter(token)
                 unanswered = False
                 try:
-                    stdout, stderr = process.communicate(timeout=limit + HOST_GRACE_S)
+                    stdout, stderr = _communicate(
+                        process,
+                        limit + HOST_GRACE_S,
+                        interruption,
+                        token,
+                        f"{host.id}: {operation} was interrupted",
+                    )
                 except subprocess.TimeoutExpired:
                     unanswered = True
                     _kill_group(process)
                     self.stop(host, stage, operation, token)
                     stdout, stderr = process.communicate()
                 except BaseException:
-                    # An interrupt can land after the client exited; it stays the error.
+                    # An interrupt, from Ctrl+C or another thread's `Interruption`, can land
+                    # after the client exited; it stays the error.
                     _kill_group(process)
                     self.stop(host, stage, operation, token)
                     process.communicate()
@@ -580,6 +691,8 @@ class SSH:
                 finally:
                     with self._lock:
                         self._running.pop(token, None)
+                    if interruption is not None:
+                        interruption._leave(token)
                     if writer is not None:
                         writer.join()
             expired = unanswered or (
@@ -838,7 +951,14 @@ def parallel(
     """
     jobs = list(items)
     pool = ThreadPoolExecutor(max_workers=max(1, min(workers, len(jobs))))
-    futures = [pool.submit(function, job) for job in jobs]
+    # The calls run under the caller's interruption, so interrupting the caller reaches them.
+    interruption = current_interruption()
+
+    def call(job: Item) -> Result:
+        with interruptible(interruption):
+            return function(job)
+
+    futures = [pool.submit(call, job) for job in jobs]
     try:
         for job, future in zip(jobs, futures, strict=True):
             yield job, future.result()

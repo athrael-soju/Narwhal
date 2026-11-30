@@ -446,6 +446,64 @@ class SshTests(unittest.TestCase):
             self.assertIn("access: stop management access", ssh.log(self.hosts[1]).read_text())
         self.assert_private_logs()
 
+    def test_another_thread_interrupts_a_command_and_it_is_stopped_on_the_host(self):
+        # A concurrent stage's instance runs in a worker thread, which Ctrl+C never reaches;
+        # the main thread interrupts its commands through their Interruption instead.
+        children = self.root / "children"
+        script = f"sleep 30 & echo $! > {shlex.quote(str(children))}; wait"
+        interruption = hosts.Interruption()
+        raised = []
+
+        def worker():
+            with hosts.interruptible(interruption):
+                try:
+                    ssh.run(self.hosts[1], "access", "management access", script)
+                except BaseException as error:
+                    raised.append(error)
+                # The interruption is delivered once, so the cleanup that follows still runs.
+                raised.append(ssh.run(self.hosts[1], "access", "cleanup", "echo cleaned"))
+
+        with self.sshd_like():
+            ssh = SSH(self.env, self.root / "logs")
+            thread = threading.Thread(target=worker)
+            thread.start()
+            deadline = time.monotonic() + 10
+            while not children.exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            began = time.monotonic()
+            interruption.interrupt()
+            thread.join(20)
+            self.assertFalse(thread.is_alive())
+            self.assertLess(time.monotonic() - began, 10)
+            self.assertIsInstance(raised[0], hosts.CommandCancelled)
+            self.assertEqual(raised[1], "cleaned")
+            self.assert_stopped(children)
+            self.assertIn("access: stop management access", ssh.log(self.hosts[1]).read_text())
+        self.assert_private_logs()
+
+    def test_an_interruption_between_commands_stops_the_next_one_before_it_starts(self):
+        interruption = hosts.Interruption()
+        interruption.interrupt()
+        ssh = SSH(self.env, self.root / "logs")
+        with self.popen() as popen, hosts.interruptible(interruption):
+            with self.assertRaises(hosts.CommandCancelled):
+                ssh.run(self.hosts[1], "access", "management access", "true")
+            self.assertEqual(popen.call_count, 0)
+            ssh.run(self.hosts[1], "access", "management access", "true")
+            self.assertEqual(popen.call_count, 1)
+
+    def test_parallel_calls_run_under_the_caller_s_interruption(self):
+        interruption = hosts.Interruption()
+        with hosts.interruptible(interruption):
+            found = [
+                result
+                for _, result in hosts.parallel(
+                    None, lambda _: hosts.current_interruption(), range(3), 3
+                )
+            ]
+        self.assertEqual(found, [interruption] * 3)
+        self.assertIsNone(hosts.current_interruption())
+
     def test_an_interrupt_after_the_client_exited_stays_an_interrupt(self):
         # Ctrl+C can land after `ssh` exited and was reaped, so its process group is gone and
         # killing it raises ESRCH; the interrupt must still reach the caller.

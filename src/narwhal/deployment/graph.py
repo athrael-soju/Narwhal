@@ -53,6 +53,11 @@ class Stage:
     instead of running it, when every digest that reruns the stage matches that run's. A stage
     that proves the live fleet, such as a fabric measurement or an attestation, is never
     reusable, and a reusable stage produces no live fact.
+
+    With `concurrent`, a runner may run the stage's instances at once. Only a stage whose
+    instances share no input and measure nothing another instance could disturb is
+    concurrent, and only one of a scope with several instances. A concurrent stage is never
+    reusable.
     """
 
     name: str
@@ -63,6 +68,7 @@ class Stage:
     produces: tuple[str, ...] = ()
     capability: str | None = None
     reusable: bool = False
+    concurrent: bool = False
 
 
 @dataclass(frozen=True)
@@ -192,22 +198,28 @@ class StageGraph:
 
         `capabilities` names, for each stage capability, where the stage runs, such as the
         backends that have it. `docs` is the page's relative path to `docs/`, which the gate
-        section links start from. A graph with a reusable stage adds a `Reusable` column.
+        section links start from. A graph with a reusable stage adds a `Reusable` column, and
+        one with a concurrent stage a `Concurrent` column.
         """
         used = {stage.capability for stage in self.stages.values() if stage.capability}
         if missing := sorted(name for name in used if name not in capabilities):
             raise ValueError(f"no description for capabilities: {', '.join(missing)}")
         reuse = any(stage.reusable for stage in self.stages.values())
+        together = any(stage.concurrent for stage in self.stages.values())
+        columns = (["Reusable"] if reuse else []) + (["Concurrent"] if together else [])
         lines = [
-            "| Stage | Runs | After |" + (" Reusable |" if reuse else "") + " Gate section |",
-            "| --- | --- | --- |" + (" --- |" if reuse else "") + " --- |",
+            "| Stage | Runs | After |"
+            + "".join(f" {name} |" for name in columns)
+            + " Gate section |",
+            "| --- | --- | --- |" + " --- |" * len(columns) + " --- |",
         ]
         for stage in self.stages.values():
             after = ", ".join(f"`{name}`" for name in stage.after)
             runs = self.scopes[stage.scope].meaning + self._where(stage.name, ", ", capabilities)
-            reusable = (" Yes |" if stage.reusable else " No |") if reuse else ""
+            flags = (stage.reusable,) * reuse + (stage.concurrent,) * together
+            marks = "".join(" Yes |" if flag else " No |" for flag in flags)
             lines.append(
-                f"| `{stage.name}` | {runs} | {after} |{reusable} "
+                f"| `{stage.name}` | {runs} | {after} |{marks} "
                 f"[{stage.section}]({docs}{stage.page}) |"
             )
         lines += ["", "| Change | Recorded as | Reruns |", "| --- | --- | --- |"]
@@ -265,6 +277,11 @@ class StageGraph:
             raise ValueError(f"stage {stage.name} has unknown scope {stage.scope}")
         if len(set(stage.after)) != len(stage.after):
             raise ValueError(f"stage {stage.name} repeats a stage in after")
+        if stage.concurrent and (stage.reusable or self.scopes[stage.scope].single):
+            raise ValueError(
+                f"stage {stage.name} is concurrent, which a reusable stage or one of a single "
+                "scope cannot be"
+            )
         upstream: set[str] = set()
         for name in stage.after:
             if name not in self._upstream:

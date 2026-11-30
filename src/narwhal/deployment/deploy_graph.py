@@ -60,9 +60,10 @@ def _stage(
     produces: tuple[str, ...] = (),
     capability: str | None = None,
     reusable: bool = False,
+    concurrent: bool = False,
 ) -> Stage:
     section, link = _section(page, title)
-    return Stage(name, scope, section, link, after, produces, capability, reusable)
+    return Stage(name, scope, section, link, after, produces, capability, reusable, concurrent)
 
 
 SCOPES = (
@@ -80,10 +81,21 @@ RELATIONS = (
 )
 
 STAGES = (
-    _stage("access", HOST, _DISCOVER, _ACCESS),
+    # Stages marked concurrent run their instances at once, up to `run --concurrency`: each
+    # instance works on its own host or engine, reads no other instance's output and measures
+    # nothing another instance could disturb.
+    _stage("access", HOST, _DISCOVER, _ACCESS, concurrent=True),
     # Every later host step runs from the release's host image, which this stage pulls and
     # checks, so a host needs Docker and its accelerator runtime, not Python.
-    _stage("images", HOST, _INSTALL, "Pulling the release images", ("access",), ("host_images",)),
+    _stage(
+        "images",
+        HOST,
+        _INSTALL,
+        "Pulling the release images",
+        ("access",),
+        ("host_images",),
+        concurrent=True,
+    ),
     # The checkpoint, fetched once and staged on every engine host, when a source is named.
     _stage(
         "model",
@@ -98,12 +110,43 @@ STAGES = (
     # interface, HCA port and transport.
     _stage("discover", WORKSTATION, _DISCOVER, _ACCESS, ("images", "model"), ("topology",)),
     # Each host's role files, written from discovery's configuration.
-    _stage("roles", HOST, _INSTALL, "Copying the role files", ("discover",)),
-    _stage("engine-inspect", ENGINE, _ENGINES, "Inspecting every engine host", ("roles",)),
-    _stage("engine-prepare", ENGINE, _ENGINES, _RUN_ENGINES, ("engine-inspect",), ("launch",)),
-    _stage("engine-check", ENGINE, _ENGINES, _RUN_ENGINES, ("engine-prepare",)),
-    _stage("engine-start", ENGINE, _ENGINES, _RUN_ENGINES, ("engine-check",), ("engine_identity",)),
-    _stage("engine-probe", ENGINE, _ENGINES, "Proving the live HTTP process", ("engine-start",)),
+    _stage("roles", HOST, _INSTALL, "Copying the role files", ("discover",), concurrent=True),
+    # Each engine's inspection checks only its own GPUs, devices and ports.
+    _stage(
+        "engine-inspect",
+        ENGINE,
+        _ENGINES,
+        "Inspecting every engine host",
+        ("roles",),
+        concurrent=True,
+    ),
+    _stage(
+        "engine-prepare",
+        ENGINE,
+        _ENGINES,
+        _RUN_ENGINES,
+        ("engine-inspect",),
+        ("launch",),
+        concurrent=True,
+    ),
+    _stage("engine-check", ENGINE, _ENGINES, _RUN_ENGINES, ("engine-prepare",), concurrent=True),
+    _stage(
+        "engine-start",
+        ENGINE,
+        _ENGINES,
+        _RUN_ENGINES,
+        ("engine-check",),
+        ("engine_identity",),
+        concurrent=True,
+    ),
+    _stage(
+        "engine-probe",
+        ENGINE,
+        _ENGINES,
+        "Proving the live HTTP process",
+        ("engine-start",),
+        concurrent=True,
+    ),
     _stage(
         "cache-capture",
         ENGINE,
@@ -112,9 +155,11 @@ STAGES = (
         ("engine-probe",),
         ("cache_geometry",),
         capability=CACHE_CAPTURE,
+        concurrent=True,
     ),
     # An engine without a captured layout sizes its budget from measured handoffs, sent to the
-    # next engine role with the same image, model configuration and cache launch inputs.
+    # next engine role with the same image, model configuration and cache launch inputs. Its
+    # handoffs load that other engine, so the measurements run one at a time.
     _stage(
         "transfer-measure",
         ENGINE,
@@ -133,6 +178,9 @@ STAGES = (
         "Deriving cache-equivalence groups",
         ("discover", "cache-capture", "transfer-measure"),
     ),
+    # A group's budget is one short read and a calculation from the fabric plan the deployment
+    # caches, so the groups take turns. An edge's bandwidth sample shares links with the other
+    # edges, so the edges are measured one at a time.
     _stage("fabric-budget", GROUP, _FABRIC, "Building the source budget", ("cache-groups",)),
     _stage(
         "fabric-edge",
@@ -142,7 +190,14 @@ STAGES = (
         ("fabric-budget",),
         ("link",),
     ),
-    _stage("fleet-inventory", ROUTER, _ATTEST, "Checking the router inventory", ("roles",)),
+    _stage(
+        "fleet-inventory",
+        ROUTER,
+        _ATTEST,
+        "Checking the router inventory",
+        ("roles",),
+        concurrent=True,
+    ),
     # Attestation reads no fabric output. It follows fabric, which needs idle engines.
     _stage(
         "attest-capture",
@@ -151,6 +206,7 @@ STAGES = (
         "Capturing the attestation",
         ("fabric-edge", "fleet-inventory"),
         ("binding", "engine_contract"),
+        concurrent=True,
     ),
     _stage(
         "sidecar-start",
@@ -159,6 +215,7 @@ STAGES = (
         "Starting the sidecar",
         ("attest-capture",),
         ("sidecar_identity",),
+        concurrent=True,
     ),
     _stage(
         "sidecar-verify",
@@ -166,8 +223,16 @@ STAGES = (
         _ATTEST,
         "Verifying the sidecar",
         ("sidecar-start",),
+        concurrent=True,
     ),
-    _stage("finalize-fleet", ROUTER, _ATTEST, "Finalizing the fleet contract", ("sidecar-verify",)),
+    _stage(
+        "finalize-fleet",
+        ROUTER,
+        _ATTEST,
+        "Finalizing the fleet contract",
+        ("sidecar-verify",),
+        concurrent=True,
+    ),
     # Profiling and calibration run once, from the primary router's host. They measure the
     # engines rather than prove them, so a new run directory may reuse an earlier run's
     # evidence while every fact that reruns them matches; fleet-limits copies it into the
@@ -195,6 +260,8 @@ STAGES = (
         "Reusing or repeating the calibration",
         ("calibrate",),
     ),
+    # Each router host's preflight measures prefill pace and sends KV handoffs between the
+    # engines, so the router hosts run it one at a time.
     _stage("preflight", ROUTER, _PROFILE, "Running preflight", ("fleet-limits",)),
     _stage(
         "witness-start",
@@ -205,6 +272,7 @@ STAGES = (
         ("witness_identity",),
         capability=ROUTER_PAIR,
     ),
+    # The primary router starts before the standby, so the routers start one at a time.
     _stage(
         "router-start",
         ROUTER,

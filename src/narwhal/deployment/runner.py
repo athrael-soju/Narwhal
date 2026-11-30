@@ -10,6 +10,13 @@ Each attempt writes its outputs to its own directory, `stages/<stage>/[<instance
 so a rerun never meets an earlier attempt's files. SIGINT and SIGTERM end the current stage:
 the stage's own cleanup runs, the record keeps the attempt as cancelled, and the run stops.
 
+A stage marked `concurrent` runs its instances in up to `concurrency` threads, and checks
+their live facts the same way. The main thread alone decides each instance, writes the record
+and receives signals; a thread runs one attempt's action and hands back what it returned.
+When one instance fails, the instances already running finish and keep their evidence, no
+other starts, and the stage fails with the first failed instance in instance order. SIGINT and
+SIGTERM interrupt every running instance's host commands, and each is recorded cancelled.
+
 A runner that ends during an attempt without recording its end leaves it `running`. The next
 runner records it `interrupted` and resumes it when its action adopts the work it recorded, such
 as its Jobs; otherwise the stage runs a new attempt. A `Stop` ends a pass early from another
@@ -30,21 +37,24 @@ import re
 import secrets
 import signal
 import stat
+import sys
 import threading
 import time
 import uuid
+from collections import deque
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from collections.abc import Set as AbstractSet
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Protocol, TextIO
 
 from narwhal import __version__
 from narwhal.contracts import canonical_digest
 
 from . import reuse, run_record, stages
 from .graph import INPUT, LIVE, PRODUCT, Fact, Rerun, Stage, StageGraph
-from .hosts import RemoteTimeout
+from .hosts import Interruption, RemoteTimeout, interruptible
 from .launch_engine.runtime import SALT_BYTES, regular_file_digest
 from .reuse import Check as ReuseCheck
 from .run_record import (
@@ -90,6 +100,11 @@ __all__ = [
 _TEMPORARY = re.compile(r"\." + re.escape(run_record.RECORD) + r"-[0-9a-f]{32}")
 # Where a stage that left the graph sends the operator.
 _GRAPH_CHANGES = "Deploy.md#rerunning-after-a-change"
+# Seconds the main thread waits on a concurrent stage's threads before it looks at its `Stop`.
+_POLL_SECONDS = 0.2
+# Why the main thread interrupted a concurrent attempt: a signal, or the pass's `Stop`.
+_SIGNAL = "signal"
+_STOP = "stop"
 
 
 @dataclass(frozen=True)
@@ -343,13 +358,15 @@ class StageFailed(RuntimeError):
     """A stage failed or timed out; `record` is its stage record with the failure and recovery.
 
     `stale_lock`, as on every error the run raises after taking its lock, names the owner of a
-    stale lock this run found; the record's `stale_locks` keeps it too.
+    stale lock this run found; the record's `stale_locks` keeps it too. `others` names the
+    other instances of a concurrent stage that failed while this one ran, in instance order.
     """
 
     def __init__(self, key: str, record: Mapping[str, Any]) -> None:
         self.key = key
         self.record = record
         self.stale_lock: Mapping[str, Any] | None = None
+        self.others: tuple[str, ...] = ()
         failure = record["failure"]
         detail = f"{failure['message']}; see {failure['recovery']}"
         super().__init__(f"{key} {record['status']}: {detail}")
@@ -381,7 +398,11 @@ class Spent(RuntimeError):
 
 
 class _Restart(Exception):
-    """Decide the graph again, after a `Spent` fact invalidated its producer."""
+    """Decide the graph again, after `Spent` facts invalidated their producers."""
+
+    def __init__(self, *facts: str) -> None:
+        self.facts = facts
+        super().__init__(", ".join(facts))
 
 
 class _Stopped(Exception):
@@ -471,8 +492,9 @@ class StageContext:
     def sibling(self, instance: str) -> Mapping[str, Any] | None:
         """This stage's record for another of its instances, or None when it has none.
 
-        Instances run one at a time, so the record is the one from before this pass while that
-        instance has not run yet.
+        In a stage that runs one instance at a time, the record is the one from before this
+        pass while that instance has not run yet. In a concurrent stage the other instance may
+        be running, so such a stage reads no sibling.
         """
         return self._run.record["stages"].get(key(self.stage, instance))
 
@@ -512,6 +534,7 @@ class Runner:
         clock: Callable[[], float] = time.time,
         fingerprint: reuse.Fingerprint | None = None,
         place: Place | None = None,
+        concurrency: int = 1,
     ) -> None:
         """`max_age` gives, in seconds, how long an observation of a live fact holds: a pass
         reuses a recorded value observed more recently than that instead of probing again. A
@@ -520,7 +543,12 @@ class Runner:
         `fingerprint` reads the target's host fingerprints from a run's evidence; a reusable
         stage reuses a source run's evidence only while they match this run's. `place` puts a
         reused attempt's copied files where the target's later stages read them, when that is
-        somewhere besides the attempt directory."""
+        somewhere besides the attempt directory.
+
+        `concurrency` caps how many instances of a concurrent stage run at once, and how many
+        of their live checks; 1 runs every instance in turn."""
+        if concurrency < 1:
+            raise ValueError("concurrency must be at least 1")
         if target not in TARGETS:
             raise ValueError(f"target must be one of {', '.join(TARGETS)}")
         if unknown := sorted(set(actions) - set(graph.stages)):
@@ -544,6 +572,7 @@ class Runner:
         self.clock = clock
         self.fingerprint = fingerprint
         self.place = place
+        self.concurrency = concurrency
 
     def run(
         self,
@@ -610,7 +639,8 @@ class Runner:
         hosts records their instances after every earlier one.
 
         With `refresh`, a restarted process that passed its check again replaces its recorded
-        identity in the record, under the run's lock.
+        identity in the record, under the run's lock. The checks of a concurrent stage's
+        instances run at once, up to `concurrency`.
         """
         if not (self.directory / run_record.RECORD).exists():
             raise ValueError(f"{self.directory} holds no run record; run narwhal deploy run")
@@ -628,39 +658,65 @@ class Runner:
                     key=lambda item: rank.get(item[1]["stage"], len(rank)),
                 )
             )
-            for name, entry in ordered.items():
-                spec = self.graph.stages.get(entry["stage"])
-                if spec is None or entry["status"] != PASSED:
+            live = [
+                (name, entry, fact, spec.concurrent)
+                for name, entry in ordered.items()
+                if (spec := self.graph.stages.get(entry["stage"])) is not None
+                and entry["status"] == PASSED
+                for fact in spec.produces
+                if self.graph.facts[fact].kind == LIVE
+            ]
+            observed = self._observe(
+                [
+                    (
+                        together,
+                        _bound(self.probes[fact], entry["instance"], entry["products"][fact]),
+                    )
+                    for _, entry, fact, together in live
+                ]
+            )
+            for (name, entry, fact, _), (found, current) in zip(live, observed, strict=True):
+                fact_key = key(fact, entry["instance"])
+                if not found:  # a probe's own failure is what status reports
+                    checks.append(LiveCheck(fact_key, name, "unreadable", str(current)))
                     continue
-                for fact in spec.produces:
-                    if self.graph.facts[fact].kind != LIVE:
-                        continue
-                    fact_key = key(fact, entry["instance"])
-                    try:
-                        current = self.probes[fact](entry["instance"], entry["products"][fact])
-                    except Exception as error:  # a probe's own failure is what status reports
-                        checks.append(LiveCheck(fact_key, name, "unreadable", str(error)))
-                        continue
-                    if isinstance(current, Unobserved):
-                        checks.append(LiveCheck(fact_key, name, "not observed"))
-                    elif current is None:
-                        checks.append(LiveCheck(fact_key, name, "gone"))
-                    elif isinstance(current, Refreshed) and not current.checked:
-                        checks.append(LiveCheck(fact_key, name, "restarted, not checked"))
-                    elif isinstance(current, Refreshed):
-                        checks.append(LiveCheck(fact_key, name, "restarted and checked"))
-                        if refresh:
-                            _refresh(entry, fact_key, fact, current.value, self.clock())
-                            changed = True
-                    elif canonical_digest(current) != canonical_digest(entry["products"][fact]):
-                        checks.append(LiveCheck(fact_key, name, "changed"))
-                    else:
-                        checks.append(LiveCheck(fact_key, name, "holds"))
+                if isinstance(current, Unobserved):
+                    checks.append(LiveCheck(fact_key, name, "not observed"))
+                elif current is None:
+                    checks.append(LiveCheck(fact_key, name, "gone"))
+                elif isinstance(current, Refreshed) and not current.checked:
+                    checks.append(LiveCheck(fact_key, name, "restarted, not checked"))
+                elif isinstance(current, Refreshed):
+                    checks.append(LiveCheck(fact_key, name, "restarted and checked"))
+                    if refresh:
+                        _refresh(entry, fact_key, fact, current.value, self.clock())
+                        changed = True
+                elif canonical_digest(current) != canonical_digest(entry["products"][fact]):
+                    checks.append(LiveCheck(fact_key, name, "changed"))
+                else:
+                    checks.append(LiveCheck(fact_key, name, "holds"))
             if changed:
                 record["updated_at"] = time.time()
                 with _held():
                     run_record.write(self.directory, record)
         return {**record, "stages": ordered}, tuple(checks)
+
+    def _observe(self, calls: Sequence[tuple[bool, Callable[[], Any]]]) -> list[tuple[bool, Any]]:
+        """Make each live check; return, in order, `(True, value)` or `(False, error)`.
+
+        A run of checks that may run together, those of a concurrent stage's instances, runs
+        in up to `concurrency` threads.
+        """
+        results: list[tuple[bool, Any]] = []
+        batch: list[Callable[[], Any]] = []
+        for index, (together, call) in enumerate(calls):
+            batch.append(call)
+            last = index + 1 == len(calls)
+            if together and self.concurrency > 1 and not last and calls[index + 1][0]:
+                continue
+            results += _at_once(batch, self.concurrency)
+            batch = []
+        return results
 
     def _order(self, until: str | None) -> tuple[str, ...]:
         order = self.graph.order()
@@ -694,6 +750,176 @@ def _refresh(entry: dict[str, Any], fact_key: str, fact: str, value: Any, observ
     for index, process in enumerate(entry["processes"]):
         if {name: item for name, item in process.items() if name != "name"} == old:
             entry["processes"][index] = {"name": process["name"], **value}
+
+
+@dataclass(frozen=True)
+class _Planned:
+    """A stage instance that needs an attempt, as `_Run._decide` decided it."""
+
+    instance: str
+    previous: Mapping[str, Any] | None
+    reasons: Sequence[str]
+    resume: bool
+    decision: Decision
+
+
+@dataclass(eq=False)
+class _Task:
+    """One attempt of a concurrent stage: what the main thread started, and what its thread
+    handed back. Only the main thread changes the record; the thread fills in `processes`,
+    `returned` and `error`, and the main thread reads them once its future is done."""
+
+    spec: Stage
+    instance: str
+    previous: Mapping[str, Any] | None
+    entry: dict[str, Any]
+    # Where the attempt's output comes in the stage's instance order.
+    slot: int
+    context: StageContext | None = None
+    future: Future[None] | None = None
+    interruption: Interruption = field(default_factory=Interruption)
+    # `_SIGNAL` or `_STOP` once the main thread interrupted the attempt.
+    interrupted: str | None = None
+    processes: list[dict[str, Any]] | None = None
+    returned: tuple[list[dict[str, Any]], set[Path], dict[str, Any]] | None = None
+    error: BaseException | None = None
+    settled: bool = False
+    # What the pass raises for the attempt, once recorded; None for a pass.
+    raises: BaseException | None = None
+
+    @property
+    def key(self) -> str:
+        return key(self.spec.name, self.instance)
+
+    def keep(self, processes: list[dict[str, Any]]) -> None:
+        self.processes = processes
+
+
+class _Ordered:
+    """Writes what concurrent calls print in the order of their slots.
+
+    While installed it stands in for `sys.stdout` and `sys.stderr`. The thread of the earliest
+    slot that has not finished writes through; a later slot's output waits until every slot
+    before it has finished, so each call's lines stay together and in order. Any other
+    thread, the main thread among them, writes through.
+    """
+
+    def __init__(self, count: int) -> None:
+        self._lock = threading.Lock()
+        self._held: list[list[tuple[TextIO, str]]] = [[] for _ in range(count)]
+        self._finished = [False] * count
+        self._head = 0
+        self._writers: dict[int, int] = {}
+        self._streams: tuple[TextIO, TextIO] = (sys.stdout, sys.stderr)
+        self._proxies: tuple[_Stream, _Stream] | None = None
+
+    def __enter__(self) -> _Ordered:
+        self._streams = (sys.stdout, sys.stderr)
+        self._proxies = (_Stream(self, sys.stdout), _Stream(self, sys.stderr))
+        sys.stdout, sys.stderr = self._proxies
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        assert self._proxies is not None
+        if sys.stdout is self._proxies[0]:
+            sys.stdout = self._streams[0]
+        if sys.stderr is self._proxies[1]:
+            sys.stderr = self._streams[1]
+        with self._lock:
+            self._finished = [True] * len(self._finished)
+            self._advance()
+
+    @contextlib.contextmanager
+    def writer(self, slot: int) -> Iterator[None]:
+        """Write this thread's output as `slot`'s until the block ends."""
+        thread = threading.get_ident()
+        with self._lock:
+            self._writers[thread] = slot
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._writers.pop(thread, None)
+
+    def finished(self, slot: int) -> None:
+        with self._lock:
+            self._finished[slot] = True
+            self._advance()
+
+    def write(self, stream: TextIO, text: str) -> None:
+        with self._lock:
+            slot = self._writers.get(threading.get_ident())
+            if slot is None or slot == self._head:
+                stream.write(text)
+            else:
+                self._held[slot].append((stream, text))
+
+    def _advance(self) -> None:
+        while self._head < len(self._held):
+            for stream, text in self._held[self._head]:
+                stream.write(text)
+            self._held[self._head] = []
+            for stream in self._streams:
+                stream.flush()
+            if not self._finished[self._head]:
+                return
+            self._head += 1
+
+
+class _Stream:
+    """`sys.stdout` or `sys.stderr` while `_Ordered` orders what threads write to it."""
+
+    def __init__(self, ordered: _Ordered, stream: TextIO) -> None:
+        self._ordered = ordered
+        self._stream = stream
+
+    def write(self, text: str) -> int:
+        self._ordered.write(self._stream, text)
+        return len(text)
+
+    def flush(self) -> None:
+        self._stream.flush()
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._stream, name)
+
+
+def _bound(probe: Probe, instance: str, recorded: Any) -> Callable[[], Any]:
+    """A call of `probe` for one recorded fact instance."""
+    return lambda: probe(instance, recorded)
+
+
+def _at_once(calls: Sequence[Callable[[], Any]], limit: int) -> list[tuple[bool, Any]]:
+    """Make each call, in up to `limit` threads; return, in order, `(True, value)` or
+    `(False, error)` for each. What the calls print comes out in their order.
+
+    An interruption in the main thread drops the calls not yet started and waits for the
+    running ones, which are short live checks."""
+
+    def made(call: Callable[[], Any]) -> tuple[bool, Any]:
+        try:
+            return True, call()
+        except Exception as error:  # the caller decides what a failed check means
+            return False, error
+
+    if limit < 2 or len(calls) < 2:
+        return [made(call) for call in calls]
+    results: list[tuple[bool, Any]] = []
+    with _Ordered(len(calls)) as output:
+
+        def written(slot: int, call: Callable[[], Any]) -> tuple[bool, Any]:
+            with output.writer(slot):
+                return made(call)
+
+        pool = ThreadPoolExecutor(min(limit, len(calls)), thread_name_prefix="narwhal-check")
+        try:
+            futures = [pool.submit(written, slot, call) for slot, call in enumerate(calls)]
+            for slot, future in enumerate(futures):
+                results.append(future.result())
+                output.finished(slot)
+        finally:
+            pool.shutdown(wait=True, cancel_futures=True)
+    return results
 
 
 class _Run:
@@ -744,6 +970,12 @@ class _Run:
         # The run directory's salt, which keys the record's digests of inputs and outputs.
         self.salt = b""
         self.keyed: dict[str, str] = {}
+        # Held while the record changes and is written, so a concurrent stage's thread that
+        # records its Jobs or command never meets the main thread's write half done.
+        self.lock = threading.RLock()
+        # Live checks of a concurrent stage's instances, made at once before the instances
+        # are decided: by fact instance, `(True, value)` or `(False, error)`.
+        self.probed: dict[str, tuple[bool, Any]] = {}
 
     def execute(self) -> RunResult:
         if self.dry:
@@ -759,10 +991,10 @@ class _Run:
                         self._sweep(self.graph.stages[name])
                     break
                 except _Restart as restart:
-                    fact_key = str(restart)
-                    if fact_key in spent:
-                        raise RuntimeError(f"{fact_key} was spent twice in one run") from None
-                    spent.add(fact_key)
+                    for fact_key in restart.facts:
+                        if fact_key in spent:
+                            raise RuntimeError(f"{fact_key} was spent twice in one run") from None
+                        spent.add(fact_key)
                 except _Stopped:
                     self.stopped = True
                     break
@@ -774,7 +1006,7 @@ class _Run:
         finally:
             # Once the record names this runner, every way out clears it again.
             if self.opened:
-                with _held():
+                with self._writing():
                     self.record.update(lock=None, updated_at=time.time())
                     run_record.write(self.directory, self.record)
         # A restarted pass decides the stages again; each keeps the decision that ran it, or
@@ -817,6 +1049,8 @@ class _Run:
                     Decision(name, True, (f"runs after {self.pending[pending[-1]]}",))
                 )
                 continue
+            if self._concurrent(spec, instances):
+                self._prefetch(spec, instances)
             for instance in instances:
                 stage_key = key(spec.name, instance)
                 previous = self.record["stages"].get(stage_key)
@@ -864,7 +1098,14 @@ class _Run:
                     for fact in spec.produces:
                         if self.graph.facts[fact].kind != LIVE:
                             self.values[key(fact, instance)] = previous["products"][fact]
+            self.probed.clear()
         return RunResult(self.record["run_id"], tuple(self.decisions), None, tuple(self.notes))
+
+    @contextlib.contextmanager
+    def _writing(self) -> Iterator[None]:
+        """Hold SIGINT and SIGTERM, as `_held` does, and the record, while it changes."""
+        with _held(), self.lock:
+            yield
 
     def _key(self, record: dict[str, Any] | None, salt: bytes) -> None:
         """Take the run's salt, and key any unkeyed digest an earlier runner left in `record`."""
@@ -929,7 +1170,7 @@ class _Run:
             until=self.until,
         )
         self.record = record
-        with _held():
+        with self._writing():
             run_record.write(self.directory, record)
             self.opened = True
         return stale
@@ -970,7 +1211,7 @@ class _Run:
                 },
             )
             self._adopt(name, entry)
-        with _held():
+        with self._writing():
             run_record.write(self.directory, self.record)
 
     def _adopt(self, name: str, entry: Mapping[str, Any]) -> None:
@@ -1021,6 +1262,12 @@ class _Run:
 
     def _sweep(self, spec: Stage) -> None:
         instances = self._stage_instances(spec)
+        if self._concurrent(spec, instances):
+            self._together(spec, instances, first=True)
+            if self._reruns_itself(spec):
+                # As below, once the running instances have finished.
+                self._together(spec, instances, first=False)
+            return
         for instance in instances:
             self._boundary()
             self._stage(spec, instance, first=True)
@@ -1031,6 +1278,10 @@ class _Run:
             for instance in instances:
                 self._boundary()
                 self._stage(spec, instance)
+
+    def _concurrent(self, spec: Stage, instances: Sequence[str]) -> bool:
+        """Whether the stage's instances run, and their live facts are checked, at once."""
+        return spec.concurrent and self.runner.concurrency > 1 and len(instances) > 1
 
     def _boundary(self) -> None:
         """End the pass here, between two stage instances, when its `Stop` asks for it."""
@@ -1044,6 +1295,18 @@ class _Run:
         )
 
     def _stage(self, spec: Stage, instance: str, first: bool = False) -> bool:
+        planned = self._decide(spec, instance, first)
+        if planned is None:
+            return False
+        self._attempt(spec, instance, planned.previous, planned.reasons, resume=planned.resume)
+        return True
+
+    def _decide(self, spec: Stage, instance: str, first: bool) -> _Planned | None:
+        """Decide one stage instance and record the decision; return the attempt it needs.
+
+        An instance that holds takes its recorded products. One whose evidence an earlier run
+        holds copies it here, and needs no attempt either.
+        """
         name = key(spec.name, instance)
         previous = self.record["stages"].get(name)
         reasons = self._reasons(spec, instance, previous)
@@ -1057,22 +1320,257 @@ class _Run:
         if check is not None and check.reusable and evidence is not None:
             self.decisions.append(Decision(name, False, tuple(reasons), (), check))
             self._reuse(spec, instance, previous, reasons, check, evidence)
-            return False
+            return None
         if check is not None and check.mismatches:
             # The record, and so `status` and a fleet's stage condition, say why reuse failed.
             blocked = f"reuse of run {check.run_id} blocked: {', '.join(check.mismatches)}"
             reasons = [*reasons, blocked]
+        decision = None
         if first or reasons:
             unobserved = () if reasons else tuple(self.unobserved.pop(name, ()))
-            self.decisions.append(Decision(name, bool(reasons), tuple(reasons), unobserved, check))
+            decision = Decision(name, bool(reasons), tuple(reasons), unobserved, check)
+            self.decisions.append(decision)
         if not reasons:
             assert previous is not None
             for fact in spec.produces:
                 if self.graph.facts[fact].kind != LIVE:
                     self.values[key(fact, instance)] = previous["products"][fact]
-            return False
-        self._attempt(spec, instance, previous, reasons, resume=resume)
-        return True
+            return None
+        assert decision is not None
+        return _Planned(instance, previous, reasons, resume, decision)
+
+    # Concurrent stages.
+
+    def _together(self, spec: Stage, instances: Sequence[str], *, first: bool) -> None:
+        """Run a concurrent stage's instances in up to `concurrency` threads.
+
+        The main thread checks the instances' live facts at once, decides each instance in
+        instance order as `_stage` does, and starts the attempts in that order. A thread runs
+        one attempt's action and hands back what it returned; the main thread records it. Once
+        an attempt fails, or the `Stop` asks, no further attempt starts; the running ones
+        finish and are recorded, and the stage ends with the first failed instance in
+        instance order. SIGINT and SIGTERM interrupt every running attempt.
+        """
+        self._boundary()
+        self._prefetch(spec, instances)
+        try:
+            planned = [
+                found for instance in instances if (found := self._decide(spec, instance, first))
+            ]
+        finally:
+            self.probed.clear()
+        if not planned:
+            return
+        tasks: list[_Task] = []
+        limit = min(self.runner.concurrency, len(planned))
+        with (
+            _Ordered(len(planned)) as output,
+            ThreadPoolExecutor(limit, thread_name_prefix=f"narwhal-{spec.name}") as pool,
+        ):
+            try:
+                self._dispatch(spec, planned, tasks, limit, pool, output)
+            except BaseException as error:
+                # Every running attempt stops and is recorded before the pass goes on.
+                self._interrupt(tasks, output)
+                cancelled = next(
+                    (t.raises for t in tasks if isinstance(t.raises, RunCancelled)), None
+                )
+                if not isinstance(error, KeyboardInterrupt) or cancelled is None:
+                    raise
+                raise cancelled from error
+        self._conclude(planned, tasks)
+
+    def _dispatch(
+        self,
+        spec: Stage,
+        planned: Sequence[_Planned],
+        tasks: list[_Task],
+        limit: int,
+        pool: ThreadPoolExecutor,
+        output: _Ordered,
+    ) -> None:
+        """Start the planned attempts in turn, up to `limit` at once, and record each as it
+        ends. `tasks` lists each attempt before the record names it, so a signal at any point
+        finds every attempt the record names there for `_interrupt`."""
+        waiting = deque(planned)
+        while True:
+            # An attempt that failed, even one not recorded yet, starts no other.
+            if not any(t.error or t.raises for t in tasks) and not self._requested():
+                free = limit - sum(not t.settled for t in tasks)
+                batch = [waiting.popleft() for _ in range(min(free, len(waiting)))]
+                for task in self._begin(spec, batch, tasks):
+                    if task.error is None:
+                        task.future = pool.submit(self._work, task, output)
+            running = [t for t in tasks if not t.settled]
+            if not running:
+                return
+            if self.stop is not None and self.stop.cancelled(spec.name):
+                for task in running:
+                    if task.interrupted is None:
+                        task.interrupted = _STOP
+                        task.interruption.interrupt()
+            futures = [t.future for t in running if t.future is not None]
+            if len(futures) == len(running):
+                wait(futures, timeout=_POLL_SECONDS, return_when=FIRST_COMPLETED)
+            self._settle_ended(running, output)
+
+    def _interrupt(self, tasks: Sequence[_Task], output: _Ordered) -> None:
+        """Interrupt every running attempt, as SIGINT interrupts the main thread's, and record
+        each as it ends. A second signal interrupts them again, as it would interrupt the
+        cleanup of an attempt in the main thread."""
+        while True:
+            running = [t for t in tasks if not t.settled]
+            for task in running:
+                task.interrupted = _SIGNAL
+                task.interruption.interrupt()
+            try:
+                while running:
+                    futures = [t.future for t in running if t.future is not None]
+                    if len(futures) == len(running):
+                        wait(futures, timeout=_POLL_SECONDS)
+                    self._settle_ended(running, output)
+                    running = [t for t in running if not t.settled]
+                return
+            except KeyboardInterrupt:
+                continue
+
+    def _settle_ended(self, running: Sequence[_Task], output: _Ordered) -> None:
+        """Record each attempt whose thread has ended, in instance order."""
+        with self._writing():
+            for task in running:
+                if task.future is None or task.future.done():
+                    self._settle(task)
+                    output.finished(task.slot)
+
+    def _requested(self) -> bool:
+        return self.stop is not None and self.stop.requested
+
+    def _begin(self, spec: Stage, batch: Sequence[_Planned], tasks: list[_Task]) -> list[_Task]:
+        """Add concurrent attempts to `tasks`, record them as running in one write and make
+        their directories, as `_attempt` does. A signal held during the write arrives here and
+        cancels them."""
+        begun = []
+        for planned in batch:
+            entry = self._entry(
+                spec, planned.instance, planned.previous, planned.reasons, resume=planned.resume
+            )
+            begun.append(_Task(spec, planned.instance, planned.previous, entry, len(tasks)))
+            tasks.append(begun[-1])
+        if not begun:
+            return begun
+        try:
+            with self._writing():
+                for task in begun:
+                    self.record["stages"][task.key] = task.entry
+                run_record.write(self.directory, self.record)
+        except BaseException as error:
+            for task in begun:
+                task.error = error
+            if not isinstance(error, Exception):
+                raise
+            return begun
+        for task, planned in zip(begun, batch, strict=True):
+            directory = self.directory / task.entry["directory"]
+            try:
+                directory.parent.mkdir(parents=True, exist_ok=True)
+                directory.mkdir(mode=0o700, exist_ok=planned.resume)
+                task.context = StageContext(
+                    self, spec.name, task.instance, task.entry["attempt"], directory, task.previous
+                )
+            except BaseException as error:
+                task.error = error
+                if not isinstance(error, Exception):
+                    raise
+        return begun
+
+    def _work(self, task: _Task, output: _Ordered) -> None:
+        """Run one attempt's action in this thread and keep what it returned for the main
+        thread; its host commands stop when the main thread interrupts them."""
+        assert task.context is not None
+        with output.writer(task.slot), interruptible(task.interruption):
+            try:
+                task.returned = self._returned(task.spec, task.context, task.entry, task.keep)
+            except BaseException as error:  # the main thread records it
+                task.error = error
+
+    def _settle(self, task: _Task) -> None:
+        """Record a concurrent attempt that ended, as `_attempt` records one."""
+        task.settled = True
+        if task.processes is not None:
+            task.entry["processes"] = task.processes
+        if task.error is None and task.future is None:
+            # A signal arrived after the record named the attempt and before its thread began.
+            task.error = KeyboardInterrupt("interrupted before the action started")
+        if task.error is None and task.future is not None and task.future.exception():
+            task.error = task.future.exception()
+        if task.error is None and task.returned is not None:
+            outputs, live, products = task.returned
+            spec, instance, entry = task.spec, task.instance, task.entry
+            self._passed(spec, instance, task.previous, entry, outputs, live, products)
+            return
+        error = task.error or RuntimeError(f"{task.key} returned nothing")
+        task.error = error
+        task.raises = self._ended(task.spec, task.entry, error, task.interrupted)
+
+    def _conclude(self, planned: Sequence[_Planned], tasks: Sequence[_Task]) -> None:
+        """End a concurrent stage after its attempts: with its first failure in instance
+        order, at a stop, or not at all once every attempt passed."""
+        started = len(tasks)
+        if started < len(planned):
+            # The instances that never started have no attempt to report.
+            unstarted = {id(found.decision) for found in planned[started:]}
+            self.decisions = [d for d in self.decisions if id(d) not in unstarted]
+        failed = [task for task in tasks if task.raises is not None]
+        if not failed:
+            if started < len(planned):
+                raise _Stopped
+            return
+        first = failed[0]
+        assert first.raises is not None
+        if isinstance(first.raises, _Restart):
+            # Every spent fact has invalidated its producer, so the pass restarts once for all.
+            facts = [f for t in failed if isinstance(t.raises, _Restart) for f in t.raises.facts]
+            raise _Restart(*facts) from first.error
+        if isinstance(first.raises, StageFailed):
+            first.raises.others = tuple(task.key for task in failed[1:])
+            if first.raises.others:
+                first.raises.add_note(f"also failed: {', '.join(first.raises.others)}")
+        if first.raises is first.error:
+            raise first.raises
+        raise first.raises from first.error
+
+    def _prefetch(self, spec: Stage, instances: Sequence[str]) -> None:
+        """Check at once, up to `concurrency`, the live facts `_reasons` would check one by one
+        for these instances of a concurrent stage; `_probe` hands each result over."""
+        checks: list[tuple[str, Callable[[], Any]]] = []
+        definition = self.graph.definition(spec.name)
+        for instance in instances:
+            previous = self.record["stages"].get(key(spec.name, instance))
+            if (
+                previous is None
+                or previous["status"] != PASSED
+                or previous["definition"] != definition
+            ):
+                continue
+            for fact in spec.produces:
+                if self.graph.facts[fact].kind == LIVE and not self._fresh(previous, fact):
+                    probe = self.runner.probes[fact]
+                    recorded = previous["products"][fact]
+                    checks.append((key(fact, instance), _bound(probe, instance, recorded)))
+        if len(checks) < 2:
+            return
+        results = _at_once([call for _, call in checks], self.runner.concurrency)
+        self.probed = {name: found for (name, _), found in zip(checks, results, strict=True)}
+
+    def _probe(self, fact: str, instance: str, recorded: Any) -> Any:
+        """A live fact's current value: from the checks `_prefetch` made, or checked now."""
+        found = self.probed.pop(key(fact, instance), None)
+        if found is None:
+            return self.runner.probes[fact](instance, recorded)
+        checked, value = found
+        if not checked:
+            raise value
+        return value
 
     def _resumes(self, spec: Stage, instance: str, previous: Mapping[str, Any] | None) -> bool:
         """Whether an interrupted attempt resumes: its action adopted its work, and it started
@@ -1112,7 +1610,7 @@ class _Run:
                     self.values[fact_key] = previous["products"][fact]
                     continue
                 try:
-                    current = self.runner.probes[fact](instance, previous["products"][fact])
+                    current = self._probe(fact, instance, previous["products"][fact])
                 except Exception as error:
                     error.add_note(f"live check of {fact_key} for {key(spec.name, instance)}")
                     raise
@@ -1145,7 +1643,7 @@ class _Run:
                         if fact_key in refreshed["input_digests"]:
                             refreshed["input_digests"][fact_key] = canonical_digest(current)
                     else:
-                        with _held():
+                        with self._writing():
                             entry = self.record["stages"][key(spec.name, instance)]
                             _refresh(entry, fact_key, fact, current, self.runner.clock())
                             run_record.write(self.directory, self.record)
@@ -1193,7 +1691,7 @@ class _Run:
                 )
             ):
                 entry.update(status=INVALIDATED, invalidation=reason, failure=None)
-        with _held():
+        with self._writing():
             run_record.write(self.directory, self.record)
 
     def _invalidate_others(self, spec: Stage, instance: str, previous: Mapping[str, Any]) -> None:
@@ -1293,50 +1791,84 @@ class _Run:
             # The record names the attempt before its directory exists, so a crash between the
             # two leaves a record the next runner recovers, never an unrecorded directory. A
             # signal held during the write arrives inside this block and cancels the attempt.
-            with _held():
+            with self._writing():
                 self.record["stages"][name] = entry
                 run_record.write(self.directory, self.record)
             directory.parent.mkdir(parents=True, exist_ok=True)
             directory.mkdir(mode=0o700, exist_ok=resume)
             context = StageContext(self, spec.name, instance, attempt, directory, previous)
-            outcome = self._execute(self.runner.actions[spec.name], context, entry) or Outcome()
             # The started processes are recorded before anything else can fail or be cancelled.
-            entry["processes"] = json.loads(json.dumps([dict(p) for p in outcome.processes]))
-            if set(outcome.products) != set(spec.produces):
-                raise ValueError(
-                    f"{spec.name} must return products {', '.join(spec.produces) or 'none'}"
-                )
-            products = json.loads(json.dumps(dict(outcome.products)))
-            live = self._live(directory, outcome.live)
-            outputs = self._outputs(directory, live)
-        except KeyboardInterrupt as error:
+            outputs, live, products = self._returned(
+                spec, context, entry, lambda processes: entry.update(processes=processes)
+            )
+        except BaseException as error:
+            raised = self._ended(spec, entry, error)
+            if raised is error:
+                raise
+            raise raised from error
+        self._passed(spec, instance, previous, entry, outputs, live, products)
+
+    def _returned(
+        self,
+        spec: Stage,
+        context: StageContext,
+        entry: dict[str, Any],
+        keep: Callable[[list[dict[str, Any]]], None],
+    ) -> tuple[list[dict[str, Any]], set[Path], dict[str, Any]]:
+        """Run an attempt's action; return its outputs, live outputs and products.
+
+        `keep` takes the processes the action started as soon as it returns.
+        """
+        outcome = self._execute(self.runner.actions[spec.name], context, entry) or Outcome()
+        keep(json.loads(json.dumps([dict(p) for p in outcome.processes])))
+        if set(outcome.products) != set(spec.produces):
+            raise ValueError(
+                f"{spec.name} must return products {', '.join(spec.produces) or 'none'}"
+            )
+        products = json.loads(json.dumps(dict(outcome.products)))
+        live = self._live(context.directory, outcome.live)
+        outputs = self._outputs(context.directory, live)
+        return outputs, live, products
+
+    def _ended(
+        self,
+        spec: Stage,
+        entry: dict[str, Any],
+        error: BaseException,
+        interrupted: str | None = None,
+    ) -> BaseException:
+        """Record how an attempt ended with `error`; return what the pass raises for it.
+
+        `interrupted` says why the main thread interrupted a concurrent attempt: whatever
+        the attempt then raised, it was cancelled.
+        """
+        name = key(spec.name, entry["instance"])
+        if interrupted == _SIGNAL or (interrupted is None and isinstance(error, KeyboardInterrupt)):
             self._finish(spec, entry, CANCELLED, error)
-            raise RunCancelled(name, entry) from error
-        except (stages.StageTimeout, RemoteTimeout) as error:
+            return RunCancelled(name, entry)
+        if interrupted == _STOP:
+            self._finish(spec, entry, CANCELLED, error)
+            return _Stopped()
+        if isinstance(error, (stages.StageTimeout, RemoteTimeout)):
             # A host command past its stage limit is a timeout, as a local helper's is.
             self._finish(spec, entry, TIMEOUT, error)
-            raise StageFailed(name, entry) from error
-        except Spent as error:
+            return StageFailed(name, entry)
+        if isinstance(error, Spent):
             self._finish(spec, entry, FAILED, error)
             self._spend(error)
-            raise _Restart(key(error.fact, error.instance)) from error
-        except Interrupted as error:
+            return _Restart(key(error.fact, error.instance))
+        if isinstance(error, Interrupted):
             self._finish(spec, entry, INTERRUPTED, error)
-            raise StageFailed(name, entry) from error
-        except Cancelled as error:
-            if self.stop is None or not self.stop.cancelled(spec.name):
-                # Only the pass's Stop cancels a stage; any other is the action's failure.
-                self._finish(spec, entry, FAILED, error)
-                raise StageFailed(name, entry) from error
+            return StageFailed(name, entry)
+        stopped = self.stop is not None and self.stop.cancelled(spec.name)
+        if isinstance(error, Cancelled) and stopped:
             self._finish(spec, entry, CANCELLED, error)
-            raise _Stopped from error
-        except Exception as error:
-            self._finish(spec, entry, FAILED, error)
-            raise StageFailed(name, entry) from error
-        except BaseException as error:
-            self._finish(spec, entry, FAILED, error)
-            raise
-        self._passed(spec, instance, previous, entry, outputs, live, products)
+            return _Stopped()
+        # Only the pass's Stop cancels a stage; any other `Cancelled` is the action's failure.
+        self._finish(spec, entry, FAILED, error)
+        if isinstance(error, Exception):
+            return StageFailed(name, entry)
+        return error
 
     def _entry(
         self,
@@ -1405,7 +1937,7 @@ class _Run:
         """Record a passed attempt with its outputs and products."""
         for fact, value in products.items():
             self.values[key(fact, instance)] = value
-        with _held():
+        with self._writing():
             entry.update(
                 status=PASSED,
                 outputs=outputs,
@@ -1578,7 +2110,7 @@ class _Run:
         entry = self._entry(spec, instance, previous, reasons)
         directory = self.directory / entry["directory"]
         try:
-            with _held():
+            with self._writing():
                 self.record["stages"][name] = entry
                 run_record.write(self.directory, self.record)
             reuse.write(directory, files)
@@ -1615,7 +2147,7 @@ class _Run:
             raise ValueError(f"{name}: Job names must be DNS-1123 labels: {', '.join(invalid)}")
         if not added:
             return
-        with _held():
+        with self._writing():
             entry["jobs"].extend(added)
             run_record.write(self.directory, self.record)
 
@@ -1628,7 +2160,7 @@ class _Run:
             raise ValueError(f"{name}: Job {job} is not one this attempt recorded")
         if entry["job_uids"].get(job) == uid:
             return
-        with _held():
+        with self._writing():
             entry["job_uids"][job] = uid
             run_record.write(self.directory, self.record)
 
@@ -1641,7 +2173,7 @@ class _Run:
             raise ValueError(f"{name}: {', '.join(unknown)} are not stale Jobs of this stage")
         if not jobs:
             return
-        with _held():
+        with self._writing():
             entry["stale_jobs"] = [job for job in entry["stale_jobs"] if job not in set(jobs)]
             run_record.write(self.directory, self.record)
 
@@ -1650,12 +2182,13 @@ class _Run:
             return action(context)
         argv = [str(part) for part in action.argv(context)]
         log = context.directory / "command.log"
-        entry["command"] = {
-            "argv": argv,
-            "cwd": entry["directory"],
-            "exit_code": None,
-            "log": str(log.relative_to(self.directory)),
-        }
+        with self.lock:
+            entry["command"] = {
+                "argv": argv,
+                "cwd": entry["directory"],
+                "exit_code": None,
+                "log": str(log.relative_to(self.directory)),
+            }
         result = stages.run(
             argv,
             stage=context.stage,
@@ -1665,7 +2198,8 @@ class _Run:
             timeout=action.timeout,
             default_timeout=action.default_timeout,
         )
-        entry["command"]["exit_code"] = result.returncode
+        with self.lock:
+            entry["command"]["exit_code"] = result.returncode
         if result.returncode:
             raise RuntimeError(f"{argv[0]} exited {result.returncode}; inspect {log}")
         return action.outcome(context) if action.outcome is not None else None
@@ -1716,13 +2250,13 @@ class _Run:
         entry = self.record["stages"].get(producer)
         if entry is None or entry["status"] != PASSED:
             raise RuntimeError(f"{error}, and {producer} has not passed to replace it") from error
-        with _held():
+        with self._writing():
             entry.update(status=INVALIDATED, invalidation=str(error))
             run_record.write(self.directory, self.record)
 
     def _finish(self, spec: Stage, entry: dict, status: str, error: BaseException) -> None:
         context = getattr(error, "context", {})
-        with _held():
+        with self._writing():
             entry.update(
                 status=status,
                 ended_at=time.time(),

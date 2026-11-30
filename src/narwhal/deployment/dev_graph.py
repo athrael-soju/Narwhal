@@ -39,9 +39,15 @@ _DEPLOY_FACTS = {fact.name: fact for fact in deploy_graph.FACTS}
 def _stage(
     name: str, scope: str, after: tuple[str, ...] = (), produces: tuple[str, ...] = ()
 ) -> Stage:
-    # A local run reuses no earlier run's evidence.
+    # A local run reuses no earlier run's evidence, and runs one instance at a time: its
+    # engines share one workstation, and often its GPUs.
     return replace(
-        _DEPLOY_STAGES[name], scope=scope, after=after, produces=produces, reusable=False
+        _DEPLOY_STAGES[name],
+        scope=scope,
+        after=after,
+        produces=produces,
+        reusable=False,
+        concurrent=False,
     )
 
 
