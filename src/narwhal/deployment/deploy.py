@@ -295,6 +295,34 @@ def limits_slo(
     return targets
 
 
+def planned_topology(
+    env: Mapping[str, str], ssh: SSH, manifest: release_manifest.Manifest
+) -> topology.Derived:
+    """The topology `discover` would derive now, which `plan` prices the first-token estimate
+    from: each engine host inspected as `discover` inspects it, in the release's host image.
+    `plan` pulls no image, so this raises ValueError naming an engine host that does not hold
+    the host image yet, and whatever `discover` would refuse."""
+    hosts = discovery.derive_hosts(env)
+    engine_hosts = [host for host in hosts if any(r.startswith("engine-") for r in host.roles)]
+    wanted = {release_manifest.HOST: manifest.images[release_manifest.HOST]}
+    script = images.pull_script(wanted, pull=False)
+
+    def held(host: Host) -> str:
+        output = ssh.run(host, "access", "read the release's host image", script)
+        platform, found = images.found_images(output)
+        if release_manifest.HOST not in found:
+            raise ValueError(
+                f"{host.id} does not hold the release's host image yet, which init and the "
+                "images stage pull"
+            )
+        images.check(host, platform, found, wanted)
+        return found[release_manifest.HOST]
+
+    ids = {host.id: found for host, found in parallel(ssh, held, engine_hosts, 6)}
+    shell = ImageShell(ssh, lambda host: Container(ids[host.id], images.DEPLOY_ROOT, gpus="auto"))
+    return discovery.derive_topology(env, hosts, cast(SSH, shell))
+
+
 # The requests the primary router serves at once, and in each round, while router-start
 # measures the time it adds before the first token. The median round is judged, after the
 # unmeasured warm-up completions.

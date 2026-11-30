@@ -3,19 +3,23 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import tempfile
 import unittest
 from contextlib import redirect_stdout
 from dataclasses import replace
 from pathlib import Path
+from typing import ClassVar
 from unittest.mock import patch
 
 import yaml
 
 from narwhal.config import SLO
-from narwhal.deployment import deploy, feasibility
+from narwhal.deployment import cli as deploy_cli
+from narwhal.deployment import deploy, feasibility, kubernetes_target, topology
 from narwhal.deployment.feasibility import ModelShape, Settings, estimate, slo_targets
+from narwhal.deployment.release_manifest import HOST
 from narwhal.diagnostics.check.profiles import gate_slo
 from narwhal.diagnostics.check.report import Report
 from narwhal.profiling import calibration
@@ -23,7 +27,7 @@ from narwhal.profiling.calibration import CalibrationCheck
 from narwhal.profiling.fitting import MAX_PREFILL_FIT_MAPE
 from narwhal.profiling.store import ProfileStore
 from tests import fixtures
-from tests.deployment import layouts, test_deploy, test_kubernetes_cli
+from tests.deployment import deploy_hosts, layouts, test_deploy, test_kubernetes_cli
 from tests.deployment.test_deploy_init import model_dir
 
 # A small dense model: 48 KiB of KV per token over every layer, about a billion active weights.
@@ -156,6 +160,43 @@ QUALIFIED = {
 TCP_LENGTHS, RDMA_LENGTHS = (256, 4096, 8190), (256, 8192, 16382)
 
 
+def qualified(root: Path) -> Path:
+    """A model directory with the qualification model's config.json."""
+    directory = root / "qualified-model"
+    directory.mkdir()
+    (directory / "config.json").write_text(json.dumps(QUALIFIED))
+    return directory
+
+
+def inspection(gpus: int, fabric: str) -> dict:
+    """What the topology probe reports for a host with `gpus` GPUs and one ACTIVE InfiniBand
+    HCA port on an interface at `fabric`."""
+    return {
+        "hostname": "synthetic",
+        "runtime": "cuda",
+        "gpus": [{"id": str(i), "name": "GPU", "device": f"/dev/gpu{i}"} for i in range(gpus)],
+        "gpu_error": None,
+        "gpu_devices": True,
+        "interfaces": [
+            {"ifname": "eth0", "addr_info": [{"local": "192.0.2.10", "scope": "global"}]},
+            {"ifname": "ib0", "addr_info": [{"local": fabric, "scope": "global"}]},
+        ],
+        "routes": [{"dst": "default", "dev": "eth0"}],
+        "hcas": [
+            {
+                "device": "hca0",
+                "port": 1,
+                "state": "4: ACTIVE",
+                "link_layer": "InfiniBand",
+                "verbs": "/dev/infiniband/uverbs0",
+                "netdevs": ["ib0"],
+                "gids": [],
+            }
+        ],
+        "model": None,
+    }
+
+
 class MeasuredBandTests(unittest.TestCase):
     """Preflight's measured budget on each layout lies between the estimate divided by
     1 + MARGIN and the estimate, with a 2 s TTFT, 0.1 s margin and 0.05 s overhead: engine
@@ -175,6 +216,10 @@ class MeasuredBandTests(unittest.TestCase):
         ("one SSH host, two engines, ucx_tcp", TCP_LENGTHS, "ucx_tcp", 2, HOST, 8192, 0.857),
         # Each engine takes the four GPUs of its host.
         ("two SSH hosts, two engines, ucx_rdma", RDMA_LENGTHS, "ucx_rdma", 4, NET, 16384, 0.861),
+        # The same hosts with the engines left to discover, priced from the derived topology:
+        # one engine on each host with its four GPUs. Two runs.
+        ("two SSH hosts, derived, first run", RDMA_LENGTHS, "ucx_rdma", 4, NET, 16384, 0.842),
+        ("two SSH hosts, derived, second run", RDMA_LENGTHS, "ucx_rdma", 4, NET, 16384, 0.806),
     )
 
     def test_each_measured_budget_lies_in_the_band(self):
@@ -256,9 +301,13 @@ class SshPlanTests(unittest.TestCase):
         self.model = model_dir(self.root)
 
     def test_plan_fails_long_tcp_lengths_before_any_host(self):
+        # The fleet names each engine's GPUs and transport, so discover derives nothing the
+        # estimate prices.
         os.environ.update(
             {
                 "NARWHAL_TRANSFER_TRANSPORT": "ucx_tcp",
+                "NARWHAL_NODE_1_GPU_IDS": "0",
+                "NARWHAL_NODE_2_GPU_IDS": "0",
                 "NARWHAL_CALIBRATION_INPUT_TOKENS": "256,8192,16382",
                 "NARWHAL_TTFT_S": "1.5",
                 "NARWHAL_FIRST_TOKEN_MARGIN_S": "0.1",
@@ -285,6 +334,182 @@ class SshPlanTests(unittest.TestCase):
         self.assertEqual(code, 0, result)
         self.assertIsNone(result["data"]["estimate"])
         self.assertTrue(any("give --model" in n for n in result["data"]["notes"]))
+
+
+class DerivedTopologyPlanTests(unittest.TestCase):
+    """`plan --model` on SSH hosts whose fleet leaves the engines' GPUs and transport to
+    `discover` prices the topology `discover` will derive from the hosts."""
+
+    deploy = test_deploy.DeployTests.deploy
+    PROBE = "inspect GPUs, interfaces and HCAs"
+
+    def setUp(self):
+        test_deploy.DeployTests.setUp(self)
+        self.model = qualified(self.root)
+        # One of the live fleets: two hosts, one engine on each, lengths to 16,382 tokens.
+        os.environ.update(
+            {
+                "NARWHAL_CALIBRATION_INPUT_TOKENS": ",".join(map(str, RDMA_LENGTHS)),
+                "NARWHAL_CONTEXT_LENGTH": "16384",
+                "NARWHAL_FIRST_TOKEN_MARGIN_S": "0.1",
+            }
+        )
+
+    def hosts(self, gpus: int, *, without_image: str = "") -> None:
+        """Each engine host holds the release's host image, but `without_image`, and the
+        probe finds `gpus` GPUs and an ACTIVE HCA port on each."""
+        release = self.fleet.release
+        for n, host in enumerate(("node-1", "node-2"), start=1):
+            if host != without_image:
+                self.fleet.present[host] = {release.reference(HOST): release.images[HOST].digest}
+            self.fleet.inspected[host] = inspection(gpus, f"198.51.100.{n}")
+
+    def test_the_estimate_prices_the_gpus_and_transport_discover_derives(self):
+        # A one-GPU count puts even the low end of the estimate above this target; the four
+        # GPUs discover gives each engine fit it.
+        os.environ["NARWHAL_TTFT_S"] = "0.95"
+        self.hosts(4)
+        code, result = self.deploy("plan", "--model", str(self.model))
+        self.assertEqual(code, 0, result)
+        found = result["data"]["estimate"]
+        derived = Settings(0.95, 0.05, 0.1, RDMA_LENGTHS, "ucx_rdma", 4, 16384)
+        expected = estimate(ModelShape.of(QUALIFIED), derived).terms.total_s
+        self.assertAlmostEqual(found["total_s"], expected, places=6)
+        self.assertEqual(round(found["total_s"], 3), 0.905)
+        self.assertEqual(
+            (found["gpus"], found["transport"], found["verdict"]), (4, "ucx_rdma", "fits")
+        )
+        self.assertIn(
+            "the estimate prices the topology discover derives from the engine hosts: 4 GPUs "
+            "on the engine with the fewest, and KV over ucx_rdma",
+            result["data"]["notes"],
+        )
+        # Each engine host was inspected in the host image it held, by its ID, and nothing was
+        # pulled.
+        self.assertEqual(self.fleet.calls[self.PROBE], 2)
+        self.assertEqual(self.fleet.pulled, [])
+        host_image = self.fleet.release.images[HOST].digest
+        self.assertEqual({c.image for c in self.fleet.containers_run}, {host_image})
+        self.assertEqual({c.gpus for c in self.fleet.containers_run}, {"auto"})
+
+    def test_a_host_without_the_host_image_leaves_the_fleets_own_variables(self):
+        self.hosts(4, without_image="node-2")
+        code, result = self.deploy("plan", "--model", str(self.model))
+        self.assertEqual(code, 0, result)
+        found = result["data"]["estimate"]
+        self.assertEqual((found["gpus"], round(found["total_s"], 3)), (1, 1.198))
+        [note] = [n for n in result["data"]["notes"] if "the fleet's own variables" in n]
+        self.assertIn("node-2 does not hold the release's host image yet", note)
+        self.assertIn("so it can lean high", note)
+        self.assertEqual(self.fleet.calls[self.PROBE], 0)
+        self.assertEqual(self.fleet.pulled, [])
+
+
+class _Hosts:
+    """SSH hosts that hold the release's host image and report `observed` to the topology
+    probe, recording each operation and wrapped script."""
+
+    def __init__(self, observed: dict) -> None:
+        self.release = deploy_hosts.manifest()
+        self.observed = observed
+        self.ran: list[tuple[str, str, str]] = []
+
+    def cancel(self) -> None:
+        pass
+
+    def run(self, host, stage, operation, script, payload=None, reason=None):
+        self.ran.append((host.id, operation, script))
+        if operation == "read the release's host image":
+            assert "docker pull" not in script, script
+            image = self.release.images[HOST]
+            return f"narwhal-platform {deploy_hosts.PLATFORM}\nnarwhal-image {HOST} {image.digest}"
+        assert operation == "inspect GPUs, interfaces and HCAs", operation
+        return json.dumps(self.observed)
+
+
+class PlannedTopologyTests(unittest.TestCase):
+    """The topology `plan` prices on SSH hosts is the one `discover` derives from them."""
+
+    def plan(self, destinations: list[str], gpus: int, lengths: tuple[int, ...], context: int):
+        env = {f"NARWHAL_NODE_{n}_SSH": d for n, d in enumerate(destinations, start=1)}
+        env |= {
+            "NARWHAL_CALIBRATION_INPUT_TOKENS": ",".join(map(str, lengths)),
+            "NARWHAL_CONTEXT_LENGTH": str(context),
+            "NARWHAL_FIRST_TOKEN_MARGIN_S": "0.1",
+            "NARWHAL_ROUTER_OVERHEAD_S": "0.05",
+        }
+        hosts = _Hosts(inspection(gpus, "198.51.100.1"))
+        derived = deploy.planned_topology(env, hosts, hosts.release)
+        self.assertFalse(feasibility.named(env))
+        priced = topology.overlay(env, derived.values)
+        return hosts, estimate(ModelShape.of(QUALIFIED), feasibility.settings(priced))
+
+    def test_two_hosts_give_each_engine_its_hosts_gpus_over_rdma(self):
+        hosts, found = self.plan(["deploy@h1", "deploy@h2"], 4, RDMA_LENGTHS, 16384)
+        self.assertEqual((found.settings.gpus, found.settings.transport), (4, "ucx_rdma"))
+        self.assertEqual(round(found.terms.total_s, 3), 0.905)
+        # The probe ran in the host image the host holds, by its ID, and pulled nothing.
+        probes = [script for _, operation, script in hosts.ran if operation.startswith("inspect")]
+        self.assertEqual(len(probes), 2)
+        for script in probes:
+            self.assertIn("--pull never --name", script)
+            self.assertIn(hosts.release.images[HOST].digest, script)
+
+    def test_eight_engines_on_one_host_take_one_gpu_each_over_the_hosts_tcp(self):
+        _, found = self.plan(["deploy@h1"] * 8, 8, TCP_LENGTHS, 8192)
+        settings = found.settings
+        self.assertEqual(
+            (settings.gpus, settings.transport, settings.path), (1, "ucx_tcp", feasibility.ONE_HOST)
+        )
+        self.assertEqual(round(found.terms.total_s, 3), 1.001)
+
+    def test_an_engine_host_without_the_host_image_is_named(self):
+        hosts = _Hosts(inspection(4, "198.51.100.1"))
+        hosts.run = lambda host, stage, operation, script, **_: "narwhal-platform linux/amd64"
+        env = {"NARWHAL_NODE_1_SSH": "deploy@h1", "NARWHAL_NODE_2_SSH": "deploy@h2"}
+        with self.assertRaisesRegex(ValueError, "does not hold the release's host image yet"):
+            deploy.planned_topology(env, hosts, hosts.release)
+
+
+class RecordedTopologyTests(unittest.TestCase):
+    """On Kubernetes, the controller derives the topology from nodes the workstation does not
+    read, so `plan` prices the topology the run's last `discover` derived."""
+
+    ENV: ClassVar[dict[str, str]] = {
+        "NARWHAL_CALIBRATION_INPUT_TOKENS": "256,4096",
+        "NARWHAL_NODE_1_KUBERNETES_NODE": "gpu-a",
+        "NARWHAL_NODE_2_KUBERNETES_NODE": "gpu-b",
+    }
+
+    def test_the_recorded_topology_prices_the_estimate(self):
+        recorded = {
+            "NARWHAL_TRANSFER_TRANSPORT": "ucx_rdma",
+            "NARWHAL_NODE_1_GPU_IDS": "0,1,2,3",
+            "NARWHAL_NODE_2_GPU_IDS": "0,1,2,3",
+        }
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(kubernetes_target, "recorded_topology", lambda directory: recorded),
+        ):
+            priced, note = deploy_cli._recorded_env(Path(folder), self.ENV)
+        found = feasibility.settings(priced)
+        self.assertEqual((found.gpus, found.transport), (4, "ucx_rdma"))
+        self.assertIn("the run's last discover derived: 4 GPUs", note)
+        # A value the fleet sets outranks the recorded one.
+        own = {**self.ENV, "NARWHAL_NODE_2_GPU_IDS": "0"}
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(kubernetes_target, "recorded_topology", lambda directory: recorded),
+        ):
+            priced, _ = deploy_cli._recorded_env(Path(folder), own)
+        self.assertEqual(feasibility.settings(priced).gpus, 1)
+
+    def test_without_a_passed_discover_the_note_says_what_the_estimate_counts(self):
+        with tempfile.TemporaryDirectory() as folder:
+            priced, note = deploy_cli._recorded_env(Path(folder) / "none", self.ENV)
+        self.assertEqual(priced, self.ENV)
+        self.assertIn("the workstation does not read", note)
+        self.assertIn("counts one GPU for each engine", note)
 
 
 class PlanRig(test_kubernetes_cli.WorkstationTest):

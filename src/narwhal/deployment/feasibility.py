@@ -15,6 +15,10 @@ lengths, the KV transport and the router overhead:
   quadratic term.
 - The router overhead is the budget, `slo.routerOverheadS`.
 
+Each engine's GPUs and transport are the fleet's, or those `discover` derives for a fleet that
+leaves them out. `plan` prices the derived topology where it has it, so `settings` reads the
+deployment variables with the derived ones over them.
+
 The constants lean slow, so the estimate leans high: preflight's measured budget is expected
 between the estimate divided by `1 + MARGIN` and the estimate. `plan` fails when even the low
 end exceeds `slo.ttft_s`, and warns when the estimate does.
@@ -192,6 +196,7 @@ class Estimate:
             "tokens": self.terms.tokens,
             "transport": self.settings.transport,
             "path": self.settings.path,
+            "gpus": self.settings.gpus,
             "deadline_s": round(self.terms.deadline_s, 6),
             "prefill_s": round(self.terms.prefill_s, 6),
             "overhead_s": round(self.terms.overhead_s, 6),
@@ -284,26 +289,38 @@ def _engines(env: Mapping[str, str]) -> list[int]:
     return sorted({int(match[1]) for name in env if (match := engine.fullmatch(name))})
 
 
-def settings(env: Mapping[str, str]) -> Settings:
-    """The estimate's inputs from deployment variables that `plan` has already checked: the
-    slowest transport any engine uses, the network path between the engines, and the fewest
-    GPUs any engine has, one when unknown."""
+def _value(env: Mapping[str, str], node: int, field: str) -> str:
+    return env.get(f"NARWHAL_NODE_{node}_{field}", env.get(f"NARWHAL_{field}", ""))
+
+
+def named(env: Mapping[str, str]) -> bool:
+    """Whether the deployment variables name every engine, its GPUs and its transport, so the
+    estimate needs nothing `discover` derives."""
     engines = _engines(env)
+    return bool(engines) and all(
+        (_value(env, n, "GPU_IDS") or _value(env, n, "TENSOR_PARALLEL_SIZE"))
+        and _value(env, n, "TRANSFER_TRANSPORT")
+        for n in engines
+    )
 
-    def value(node: int, field: str) -> str:
-        return env.get(f"NARWHAL_NODE_{node}_{field}", env.get(f"NARWHAL_{field}", ""))
 
-    hosts = {value(n, "SSH") or value(n, "KUBERNETES_NODE") for n in engines}
-    ssh = bool(engines) and all(value(n, "SSH") for n in engines)
+def settings(env: Mapping[str, str]) -> Settings:
+    """The estimate's inputs from deployment variables that `plan` has already checked, with
+    the topology `discover` derives over them where `plan` has it: the slowest transport any
+    engine uses, the network path between the engines, and the fewest GPUs any engine has,
+    one when unknown."""
+    engines = _engines(env)
+    hosts = {_value(env, n, "SSH") or _value(env, n, "KUBERNETES_NODE") for n in engines}
+    ssh = bool(engines) and all(_value(env, n, "SSH") for n in engines)
     default = "ucx_rdma" if len(hosts) > 1 else "ucx_tcp"
-    transports = {value(n, "TRANSFER_TRANSPORT") or default for n in engines} or {default}
+    transports = {_value(env, n, "TRANSFER_TRANSPORT") or default for n in engines} or {default}
     transport = (
         "ucx_tcp" if "ucx_tcp" in transports or not transports <= set(TRANSFER) else ("ucx_rdma")
     )
     counts = []
     for n in engines:
-        ids = value(n, "GPU_IDS")
-        tp = value(n, "TENSOR_PARALLEL_SIZE")
+        ids = _value(env, n, "GPU_IDS")
+        tp = _value(env, n, "TENSOR_PARALLEL_SIZE")
         counts.append(int(tp) if tp.isdigit() else len(ids.split(",")) if ids else 1)
     context = env.get("NARWHAL_CONTEXT_LENGTH", "")
     ttft = env.get("NARWHAL_TTFT_S")

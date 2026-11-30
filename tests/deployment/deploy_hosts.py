@@ -183,6 +183,8 @@ class Fleet:
         self.routes: dict[str, str] = {}
         # Each engine role's GPUs as discovery finds them, when a test replaces them.
         self.gpus: dict[str, list[dict[str, str]]] = {}
+        # What the topology probe finds on each host, by host ID, when a test sets it.
+        self.inspected: dict[str, dict[str, Any]] = {}
         self.readmitted: list[list[str]] = []
         # The script of each readmission, as the router host runs it.
         self.readmissions: list[str] = []
@@ -388,6 +390,17 @@ class Fleet:
                 digest = reference.rsplit("@", 1)[1]
                 present[reference] = self.foreign.get(reference, digest)
             lines.append(f"narwhal-image {name} {present[reference]}")
+        return "\n".join(lines)
+
+    def held(self, host: Host, script: str) -> str:
+        """A read of the release images `host` holds, which pulls none: each held image's
+        ID."""
+        present = self.present.get(host.id, {})
+        lines = [f"narwhal-platform {PLATFORM}"]
+        for name, reference in re.findall(r"^find (\S+) (\S+)$", script, re.M):
+            assert "docker pull" not in script, script
+            if reference in present:
+                lines.append(f"narwhal-image {name} {present[reference]}")
         return "\n".join(lines)
 
     def listed(self, host: Host, script: str) -> str:
@@ -842,6 +855,11 @@ class _SSH:
             return fleet.pull(host, script)
         if operation == "read the release images":
             return fleet.listed(host, script)
+        if operation == "read the release's host image":
+            return fleet.held(host, script)
+        if operation == "inspect GPUs, interfaces and HCAs":
+            fleet.calls[operation] += 1
+            return json.dumps(fleet.inspected[host.id])
         if operation == "read the installed fleet":
             assert fleet.package_dir is not None
             data = (fleet.package_dir / host.id / "fleet.local.json").read_bytes()

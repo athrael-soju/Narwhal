@@ -7,7 +7,7 @@ engine host, and on Kubernetes from the cluster's Ready, schedulable GPU nodes a
 on each node's host network. A value the fleet sets, in `spec.engines.nodes[]`, a fleet-wide
 field or a `NARWHAL_NODE_<n>_*` launch entry, takes precedence over the derived one. `init`
 uses the same derivation to check the hosts or nodes and to note the topology `discover` will
-derive.
+derive, and `plan` on SSH hosts to price its first-token estimate.
 
 One rule lays out any number of machines, so there is no procedure per fleet size.
 """
