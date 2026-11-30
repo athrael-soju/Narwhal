@@ -4,11 +4,19 @@ and actions only while they hold the lease."""
 
 from __future__ import annotations
 
+import contextlib
+import http.server
 import json
-from collections.abc import Callable, Sequence
+import socketserver
+import threading
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 import httpx
+
+from narwhal.deployment.hosts import Host, RemoteError
 
 TOKEN = "0123456789abcdef" * 4
 ROUTER_A = "http://router-a.invalid:8000"
@@ -192,3 +200,102 @@ class Pair:
 
     def posts(self) -> list[tuple[str, str]]:
         return [(base, path) for base, method, path in self.calls if method == "POST"]
+
+
+class _Handler(http.server.BaseHTTPRequestHandler):
+    """Answers one HTTP request on a Unix socket with a fake router's response, naming the
+    router by the request's Host header, as a forward to its host would reach it."""
+
+    protocol_version = "HTTP/1.1"
+
+    def _answer(self) -> None:
+        length = int(self.headers.get("content-length") or 0)
+        request = httpx.Request(
+            self.command,
+            f"http://{self.headers['host']}{self.path}",
+            headers=dict(self.headers),
+            content=self.rfile.read(length) if length else b"",
+        )
+        response = self.server.handle(request)  # type: ignore[attr-defined]
+        content = response.content
+        self.send_response(response.status_code)
+        for name, value in response.headers.items():
+            if name.lower() not in ("content-length", "transfer-encoding"):
+                self.send_header(name, value)
+        self.send_header("content-length", str(len(content)))
+        self.end_headers()
+        self.wfile.write(content)
+
+    do_GET = do_POST = do_PUT = do_DELETE = _answer
+
+    def log_message(self, format: str, *args: Any) -> None:
+        return None
+
+
+@dataclass
+class Forwarded:
+    """What a fake `SSH.forward` holds: its sockets, and a `check` that fails once `ended`."""
+
+    sockets: Mapping[str, Path]
+    host: str
+    log: Path
+    ended: str = ""
+
+    def check(self) -> None:
+        if self.ended:
+            raise RemoteError(self.host, "fleet", "forward", self.log, f": {self.ended}")
+
+
+@dataclass
+class ForwardingSSH:
+    """Stands in for `SSH`: each forward is a Unix socket that serves the fake routers of
+    `handle`, so a request reaches a router only through the forward to its host.
+
+    `refuse` lists the hosts whose forward fails as `ssh` does when it cannot connect, and
+    `ended` the hosts whose forward's `ssh` has exited by the time it is checked.
+    """
+
+    handle: Callable[[httpx.Request], httpx.Response]
+    directory: Path
+    refuse: Sequence[str] = ()
+    ended: Sequence[str] = ()
+    forwards: list[tuple[str, str, dict[str, tuple[str, int]]]] = field(default_factory=list)
+    logs: list[Path] = field(default_factory=list)
+
+    def __call__(self, env: Mapping[str, str], logs: Path) -> ForwardingSSH:
+        self.logs.append(logs)
+        return self
+
+    @contextlib.contextmanager
+    def forward(
+        self, host: Host, stage: str, forwards: Mapping[str, tuple[str, int]]
+    ) -> Iterator[Forwarded]:
+        self.forwards.append((host.id, stage, dict(forwards)))
+        log = self.directory / f"{host.id}.log"
+        if host.id in self.refuse:
+            log.write_text(
+                "\n[forwards of fleet]\nrouter.sock:192.0.2.10:8000\n"
+                "ssh: connect to host 192.0.2.10 port 22: Connection refused\nexit=255\n"
+            )
+            raise RemoteError(host.id, stage, "forward router.sock", log, ": ssh exited 255")
+        if host.id in self.ended:
+            # Its sockets accept nothing: the forward's ssh has ended.
+            log.write_text(
+                "\n[forwards of fleet]\nrouter.sock:192.0.2.10:8000\n"
+                "Connection to 192.0.2.10 closed by remote host.\n"
+            )
+            sockets = {name: self.directory / f"{host.id}-{name}.gone" for name in forwards}
+            yield Forwarded(sockets, host.id, log, "ssh exited 255")
+            return
+        with contextlib.ExitStack() as stack:
+            sockets = {}
+            for name in forwards:
+                path = self.directory / f"{host.id}-{name}.sock"
+                server = socketserver.ThreadingUnixStreamServer(str(path), _Handler)
+                server.daemon_threads = True
+                server.handle = self.handle  # type: ignore[attr-defined]
+                threading.Thread(target=server.serve_forever, daemon=True).start()
+                stack.callback(server.server_close)
+                stack.callback(server.shutdown)
+                sockets[name] = path
+            yield Forwarded(sockets, host.id, log)

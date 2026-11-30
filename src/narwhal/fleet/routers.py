@@ -4,13 +4,17 @@ A router pair has one router that holds the lease. The other, and a router that 
 lease, answers fleet-state reads with HTTP 503, so a read moves to the next router on a 503
 and keeps the one that answers. An action goes to one router only: the one that answered a
 state read just before it.
+
+A router is called at its URL, or through a Unix socket that reaches it, such as the
+workstation end of an SSH forward to its host. Either way it is named by its URL.
 """
 
 from __future__ import annotations
 
 import asyncio
+import os
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from types import TracebackType
 from typing import Any
 
@@ -29,6 +33,10 @@ class RouterClient:
 
     `urls` lists each router's base URL. `read` and `act` take a path, not a URL. Use it as an
     async context manager.
+
+    `sockets` gives, for a router's URL, the Unix socket to connect through in place of the
+    URL's address. The request is the same either way: its URL and Host header stay the
+    router's own, so results and errors name the router, not the socket.
     """
 
     def __init__(
@@ -39,15 +47,29 @@ class RouterClient:
         transport: httpx.AsyncBaseTransport | None = None,
         headers: dict[str, str] | None = None,
         retry_s: float = 0.5,
+        sockets: Mapping[str, str | os.PathLike[str]] | None = None,
     ) -> None:
         if not urls:
             raise ValueError("a router client needs at least one router URL")
         self.urls = tuple(url.rstrip("/") for url in urls)
+        reached = {url.rstrip("/"): os.fspath(path) for url, path in (sockets or {}).items()}
+        if unknown := sorted(set(reached) - set(self.urls)):
+            raise ValueError(f"a socket reaches no router of the client: {', '.join(unknown)}")
         self._retry_s = retry_s
         # The index of the router that last answered a read with anything but HTTP 503.
         self._current = 0
+        # httpx sends a request whose URL starts with a mount's key through that mount's
+        # transport, so a router with a socket never has its own address connected to.
+        mounts: dict[str, httpx.AsyncBaseTransport | None] = {
+            _origin(url): httpx.AsyncHTTPTransport(uds=path) for url, path in reached.items()
+        }
         self._client = httpx.AsyncClient(
-            timeout=timeout_s, transport=transport, headers=headers or {}
+            timeout=timeout_s,
+            transport=transport,
+            headers=headers or {},
+            mounts=mounts or None,
+            # The workstation's proxy settings do not apply to a fleet's routers.
+            trust_env=not mounts,
         )
 
     async def __aenter__(self) -> RouterClient:
@@ -131,6 +153,14 @@ class RouterClient:
     def _order(self) -> list[int]:
         count = len(self.urls)
         return [(self._current + step) % count for step in range(count)]
+
+
+def _origin(url: str) -> str:
+    """The scheme, host and port of `url`, as the key httpx matches a request's URL by."""
+    parsed = httpx.URL(url)
+    port = f":{parsed.port}" if parsed.port is not None else ""
+    host = f"[{parsed.host}]" if ":" in parsed.host else parsed.host
+    return f"{parsed.scheme}://{host}{port}"
 
 
 def refusal(response: httpx.Response) -> str:

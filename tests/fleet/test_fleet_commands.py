@@ -1,6 +1,6 @@
 """`narwhal fleet` on SSH hosts: each verb against fake routers of a pair, by run directory and by
 `--router`, the lease holder it reaches, a takeover between its read and its action, the
-action log and the exit codes."""
+action log and the exit codes, and the SSH forwards that reach the fleet file's routers."""
 
 from __future__ import annotations
 
@@ -29,9 +29,11 @@ from narwhal.fleet import record
 from narwhal.fleet.routers import RouterClient
 from narwhal.serving import app as serving_app
 from tests.fixtures import fleet as fixture_fleet
-from tests.fleet.fakes import ROUTER_A, ROUTER_B, TOKEN, Fleet, Pair, entry
+from tests.fleet.fakes import ROUTER_A, ROUTER_B, TOKEN, Fleet, ForwardingSSH, Pair, entry
 
 ROOT = Path(__file__).resolve().parents[2]
+# The command's own way to the fleet file's routers, which FleetCommandTest replaces.
+FORWARDED = fleet_cli.forwarded
 
 
 def ssh_run(
@@ -138,6 +140,16 @@ class FleetCommandTest(unittest.TestCase):
                 functools.partial(RouterClient, transport=transport, retry_s=0.01),
             )
         )
+        # The fake routers answer through the transport above, so the forwards that would
+        # reach them hold no socket; `self.reached` lists each fleet reached over SSH.
+        self.reached: list[Path] = []
+
+        @contextlib.contextmanager
+        def forwarded(env: dict[str, str], logs: Path):
+            self.reached.append(logs)
+            yield fleet_cli.Reach({}, [])
+
+        stack.enter_context(patch.object(fleet_cli, "forwarded", forwarded))
         self.fleet_file = fleet_file(self.root)
         # The token comes from the fleet file's secrets file; the environment holds none.
         stack.enter_context(patch.dict(os.environ, {"NARWHAL_ROUTER_TOKEN": ""}))
@@ -660,6 +672,127 @@ class OptionTests(FleetCommandTest):
         record.path(self.run_dir).chmod(0o644)
         with self.assertRaisesRegex(ValueError, "chmod 600"):
             record.append(self.run_dir, {"action": "drain"})
+
+
+class ForwardTests(FleetCommandTest):
+    """The fleet file's routers are reached through SSH forwards to their hosts, and a
+    `--router` URL directly."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.ssh = ForwardingSSH(self.pair.handle, self.root)
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        # The real forwards and the real client: nothing stands between the command and the
+        # sockets but httpx.
+        stack.enter_context(patch.object(fleet_cli, "forwarded", FORWARDED))
+        stack.enter_context(
+            patch.object(fleet_cli, "RouterClient", functools.partial(RouterClient, retry_s=0.01))
+        )
+        stack.enter_context(patch("narwhal.deployment.hosts.SSH", self.ssh))
+        # Any connection to a router's own address fails the test.
+        self.tcp = stack.enter_context(
+            patch("httpcore._backends.auto.AutoBackend.connect_tcp", new_callable=AsyncMock)
+        )
+        self.tcp.side_effect = AssertionError("a router's address was connected to")
+
+    def test_status_reaches_both_routers_through_forwards_to_their_hosts(self):
+        code, result, _ = self.fleet_command("status", "--run", str(self.run_dir))
+        self.assertEqual((code, result["status"]), (0, "success"), result)
+        self.assertEqual(
+            self.ssh.forwards,
+            [
+                ("host-a", "fleet", {"router": ("router-a.invalid", 8000)}),
+                ("host-b", "fleet", {"standby-router": ("router-b.invalid", 8000)}),
+            ],
+        )
+        # Each router is still named by its URL, in the requests and in the result.
+        self.assertEqual({base for base, _, _ in self.pair.calls}, {ROUTER_A, ROUTER_B})
+        self.assertEqual(result["data"]["router"], ROUTER_B)
+        self.assertEqual(
+            [(r["url"], r["ready"]) for r in result["data"]["routers"]],
+            [(ROUTER_A, False), (ROUTER_B, True)],
+        )
+        self.tcp.assert_not_awaited()
+        # The SSH log goes beside the run's other live checks.
+        self.assertEqual(self.ssh.logs, [self.run_dir.resolve() / "live" / "fleet"])
+
+    def test_a_drain_goes_through_the_forward_to_the_lease_holders_host(self):
+        code, result, _ = self.fleet_command("drain", "e1", "--run", str(self.run_dir))
+        self.assertEqual((code, result["status"]), (0, "success"), result)
+        self.assertEqual(self.pair.posts(), [(ROUTER_B, "/narwhal/lifecycle/drain")])
+        self.assertEqual(self.fleet.states["e1"], "drained")
+        self.assertEqual([host for host, _, _ in self.ssh.forwards], ["host-a", "host-b"])
+        self.tcp.assert_not_awaited()
+
+    def test_status_without_a_run_directory_still_goes_over_ssh(self):
+        code, result, _ = self.fleet_command("status", "--fleet", str(self.fleet_file))
+        self.assertEqual((code, result["status"]), (0, "success"), result)
+        self.assertEqual([host for host, _, _ in self.ssh.forwards], ["host-a", "host-b"])
+        [logs] = self.ssh.logs
+        self.assertRegex(str(logs), r"^runs/access-[0-9a-f]{32}$")
+        self.tcp.assert_not_awaited()
+
+    def test_a_router_url_is_called_directly_with_no_forward(self):
+        direct = httpx.MockTransport(self.pair.handle)
+        with patch.object(
+            fleet_cli, "RouterClient", functools.partial(RouterClient, transport=direct)
+        ):
+            code, result, _ = self.fleet_command(
+                "status", "--fleet", str(self.fleet_file), "--router", ROUTER_B
+            )
+        self.assertEqual((code, result["status"]), (0, "success"), result)
+        self.assertEqual({base for base, _, _ in self.pair.calls}, {ROUTER_B})
+        self.assertEqual((self.ssh.forwards, self.ssh.logs), ([], []))
+
+    def test_a_forward_that_ssh_cannot_open_names_the_ssh_cause_and_its_log(self):
+        self.ssh.refuse = ("host-a",)
+        for verb in (("status",), ("drain", "e1")):
+            code, result, err = self.fleet_command(*verb, "--run", str(self.run_dir))
+            self.assertEqual((code, result["status"]), (4, "error"), result)
+            [error] = result["errors"]
+            self.assertEqual(error["code"], "operation_failed")
+            self.assertEqual(
+                error["message"],
+                "cannot reach the router on host-a over SSH: ssh: connect to host 192.0.2.10 "
+                f"port 22: Connection refused; ssh exited 255; inspect {self.root / 'host-a.log'}",
+            )
+            self.assertIn(error["message"], err)
+            self.assertNotIn("Timeout", err)
+        self.assertEqual((self.pair.calls, self.logged()), ([], []))
+
+    def test_a_forward_whose_ssh_ended_explains_routers_that_do_not_answer(self):
+        self.ssh.ended = ("host-a", "host-b")
+        code, result, _ = self.fleet_command("status", "--run", str(self.run_dir))
+        self.assertEqual((code, result["status"]), (4, "error"), result)
+        self.assertIn(
+            "cannot reach the router on host-a over SSH: Connection to 192.0.2.10 closed by "
+            "remote host.; ssh exited 255; inspect ",
+            result["errors"][0]["message"],
+        )
+        self.tcp.assert_not_awaited()
+
+    def test_one_router_gets_one_forward(self):
+        document = yaml.safe_load(self.fleet_file.read_text())
+        ssh = document["spec"]["ssh"]
+        for section in ("standby", "loadBalancer", "lease"):
+            del ssh[section]
+        # The third host ran only HAProxy and the witness.
+        ssh["hosts"] = ssh["hosts"][:2]
+        self.fleet_file.write_text(yaml.safe_dump(document))
+        self.pair.routers[ROUTER_A].controls = True
+        code, result, _ = self.fleet_command("status", "--fleet", str(self.fleet_file))
+        self.assertEqual(code, 0, result)
+        self.assertEqual(
+            self.ssh.forwards, [("host-a", "fleet", {"router": ("router-a.invalid", 8000)})]
+        )
+        self.assertEqual({base for base, _, _ in self.pair.calls}, {ROUTER_A})
+
+
+class ClientSocketTests(unittest.TestCase):
+    def test_a_socket_for_a_url_the_client_does_not_hold_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "reaches no router of the client"):
+            RouterClient([ROUTER_A], timeout_s=1, sockets={ROUTER_B: "/nowhere.sock"})
 
 
 class RealRouterTests(unittest.IsolatedAsyncioTestCase):
