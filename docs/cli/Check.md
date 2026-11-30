@@ -98,6 +98,8 @@ Two engines that publish an HCA share a host when both readings name the same `h
 
 When the counter did not grow, the pair fails with `n1 -> n2: same-host KV left no traffic on n1's HCA mlx5_0:1, so UCX moved it through shared memory or CUDA IPC`. A transfer that changes the producer's HCA or host between the two readings fails too. When `--ring` probes no same-host pair from such an engine, preflight skips its check with `n2 HCA path: no probe sent KV from n2 to n1 on its host; run the full mesh to check it`.
 
+The counter holds every byte the port sent between the two readings, not only the probe's. Other traffic on the port, such as IPoIB or NFS over RDMA, grows it too, so a pair can pass while its KV moved another way: keep such traffic off the port while preflight runs. A 32-bit `port_xmit_data` that has reached its maximum no longer grows, and fails a pair that did send KV through the HCA.
+
 ## Recording and verifying KV evidence
 
 KV evidence ties each directed pair's transfers to specific engine processes. Both evidence options need an `engine_contract` in the fleet configuration. `--evidence-out` probes the full mesh, so it excludes `--ring`, `--no-kv` and `--verify-evidence`.

@@ -943,8 +943,20 @@ def print_status(
     trouble: list[Mapping[str, Any]] = []
     for heading, found in _by_gate(stages, rows):
         failed = any(row["status"] != PASSED for _, group in found for row in group)
+        if heading and not failed:
+            # A gate whose stages all passed takes one line, as it does when a run ends.
+            count = sum(len(group) for _, group in found)
+            said = "passed: " + counted(len(found), "stage")
+            if count > len(found):
+                said += f", {count} instances"
+            if (attempts := max(row["attempt"] for _, group in found for row in group)) > 1:
+                said += f", up to attempt {attempts}"
+            grid.add_row(
+                _mark(console, DONE), Text(heading, style="bold"), Text(""), Text(said, style="dim")
+            )
+            continue
         if heading:
-            grid.add_row(_mark(console, STOPPED if failed else DONE), Text(heading, style="bold"))
+            grid.add_row(_mark(console, STOPPED), Text(heading, style="bold"))
         for stage, group in found:
             passed = [row for row in group if row["status"] == PASSED]
             other = [row for row in group if row["status"] != PASSED]

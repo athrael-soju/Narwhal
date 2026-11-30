@@ -26,7 +26,7 @@ from narwhal.deployment.deploy_graph import (
 )
 from narwhal.deployment.runner import Decision, Observer, Runner, StageFailed
 from tests.deployment import fleet_files, runner_harness
-from tests.deployment.deploy_hosts import Fleet, inspection
+from tests.deployment.deploy_hosts import Fleet
 from tests.deployment.test_deploy import one_host
 
 ENGINES = tuple(f"engine-{number}" for number in range(1, 9))
@@ -359,12 +359,12 @@ class ViewTests(unittest.TestCase):
         self.assertIn("▸ node-1: inspect GPU devices (engine-inspect)", out)
 
     def test_a_short_terminal_gets_the_small_logo_and_a_shorter_one_none(self):
-        for height, mark in ((32, "▗▖"), (24, None)):
+        for height, mark in ((32, "⠑⢦⡄"), (24, None)):
             console, view = self.animated(width=100, height=height)
             console.print(view.frame())
             out = console.export_text()
             self.assertNotIn("⠙⢦⣄", out)
-            self.assertEqual("▗▖" in out, mark is not None)
+            self.assertEqual("⠑⢦⡄" in out, mark is not None)
             self.assertIn("Narwhal  deploy  fleet-a", out)
 
     def test_what_a_stage_prints_shows_as_the_latest_line_and_not_above_the_view(self):
@@ -608,8 +608,6 @@ class CommandTests(unittest.TestCase):
         self.root = Path(tempfile.mkdtemp())
         self.fleet = Fleet(self.root)
         self.fleet.env = one_host(self.fleet.env)
-        # The one host holds a GPU for each of its two engines.
-        self.fleet.inspected["node-1"] = inspection(2, "198.51.100.1", "fabric0")
         self.run_directory = self.fleet.run_directory
         stack = contextlib.ExitStack()
         self.addCleanup(stack.close)
@@ -707,7 +705,10 @@ class CommandTests(unittest.TestCase):
         self.assertIn(f"Evidence: {evidence}", err)
         code, out, _ = self.deploy("status", recording(100))
         self.assertEqual(code, 1)
-        self.assertRegex(out, r"(?m)^✓ 3 Validate engines *$")
+        # A gate whose stages all passed takes one line; the one that stopped lists its own.
+        self.assertRegex(out, r"(?m)^✓ 3 Validate engines +passed: 7 stages, 13 instances")
+        self.assertNotRegex(out, r"(?m)^  ✓ engine-start")
+        self.assertRegex(out, r"(?m)^✗ 5 Attest *$")
         self.assertRegex(out, r"(?m)^  ✗ sidecar-verify +0/2 engine-1 failed, engine-2 failed")
         self.assertIn(f"\n  Evidence  {evidence}\n", out)
         self.assertRegex(out, r"(?m)^\d of 9 live checks hold$")

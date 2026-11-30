@@ -1,9 +1,9 @@
 """The Narwhal logo as terminal art, for the views that head themselves with it.
 
-Each row is its characters, and for each character whether it belongs to the tusk (t) or the
-body (b). `SMALL` is 8 rows of quadrant blocks for a view short of room, such as `narwhal dev
-watch`. `LARGE` is 12 rows of braille, eight dots to a character, drawn from
-docs/assets/narwhal.png: it shows the tusk's stripes, the eye, the mouth, the tail and the
+Each row is its characters, in braille, eight dots to a character, and for each character
+whether it belongs to the tusk (t) or the body (b). Both sizes are drawn from
+docs/assets/narwhal.png. `SMALL` is 8 rows, for a view short of room such as `narwhal dev
+watch`. `LARGE` is 12 rows and shows the tusk's stripes, the eye, the mouth, the tail and the
 flipper.
 """
 
@@ -14,14 +14,14 @@ import itertools
 from rich.text import Text
 
 SMALL = (
-    (" ▗▖", " tt"),
-    ("  ▝▐▖▖      ▄▖", "  tttt      bb"),
-    ("     ▀▐▌▄▟▛▀▀▀▜█▄", "     ttttbbbbbbbb"),
-    ("       ▘▜█▄▖ █  ▀█▄▖", "       ttttt b  bbbb"),
-    ("   ▗▄    ▗▖      ▐██▙", "   bb    bb      bbbb"),
-    (" ▝███▌   ▟▌    ▗▖▟█▀▀▘", " bbbbb   bb    bbbbbbb"),
-    ("    ▜▙▄▝▀▀   ▄▟██▛▘", "    bbbbbb   bbbbbb"),
-    ("      ▀▀██████▛▀▘", "      bbbbbbbbbbb"),
+    ("⠑⢦⡄", "ttt"),
+    ("  ⠙⢿⢠⡄    ⢀⣀⣀", "  tttt    bbb"),
+    ("    ⠘⠷⣿⣦⡰⠿⠛⠋⠙⠛⢷⣤", "    ttttbbbbbbbb"),
+    ("      ⠘⠻⣿⣶⡆ ⣶⠄ ⠙⣷⣀", "      ttttt bb bbb"),
+    ("   ⢠⣄   ⠈⡉⠁     ⢹⣿⣿⣄", "   bb   ttt     bbbb"),
+    (" ⠰⣶⣿⣿   ⢀⡿    ⢰⡄⣼⡟⠉⠙", " bbbb   bb    bbbbbb"),
+    ("  ⠈⠉⢷⣄⠐⠒⠋⠁  ⢀⣴⣿⣷⠟", "  bbbbbbbb  bbbbb"),
+    ("     ⠉⠻⠶⣶⣶⣶⣿⣿⠿⠛⠁", "     bbbbbbbbbbb"),
 )
 LARGE = (
     ("⠙⢦⣄", "ttt"),
