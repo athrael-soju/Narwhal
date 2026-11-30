@@ -251,8 +251,8 @@ def header(layout: Layout) -> list[str]:
             "schedulable node that offers the GPU resource, the first discover pins the "
             "checkpoint's tree digest, fleet-limits derives the SLO targets, and the controller "
             "generates the router token and engine key Secrets, which the fleet owns.",
-            "Copy it, set each value to your cluster's, and check it with narwhal deploy plan "
-            "--target kubernetes --fleet FILE.",
+            "Copy it to narwhal-fleet.yaml, set each value to your cluster's, and check it with "
+            "narwhal deploy plan --target kubernetes.",
             f"Every field: {deploy_init.FLEET_PAGE}",
         ]
     else:
