@@ -682,8 +682,17 @@ def fleet_spec(derived: Derivation) -> _Tree:
     if derived.transport_source == "--transport":
         tree.launch("NARWHAL_TRANSFER_TRANSPORT", derived.transport, "--transport")
     tree.launch("NARWHAL_CONTEXT_LENGTH", derived.context, derived.context_source)
+    for name, value in backend_launch_defaults(derived.backend or DEFAULT_BACKEND):
+        tree.launch(name, value, f"{STARTING} for the {derived.backend or DEFAULT_BACKEND} backend")
     _run_settings(tree, derived)
     return tree
+
+
+def backend_launch_defaults(name: str) -> tuple[tuple[str, str], ...]:
+    """The launch entries `name`'s discovery requires that no host gives."""
+    from ..backends import load
+
+    return load(name).launch_defaults
 
 
 def ssh_section(

@@ -37,6 +37,7 @@ It writes `narwhal-fleet.yaml` with every value `plan` needs, each under a comme
 - `spec.ssh.router.url`, port 8000 at the address of engine 1's host's default route.
 - `spec.ssh.modelDir` and `spec.ssh.runDir` on the hosts. When the SSH users' homes differ, `spec.ssh.engines` gives each engine the directories below its own host's home.
 - The context, `NARWHAL_CONTEXT_LENGTH`: the model's or 16,384 tokens, whichever is shorter, and 8,192 at most when the engines send KV over `ucx_tcp`. The calibration lengths fit it.
+- With `--backend sglang`, `NARWHAL_DECODE_CUDA_GRAPH_MEMORY_GB` at 2 as a starting value: the CUDA graph memory each engine reserves when it switches to decode. Raise it for a model whose decode graphs need more.
 
 It writes no engine topology and no SLO targets. `discover` derives the engines from the hosts on every run, as [Engine topology](../../configuration/04-Deployment-Inputs.md#engine-topology) describes, and `init` prints what it will be. `fleet-limits` derives the SLO targets from the measured fleet, as [Deriving the targets](../06-Profile-and-Preflight.md#deriving-the-targets) describes. To read a whole file `init` writes, see the reference layout [`deploy/layouts/ssh/fleet.yaml`](https://github.com/athrael-soju/Narwhal/blob/main/deploy/layouts/ssh/fleet.yaml), written for two hosts with two GPUs and an HCA each.
 
