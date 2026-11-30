@@ -7,7 +7,6 @@ import math
 import os
 import re
 import secrets
-import select
 import shlex
 import shutil
 import signal
@@ -227,20 +226,6 @@ PID_PATTERN = '"" | *[!0-9]* | 0* | 1'
 
 def _marker(token: str) -> str:
     return f'"$HOME"/{COMMANDS_DIRECTORY}/{token}'
-
-
-def _read_line(fd: int, deadline: float) -> str:
-    """One line from `fd` before the monotonic `deadline`."""
-    data = b""
-    while not data.endswith(b"\n"):
-        remaining = deadline - time.monotonic()
-        if remaining <= 0 or not select.select([fd], [], [], remaining)[0]:
-            raise TimeoutError("the host did not answer in time")
-        chunk = os.read(fd, 1)
-        if not chunk:
-            raise ValueError("the host closed its output")
-        data += chunk
-    return data.decode().strip()
 
 
 def bounded(script: str, limit: float, token: str) -> str:

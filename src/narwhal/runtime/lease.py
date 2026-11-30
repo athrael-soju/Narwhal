@@ -28,9 +28,6 @@ LOCK_RETRY_S = 0.01
 # Seconds of relative clock skew between router hosts that a lease reserves before its expiry
 # by default. The deployment's lease check fails a pair whose hosts' clocks differ by more.
 DEFAULT_SAFETY_MARGIN_S = 1.0
-# The file the deployment's lease check leaves in the shared lease directory. A router given
-# it refuses to touch the lease while it is missing, as it is in an unmounted directory.
-WITNESS_NAME = ".narwhal-lease-witness"
 # A lease temporary file older than this many lease TTLs lost its writer mid-write: a live
 # writer renames its temporary file within one write.
 ORPHAN_TTLS = 10

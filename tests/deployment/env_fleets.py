@@ -58,6 +58,21 @@ _ROLE_VARIABLES = (
 )
 
 
+# The per-engine variables whose value every engine shares in the fleet file.
+SHARED_ONLY = (
+    "ENGINE_IMAGE",
+    "ENGINE_MODEL_NAME",
+    "MODEL_TREE_SHA256",
+    "MODEL_PATH",
+    "MODEL_SHA256",
+)
+
+
+def is_input(name: str) -> bool:
+    """Whether `name` is a variable the tests could give as a deployment input."""
+    return name.startswith("NARWHAL_") and not fleet_spec.WORKSTATION_NAME.fullmatch(name)
+
+
 @dataclass
 class Converted:
     """The fleet document and secrets an `.env` gives, and what the conversion left out."""
@@ -172,8 +187,6 @@ def _ssh(env: Mapping[str, str]) -> Converted:
     ]
     for key, name in (("knownHosts", "NARWHAL_SSH_KNOWN_HOSTS"), ("jump", "NARWHAL_SSH_JUMP")):
         _put(ssh, key, take(name))
-    if (lease := take("NARWHAL_LEASE_PATH")) is not None:
-        ssh["lease"] = {"path": lease}
     if witness is not None:
         ssh.setdefault("lease", {})["witnessHost"] = witness
     for key, name in (("modelDir", "NARWHAL_MODEL_DIR"), ("runDir", "NARWHAL_RUN_DIR")):
@@ -264,12 +277,12 @@ def _ssh(env: Mapping[str, str]) -> Converted:
 
     launch = []
     for name, value in sorted(env.items()):
-        if name in used or not fleet_spec.is_input(name):
+        if name in used or not is_input(name):
             continue
         found = fleet_spec.row_of(name)
         row = found[0] if found else None
         node = _NODE.fullmatch(name)
-        if node and node[2] in fleet_spec.SHARED_ONLY:
+        if node and node[2] in SHARED_ONLY:
             if value != env.get(f"NARWHAL_{node[2]}", value):
                 problems.append(
                     f"{name}: every engine of a {KIND} serves one image and model; set "
@@ -354,7 +367,7 @@ def _inputs(env: Mapping[str, str]) -> dict[str, str]:
     """The variables of `env` that `ssh_env` should give back: every SSH deployment input."""
     found = {}
     for name, value in env.items():
-        if not fleet_spec.is_input(name):
+        if not is_input(name):
             continue
         row = fleet_spec.row_of(name)
         if row is not None and (row[0].field.startswith("none: ") or row[0].target == "kubernetes"):
