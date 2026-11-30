@@ -289,6 +289,40 @@ class NodeProbeTests(unittest.TestCase):
         self.assertEqual([gid["index"] for gid in port["gids"]], [0, 1, 2, 3, 10, 11])
         self.assertEqual(topology.roce(port, "fabric0"), ("v2", 0))
 
+    @unittest.skipUnless(shutil.which("ip"), "the probe runs ip")
+    def test_the_probe_names_only_the_verbs_devices_the_pod_holds(self):
+        # A node that runs as a container lists every HCA of its machine in sysfs, and its pod
+        # holds the device node of the one the RDMA resource gave it.
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for device, verbs in (("mlx5_0", "uverbs0"), ("mlx5_4", "uverbs4")):
+                hca = root / "sys" / device
+                (hca / "device" / "infiniband_verbs" / verbs).mkdir(parents=True)
+                (hca / "device" / "net").mkdir()
+                (hca / "ports" / "1").mkdir(parents=True)
+                (hca / "ports" / "1" / "state").write_text("4: ACTIVE\n")
+                (hca / "ports" / "1" / "link_layer").write_text("InfiniBand\n")
+            (root / "dev").mkdir()
+            (root / "dev" / "uverbs4").touch()
+            script = topology.NODE_PROBE.replace(
+                "/sys/class/infiniband", str(root / "sys")
+            ).replace("/dev/infiniband", str(root / "dev"))
+            ran = subprocess.run(
+                ["/bin/sh", "-c", "set -eu\n" + script],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=60,
+            )
+        if ran.returncode:
+            self.skipTest(f"ip could not list this host's interfaces: {ran.stderr.strip()}")
+        found = topology.node_observation(ran.stdout)
+        verbs = {port["device"]: port["verbs"] for port in found["hcas"]}
+        self.assertEqual(verbs, {"mlx5_0": None, "mlx5_4": f"{root}/dev/uverbs4"})
+        chosen, _ = topology.choose_hca(found)
+        assert chosen is not None
+        self.assertEqual(chosen["device"], "mlx5_4")
+
     def test_a_probe_that_ends_early_is_refused(self):
         with self.assertRaisesRegex(ValueError, "ended before"):
             topology.node_observation("narwhal-interfaces []\n")

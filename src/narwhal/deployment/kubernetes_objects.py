@@ -708,15 +708,17 @@ def job(fleet: Fleet, gate: GateJob) -> dict[str, Any]:
     gets a ServiceAccount token. A gate in no image of its own runs the controller's.
     """
     fabric = gate.kind.startswith("fabric-")
-    # A probe reads the host's interfaces and routes; a sample opens the RDMA device, unless it
-    # runs over TCP.
-    rdma = fabric and gate.kind != "fabric-probe" and not gate.tcp
+    # A probe reads the host's interfaces and routes, and holds the fleet's RDMA resource, as
+    # the engine pods do, to see which HCA's verbs device the node gives them. A sample opens
+    # the RDMA device, unless it runs over TCP.
+    probe = gate.kind == "fabric-probe"
+    rdma = fabric and not gate.tcp and (not probe or fleet.rdma_resource is not None)
     if fabric and not fleet.fabric_image:
         raise ValueError(
             f"gate {gate.name} needs the narwhal-host image: spec.images.host, or the narwhal "
             "chart's images.host"
         )
-    if rdma and not fleet.rdma_resource:
+    if rdma and not probe and not fleet.rdma_resource:
         raise ValueError(f"gate {gate.name} measures the engines' RDMA resource; name it first")
     if gate.service_account and not fleet.engine_account:
         raise ValueError(f"gate {gate.name} runs as the engines' ServiceAccount; name it first")
@@ -749,8 +751,8 @@ def job(fleet: Fleet, gate: GateJob) -> dict[str, Any]:
         container["resources"] = {"limits": limits}
     if fabric:
         capabilities: dict[str, list[str]] = {"drop": ["ALL"]}
-        if rdma:
-            # RDMA memory registration locks memory.
+        if rdma and not probe:
+            # RDMA memory registration locks memory; the probe registers none.
             capabilities["add"] = ["IPC_LOCK"]
         container["securityContext"] = {
             "allowPrivilegeEscalation": False,
