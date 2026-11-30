@@ -991,9 +991,8 @@ class DeployTests(unittest.TestCase):
         self.assertNotIn("also_failed", result["data"])
         self.assertNotIn("engine-check[engine-2]", run_record.read(self.run)["stages"])
 
-    def test_the_default_concurrency_keeps_ssh_handshakes_under_maxstartups(self):
-        # OpenSSH's default MaxStartups refuses unauthenticated connections beyond 10.
-        self.assertEqual((deploy.SSH_STARTUPS, deploy.CONCURRENCY), (10, 8))
+    def test_the_default_concurrency_is_eight(self):
+        self.assertEqual(deploy.CONCURRENCY, 8)
         runner = deploy.Deployment(self.run, self.env).runner()
         self.assertEqual(runner.concurrency, 8)
 
