@@ -371,6 +371,7 @@ Target names which target reads a field: SSH hosts, Kubernetes, or both. A field
 | `spec.ssh.hosts` | list of objects | SSH | Yes | The hosts. Engines, routers and the load balancer that name one host share it. 1 to 67 items. Each item's `name` is unique. |
 | `spec.ssh.hosts[].name` | string | SSH | Yes | The host's name, which engines.nodes[].node and the router fields use. At most 63 characters. |
 | `spec.ssh.hosts[].destination` | string | SSH | Yes | The SSH destination: an alias of your SSH config, user@host, or ssh://user@host:port. At most 253 characters. |
+| `spec.ssh.hosts[].engines` | boolean | SSH |  | Whether discover places engines on the host. false for a host without GPUs that runs only a router, HAProxy or the witness. Default `true`. |
 | `spec.ssh.router` | object | SSH | Yes | The primary router. Its host is the host of engine-1 by default. |
 | `spec.ssh.router.host` | string | SSH |  | The name of the host in spec.ssh.hosts. At most 63 characters. |
 | `spec.ssh.router.url` | string | SSH | Yes | http://HOST:PORT the router binds. With a standby, the standby and the load balancer reach it there, so HOST is not a loopback address. At most 256 characters. |

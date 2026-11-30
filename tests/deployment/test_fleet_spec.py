@@ -428,6 +428,31 @@ class Files(unittest.TestCase):
         with self.assertRaisesRegex(InputError, "spare"):
             fleet_spec.ssh_env(document, secrets)
 
+    def test_a_host_that_runs_no_engine_takes_no_derived_engine(self):
+        secrets = fleet_spec.read_secrets(Path(self.document["spec"]["ssh"]["secretsFile"]))
+        document = copy.deepcopy(self.document)
+        ssh = document["spec"]["ssh"]
+        document["spec"]["engines"].pop("nodes")
+        ssh["hosts"].append({"name": "small", "destination": "deploy@h9", "engines": False})
+        ssh["lease"] = {"witnessHost": "small"}
+        ssh["loadBalancer"]["host"] = "small"
+        env = fleet_spec.ssh_env(document, secrets)
+        engine_hosts = {
+            value for name, value in env.items() if re.fullmatch(r"NARWHAL_NODE_\d+_SSH", name)
+        }
+        self.assertNotIn("deploy@h9", engine_hosts)
+        self.assertEqual(env["NARWHAL_WITNESS_SSH"], "deploy@h9")
+        # An engine placed on it is refused, and so is a fleet whose hosts all run none.
+        placed = copy.deepcopy(document)
+        placed["spec"]["engines"]["nodes"] = [{"node": "small"}, {"node": ssh["hosts"][0]["name"]}]
+        with self.assertRaisesRegex(InputError, "small sets engines: false"):
+            fleet_spec.ssh_env(placed, secrets)
+        idle = copy.deepcopy(document)
+        for entry in idle["spec"]["ssh"]["hosts"]:
+            entry["engines"] = False
+        with self.assertRaisesRegex(InputError, "every host sets engines: false"):
+            fleet_spec.ssh_env(idle, secrets)
+
     def lease_env(self, lease: dict | None, *hosts: dict) -> dict[str, str]:
         document = copy.deepcopy(self.document)
         ssh = document["spec"]["ssh"]

@@ -340,6 +340,9 @@ class Derivation:
     name: str = ""
     # Whether the fleet runs a router pair, from --router-pair.
     router_pair: bool = False
+    # Each host of --hosts in order, as (machine, SSH destination, whether it runs engines).
+    # A host whose inspection found no GPU runs none, only a router, HAProxy or the witness.
+    hosts: list[tuple[Machine, str, bool]] = field(default_factory=list)
 
     @property
     def calibration(self) -> list[int]:
@@ -461,6 +464,15 @@ def derive_ssh(
     probe_env.update({f"NARWHAL_NODE_{n}_SSH": d for n, d in enumerate(destinations, start=1)})
     inventory = discovery.derive_hosts(probe_env)
     found = inspect_hosts(probe_env, inventory, model.directory, logs, release)
+    every = inventory
+    # A host with no GPU runs no engine; one whose GPUs the probe failed to read is refused.
+    inventory = [host for host in every if not topology.without_gpus(found[host.id].observed)]
+    if not inventory:
+        raise ValueError(
+            "none of --hosts has a GPU for an engine: "
+            + ", ".join(host.id for host in every)
+            + " show no GPU device node, /dev/nvidiactl or /dev/kfd"
+        )
     machines = [host_machine(host.id, found[host.id].observed, True) for host in inventory]
     products = {machine.product for machine in machines}
     if len(products) > 1:
@@ -510,6 +522,17 @@ def derive_ssh(
             topology.network(machine, found[host.id].observed, False)
     derived.destinations = [probe_env[host.ssh_env] for host in inventory]
     derived.homes = [found[host.id].home for host in inventory]
+    engine_machines = {host.id: machine for host, machine in zip(inventory, machines, strict=True)}
+    for host in every:
+        machine = engine_machines.get(host.id) or topology.network(
+            Machine(host.id, host.id, []), found[host.id].observed, False
+        )
+        derived.hosts.append((machine, probe_env[host.ssh_env], host.id in engine_machines))
+        if host.id not in engine_machines:
+            derived.notes.append(
+                f"{host.id} has no GPU, so it runs no engine; spec.ssh.hosts marks it "
+                "engines: false"
+            )
     derived.release = release
     derived.tree, derived.tree_source, derived.revision = tree, tree_source, revision
     if model_token:
@@ -679,11 +702,19 @@ def ssh_section(
     if jump:
         tree.put((*here, "jump"), jump, "--jump, which init connected through")
     tree.put((*here, "secretsFile"), str(secrets_file), "the secrets file init wrote, mode 0600")
-    for index, (machine, destination) in enumerate(
-        zip(machines, derived.destinations, strict=True)
-    ):
+    listed = derived.hosts or [
+        (machine, destination, True)
+        for machine, destination in zip(machines, derived.destinations, strict=True)
+    ]
+    for index, (machine, destination, engines) in enumerate(listed):
         tree.put((*here, "hosts", index, "name"), machine.name, "discovery's host ID")
         tree.put((*here, "hosts", index, "destination"), destination, "--hosts")
+        if not engines:
+            tree.put(
+                (*here, "hosts", index, "engines"),
+                False,
+                "discovery: the host has no GPU, so it runs no engine",
+            )
     router = machines[0]
     tree.note(
         (*here, "router"), f"From discovery: the router runs on {router.label}, engine 1's host."
@@ -699,7 +730,7 @@ def ssh_section(
         f"discovery: the default route's address on {router.label}, port {ROUTER_PORT}",
     )
     if derived.router_pair:
-        _router_pair(tree, machines)
+        _router_pair(tree, router, listed)
     release = derived.release
     assert release is not None
     tree.put(("release", "version"), release.manifest.version, "the installed Narwhal's release")
@@ -712,17 +743,28 @@ def ssh_section(
     )
 
 
-def _router_pair(tree: _Tree, machines: Sequence[Any]) -> None:
-    """With `--router-pair`, a standby router on the second host, and HAProxy and the witness
-    that grants the pair's lease on the third, so the fleet survives the loss of any one."""
-    if len(machines) < PAIR_HOSTS:
+def _pair_hosts(count: int) -> None:
+    """Refuse `--router-pair` on fewer than PAIR_HOSTS hosts."""
+    if count < PAIR_HOSTS:
         raise ValueError(
-            f"--router-pair needs {PAIR_HOSTS} hosts or more, not {len(machines)}: the standby "
-            "router takes the second and the witness and HAProxy the third, since a witness on "
-            "a router's host fails with it. Give another host, or write spec.ssh.standby, "
-            "spec.ssh.loadBalancer and spec.ssh.lease with a host of your own"
+            f"--router-pair needs {PAIR_HOSTS} hosts or more, not {count}: the standby router "
+            "takes one host besides the primary's, and the witness and HAProxy a third, since a "
+            "witness on a router's host fails with it. Give another host, such as a small one "
+            "without GPUs, or write spec.ssh.standby, spec.ssh.loadBalancer and spec.ssh.lease "
+            "with a host of your own"
         )
-    standby, balancer = machines[1], machines[2]
+
+
+def _router_pair(tree: _Tree, router: Machine, hosts: Sequence[tuple[Machine, str, bool]]) -> None:
+    """With `--router-pair`, a standby router on another host than the primary's, and HAProxy
+    and the witness that grants the pair's lease on a third, so the fleet survives the loss of
+    any one. HAProxy and the witness take the first host without engines where one is listed,
+    else the third host; the standby takes the first host left."""
+    _pair_hosts(len(hosts))
+    others = [machine for machine, _, _ in hosts if machine.name != router.name]
+    spare = [machine for machine, _, engines in hosts if not engines]
+    balancer = spare[0] if spare else others[1]
+    standby = next(machine for machine in others if machine.name != balancer.name)
     for machine in (standby, balancer):
         if not machine.route_address:
             raise ValueError(
@@ -735,13 +777,20 @@ def _router_pair(tree: _Tree, machines: Sequence[Any]) -> None:
         f"From --router-pair: the standby router runs on {standby.label}, and HAProxy and the "
         f"witness on {balancer.label}, so the pair survives the loss of any one host.",
     )
-    tree.put((*here, "standby", "host"), standby.name, "--router-pair: the second host")
+    tree.put(
+        (*here, "standby", "host"), standby.name, "--router-pair: a host besides the primary's"
+    )
     tree.put(
         (*here, "standby", "url"),
         f"http://{_url_host(standby.route_address)}:{ROUTER_PORT}",
         f"discovery: the default route's address on {standby.label}, port {ROUTER_PORT}",
     )
-    tree.put((*here, "loadBalancer", "host"), balancer.name, "--router-pair: the third host")
+    tree.put(
+        (*here, "loadBalancer", "host"),
+        balancer.name,
+        "--router-pair: a host that runs neither router"
+        + (", and no engine" if balancer in spare else ""),
+    )
     tree.put(
         (*here, "loadBalancer", "url"),
         f"http://{_url_host(balancer.route_address)}:{BALANCER_PORT}",
@@ -751,7 +800,7 @@ def _router_pair(tree: _Tree, machines: Sequence[Any]) -> None:
     tree.put(
         (*here, "lease", "witnessHost"),
         balancer.name,
-        "--router-pair: the third host, which runs neither router",
+        "--router-pair: the load balancer's host, which runs neither router",
     )
 
 
@@ -907,7 +956,7 @@ def ssh_init(
         )
     if router_pair and len(given := _split(hosts)) < PAIR_HOSTS:
         # Refused before any host is reached.
-        _router_pair(_Tree(), [None] * len(given))
+        _pair_hosts(len(given))
     if not Path(known_hosts).is_file():
         raise ValueError(
             f"--known-hosts {known_hosts}: write the hosts' keys to this file first; init "
