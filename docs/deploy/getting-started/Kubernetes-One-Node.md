@@ -97,7 +97,7 @@ kubectl port-forward --address 127.0.0.1 --namespace narwhal svc/prometheus 1909
 kubectl port-forward --address 127.0.0.1 --namespace narwhal svc/haproxy 18000:8000
 ```
 
-Without `--address 127.0.0.1`, a forward whose local port is taken may bind only `[::1]`, and `http://127.0.0.1:<port>` then reaches another service. Open `http://127.0.0.1:13000/d/narwhal-router/narwhal-orchestrator`, sign in as `admin` with the password the controller generated, which `kubectl get secret grafana-admin --namespace narwhal -o jsonpath='{.data.password}' | base64 -d` prints, and send completions to `http://127.0.0.1:18000/v1/completions`. Prometheus scrapes no attestation sidecar, so the **Supervisor restarts** panel stays empty.
+Without `--address 127.0.0.1`, a forward whose local port is taken may bind only `[::1]`, and `http://127.0.0.1:<port>` then reaches another service. Open `http://127.0.0.1:13000/d/narwhal-router/narwhal-orchestrator`, sign in as `admin` with the password the controller generated, which `kubectl get secret grafana-admin --namespace narwhal -o jsonpath='{.data.password}' | base64 -d` prints, and send completions to `http://127.0.0.1:18000/v1/completions`.
 
 ## Stopping and deleting the fleet
 

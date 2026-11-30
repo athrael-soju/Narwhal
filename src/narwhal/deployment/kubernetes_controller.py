@@ -1965,12 +1965,17 @@ class Controller:
         return _Outcome()
 
     def _deployment_status(self, deployment: KubernetesDeployment) -> None:
-        """Give the routers the pass's deployment status, passed or not. Best effort, as on SSH
-        hosts: a failed write keeps the status before, and the next pass writes it again."""
+        """Give the routers the pass's deployment status, passed or not, and the chart's
+        Prometheus the engines' sidecars. Best effort, as on SSH hosts: a failed write keeps
+        what was there, and the next pass writes it again."""
         try:
             deployment.publish_deployment_status(self.settings.fleet)
         except (KubernetesError, OSError, ValueError, LookupError, TypeError) as exc:
             log.warning("the deployment status was not written: %s", exc)
+        try:
+            deployment.publish_sidecar_targets()
+        except (KubernetesError, OSError, ValueError, LookupError, TypeError) as exc:
+            log.warning("the sidecar targets were not written: %s", exc)
 
     # Status.
 
@@ -2005,7 +2010,10 @@ class Controller:
         if directory is None and uid:
             directory = run_directory(self.state, self.namespace, uid)
         record = _read_record(directory) if directory is not None else None
-        engines = len(spec.get("engines", {}).get("nodes") or [])
+        # The engines discover derived, or the ones the fleet names until their nodes are read.
+        nodes = self._nodes.get(uid)
+        named = spec.get("engines", {}).get("nodes") or []
+        engines = len(nodes.nodes) if nodes is not None else len(named)
         stopped = bool(spec.get("stopped"))
         found = progress(
             record, until=spec.get("until"), engines=engines, stopped=stopped or outcome.stopped
@@ -2023,7 +2031,6 @@ class Controller:
         )
         # Every stage passed, but the engines of a lost node serve nothing: the fleet runs
         # with less than it was built for until the node returns.
-        nodes = self._nodes.get(uid)
         degraded = ready and nodes is not None and bool(nodes.lost)
         # The engines the routers keep out of placement on Ready nodes, such as one whose
         # recovery failed after its node returned: the fleet serves without them.

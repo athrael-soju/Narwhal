@@ -97,9 +97,10 @@ import gateway_crds
 import operator_schemas
 
 from narwhal.config.loading import load as load_fleet
-from narwhal.deployment import fleet_resource, kubernetes_cli
+from narwhal.deployment import fleet_resource, kubernetes_cli, kubernetes_target
 from narwhal.deployment import kubernetes_objects as objects
 from narwhal.deployment.direct_engine_set import direct_values, fleet_engines
+from narwhal.deployment.role_env import read_environment
 from narwhal.serving.control_token import ROUTER_TOKEN_ENV
 from tests.deployment import chart_live, fleet_fixtures
 from tests.deployment import layouts as reference_layouts
@@ -565,7 +566,9 @@ def values(narwhal_image: str, model: dict, runtime: dict) -> dict:
         namespace=NAMESPACE,
     )
     return {
-        "images": {"narwhal": narwhal_image},
+        # The fabric Jobs only run Python here, so the Narwhal image stands in for narwhal-host,
+        # as the release manifest's would for a fleet that names no spec.images.
+        "images": {"narwhal": narwhal_image, "host": narwhal_image},
         "directEngines": engines,
         "state": {"storageClassName": STORAGE_CLASS, "size": SHARED_VOLUMES["narwhal-state"]},
         # The cluster's Prometheus Operator and Grafana watch the fleet.
@@ -755,6 +758,18 @@ class Fleet:
 
     def stage(self, name: str) -> dict:
         return self.record().get("stages", {}).get(name) or {}
+
+    def engine_nodes(self) -> dict[str, str]:
+        """Each engine role and its node, as the last passed discover derived them."""
+        entry = self.stage("discover")
+        if entry.get("status") != "passed":
+            raise Failure(f"discover has not passed: {entry}")
+        name = kubernetes_target.TOPOLOGY_ENV
+        path = f"runs/{NAMESPACE}/{self.uid}/{entry['directory']}/config/{name}"
+        with tempfile.TemporaryDirectory() as folder:
+            env = Path(folder) / name
+            env.write_text(self.cluster.read_state(path))
+            return kubernetes_target.engine_nodes(read_environment(env))
 
     def access_mark(self) -> tuple[Any, Any]:
         """What changes when access runs again: its attempt and its last passed time."""
@@ -1372,8 +1387,7 @@ def layout_document(layout: reference_layouts.Layout, image: str, cluster: Clust
     template = json.loads(TEMPLATE.read_text())
     settings = {
         "metadata.namespace": NAMESPACE,
-        "spec.images.haproxy": HAPROXY_IMAGE,
-        "spec.images.host": image,
+        # The layouts name no spec.images: the fleet takes the chart's.
         "spec.engines.image": image,
         "spec.engines.model.name": template["model"]["served_name"],
         "spec.engines.model.treeSha256": hashlib.sha256(layout.name.encode()).hexdigest(),
@@ -1416,7 +1430,9 @@ def layouts(cluster: Cluster, image: str, summary: Summary) -> None:
         )
         if spec["controlTokenSecret"] != CONTROL_SECRET:
             raise Failure(f"{layout.name} names a control token Secret prepare did not make")
-        engine_nodes = [entry["node"] for entry in spec["engines"]["nodes"]]
+        # The layout names no nodes: discover derives each engine's node from what the
+        # workers offer, as it does from the layout's own machines.
+        engine_nodes = [cluster.workers[m] for m in reference_layouts.engine_machines(layout)]
         offer(cluster, engine_nodes)
         path = cluster.work / f"{layout.name}.json"
         path.write_text(json.dumps(document))
@@ -1718,7 +1734,10 @@ def serving_objects(cluster: Cluster, fleet: Fleet) -> list[dict]:
         model_volume=fleet_resource.model_volume(spec["engines"]),
         cluster_domain=spec["haproxy"]["clusterDomain"],
         haproxy_replicas=spec["haproxy"].get("replicas")
-        or objects.haproxy_replicas(node["node"] for node in spec["engines"]["nodes"]),
+        or objects.haproxy_replicas(
+            [entry["node"] for entry in spec["engines"].get("nodes") or []]
+            or fleet.engine_nodes().values()
+        ),
     )
     settings = objects.Routers.of(spec["routers"], FLEET_FILE, fleet.router_files)
     return [*objects.routers(built, settings), *objects.haproxy(built)]

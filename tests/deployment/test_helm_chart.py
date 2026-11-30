@@ -53,6 +53,8 @@ SERVICES = f"{chart_fixtures.NAMESPACE}.svc.cluster.local"
 ROUTERS = [f"router-{n}.routers.{SERVICES}:8000" for n in (0, 1)]
 LOAD_BALANCER = f"haproxy.{SERVICES}:8000"
 SIDECAR = "attestation"
+# The engines' sidecars, as the controller lists them for the chart's Prometheus.
+SIDECARS = [f"engine-{n}.engines.{chart_fixtures.NAMESPACE}.svc:{9000 + n}" for n in (1, 2)]
 # The release the tests install, and the accounts the chart names after it.
 CONTROLLER = "fleet-controller"
 ENGINE_ACCOUNT = "fleet-engine"
@@ -977,13 +979,27 @@ class ChartTests(Rendering, unittest.TestCase):
         defaults = yaml.safe_load((CHART / "values.yaml").read_text())
         self.assertIn("/images/narwhal", self.helm(defaults).stderr)
 
-    def mounted(self, deployment: str, volume: str) -> dict[str, str]:
-        """The files a Deployment's ConfigMap volume holds, by their path in the volume."""
+    def sources(self, deployment: str, volume: str) -> list[dict]:
+        """The ConfigMaps a Deployment's ConfigMap or projected volume holds."""
         spec = self.find("Deployment", deployment)["spec"]["template"]["spec"]
-        [source] = [v["configMap"] for v in spec["volumes"] if v["name"] == volume]
-        data = self.find("ConfigMap", source["name"])["data"]
-        items = source.get("items") or [{"key": key, "path": key} for key in data]
-        return {item["path"]: data[item["key"]] for item in items}
+        [found] = [v for v in spec["volumes"] if v["name"] == volume]
+        if "projected" in found:
+            return [source["configMap"] for source in found["projected"]["sources"]]
+        return [found["configMap"]]
+
+    def mounted(self, deployment: str, volume: str) -> dict[str, str]:
+        """The files the chart's own ConfigMaps give a Deployment's volume, by their path in
+        the volume. A ConfigMap the chart does not render must be optional."""
+        files = {}
+        names = {d["metadata"]["name"] for d in self.documents if d["kind"] == "ConfigMap"}
+        for source in self.sources(deployment, volume):
+            if source["name"] not in names:
+                self.assertIs(source.get("optional"), True, source["name"])
+                continue
+            data = self.find("ConfigMap", source["name"])["data"]
+            items = source.get("items") or [{"key": key, "path": key} for key in data]
+            files.update({item["path"]: data[item["key"]] for item in items})
+        return files
 
     def test_monitoring_reads_the_files_make_observe_stages(self):
         self.maxDiff = None
@@ -991,8 +1007,7 @@ class ChartTests(Rendering, unittest.TestCase):
         contract = load_contract(
             [f"http://{router}" for router in ROUTERS],
             f"http://{LOAD_BALANCER}",
-            # The chart holds no fleet, so it names no attestation sidecar to scrape.
-            sidecars=[],
+            sidecars=[f"http://{sidecar}" for sidecar in SIDECARS],
             # The chart labels the series with the release name unless monitoring.fleet is set.
             fleet="fleet",
         )
@@ -1003,7 +1018,27 @@ class ChartTests(Rendering, unittest.TestCase):
             for path in prometheus.rglob("*")
             if path.is_file()
         }
+        # The sidecars' file comes from the ConfigMap the controller writes.
+        from tests.deployment.test_kubernetes_objects import fleet
+
+        sidecars = objects.sidecar_targets(fleet(), SIDECARS)
+        self.assertEqual(
+            expected.pop("targets/sidecars.json"), sidecars["data"][objects.SIDECAR_TARGETS_KEY]
+        )
         self.assertEqual(self.mounted("prometheus", "config"), expected)
+        [source] = [
+            source
+            for source in self.sources("prometheus", "config")
+            if source["name"] == objects.SIDECAR_TARGETS
+        ]
+        self.assertEqual(
+            source,
+            {
+                "name": objects.SIDECAR_TARGETS,
+                "optional": True,
+                "items": [{"key": objects.SIDECAR_TARGETS_KEY, "path": "targets/sidecars.json"}],
+            },
+        )
         provisioning = staged / "grafana-provisioning"
         expected = {
             str(path.relative_to(provisioning)): path.read_text()
@@ -1041,11 +1076,12 @@ class ChartTests(Rendering, unittest.TestCase):
             self.assertEqual(
                 job["relabel_configs"], [{"target_label": "fleet", "replacement": "fleet"}]
             )
-        # The chart holds no fleet, so it names no attestation sidecar.
+        # The sidecars' file is the controller's, which lists none before discover passes.
         jobs = {job["job_name"]: job for job in config["scrape_configs"]}
         [sidecars] = jobs["sidecars"]["file_sd_configs"]
         [path] = sidecars["files"]
-        self.assertEqual(files[path.removeprefix("/etc/prometheus/")], "[]\n")
+        self.assertEqual(path, "/etc/prometheus/targets/sidecars.json")
+        self.assertNotIn(path.removeprefix("/etc/prometheus/"), files)
         # No Alertmanager by default: alerts show on the Prometheus alerts page only.
         [manager] = config["alerting"]["alertmanagers"]
         self.assertEqual(manager["static_configs"], [{"targets": []}])
@@ -1354,7 +1390,7 @@ class DefaultsTests(Rendering, unittest.TestCase):
 
 
 # The kinds the chart renders for the cluster's Prometheus Operator.
-OPERATOR_KINDS = ("ServiceMonitor", "ScrapeConfig", "PrometheusRule")
+OPERATOR_KINDS = ("ServiceMonitor", "PodMonitor", "ScrapeConfig", "PrometheusRule")
 # The target labels Prometheus Operator sets before a monitor's own relabelings, as `pod`,
 # `service`, `container` and `endpoint` of a ServiceMonitor's target.
 OPERATOR_LABELS = ("namespace", "service", "pod", "container", "endpoint")
@@ -1432,6 +1468,7 @@ class ClusterMonitoringTests(Rendering, unittest.TestCase):
         self.assertLessEqual(
             {
                 ("ServiceMonitor", "fleet-routers"),
+                ("PodMonitor", "fleet-sidecars"),
                 ("ScrapeConfig", "fleet-engines"),
                 ("PrometheusRule", "fleet-alerts"),
                 ("ConfigMap", "fleet-dashboard"),
@@ -1505,14 +1542,44 @@ class ClusterMonitoringTests(Rendering, unittest.TestCase):
         )
         [endpoint] = monitor["endpoints"]
         self.assertIn(endpoint["port"], [port["name"] for port in routers["spec"]["ports"]])
-        # No other Service carries the labels the monitor selects.
-        matched = [
-            d["metadata"]["name"]
+        [engines] = [
+            d
             for d in built
-            if d["kind"] == "Service"
-            and monitor["selector"]["matchLabels"].items() <= d["metadata"]["labels"].items()
+            if d["kind"] == "StatefulSet" and d["metadata"]["name"] == engine_set.STATEFULSET
         ]
-        self.assertEqual(matched, [objects.ROUTER_SERVICE])
+        pods = self.of("PodMonitor")["spec"]
+        template = engines["spec"]["template"]
+        self.assertLessEqual(
+            pods["selector"]["matchLabels"].items(), template["metadata"]["labels"].items()
+        )
+        [container, _] = [
+            step
+            for step in pods["podMetricsEndpoints"][0]["relabelings"]
+            if step.get("action") == "keep"
+        ]
+        self.assertIn(container["regex"], [c["name"] for c in template["spec"]["containers"]])
+        self.assertEqual(container["regex"], SIDECAR)
+        # No other monitored Service or pod carries the labels a monitor selects.
+        for selector, kinds, expected in (
+            (monitor["selector"]["matchLabels"], ("Service",), [objects.ROUTER_SERVICE]),
+            (
+                pods["selector"]["matchLabels"],
+                ("StatefulSet", "Deployment", "Job"),
+                [engine_set.STATEFULSET],
+            ),
+        ):
+            matched = [
+                d["metadata"]["name"]
+                for d in built
+                if d["kind"] in kinds
+                and selector.items()
+                <= (
+                    d["metadata"]["labels"]
+                    if d["kind"] == "Service"
+                    else d["spec"]["template"]["metadata"]["labels"]
+                ).items()
+            ]
+            self.assertEqual(matched, expected)
         [haproxy] = [
             d for d in built if d["kind"] == "Service" and d["metadata"]["name"] == objects.HAPROXY
         ]
@@ -1545,6 +1612,39 @@ class ClusterMonitoringTests(Rendering, unittest.TestCase):
                     "namespace": chart_fixtures.NAMESPACE,
                 },
             )
+        # Each sidecar at the port the controller annotated its pod with, at the address its
+        # engine's attestation URL names; the other containers, and a pod not yet pinned, give
+        # no target.
+        sidecar_endpoint = self.of("PodMonitor")["spec"]["podMetricsEndpoints"][0]
+        annotation = "__meta_kubernetes_pod_annotation_" + re.sub(
+            "[^a-zA-Z0-9_]", "_", fleet_resource.ATTESTATION_PORT
+        )
+        found = []
+        for n, port in ((1, "9001"), (2, "9102"), (3, "")):
+            for container in ("checkpoint", "engine", SIDECAR):
+                discovered = {
+                    "__address__": "10.0.1.1",
+                    "__meta_kubernetes_pod_name": f"engine-{n}",
+                    "__meta_kubernetes_pod_container_name": container,
+                    "job": "podMonitor/example/fleet-sidecars/0",
+                    **dict.fromkeys(OPERATOR_LABELS, container),
+                    "namespace": chart_fixtures.NAMESPACE,
+                    **({annotation: port} if port else {}),
+                }
+                if target := relabel(discovered, sidecar_endpoint["relabelings"]):
+                    found.append(target)
+        self.assertEqual(
+            found,
+            [
+                {
+                    "job": "sidecars",
+                    "instance": f"engine-{n}.engines.{chart_fixtures.NAMESPACE}.svc:{port}",
+                    "fleet": "fleet",
+                    "namespace": chart_fixtures.NAMESPACE,
+                }
+                for n, port in ((1, "9001"), (2, "9102"))
+            ],
+        )
         scrape = self.of("ScrapeConfig")["spec"]
         self.assertEqual(
             relabel({"__address__": "engine-1.engines:8100", "iid": "e1"}, scrape["relabelings"]),
@@ -1560,6 +1660,9 @@ class ClusterMonitoringTests(Rendering, unittest.TestCase):
         # Prometheus scrapes at the bundled interval rather than its own default.
         interval = self.config["global"]["scrape_interval"]
         self.assertEqual(self.of("ServiceMonitor")["spec"]["endpoints"][0]["interval"], interval)
+        self.assertEqual(
+            self.of("PodMonitor")["spec"]["podMetricsEndpoints"][0]["interval"], interval
+        )
         scrape = self.of("ScrapeConfig")["spec"]
         self.assertEqual(scrape["scrapeInterval"], interval)
         [source] = self.jobs["engines"]["http_sd_configs"]
@@ -1571,17 +1674,21 @@ class ClusterMonitoringTests(Rendering, unittest.TestCase):
         values = copy.deepcopy(self.values)
         values["monitoring"]["fleet"] = "fleet-b"
         other = self.render(values, namespace="other")
-        for documents, namespace, fleet in (
-            (self.documents, chart_fixtures.NAMESPACE, "fleet"),
-            (other, "other", "fleet-b"),
+        for kind, endpoints in (
+            ("ServiceMonitor", "endpoints"),
+            ("PodMonitor", "podMetricsEndpoints"),
         ):
-            spec = self.of("ServiceMonitor", documents)["spec"]
-            # Without a namespace selector, a monitor selects only its own namespace.
-            self.assertNotIn("namespaceSelector", spec)
-            [endpoint] = spec["endpoints"]
-            [step] = [s for s in endpoint["relabelings"] if s.get("targetLabel") == "fleet"]
-            self.assertEqual(step["replacement"], fleet)
-            self.assertIn(f".{namespace}.svc", json.dumps(endpoint["relabelings"]))
+            for documents, namespace, fleet in (
+                (self.documents, chart_fixtures.NAMESPACE, "fleet"),
+                (other, "other", "fleet-b"),
+            ):
+                spec = self.of(kind, documents)["spec"]
+                # Without a namespace selector, a monitor selects only its own namespace.
+                self.assertNotIn("namespaceSelector", spec)
+                [endpoint] = spec[endpoints]
+                [step] = [s for s in endpoint["relabelings"] if s.get("targetLabel") == "fleet"]
+                self.assertEqual(step["replacement"], fleet)
+                self.assertIn(f".{namespace}.svc", json.dumps(endpoint["relabelings"]))
         [step] = [
             s
             for s in self.of("ScrapeConfig", other)["spec"]["relabelings"]
@@ -1656,11 +1763,6 @@ class ClusterMonitoringTests(Rendering, unittest.TestCase):
                 result = self.helm(values)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(message, result.stderr)
-        # Without the fleet the chart knows no attestation port, as the bundled Prometheus
-        # then lists no sidecar.
-        values = {k: v for k, v in self.values.items() if k != "fleet"}
-        kinds = {kind for kind, _ in self.kinds(self.render(values))}
-        self.assertEqual(kinds & set(OPERATOR_KINDS), set(OPERATOR_KINDS) - {"PodMonitor"})
 
 
 # The long-running pods that keep a ReadWriteMany claim, and why: the controller holds every

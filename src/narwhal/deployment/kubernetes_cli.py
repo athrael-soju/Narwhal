@@ -1335,6 +1335,9 @@ class Session:
                 decisions.append(Decision(name, bool(reasons), tuple(reasons)))
         engines = ((fleet.get("spec") or {}).get("engines") or {}).get("nodes") or []
         placed = {f"engine-{n}": str(entry.get("node", "")) for n, entry in enumerate(engines, 1)}
+        if not placed:
+            # A fleet that names no nodes runs the engines discover derived.
+            placed = target.recorded_engine_nodes(self.directory)
         if note := target.node_loss_note(placed):
             notes.append(note)
         if source := (fleet.get("spec") or {}).get("reuseFrom"):

@@ -111,9 +111,10 @@ def _define(name: str, value: str) -> str:
 
 def fleet_template() -> str:
     """The `narwhal.fleet.*` templates: the fleet's API version, kind and name, the CRD and
-    controller Lease names, the gate label, the engine pods' checked-launch annotation, and the
-    model volume rules of `fleet_resource.check_model_volume`, for the chart's fleet, RBAC and
-    admission policy.
+    controller Lease names, the gate label, the engine pods' checked-launch and attestation-port
+    annotations, the ConfigMap the controller lists the sidecars in, and the model volume rules
+    of `fleet_resource.check_model_volume`, for the chart's RBAC, monitoring and admission
+    policy.
 
     Each pattern is a CEL raw string, so it must hold no single quote."""
     patterns = {
@@ -134,6 +135,9 @@ def fleet_template() -> str:
         "narwhal.fleet.controllerLease": fleet_resource.CONTROLLER_LEASE,
         "narwhal.fleet.gateLabel": fleet_resource.GATE_LABEL,
         "narwhal.fleet.checkedAnnotation": CHECKED_ANNOTATION,
+        "narwhal.fleet.attestationPortAnnotation": fleet_resource.ATTESTATION_PORT,
+        "narwhal.fleet.sidecarTargets": kubernetes_objects.SIDECAR_TARGETS,
+        "narwhal.fleet.sidecarTargetsKey": kubernetes_objects.SIDECAR_TARGETS_KEY,
         "narwhal.fleet.modelVolume": kubernetes_objects.MODEL_VOLUME,
         # JSON lists, which are CEL list literals too.
         "narwhal.fleet.modelVolumeSources": json.dumps(list(MODEL_VOLUME_SOURCES)),

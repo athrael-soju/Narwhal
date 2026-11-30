@@ -499,6 +499,9 @@ class KubernetesDeployTests(KubernetesTest):
                 "requiredDuringSchedulingIgnoredDuringExecution"
             ]["nodeSelectorTerms"]
             self.assertEqual(terms[0]["matchFields"][0]["values"], [node])
+            # The sidecar's port, which the PodMonitor scrapes it at, goes on with the pin.
+            annotations = pod["metadata"]["annotations"]
+            self.assertEqual(annotations[kubernetes_target.ATTESTATION_PORT], "8200")
         # The pod the scheduler put on another node was replaced, then pinned.
         deleted = [d for d in self.rig.store.deletes if d.kind == "Pod"]
         self.assertEqual([(d.name, d.propagation) for d in deleted], [("engine-2", "Background")])
@@ -2664,6 +2667,27 @@ class DerivedTopologyTests(KubernetesTest):
         self.assertEqual(self.deployment().node("engine-3"), "gpu-c")
         [probe, *_] = self.entries("fabric-probe")
         self.assertIn("narwhal-hca-port", probe["command"][-1])
+
+    def test_the_derived_engines_give_the_sidecar_targets_and_the_plans_nodes(self):
+        self.without_nodes()
+        code, result = self.deploy("run", "--until", "discover")
+        self.assertEqual(code, 0, result)
+        deployment = self.deployment()
+        self.assertEqual(
+            kubernetes_target.recorded_engine_nodes(deployment.directory),
+            {"engine-1": "gpu-a", "engine-2": "gpu-b", "engine-3": "gpu-c"},
+        )
+        addresses = [
+            f"engine-{n}.{fleet_resource.ENGINE_SERVICE}.{NAMESPACE}.svc:{9000 + n}"
+            for n in (1, 2, 3)
+        ]
+        self.assertEqual(deployment.publish_sidecar_targets(), addresses)
+        live = self.rig.store.get(CONFIG_MAP, NAMESPACE, objects.SIDECAR_TARGETS)
+        self.assertEqual(
+            json.loads(live["data"][objects.SIDECAR_TARGETS_KEY]), [{"targets": addresses}]
+        )
+        # Before discover has passed, a run directory holds no derived engines.
+        self.assertEqual(kubernetes_target.recorded_engine_nodes(self.root / "none"), {})
 
     def test_one_gpu_node_runs_two_engines_each_with_half_its_gpus(self):
         for name in ("gpu-b", "gpu-c"):

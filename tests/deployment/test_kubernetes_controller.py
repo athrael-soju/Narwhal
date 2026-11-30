@@ -311,6 +311,30 @@ class ReconcileTests(ControllerTest):
         self.assertEqual(self.rig.created[created:], [])
         self.assertEqual([w for w in self.writes(since) if w[2] != "leases"], [])
 
+    def test_each_pass_lists_the_engines_sidecars_for_the_charts_prometheus(self):
+        controller = self.ready()
+        [found] = [
+            obj
+            for obj in self.derived()
+            if obj["kind"] == "ConfigMap" and obj["metadata"]["name"] == objects.SIDECAR_TARGETS
+        ]
+        # Each engine's sidecar at the address its attestation URL names; its pod carries
+        # the same port, which the PodMonitor scrapes it at.
+        [listed] = json.loads(found["data"][objects.SIDECAR_TARGETS_KEY])
+        self.assertEqual(len(listed["targets"]), 2)
+        self.assertEqual(found["metadata"]["labels"][objects.COMPONENT_LABEL], objects.ENGINE)
+        for n, address in enumerate(listed["targets"], start=1):
+            host, port = address.rsplit(":", 1)
+            self.assertEqual(host, f"engine-{n}.{fleet_resource.ENGINE_SERVICE}.{NAMESPACE}.svc")
+            pod = self.store.get(POD, NAMESPACE, f"engine-{n}")
+            self.assertEqual(pod["metadata"]["annotations"][fleet_resource.ATTESTATION_PORT], port)
+        # A pass that changes nothing writes the list again no more than the status.
+        since = len(self.rig.requests)
+        self.store.clock.advance(kubernetes_controller.RESYNC_SECONDS)
+        self.assertTrue(controller.informer.resync())
+        self.work(controller)
+        self.assertEqual([w for w in self.writes(since) if w[2] == "configmaps"], [])
+
     def test_each_pass_gives_the_routers_the_deployment_status_they_export(self):
         controller = self.ready()
         [found] = [

@@ -61,6 +61,9 @@ def qualified(name: str) -> str:
 
 
 PLACEMENT_GATE = qualified("placement")
+# The port of an engine pod's attestation sidecar, which the controller sets as it pins the pod,
+# so a PodMonitor can scrape each sidecar at its own port.
+ATTESTATION_PORT = qualified("attestation-port")
 GATE_LABEL = qualified("gate")
 CONFIG_SHA256 = qualified("config-sha256")
 # On the CRD: the SHA-256 of its spec, which the controller compares with `schema_digest()`.
