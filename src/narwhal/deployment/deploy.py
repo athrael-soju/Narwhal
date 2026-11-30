@@ -1909,7 +1909,12 @@ class Deployment:
         self.announce(
             f"witness-start: {host.id}'s witness answers both router hosts; the lease is at "
             f"epoch {state['epoch']}"
-            + (f" and grants nothing for {state['hold_s']:.0f}s" if state["hold_s"] > 0 else "")
+            + (
+                f", and the witness, started without its state file, grants no lease for another "
+                f"{state['hold_s']:.0f}s of its {DEFAULT_MAX_TTL_S:g}s hold"
+                if state["hold_s"] > 0
+                else ""
+            )
         )
         identity = {"host": host.id, **started.record()}
         return Outcome({"witness_identity": identity}, ({"name": "witness", **identity},))
@@ -1968,10 +1973,11 @@ class Deployment:
             lease = self._lease_state(context, ssh, host, remote_dir, routers)
         if primary and (hold := float(lease.get("hold_s") or 0)) > 0:
             # A witness that started without its state grants no lease yet, so a primary
-            # started now would start as the standby.
+            # started now would start as the standby. `hold` is what is left of its hold.
             self.announce(
-                f"router-start: the witness grants no lease for {hold:.0f}s after starting "
-                f"without its state; {host.id}'s router starts then"
+                f"router-start: the witness, started without its state file, grants no lease "
+                f"for another {hold:.0f}s of its {DEFAULT_MAX_TTL_S:g}s hold; {host.id}'s router "
+                "starts then"
             )
             _pause(hold)
             lease = self._lease_state(context, ssh, host, remote_dir, routers)
