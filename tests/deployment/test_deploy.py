@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import os
+import secrets
 import shlex
 import stat
 import subprocess
@@ -1911,7 +1912,7 @@ class DeployTests(unittest.TestCase):
         return result
 
     def test_the_run_record_digests_of_the_engine_key_need_the_run_salt(self):
-        key = "stub-key-3"
+        key = "3" * 64
         self.keyed_run(key)
         text = (self.run / "run.json").read_text()
         record = run_record.read(self.run)
@@ -1927,7 +1928,7 @@ class DeployTests(unittest.TestCase):
         env = dict(os.environ)
         guesses = {
             guess: deploy.inputs({**env, "NARWHAL_ENGINE_KEY": guess})["discovery"].digest
-            for guess in ("stub-key-1", "stub-key-2", key, "stub-key-4")
+            for guess in (("1" * 64), ("2" * 64), key, ("4" * 64))
         }
         # Offline, no guess matches a digest the record holds, the right one included.
         self.assertEqual([g for g, d in guesses.items() if d.split(":")[1] in text], [])
@@ -2044,15 +2045,15 @@ class DeployTests(unittest.TestCase):
         self.assertEqual(self.ran(self.deploy("run")[1]), set())
 
     def test_a_changed_engine_key_reruns_the_stages_its_input_feeds(self):
-        self.keyed_run("stub-key-1")
+        self.keyed_run("1" * 64)
         salt = (self.run / run_record.SALT).read_bytes()
-        self.assertEqual(self.ran(self.keyed_run("stub-key-1")), set())
-        self.assertTrue({"discover", "roles[node-1]"} <= self.ran(self.keyed_run("stub-key-2")))
+        self.assertEqual(self.ran(self.keyed_run("1" * 64)), set())
+        self.assertTrue({"discover", "roles[node-1]"} <= self.ran(self.keyed_run("2" * 64)))
         # The salt is made once.
         self.assertEqual((self.run / run_record.SALT).read_bytes(), salt)
 
     def test_a_record_of_an_earlier_version_is_refused_with_the_way_on(self):
-        self.keyed_run("stub-key-1")
+        self.keyed_run("1" * 64)
         document = json.loads((self.run / "run.json").read_text())
         self.assertEqual(document["schema_version"], 7)
         for version in (2, 6):
@@ -2061,7 +2062,7 @@ class DeployTests(unittest.TestCase):
                 (self.run / "run.json").write_text(
                     json.dumps({**document, "schema_version": version})
                 )
-                os.environ["NARWHAL_ENGINE_KEY"] = "stub-key-1"
+                os.environ["NARWHAL_ENGINE_KEY"] = "1" * 64
                 code, result = self.deploy("run", "--until", "images")
                 self.assertEqual(code, 2, result)
                 message = result["errors"][0]["message"]
@@ -2069,9 +2070,9 @@ class DeployTests(unittest.TestCase):
                 self.assertIn("start a new run directory", message)
 
     def test_a_salt_other_users_can_read_is_refused(self):
-        self.keyed_run("stub-key-1")
+        self.keyed_run("1" * 64)
         (self.run / run_record.SALT).chmod(0o644)
-        os.environ["NARWHAL_ENGINE_KEY"] = "stub-key-1"
+        os.environ["NARWHAL_ENGINE_KEY"] = "1" * 64
         code, result = self.deploy("run", "--until", "images")
         self.assertEqual(code, 2, result)
         self.assertIn("run.salt must be a regular file", result["errors"][0]["message"])
@@ -2397,6 +2398,20 @@ class InputTests(unittest.TestCase):
     def setUp(self):
         self.env = Fleet(Path(tempfile.mkdtemp())).env
 
+    def test_a_weak_engine_key_is_refused_and_a_generated_one_passes(self):
+        # A copy of the run directory holds a keyed digest of the key beside the key's salt.
+        for weak in ("hunter2-secret", "s3cret", "a" * 63, "sk-" + "x" * 30):
+            with self.subTest(weak=weak), self.assertRaises(deploy.InputError) as refused:
+                deploy.inputs({**self.env, "NARWHAL_ENGINE_KEY": weak})
+            problems = refused.exception.problems
+            self.assertEqual(len(problems), 1, problems)
+            self.assertIn("NARWHAL_ENGINE_KEY must hold at least 32 random bytes", problems[0])
+            self.assertIn("narwhal deploy init --engine-key", problems[0])
+            self.assertNotIn(weak, problems[0])
+        # What init --engine-key writes, a base64url key of that length, and no key at all.
+        for strong in (secrets.token_hex(32), secrets.token_urlsafe(32), ""):
+            deploy.inputs({**self.env, "NARWHAL_ENGINE_KEY": strong})
+
     def changed(self, **values: str) -> set[str]:
         before = deploy.inputs(self.env)
         after = deploy.inputs({**self.env, **values})
@@ -2429,8 +2444,8 @@ class InputTests(unittest.TestCase):
         self.assertEqual(self.changed(NARWHAL_STAGE_TIMEOUT_SECONDS="60"), set())
 
     def test_secrets_enter_only_as_digests(self):
-        inputs = deploy.inputs({**self.env, "NARWHAL_ENGINE_KEY": "secret-value"})
-        self.assertNotIn("secret-value", json.dumps({k: vars(v) for k, v in inputs.items()}))
+        inputs = deploy.inputs({**self.env, "NARWHAL_ENGINE_KEY": ("5" * 64)})
+        self.assertNotIn(("5" * 64), json.dumps({k: vars(v) for k, v in inputs.items()}))
         self.assertNotIn(CONTROL_TOKEN, json.dumps({k: vars(v) for k, v in inputs.items()}))
         self.assertEqual(self.changed(NARWHAL_ROUTER_TOKEN="d4" * 32), {"discovery"})
 

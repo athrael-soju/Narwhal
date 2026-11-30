@@ -48,7 +48,13 @@ from ..profiling.calibration import MIN_SAMPLES_PER_GROUP
 from ..runtime.lease import DEFAULT_SAFETY_MARGIN_S
 from ..runtime.standby import MAX_HANDOFF_AGE_S
 from ..runtime.witness import DEFAULT_MAX_TTL_S
-from ..serving.control_token import ROUTER_TOKEN_ENV, token_problem
+from ..serving.control_token import (
+    BASE64URL_CHARACTERS,
+    GENERATE,
+    HEX_DIGITS,
+    ROUTER_TOKEN_ENV,
+    token_problem,
+)
 from . import (
     balancer,
     cache_groups,
@@ -563,6 +569,14 @@ def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> di
         problems.append(
             f"{ROUTER_TOKEN_ENV} equals the engine API key in {ENGINE_KEY_ENV}; the engines hold "
             "that key, so generate a separate control token"
+        )
+    # The engine key is optional. The run record keeps a keyed digest of it beside the key's
+    # salt, so a key short enough to guess could be found from a copy of the run directory.
+    if env.get(ENGINE_KEY_ENV) and token_problem(env[ENGINE_KEY_ENV], ENGINE_KEY_ENV):
+        problems.append(
+            f"{ENGINE_KEY_ENV} must hold at least 32 random bytes: {HEX_DIGITS} hex digits or "
+            f"{BASE64URL_CHARACTERS} base64url characters, as narwhal deploy init --engine-key "
+            f"generates; generate one with {GENERATE}"
         )
     known = Path(env.get("NARWHAL_SSH_KNOWN_HOSTS", ""))
     if not env.get("NARWHAL_SSH_KNOWN_HOSTS") or not known.is_file():
