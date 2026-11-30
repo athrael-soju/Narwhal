@@ -614,7 +614,7 @@ class StructureTests(unittest.TestCase):
 
     def test_the_stage_table_shows_which_stages_reuse(self):
         table = DEPLOY_GRAPH.markdown(CAPABILITIES)
-        self.assertIn("| Stage | Runs | After | Reusable | Gate section |", table)
+        self.assertIn("| Stage | Runs | After | Reusable | Concurrent | Gate section |", table)
         self.assertRegex(table, r"\| `profile` \|[^\n]*\| Yes \|")
         self.assertRegex(table, r"\| `fabric-edge` \|[^\n]*\| No \|")
 
