@@ -20,6 +20,7 @@ import yaml
 from narwhal.config import FleetConfig
 from narwhal.deployment import (
     deploy,
+    discovery,
     fleet_resource,
     fleet_spec,
     kubernetes_cli,
@@ -124,7 +125,10 @@ class Conversion(unittest.TestCase):
         converted = env_fleets.convert(self.env, secrets_file="fleet-secrets.yaml")
         self.assertEqual(converted.notes, [])
         given = fleet_spec.ssh_env(converted.fleet, converted.secrets)
+        names = json.loads(given.pop("NARWHAL_SSH_HOST_NAMES"))
         self.assertEqual(given, self.env)
+        # The fleet file names each host, and the stages name it so.
+        self.assertEqual(sorted(names.values()), ["node-1", "node-2"])
         before, after = deploy.inputs(self.env), deploy.inputs(given)
         self.assertEqual(
             {name: fact.digest for name, fact in before.items()},
@@ -217,9 +221,33 @@ class Files(unittest.TestCase):
         path.write_text(yaml.safe_dump(document))
         return path
 
+    def test_the_stages_name_each_host_as_the_fleet_file_does(self):
+        # Two engines on each host: a host's name is not its first engine's number.
+        document = copy.deepcopy(self.document)
+        ssh = document["spec"]["ssh"]
+        first, second = ssh["hosts"][0], ssh["hosts"][1]
+        first["name"], second["name"] = "alpha", "beta"
+        document["spec"]["engines"]["nodes"] = [
+            {"node": "alpha"},
+            {"node": "alpha"},
+            {"node": "beta"},
+            {"node": "beta"},
+        ]
+        for block in ("router", "standby", "loadBalancer"):
+            if ssh.get(block, {}).get("host") in ("node-1", "node-2"):
+                ssh[block]["host"] = {"node-1": "alpha", "node-2": "beta"}[ssh[block]["host"]]
+        secrets = fleet_spec.read_secrets(Path(ssh["secretsFile"]))
+        env = fleet_spec.ssh_env(document, secrets)
+        hosts = {host.id: host.roles for host in discovery.derive_hosts(env)}
+        self.assertEqual(sorted(hosts), ["alpha", "beta"])
+        self.assertEqual(hosts["beta"][:2], ("engine-3", "engine-4"))
+
     def test_the_file_loads_to_the_variables_of_the_env(self):
         loaded = fleet_spec.load(self.path, target="ssh")
-        self.assertEqual(loaded.env, self.env)
+        env = dict(loaded.env)
+        self.assertIn("NARWHAL_SSH_HOST_NAMES", env)
+        env.pop("NARWHAL_SSH_HOST_NAMES")
+        self.assertEqual(env, self.env)
 
     def release(self) -> tuple[dict, Path, bytes]:
         """The fleet without an HAProxy image, pinned to a manifest in a file beside it."""
@@ -474,9 +502,9 @@ class Files(unittest.TestCase):
         env = self.lease_env({"witnessHost": "arbiter"}, third)
         self.assertEqual(env["NARWHAL_WITNESS_SSH"], "ssh://deploy@10.0.0.3:2222")
         self.assertEqual(env["NARWHAL_WITNESS_URL"], "http://10.0.0.3:8470")
-        # Deploy names a host of its own role alone after that role.
+        # Deploy names each host as the fleet file does.
         self.assertIn(
-            "stops when node-1 (primary router, load balancer) or witness (witness) is lost",
+            "stops when node-1 (primary router, load balancer) or arbiter (witness) is lost",
             deploy.survival(env),
         )
         with self.assertRaisesRegex(InputError, "witnessHost names nowhere"):

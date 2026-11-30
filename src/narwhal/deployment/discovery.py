@@ -265,6 +265,9 @@ def derive_hosts(env: Mapping[str, str]) -> list[Host]:
     )
     if not nodes:
         raise ValueError("Set NARWHAL_NODE_<n>_SSH for each engine")
+    # The fleet file's name of each host by destination. Without one, a host is named after
+    # its first engine, or its first role on a host that runs none.
+    names = json.loads(env.get("NARWHAL_SSH_HOST_NAMES") or "{}")
     groups: dict[str, Host] = {}
     router_name = (
         "NARWHAL_ROUTER_SSH" if env.get("NARWHAL_ROUTER_SSH") else f"NARWHAL_NODE_{nodes[0]}_SSH"
@@ -301,7 +304,7 @@ def derive_hosts(env: Mapping[str, str]) -> list[Host]:
             groups[destination] = Host(old.id, old.ssh_env, password, (*old.roles, role))
         else:
             password = name + "_PASSWORD" if env.get(name + "_PASSWORD") else None
-            identifier = role.replace("engine-", "node-")
+            identifier = names.get(destination) or role.replace("engine-", "node-")
             groups[destination] = Host(identifier, name, password, (role,))
     return list(groups.values())
 

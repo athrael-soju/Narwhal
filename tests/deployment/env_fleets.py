@@ -379,6 +379,8 @@ def convert(
     # Only deployment inputs are compared, so no secret reaches a note.
     given = _inputs(fleet_spec.ssh_env(converted.fleet, converted.secrets))
     before = _inputs(env)
+    # The fleet file names its hosts, which an `.env` never did.
+    given.pop("NARWHAL_SSH_HOST_NAMES", None)
     for name in sorted(set(before) | set(given)):
         secret = name in SECRET_KEYS.values() or name.endswith("_PASSWORD")
         if before.get(name) == given.get(name) or secret:

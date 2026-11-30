@@ -14,6 +14,7 @@ upgrade guide.
 
 from __future__ import annotations
 
+import json
 import os
 import posixpath
 import re
@@ -174,6 +175,7 @@ MAPPING: tuple[Row, ...] = (
         "ssh",
     ),
     Row("NARWHAL_WITNESS_SSH", "NARWHAL_WITNESS_SSH", "spec.ssh.lease.witnessHost", "ssh"),
+    Row("NARWHAL_SSH_HOST_NAMES", "NARWHAL_SSH_HOST_NAMES", "spec.ssh.hosts[].name", "ssh"),
     Row(
         "NARWHAL_WITNESS_URL",
         "NARWHAL_WITNESS_URL",
@@ -826,6 +828,10 @@ def ssh_env(
             env["NARWHAL_WITNESS_URL"] = f"http://{address}:{WITNESS_PORT}"
     elif named:
         problems.append("spec.ssh.lease.witnessHost needs a router pair, spec.ssh.standby")
+    # Stages, logs and notes name each host as the fleet file does.
+    env["NARWHAL_SSH_HOST_NAMES"] = json.dumps(
+        {destination: name for name, destination in hosts.destinations.items()}, sort_keys=True
+    )
     unused = sorted(set(hosts.destinations) - set(hosts.variables))
     if unused:
         problems.append(
