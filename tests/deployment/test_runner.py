@@ -118,6 +118,7 @@ ROWS = {
         )
     },
     "monitoring": {"all": ("monitoring",)},
+    "role_settings": {"all": ("roles",)},
     "trial": {"all": ("trial",)},
     "launch": {"same": ("engine-check", "engine-start")},
     "engine_identity": {
