@@ -19,7 +19,7 @@ from narwhal.backends.vllm.dev import gguf_plugin_digests
 from narwhal.backends.vllm.identity import VllmIdentity
 from narwhal.backends.vllm.plan import ENGINE_TTL_S
 from narwhal.backends.vllm.probe_reader import releases_peers
-from narwhal.deployment import native_engine
+from narwhal.deployment import discovery, kubernetes_target, native_engine
 from narwhal.deployment.attestation_contract.document import planned_launch
 from narwhal.deployment.launch_engine import docker as launch_docker
 from narwhal.deployment.launch_engine import plan as launch_plan
@@ -1917,3 +1917,51 @@ class UnrecordedStartTests(unittest.TestCase):
                 code = engine_cli.main(["start", "--run", str(self.run), *argv])
             self.assertEqual(code, 0)
             self.assertEqual(start.call_args.kwargs, {"replace_unrecorded": replace})
+
+
+class ModelDtypeTests(unittest.TestCase):
+    """`plan` and `init` judge a checkpoint's dtype as `discover` does."""
+
+    CONFIGS = (
+        {},
+        {"torch_dtype": None},
+        {"torch_dtype": "bfloat16"},
+        {"torch_dtype": "float16"},
+        {"torch_dtype": "float32"},
+        {"torch_dtype": "float64"},
+        {"torch_dtype": "half"},
+        {"torch_dtype": "int8"},
+        {"dtype": "float32", "torch_dtype": "bfloat16"},
+        {"text_config": {"dtype": "float32"}, "torch_dtype": "bfloat16"},
+        {"text_config": {}, "torch_dtype": "float32"},
+        {"text_config": {"dtype": None}, "torch_dtype": "float32"},
+    )
+
+    def test_every_dtype_discover_refuses_is_unloadable_and_no_other(self):
+        def unset(name: str, default: str) -> str:
+            return default
+
+        for config in self.CONFIGS:
+            with self.subTest(config=config):
+                observed = {
+                    "model_dtype": launch_plan.checkpoint_dtype(config),
+                    "image_environment": {},
+                }
+                found = launch_plan.unloadable_dtype(config)
+                try:
+                    launch_plan.discovered_settings(observed, unset, [])
+                except ValueError as error:
+                    self.assertEqual(str(error), launch_plan.MODEL_DTYPE_ADVICE)
+                    self.assertIsNotNone(found)
+                else:
+                    self.assertIsNone(found)
+                # The default init writes for such a dtype passes.
+                named = {"MODEL_DTYPE": launch_plan.DEFAULT_MODEL_DTYPE}
+                dtype, *_ = launch_plan.discovered_settings(observed, named.get, [])
+                self.assertEqual(dtype, launch_plan.DEFAULT_MODEL_DTYPE)
+
+    def test_discovery_reads_the_dtype_with_the_same_function(self):
+        source = "def checkpoint_dtype(model: dict) -> object:"
+        for probe in (discovery.PROBE, kubernetes_target.POD_PROBE):
+            self.assertIn(source, probe)
+            self.assertIn('"model_dtype": checkpoint_dtype(model),', probe)

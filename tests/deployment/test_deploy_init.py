@@ -718,6 +718,49 @@ class SshInitTests(unittest.TestCase):
         self.assertIn("/models/checkpoint/config.json on node-1", out_text(self.root))
         self.assertIn("2 engines on each of 1 host", stdout)
 
+    def test_a_dtype_the_engines_do_not_load_is_launched_as_bfloat16(self):
+        for dtype in ("float32", "float64"):
+            with self.subTest(dtype=dtype):
+                config = {**self.config, "torch_dtype": dtype}
+                observations = {"deploy@h1": host("10.0.0.1", "192.0.2.10", model=config)}
+                out, document, stdout = self.layout(observations)
+                launch = {e["name"]: e["value"] for e in document["spec"]["engines"]["launch"]}
+                self.assertEqual(launch["NARWHAL_MODEL_DTYPE"], "bfloat16")
+                said = [line for line in stdout.splitlines() if "NARWHAL_MODEL_DTYPE" in line]
+                self.assertIn(
+                    f"The model's dtype {dtype} is one the engines do not load, so the "
+                    "spec.engines.launch entry NARWHAL_MODEL_DTYPE is bfloat16: set it to "
+                    "float16 to serve in float16",
+                    said,
+                )
+                self.assertIn(
+                    f"/models/checkpoint/config.json on node-1: dtype {dtype}, which the engines "
+                    "do not load as it is",
+                    out.read_text(),
+                )
+                # plan passes the fleet as written, with the model's own configuration.
+                (self.root / "model").mkdir(exist_ok=True)
+                (self.root / "model" / "config.json").write_text(json.dumps(config))
+                code, result = self.deploy(
+                    "plan", "--fleet", str(out), "--model", str(self.root / "model")
+                )
+                self.assertEqual(code, 0, (result, self.stderr.getvalue()))
+                out.unlink()
+                (self.root / "fleet-secrets.yaml").unlink()
+        # A first run writes the same entry.
+        config = {**self.config, "torch_dtype": "float32"}
+        self.observations = {"deploy@h1": host("10.0.0.1", "192.0.2.10", model=config)}
+        fleet = self.root / "first" / deploy_init.FLEET_FILE
+        fleet.parent.mkdir()
+        code, out_text_, err = self.first_run(
+            "--fleet", str(fleet), "--hosts", "deploy@h1", "--known-hosts", self.known,
+            "--model", "/models/checkpoint", "--until", "access",
+        )  # fmt: skip
+        self.assertEqual(code, 0, err)
+        self.assertIn("NARWHAL_MODEL_DTYPE is bfloat16", out_text_)
+        launch = yaml.safe_load(fleet.read_text())["spec"]["engines"]["launch"]
+        self.assertIn({"name": "NARWHAL_MODEL_DTYPE", "value": "bfloat16"}, launch)
+
     def test_two_hosts_with_hcas_send_kv_over_rdma(self):
         _, document, stdout = self.layout(
             {

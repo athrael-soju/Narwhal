@@ -93,13 +93,15 @@ With a fleet file present, `run` deploys it as written and refuses these options
 
 `init` and `run` warn when the router's address is a public one, which `init` takes from the default route of engine 1's host. Set `spec.ssh.router.url` to an address of another interface to serve there. `plan` and later runs note it too.
 
-Before its first stage, `run` makes [the checks `plan` makes on each host](#what-plan-checks-on-each-host) and the first-token estimate. It stops there with exit code `1` on a problem, so a run that skipped `plan` does not fail minutes in.
+Before its first stage, `run` makes [the checks `plan` makes on each host](#what-plan-checks-on-each-host), the first-token estimate and the check of the model's dtype. It stops there with exit code `1` on a problem, so a run that skipped `plan` does not fail minutes in.
 
 `plan` and `run` check every input before they reach a host. They exit with code `2` and name the field of each input that is missing or malformed. The inputs are the discovery, fabric and release inputs and the [deployment run inputs](../configuration/04-Deployment-Inputs.md#deployment-run-inputs).
 
 `plan` then [checks each host](#what-plan-checks-on-each-host). It exits with code `1` and names each host that fails a check and what to change.
 
 `plan` also estimates whether preflight's first-token budget can fit `spec.slo.ttftS`, as [Estimating the budget before the run](../deploy/06-Profile-and-Preflight.md#estimating-the-budget-before-the-run) describes. It estimates from the model's `config.json`: the one `--model` names, or else the one on engine 1's host. When the fleet leaves the engines' GPUs or transport to `discover`, `plan` prices the topology that its inspection of the engine hosts derives. When the fleet names them all, `plan` estimates from a `--model` copy before it reaches any host.
+
+From the same `config.json`, `plan` refuses a model whose dtype the engines do not load, such as `float32`, while `spec.engines.launch` names no `NARWHAL_MODEL_DTYPE`. It exits with code `1` and status `failed_gate`, with the instruction `discover` would give: set the `spec.engines.launch` entry `NARWHAL_MODEL_DTYPE` to `bfloat16` or `float16`. Without a `config.json` to read, `discover` makes that refusal.
 
 When the budget cannot fit, `plan` exits with code `1` and status `failed_gate`. It names the term that does not fit and the longest calibration length that would fit, and the error's `context` holds the terms. A close estimate prints a warning. Every estimate is in the result's `data.estimate`, with the GPUs and transport it priced in `gpus` and `transport`.
 
@@ -323,6 +325,7 @@ On each host, over SSH, `init` pulls the release's `narwhal-host` image, checks 
 | `spec.ssh.modelDir`, `spec.ssh.runDir` | The `--model` directory, or `~/narwhal/models/<name>` for a source, and `~/narwhal/runs`, below the SSH user's home. When the homes differ, `spec.ssh.engines` gives each engine its own host's |
 | `spec.ssh.monitoring.fleetName` | `--name`, `first-fleet` by default, which also names the run directory |
 | `NARWHAL_TRANSFER_TRANSPORT` in `engines.launch` | `--transport` only |
+| `NARWHAL_MODEL_DTYPE` in `engines.launch` | `bfloat16`, only when the model's `config.json` names a dtype the engines do not load, such as `float32`. `init` says so in one line of its output. Set the entry to `float16` to serve in float16 instead |
 | `NARWHAL_CONTEXT_LENGTH` in `engines.launch` | The model's `max_position_embeddings`, with three upper bounds. The value is at most 16,384. It is at most the longest context that the launch discovers. Over `ucx_tcp` it is at most 8,192. The transport is the one `--transport` names, or the one `discover` would derive |
 | `calibration.inputTokens` | 256, half the context, and the longest input that leaves two output tokens within the live context, which SGLang reports six tokens short |
 | `profiling.prefillLens`, `profiling.decodeInputLens` | The starting lengths of Getting started below the context |

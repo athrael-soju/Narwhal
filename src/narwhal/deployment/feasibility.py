@@ -276,7 +276,8 @@ def estimate(
     return Estimate(found, settings, "fits", fit, message)
 
 
-def _engines(env: Mapping[str, str]) -> list[int]:
+def engines(env: Mapping[str, str]) -> list[int]:
+    """Return the number of each engine the deployment variables name."""
     engine = re.compile(r"NARWHAL_NODE_([1-9][0-9]*)_(SSH|KUBERNETES_NODE)")
     return sorted({int(match[1]) for name in env if (match := engine.fullmatch(name))})
 
@@ -290,11 +291,11 @@ def named(env: Mapping[str, str]) -> bool:
 
     The estimate then needs nothing that `discover` derives.
     """
-    engines = _engines(env)
-    return bool(engines) and all(
+    numbers = engines(env)
+    return bool(numbers) and all(
         (_value(env, n, "GPU_IDS") or _value(env, n, "TENSOR_PARALLEL_SIZE"))
         and _value(env, n, "TRANSFER_TRANSPORT")
-        for n in engines
+        for n in numbers
     )
 
 
@@ -305,16 +306,16 @@ def settings(env: Mapping[str, str]) -> Settings:
     The inputs are the slowest transport any engine uses, the network path between the engines,
     and the fewest GPUs any engine has (one when unknown).
     """
-    engines = _engines(env)
-    hosts = {_value(env, n, "SSH") or _value(env, n, "KUBERNETES_NODE") for n in engines}
-    ssh = bool(engines) and all(_value(env, n, "SSH") for n in engines)
+    numbers = engines(env)
+    hosts = {_value(env, n, "SSH") or _value(env, n, "KUBERNETES_NODE") for n in numbers}
+    ssh = bool(numbers) and all(_value(env, n, "SSH") for n in numbers)
     default = "ucx_rdma" if len(hosts) > 1 else "ucx_tcp"
-    transports = {_value(env, n, "TRANSFER_TRANSPORT") or default for n in engines} or {default}
+    transports = {_value(env, n, "TRANSFER_TRANSPORT") or default for n in numbers} or {default}
     transport = (
         "ucx_tcp" if "ucx_tcp" in transports or not transports <= set(TRANSFER) else ("ucx_rdma")
     )
     counts = []
-    for n in engines:
+    for n in numbers:
         ids = _value(env, n, "GPU_IDS")
         tp = _value(env, n, "TENSOR_PARALLEL_SIZE")
         counts.append(int(tp) if tp.isdigit() else len(ids.split(",")) if ids else 1)

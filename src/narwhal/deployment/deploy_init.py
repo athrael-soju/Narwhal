@@ -42,7 +42,12 @@ from . import (
 from .hosts import SSH, Host, parallel, write_private
 from .launch_engine import checkpoint
 from .launch_engine.backend import engine_backend
-from .launch_engine.plan import MAX_DISCOVERED_CONTEXT, model_context_length
+from .launch_engine.plan import (
+    DEFAULT_MODEL_DTYPE,
+    MAX_DISCOVERED_CONTEXT,
+    model_context_length,
+    unloadable_dtype,
+)
 from .topology import PROBE, RDMA, TCP, Engine, Machine, host_machine, layout
 
 DOCS = "https://athrael-soju.github.io/Narwhal/"
@@ -360,6 +365,9 @@ class Derivation:
     backend: str
     model: Model
     notes: list[str] = field(default_factory=list)
+    # Where the checkpoint's dtype came from, when the engines do not load it and the fleet
+    # names DEFAULT_MODEL_DTYPE in its place.
+    dtype_source: str = ""
     # Each machine's SSH destination and its SSH user's home.
     destinations: list[str] = field(default_factory=list)
     homes: list[str] = field(default_factory=list)
@@ -428,6 +436,16 @@ def _derive(
     context, source = context_length(config, config_source, transport)
     derived = Derivation(machines, engines, why, transport, context, source, backend, model, notes)
     derived.transport_source = reason
+    found = unloadable_dtype(config) if config is not None else None
+    if found is not None:
+        derived.dtype_source = (
+            f"{config_source}: dtype {found}, which the engines do not load as it is"
+        )
+        notes.append(
+            f"The model's dtype {found} is one the engines do not load, so the "
+            f"spec.engines.launch entry NARWHAL_MODEL_DTYPE is {DEFAULT_MODEL_DTYPE}: set it "
+            "to float16 to serve in float16"
+        )
     if gpus_per_engine is None:
         derived.layout_note = (
             f"discover derives the engines from the hosts: {why}; "
@@ -768,6 +786,8 @@ def fleet_spec(derived: Derivation) -> _Tree:
     if derived.transport_source == "--transport":
         tree.launch("NARWHAL_TRANSFER_TRANSPORT", derived.transport, "--transport")
     tree.launch("NARWHAL_CONTEXT_LENGTH", derived.context, derived.context_source)
+    if derived.dtype_source:
+        tree.launch("NARWHAL_MODEL_DTYPE", DEFAULT_MODEL_DTYPE, derived.dtype_source)
     for name, value in backend_launch_defaults(derived.backend or DEFAULT_BACKEND):
         tree.launch(name, value, f"{STARTING} for the {derived.backend or DEFAULT_BACKEND} backend")
     _run_settings(tree, derived)
