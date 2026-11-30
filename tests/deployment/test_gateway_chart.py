@@ -11,6 +11,7 @@ import unittest
 
 from narwhal.deployment import balancer
 from narwhal.deployment import kubernetes_objects as objects
+from tests import source_tree
 from tests.deployment import chart_fixtures
 from tests.deployment.test_helm_chart import CHART, HELM, Rendering, pod_templates, rules
 
@@ -73,11 +74,15 @@ class GatewayChartTests(Rendering, unittest.TestCase):
             route = self.of(documents, "HTTPRoute")
             self.assertEqual(matched(route), set(balancer.SERVING_ROUTES))
             self.assertEqual(route["spec"]["parentRefs"], [chart_fixtures.GATEWAY])
-            # The chart reads the very file the balancer does.
-            linked = (CHART / "files" / balancer.ROUTES).resolve()
-            self.assertEqual(linked.parent.name, "deployment")
+            # The chart reads the very file the balancer does: a link to it in the checkout,
+            # and a copy in the source distribution, whose archive stores links as files.
+            chart_routes = CHART / "files" / balancer.ROUTES
+            package_routes = source_tree.ROOT / "src/narwhal/deployment" / balancer.ROUTES
+            if not source_tree.SDIST:
+                self.assertEqual(chart_routes.resolve(), package_routes.resolve())
+            self.assertEqual(chart_routes.read_bytes(), package_routes.read_bytes())
             self.assertEqual(
-                [(r["method"], r["path"]) for r in json.loads(linked.read_text())["routes"]],
+                [(r["method"], r["path"]) for r in json.loads(chart_routes.read_text())["routes"]],
                 list(balancer.SERVING_ROUTES),
             )
 
