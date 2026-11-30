@@ -23,7 +23,7 @@
 Narwhal is a disaggregated inference framework that automatically hot-swaps prefill and decode roles as demand changes, without reloading model weights. It runs on a [single GPU](https://athrael-soju.github.io/Narwhal/Dev-Runtime/) or across [multi-node deployments](https://athrael-soju.github.io/Narwhal/Deploy/).
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/athrael-soju/Narwhal/main/docs/assets/demo/narwhal-dev.gif" alt="A terminal running narwhal dev up with eight engines, narwhal dev ask answering that the capital of France is Paris, then narwhal dev demo: the engines change roles in the live view, prefill engines moving to decode under long replies and back to prefill under long prompts, shown on a role history per engine" width="100%">
+  <img src="https://raw.githubusercontent.com/athrael-soju/Narwhal/main/docs/assets/demo/narwhal-dev.gif" alt="A terminal running narwhal dev demo: it downloads the engine and a model and starts four engines, then the live view shows a prefill engine moving to decode under long replies and two engines moving to prefill under long prompts, on a role history per engine. Then narwhal dev ask answers that the capital of France is Paris, and narwhal deploy down --target local --delete stops the fleet" width="100%">
 </p>
 
 ## Try it out
