@@ -416,7 +416,15 @@ class Rules(unittest.TestCase):
         self.assertEqual(system, f"!self.matches(r'{fleet_resource.HOST_PATH_REFUSED}')")
         node = at("spec.engines.modelVolume.hostPath")
         self.assertEqual(node["properties"]["type"]["enum"], ["Directory"])
-        self.assertIn("type", node["required"])
+        # Directory is the only type, so the API server fills it in.
+        self.assertEqual(node["properties"]["type"]["default"], "Directory")
+        self.assertEqual(node["required"], ["path"])
+
+    def test_the_resource_rule_lets_the_controller_derive_the_gpu_beside_rdma(self):
+        [rule] = at("spec.engines.resources")["x-kubernetes-validations"]
+        # gpu has no default: access derives it, so the rule must not read an unset gpu.
+        self.assertTrue(rule["rule"].startswith("!has(self.rdma) || !has(self.gpu) || "))
+        self.assertNotIn("default", at("spec.engines.resources.gpu"))
 
     def test_host_paths_are_matched_by_segment(self):
         for path in (
