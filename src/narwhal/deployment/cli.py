@@ -31,6 +31,7 @@ from . import (
     fleet_spec,
     kubernetes_cli,
     kubernetes_target,
+    listen_ports,
     release_manifest,
     remote,
     run_record,
@@ -999,16 +1000,18 @@ def _plan(args: argparse.Namespace, env: dict[str, str]) -> int:
             if estimated.code is not None:
                 return estimated.code
     problems = {}
-    # Each SSH host runs its supervised processes as Docker containers; on a cluster, access
-    # checks the cluster when `run` starts. Without --model, engine 1's host gives the model's
+    # Each SSH host runs its supervised processes as Docker containers, and each port the fleet
+    # listens on must be free or held by the run's own container; on a cluster, access checks
+    # the cluster when `run` starts. Without --model, engine 1's host gives the model's
     # configuration.
     priced, basis = dict(env), ""
     if args.target == "ssh":
         ssh = SSH(env, _access_logs())
         hosts = discovery.derive_hosts(env)
+        ports = listen_ports.wanted(env, hosts)
+        own = listen_ports.recorded_in(args.run.resolve())
         for host in hosts:
-            runner = remote.SSHRunner(ssh, host, "access")
-            found = supervision.check_docker_host(runner)
+            found = listen_ports.check_host(ssh, host, ports[host.id], own.get(host.id, {}))
             if found:
                 problems[host.id] = found
         if config is None:

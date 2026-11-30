@@ -23,7 +23,7 @@ from typing import Any
 from unittest.mock import patch
 
 from narwhal.deployment import cli as deploy_cli
-from narwhal.deployment import deploy, release_manifest, remote, supervision
+from narwhal.deployment import deploy, listen_ports, release_manifest, remote, supervision
 from narwhal.deployment.hosts import Host, RemoteError, stage_limit, write_private
 from narwhal.deployment.role_env import write_environment
 from narwhal.deployment.supervision import DockerContainer, Observation, Supervisor
@@ -185,6 +185,12 @@ class Fleet:
         self.gpus: dict[str, list[dict[str, str]]] = {}
         # What the topology probe finds on each host, by host ID, when a test sets it.
         self.inspected: dict[str, dict[str, Any]] = {}
+        # What plan's port check reads on each host, by host ID: `ss -H -ltnp` lines, the
+        # running containers as `docker ps` prints them, and the host-network containers as
+        # `docker inspect` does.
+        self.listening: dict[str, str] = {}
+        self.running: dict[str, list[dict[str, Any]]] = {}
+        self.host_network: dict[str, list[dict[str, Any]]] = {}
         self.readmitted: list[list[str]] = []
         # The script of each readmission, as the router host runs it.
         self.readmissions: list[str] = []
@@ -857,6 +863,21 @@ class _SSH:
             return fleet.listed(host, script)
         if operation == "read the release's host image":
             return fleet.held(host, script)
+        if operation == listen_ports.OPERATION:
+            returned = {
+                "info": b'["name=seccomp,profile=builtin"]',
+                "info.err": b"",
+                "info.status": b"0\n",
+                "listeners": fleet.listening.get(host.id, "").encode(),
+                "containers": "".join(
+                    json.dumps(c) + "\n" for c in fleet.running.get(host.id, [])
+                ).encode(),
+                "inspect": json.dumps(fleet.host_network.get(host.id, [])).encode(),
+            }
+            return "\n".join(
+                f"{remote.FILE}{name} {base64.b64encode(data).decode()}"
+                for name, data in returned.items()
+            )
         if operation == "inspect GPUs, interfaces and HCAs":
             fleet.calls[operation] += 1
             return json.dumps(fleet.inspected[host.id])

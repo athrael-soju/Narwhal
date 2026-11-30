@@ -26,6 +26,7 @@ from narwhal.deployment import (
     feasibility,
     hosts,
     images,
+    listen_ports,
     remote,
     run_record,
     supervision,
@@ -1142,6 +1143,69 @@ class DeployTests(unittest.TestCase):
             code, result = self.deploy("plan")
         self.assertEqual((code, result["status"]), (1, "failed_gate"))
         self.assertIn("node-1: no docker", [error["message"] for error in result["errors"]])
+
+    def test_plan_names_what_holds_a_port_the_fleet_listens_on(self):
+        # An older monitoring stack holds Grafana's and Prometheus's ports on the primary
+        # router's host; once passed plan and failed only in the monitoring stage.
+        self.fleet.listening["node-1"] = (
+            "LISTEN 0 4096 127.0.0.1:9090 0.0.0.0:*\nLISTEN 0 4096 *:3000 *:*\n"
+        )
+        self.fleet.host_network["node-1"] = [
+            {
+                "Id": "a" * 64,
+                "Name": "/observability-prometheus-1",
+                "Config": {"Image": "prom/prometheus", "Cmd": ["--web.listen-address=:9090"]},
+            },
+            {
+                "Id": "b" * 64,
+                "Name": "/observability-grafana-1",
+                "Config": {"Image": "grafana/grafana:12.0.0"},
+            },
+        ]
+        code, result = self.deploy("plan")
+        self.assertEqual((code, result["status"]), (1, "failed_gate"), result)
+        messages = [error["message"] for error in result["errors"]]
+        self.assertEqual(len(messages), 2, messages)
+        self.assertTrue(
+            messages[0].startswith(
+                "node-1: port 9090, where Prometheus will listen, is held by container "
+                "observability-prometheus-1 (prom/prometheus)"
+            ),
+            messages,
+        )
+        self.assertTrue(
+            messages[1].startswith(
+                "node-1: port 3000, where Grafana will listen, is held by container "
+                "observability-grafana-1 (grafana/grafana:12.0.0)"
+            ),
+            messages,
+        )
+        self.assertFalse(self.run.exists())
+
+    def test_plan_accepts_ports_the_run_s_own_containers_hold(self):
+        self.deploy("run")
+        own = listen_ports.recorded_in(self.run)
+        self.assertIn("monitoring", own["node-1"])
+        for host in ("node-1", "node-2"):
+            self.fleet.running[host] = [{"ID": cid} for ids in own[host].values() for cid in ids]
+        # Every port the fleet listens on is held, by the containers the run recorded.
+        self.fleet.listening["node-1"] = "".join(
+            f"LISTEN 0 4096 0.0.0.0:{port} 0.0.0.0:*\n"
+            for port in (8000, 8001, 5601, 9001, 8080, 8470, 9090, 3000, 8081)
+        )
+        code, result = self.deploy("plan")
+        self.assertEqual(code, 0, result)
+        # The load balancer's recorded container stopped, and another process took its port.
+        self.fleet.running["node-1"] = [
+            c for c in self.fleet.running["node-1"] if c["ID"] not in own["node-1"]["load-balancer"]
+        ]
+        code, result = self.deploy("plan")
+        self.assertEqual((code, result["status"]), (1, "failed_gate"), result)
+        [error] = result["errors"]
+        self.assertTrue(
+            error["message"].startswith("node-1: port 8080, where the load balancer will listen"),
+            error,
+        )
 
     def test_down_stops_what_the_run_started(self):
         self.deploy("run")

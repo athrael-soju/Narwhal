@@ -263,6 +263,7 @@ Import each name from the subpackage module that defines it.
 | `deployment/run_record.py`                                                   | Run record contract and the run directory lock                           |
 | `deployment/runner.py`                                                       | Stage runner: skips, reruns, attempts and cancellation                   |
 | `deployment/hosts.py`                                                        | Host inventory, SSH with pinned host keys, and remote command time limits |
+| `deployment/listen_ports.py`                                                 | The ports a fleet listens on by host, and `plan`'s check of what holds them |
 | `deployment/discovery.py`                                                    | Host discovery and the generated deployment configuration                |
 | `deployment/role_env.py`                                                     | Role environments and the helper snapshots of each backend               |
 | `deployment/images.py`                                                       | The `images` stage: release images and role files on SSH hosts           |
