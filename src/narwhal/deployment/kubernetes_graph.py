@@ -61,7 +61,10 @@ def _own(
 def _shared(
     name: str, scope: str, after: tuple[str, ...] = (), produces: tuple[str, ...] = ()
 ) -> Stage:
-    return replace(_DEPLOY_STAGES[name], scope=scope, after=after, produces=produces)
+    # The controller runs one stage instance at a time, whatever the SSH graph allows.
+    return replace(
+        _DEPLOY_STAGES[name], scope=scope, after=after, produces=produces, concurrent=False
+    )
 
 
 STAGES = (

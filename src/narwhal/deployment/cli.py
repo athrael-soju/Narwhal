@@ -144,6 +144,17 @@ def _seconds(value: str) -> float:
     return seconds
 
 
+def _concurrency(value: str) -> int:
+    """Parse how many stage instances run at once: a positive whole number."""
+    try:
+        count = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("Use a whole number of instances") from None
+    if count < 1:
+        raise argparse.ArgumentTypeError("Use at least 1")
+    return count
+
+
 def role_file(value: str) -> tuple[str, Path]:
     """Parse ROLE=PATH into an engine role and a file path."""
     role, separator, path = value.partition("=")
@@ -297,6 +308,14 @@ def add_commands(commands: Any) -> None:
                     metavar="WORKLOAD",
                     help="narwhal.capacity-trial file: run the capacity trial of this workload "
                     "against its thresholds after the monitoring stack, on SSH hosts",
+                )
+                action.add_argument(
+                    "--concurrency",
+                    type=_concurrency,
+                    metavar="N",
+                    help="on SSH hosts, how many instances of a concurrent stage run at once, "
+                    "such as one per engine, and how many of their live checks; 1 runs them "
+                    f"one at a time (default: {stage_run.CONCURRENCY})",
                 )
                 action.add_argument(
                     "--reuse-from",
@@ -749,6 +768,11 @@ def _check_trial(args: argparse.Namespace) -> None:
         raise ValueError("--trial runs the capacity trial on SSH hosts only")
     if args.until == stage_run.TRIAL_STAGE and args.trial is None:
         raise ValueError("--until trial needs --trial with the trial's workload file")
+    if args.concurrency is not None and args.target != "ssh":
+        raise ValueError(
+            "--concurrency applies on SSH hosts only; the other targets run one stage "
+            "instance at a time"
+        )
 
 
 def _deployment(args: argparse.Namespace, env: dict[str, str], *, dry: bool = False) -> Any:
@@ -757,7 +781,10 @@ def _deployment(args: argparse.Namespace, env: dict[str, str], *, dry: bool = Fa
     if args.target == "ssh":
         trial = getattr(args, "trial_snapshot", None)
         release = getattr(args, "release_loaded", None)
-        return stage_run.Deployment(directory, env, dry=dry, trial=trial, release=release)
+        concurrency = getattr(args, "concurrency", None) or stage_run.CONCURRENCY
+        return stage_run.Deployment(
+            directory, env, dry=dry, trial=trial, release=release, concurrency=concurrency
+        )
     return TARGETS[args.target].Deployment(directory, env, dry=dry)
 
 
@@ -1105,6 +1132,8 @@ def _run(args: argparse.Namespace, env: dict[str, str]) -> int:
         recovery = target.recovery_url(failure["recovery"])
         status, code, exit_code = _stage_failure(error)
         failed: dict[str, Any] = {"run": str(directory), "failed_stage": error.key}
+        if error.others:
+            failed["also_failed"] = list(error.others)
         if error.key == stage_run.TRIAL_STAGE and (found := _trial_result(directory)):
             failed["trial"] = found
         results.set_data({**failed, **stale(error.stale_lock)})
@@ -1121,6 +1150,8 @@ def _run(args: argparse.Namespace, env: dict[str, str]) -> int:
         )
         print(f"Recovery: {recovery}", file=sys.stderr)
         print(f"Evidence: {directory / error.record['directory']}", file=sys.stderr)
+        if error.others:
+            print(f"Also failed: {', '.join(error.others)}", file=sys.stderr)
         _publish(deployment)
         return exit_code
     except RunCancelled as error:
@@ -2055,6 +2086,7 @@ def _check_options(args: argparse.Namespace) -> None:
             "reuse_from",
             "release",
             "release_manifest",
+            "concurrency",
         ):
             if getattr(args, option, None):
                 name = option.replace("_", "-")

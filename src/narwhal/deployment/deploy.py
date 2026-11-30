@@ -96,6 +96,14 @@ from .runner import Input, Outcome, Refreshed, Runner, Spent, StageContext, chec
 # `narwhal deploy run` ends at the monitoring stack, or with `--trial` at the capacity trial.
 LAST_STAGE = "monitoring"
 TRIAL_STAGE = "trial"
+# Each host command opens its own SSH connection, through the jump host when there is one.
+# OpenSSH's default MaxStartups, 10:30:100, starts refusing unauthenticated connections beyond
+# 10 at once, on each host and on the jump host.
+SSH_STARTUPS = 10
+# How many instances of a concurrent stage run at once by default: below SSH_STARTUPS, which
+# leaves room for the second connection that stops an interrupted command. Raise
+# `--concurrency` only for hosts with a higher MaxStartups.
+CONCURRENCY = SSH_STARTUPS - 2
 # Seconds before the trial prepares its workload that its series window also covers: three
 # Prometheus scrape intervals.
 SERIES_MARGIN_S = 15
@@ -713,9 +721,12 @@ class Deployment:
         dry: bool = False,
         trial: capacity.Snapshot | None = None,
         release: release_manifest.Manifest | None = None,
+        concurrency: int = CONCURRENCY,
     ) -> None:
         self.directory = directory
         self.env = dict(env)
+        # How many instances of a concurrent stage, and of their live checks, run at once.
+        self.concurrency = concurrency
         # The release manifest spec.release pins, which the images stage pulls and checks the
         # images of. Only `run` reads it; the other subcommands start no stage.
         self.release = release
@@ -781,6 +792,7 @@ class Deployment:
                 "monitoring_identity": self._hosted(self.monitoring_running),
             },
             fingerprint=host_fingerprints,
+            concurrency=self.concurrency,
         )
 
     def _hosted(self, probe: Callable[[str, Any], Any]) -> Callable[[str, Any], Any]:
@@ -967,9 +979,11 @@ class Deployment:
     def ssh(self, context: StageContext, env: Mapping[str, str] | None = None) -> SSH:
         return SSH(env or self.env, context.directory / "logs")
 
-    def live_ssh(self) -> SSH:
-        """SSH for live checks, logging beside the stage directories it reads."""
-        return SSH(self.env, self.directory / "live")
+    def live_ssh(self, instance: str = "") -> SSH:
+        """SSH for live checks, logging beside the stage directories it reads. The checks of
+        one stage instance log under its own directory, since several instances' checks may
+        run at once."""
+        return SSH(self.env, self.directory / "live" / instance)
 
     def run_id(self) -> str:
         from . import run_record
@@ -2865,7 +2879,7 @@ class Deployment:
     def host_images_now(self, instance: str, recorded: Any) -> Any:
         """A host's release images hold while the host still has each recorded image ID."""
         ids = " ".join(shlex.quote(image) for image in recorded["images"].values())
-        output = self.live_ssh().run(
+        output = self.live_ssh(instance).run(
             self.host(recorded["host"]),
             "images",
             "read the release images",
@@ -2894,7 +2908,7 @@ docker inspect --format '{{{{.State.Running}}}} {{{{.State.StartedAt}}}}' "$cid"
 cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
 """
         output = (
-            self.live_ssh()
+            self.live_ssh(instance)
             .run(
                 self.host(recorded["host"]),
                 "engine-prepare",
@@ -2920,7 +2934,7 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
 
     def engine_running(self, instance: str, recorded: Any) -> Any:
         return self._container_state(
-            self.live_ssh(), self.host(recorded["host"]), "engine-start", recorded
+            self.live_ssh(instance), self.host(recorded["host"]), "engine-start", recorded
         )
 
     def link_now(self, instance: str, recorded: Any) -> Any:
@@ -2932,10 +2946,14 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
         }
 
     def _confirmed(
-        self, recorded: Mapping[str, Any], stage: str, verify: Callable[[SSH, Host], None]
+        self,
+        recorded: Mapping[str, Any],
+        stage: str,
+        verify: Callable[[SSH, Host], None],
+        instance: str = "",
     ) -> Any:
         host = self.host(str(recorded["host"]))
-        ssh = self.live_ssh()
+        ssh = self.live_ssh(instance)
         units = self.supervisor(ssh, host, stage, self.run_id())
         identity = supervision.identity_from_record(recorded)
         if self.dry:
@@ -2978,7 +2996,7 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
                 + f"python -m narwhal.deployment.attestation_contract.cli verify --run {launch}",
             )
 
-        return self._confirmed(recorded, "sidecar-start", verify)
+        return self._confirmed(recorded, "sidecar-start", verify, instance)
 
     def router_running(self, instance: str, recorded: Any) -> Any:
         """The router's container, after `/health` answers again for one Docker restarted."""

@@ -158,6 +158,7 @@ class FleetFileTests(LocalFleet):
             ["--namespace", "x"],
             ["--timeout", "5"],
             ["--reuse-from", "runs/earlier"],
+            ["--concurrency", "2"],
         ):
             with self.subTest(extra=extra):
                 code, result = self.deploy("run" if extra[0] != "--namespace" else "status", *extra)

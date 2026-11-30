@@ -1,5 +1,7 @@
 """Skip, rerun, interruption, tampering and locking of the stage runner on the deployment graph."""
 
+import contextlib
+import io
 import json
 import os
 import signal
@@ -17,8 +19,8 @@ from unittest.mock import patch
 from narwhal.contracts import ContractVersionError, manifest
 from narwhal.deployment import run_record, runner
 from narwhal.deployment.deploy_graph import DEPLOY_GRAPH
-from narwhal.deployment.graph import INPUT, LIVE, PRODUCT
-from narwhal.deployment.hosts import RemoteTimeout
+from narwhal.deployment.graph import INPUT, LIVE, PRODUCT, Fact, Rerun, Scope, Stage, StageGraph
+from narwhal.deployment.hosts import SSH, Host, RemoteTimeout
 from narwhal.deployment.run_record import key
 from narwhal.deployment.runner import (
     Command,
@@ -31,6 +33,7 @@ from narwhal.deployment.runner import (
     StaticTopology,
 )
 from tests.deployment import runner_harness
+from tests.deployment.test_hosts import SSHD_LIKE
 from tests.fixtures import ROOT
 
 TOPOLOGY = StaticTopology(
@@ -221,7 +224,8 @@ PROCESSES = (
 class Fleet:
     """Stub stage bodies: each attempt writes its evidence and returns the fleet's values."""
 
-    def __init__(self):
+    def __init__(self, concurrency=1):
+        self.concurrency = concurrency
         self.inputs = {name: Input.value(name, "test") for name in facts(INPUT)}
         self.products = {}
         self.live = {}
@@ -230,11 +234,31 @@ class Fleet:
         self.cleaned = []
         # Live facts whose stage starts a new process, with a new identity, on every rerun.
         self.fresh = ()
+        # Seconds each attempt takes, and the most attempts of each stage seen running at once.
+        # An attempt of a stage in `barriers` waits there for the stage's other instances.
+        self.pause = 0.0
+        self.barriers = {}
+        self.lock = threading.Lock()
+        self.running = Counter()
+        self.peak = Counter()
 
     def action(self, stage):
         spec = DEPLOY_GRAPH.stages[stage]
 
         def run(context):
+            with self.lock:
+                self.running[stage] += 1
+                self.peak[stage] = max(self.peak[stage], self.running[stage])
+            try:
+                if stage in self.barriers:
+                    self.barriers[stage].wait()
+                time.sleep(self.pause)
+                return attempt(context)
+            finally:
+                with self.lock:
+                    self.running[stage] -= 1
+
+        def attempt(context):
             (context.directory / "evidence.json").write_text(
                 json.dumps({"stage": stage, "instance": context.instance})
             )
@@ -249,9 +273,10 @@ class Fleet:
             for fact in spec.produces:
                 name = (fact, context.instance)
                 if DEPLOY_GRAPH.facts[fact].kind == LIVE:
-                    if self.live.get(name) is None or fact in self.fresh:
-                        self.started += 1
-                        self.live[name] = {"started": self.started}
+                    with self.lock:
+                        if self.live.get(name) is None or fact in self.fresh:
+                            self.started += 1
+                            self.live[name] = {"started": self.started}
                     products[fact] = self.live[name]
                 else:
                     products[fact] = self.products.setdefault(name, {"generation": 0})
@@ -271,6 +296,7 @@ class Fleet:
             actions={name: self.action(name) for name in DEPLOY_GRAPH.stages},
             topology=TOPOLOGY,
             probes={fact: self.probe(fact) for fact in facts(LIVE)},
+            concurrency=self.concurrency,
         )
 
     def run(self, directory, **options):
@@ -840,6 +866,430 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(retired["status"], "interrupted")
         self.assertIn("no longer has", retired["failure"]["message"])
         self.assertEqual(retired["failure"]["recovery"], "Deploy.md#rerunning-after-a-change")
+
+
+class ConcurrentRunnerTests(RunnerTests):
+    """The deployment graph's rerun rules, with its concurrent stages' instances run at once."""
+
+    def setUp(self):
+        super().setUp()
+        self.fleet = Fleet(concurrency=4)
+
+    @unittest.skip("a signal an action raises reaches the main thread, not the action's thread")
+    def test_interruption_at_each_stage_records_cleanup_and_resumes_there(self):
+        pass
+
+    @unittest.skip("a signal an action raises reaches the main thread, not the action's thread")
+    def test_an_interrupted_reattestation_resumes_on_the_next_run(self):
+        pass
+
+    @unittest.skip("engine-check[engine-2] runs beside engine-check[engine-1]")
+    def test_a_signal_during_the_passed_write_keeps_the_pass(self):
+        pass
+
+    @unittest.skip("every access instance runs before the first one's cancel is recorded")
+    def test_processes_are_recorded_when_a_cancel_follows_the_action(self):
+        pass
+
+    def test_concurrent_stages_run_their_instances_at_once_and_the_others_one_at_a_time(self):
+        # Run one at a time, a concurrent stage's first instance would break its barrier.
+        self.fleet.barriers = {
+            stage: threading.Barrier(len(instances(stage)), timeout=10)
+            for stage in ORDER
+            if DEPLOY_GRAPH.stages[stage].concurrent and len(instances(stage)) > 1
+        }
+        self.fleet.pause = 0.05
+        self.fleet.run(self.directory)
+        for stage in ORDER:
+            with self.subTest(stage=stage):
+                if len(instances(stage)) < 2:
+                    continue
+                if DEPLOY_GRAPH.stages[stage].concurrent:
+                    self.assertEqual(self.fleet.peak[stage], len(instances(stage)))
+                else:
+                    self.assertEqual(self.fleet.peak[stage], 1)
+
+    def test_concurrency_one_records_what_concurrent_instances_record(self):
+        def shape(record):
+            # The stub numbers live identities in the order the attempts reach it.
+            return [
+                (
+                    name,
+                    entry["status"],
+                    entry["attempt"],
+                    entry["directory"],
+                    [output["path"] for output in entry["outputs"]],
+                    {
+                        fact: "live" if DEPLOY_GRAPH.facts[fact].kind == LIVE else value
+                        for fact, value in entry["products"].items()
+                    },
+                    entry["reasons"],
+                )
+                for name, entry in record["stages"].items()
+            ]
+
+        serial = Fleet(concurrency=1)
+        serial_run = serial.run(Path(self.temporary.name) / "serial")
+        together = self.fleet.run(self.directory)
+        self.assertEqual(
+            [(d.key, d.ran, d.reasons) for d in together.decisions],
+            [(d.key, d.ran, d.reasons) for d in serial_run.decisions],
+        )
+        serial_record = run_record.read(Path(self.temporary.name) / "serial")
+        self.assertEqual(shape(self.record()), shape(serial_record))
+
+
+# Four engines, whose `together` stage runs at once and whose `alone` stage does not.
+ENGINES = ("engine-1", "engine-2", "engine-3", "engine-4")
+CONCURRENT_GRAPH = StageGraph(
+    scopes=(
+        Scope("W", "run", "Once per run", single=True),
+        Scope("E", "engine", "Each engine"),
+    ),
+    relations=(),
+    stages=(
+        Stage("first", "W", "First", "first.md#first"),
+        Stage(
+            "together",
+            "E",
+            "Together",
+            "together.md#together",
+            ("first",),
+            ("identity",),
+            concurrent=True,
+        ),
+        Stage("alone", "E", "Alone", "alone.md#alone", ("together",)),
+    ),
+    facts=(
+        Fact("setting", INPUT, "W", "Setting", "The setting", (Rerun("first"),)),
+        Fact(
+            "identity",
+            LIVE,
+            "E",
+            "Process restarted",
+            "The process identity",
+            (Rerun("together"),),
+        ),
+    ),
+)
+
+
+class Engines:
+    """Stub actions for CONCURRENT_GRAPH that note how many instances run at once."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.running = Counter()
+        self.peak = Counter()
+        self.started = []
+        # Seconds an instance of `together` takes, and the instances that fail, at once or
+        # after their pause.
+        self.pause = {}
+        self.failing = set()
+        # A barrier every `together` instance, or every live check, must reach together.
+        self.barrier = None
+        self.check_barrier = None
+        self.checks = []
+        self.stop = None
+
+    def action(self, stage):
+        def run(context):
+            with self.lock:
+                self.running[stage] += 1
+                self.peak[stage] = max(self.peak[stage], self.running[stage])
+                self.started.append(key(stage, context.instance))
+            try:
+                print(f"{context.instance}: starts {stage}")
+                if stage == "together" and self.barrier is not None:
+                    self.barrier.wait()
+                time.sleep(self.pause.get(context.instance, 0) if stage == "together" else 0.02)
+                (context.directory / "evidence.json").write_text(context.instance)
+                print(f"{context.instance}: ends {stage}")
+                if stage == "together" and context.instance in self.failing:
+                    raise ValueError(f"{context.instance} failed")
+                if stage == "together":
+                    return Outcome({"identity": {"engine": context.instance}})
+                return Outcome()
+            finally:
+                with self.lock:
+                    self.running[stage] -= 1
+
+        return run
+
+    def probe(self, instance, recorded):
+        with self.lock:
+            self.checks.append(instance)
+        if self.check_barrier is not None:
+            self.check_barrier.wait()
+        print(f"{instance}: checked")
+        return recorded
+
+    def runner(self, directory, concurrency=4):
+        return Runner(
+            CONCURRENT_GRAPH,
+            directory,
+            target="dev",
+            revision="test",
+            actions={name: self.action(name) for name in CONCURRENT_GRAPH.stages},
+            topology=StaticTopology({"E": ENGINES}),
+            probes={"identity": self.probe},
+            concurrency=concurrency,
+        )
+
+    def run(self, directory, concurrency=4, **options):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            result = self.runner(directory, concurrency).run(
+                {"setting": Input.value(1, "test")}, **options
+            )
+        return result, output.getvalue().splitlines()
+
+
+class ConcurrentStageTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.directory = Path(self.temporary.name) / "run"
+        self.engines = Engines()
+
+    def record(self):
+        return run_record.read(self.directory)
+
+    def test_every_instance_of_a_concurrent_stage_runs_at_once(self):
+        # Serially, the first instance would wait at the barrier for the others and break it.
+        self.engines.barrier = threading.Barrier(len(ENGINES), timeout=10)
+        result, _ = self.engines.run(self.directory)
+        self.assertEqual(self.engines.peak["together"], len(ENGINES))
+        self.assertEqual(self.engines.peak["alone"], 1)
+        self.assertEqual(
+            ran(result), {key(s, e) for s in ("together", "alone") for e in ENGINES} | {"first"}
+        )
+
+    def test_concurrency_caps_the_instances_that_run_at_once(self):
+        self.engines.pause = dict.fromkeys(ENGINES, 0.1)
+        self.engines.run(self.directory, concurrency=2)
+        self.assertEqual(self.engines.peak["together"], 2)
+
+    def test_concurrency_one_runs_one_instance_at_a_time(self):
+        self.engines.pause = dict.fromkeys(ENGINES, 0.05)
+        self.engines.run(self.directory, concurrency=1)
+        self.assertEqual(self.engines.peak["together"], 1)
+        self.assertEqual(
+            self.engines.started[1:9],
+            [key(stage, engine) for engine in ENGINES for stage in ("together",)]
+            + [key("alone", engine) for engine in ENGINES],
+        )
+
+    def test_instances_finishing_out_of_order_are_recorded_and_printed_in_instance_order(self):
+        # The first engine finishes last.
+        self.engines.pause = {"engine-1": 0.6, "engine-2": 0.4, "engine-3": 0.2, "engine-4": 0.0}
+        result, lines = self.engines.run(self.directory)
+        record = self.record()
+        together = [key("together", engine) for engine in ENGINES]
+        ended = [record["stages"][name]["ended_at"] for name in together]
+        self.assertEqual(ended, sorted(ended, reverse=True))
+        self.assertEqual(
+            list(record["stages"]),
+            ["first", *together, *(key("alone", engine) for engine in ENGINES)],
+        )
+        self.assertEqual(
+            [d.key for d in result.decisions if d.key.startswith("together")], together
+        )
+        self.assertEqual(
+            [line for line in lines if "together" in line],
+            [f"{engine}: {verb} together" for engine in ENGINES for verb in ("starts", "ends")],
+        )
+
+    def test_a_failure_lets_the_running_instances_finish_and_starts_no_other(self):
+        self.engines.failing = {"engine-1"}
+        self.engines.pause = {"engine-2": 0.5}
+        with self.assertRaises(StageFailed) as caught:
+            self.engines.run(self.directory, concurrency=2)
+        self.assertEqual(caught.exception.key, "together[engine-1]")
+        self.assertEqual(caught.exception.others, ())
+        self.assertIn("engine-1 failed", str(caught.exception))
+        stages = self.record()["stages"]
+        self.assertEqual(stages["together[engine-1]"]["status"], "failed")
+        # The running instance finished and kept its evidence; no other started.
+        self.assertEqual(stages["together[engine-2]"]["status"], "passed")
+        self.assertEqual(
+            [output["path"] for output in stages["together[engine-2]"]["outputs"]],
+            ["stages/together/engine-2/attempt-1/evidence.json"],
+        )
+        self.assertNotIn("together[engine-3]", stages)
+        self.assertNotIn("together[engine-4]", stages)
+        self.assertIsNone(self.record()["lock"])
+        self.engines.failing = set()
+        result, _ = self.engines.run(self.directory, concurrency=2)
+        self.assertEqual(
+            {name for name in ran(result) if name.startswith("together")},
+            {"together[engine-1]", "together[engine-3]", "together[engine-4]"},
+        )
+        decision = next(d for d in result.decisions if d.key == "together[engine-1]")
+        self.assertEqual(decision.reasons, ("attempt 1 failed",))
+
+    def test_several_failures_report_the_first_in_instance_order(self):
+        self.engines.failing = {"engine-1", "engine-2", "engine-3"}
+        # Every instance starts before the first failure, and the first engine fails last.
+        self.engines.barrier = threading.Barrier(len(ENGINES), timeout=10)
+        self.engines.pause = {"engine-1": 0.4}
+        with self.assertRaises(StageFailed) as caught:
+            self.engines.run(self.directory)
+        self.assertEqual(caught.exception.key, "together[engine-1]")
+        self.assertEqual(caught.exception.others, ("together[engine-2]", "together[engine-3]"))
+        stages = self.record()["stages"]
+        self.assertEqual(stages["together[engine-4]"]["status"], "passed")
+
+    def test_a_stop_request_lets_the_running_instances_finish_and_starts_no_other(self):
+        stop = runner.Stop()
+        both = threading.Barrier(2, timeout=10)
+        action = self.engines.action("together")
+
+        def together(context):
+            # The stop comes once two instances run.
+            both.wait()
+            stop.request()
+            return action(context)
+
+        stub = self.engines.runner(self.directory, concurrency=2)
+        stub.actions["together"] = together
+        with contextlib.redirect_stdout(io.StringIO()):
+            result = stub.run({"setting": Input.value(1, "test")}, stop=stop)
+        self.assertTrue(result.stopped)
+        self.assertEqual(
+            {d.key for d in result.decisions if d.ran},
+            {"first", "together[engine-1]", "together[engine-2]"},
+        )
+        stages = self.record()["stages"]
+        self.assertEqual(stages["together[engine-2]"]["status"], "passed")
+        self.assertNotIn("together[engine-3]", stages)
+        result, _ = self.engines.run(self.directory)
+        self.assertEqual(
+            {name for name in ran(result) if name.startswith("together")},
+            {"together[engine-3]", "together[engine-4]"},
+        )
+
+    def test_a_stop_cancel_cancels_every_running_instance(self):
+        stop = runner.Stop()
+        started = threading.Barrier(3, timeout=10)
+
+        def together(context):
+            started.wait()
+            while not context.cancelled:
+                time.sleep(0.01)
+            raise runner.Cancelled
+
+        def cancel():
+            started.wait()
+            stop.cancel("together")
+
+        stub = self.engines.runner(self.directory, concurrency=2)
+        stub.actions["together"] = together
+        threading.Thread(target=cancel, daemon=True).start()
+        with contextlib.redirect_stdout(io.StringIO()):
+            result = stub.run({"setting": Input.value(1, "test")}, stop=stop)
+        self.assertTrue(result.stopped)
+        stages = self.record()["stages"]
+        for engine in ENGINES[:2]:
+            self.assertEqual(stages[key("together", engine)]["status"], "cancelled")
+        self.assertNotIn("together[engine-3]", stages)
+
+    def test_live_checks_of_a_concurrent_stage_run_at_once(self):
+        self.engines.run(self.directory)
+        # Serially, the first check would wait at the barrier for the others and break it.
+        self.engines.check_barrier = threading.Barrier(len(ENGINES), timeout=10)
+        result, lines = self.engines.run(self.directory)
+        self.assertEqual(ran(result), set())
+        self.assertEqual(
+            [line for line in lines if "checked" in line],
+            [f"{engine}: checked" for engine in ENGINES],
+        )
+        with contextlib.redirect_stdout(io.StringIO()):
+            _, checks = self.engines.runner(self.directory).inspect(refresh=False)
+        self.assertEqual(
+            [(check.key, check.state) for check in checks],
+            [(key("identity", engine), "holds") for engine in ENGINES],
+        )
+        self.engines.check_barrier = None
+        self.engines.checks = []
+        self.engines.run(self.directory, concurrency=1)
+        self.assertEqual(self.engines.checks, list(ENGINES))
+
+    def test_a_failed_live_check_fails_the_run_as_it_does_one_at_a_time(self):
+        self.engines.run(self.directory)
+
+        def unreadable(instance, recorded):
+            if instance == "engine-2":
+                raise OSError("unreachable")
+            return recorded
+
+        stub = self.engines.runner(self.directory)
+        stub.probes["identity"] = unreadable
+        with (
+            contextlib.redirect_stdout(io.StringIO()),
+            self.assertRaisesRegex(OSError, "unreachable") as caught,
+        ):
+            stub.run({"setting": Input.value(1, "test")})
+        self.assertIn("live check of identity[engine-2]", caught.exception.__notes__[0])
+        self.assertIsNone(self.record()["lock"])
+
+    def test_ctrl_c_cancels_every_running_instance_and_the_next_run_resumes_them(self):
+        root = Path(self.temporary.name)
+        tools = root / "bin"
+        tools.mkdir()
+        fake = tools / "ssh"
+        fake.write_text(SSHD_LIKE % b"")
+        fake.chmod(0o700)
+        home = root / "host-home"
+        home.mkdir()
+        known = root / "known-hosts"
+        known.write_text("synthetic.invalid ssh-ed25519 synthetic-public-key\n")
+        env = {"NODE_SSH": "operator@node.example.invalid", "NARWHAL_SSH_KNOWN_HOSTS": str(known)}
+        host = Host("node-1", "NODE_SSH", None, ("engine-1",))
+        markers = [root / f"{engine}.started" for engine in ENGINES]
+
+        def together(context):
+            marker = root / f"{context.instance}.started"
+            SSH(env, context.directory / "logs").run(
+                host, "engine-start", "wait", f"touch {marker}; sleep 30"
+            )
+            return Outcome({"identity": {"engine": context.instance}})
+
+        def interrupt():
+            deadline = time.monotonic() + 20
+            while not all(marker.exists() for marker in markers):
+                if time.monotonic() > deadline:
+                    return
+                time.sleep(0.02)
+            os.kill(os.getpid(), signal.SIGINT)
+
+        stub = self.engines.runner(self.directory)
+        stub.actions["together"] = together
+        threading.Thread(target=interrupt, daemon=True).start()
+        began = time.monotonic()
+        with (
+            patch.dict(os.environ, {"PATH": f"{tools}:{os.environ['PATH']}", "HOME": str(home)}),
+            contextlib.redirect_stdout(io.StringIO()),
+            self.assertRaises(RunCancelled) as caught,
+        ):
+            stub.run({"setting": Input.value(1, "test")})
+        self.assertLess(time.monotonic() - began, 20)
+        self.assertEqual(caught.exception.key, "together[engine-1]")
+        record = self.record()
+        self.assertIsNone(record["lock"])
+        for engine in ENGINES:
+            entry = record["stages"][key("together", engine)]
+            self.assertEqual(entry["status"], "cancelled")
+            log = self.directory / entry["directory"] / "logs" / "node-1.log"
+            self.assertIn("engine-start: stop wait", log.read_text())
+        self.assertEqual(list((home / ".cache/narwhal-commands").iterdir()), [])
+        result, _ = self.engines.run(self.directory)
+        self.assertEqual(
+            {name for name in ran(result) if name.startswith("together")},
+            {key("together", engine) for engine in ENGINES},
+        )
+        decision = next(d for d in result.decisions if d.key == "together[engine-3]")
+        self.assertEqual(decision.reasons, ("attempt 1 cancelled",))
 
 
 class LiveOutputTests(unittest.TestCase):

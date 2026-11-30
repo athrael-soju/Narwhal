@@ -2,8 +2,10 @@
 
 import re
 import unittest
+from dataclasses import replace
 
 from narwhal.deployment.deploy_graph import DEPLOY_GRAPH
+from narwhal.deployment.dev_graph import DIRECT_GRAPH, LAUNCHED_GRAPH
 from narwhal.deployment.graph import (
     INPUT,
     LIVE,
@@ -15,6 +17,7 @@ from narwhal.deployment.graph import (
     Stage,
     StageGraph,
 )
+from narwhal.deployment.kubernetes_graph import KUBERNETES_GRAPH
 from tests.fixtures import ROOT
 from tools.maintenance import stage_graph_doc
 
@@ -93,6 +96,60 @@ class StageGraphTests(unittest.TestCase):
                 for consumer in consumers:
                     with self.subTest(fact=name, stage=stage, reader=consumer):
                         self.assertIn(consumer, stages)
+
+    def test_stages_whose_instances_share_nothing_are_concurrent(self):
+        self.assertEqual(
+            [name for name, stage in DEPLOY_GRAPH.stages.items() if stage.concurrent],
+            [
+                "access",
+                "images",
+                "roles",
+                "engine-inspect",
+                "engine-prepare",
+                "engine-check",
+                "engine-start",
+                "engine-probe",
+                "cache-capture",
+                "fleet-inventory",
+                "attest-capture",
+                "sidecar-start",
+                "sidecar-verify",
+                "finalize-fleet",
+            ],
+        )
+        # Measurements on shared links and engines, and the primary router before its standby.
+        for name in ("transfer-measure", "fabric-edge", "preflight", "router-start"):
+            self.assertFalse(DEPLOY_GRAPH.stages[name].concurrent, name)
+        # The local target and the Kubernetes controller run one instance at a time.
+        for other in (LAUNCHED_GRAPH, DIRECT_GRAPH, KUBERNETES_GRAPH):
+            self.assertFalse(any(stage.concurrent for stage in other.stages.values()))
+        # The flag decides how a stage runs, not its result, so no recorded stage reruns.
+        concurrent = DEPLOY_GRAPH.stages["engine-start"]
+        alone = graph(
+            [
+                Stage("first", "W", "First", "f.md#f"),
+                replace(concurrent, after=("first",), produces=(), concurrent=False),
+            ]
+        )
+        together = graph(
+            [
+                Stage("first", "W", "First", "f.md#f"),
+                replace(concurrent, after=("first",), produces=()),
+            ]
+        )
+        self.assertEqual(alone.definition("engine-start"), together.definition("engine-start"))
+
+    def test_the_stage_table_marks_the_concurrent_stages(self):
+        table = graph(
+            [
+                Stage("first", "W", "First", "f.md#f"),
+                Stage("second", "E", "Second", "s.md#s", ("first",), concurrent=True),
+            ]
+        ).markdown({})
+        self.assertIn("| Stage | Runs | After | Concurrent | Gate section |", table)
+        self.assertIn("| `first` | Once per run |  | No | [First](f.md#f) |", table)
+        self.assertIn("| `second` | Each engine | `first` | Yes | [Second](s.md#s) |", table)
+        self.assertNotIn("Concurrent", graph([Stage("first", "W", "First", "f.md#f")]).markdown({}))
 
     def test_cache_capture_runs_only_where_a_backend_captures_a_layout(self):
         self.assertEqual(DEPLOY_GRAPH.stages["cache-capture"].capability, "cache_capture")
@@ -175,6 +232,14 @@ class StageGraphTests(unittest.TestCase):
         for message, (stages, facts) in cases.items():
             with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
                 graph(stages, facts)
+
+    def test_a_concurrent_stage_needs_several_instances_and_no_reuse(self):
+        for stage in (
+            Stage("first", "W", "First", "f.md#f", concurrent=True),
+            Stage("first", "E", "First", "f.md#f", reusable=True, concurrent=True),
+        ):
+            with self.subTest(stage=stage), self.assertRaisesRegex(ValueError, "concurrent"):
+                graph([stage])
 
     def test_relations_must_lead_from_the_fact_to_the_stage(self):
         stages = (

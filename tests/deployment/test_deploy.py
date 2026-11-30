@@ -543,7 +543,8 @@ class DeployTests(unittest.TestCase):
 
     def test_an_interrupted_first_start_resumes_without_preparing_again(self):
         self.fleet.interrupt_start["engine-1"] = "recorded"
-        code, result = self.deploy("run")
+        # One start at a time, so engine-1's is the only one the interruption leaves.
+        code, result = self.deploy("run", "--concurrency", "1")
         self.assertEqual(code, 130, result)
         [left] = self.fleet.used.values()
         code, result = self.deploy("run")
@@ -971,6 +972,39 @@ class DeployTests(unittest.TestCase):
         self.assertIn("engine-check[engine-1]", self.ran(result))
         self.assertEqual(self.fleet.calls["engine-prepare[engine-1]"], 1)
 
+    def test_every_engine_that_fails_a_concurrent_stage_is_reported(self):
+        # Both engines check at once, so both fail; the first in instance order is the error.
+        self.fleet.fail_stage = "engine-check"
+        code, result = self.deploy("run")
+        self.assertEqual(code, 1)
+        self.assertEqual(result["data"]["failed_stage"], "engine-check[engine-1]")
+        self.assertEqual(result["data"]["also_failed"], ["engine-check[engine-2]"])
+        self.assertIn("Also failed: engine-check[engine-2]", self.stderr.getvalue())
+        # One at a time, the first failure stops the stage before the second engine checks.
+        self.run = self.root / "serial"
+        code, result = self.deploy("run", "--concurrency", "1")
+        self.assertEqual(code, 1)
+        self.assertEqual(result["data"]["failed_stage"], "engine-check[engine-1]")
+        self.assertNotIn("also_failed", result["data"])
+        self.assertNotIn("engine-check[engine-2]", run_record.read(self.run)["stages"])
+
+    def test_the_default_concurrency_keeps_ssh_handshakes_under_maxstartups(self):
+        # OpenSSH's default MaxStartups refuses unauthenticated connections beyond 10.
+        self.assertEqual((deploy.SSH_STARTUPS, deploy.CONCURRENCY), (10, 8))
+        runner = deploy.Deployment(self.run, self.env).runner()
+        self.assertEqual(runner.concurrency, 8)
+
+    def test_concurrency_must_be_a_positive_whole_number_on_ssh_hosts(self):
+        for value in ("0", "-1", "two", "1.5"):
+            with self.subTest(value=value):
+                code, result = self.deploy("run", "--concurrency", value)
+                self.assertEqual(code, 2, result)
+        code, result = self.deploy(
+            "run", "--concurrency", "2", "--target", "kubernetes", "--fleet", os.devnull
+        )
+        self.assertEqual(code, 2, result)
+        self.assertIn("--concurrency applies on SSH hosts only", result["errors"][0]["message"])
+
     def test_a_host_step_that_fails_without_a_verdict_is_an_operational_error(self):
         self.fleet.fail_stage = "engine-inspect"
         self.fleet.fail_status = 4
@@ -1124,7 +1158,8 @@ class DeployTests(unittest.TestCase):
         """Interrupt the first start of engine-1 at `point`, then run `down`; return the
         engine's entry."""
         self.fleet.interrupt_start["engine-1"] = point
-        code, result = self.deploy("run")
+        # One start at a time, so engine-1's is the only one the interruption leaves.
+        code, result = self.deploy("run", "--concurrency", "1")
         self.assertEqual(code, 130, result)
         [left] = [*self.fleet.used.values(), *self.fleet.strays.values()]
         code, result = self.deploy("down")
