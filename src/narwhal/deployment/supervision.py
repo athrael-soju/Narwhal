@@ -1,12 +1,12 @@
 """Start, check and stop the long-lived processes that a deployment leaves running.
 
 Each target has one supervisor, and neither falls back to the other. On SSH hosts,
-`SystemdUnits` runs each process as a transient systemd user unit that systemd restarts
-on failure. `narwhal dev` runs detached process groups through `ProcessGroups`, which
+`Containers` runs each process as a detached container that Docker's `on-failure` restart
+policy restarts. `narwhal dev` runs detached process groups through `ProcessGroups`, which
 nothing restarts.
 
 A supervisor returns an identity when it starts a process. `check` compares a recorded
-identity with the live process. `confirm` turns a restart, by systemd or by hand, into a
+identity with the live process. `confirm` turns a restart, by Docker or by hand, into a
 new identity once the caller's functional check passes. `stop` signals only a process whose recorded
 identity still matches.
 """
@@ -16,7 +16,6 @@ from __future__ import annotations
 import math
 import os
 import re
-import secrets
 import subprocess
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping, Sequence
@@ -24,31 +23,18 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import ClassVar, Generic, Literal, Protocol, TypeVar
 
-from ..observability.restarts import UNIT_ENV
+from ..observability.restarts import CONTAINER_ENV
 from . import native_engine, stages
 
-# Names become part of a systemd unit name, so they stay within its safe characters.
+# Names become part of a container name, so they stay within its safe characters.
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 RUN_ID = re.compile(r"[0-9a-f]{32}")
 ENVIRONMENT_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 BOOT_ID = "/proc/sys/kernel/random/boot_id"
-# `Type=exec` and `StandardOutput=append:` need systemd 240.
-SYSTEMD_VERSION = 240
 # Both targets allow a stopped process this long after SIGTERM before they send SIGKILL, and
 # allow a process that drains for longer its drain on top, as `stop_timeout` gives it.
 STOP_GRACE_SECONDS = 10
 COMMAND_TIMEOUT_SECONDS = 60.0
-# Characters that a double-quoted value in a systemd environment file escapes.
-_ENVIRONMENT_ESCAPES = str.maketrans({c: "\\" + c for c in '\\"`$'})
-_UNIT_PROPERTIES = (
-    "LoadState",
-    "ActiveState",
-    "SubState",
-    "Description",
-    "InvocationID",
-    "MainPID",
-    "NRestarts",
-)
 # Writes standard input to a new file at $1, private to the user, refusing any existing
 # path, symbolic links and directories included: mktemp creates the draft exclusively at
 # mode 0600, and `ln -T` fails when $1 exists instead of linking inside a directory. The
@@ -58,14 +44,6 @@ _CREATE_PRIVATE = (
     "trap 'rm -f \"$draft\"' EXIT; trap 'exit 1' HUP INT TERM; "
     'cat > "$draft" && ln -T "$draft" "$1"'
 )
-# Stops the unit $1 and runs the command after it, in one command on the host, so the unit's
-# process is down only while the old one stops and the new one starts. A unit that is not
-# loaded stops at once, and one that stays loaded makes the command after it fail.
-_REPLACE = (
-    'systemctl --user stop "$1" 2> /dev/null; '
-    'systemctl --user reset-failed "$1" 2> /dev/null; shift; exec "$@"'
-)
-
 State = Literal["running", "restarted", "pending", "stopped", "mismatch"]
 
 
@@ -83,26 +61,26 @@ class SupervisionError(ValueError):
 
 
 class IdentityMismatch(SupervisionError):
-    """Something other than the recorded process holds its unit or process group."""
+    """Something other than the recorded process holds its container or process group."""
 
 
 class NotRestarted(SupervisionError):
     """The recorded process neither runs nor restarted: it stopped, or another start holds its
-    unit or process group. The message says which."""
+    container or process group. The message says which."""
 
 
 @dataclass(frozen=True)
 class ProcessSpec:
     """One long-lived process, run from `cwd` with its output in `log`.
 
-    A process group starts a fresh log. A systemd unit appends to it, so the log keeps
-    the output of every automatic restart.
+    A process group starts a fresh log. A container keeps its output in Docker, which
+    `docker logs` reads, so it does not use `log`.
 
     `environment` adds variables to the target's base environment: the supervising
-    process's own for process groups, and the user manager's for systemd units.
+    process's own for process groups, and none for containers, which get only these.
 
-    `stop_timeout_s` is how long a systemd unit's process has after SIGTERM before systemd
-    sends SIGKILL, its `TimeoutStopSec`. Process groups stop with their supervisor's grace.
+    `stop_timeout_s` is how long a container's process has after SIGTERM before Docker sends
+    SIGKILL, its `--stop-timeout`. Process groups stop with their supervisor's grace.
     """
 
     name: str
@@ -145,43 +123,38 @@ class ProcessGroup:
 
 
 @dataclass(frozen=True)
-class SystemdUnit:
-    """One invocation of a transient user unit and its main process.
+class DockerContainer:
+    """One detached container that Docker's `on-failure` restart policy supervises.
 
-    `nonce` is written into the unit's description at start, so it names that unit and
-    no later one of the same name. `restarts` is the unit's `NRestarts` counter, which
-    counts systemd's automatic restarts of it. `environment_file` is the private file the
-    unit reads its environment from.
+    `container` is its name, and `container_id` names that container and no later one of
+    the same name. `started_at` is
+    Docker's `State.StartedAt`, which moves on every restart, by the policy or by hand, and
+    `restarts` its `RestartCount`, which counts the policy's restarts only. `image_id` is the
+    image the container runs.
     """
 
-    unit: str
-    nonce: str
-    invocation_id: str
-    main_pid: int
-    start_ticks: int
-    boot_id: str
+    container: str
+    container_id: str
+    image_id: str
+    started_at: str
     restarts: int
-    environment_file: str
-    kind: ClassVar[str] = "systemd-unit"
+    kind: ClassVar[str] = "container"
 
     def record(self) -> dict[str, int | str]:
         return {
             "kind": self.kind,
-            "unit": self.unit,
-            "nonce": self.nonce,
-            "invocation_id": self.invocation_id,
-            "main_pid": self.main_pid,
-            "start_ticks": self.start_ticks,
-            "boot_id": self.boot_id,
+            "container": self.container,
+            "container_id": self.container_id,
+            "image_id": self.image_id,
+            "started_at": self.started_at,
             "restarts": self.restarts,
-            "environment_file": self.environment_file,
         }
 
 
-Identity = TypeVar("Identity", ProcessGroup, SystemdUnit)
+Identity = TypeVar("Identity", ProcessGroup, DockerContainer)
 
 
-def identity_from_record(record: Mapping[str, object]) -> ProcessGroup | SystemdUnit:
+def identity_from_record(record: Mapping[str, object]) -> ProcessGroup | DockerContainer:
     """Read an identity that `record()` wrote, refusing missing or mistyped fields."""
 
     def text(name: str) -> str:
@@ -199,16 +172,13 @@ def identity_from_record(record: Mapping[str, object]) -> ProcessGroup | Systemd
     kind = record.get("kind")
     if kind == ProcessGroup.kind:
         return ProcessGroup(count("pid", 1), text("boot_id"), count("start_ticks", 0))
-    if kind == SystemdUnit.kind:
-        return SystemdUnit(
-            unit=text("unit"),
-            nonce=text("nonce"),
-            invocation_id=text("invocation_id"),
-            main_pid=count("main_pid", 1),
-            start_ticks=count("start_ticks", 0),
-            boot_id=text("boot_id"),
+    if kind == DockerContainer.kind:
+        return DockerContainer(
+            container=text("container"),
+            container_id=text("container_id"),
+            image_id=text("image_id"),
+            started_at=text("started_at"),
             restarts=count("restarts", 0),
-            environment_file=text("environment_file"),
         )
     raise SupervisionError(f"unknown supervised process kind {kind!r}")
 
@@ -218,12 +188,12 @@ class Observation(Generic[Identity]):
     """What `check` found for a recorded identity.
 
     - `running`: the recorded process is live, and `identity` is the record.
-    - `restarted`: the unit restarted since the record, automatically or by hand, and
+    - `restarted`: the process restarted since the record, automatically or by hand, and
       `identity` is the new invocation. The caller repeats its functional check before
       recording it.
-    - `pending`: the unit is starting, stopping or waiting to restart.
+    - `pending`: the container is waiting to restart.
     - `stopped`: nothing runs under the recorded identity.
-    - `mismatch`: something else holds the unit or process group.
+    - `mismatch`: something else holds the container or process group.
     """
 
     state: State
@@ -271,7 +241,7 @@ class Supervisor(ABC, Generic[Identity]):
         """Stop the recorded process; return False when nothing ran under its identity.
 
         Raises `IdentityMismatch` without signalling anything when something else holds
-        the unit or process group.
+        the container or process group.
         """
         observation = self.check(recorded)
         if observation.state == "mismatch":
@@ -398,35 +368,38 @@ def _output(result: subprocess.CompletedProcess[str]) -> str:
     return (result.stderr.strip() or result.stdout.strip() or f"exit {result.returncode}")[-2000:]
 
 
+# The label every supervised container carries, whose value is the run ID.
+RUN_LABEL = "io.narwhal.run"
+# `docker inspect` fields, one per line, so no value can run into another.
+_INSPECT = (
+    "{{.Id}}\n{{.Image}}\n{{.State.Status}}\n{{.State.Running}}\n{{.State.Restarting}}\n"
+    "{{.State.StartedAt}}\n{{.RestartCount}}\n"
+    '{{index .Config.Labels "' + RUN_LABEL + '"}}'
+)
+
+
 @dataclass(frozen=True)
-class _UnitState:
-    load_state: str
-    active_state: str
-    sub_state: str
-    description: str
-    invocation_id: str
-    main_pid: int
+class _ContainerState:
+    container_id: str
+    image_id: str
+    status: str
+    running: bool
+    restarting: bool
+    started_at: str
     restarts: int
-    boot_id: str
-    # Read only while the unit runs its main process.
-    start_ticks: int | None
-
-    def describe(self) -> str:
-        return f"{self.active_state}/{self.sub_state}"
+    run: str
 
 
-def _description(nonce: str) -> str:
-    return f"narwhal {nonce}"
+class Containers(Supervisor[DockerContainer]):
+    """Detached containers on one host, reached through `runner`, that Docker's `on-failure`
+    restart policy restarts.
 
-
-class SystemdUnits(Supervisor[SystemdUnit]):
-    """Transient systemd user units on one host, reached through `runner`.
-
-    Each unit is `narwhal-<run_id>-<name>.service`, described as `narwhal <nonce>` with a
-    nonce new to each start. systemd restarts it on failure and unloads it once it stops
-    or fails. The unit reads its environment from `<name>.env` beside its log, a file
-    private to the user that the start creates and `stop` removes, so that no variable
-    value appears in an argument list.
+    Each container is `narwhal-<run_id>-<name>`, labelled with the run ID. A start's
+    `spec.argv` is the host command that replaces the container of the name and prints the
+    new container's ID, as `remote.supervised_argv` writes it. The container reads its
+    environment from a private file that the start creates for `docker run` and removes once
+    the container exists, so no variable value appears in an argument list. Docker keeps its
+    output, which `docker logs` reads; `spec.log` is not used.
     """
 
     def __init__(self, run_id: str, runner: Runner = run_local):
@@ -435,149 +408,92 @@ class SystemdUnits(Supervisor[SystemdUnit]):
         self.run_id = run_id
         self.runner = runner
 
-    def unit(self, name: str) -> str:
+    def name(self, name: str) -> str:
         if not NAME.fullmatch(name):
             raise ValueError(f"process name {name!r} must match {NAME.pattern}")
-        return f"narwhal-{self.run_id}-{name}.service"
+        return f"narwhal-{self.run_id}-{name}"
 
-    def start(self, spec: ProcessSpec, *, replace: bool = False) -> SystemdUnit:
-        """Start the unit, refusing one of its name that is already loaded.
+    def start(self, spec: ProcessSpec, *, environment_file: str = "") -> DockerContainer:
+        """Run `spec.argv`, which replaces this run's container of the name, and return the
+        new container's identity once it runs.
 
-        With `replace`, this run's loaded unit of the name stops instead, whatever started it,
-        in the same host command that starts the new unit. Everything else the start needs is
-        done before, so the process is down only while the old one stops and the new one
-        starts.
+        `environment_file` is where the command's `docker run --env-file` reads the
+        environment; the start writes it private to the user, and removes it whatever happens.
         """
-        unit = self.unit(spec.name)
-        if not replace and self._show(unit)["LoadState"] == "loaded":
-            raise SupervisionError(f"{unit} is already loaded")
-        nonce = secrets.token_hex(16)
-        environment = spec.log.parent / f"{spec.name}.env"
-        self._run(
-            ["sh", "-c", _CREATE_PRIVATE, "sh", str(environment)],
-            f"create {environment}",
-            # The process reads its unit's restart count through the unit's name.
-            input="".join(
-                f'{key}="{value.translate(_ENVIRONMENT_ESCAPES)}"\n'
-                for key, value in sorted({**spec.environment, UNIT_ENV: unit}.items())
-            ),
-        )
-        command = [
-            "systemd-run",
-            "--user",
-            "--collect",
-            f"--unit={unit}",
-            f"--description={_description(nonce)}",
-            f"--working-directory={spec.cwd}",
-            "--property=Type=exec",
-            "--property=Restart=on-failure",
-            f"--property=TimeoutStopSec={spec.stop_timeout_s}",
-            "--property=UMask=0077",
-            f"--property=EnvironmentFile={environment}",
-            f"--property=StandardOutput=append:{spec.log}",
-            f"--property=StandardError=append:{spec.log}",
-            "--",
-            spec.argv[0],
-            # systemd expands $NAME in the arguments after the executable, and $$ is a
-            # literal $.
-            *(argument.replace("$", "$$") for argument in spec.argv[1:]),
-        ]
-        if replace:
-            command = ["sh", "-c", _REPLACE, "sh", unit, *command]
+        name = self.name(spec.name)
+        if environment_file:
+            self._run(
+                ["sh", "-c", _CREATE_PRIVATE, "sh", environment_file],
+                f"create {environment_file}",
+                input="".join(
+                    f"{key}={value}\n"
+                    for key, value in sorted({**spec.environment, CONTAINER_ENV: name}.items())
+                ),
+            )
         try:
-            self._run(command, f"start {unit}")
-            state = self._read(unit)
-            if state.description != _description(nonce):
-                raise SupervisionError(f"{unit} is not the unit this start created")
-            if state.start_ticks is None or state.restarts:
-                raise SupervisionError(
-                    f"{unit} did not keep running after its start ({state.describe()}, "
-                    f"{state.restarts} automatic restarts); inspect {spec.log}"
-                )
-        except BaseException as error:
-            self._discard(unit, nonce, environment, error)
-            raise
-        return SystemdUnit(
-            unit=unit,
-            nonce=nonce,
-            invocation_id=state.invocation_id,
-            main_pid=state.main_pid,
-            start_ticks=state.start_ticks,
-            boot_id=state.boot_id,
-            restarts=state.restarts,
-            environment_file=str(environment),
+            started = self._run(list(spec.argv), f"start {name}")
+        finally:
+            if environment_file:
+                self._remove(environment_file)
+        lines = started.stdout.split()
+        container_id = lines[-1] if lines else ""
+        state = self._inspect(name)
+        if state is None or state.container_id != container_id:
+            raise SupervisionError(f"{name} is not the container this start created")
+        if not state.running or state.restarts:
+            self._discard(name)
+            raise SupervisionError(
+                f"{name} did not keep running after its start ({state.status}, "
+                f"{state.restarts} automatic restarts); docker logs {name} holds its output"
+            )
+        return DockerContainer(
+            name, state.container_id, state.image_id, state.started_at, state.restarts
         )
 
     def discard(self, name: str) -> bool:
-        """Stop this run's unit `name` that no record names; return whether one was loaded.
+        """Stop and remove this run's container `name` that no record names; return whether
+        one existed.
 
-        A start interrupted after `systemd-run` and before its caller recorded the identity
-        leaves such a unit. Its name carries the run ID, so no other run's unit can match.
+        A start interrupted after `docker run` and before its caller recorded the identity
+        leaves such a container. Its name carries the run ID, so no other run's can match.
         """
-        unit = self.unit(name)
-        if self._show(unit)["LoadState"] != "loaded":
+        return self._discard(self.name(name))
+
+    def _discard(self, name: str) -> bool:
+        state = self._inspect(name)
+        if state is None or state.run != self.run_id:
             return False
-        self._stop_unit(unit)
+        self._stop(state.container_id, name)
+        self._rm(state.container_id, name)
         return True
 
-    def _discard(self, unit: str, nonce: str, environment: Path, error: BaseException) -> None:
-        """Undo a failed start: stop the unit it created, and remove its environment file."""
-        try:
-            values = self._show(unit)
-            if values["LoadState"] == "loaded" and values["Description"] == _description(nonce):
-                self._stop_unit(unit)
-        except SupervisionError as cleanup_error:
-            error.add_note(f"{unit} cleanup: {cleanup_error}")
-        try:
-            self._remove(str(environment))
-        except SupervisionError as cleanup_error:
-            error.add_note(f"{unit} cleanup: {cleanup_error}")
-
-    def check(self, recorded: SystemdUnit) -> Observation[SystemdUnit]:
-        unit = recorded.unit
-        if not unit.startswith(f"narwhal-{self.run_id}-"):
-            raise SupervisionError(f"{unit} does not belong to run {self.run_id}")
-        state = self._read(unit)
-        if state.load_state != "loaded" or state.active_state in {"inactive", "failed"}:
-            return Observation("stopped", f"{unit} is not running; its output is in its log")
-        if state.description != _description(recorded.nonce):
+    def check(self, recorded: DockerContainer) -> Observation[DockerContainer]:
+        name = recorded.container
+        if not name.startswith(f"narwhal-{self.run_id}-"):
+            raise SupervisionError(f"{name} does not belong to run {self.run_id}")
+        state = self._inspect(name)
+        if state is None:
+            return Observation("stopped", f"no container {name} exists")
+        if state.container_id != recorded.container_id or state.run != self.run_id:
             return Observation(
                 "mismatch",
-                f"{unit} was started again after the record: it is described as "
-                f"{state.description!r}, not {_description(recorded.nonce)!r}",
+                f"{name} is container {state.container_id[:12]}, not the recorded "
+                f"{recorded.container_id[:12]}: it was started again after the record",
             )
-        if state.boot_id != recorded.boot_id:
+        if state.restarts < recorded.restarts:
             return Observation(
                 "mismatch",
-                f"{unit} was recorded in boot {recorded.boot_id}, and a unit of that name "
-                f"runs in boot {state.boot_id}",
+                f"{name} reports {state.restarts} automatic restarts, fewer than the recorded "
+                f"{recorded.restarts}",
             )
-        restarted = state.invocation_id != recorded.invocation_id
-        if restarted and state.restarts < recorded.restarts:
+        if state.restarting:
+            return Observation("pending", f"{name} is restarting")
+        if not state.running:
             return Observation(
-                "mismatch",
-                f"{unit} runs invocation {state.invocation_id} with {state.restarts} automatic "
-                f"restarts, fewer than the recorded {recorded.restarts}",
+                "stopped", f"{name} is {state.status}; docker logs {name} holds its output"
             )
-        if state.start_ticks is None:
-            return Observation("pending", f"{unit} is {state.describe()}")
-        if not restarted:
-            if (state.main_pid, state.start_ticks) != (recorded.main_pid, recorded.start_ticks):
-                return Observation(
-                    "mismatch",
-                    f"{unit} invocation {state.invocation_id} runs main PID {state.main_pid}, "
-                    f"not the recorded {recorded.main_pid}",
-                )
-            return Observation("running", f"{unit} is running", recorded)
-        current = replace(
-            recorded,
-            invocation_id=state.invocation_id,
-            main_pid=state.main_pid,
-            start_ticks=state.start_ticks,
-            restarts=state.restarts,
-        )
-        # `systemctl restart` keeps a transient unit's description, command and environment
-        # file, so a unit restarted by hand still runs what this start recorded.
+        if state.started_at == recorded.started_at:
+            return Observation("running", f"{name} is running", recorded)
         how = (
             f"{state.restarts - recorded.restarts} automatic restarts"
             if state.restarts > recorded.restarts
@@ -585,45 +501,35 @@ class SystemdUnits(Supervisor[SystemdUnit]):
         )
         return Observation(
             "restarted",
-            f"{unit} restarted since the record ({how}); invocation {state.invocation_id} "
+            f"{name} restarted since the record ({how}); its start at {state.started_at} "
             "needs its check",
-            current,
+            replace(recorded, started_at=state.started_at, restarts=state.restarts),
         )
 
-    def _terminate(self, recorded: SystemdUnit) -> None:
-        # `systemctl stop` takes a unit name, and systemd offers no stop conditional on an
-        # invocation or description. A unit that someone replaces under this name between
-        # `check` and this stop is stopped too. The name carries the run ID, so only a unit
-        # replaced by hand, or by a second runner on the same run, can land in that window.
-        self._stop_unit(recorded.unit)
+    def _terminate(self, recorded: DockerContainer) -> None:
+        # By container ID, so a container started again under the name is never stopped.
+        self._stop(recorded.container_id, recorded.container)
 
-    def release(self, recorded: SystemdUnit) -> None:
-        """Remove the environment file of a recorded unit that a replacing start stopped."""
-        self._release(recorded)
+    def _release(self, recorded: DockerContainer) -> None:
+        self._rm(recorded.container_id, recorded.container)
 
-    def _release(self, recorded: SystemdUnit) -> None:
-        name = recorded.unit.removeprefix(f"narwhal-{self.run_id}-").removesuffix(".service")
-        path = Path(recorded.environment_file)
-        if not path.is_absolute() or path.name != f"{name}.env":
-            raise SupervisionError(f"{recorded.unit} records {path} as its environment file")
-        self._remove(str(path))
+    def _stop(self, container_id: str, name: str) -> None:
+        # `docker stop` waits for the stop timeout the container was created with.
+        stopped = self.runner(["docker", "stop", container_id])
+        if stopped.returncode and self._inspect_id(container_id) not in (None, False):
+            raise SupervisionError(f"could not stop {name}: {_output(stopped)}")
 
-    def _stop_unit(self, unit: str) -> None:
-        """Stop the unit; a unit that unloads first, as `--collect` does, counts as stopped."""
-        stopped = self.runner(["systemctl", "--user", "stop", unit])
-        state = self._show(unit)
-        if state["LoadState"] != "loaded":
-            return
-        if stopped.returncode:
-            raise SupervisionError(f"could not stop {unit}: {_output(stopped)}")
-        if state["ActiveState"] == "failed":
-            reset = self.runner(["systemctl", "--user", "reset-failed", unit])
-            if reset.returncode and self._show(unit)["LoadState"] == "loaded":
-                raise SupervisionError(f"could not reset the failed {unit}: {_output(reset)}")
-        elif state["ActiveState"] != "inactive":
-            raise SupervisionError(
-                f"{unit} is {state['ActiveState']}/{state['SubState']} after its stop"
-            )
+    def _rm(self, container_id: str, name: str) -> None:
+        removed = self.runner(["docker", "rm", container_id])
+        if removed.returncode and self._inspect_id(container_id) is not None:
+            raise SupervisionError(f"could not remove {name}: {_output(removed)}")
+
+    def _inspect_id(self, container_id: str) -> bool | None:
+        """Whether the container runs, or None when it does not exist."""
+        result = self.runner(["docker", "inspect", "--format", "{{.State.Running}}", container_id])
+        if result.returncode:
+            return None
+        return result.stdout.strip() == "true"
 
     def _remove(self, path: str) -> None:
         self._run(["rm", "-f", "--", path], f"remove {path}")
@@ -636,104 +542,49 @@ class SystemdUnits(Supervisor[SystemdUnit]):
             raise SupervisionError(f"could not {action}: {_output(result)}")
         return result
 
-    def _show(self, unit: str) -> dict[str, str]:
-        result = self._run(
-            ["systemctl", "--user", "show", unit, *(f"--property={p}" for p in _UNIT_PROPERTIES)],
-            f"read {unit}",
+    def _inspect(self, name: str) -> _ContainerState | None:
+        """The container of the name, or None when none exists."""
+        result = self.runner(
+            ["docker", "inspect", "--type", "container", "--format", _INSPECT, name]
         )
-        values = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
-        if missing := [name for name in _UNIT_PROPERTIES if name not in values]:
-            raise SupervisionError(f"systemctl did not report {', '.join(missing)} for {unit}")
-        return values
-
-    def _read(self, unit: str) -> _UnitState:
-        """Read the unit, its boot and its main process's start ticks as one state.
-
-        The unit is read again after the main process, and a change between the two reads
-        raises, so the start ticks belong to the reported invocation.
-        """
-        first = self._show(unit)
-        boot_id = self._run(["cat", BOOT_ID], "read the boot ID")
+        if result.returncode:
+            if "no such" in (result.stderr + result.stdout).lower():
+                return None
+            raise SupervisionError(f"could not read {name}: {_output(result)}")
+        fields = result.stdout.rstrip("\n").split("\n")
+        if len(fields) != 8:
+            raise SupervisionError(f"docker inspect reported {name} in {len(fields)} fields, not 8")
         try:
-            main_pid, restarts = int(first["MainPID"]), int(first["NRestarts"])
+            restarts = int(fields[6])
         except ValueError as error:
-            raise SupervisionError(f"systemctl reported {unit} with {error}") from error
-        start_ticks = None
-        if first["ActiveState"] == "active" and first["SubState"] == "running" and main_pid > 0:
-            stat = self.runner(["cat", f"/proc/{main_pid}/stat"])
-            fields = stat.stdout.rsplit(")", 1)[-1].split()
-            if stat.returncode == 0 and len(fields) >= 20 and fields[0] not in {"Z", "X"}:
-                start_ticks = int(fields[19])
-            if self._show(unit) != first or start_ticks is None:
-                raise SupervisionError(f"{unit} changed while its identity was read; check again")
-        return _UnitState(
-            load_state=first["LoadState"],
-            active_state=first["ActiveState"],
-            sub_state=first["SubState"],
-            description=first["Description"],
-            invocation_id=first["InvocationID"],
-            main_pid=main_pid,
+            raise SupervisionError(f"docker inspect reported {name} with {error}") from error
+        return _ContainerState(
+            container_id=fields[0],
+            image_id=fields[1],
+            status=fields[2],
+            running=fields[3] == "true",
+            restarting=fields[4] == "true",
+            started_at=fields[5],
             restarts=restarts,
-            boot_id=boot_id.stdout.strip(),
-            start_ticks=start_ticks,
+            run=fields[7],
         )
 
 
-def _systemd_version(reported: str) -> int | None:
-    match = re.match(r"(?:systemd )?(\d+)", reported.strip())
-    return int(match.group(1)) if match else None
-
-
-def check_systemd_host(runner: Runner = run_local) -> list[str]:
-    """What keeps a host from running supervised units, read-only and without root.
-
-    Each entry names one missing piece: `systemd-run` and a user manager from systemd 240
-    or later, a user manager that answers `systemctl --user`, or lingering for the user
-    the commands run as, which keeps that manager and its units running after the
-    session ends. An empty list means the host is ready.
-    """
+def check_docker_host(runner: Runner = run_local) -> list[str]:
+    """What keeps a host from running supervised containers, read-only and without root: a
+    Docker daemon the user cannot reach, or one in rootless mode or with a remapped user
+    namespace, which the host image refuses."""
+    info = runner(["docker", "info", "--format", "{{json .SecurityOptions}}"])
+    if info.returncode == 127:
+        return ["docker is not installed; install Docker Engine"]
+    if info.returncode:
+        return [
+            f"the user cannot reach the Docker daemon: {_output(info)}; add it to the docker group"
+        ]
+    options = info.stdout
     problems = []
-    client = runner(["systemd-run", "--version"])
-    if client.returncode == 127:
-        problems.append(f"systemd-run is not installed; install systemd {SYSTEMD_VERSION} or later")
-    elif client.returncode:
-        problems.append(f"systemd-run --version failed: {_output(client)}")
-    else:
-        reported = next(iter(client.stdout.strip().splitlines()), "")
-        version = _systemd_version(reported) if reported.startswith("systemd ") else None
-        if version is None or version < SYSTEMD_VERSION:
-            problems.append(
-                f"systemd-run reports {reported!r}; supervised units need systemd "
-                f"{SYSTEMD_VERSION} or later"
-            )
-    manager = runner(["systemctl", "--user", "is-system-running"])
-    answer = manager.stdout.strip()
-    # A degraded manager answers and starts units; another unit of the user's has failed.
-    if answer not in {"running", "degraded"}:
-        problems.append(
-            "user manager: systemctl --user is-system-running answered "
-            f"{answer or _output(manager)!r}; the user needs a running systemd user manager, "
-            "and a non-interactive SSH session needs XDG_RUNTIME_DIR, which pam_systemd sets"
-        )
-    else:
-        shown = runner(["systemctl", "--user", "show", "--property=Version", "--value"])
-        version = _systemd_version(shown.stdout) if shown.returncode == 0 else None
-        if version is None or version < SYSTEMD_VERSION:
-            problems.append(
-                f"user manager reports version {shown.stdout.strip() or _output(shown)!r}; "
-                f"supervised units need systemd {SYSTEMD_VERSION} or later"
-            )
-    user = runner(["id", "-un"])
-    name = user.stdout.strip()
-    if user.returncode or not name:
-        problems.append(f"lingering: could not read the user name: {_output(user)}")
-        return problems
-    linger = runner(["loginctl", "show-user", name, "--property=Linger", "--value"])
-    if linger.returncode:
-        problems.append(f"lingering: loginctl show-user {name} failed: {_output(linger)}")
-    elif linger.stdout.strip() != "yes":
-        problems.append(
-            f"lingering is off for {name}, so its units stop when its last session ends; "
-            f"enable it with loginctl enable-linger {name}"
-        )
+    if "name=rootless" in options:
+        problems.append("Docker runs rootless; run Docker Engine as root")
+    if "name=userns" in options:
+        problems.append("Docker remaps user namespaces; turn userns-remap off")
     return problems

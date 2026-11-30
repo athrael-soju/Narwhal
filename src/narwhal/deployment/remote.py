@@ -198,20 +198,34 @@ def detached(container: Container, name: str, argv: Sequence[str]) -> str:
     )
 
 
-def unit_argv(container: Container, name: str, argv: Sequence[str], home: str) -> tuple[str, ...]:
-    """The command a supervised process runs: `argv` in container `name` of the host image,
-    from the deployment directory, with `--init` so a stop's SIGTERM reaches `argv`.
+def supervised_argv(
+    container: Container,
+    name: str,
+    run_id: str,
+    argv: Sequence[str],
+    home: str,
+    environment_file: str,
+    stop_timeout_s: int,
+) -> tuple[str, ...]:
+    """The host command that runs `argv` as the supervised container `name` of the host image:
+    detached, from the deployment directory, restarted by Docker's `on-failure` policy, with
+    `--init` so a stop's SIGTERM reaches `argv`. It prints the new container's ID.
 
-    The container takes the variables `container.passed` names from the starting process, so
-    no value appears in an argument list. A container of the name, which a stop that had to
-    kill its client left, is removed first: the name carries the run ID, so it is this run's.
+    The container reads its environment from `environment_file`, so no value appears in an
+    argument list. The container of the name stops and is removed first: the name carries the
+    run ID, so it is this run's, an earlier attempt's or one a start left unrecorded.
     """
+    from .supervision import RUN_LABEL
+
     script = (
         f"fail() {{ printf '{HOST_CAUSE}%s\\n' \"$1\" >&2; exit 4; }}\n"
         + options(container, home=home)
+        + f"docker stop {name} > /dev/null 2>&1 || true\n"
         + f"docker rm --force {name} > /dev/null 2>&1 || true\n"
-        + f'exec docker run --rm --init --pull never --name {name} -w "$root" "$@" '
-        + f"{container.image} {shlex.join(argv)}"
+        + "exec docker run --detach --init --pull never --restart on-failure "
+        + f"--stop-timeout {int(stop_timeout_s)} --name {name} "
+        + f"--label {RUN_LABEL}={run_id} --env-file {shlex.quote(environment_file)} "
+        + f'-w "$root" "$@" {container.image} {shlex.join(argv)}'
     )
     return ("/bin/sh", "-c", script, "sh")
 

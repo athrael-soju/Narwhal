@@ -1,7 +1,7 @@
 """Stubbed hosts and engines for `narwhal deploy run` tests.
 
 `Fleet` replaces each host-facing seam of `deployment.deploy`: the library functions of the
-standalone commands, the host steps, the SSH calls the stages make directly, and the systemd
+standalone commands, the host steps, the SSH calls the stages make directly, and the container
 supervisor. It keeps the state those report: each engine's running container, each unit's
 invocation, each edge's route, and the calls each stage made.
 """
@@ -33,7 +33,7 @@ from narwhal.deployment import cli as deploy_cli
 from narwhal.deployment import deploy, lease_check, release_manifest, remote, supervision
 from narwhal.deployment.hosts import Host, RemoteError, stage_limit, write_private
 from narwhal.deployment.role_env import write_environment
-from narwhal.deployment.supervision import Observation, Supervisor, SystemdUnit
+from narwhal.deployment.supervision import DockerContainer, Observation, Supervisor
 from narwhal.runtime.lease import WITNESS_NAME, FileLease
 from narwhal.serving.control_token import ROUTER_TOKEN_ENV
 from tests import CONTROL_TOKEN
@@ -310,7 +310,8 @@ class Fleet:
         """The host whose running router holds a live lease: the active router, while its
         router unit runs."""
         running = any(
-            name.startswith(f"{self.active_router}:") and "-router." in name for name in self.units
+            name.startswith(f"{self.active_router}:") and name.endswith("-router")
+            for name in self.units
         )
         return self.active_router if running else None
 
@@ -436,10 +437,17 @@ class Fleet:
         self.containers_run.append(container)
         return script
 
-    def unit_argv(
-        self, container: remote.Container, name: str, argv: Any, home: str
+    def supervised_argv(
+        self,
+        container: remote.Container,
+        name: str,
+        run_id: str,
+        argv: Any,
+        home: str,
+        environment_file: str,
+        stop_timeout_s: int,
     ) -> tuple[str, ...]:
-        """A supervised process's command, as the stubbed systemd sees it: `argv` alone."""
+        """A supervised process's command, as the stubbed Docker sees it: `argv` alone."""
         self.unit_containers[name] = container
         return tuple(argv)
 
@@ -495,7 +503,7 @@ class Fleet:
         files: dict[str, bytes] = {}
         if stage == "engine-inspect":
             assert role is not None
-            sidecar = f"-sidecar-{role.split('-')[1]}.service"
+            sidecar = f"-sidecar-{role.split('-')[1]}"
             if role in self.containers or any(u.endswith(sidecar) for u in self.units):
                 raise remote.StepFailed(
                     step.host.id, step.operation, 1, "ports: the engine port is in use", directory
@@ -765,12 +773,13 @@ class Fleet:
         return _SSH(self, logs)
 
     def restart_unit(self, name: str) -> None:
-        """Restart a unit as systemd does after its process fails: a new invocation."""
-        unit = next(unit for unit in self.units if unit.endswith(f"-{name}.service"))
-        nonce, _, restarts = self.units[unit]
-        self.units[unit] = (nonce, uuid.uuid4().hex, restarts + 1)
+        """Restart a container as Docker's restart policy does after its process fails: a new
+        start of the same container."""
+        unit = next(unit for unit in self.units if unit.endswith(f"-{name}"))
+        container_id, _, restarts = self.units[unit]
+        self.units[unit] = (container_id, uuid.uuid4().hex, restarts + 1)
 
-    # The systemd supervisor of each host.
+    # The container supervisor of each host.
 
     def supervisor(self, ssh: Any, host: Host, stage: str, run_id: str) -> _Units:
         return _Units(self, run_id, host.id)
@@ -785,7 +794,7 @@ class Fleet:
                 (deploy.images, "helper_names", lambda env: []),
                 (deploy.release_manifest, "resolve", lambda document, **_: self.release),
                 (deploy.remote, "in_image", self.in_image),
-                (deploy.remote, "unit_argv", self.unit_argv),
+                (deploy.remote, "supervised_argv", self.supervised_argv),
                 (deploy.cache_groups, "derive", self.derive),
                 (deploy.fabric, "load", self.load_fabric),
                 (deploy.fabric, "group_budget", self.group_budget),
@@ -798,7 +807,7 @@ class Fleet:
                 (deploy_cli, "SSH", self.ssh),
                 (deploy, "load_hosts", lambda path, env: deploy.discovery.derive_hosts(env)),
                 (deploy.Deployment, "supervisor", lambda _, *args: self.supervisor(*args)),
-                (deploy.supervision, "check_systemd_host", lambda runner: []),
+                (deploy.supervision, "check_docker_host", lambda runner: []),
                 (deploy.AttestationDocument, "load", _document),
                 (deploy, "_load_client", self.load_client),
                 (deploy.capacity, "sample_router", self.router_sample),
@@ -1172,8 +1181,8 @@ def _router_host(script: str) -> str:
     return next((host for origin, host in _ROUTER_HOSTS.items() if origin in script), "")
 
 
-class _Units(Supervisor[SystemdUnit]):
-    """Units that run until the test stops or restarts them, keyed by host and unit name."""
+class _Units(Supervisor[DockerContainer]):
+    """Containers that run until the test stops or restarts them, keyed by host and name."""
 
     def __init__(self, fleet: Fleet, run_id: str, host: str) -> None:
         self.fleet = fleet
@@ -1181,52 +1190,65 @@ class _Units(Supervisor[SystemdUnit]):
         self.host = host
         self.runner = None
 
-    def unit(self, name: str) -> str:
-        return f"{self.host}:narwhal-{self.run_id}-{name}.service"
+    def name(self, name: str) -> str:
+        return f"narwhal-{self.run_id}-{name}"
 
-    def start(self, spec: supervision.ProcessSpec, *, replace: bool = False) -> SystemdUnit:
+    def unit(self, name: str) -> str:
+        return f"{self.host}:{self.name(name)}"
+
+    def start(
+        self, spec: supervision.ProcessSpec, *, environment_file: str = ""
+    ) -> DockerContainer:
         unit = self.unit(spec.name)
-        if replace and self.fleet.units.pop(unit, None) is not None:
+        if self.fleet.units.pop(unit, None) is not None:
             # The stop and the start are one host command: nothing runs in between.
             self.fleet.calls[f"replace {spec.name}"] += 1
-        assert unit not in self.fleet.units, f"{unit} is already loaded"
         if spec.name == "router":
             others = sorted(
                 name.split(":", 1)[0]
                 for name in self.fleet.units
-                if name.endswith("-router.service") and not name.startswith(f"{self.host}:")
+                if name.endswith("-router") and not name.startswith(f"{self.host}:")
             )
             self.fleet.router_starts.append((self.host, tuple(others)))
-        nonce, invocation = uuid.uuid4().hex, uuid.uuid4().hex
-        self.fleet.units[unit] = (nonce, invocation, 0)
+        self.fleet.units[unit] = (uuid.uuid4().hex * 2, uuid.uuid4().hex, 0)
         self.fleet.calls[f"start {spec.name}"] += 1
         self.fleet.argv[spec.name] = list(spec.argv)
         self.fleet.argv[f"{self.host}:{spec.name}"] = list(spec.argv)
         self.fleet.stop_timeouts[spec.name] = spec.stop_timeout_s
         return self._identity(unit)
 
-    def release(self, recorded: SystemdUnit) -> None:
-        self.fleet.calls[f"release {recorded.unit}"] += 1
-
-    def _identity(self, unit: str) -> SystemdUnit:
-        nonce, invocation, restarts = self.fleet.units[unit]
-        return SystemdUnit(
-            unit, nonce, invocation, 100 + restarts, 5, "boot", restarts, f"/runs/{nonce}.env"
+    def _identity(self, unit: str) -> DockerContainer:
+        container_id, started_at, restarts = self.fleet.units[unit]
+        return DockerContainer(
+            unit.split(":", 1)[1], container_id, "sha256:" + "2" * 64, started_at, restarts
         )
 
-    def check(self, recorded: SystemdUnit) -> Observation[SystemdUnit]:
-        if recorded.unit not in self.fleet.units:
-            return Observation("stopped", f"{recorded.unit} is not running")
-        nonce, invocation, _ = self.fleet.units[recorded.unit]
-        if nonce != recorded.nonce:
-            return Observation("mismatch", "another start")
-        if invocation == recorded.invocation_id:
-            return Observation("running", "running", recorded)
-        return Observation("restarted", "restarted", self._identity(recorded.unit))
+    def _key(self, recorded: DockerContainer) -> str:
+        """This host's container of the name, or the recorded one wherever it runs: a host
+        that merged into another, as an engine moved between hosts leaves, is that host."""
+        unit = f"{self.host}:{recorded.container}"
+        if unit in self.fleet.units:
+            return unit
+        return next(
+            (key for key, held in self.fleet.units.items() if held[0] == recorded.container_id),
+            unit,
+        )
 
-    def _terminate(self, recorded: SystemdUnit) -> None:
-        self.fleet.units.pop(recorded.unit, None)
-        self.fleet.calls[f"stop {recorded.unit}"] += 1
+    def check(self, recorded: DockerContainer) -> Observation[DockerContainer]:
+        unit = self._key(recorded)
+        if unit not in self.fleet.units:
+            return Observation("stopped", f"no container {recorded.container} exists")
+        container_id, started_at, _ = self.fleet.units[unit]
+        if container_id != recorded.container_id:
+            return Observation("mismatch", "another start")
+        if started_at == recorded.started_at:
+            return Observation("running", "running", recorded)
+        return Observation("restarted", "restarted", self._identity(unit))
+
+    def _terminate(self, recorded: DockerContainer) -> None:
+        unit = self._key(recorded)
+        self.fleet.units.pop(unit, None)
+        self.fleet.calls[f"stop {unit}"] += 1
 
     def discard(self, name: str) -> bool:
         return self.fleet.units.pop(self.unit(name), None) is not None

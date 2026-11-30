@@ -603,13 +603,14 @@ class DeployTests(unittest.TestCase):
 
     def test_status_reports_a_stopped_router_as_stopped_not_as_a_failed_restart(self):
         self.deploy("run")
-        unit = next(n for n in self.fleet.units if n.startswith("node-1:") and "-router." in n)
+        unit = next(n for n in self.fleet.units if n.startswith("node-1:") and n.endswith("router"))
         del self.fleet.units[unit]
         code, result = self.deploy("status")
         self.assertEqual(code, 3, result)
         live = {check["key"]: check["state"] for check in result["data"]["live"]}
         self.assertEqual(live["router_identity[node-1]"], "gone")
-        self.assertIn(f"router-start: {unit} is not running", self.stderr.getvalue())
+        container = unit.split(":", 1)[1]
+        self.assertIn(f"router-start: no container {container} exists", self.stderr.getvalue())
         self.assertNotIn("the restarted", self.stderr.getvalue())
 
     def test_a_checked_restart_moves_the_process_record_down_stops(self):
@@ -740,14 +741,14 @@ class DeployTests(unittest.TestCase):
                     # On the same lease, the standby keeps watching while the primary restarts.
                     self.assertEqual(starts, [("node-1", ("node-2",)), ("node-2", ("node-1",))])
 
-    def test_systemd_lets_a_stopping_router_finish_its_streams(self):
+    def test_docker_lets_a_stopping_router_finish_its_streams(self):
         code, result = self.deploy("run")
         self.assertEqual(code, 0, result)
         # The router's default 30 s graceful timeout and the 10 s stop grace; the sidecars
         # drain nothing and keep the grace alone.
         self.assertEqual(self.fleet.stop_timeouts["router"], 40)
         self.assertEqual(self.fleet.stop_timeouts["sidecar-1"], supervision.STOP_GRACE_SECONDS)
-        # The fleet file the routers load sets the timeout, so the unit follows it.
+        # The fleet file the routers load sets the timeout, so the container follows it.
         limits = run_record.read(self.run)["stages"]["fleet-limits"]["directory"]
         fleet = self.run / limits / "fleet.json"
         document = json.loads(fleet.read_text())
@@ -788,7 +789,7 @@ class DeployTests(unittest.TestCase):
         self.deploy("run")
         self.assertEqual(self.fleet.calls["remove the lease"], 0)
         del self.fleet.units[
-            next(n for n in self.fleet.units if n.startswith("node-1:") and "-router." in n)
+            next(n for n in self.fleet.units if n.startswith("node-1:") and n.endswith("-router"))
         ]
         self.fleet.active_router = "node-2"
         code, result = self.deploy("run")
@@ -906,14 +907,14 @@ class DeployTests(unittest.TestCase):
 
     def stop_primary_router(self):
         del self.fleet.units[
-            next(n for n in self.fleet.units if n.startswith("node-1:") and "-router." in n)
+            next(n for n in self.fleet.units if n.startswith("node-1:") and n.endswith("-router"))
         ]
         self.fleet.active_router = "node-2"
 
     def test_a_router_host_without_its_lease_mount_starts_no_router(self):
         self.deploy("run")
         del self.fleet.units[
-            next(n for n in self.fleet.units if n.startswith("node-1:") and "-router." in n)
+            next(n for n in self.fleet.units if n.startswith("node-1:") and n.endswith("-router"))
         ]
         self.fleet.active_router = "node-2"
         # The host rebooted without the shared mount; lease-check's result still stands.
@@ -1097,11 +1098,11 @@ class DeployTests(unittest.TestCase):
             ),
         )
 
-    def test_plan_names_a_host_that_cannot_run_supervised_units(self):
-        with patch.object(deploy.supervision, "check_systemd_host", lambda runner: ["no linger"]):
+    def test_plan_names_a_host_that_cannot_run_supervised_containers(self):
+        with patch.object(deploy.supervision, "check_docker_host", lambda runner: ["no docker"]):
             code, result = self.deploy("plan")
         self.assertEqual((code, result["status"]), (1, "failed_gate"))
-        self.assertIn("node-1: no linger", [error["message"] for error in result["errors"]])
+        self.assertIn("node-1: no docker", [error["message"] for error in result["errors"]])
 
     def test_down_stops_what_the_run_started(self):
         self.deploy("run")
@@ -1219,9 +1220,9 @@ class DeployTests(unittest.TestCase):
         self.assertEqual(sorted(left), [(False, exited), (True, unrecorded)])
         self.assertEqual(sorted(path.name for path in state.iterdir()), [other])
 
-    def test_down_leaves_a_unit_another_start_owns_and_stops_the_rest(self):
+    def test_down_leaves_a_container_another_start_owns_and_stops_the_rest(self):
         self.deploy("run")
-        unit = next(name for name in self.fleet.units if name.endswith("-sidecar-1.service"))
+        unit = next(name for name in self.fleet.units if name.endswith("-sidecar-1"))
         _, invocation, restarts = self.fleet.units[unit]
         self.fleet.units[unit] = ("another-start", invocation, restarts)
         code, result = self.deploy("down")
@@ -1497,7 +1498,7 @@ class WitnessPairTests(unittest.TestCase):
         code, result = self.deploy("run")
         self.assertEqual(code, 0, result)
         self.assertEqual(self.ran(result), set())
-        self.fleet.units.pop(next(n for n in self.fleet.units if n.endswith("-witness.service")))
+        self.fleet.units.pop(next(n for n in self.fleet.units if n.endswith("-witness")))
         code, result = self.deploy("run")
         self.assertEqual(code, 0, result)
         self.assertEqual(self.ran(result), {"witness-start"})
@@ -1505,19 +1506,17 @@ class WitnessPairTests(unittest.TestCase):
     def test_a_witness_replaced_for_a_real_change_stops_and_starts_in_one_command(self):
         self.deploy("run")
         starts = self.fleet.calls["start router"]
-        # Another start took the unit's name, so the recorded witness is gone and its stage
+        # Another start took the container's name, so the recorded witness is gone and its stage
         # starts its own again.
-        unit = next(n for n in self.fleet.units if n.endswith("-witness.service"))
+        unit = next(n for n in self.fleet.units if n.endswith("-witness"))
         _, invocation, restarts = self.fleet.units[unit]
         self.fleet.units[unit] = (uuid.uuid4().hex, invocation, restarts)
         code, result = self.deploy("run")
         self.assertEqual(code, 0, result)
         self.assertEqual(self.ran(result), {"witness-start"})
-        # The old witness stopped in the command that started the new one, not on its own,
-        # and its record's environment file went after.
+        # The old witness stopped in the command that started the new one, not on its own.
         self.assertEqual(self.fleet.calls["replace witness"], 1)
         self.assertEqual(self.fleet.calls[f"stop {unit}"], 0)
-        self.assertEqual(self.fleet.calls[f"release {unit}"], 1)
         # The primary's router kept its unit throughout.
         self.assertEqual(self.fleet.calls["start router"], starts)
 
@@ -1556,7 +1555,7 @@ class WitnessPairTests(unittest.TestCase):
         self.assertIn(("witness", True), stopped)
         names = [name for name, _ in stopped]
         self.assertLess(names.index("router"), names.index("witness"))
-        self.assertFalse(any(name.endswith("-witness.service") for name in self.fleet.units))
+        self.assertFalse(any(name.endswith("-witness") for name in self.fleet.units))
 
     def test_plan_says_which_host_loss_the_layout_survives(self):
         code, result = self.deploy("plan")

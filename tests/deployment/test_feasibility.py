@@ -266,7 +266,7 @@ class SshPlanTests(unittest.TestCase):
                 "NARWHAL_FIRST_TOKEN_MARGIN_S": "0.1",
             }
         )
-        with patch.object(deploy.supervision, "check_systemd_host") as checked:
+        with patch.object(deploy.supervision, "check_docker_host") as checked:
             code, result = self.deploy("plan", "--model", str(self.model))
         self.assertEqual((code, result["status"]), (1, "failed_gate"), result)
         [error] = result["errors"]

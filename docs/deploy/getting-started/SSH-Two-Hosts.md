@@ -83,7 +83,7 @@ When `discover` finds no single global address on a host's HCA or default route 
 narwhal deploy plan --fleet config/fleet.yaml --run runs/deploy/first-deploy --model models/<model>
 ```
 
-`plan` names each field that still holds `CHANGE-ME`, then each missing or malformed field, and exits 2 before it touches a host. It then logs in to each host, checks its systemd user manager and lingering, and Docker Compose on the primary router's host, and prints each stage and why `run` would run it. `--model` names a copy of the model's directory, or its `config.json`, on the workstation, not the path on the hosts that `init` read: copy `config.json` from a host to `models/<model>/` first. With it, `plan` first [estimates the first-token budget](../06-Profile-and-Preflight.md#estimating-the-budget-before-the-run) and exits 1 when it cannot fit `spec.slo.ttftS`.
+`plan` names each field that still holds `CHANGE-ME`, then each missing or malformed field, and exits 2 before it touches a host. It then logs in to each host, checks that its SSH user reaches a rootful Docker daemon, and prints each stage and why `run` would run it. `--model` names a copy of the model's directory, or its `config.json`, on the workstation, not the path on the hosts that `init` read: copy `config.json` from a host to `models/<model>/` first. With it, `plan` first [estimates the first-token budget](../06-Profile-and-Preflight.md#estimating-the-budget-before-the-run) and exits 1 when it cannot fit `spec.slo.ttftS`.
 
 ## Running and following the fleet
 

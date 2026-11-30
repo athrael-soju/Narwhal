@@ -5,8 +5,9 @@ trial, each as the standalone command for its gate runs it, with the outputs in 
 attempt directory under `--run`. Host steps run from the release's `narwhal-host` image, which
 the `images` stage pulls and checks, in the deployment directory it fills, under
 `runs/deploy/<run ID>/` with the same attempt path, and their evidence comes back to the
-attempt directory. Sidecars, routers and the witness run in containers of that image under
-transient systemd user units; engines run as the containers `narwhal-engine start` creates.
+attempt directory. Sidecars, routers and the witness run as detached containers of that image
+that Docker's `on-failure` restart policy supervises; engines run as the containers
+`narwhal-engine start` creates.
 """
 
 from __future__ import annotations
@@ -29,7 +30,6 @@ from urllib.parse import urlsplit
 from narwhal import provenance
 from narwhal.engines.attestation import AttestationDocument, launch_digest
 
-from ..observability.restarts import UNIT_ENV
 from ..observability.stack.make_targets import FLEET_NAME, alertmanager_origin
 from ..observability.stack.start.services import parse_prometheus_listener
 from ..profiling.calibration import MIN_SAMPLES_PER_GROUP
@@ -1185,14 +1185,22 @@ class Deployment:
         from . import run_record
 
         stages = run_record.read(self.directory)["stages"]
-        host = self.owner(role)
         ssh = self.ssh(context)
+        # Each process stops on the host its record names, which an engine moved to another
+        # host has left, while the inventory still holds that host.
+        known = {host.id: host for host in self.hosts()}
+
+        def recorded_host(process: Mapping[str, Any]) -> Host:
+            return known.get(str(process.get("host")), self.owner(role))
+
         for process in (stages.get(key("sidecar-start", role)) or {}).get("processes", []):
+            host = recorded_host(process)
             units = self.supervisor(ssh, host, context.stage, context.run_id)
             with contextlib.suppress(supervision.IdentityMismatch):
                 if units.stop(supervision.identity_from_record(process)):  # type: ignore[arg-type]
                     self.announce(f"{role}: stopped this run's sidecar for the inspection")
         for process in (stages.get(key("engine-start", role)) or {}).get("processes", []):
+            host = recorded_host(process)
             if self._remove_container(ssh, host, context.stage, process, role) is not None:
                 self.announce(f"{role}: removed this run's engine container for the inspection")
 
@@ -1555,16 +1563,12 @@ class Deployment:
             return None
         return str(names.pop())
 
-    def supervisor(self, ssh: SSH, host: Host, stage: str, run_id: str) -> supervision.SystemdUnits:
-        return supervision.SystemdUnits(run_id, remote.SSHRunner(ssh, host, stage))
+    def supervisor(self, ssh: SSH, host: Host, stage: str, run_id: str) -> supervision.Containers:
+        return supervision.Containers(run_id, remote.SSHRunner(ssh, host, stage))
 
     @staticmethod
     def home(ssh: SSH, host: Host, stage: str) -> str:
         return ssh.run(host, stage, "home directory", "cd && pwd")
-
-    def _systemd_ready(self, supervisor: supervision.SystemdUnits, host: Host) -> None:
-        if problems := supervision.check_systemd_host(supervisor.runner):
-            raise ValueError(f"{host.id} cannot run supervised units: " + "; ".join(problems))
 
     def _supervise(
         self,
@@ -1575,32 +1579,36 @@ class Deployment:
         environment: Mapping[str, str],
         checks: Sequence[tuple[str, int]],
         stop_timeout_s: int = supervision.STOP_GRACE_SECONDS,
-    ) -> supervision.SystemdUnit:
-        """Start `name` as a unit in place of the earlier attempt's, and wait for its routes.
+    ) -> supervision.DockerContainer:
+        """Start `name` as a supervised container in place of the earlier attempt's, and wait
+        for its routes.
 
-        Every host command the start needs runs first, and the earlier unit stops in the same
-        command that starts the new one, so a running process is down only while it stops and
-        its replacement starts: for the witness, well inside a lease holder's deadline.
-        `stop_timeout_s` is the unit's stop timeout.
+        Every host command the start needs runs first, and the earlier container stops in the
+        same command that starts the new one, so a running process is down only while it stops
+        and its replacement starts: for the witness, well inside a lease holder's deadline.
+        `stop_timeout_s` is the container's stop timeout.
         """
         env, remote_dir, _ = self.package_of(context)
         ssh = self.ssh(context, env)
         units = self.supervisor(ssh, host, context.stage, context.run_id)
-        self._systemd_ready(units, host)
         home = self.home(ssh, host, context.stage)
         root = f"{home}/{remote_dir}"
         work = f"{root}/{self.remote(context)}"
         ssh.run(
             host, context.stage, "create the attempt directory", f"mkdir -p {shlex.quote(work)}"
         )
-        # The unit runs `argv` in a container of the host image, which takes the unit's
-        # environment by name; the container's name is the unit's.
-        container = self.container_of(context, host, passed=(*sorted(environment), UNIT_ENV))
-        command = remote.unit_argv(
+        # The container reads its environment from a private file that the start removes once
+        # `docker run` has read it.
+        container = self.container_of(context, host)
+        environment_file = f"{work}/{name}.env"
+        command = remote.supervised_argv(
             container,
-            units.unit(name).removesuffix(".service"),
+            units.name(name),
+            context.run_id,
             tuple(part.replace("{root}", root) for part in argv),
             home,
+            environment_file,
+            stop_timeout_s,
         )
         spec = supervision.ProcessSpec(
             name,
@@ -1610,43 +1618,31 @@ class Deployment:
             dict(environment),
             stop_timeout_s,
         )
-        earlier = [
-            identity
-            for record in (context.previous or {}).get("processes", [])
-            if record.get("name") == name
-            and isinstance(
-                identity := supervision.identity_from_record(record), supervision.SystemdUnit
-            )
-        ]
-        # The unit name carries the run ID, so the unit this replaces is this run's: the
-        # earlier attempt's, or one it started before it recorded it.
-        unit = units.start(spec, replace=True)
-        for identity in earlier:
-            if identity.environment_file != unit.environment_file:
-                with contextlib.suppress(supervision.SupervisionError):
-                    units.release(identity)
+        # The container name carries the run ID, so the container this replaces is this run's:
+        # the earlier attempt's, or one it started before it recorded it.
+        started = units.start(spec, environment_file=environment_file)
         try:
             shell = self.image_ssh(context, env)
             for url, seconds in checks:
                 self._wait(shell, host, context.stage, url, seconds, remote_dir)
         except BaseException as error:
             with contextlib.suppress(supervision.SupervisionError, OSError, ValueError):
-                units.stop(unit)
-            error.add_note(f"{name} log on {host.id}: {work}/{name}.log")
+                units.stop(started)
+            error.add_note(f"{name} output on {host.id}: docker logs {units.name(name)}")
             raise
-        return unit
+        return started
 
     @staticmethod
-    def _stop_earlier(context: StageContext, units: supervision.SystemdUnits, name: str) -> bool:
-        """Stop the unit `name` that an earlier attempt of this stage started; return whether
-        one ran."""
+    def _stop_earlier(context: StageContext, units: supervision.Containers, name: str) -> bool:
+        """Stop the container `name` that an earlier attempt of this stage started; return
+        whether one ran."""
         stopped = False
         for record in (context.previous or {}).get("processes", []):
             if record.get("name") == name:
                 with contextlib.suppress(supervision.IdentityMismatch):
                     stopped |= units.stop(supervision.identity_from_record(record))  # type: ignore[arg-type]
-        # The unit name carries the run ID, so a unit of this name that no record names is
-        # one an earlier attempt of this run started before it recorded it.
+        # The container name carries the run ID, so a container of this name that no record
+        # names is one an earlier attempt of this run started before it recorded it.
         return units.discard(name) or stopped
 
     @staticmethod
@@ -1670,7 +1666,7 @@ class Deployment:
         if not url:
             raise ValueError(f"{role}: its role environment names no attestation URL")
         launch = self.launch(context, role)
-        unit = self._supervise(
+        started = self._supervise(
             context,
             host,
             f"sidecar-{_node(role)}",
@@ -1685,7 +1681,7 @@ class Deployment:
             environment,
             [(url, HEALTH_SECONDS)],
         )
-        identity = {"host": host.id, **unit.record()}
+        identity = {"host": host.id, **started.record()}
         return Outcome(
             {"sidecar_identity": identity}, ({"name": f"sidecar-{_node(role)}", **identity},)
         )
@@ -2033,8 +2029,8 @@ class Deployment:
         _private(context.directory / "lease-check.json", evidence)
 
     def witness_start(self, context: StageContext) -> Outcome:
-        """Start `narwhal-witness` on its host as a supervised unit, then check that both router
-        hosts read the lease through it with the control token."""
+        """Start `narwhal-witness` on its host as a supervised container, then check that both
+        router hosts read the lease through it with the control token."""
         routers = pair(self.env)
         host = self.owner("witness")
         env, remote_dir, package = self.package_of(context)
@@ -2049,7 +2045,7 @@ class Deployment:
             "--port",
             str(address.port),
         ]
-        unit = self._supervise(
+        started = self._supervise(
             context,
             host,
             "witness",
@@ -2078,7 +2074,7 @@ class Deployment:
             f"epoch {state['epoch']}"
             + (f" and grants nothing for {state['hold_s']:.0f}s" if state["hold_s"] > 0 else "")
         )
-        identity = {"host": host.id, **unit.record()}
+        identity = {"host": host.id, **started.record()}
         return Outcome({"witness_identity": identity}, ({"name": "witness", **identity},))
 
     def _check_skew(
@@ -2219,7 +2215,7 @@ class Deployment:
         ]
         if primary:
             argv.append("--first-start-primary")
-        unit = self._supervise(
+        started = self._supervise(
             context,
             host,
             "router",
@@ -2234,7 +2230,7 @@ class Deployment:
             {**state, "url": url, "lease": lease, "journal": journal},
         )
         self._measure(context, host, env, remote_dir, (url, peer), values)
-        identity = {"host": host.id, **unit.record()}
+        identity = {"host": host.id, **started.record()}
         return Outcome({"router_identity": identity}, ({"name": "router", **identity},))
 
     def _stop_other_lease_standby(
@@ -2263,7 +2259,8 @@ class Deployment:
             if process.get("name") == "router":
                 with contextlib.suppress(supervision.IdentityMismatch):
                     stopped |= units.stop(supervision.identity_from_record(process))  # type: ignore[arg-type]
-        # The unit name carries the run ID, so a loaded unit of the name is this run's standby.
+        # The container name carries the run ID, so a container of the name is this run's
+        # standby.
         if units.discard("router") or stopped:
             self.announce(
                 f"router-start: {standby.id}'s standby router runs on other lease options; "
@@ -2272,8 +2269,8 @@ class Deployment:
 
     @staticmethod
     def _router_stop_timeout(fleet: Path) -> int:
-        """The router unit's stop timeout: the drain its fleet file allows the requests in
-        flight, and the stop grace on top, so systemd never kills a router that is still
+        """The router container's stop timeout: the drain its fleet file allows the requests in
+        flight, and the stop grace on top, so Docker never kills a router that is still
         finishing a stream."""
         return supervision.stop_timeout(router_settings.drain_seconds(_json(fleet)))
 
@@ -2281,7 +2278,7 @@ class Deployment:
         self,
         context: StageContext,
         host: Host,
-        units: supervision.SystemdUnits,
+        units: supervision.Containers,
         values: Settings,
         url: str,
     ) -> Outcome:
@@ -2312,7 +2309,7 @@ class Deployment:
             "--deployment-status",
             "{root}/" + deployment_status.HOST_PATH,
         ]
-        unit = self._supervise(
+        started = self._supervise(
             context,
             host,
             "router",
@@ -2327,7 +2324,7 @@ class Deployment:
             {**state, "url": url, "lease": None, "journal": journal},
         )
         self._measure(context, host, env, remote_dir, (url,), values)
-        identity = {"host": host.id, **unit.record()}
+        identity = {"host": host.id, **started.record()}
         return Outcome({"router_identity": identity}, ({"name": "router", **identity},))
 
     def _check_mount(
@@ -2488,7 +2485,7 @@ class Deployment:
         self,
         context: StageContext,
         host: Host,
-        units: supervision.SystemdUnits,
+        units: supervision.Containers,
         previous: Mapping[str, Any],
         state: Mapping[str, Any],
         url: str,
@@ -2496,7 +2493,7 @@ class Deployment:
         """Readmit restarted engines to a router that still runs on an unchanged fleet.
 
         Returns None when the router must start again: it stopped, the fleet changed, or its
-        unit runs with other router pair settings than the run's, such as another port, lease
+        container runs with other router pair settings than the run's, such as another port, lease
         or witness. A record from before the settings were kept counts as other settings. The
         stage's instances run one router host at a time, so the router that starts again
         drains and comes back before the next host's does. Only the router that controls the
@@ -3146,7 +3143,7 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
         units = self.supervisor(ssh, host, stage, self.run_id())
         identity = supervision.identity_from_record(recorded)
         if self.dry:
-            # The check writes evidence on the host, so a dry pass only reads the unit.
+            # The check writes evidence on the host, so a dry pass only reads the container.
             observation = units.check(identity)  # type: ignore[arg-type]
             if observation.state == "running":
                 return dict(recorded)
@@ -3156,19 +3153,21 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
         try:
             current = units.confirm(identity, lambda _: verify(ssh, host))  # type: ignore[arg-type]
         except supervision.NotRestarted as error:
-            # Nothing restarted: the message names the unit and its state, such as stopped.
+            # Nothing restarted: the message names the container and its state, such as
+            # stopped.
             self.announce(f"{stage}: {error}")
             return None
         except (supervision.SupervisionError, RemoteError, RemoteTimeout, OSError) as error:
             # A restart that fails its check is not this stage's process any more.
-            self.announce(f"{stage}: the restarted {recorded.get('unit', 'unit')} failed: {error}")
+            name = recorded.get("container", "container")
+            self.announce(f"{stage}: the restarted {name} failed: {error}")
             return None
         if current == identity:
             return dict(recorded)
         return Refreshed({"host": host.id, **current.record()})
 
     def sidecar_running(self, instance: str, recorded: Any) -> Any:
-        """The sidecar's unit, after `verify` passes again for a unit systemd restarted."""
+        """The sidecar's container, after `verify` passes again for one Docker restarted."""
         _, remote_dir, _ = self.recorded_package()
         entry = self._recorded_entry("engine-prepare", instance)
         launch = shlex.quote(entry["products"]["launch"]["directory"])
@@ -3186,7 +3185,7 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
         return self._confirmed(recorded, "sidecar-start", verify)
 
     def router_running(self, instance: str, recorded: Any) -> Any:
-        """The router's unit, after `/health` answers again for a unit systemd restarted."""
+        """The router's container, after `/health` answers again for one Docker restarted."""
         url = self.router_url(instance)
         _, remote_dir, _ = self.recorded_package()
         return self._confirmed(
@@ -3203,7 +3202,7 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
         )
 
     def witness_running(self, instance: str, recorded: Any) -> Any:
-        """The witness's unit, after `/health` answers again for a unit systemd restarted."""
+        """The witness's container, after `/health` answers again for one Docker restarted."""
         url = pair(self.env).witness_url
         _, remote_dir, _ = self.recorded_package()
         return self._confirmed(
@@ -3376,7 +3375,8 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
                         try:
                             ran = units.stop(identity)  # type: ignore[arg-type]
                         except supervision.IdentityMismatch:
-                            # Another start owns the unit now; it is not this run's to stop.
+                            # Another start owns the container now; it is not this run's to
+                            # stop.
                             ran = False
                         stopped.append({"name": process["name"], "host": host.id, "stopped": ran})
             engines: dict[str, dict[str, Any]] = {}

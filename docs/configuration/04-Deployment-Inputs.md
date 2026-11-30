@@ -319,7 +319,7 @@ Narwhal sets these itself, in the role environments, the units and containers it
 | `NARWHAL_HOSTS`, `NARWHAL_LAUNCH_CONFIG`, `NARWHAL_FLEET` | `run` points them at each stage's generated files. The subcommands run alone find those files under `--config`, as in [Deployment inputs and generated artifacts](#deployment-inputs-and-generated-artifacts) |
 | `NARWHAL_DEPLOYMENT_REVISION`, `NARWHAL_ENGINE_LAUNCH_CONFIG`, `NARWHAL_ENGINE_API_KEY`, `NARWHAL_CACHE_CAPTURE_HOOK`, `NARWHAL_CACHE_CAPTURE_HOOK_SHA256`, `NARWHAL_TRANSFER_MEASURE_TOOL`, `NARWHAL_TRANSFER_MEASURE_SHA256` | `images`, in each role environment, as [Generated host-side files](#generated-host-side-files) lists |
 | `NARWHAL_DEPLOY` | Every SSH connection, set to `1` on the host |
-| `NARWHAL_SUPERVISOR_UNIT` | Each systemd unit, naming the unit whose restart count its process exports |
+| `NARWHAL_SUPERVISOR_CONTAINER` | Each supervised container, naming the container whose restart count its process exports |
 | `NARWHAL_SGLANG_API_KEY`, `NARWHAL_SGLANG_BOOTSTRAP_HOST`, `NARWHAL_SGLANG_BOOTSTRAP_PORT`, `NARWHAL_TRTLLM_API_KEY`, `NARWHAL_TRTLLM_TRANSFER_HOST`, `NARWHAL_TRTLLM_TRANSFER_PORT`, `NARWHAL_CACHE_PLAN`, `NARWHAL_CACHE_OUTPUT`, `NARWHAL_CAPTURE_CACHE` | The launcher, in the engine container, as [Engine endpoints and launch](05-Engine-Launch.md) describes |
 | `NARWHAL_POD_IP`, `NARWHAL_POD_NAME`, `NARWHAL_POD_UID`, `NARWHAL_NODE_NAME`, `NARWHAL_ROLE` | The engine pod's specification, from the pod's own fields |
 | `NARWHAL_GATE_KEEP` | A Kubernetes gate Job, for the directory that keeps its returned files |

@@ -6,7 +6,7 @@ description: Deploy a first Narwhal fleet on one SSH GPU host, starting from nar
 
 This page deploys two engines on one GPU host with two GPUs or more, each engine with half of them and its own ports, sending KV to each other over TCP, and one router on the same host. One router has no failover. [Deploying a fleet](../../Deploy.md) covers each stage, and the [NarwhalFleet reference](../NarwhalFleet.md) lists every field.
 
-Prepare the host as [Preparing SSH hosts](../Getting-Started.md#preparing-ssh-hosts) lists: Python, systemd lingering, Docker, the GPU driver and runtime, the engine image, the checkpoint and the run directory. The host needs at least two GPUs and must accept a key or the SSH agent, since `init` asks for no password. On the workstation, install the release and write the known-hosts file, as [Preparing the workstation](../Getting-Started.md#preparing-the-workstation) shows:
+Prepare the host as [Preparing SSH hosts](../Getting-Started.md#preparing-ssh-hosts) lists: Docker, the GPU driver and runtime, the engine image, the checkpoint and the run directory. The host needs at least two GPUs and must accept a key or the SSH agent, since `init` asks for no password. On the workstation, install the release and write the known-hosts file, as [Preparing the workstation](../Getting-Started.md#preparing-the-workstation) shows:
 
 ```bash
 python3 -m venv .venv && . .venv/bin/activate
@@ -53,7 +53,7 @@ Each value `init` could not derive holds `CHANGE-ME`, with a `Set:` comment abov
 narwhal deploy plan --fleet config/fleet.yaml --run runs/deploy/first-deploy --model models/<model>
 ```
 
-`plan` names each field that still holds `CHANGE-ME`, then each missing or malformed field, and exits 2 before it touches the host. It then logs in, checks the systemd user manager, lingering and Docker Compose, and prints each stage and why `run` would run it. `--model` names a copy of the model's directory, or its `config.json`, on the workstation, not the path on the host that `init` read: copy `config.json` from the host to `models/<model>/` first. With it, `plan` first [estimates the first-token budget](../06-Profile-and-Preflight.md#estimating-the-budget-before-the-run) and exits 1 when it cannot fit `spec.slo.ttftS`.
+`plan` names each field that still holds `CHANGE-ME`, then each missing or malformed field, and exits 2 before it touches the host. It then logs in, checks that the SSH user reaches a rootful Docker daemon, and prints each stage and why `run` would run it. `--model` names a copy of the model's directory, or its `config.json`, on the workstation, not the path on the host that `init` read: copy `config.json` from the host to `models/<model>/` first. With it, `plan` first [estimates the first-token budget](../06-Profile-and-Preflight.md#estimating-the-budget-before-the-run) and exits 1 when it cannot fit `spec.slo.ttftS`.
 
 ## Running and following the fleet
 
