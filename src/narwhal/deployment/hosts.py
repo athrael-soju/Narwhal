@@ -698,6 +698,18 @@ class _Attempt:
     fed: list[BaseException]
 
 
+# Hears each host command as it starts, by host ID and the heading its log gets, such as
+# `engine-start: remove the earlier engine container`, for a view that shows what a run is
+# doing. None while nothing watches.
+_watcher: Callable[[str, str], None] | None = None
+
+
+def watch(watcher: Callable[[str, str], None] | None) -> None:
+    """Have `watcher` hear each host command as it starts; None stops it."""
+    global _watcher
+    _watcher = watcher
+
+
 class SSH:
     """OpenSSH access that accepts only host keys from the supplied known-hosts file."""
 
@@ -796,6 +808,8 @@ class SSH:
                 os.close(pipe)
 
     def _record(self, host: Host, heading: str) -> IO[str]:
+        if (watcher := _watcher) is not None:
+            watcher(host.id, heading)
         fd = os.open(self.log(host), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
         log = os.fdopen(fd, "w")
         log.write(f"\n[{heading}]\n")

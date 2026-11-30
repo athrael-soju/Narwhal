@@ -705,8 +705,7 @@ class DeployTests(unittest.TestCase):
         self.assertEqual(code, 3, result)
         live = {check["key"]: check["state"] for check in result["data"]["live"]}
         self.assertEqual(live["router_identity[node-1]"], "gone")
-        container = unit.split(":", 1)[1]
-        self.assertIn(f"router-start: no container {container} exists", self.stderr.getvalue())
+        self.assertIn(f"router-start: {deploy.GONE}", self.stderr.getvalue())
         self.assertNotIn("the restarted", self.stderr.getvalue())
 
     def test_a_checked_restart_moves_the_process_record_down_stops(self):

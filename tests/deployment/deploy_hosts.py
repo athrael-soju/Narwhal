@@ -929,9 +929,11 @@ class _SSH:
             if host.id in fleet.uninspectable:
                 cause = ": could not select device driver with capabilities: [[gpu]]"
                 raise RemoteError(host.id, stage, operation, self.log(host), cause)
-            # A host no test describes has one GPU and the fleet's fabric interface.
+            # A host no test describes has a GPU for each engine it runs, as the stubbed
+            # `discover` reports one for each role, and the fleet's fabric interface.
             number = int(host.id.rsplit("-", 1)[1])
-            default = inspection(1, f"198.51.100.{number}", "fabric0")
+            engines = sum(role.startswith("engine-") for role in host.roles)
+            default = inspection(max(1, engines), f"198.51.100.{number}", "fabric0")
             return json.dumps(fleet.inspected.get(host.id, default))
         if operation == "read the installed fleet":
             assert fleet.package_dir is not None
@@ -1205,7 +1207,7 @@ class _Units(Supervisor[DockerContainer]):
     def check(self, recorded: DockerContainer) -> Observation[DockerContainer]:
         unit = self._key(recorded)
         if unit not in self.fleet.units:
-            return Observation("stopped", f"no container {recorded.container} exists")
+            return Observation("stopped", f"no container {recorded.container} exists", gone=True)
         container_id, started_at, _ = self.fleet.units[unit]
         if container_id != recorded.container_id:
             return Observation("mismatch", "another start")

@@ -176,9 +176,9 @@ narwhal deploy plan
 narwhal deploy run
 ```
 
-`run` prints each stage instance as it starts and passes, from `access` to `monitoring`, through the seven gates of [Deploying a fleet](../Deploy.md#deployment-sequence). The first run takes as long as hashing the checkpoint, starting the engines, measuring the fabric, profiling and calibrating, which can be hours. Keep other traffic off the engines until it ends.
+`run` takes the stages from `access` to `monitoring`, through the seven gates of [Deploying a fleet](../Deploy.md#deployment-sequence). In a terminal it shows them as [one table](../cli/Deploy.md#in-a-terminal) with a line for each gate and the stages of the gate that is running, and ends with the router's address and the commands that come next. Piped to a file, it prints a line as each stage instance starts and passes. The first run takes as long as hashing the checkpoint, starting the engines, measuring the fabric, profiling and calibrating, which can be hours. Keep other traffic off the engines until it ends.
 
-When a stage fails, `run` prints its cause, the link to the gate section that covers it and its evidence directory:
+When a stage fails, `run` prints its cause, the link to the gate section that covers it and its evidence directory. In a terminal the host log and the command that resumes follow them. Piped, the lines are:
 
 ```text
 narwhal: deploy run: engine-check[engine-1] failed: node-1: check the image and plan exited 1; inspect ...
@@ -194,7 +194,7 @@ Fix the cause and run the same command again. It resumes at the failed stage and
 narwhal deploy status
 ```
 
-`status` prints each stage's state, attempt and evidence directory, then checks every engine, sidecar, router, witness, HAProxy and monitoring container and fabric route the run recorded. It exits 1 while the last run stopped at a failed stage, and 3 when a recorded process or route is gone or changed. Run `run` again in either case.
+`status` prints each stage's state, with the failure and evidence directory of any that did not pass, then checks every engine, sidecar, router, witness, HAProxy and monitoring container and fabric route the run recorded. It exits 1 while the last run stopped at a failed stage, and 3 when a recorded process or route is gone or changed. Run `run` again in either case.
 
 Clients send requests to `spec.ssh.loadBalancer.url`, or to `spec.ssh.router.url` on a fleet with one router. The router and HAProxy listen on the addresses in those URLs, and Prometheus and Grafana on the primary router's host at `127.0.0.1:9090` and `127.0.0.1:3000` by default, so the workstation needs one tunnel for each address, as [Tunnelling router, Prometheus, and Grafana to the workstation](07-Serve-and-Measure.md#tunnelling-router-prometheus-and-grafana-to-the-workstation) shows. With those tunnels open, send a completion through the router:
 

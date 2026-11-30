@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import itertools
 import math
 import re
 import sys
@@ -23,6 +22,7 @@ from rich.progress_bar import ProgressBar
 from rich.table import Table
 from rich.text import Text
 
+from ..logo import SMALL, art
 from . import lifecycle
 from .ask import PHASES
 
@@ -43,19 +43,6 @@ TREND_FRAMES = 240
 TICKS = "▁▂▃▄▅▆▇█"
 ROLE_STYLES = {"prefill": "cyan", "decode": "magenta"}
 STATE_STYLES = {"live": "green", "draining": "yellow", "ejected": "red", "quarantined": "red"}
-# The Narwhal logo in quadrant blocks: each row's characters and, per character, whether it
-# belongs to the tusk (t) or the body (b).
-LOGO = (
-    (" ▗▖", " tt"),
-    ("  ▝▐▖▖      ▄▖", "  tttt      bb"),
-    ("     ▀▐▌▄▟▛▀▀▀▜█▄", "     ttttbbbbbbbb"),
-    ("       ▘▜█▄▖ █  ▀█▄▖", "       ttttt b  bbbb"),
-    ("   ▗▄    ▗▖      ▐██▙", "   bb    bb      bbbb"),
-    (" ▝███▌   ▟▌    ▗▖▟█▀▀▘", " bbbbb   bb    bbbbbbb"),
-    ("    ▜▙▄▝▀▀   ▄▟██▛▘", "    bbbbbb   bbbbbb"),
-    ("      ▀▀██████▛▀▘", "      bbbbbbbbbbb"),
-)
-LOGO_STYLES = {"t": "bright_cyan", "b": "bright_white"}
 _SAMPLE = re.compile(r"^(narwhal_[a-z_]+)(?:\{([^}]*)\})?\s+(\S+)$")
 _LABEL = re.compile(r'(\w+)="([^"]*)"')
 Fetch = Callable[[str], tuple[dict[str, Any], str]]
@@ -335,14 +322,7 @@ class HistoryHeading:
 
 
 def logo() -> Text:
-    art = Text(no_wrap=True)
-    for row, (characters, parts) in enumerate(LOGO):
-        if row:
-            art.append("\n")
-        # One span per run of tusk or body, so each colour is set once.
-        for part, run in itertools.groupby(zip(characters, parts, strict=True), lambda c: c[1]):
-            art.append("".join(character for character, _ in run), LOGO_STYLES.get(part, ""))
-    return art
+    return art(SMALL)
 
 
 def history_cells(roles: list[str | None]) -> list[tuple[str, str]]:

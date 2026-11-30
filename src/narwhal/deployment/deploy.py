@@ -20,6 +20,7 @@ import posixpath
 import re
 import shlex
 import sys
+import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -57,6 +58,7 @@ from . import (
     feasibility,
     images,
     model_fetch,
+    progress,
     release_manifest,
     remote,
     router_settings,
@@ -125,6 +127,9 @@ READMIT_SECONDS = 120
 READY_POLL_SECONDS = 2
 # The engine start keeps this much of its stage limit for the commands around the wait.
 START_MARGIN_SECONDS = 60
+# What a stage's live check says, once, when a container it started no longer exists, as after
+# `down`. The record's live fact and `plan` name each instance.
+GONE = "a container it started is gone"
 DOCS = "https://athrael-soju.github.io/Narwhal/"
 _LIST = re.compile(r"[1-9][0-9]*(?:,[1-9][0-9]*)*")
 _COMPLETION_PROMPT = "Return one sentence about narwhals."
@@ -825,6 +830,12 @@ class Deployment:
         self.dry = dry
         self._fabric: tuple[tuple[str, str], fabric.Fabric] | None = None
         self.announce: Callable[[str], None] = lambda line: print(line, flush=True)
+        # What the run reports as it goes: each attempt's lines through `announce`, unless
+        # the command shows the run another way.
+        self.reporter: progress.Reporter = progress.Reporter(lambda line: self.announce(line))
+        # The stages a line already said have a container gone, so each says it once.
+        self._gone: set[str] = set()
+        self._gone_lock = threading.Lock()
 
     # The runner and its inputs.
 
@@ -865,7 +876,7 @@ class Deployment:
             self.directory,
             target="ssh",
             revision=provenance.source_digest(),
-            actions={name: self._announced(name, action) for name, action in actions.items()},
+            actions=actions,
             topology=Topology(self),
             probes={
                 "staged_model": self.model_staged,
@@ -881,6 +892,7 @@ class Deployment:
             },
             fingerprint=host_fingerprints,
             concurrency=self.concurrency,
+            observer=self.reporter,
         )
 
     def _hosted(self, probe: Callable[[str, Any], Any]) -> Callable[[str, Any], Any]:
@@ -895,17 +907,6 @@ class Deployment:
             return probe(instance, recorded)
 
         return probed
-
-    def _announced(
-        self, name: str, action: Callable[[StageContext], Outcome | None]
-    ) -> Callable[[StageContext], Outcome | None]:
-        def announced(context: StageContext) -> Outcome | None:
-            self.announce(f"{key(name, context.instance)}: attempt {context.attempt}")
-            outcome = action(context)
-            self.announce(f"{key(name, context.instance)}: passed")
-            return outcome
-
-        return announced
 
     # Hosts, recorded outputs and the environment of later stages.
 
@@ -3059,9 +3060,16 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
         try:
             current = units.confirm(identity, lambda _: verify(ssh, host))  # type: ignore[arg-type]
         except supervision.NotRestarted as error:
-            # Nothing restarted: the message names the container and its state, such as
-            # stopped.
-            self.announce(f"{stage}: {error}")
+            # Nothing restarted. A container that is gone, as `down` leaves it, is said once
+            # for its stage; any other state names the container, such as one that exited.
+            if not error.gone:
+                self.announce(f"{stage}: {error}")
+                return None
+            with self._gone_lock:
+                first = stage not in self._gone
+                self._gone.add(stage)
+            if first:
+                self.announce(f"{stage}: {GONE}")
             return None
         except (supervision.SupervisionError, RemoteError, RemoteTimeout, OSError) as error:
             # A restart that fails its check is not this stage's process any more.
@@ -3260,6 +3268,7 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
                 if removed:
                     process["removed"] = sorted(names[cid] for _, cid in removed if cid in names)
                 stopped.append(process)
+                self.reporter.stopped("monitoring", host.id)
             for entry in entries.values():
                 if entry["stage"] != "load-balancer":
                     continue
@@ -3278,6 +3287,7 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
                             }
                             break
                     stopped.append(found)
+                    self.reporter.stopped(found["name"], found["host"])
             for stage in ("router-start", "witness-start", "sidecar-start"):
                 for entry in entries.values():
                     if entry["stage"] != stage:
@@ -3297,6 +3307,7 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
                                 found = {"name": process["name"], "host": host.id, "stopped": True}
                                 break
                         stopped.append(found)
+                        self.reporter.stopped(found["name"], found["host"])
             self._down_unrecorded(ssh, record, stopped)
             engines: dict[str, dict[str, Any]] = {}
             for entry in entries.values():
@@ -3314,6 +3325,7 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
                             }
                             break
                     engines[process["name"]] = found
+                    self.reporter.stopped(found["name"], found["host"])
             prepared = any(entry["stage"] == "engine-prepare" for entry in entries.values())
             remote_dir = images.remote_dir(record["run_id"])
             for role in self.engines() if prepared else ():
