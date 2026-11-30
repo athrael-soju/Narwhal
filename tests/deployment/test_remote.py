@@ -361,6 +361,22 @@ class RealRouter:
             )
         assert response.status_code == 200, response.text
 
+    def drain_wave(self):
+        engines = sorted(httpx.get(self.base + "/narwhal/lifecycle", timeout=10).json()["engines"])
+        with patch.object(
+            serving_app,
+            "capture_process_identities",
+            new=AsyncMock(return_value=(dict.fromkeys(engines, 100.0), {})),
+        ):
+            response = httpx.post(
+                self.base + "/narwhal/lifecycle/drain",
+                json={"wave": True},
+                headers=CONTROL_HEADERS,
+                timeout=10,
+            )
+        assert response.status_code == 200, response.text
+        return engines
+
 
 class ReadmissionTests(unittest.TestCase):
     def setUp(self):
@@ -406,6 +422,25 @@ class ReadmissionTests(unittest.TestCase):
         self.assertIn("the router refused to readmit e0 with HTTP 409", err)
         self.assertIn("readmission validation failed; fabric produce to e3 failed", err)
         self.assertEqual(json.loads(files["readmission.json"])["requests"][0]["status"], 409)
+
+    def test_a_held_wave_the_run_restarted_whole_returns_as_one_set(self):
+        engines = self.router.drain_wave()
+        code, files, err, validate = self.readmit(*(f"{iid}=100.0" for iid in engines))
+        self.assertEqual(code, 0, err)
+        # One readmission for the whole wave.
+        self.assertEqual([call.args[1] for call in validate.call_args_list], [engines])
+        record = json.loads(files["readmission.json"])
+        self.assertEqual([(r["wave"], r["status"]) for r in record["requests"]], [(engines, 200)])
+        after = record["lifecycle_after"]
+        self.assertFalse(after["wave"]["active"])
+        self.assertTrue(all(after["engines"][iid]["state"] == "active" for iid in engines))
+
+    def test_a_held_wave_waits_for_every_member_to_restart(self):
+        first, *others = self.router.drain_wave()
+        code, _, err, validate = self.readmit(*(f"{iid}=100.0" for iid in others))
+        self.assertEqual(code, 1)
+        self.assertIn(f"whose members {first} this run did not restart", err)
+        validate.assert_not_awaited()
 
     def test_an_engine_the_router_has_not_seen_restart_is_not_counted_back(self):
         # Without a drain the router reports the engine active until its liveness sweep sees

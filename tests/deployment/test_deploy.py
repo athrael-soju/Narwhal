@@ -387,12 +387,15 @@ class DeployTests(unittest.TestCase):
                 ),
             },
         )
-        # Only the router that holds the lease readmits, with the control token from its role
-        # file rather than its command line.
-        self.assertEqual(self.fleet.readmitted, [["n2"]])
-        [script] = self.fleet.readmissions
-        self.assertIn(". ./runs/deployment/.env.router && ", script)
-        self.assertNotIn(CONTROL_TOKEN, script)
+        # Each host's instance readmits to the router that holds the lease, with the control
+        # token from its role file rather than its command line; the second finds it serving.
+        self.assertEqual(self.fleet.readmitted, [["n2"], ["n2"]])
+        first, second = self.fleet.readmissions
+        self.assertIn(". ./runs/deployment/.env.router && ", first)
+        self.assertIn(". ./runs/deployment/.env.standby-router && ", second)
+        for script in (first, second):
+            self.assertIn("http://10.0.0.1:8000", script)
+            self.assertNotIn(CONTROL_TOKEN, script)
         self.assertEqual(self.fleet.calls["start router"], 2)
         # The readmission measured the overhead on the router that controls the fleet again.
         self.assertEqual(self.fleet.calls["measure the router overhead"], 4)
@@ -400,6 +403,20 @@ class DeployTests(unittest.TestCase):
         # Each measurement warms the router up, then judges the median of five rounds.
         self.assertTrue(all("--rounds 5 --warmup 16" in s for s in self.fleet.measured))
         self.assertEqual(self.fleet.calls["start sidecar-2"], 2)
+
+    def test_the_standbys_instance_readmits_through_the_router_that_controls_the_fleet(self):
+        # node-2's router took the lease over. node-1's instance runs first, and its check
+        # needs the restarted engines serving, as a held whole wave is not until readmitted.
+        self.deploy("run")
+        self.fleet.active_router = "node-2"
+        del self.fleet.containers["engine-2"]
+        code, result = self.deploy("run")
+        self.assertEqual(code, 0, result)
+        first, second = self.fleet.readmissions
+        self.assertIn(". ./runs/deployment/.env.router && ", first)
+        self.assertTrue(all("http://10.0.0.2:8000" in s for s in (first, second)))
+        self.assertEqual(self.fleet.readmitted, [["n2"], ["n2"]])
+        self.assertIn("router-start: readmitting n2 through 10.0.0.2:8000", self.stderr.getvalue())
 
     def test_an_engine_restart_with_the_same_cache_geometry_keeps_the_groups_and_fabric(self):
         self.deploy("run")
