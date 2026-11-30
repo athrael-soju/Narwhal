@@ -1077,6 +1077,40 @@ class DeployTests(unittest.TestCase):
         messages = [error["message"] for error in result["errors"]]
         self.assertIn("set spec.slo.ttftS to a positive number", messages)
 
+    def test_plan_refuses_a_grafana_bind_address_that_carries_a_port(self):
+        # Grafana always listens on port 3000; a port here once passed plan and failed only
+        # in the monitoring stage, at the end of the run.
+        for address in ("127.0.0.1:13000", "[::1]:13000", "grafana.example:3000"):
+            with self.subTest(address=address):
+                os.environ["NARWHAL_GRAFANA_BIND_ADDRESS"] = address
+                code, result = self.deploy("plan")
+                self.assertEqual((code, result["status"]), (2, "invalid_input"), result)
+                [message] = [error["message"] for error in result["errors"]]
+                self.assertEqual(
+                    message,
+                    f"spec.ssh.monitoring.grafanaBindAddress {address!r} carries a port; give "
+                    "the address alone, since Grafana always listens on port 3000",
+                )
+                self.assertEqual(sum(self.fleet.calls.values()), 0)
+                self.assertFalse(self.run.exists())
+        for address in ("192.0.2.10", "0.0.0.0", "::", "[::1]", "localhost"):
+            with self.subTest(address=address):
+                os.environ["NARWHAL_GRAFANA_BIND_ADDRESS"] = address
+                code, result = self.deploy("plan")
+                self.assertEqual(code, 0, result)
+
+    def test_plan_refuses_a_prometheus_listen_address_without_a_port(self):
+        os.environ["NARWHAL_PROMETHEUS_LISTEN_ADDRESS"] = "127.0.0.1"
+        code, result = self.deploy("plan")
+        self.assertEqual((code, result["status"]), (2, "invalid_input"), result)
+        self.assertEqual(
+            [error["message"] for error in result["errors"]],
+            [
+                "spec.ssh.monitoring.prometheusListenAddress: Prometheus listener requires "
+                "address:port, got '127.0.0.1'"
+            ],
+        )
+
     def test_plan_decides_each_stage_without_running_one(self):
         code, result = self.deploy("plan")
         self.assertEqual(code, 0, result)

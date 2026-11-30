@@ -34,6 +34,8 @@ from ..observability.stack.make_targets import FLEET_NAME, alertmanager_origin
 from ..observability.stack.start.services import (
     DEFAULT_GRAFANA_BIND_ADDRESS,
     DEFAULT_PROMETHEUS_LISTEN_ADDRESS,
+    StartupError,
+    grafana_bind_host,
     parse_prometheus_listener,
 )
 from ..profiling.calibration import MIN_SAMPLES_PER_GROUP
@@ -570,6 +572,17 @@ def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> di
             alertmanager_origin(env["NARWHAL_ALERTMANAGER_URL"])
         except ValueError as error:
             problems.append(str(error))
+    # The monitoring stage starts the stack with these listeners, at the end of the run.
+    if "NARWHAL_GRAFANA_BIND_ADDRESS" in env:
+        try:
+            grafana_bind_host(env["NARWHAL_GRAFANA_BIND_ADDRESS"])
+        except StartupError as error:
+            problems.append(str(error))
+    if "NARWHAL_PROMETHEUS_LISTEN_ADDRESS" in env:
+        try:
+            parse_prometheus_listener(env["NARWHAL_PROMETHEUS_LISTEN_ADDRESS"])
+        except StartupError as error:
+            problems.append(f"NARWHAL_PROMETHEUS_LISTEN_ADDRESS: {error}")
     problems.extend(router_settings.problems(env))
     if problems:
         raise InputError(list(dict.fromkeys(problems)))

@@ -107,16 +107,33 @@ DEFAULT_PROMETHEUS_LISTEN_ADDRESS = "127.0.0.1:9090"
 DEFAULT_GRAFANA_BIND_ADDRESS = "127.0.0.1"
 
 
+def grafana_bind_host(value: str) -> str:
+    """The host Grafana listens on, from an address with no port: a name, an IPv4 address, or
+    an IPv6 address, bare or in brackets. Grafana always listens on `GRAFANA_PORT`, so an
+    address that carries a port is refused rather than left for Grafana to reject."""
+    raw = value.strip()
+    if not raw:
+        raise StartupError("NARWHAL_GRAFANA_BIND_ADDRESS requires an address")
+    if raw.startswith("[") and raw.endswith("]"):
+        return raw[1:-1]
+    # One colon is `host:port`, and a bracketed address followed by `:` carries a port too;
+    # a bare IPv6 address has two or more.
+    if raw.startswith("[") or raw.count(":") == 1:
+        raise StartupError(
+            f"NARWHAL_GRAFANA_BIND_ADDRESS {value!r} carries a port; give the address alone, "
+            f"since Grafana always listens on port {GRAFANA_PORT}"
+        )
+    return raw
+
+
 def configured_services(env: Mapping[str, str]) -> tuple[Service, Service]:
     """Build the pinned service contracts from operator-selected listeners."""
     prometheus = parse_prometheus_listener(
         env.get("NARWHAL_PROMETHEUS_LISTEN_ADDRESS", DEFAULT_PROMETHEUS_LISTEN_ADDRESS)
     )
-    grafana_host = env.get("NARWHAL_GRAFANA_BIND_ADDRESS", DEFAULT_GRAFANA_BIND_ADDRESS).strip()
-    if not grafana_host:
-        raise StartupError("NARWHAL_GRAFANA_BIND_ADDRESS requires an address")
-    if grafana_host.startswith("[") and grafana_host.endswith("]"):
-        grafana_host = grafana_host[1:-1]
+    grafana_host = grafana_bind_host(
+        env.get("NARWHAL_GRAFANA_BIND_ADDRESS", DEFAULT_GRAFANA_BIND_ADDRESS)
+    )
     return (
         Service(
             "prometheus",

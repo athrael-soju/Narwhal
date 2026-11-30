@@ -396,8 +396,8 @@ Target names which target reads a field: SSH hosts, Kubernetes, or both. A field
 | `spec.ssh.monitoring` | object | SSH |  | The monitoring stack on the primary router's host. Default `{}`. |
 | `spec.ssh.monitoring.fleetName` | string | SSH |  | The fleet label of every series. At most 63 characters. Default `default`. |
 | `spec.ssh.monitoring.alertmanagerUrl` | string | SSH |  | The Alertmanager Prometheus sends alerts to, http(s)://HOST:PORT with an optional path. Without one, alerts show only on the Prometheus alerts page. At most 512 characters. |
-| `spec.ssh.monitoring.grafanaBindAddress` | string | SSH |  | The address Grafana listens on. At most 64 characters. |
-| `spec.ssh.monitoring.prometheusListenAddress` | string | SSH |  | The address Prometheus listens on, which the capacity trial queries. At most 64 characters. |
+| `spec.ssh.monitoring.grafanaBindAddress` | string | SSH |  | The address Grafana listens on, without a port: Grafana always listens on port 3000. At most 64 characters. |
+| `spec.ssh.monitoring.prometheusListenAddress` | string | SSH |  | The address and port Prometheus listens on, ADDRESS:PORT, which the capacity trial queries. At most 64 characters. |
 | `spec.ssh.monitoring.targetsUrl` | string | SSH |  | The router whose targets make observe scrapes. At most 256 characters. |
 | `spec.until` | string | Kubernetes |  | The last stage to run; every stage by default. One of `access`, `model`, `discover`, `engine-prepare`, `install`, `engine-start`, `engine-check`, `cache-capture`, `transfer-measure`, `cache-groups`, `fabric-budget`, `fabric-edge`, `attest-capture`, `sidecar-start`, `sidecar-verify`, `finalize-fleet`, `profile`, `calibrate`, `fleet-limits`, `preflight`, `router-start`. |
 | `spec.stopped` | boolean | Kubernetes |  | Stop the routers, HAProxy, engines and Jobs, keeping the volumes. Default `false`. |
