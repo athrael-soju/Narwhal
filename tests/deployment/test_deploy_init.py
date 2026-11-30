@@ -95,6 +95,9 @@ class ModelTests(unittest.TestCase):
         self.assertEqual(context, 4096)
         self.assertEqual(deploy_init.fitting(deploy_init.PREFILL_LENS, context), [1024, 1300, 2300])
 
+    def test_a_context_below_every_starting_length_takes_half_of_it(self):
+        self.assertEqual(deploy_init.fitting(deploy_init.PREFILL_LENS, 1024), [512])
+
     def test_without_a_model_config_the_launch_cap_is_the_context(self):
         context, _ = deploy_init.context_length(None, "", "ucx_rdma")
         self.assertEqual(context, 16384)

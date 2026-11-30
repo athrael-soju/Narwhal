@@ -364,6 +364,21 @@ def planned_topology(
     return discovery.derive_topology(env, hosts, cast(SSH, shell))
 
 
+def refused_images(
+    env: Mapping[str, str], hosts: Sequence[Host], manifest: release_manifest.Manifest | None
+) -> dict[str, str]:
+    """What the `images` stage refuses of the release's images on each host, by host ID."""
+    found: dict[str, str] = {}
+    if manifest is None:
+        return found
+    for host in hosts:
+        try:
+            images.wanted(host, env, manifest)
+        except ValueError as error:
+            found[host.id] = str(error)
+    return found
+
+
 def pulled_engine_images(
     env: Mapping[str, str], hosts: Sequence[Host], manifest: release_manifest.Manifest | None
 ) -> dict[str, tuple[str, ...] | None]:

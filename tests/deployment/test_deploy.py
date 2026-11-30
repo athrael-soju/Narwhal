@@ -1246,6 +1246,20 @@ class DeployTests(unittest.TestCase):
         self.assertEqual((code, result["status"]), (1, "failed_gate"))
         self.assertIn("node-1: no docker", [error["message"] for error in result["errors"]])
 
+    def test_plan_names_a_monitoring_image_this_build_does_not_run(self):
+        manifest = self.fleet.release
+        other = dataclasses.replace(
+            manifest.images["prometheus"], reference="prom/prometheus@sha256:" + "d" * 64
+        )
+        self.fleet.release = deploy.release_manifest.Manifest(
+            manifest.version, {**manifest.images, "prometheus": other}
+        )
+        code, result = self.deploy("plan")
+        self.assertEqual((code, result["status"]), (1, "failed_gate"))
+        [message] = [error["message"] for error in result["errors"]]
+        self.assertIn("node-1: release", message)
+        self.assertIn("pins prometheus", message)
+
     def test_plan_names_what_holds_a_port_the_fleet_listens_on(self):
         # An older monitoring stack holds Grafana's and Prometheus's ports on the primary
         # router's host; once passed plan and failed only in the monitoring stage.

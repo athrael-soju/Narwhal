@@ -1376,6 +1376,12 @@ class InventoryTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "combine roles"):
                 load_hosts(inventory, self.env)
 
+    def test_a_host_id_may_start_with_a_digit_as_a_fleet_s_host_name_may(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.entries[1]["id"] = "4090-1"
+            hosts = load_hosts(self.inventory(folder), self.env)
+            self.assertEqual([host.id for host in hosts], ["node-1", "4090-1"])
+
     def test_duplicate_roles_and_missing_credentials_fail_locally(self):
         with tempfile.TemporaryDirectory() as folder:
             path = self.inventory(folder)

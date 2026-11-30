@@ -1243,15 +1243,21 @@ def _host_checks(
         hosts = discovery.derive_hosts(env)
         ports = listen_ports.wanted(env, hosts)
         own = listen_ports.recorded_in(args.run.resolve())
-        pulled = stage_run.pulled_engine_images(env, hosts, getattr(args, "release_loaded", None))
+        release = getattr(args, "release_loaded", None)
+        pulled = stage_run.pulled_engine_images(env, hosts, release)
+        for name, problem in stage_run.refused_images(env, hosts, release).items():
+            problems[name] = [fleet_spec.terms(problem)]
         usable = True
         for host in hosts:
             asks = listen_ports.asked(env, host, ports[host.id], pulled[host.id])
             checked = listen_ports.inspect_host(
                 ssh, host, ports[host.id], own.get(host.id, {}), asks
             )
-            if checked.problems:
-                problems[host.id] = [fleet_spec.terms(problem) for problem in checked.problems]
+            problems.setdefault(host.id, []).extend(
+                fleet_spec.terms(problem) for problem in checked.problems
+            )
+            if not problems[host.id]:
+                del problems[host.id]
             if not checked.docker and any(role.startswith("engine-") for role in host.roles):
                 usable = False
         if config is None:

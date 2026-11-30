@@ -191,7 +191,8 @@ def calibration_lengths(context: int, shortfall: int = 0) -> list[int]:
 
 
 def fitting(lengths: Sequence[int], context: int) -> list[int]:
-    return [length for length in lengths if length < context]
+    """The lengths below `context`, or half of it where none is."""
+    return [length for length in lengths if length < context] or [max(1, context // 2)]
 
 
 # The release.
@@ -935,8 +936,10 @@ def _run_settings(tree: _Tree, derived: Derivation) -> None:
     tree.put(("slo", "routerOverheadS"), "0.05", STARTING + "; router-start measures it")
     tree.put(("firstTokenMarginS",), "0.1", STARTING)
     lengths = f"the documented starting lengths below the context of {context} tokens"
-    tree.put(("profiling", "prefillLens"), fitting(PREFILL_LENS, context), lengths)
-    tree.put(("profiling", "decodeInputLens"), fitting(DECODE_INPUT_LENS, context), lengths)
+    half = f"half the context of {context} tokens, which no documented starting length is below"
+    for name, starting in (("prefillLens", PREFILL_LENS), ("decodeInputLens", DECODE_INPUT_LENS)):
+        note = lengths if min(starting) < context else half
+        tree.put(("profiling", name), fitting(starting, context), note)
     tree.put(("profiling", "warmupRequests"), 2, STARTING)
     backend = engine_backend(derived.backend)
     live = (

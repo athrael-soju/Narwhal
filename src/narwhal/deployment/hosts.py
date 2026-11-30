@@ -140,7 +140,7 @@ def load_hosts(path: Path, env: Mapping[str, str]) -> list[Host]:
     roles: set[str] = set()
     for entry in json.loads(path.read_text())["hosts"]:
         host = Host(entry["id"], entry["ssh_env"], entry.get("password_env"), tuple(entry["roles"]))
-        if not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", host.id) or host.id in ids:
+        if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", host.id) or host.id in ids:
             raise ValueError("Inventory host IDs must be unique lowercase names")
         if not host.roles:
             raise ValueError(f"{host.id}: assign at least one role")
