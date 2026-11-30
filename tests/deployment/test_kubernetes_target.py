@@ -4063,12 +4063,25 @@ class InterfaceProbeTests(unittest.TestCase):
     IMAGE = "registry.example/fabric@sha256:" + "a" * 64
 
     def run_probe(
-        self, tools: Mapping[str, str | None], hca_ports: tuple[str, ...] = ()
+        self,
+        tools: Mapping[str, str | None],
+        hca_ports: tuple[str, ...] = (),
+        counters: Mapping[str, str] | None = None,
     ) -> subprocess.CompletedProcess[str]:
         """Run the interface probe with only `tools` on the PATH: each a script's body, or
-        None for the system's own tool."""
+        None for the system's own tool. The probe reads a sysfs of its own in place of this
+        host's, whose HCAs vary from host to host: one with each `<hca>:<port>` of `counters`
+        and its transmit counter."""
         with tempfile.TemporaryDirectory() as folder:
-            bin_dir = Path(folder)
+            bin_dir = Path(folder) / "bin"
+            bin_dir.mkdir()
+            sysfs = Path(folder) / "infiniband"
+            sysfs.mkdir()
+            for entry, reading in (counters or {}).items():
+                device, _, port = entry.partition(":")
+                counter = sysfs / device / "ports" / port / "counters" / "port_xmit_data"
+                counter.parent.mkdir(parents=True)
+                counter.write_text(f"{reading}\n")
             for name, body in tools.items():
                 path = bin_dir / name
                 if body is None:
@@ -4079,6 +4092,8 @@ class InterfaceProbeTests(unittest.TestCase):
                     path.write_text("#!/bin/sh\n" + body)
                     path.chmod(stat.S_IRWXU)
             script = kubernetes_target.interface_script(self.IMAGE, hca_ports)
+            self.assertIn(f"{fabric.INFINIBAND}/", script)
+            script = script.replace(f"{fabric.INFINIBAND}/", f"{sysfs}/")
             return subprocess.run(
                 ["/bin/sh", "-c", "set -eu\n" + script],
                 env={"PATH": str(bin_dir)},
@@ -4113,15 +4128,22 @@ class InterfaceProbeTests(unittest.TestCase):
     def test_the_probe_reads_each_hca_counter_or_says_why_it_cannot(self):
         # The probe runs on the node's host network, where the node's counters are; one that
         # is missing, as on a node that runs as a container, is reported and does not stop it.
+        ports = ("narwhal-test-hca0:1", "narwhal-test-hca:1")
+        self.assertIn(
+            "/sys/class/infiniband/narwhal-test-hca/ports/1/counters/port_xmit_data",
+            kubernetes_target.interface_script(self.IMAGE, ports),
+        )
         ran = self.run_probe(
-            {"tr": None, "cat": None, "ip": "echo '[]'\n"}, ("narwhal-test-hca:1",)
+            {"tr": None, "cat": None, "ip": "echo '[]'\n"},
+            ports,
+            counters={"narwhal-test-hca0:1": "123"},
         )
         self.assertEqual(ran.returncode, 0, ran.stderr)
         found = kubernetes_target.hca_readings(ran.stdout)
-        self.assertEqual(list(found), ["narwhal-test-hca:1"])
+        self.assertEqual(list(found), list(ports))
+        self.assertIsNone(found["narwhal-test-hca0:1"])
         self.assertIn(
-            "/sys/class/infiniband/narwhal-test-hca/ports/1/counters/port_xmit_data",
-            found["narwhal-test-hca:1"],
+            "/narwhal-test-hca/ports/1/counters/port_xmit_data", found["narwhal-test-hca:1"] or ""
         )
         self.assertEqual(
             kubernetes_target.hca_readings("narwhal-hca mlx5_0:1 123\n"), {"mlx5_0:1": None}
