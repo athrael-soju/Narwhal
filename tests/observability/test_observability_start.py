@@ -1026,35 +1026,101 @@ class ReadinessTests(unittest.TestCase):
             ["narwhal-observability-blue"] * 3 + ["narwhal-observability-green"] * 3,
         )
 
-    def test_retire_removes_only_other_projects_that_ran_from_this_state_directory(self) -> None:
-        commands: list[list[str]] = []
-        listed = "old1 observability\nold2 narwhal-observability-renamed\nown1 {own}\n"
+    @staticmethod
+    def _docker(containers: dict[str, dict[str, str]], commands: list[list[str]]) -> Callable:
+        """Return a runner that answers `docker ps` from the containers' labels as Docker does."""
 
         def runner(command: list[str], **kwargs: object) -> CompletedProcess[str]:
             commands.append(command)
-            if command[:2] == ["docker", "ps"]:
-                return CompletedProcess(command, 0, listed.format(own=stack.project), "")
-            return CompletedProcess(command, 0, "", "")
+            if command[:2] != ["docker", "ps"]:
+                return CompletedProcess(command, 0, "", "")
+            wanted = [
+                command[index + 1].removeprefix("label=").partition("=")
+                for index, word in enumerate(command)
+                if word == "--filter"
+            ]
+            template = command[command.index("--format") + 1]
+            lines = []
+            for cid, labels in containers.items():
+                if all(
+                    key in labels and (not sep or labels[key] == value)
+                    for key, sep, value in wanted
+                ):
+                    line = template.replace("{{.ID}}", cid)
+                    line = re.sub(
+                        r'\{\{\.Label "([^"]+)"\}\}',
+                        lambda match, labels=labels: labels.get(match.group(1), ""),
+                        line,
+                    )
+                    lines.append(line + "\n")
+            return CompletedProcess(command, 0, "".join(lines), "")
 
-        stack = observe_stack.ComposeStack(runner, {}, self._token(), fleet="blue")
+        return runner
+
+    @staticmethod
+    def _labels(project: str, working_dir: str) -> dict[str, str]:
+        return {
+            "com.docker.compose.project": project,
+            "com.docker.compose.project.working_dir": working_dir,
+            "com.docker.compose.project.config_files": f"{working_dir}/compose.yml",
+            "com.docker.compose.service": "prometheus",
+        }
+
+    def test_retire_removes_other_projects_that_ran_from_this_state_directory(self) -> None:
+        commands: list[list[str]] = []
+        state = str(observe_stack.STATE.resolve())
+        stack_project = observe_stack.project_name("blue")
+        containers = {
+            "old2": self._labels("narwhal-observability-renamed", state),
+            "own1": self._labels(stack_project, state),
+            "other": self._labels("narwhal-observability-other", "/srv/elsewhere/runs/x"),
+        }
+        stack = observe_stack.ComposeStack(
+            self._docker(containers, commands), {}, self._token(), fleet="blue"
+        )
         stderr = io.StringIO()
         with redirect_stderr(stderr):
             stack.retire_others()
-        state = str(observe_stack.STATE.resolve())
-        self.assertIn(f"label=com.docker.compose.project.working_dir={state}", commands[0])
-        self.assertEqual(commands[1], ["docker", "rm", "--force", "old1", "old2"])
+        self.assertEqual(commands[1], ["docker", "rm", "--force", "old2"])
         self.assertEqual(len(commands), 2)
-        self.assertIn("Compose project observability", stderr.getvalue())
-        self.assertIn("its volumes stay", stderr.getvalue())
+        self.assertIn("Compose project narwhal-observability-renamed", stderr.getvalue())
+        self.assertIn("Its volumes stay.", stderr.getvalue())
+
+    def test_retire_removes_the_release_0_13_stack_started_from_its_checkout(self) -> None:
+        commands: list[list[str]] = []
+        # Release 0.13.0 ran `docker compose --project-directory <checkout>/tools/observability`
+        # without a project name, so Compose named the project after that directory.
+        checkout = "/home/operator/narwhal-0.13.0/tools/observability"
+        containers = {
+            f"old-{service}": {
+                **self._labels("observability", checkout),
+                "com.docker.compose.service": service,
+            }
+            for service in ("prometheus", "grafana", "renderer")
+        }
+        containers["unrelated"] = self._labels("observability", "/srv/observability")
+        stack = observe_stack.ComposeStack(
+            self._docker(containers, commands), {}, self._token(), fleet="blue"
+        )
+        stderr = io.StringIO()
+        with redirect_stderr(stderr):
+            stack.retire_others()
+        self.assertEqual(
+            commands[1],
+            ["docker", "rm", "--force", "old-prometheus", "old-grafana", "old-renderer"],
+        )
+        self.assertIn(
+            f"Compose project observability, which ran this stack from {checkout}",
+            stderr.getvalue(),
+        )
 
     def test_retire_leaves_the_host_alone_when_only_this_project_ran_here(self) -> None:
         commands: list[list[str]] = []
-
-        def runner(command: list[str], **kwargs: object) -> CompletedProcess[str]:
-            commands.append(command)
-            return CompletedProcess(command, 0, f"own1 {stack.project}\n", "")
-
-        stack = observe_stack.ComposeStack(runner, {}, self._token(), fleet="blue")
+        state = str(observe_stack.STATE.resolve())
+        containers = {"own1": self._labels(observe_stack.project_name("blue"), state)}
+        stack = observe_stack.ComposeStack(
+            self._docker(containers, commands), {}, self._token(), fleet="blue"
+        )
         stack.retire_others()
         self.assertEqual(len(commands), 1)
 

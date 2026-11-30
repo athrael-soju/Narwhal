@@ -82,7 +82,7 @@ To pass options, run the start command directly:
 
 The stack runs as the Compose project `narwhal-observability-<fleet name>`. Its containers are `narwhal-observability-<fleet name>-prometheus-1`, `-grafana-1` and `-renderer-1`. Its volumes are `narwhal-observability-<fleet name>_prom-data` and `_grafana-data`. Compose does not accept a `.` in the name, so a `.` in the fleet name becomes `-`. The first 8 hex digits of the name's SHA-256 follow it. Stacks of different fleets on one host keep their own containers and volumes.
 
-Before it checks the listeners, the start command removes the containers of any other Compose project that ran from the same `runs/observability` directory. Such a project belongs to the stack under another fleet name, or under the name `observability`. The volumes of that project stay, unmounted, with the metrics they hold.
+Before it checks the listeners, the start command removes the containers of any other Compose project that ran from the same `runs/observability` directory, which is the stack under another fleet name. It also removes the containers of the project `observability` that release 0.13.0 started from `tools/observability` in a checkout, because that stack holds the same ports. The volumes of a removed project stay, unmounted, with the metrics they hold.
 
 ### Readiness contract
 

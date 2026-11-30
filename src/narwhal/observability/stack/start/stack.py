@@ -43,6 +43,11 @@ COMPOSE_UP_TIMEOUT_S = 300.0
 PROJECT_PREFIX = "narwhal-observability-"
 PROJECT_LABEL = "com.docker.compose.project"
 WORKING_DIR_LABEL = "com.docker.compose.project.working_dir"
+LISTED_LABELS = (PROJECT_LABEL, WORKING_DIR_LABEL)
+# Release 0.13.0 ran the stack as this project from `<checkout>/tools/observability`, on the same
+# host ports.
+LEGACY_PROJECT = "observability"
+LEGACY_DIRECTORY = Path("tools") / "observability"
 
 
 def project_name(fleet: str) -> str:
@@ -146,10 +151,10 @@ class ComposeStack:
         )
 
     def retire_others(self) -> None:
-        """Remove the containers of any other project whose state directory is this stack's.
+        """Remove the containers of other projects that run this stack.
 
-        Examples are the same stack under another fleet name, or under the project `observability`.
-        Their volumes stay.
+        These are the same stack under another fleet name from this state directory, and the
+        `observability` project of release 0.13.0 from any checkout. Their volumes stay.
         """
         directory = str(STATE.resolve())
         listed = self._runner(
@@ -158,9 +163,9 @@ class ComposeStack:
                 "ps",
                 "--all",
                 "--filter",
-                f"label={WORKING_DIR_LABEL}={directory}",
+                f"label={WORKING_DIR_LABEL}",
                 "--format",
-                f'{{{{.ID}}}} {{{{.Label "{PROJECT_LABEL}"}}}}',
+                "\t".join(["{{.ID}}", *(f'{{{{.Label "{label}"}}}}' for label in LISTED_LABELS)]),
             ],
             check=True,
             text=True,
@@ -169,9 +174,12 @@ class ComposeStack:
         )
         retired = {}
         for line in listed.stdout.splitlines():
-            cid, _, project = line.strip().partition(" ")
-            if cid and project != self.project:
-                retired[cid] = project
+            cid, _, rest = line.strip().partition("\t")
+            project, _, working_dir = rest.partition("\t")
+            if not cid or project == self.project:
+                continue
+            if working_dir == directory or _legacy(project, working_dir):
+                retired[cid] = (project, working_dir)
         if not retired:
             return
         self._runner(
@@ -181,10 +189,10 @@ class ComposeStack:
             capture_output=True,
             timeout=COMMAND_TIMEOUT_S,
         )
-        for project in sorted(set(retired.values())):
+        for project, working_dir in sorted(set(retired.values())):
             print(
                 f"removed the containers of Compose project {project}, which ran this stack "
-                f"from {directory}; its volumes stay",
+                f"from {working_dir}. Its volumes stay.",
                 file=sys.stderr,
             )
 
@@ -256,6 +264,10 @@ class ComposeStack:
             restarting=bool(state.get("Restarting", False)),
             listener=configured_listener(config, service),
         )
+
+
+def _legacy(project: str, working_dir: str) -> bool:
+    return project == LEGACY_PROJECT and Path(working_dir).parts[-2:] == LEGACY_DIRECTORY.parts
 
 
 def config_digest(paths: Sequence[Path]) -> str:
