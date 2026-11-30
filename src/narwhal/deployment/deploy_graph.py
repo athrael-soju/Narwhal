@@ -465,6 +465,18 @@ FACTS = (
         "The Prometheus and Grafana listen addresses, the fleet name and the Alertmanager URL",
         _reruns("monitoring"),
     ),
+    # The router role files hold these for a shell or a monitoring stack started by hand on
+    # the host. The stages that read one take it from the run's inputs, and their own facts
+    # rerun them.
+    Fact(
+        "role_settings",
+        INPUT,
+        WORKSTATION,
+        "Router or monitoring setting that the router role files hold",
+        "The primary router's origin, `spec.ssh.monitoring.targetsUrl`, the fleet name, the "
+        "Alertmanager URL and the Prometheus and Grafana listen addresses",
+        _reruns("roles"),
+    ),
     Fact(
         "trial",
         INPUT,

@@ -55,6 +55,8 @@ The stage refuses a fleet whose `hardware.accelerator`, `hardware.accelerators_p
 
 Each role environment sets `NARWHAL_DEPLOYMENT_REVISION` to `spec.release.manifestSha256`, so every launch plan and attestation records the release the host runs.
 
+Every value in a role environment comes from an input whose change reruns `roles`, as [Rerunning after a change](../Deploy.md#rerunning-after-a-change) lists. The router role files also hold the primary router's origin and the `spec.ssh.monitoring` settings, for a [role shell](#opening-a-role-shell) or a monitoring stack started by hand. A change to one of those reruns `roles` on every host and restarts no engine.
+
 Engine hosts of a backend that captures its cache layout or measures its handoffs receive a helper snapshot, taken from the Narwhal that runs `narwhal deploy`. Each engine's role environment holds the path and the SHA-256 of every snapshot:
 
 | Helper snapshot | Delivered for | Path variable | SHA-256 variable |

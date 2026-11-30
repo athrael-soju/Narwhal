@@ -91,7 +91,7 @@ from .launch_engine.start import USED_RECORDS
 from .reconcile import reconcile
 from .remote import Container, ImageShell
 from .reuse import Read, host_fingerprint
-from .role_env import read_environment
+from .role_env import ROUTER_OPTIONAL, read_environment
 from .run_record import PASSED, key
 from .runner import Input, Outcome, Refreshed, Runner, Spent, StageContext, check_directory
 
@@ -156,10 +156,13 @@ MONITORING_DEFAULTS = {
     "NARWHAL_GRAFANA_BIND_ADDRESS": DEFAULT_GRAFANA_BIND_ADDRESS,
     "NARWHAL_PROMETHEUS_LISTEN_ADDRESS": DEFAULT_PROMETHEUS_LISTEN_ADDRESS,
 }
-# Written by `run` for each stage, about how the workstation reaches hosts, or read only by
-# `make observe`, not inputs.
+# The settings `roles` copies into each router's role file besides discovery's inputs. A shell
+# or a monitoring stack started by hand on the host reads them there, so a change to one
+# reruns `roles`, whatever else it reruns.
+ROLE_SETTINGS = tuple(f"NARWHAL_{field}" for field in ROUTER_OPTIONAL)
+# Written by `run` for each stage, or about how the workstation reaches hosts, not inputs.
 _NOT_INPUTS = re.compile(
-    r"NARWHAL_(HOSTS|FLEET|LAUNCH_CONFIG|TARGETS_URL|SSH_KNOWN_HOSTS|SSH_JUMP|SSH_HOST_NAMES"
+    r"NARWHAL_(HOSTS|FLEET|LAUNCH_CONFIG|SSH_KNOWN_HOSTS|SSH_JUMP|SSH_HOST_NAMES"
     r"|STAGE_.*_TIMEOUT_SECONDS"
     r"|STAGE_TIMEOUT_SECONDS|STAGE_CLEANUP_GRACE_SECONDS|STAGE_KILL_GRACE_SECONDS"
     r"|NODE_[1-9][0-9]*_SSH(_PASSWORD)?|(STANDBY_)?ROUTER_SSH(_PASSWORD)?"
@@ -615,6 +618,7 @@ def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> di
         ),
         "router": Input.value(_values(env, ROUTER_INPUTS), source),
         "monitoring": Input.value(_values(env, MONITORING), source),
+        "role_settings": Input.value(_values(env, ROLE_SETTINGS), source),
         "trial": (
             Input("sha256:" + trial.digest, str(trial.path))
             if trial
@@ -623,8 +627,9 @@ def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> di
     }
 
 
-def _claimed() -> dict[str, str]:
-    """Each variable an input fact other than `discovery` digests, with that fact."""
+def _claimed() -> dict[str, tuple[str, ...]]:
+    """Each variable an input fact other than `discovery` digests, with those facts in the
+    order below: the fact whose stages read the variable, then `role_settings`."""
     facts: list[tuple[str, Sequence[str]]] = [
         ("slo", (*SLO, router_settings.ENV)),
         ("deadline_margin", (MARGIN,)),
@@ -635,19 +640,37 @@ def _claimed() -> dict[str, str]:
         ("monitoring", MONITORING),
         ("model", model_fetch.INPUTS),
         ("fabric_workload", [name for _, name, _ in fabric.WORKLOAD]),
+        ("role_settings", ROLE_SETTINGS),
     ]
-    return {name: fact for fact, names in facts for name in names}
+    claimed: dict[str, tuple[str, ...]] = {}
+    for fact, names in facts:
+        for name in names:
+            claimed[name] = (*claimed.get(name, ()), fact)
+    return claimed
 
 
 _CLAIMED = _claimed()
 
 
-def claimed_by(name: str) -> str | None:
-    """What reads the NARWHAL_ variable `name` other than the `discovery` input, which
-    digests the launch policy: another input fact, or "no input" for a variable no stage reads
-    as one, such as an SSH destination; None for a discovery input."""
+def digested_by(name: str) -> tuple[str, ...]:
+    """The input facts that digest the variable `name`: the facts that name it, else
+    `discovery` for any other NARWHAL_ variable, and none for a variable no stage reads as an
+    input, such as an SSH destination."""
     if name in _CLAIMED:
         return _CLAIMED[name]
+    if _FABRIC_TEST.fullmatch(name):
+        return ("fabric_test",)
+    if not name.startswith("NARWHAL_") or _NOT_INPUTS.fullmatch(name):
+        return ()
+    return ("discovery",)
+
+
+def claimed_by(name: str) -> str | None:
+    """What reads the NARWHAL_ variable `name` other than the `discovery` input, which
+    digests the launch policy: the first input fact that names it, or "no input" for a variable
+    no stage reads as one, such as an SSH destination; None for a discovery input."""
+    if name in _CLAIMED:
+        return _CLAIMED[name][0]
     if _FABRIC_TEST.fullmatch(name):
         return "fabric_test"
     if _NOT_INPUTS.fullmatch(name):
@@ -2495,9 +2518,8 @@ class Deployment:
             if sidecar:
                 address = urlsplit(sidecar)
                 args += ["--sidecar-url", f"{address.scheme}://{address.netloc}"]
-        # Every setting goes on the command line, its default when the fleet sets none: the
-        # router role file the step sources holds the values of the run's `roles` stage, which a
-        # later change to these settings does not rerun.
+        # Every setting goes on the command line, its default when the fleet sets none, so the
+        # stack takes the run's inputs and not what the router role file the step sources holds.
         listeners = " ".join(
             f"{name}={shlex.quote(self.env.get(name) or MONITORING_DEFAULTS.get(name, ''))}"
             for name in MONITORING

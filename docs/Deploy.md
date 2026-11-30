@@ -161,6 +161,7 @@ A stage marked concurrent runs its instances at once, up to [`run --concurrency`
 | Fabric test settings | The test port, and each engine's RDMA GID index and RoCE mode | `fabric-edge` |
 | Router pair settings | Both routers' origins, the load balancer's origin, the witness's origin, and the HAProxy image | `witness-start` on fleets with a standby router, `router-start`, `load-balancer` on fleets with a standby router, `monitoring`, `trial` |
 | Monitoring settings | The Prometheus and Grafana listen addresses, the fleet name and the Alertmanager URL | `monitoring` |
+| Router or monitoring setting that the router role files hold | The primary router's origin, `spec.ssh.monitoring.targetsUrl`, the fleet name, the Alertmanager URL and the Prometheus and Grafana listen addresses | `roles` |
 | Trial workload, rates, request count or thresholds | The SHA-256 of the `--trial` file | `trial` from a drained router |
 | Launch directory whose recorded engine has stopped | The launch directory and the SHA-256 of its `launch.json`, checked live on every run | `engine-check`, `engine-start` for that engine |
 | Engine process restarted | The container ID and start time, or the PID, boot ID and start ticks, checked live on every run | `engine-probe`, `cache-capture` on TensorRT-LLM or vLLM, `transfer-measure` on SGLang, `attest-capture`, `sidecar-start`, `sidecar-verify` for that engine; `finalize-fleet`, `preflight`, `router-start` to readmit the engine to a router that still runs |

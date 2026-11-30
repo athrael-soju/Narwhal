@@ -137,8 +137,8 @@ class DeployTests(unittest.TestCase):
         assert_stack_accepts(self, command)
 
     def test_the_monitoring_stage_sets_every_setting_over_the_role_file(self):
-        # The router role file holds the settings of the run's `roles` stage, and a later change
-        # to them reruns only `monitoring`, so the stage sets each one, its default when unset.
+        # The stage sets each setting from the run's inputs, its default when unset, over the
+        # router role file its step sources.
         code, result = self.deploy("run")
         self.assertEqual((code, result["status"]), (0, "success"), result)
         words = shlex.split(self.fleet.monitoring_command)
@@ -150,6 +150,26 @@ class DeployTests(unittest.TestCase):
         # `make observe`'s targets origin, in the role file, does not reach the stage.
         self.assertEqual(listeners["NARWHAL_TARGETS_URL"], "")
         assert_stack_accepts(self, self.fleet.monitoring_command)
+
+    def test_a_changed_role_setting_copies_the_role_files_again_and_keeps_the_fleet(self):
+        # The router role files hold these settings for a shell or a stack started by hand on
+        # the host, so each change reruns `roles` on every host, beside the stages that read it.
+        self.deploy("run")
+        roles = {f"roles[{host}]" for host in HOSTS}
+        starts = self.fleet.calls["start router"]
+        first = deploy.recorded_roles(self.run)
+        os.environ["NARWHAL_TARGETS_URL"] = "http://192.0.2.9:8080"
+        code, result = self.deploy("run")
+        self.assertEqual((code, self.ran(result)), (0, roles), result)
+        second = deploy.recorded_roles(self.run)
+        self.assertNotEqual(first, second)
+        os.environ["NARWHAL_ALERTMANAGER_URL"] = "http://192.0.2.9:9093"
+        code, result = self.deploy("run")
+        self.assertEqual((code, self.ran(result)), (0, roles | {"monitoring"}), result)
+        self.assertNotEqual(second, deploy.recorded_roles(self.run))
+        self.assertEqual(self.fleet.calls["start router"], starts)
+        code, result = self.deploy("run")
+        self.assertEqual((code, self.ran(result)), (0, set()), result)
 
     def test_every_image_a_host_runs_is_the_release_manifest_s(self):
         code, result = self.deploy("run")
@@ -1837,12 +1857,17 @@ class InputTests(unittest.TestCase):
         self.assertEqual(self.changed(NARWHAL_FABRIC_BURST="3"), {"fabric_workload"})
         self.assertEqual(self.changed(NARWHAL_FABRIC_TEST_PORT="5202"), {"fabric_test"})
         self.assertEqual(self.changed(NARWHAL_RDMA_GID_INDEX="3"), {"fabric_test"})
-        self.assertEqual(self.changed(NARWHAL_ROUTER_URL="http://10.0.0.1:9000"), {"router"})
-        self.assertEqual(self.changed(NARWHAL_WITNESS_URL="http://10.0.0.2:8470"), {"router"})
-        self.assertEqual(self.changed(NARWHAL_GRAFANA_BIND_ADDRESS="127.0.0.1"), {"monitoring"})
-        self.assertEqual(self.changed(NARWHAL_FLEET_NAME="fleet-b"), {"monitoring"})
+        # A setting the router role files hold also changes `role_settings`, which reruns
+        # `roles`; tests.deployment.test_role_inputs covers each of them.
         self.assertEqual(
-            self.changed(NARWHAL_ALERTMANAGER_URL="http://10.0.0.9:9093"), {"monitoring"}
+            self.changed(NARWHAL_ROUTER_URL="http://10.0.0.1:9000"), {"router", "role_settings"}
+        )
+        self.assertEqual(self.changed(NARWHAL_WITNESS_URL="http://10.0.0.2:8470"), {"router"})
+        self.assertEqual(
+            self.changed(NARWHAL_GRAFANA_BIND_ADDRESS="127.0.0.1"), {"monitoring", "role_settings"}
+        )
+        self.assertEqual(
+            self.changed(NARWHAL_TARGETS_URL="http://192.0.2.9:8080"), {"role_settings"}
         )
         self.assertEqual(self.changed(NARWHAL_LOAD_BALANCER_SSH="deploy@h2"), {"destinations"})
         self.assertEqual(self.changed(NARWHAL_NODE_2_SSH="deploy@h3"), {"destinations"})
