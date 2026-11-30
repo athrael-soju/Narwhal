@@ -15,7 +15,7 @@ narwhal deploy status --fleet config/fleet.yaml --run runs/deploy/first-deploy
 narwhal deploy down --fleet config/fleet.yaml --run runs/deploy/first-deploy
 ```
 
-`plan` checks every input before it touches a host, then checks each host's systemd user manager and lingering. It prints each stage with whether `run` would run it and why. `run` runs every stage of the [stage table](#rerunning-after-a-change) in order, records each attempt in the run directory, and stops at the first stage that fails, printing its cause, its recovery section and its evidence directory. Fix the cause and run `run` again: it resumes at that stage and skips every stage whose inputs, outputs and live processes still verify. `status` reports each stage and checks every process the run started, and `down` stops only those processes. [`narwhal deploy`](cli/Deploy.md) lists every option and exit code.
+`plan` checks every input before it touches a host, then checks that each host's SSH user reaches a rootful Docker daemon. It prints each stage with whether `run` would run it and why. `run` runs every stage of the [stage table](#rerunning-after-a-change) in order, records each attempt in the run directory, and stops at the first stage that fails, printing its cause, its recovery section and its evidence directory. Fix the cause and run `run` again: it resumes at that stage and skips every stage whose inputs, outputs and live processes still verify. `status` reports each stage and checks every process the run started, and `down` stops only those processes. [`narwhal deploy`](cli/Deploy.md) lists every option and exit code.
 
 With `--trial`, `run` continues past the monitoring stack with the [capacity trial](deploy/07-Serve-and-Measure.md#running-the-initial-capacity-trial) of the workload and thresholds in the trial file:
 
@@ -32,8 +32,8 @@ Deploy one model per fleet. Its engines need a compatible KV layout, KV transfer
 | Host | What `narwhal deploy` runs there | What the host needs |
 | --- | --- | --- |
 | Management workstation | `narwhal deploy` itself, the run directory, and the capacity trial's load client | Python 3.11 or later with Narwhal installed and OpenSSH 8.5 or later. The fleet file, its secrets file and the known-hosts file |
-| Router host | The router as a systemd user unit that runs the `narwhal-host` image. On the primary router's host, Prometheus and Grafana, and HAProxy unless the load balancer has a host of its own | coreutils, systemd 240 or later with a user manager and lingering for the SSH user, and rootful Docker Engine whose socket the SSH user can reach. For a router pair, Docker on the load balancer's host and the lease directory mounted on both router hosts |
-| Engine host | The engine containers, and their attestation sidecars as systemd user units that run the `narwhal-host` image | coreutils, systemd 240 or later with a user manager and lingering for the SSH user, rootful Docker Engine whose socket the SSH user can reach, the accelerator driver and container runtime, `ip`, `rocminfo` or `nvidia-smi`, and the transfer devices. The pinned engine image and the staged checkpoint |
+| Router host | The router as a supervised container of the `narwhal-host` image. On the primary router's host, Prometheus and Grafana, and HAProxy unless the load balancer has a host of its own | coreutils, and rootful Docker Engine whose socket the SSH user can reach. For a router pair, Docker on the load balancer's host and the lease directory mounted on both router hosts |
+| Engine host | The engine containers, and their attestation sidecars as supervised containers of the `narwhal-host` image | coreutils, rootful Docker Engine whose socket the SSH user can reach, the accelerator driver and container runtime, `ip`, `rocminfo` or `nvidia-smi`, and the transfer devices. The pinned engine image and the staged checkpoint |
 
 One host can hold every role. Preparing a host needs root, which `narwhal deploy` never uses; [Preparing SSH hosts](deploy/Getting-Started.md#preparing-ssh-hosts) lists what to prepare.
 
@@ -221,7 +221,7 @@ A failed stage prints the link to its section, whose recovery applies:
 
 ## After a host reboot
 
-`narwhal deploy` does not bring a fleet back by itself after a host reboots. The sidecar and router units are transient, so they do not survive the reboot, and the engine containers have no restart policy, so they stay stopped. HAProxy runs with Docker's `on-failure` policy and may stay stopped too. The monitoring containers run with the `always` policy, so Docker starts them again when it starts. The lease directory must come back from the host's own mount configuration, such as `/etc/fstab`.
+`narwhal deploy` does not bring a fleet back by itself after a host reboots. The sidecar, router, witness and HAProxy containers run with Docker's `on-failure` policy, which does not restart a container when the Docker daemon starts, and the engine containers have no restart policy, so all of them stay stopped. The monitoring containers run with the `always` policy, so Docker starts them again when it starts. The lease directory must come back from the host's own mount configuration, such as `/etc/fstab`.
 
 While an engine host is down, `NarwhalHostDown` fires, and while the standby router's host is down, `NarwhalStandbyRouterDown`, as [Monitor](operate/02-Monitor.md) lists. Prometheus runs on the primary router's host, so no rule fires while that host is down: route `NarwhalWatchdog` to a dead man's switch outside the fleet. Once the hosts are back, run `narwhal deploy run` again. It finds each recorded process gone, prepares and starts the engines from fresh launch directories, captures and verifies their attestations, starts the sidecars, finalizes the fleet, runs preflight and starts the routers. It profiles and calibrates again only when an engine's attested binding digest changed. `router-start` refuses a host whose lease directory came back without the shared mount.
 
@@ -237,12 +237,13 @@ To move a fleet that 0.13.0 deployed by hand onto `narwhal deploy`, follow [Upgr
 | --- | --- |
 | `narwhal deploy` | Its own output, and in the run directory each attempt's `logs/<host-id>.log` with the scripts it ran on each host, their exit status and output. `live/` holds the logs of the process checks of `run`, `status` and `down` |
 | Engine container | `docker logs <container>` on the engine host, with the container ID in the `engine-start` attempt's `container.id`. A start that fails keeps the last 200 lines in the attempt's `engine.log` |
-| Attestation sidecar | `sidecar-<n>.log` in the `sidecar-start` attempt directory on the engine host, which keeps the output of every automatic restart |
-| Router | `router.log` and the request journal `journal.jsonl` in the `router-start` attempt directory on the router host |
+| Attestation sidecar | `docker logs narwhal-<run-id>-sidecar-<n>` on the engine host, which keeps the output of every automatic restart |
+| Router | `docker logs narwhal-<run-id>-router` on the router host, and the request journal `journal.jsonl` in the `router-start` attempt directory there |
+| Witness | `docker logs narwhal-<run-id>-witness` on the witness host |
 | HAProxy | `docker logs narwhal-<run-id>-load-balancer` on the load balancer's host |
 | Prometheus and Grafana | `docker logs` of each container of the Compose project `narwhal-observability-<fleet name>` on the primary router's host |
 
-The systemd journal records each start, stop and automatic restart of a unit, `narwhal-<run-id>-router.service` or `narwhal-<run-id>-sidecar-<n>.service`. Read it on the host with `journalctl --user -u <unit>`. The unit's own output goes to its log file, not the journal. The run ID is the run record's `run_id`.
+Docker keeps the output of each supervised container, `narwhal-<run-id>-router`, `narwhal-<run-id>-sidecar-<n>` or `narwhal-<run-id>-witness`, across its automatic restarts. Read it on the host with `docker logs <container>`, and its restart count with `docker inspect --format '{{.RestartCount}}' <container>`. The run ID is the run record's `run_id`. The daemon's log driver decides where the output is kept and how it rotates; Docker recommends the `local` driver, which rotates by default.
 
 ## Runtime and tooling references
 

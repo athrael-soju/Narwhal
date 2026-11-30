@@ -19,7 +19,7 @@ description: Fail over to the standby Narwhal router and roll back a router rele
 6. Add `--standby-of <active-router>` (the active router's URL) to the old primary's launch command.
 7. Restart the old primary.
 
-On a `narwhal deploy` fleet, HAProxy's checks send traffic to the lease holder by themselves, so step 4 needs nothing. Both router units already run with `--standby-of` the other router, so skip step 6. systemd restarts a router that failed. A router stopped with `SIGTERM` exits cleanly and its unit is gone, so run `narwhal deploy run --run <run>` for step 7: its `router-start` starts the old primary again, which rejoins as the standby.
+On a `narwhal deploy` fleet, HAProxy's checks send traffic to the lease holder by themselves, so step 4 needs nothing. Both router containers already run with `--standby-of` the other router, so skip step 6. Docker restarts a router that failed. A router stopped with `SIGTERM` exits cleanly, and Docker does not restart it, so run `narwhal deploy run --run <run>` for step 7: its `router-start` starts the old primary again, which rejoins as the standby.
 
 The recovered standby:
 

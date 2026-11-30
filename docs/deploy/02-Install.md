@@ -75,7 +75,7 @@ Every stage after `images` runs its host commands with `docker run --pull never`
 - `/dev` read-only,
 - the deployment directory, and each engine's model and run directory, at their host paths, so a path the step passes to Docker names the same file on the host.
 
-A step that needs more opts into it: discovery gets whichever GPUs the host has, `model` a writable parent of each model directory, engine inspection the GPUs, fabric qualification over RDMA the verbs devices and locked memory, and the monitoring stage the host's process namespace. The router, sidecars and witness run as systemd user units whose command runs the same image with `--init`.
+A step that needs more opts into it: discovery gets whichever GPUs the host has, `model` a writable parent of each model directory, engine inspection the GPUs, fabric qualification over RDMA the verbs devices and locked memory, and the monitoring stage the host's process namespace. The router, sidecars and witness run as detached containers of the same image, with `--init` and Docker's `on-failure` restart policy.
 
 ## Opening a role shell
 

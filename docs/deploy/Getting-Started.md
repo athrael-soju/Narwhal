@@ -48,11 +48,6 @@ On every host, for the SSH user that `narwhal deploy` logs in as:
 - SSH access with a key or a password, through the optional jump host.
 - coreutils, including `timeout`, and a writable home directory.
 - Docker Engine running as root, with the SSH user able to reach `/var/run/docker.sock`, such as through membership of the `docker` group, and able to pull the release's images. Every Narwhal command on a host runs in the release's `narwhal-host` image, which [Pull the release images](02-Install.md) describes. Rootless Docker does not work.
-- systemd 240 or later with a running user manager, and lingering, so the user's units keep running after the SSH session ends. A non-interactive SSH session needs `XDG_RUNTIME_DIR`, which `pam_systemd` sets. Enable lingering as root:
-
-    ```bash
-    loginctl enable-linger deploy
-    ```
 
 On each engine host:
 
@@ -194,7 +189,7 @@ narwhal deploy plan --fleet config/fleet.yaml --run runs/deploy/first-deploy --m
 
 `--model` names a copy of the model's directory, or its `config.json`, on the workstation. With it, `plan` first [estimates the first-token budget](06-Profile-and-Preflight.md#estimating-the-budget-before-the-run) and exits 1 when it cannot fit `spec.slo.ttftS`.
 
-`plan` names every missing or malformed field and exits 2 before it touches a host. It also exits 2 when the environment still sets a deployment variable such as `NARWHAL_TTFT_S`, naming the field to move it to, so unset an old `.env` you loaded. It then logs in to each host and checks its systemd user manager, lingering and `systemd-run`, and Docker Compose on the primary router's host. It prints each stage and why `run` would run it, and exits 1 naming each host that failed a check. On a fleet with one router it also prints `Note: spec.ssh.standby is unset, so the fleet runs one router with no standby, lease or load balancer: it has no router failover`.
+`plan` names every missing or malformed field and exits 2 before it touches a host. It also exits 2 when the environment still sets a deployment variable such as `NARWHAL_TTFT_S`, naming the field to move it to, so unset an old `.env` you loaded. It then logs in to each host and checks that its SSH user reaches a rootful Docker daemon. It prints each stage and why `run` would run it, and exits 1 naming each host that failed a check. On a fleet with one router it also prints `Note: spec.ssh.standby is unset, so the fleet runs one router with no standby, lease or load balancer: it has no router failover`.
 
 ## Running the deployment
 
@@ -220,7 +215,7 @@ Fix the cause and run the same command again. It resumes at the failed stage and
 narwhal deploy status --fleet config/fleet.yaml --run runs/deploy/first-deploy
 ```
 
-`status` prints each stage's state, attempt and evidence directory, then checks every engine container, sidecar unit, router unit, HAProxy container, monitoring container and fabric route the run recorded. It exits 1 while the last run stopped at a failed stage, and 3 when a recorded process or route is gone or changed. Run `run` again in either case.
+`status` prints each stage's state, attempt and evidence directory, then checks every engine, sidecar, router, witness, HAProxy and monitoring container and fabric route the run recorded. It exits 1 while the last run stopped at a failed stage, and 3 when a recorded process or route is gone or changed. Run `run` again in either case.
 
 Clients send requests to `spec.ssh.loadBalancer.url`, or to `spec.ssh.router.url` on a fleet with one router. The router and HAProxy listen on the addresses in those URLs, and Prometheus and Grafana on the primary router's host at `127.0.0.1:9090` and `127.0.0.1:3000` by default, so the workstation needs one tunnel for each address, as [Tunnelling router, Prometheus, and Grafana to the workstation](07-Serve-and-Measure.md#tunnelling-router-prometheus-and-grafana-to-the-workstation) shows. With those tunnels open, send a completion through the router:
 

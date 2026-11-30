@@ -1,8 +1,9 @@
 """Restart counts of supervised processes, as the supervisor reports them.
 
-On SSH hosts `narwhal deploy run` starts each sidecar and router as a systemd user unit and
-names the unit in `NARWHAL_SUPERVISOR_UNIT`, so the process reads its unit's `NRestarts`. In
-a Kubernetes pod the kubelet's `restartCount` of each container comes from the pod status.
+On SSH hosts `narwhal deploy run` starts each sidecar and router as a container that Docker's
+restart policy restarts, and names the container in `NARWHAL_SUPERVISOR_CONTAINER`, so the
+process reads its container's `RestartCount` through the Docker socket. In a Kubernetes pod the
+kubelet's `restartCount` of each container comes from the pod status.
 """
 
 from __future__ import annotations
@@ -12,16 +13,16 @@ import subprocess
 import time
 from collections.abc import Callable
 
-UNIT_ENV = "NARWHAL_SUPERVISOR_UNIT"
+CONTAINER_ENV = "NARWHAL_SUPERVISOR_CONTAINER"
 # Seconds a read restart count stays current, so a scrape every few seconds costs one read.
 CACHE_S = 15.0
 
 
-def systemd_restarts(unit: str) -> int | None:
-    """The unit's `NRestarts`, or None when systemd does not report it."""
+def docker_restarts(container: str) -> int | None:
+    """The container's `RestartCount`, or None when Docker does not report it."""
     try:
-        output = subprocess.run(  # noqa: S603 - fixed argv, the unit name is an argument
-            ["systemctl", "--user", "show", "--property=NRestarts", "--value", unit],  # noqa: S607
+        output = subprocess.run(  # noqa: S603 - fixed argv, the container name is an argument
+            ["docker", "inspect", "--format", "{{.RestartCount}}", container],  # noqa: S607
             capture_output=True,
             text=True,
             timeout=5,
@@ -66,13 +67,13 @@ class Cached:
 
 
 def supervisor(process: str) -> Cached | None:
-    """The restart count of this process's systemd unit, when a unit names it."""
-    unit = os.environ.get(UNIT_ENV)
-    if not unit:
+    """The restart count of this process's container, when its supervisor names it."""
+    container = os.environ.get(CONTAINER_ENV)
+    if not container:
         return None
 
     def read() -> dict[str, int]:
-        count = systemd_restarts(unit)
+        count = docker_restarts(container)
         return {} if count is None else {process: count}
 
     return Cached(read)
@@ -84,7 +85,7 @@ def render_restarts(supervised: dict[str, int], kubelet: dict[str, int] | None =
 
     out = metric_lines(
         "narwhal_supervisor_restarts",
-        "Times the systemd unit of this process restarted it since the unit started",
+        "Times Docker's restart policy restarted this process's container since it was created",
         "gauge",
         [({"process": name}, count) for name, count in sorted(supervised.items())],
     )

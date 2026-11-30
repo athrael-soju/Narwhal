@@ -871,12 +871,13 @@ def _plan(args: argparse.Namespace, env: dict[str, str]) -> int:
     if estimated.code is not None:
         return estimated.code
     problems = {}
-    # A cluster runs no systemd units; access checks the cluster when `run` starts.
+    # Each SSH host runs its supervised processes as Docker containers; on a cluster, access
+    # checks the cluster when `run` starts.
     if args.target == "ssh":
         ssh = SSH(env, _access_logs())
         for host in discovery.derive_hosts(env):
             runner = remote.SSHRunner(ssh, host, "access")
-            found = supervision.check_systemd_host(runner)
+            found = supervision.check_docker_host(runner)
             if found:
                 problems[host.id] = found
     directory = args.run.resolve()

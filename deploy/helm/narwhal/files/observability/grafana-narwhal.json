@@ -4616,7 +4616,7 @@
         "spec": {
           "id": 112,
           "title": "Supervisor restarts",
-          "description": "Restarts of each router and sidecar by its systemd unit, and on Kubernetes the kubelet's restarts of each engine pod container.",
+          "description": "Restarts of each router and sidecar by Docker's restart policy, and on Kubernetes the kubelet's restarts of each engine pod container.",
           "data": {
             "kind": "QueryGroup",
             "spec": {

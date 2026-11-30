@@ -23,7 +23,7 @@ A fleet without `spec.ssh.standby` runs one router instead, with no router failo
 
 ## Starting the lease witness
 
-`witness-start` starts [`narwhal-witness`](../cli/Witness.md) on `spec.ssh.lease.witnessHost`, or on the load balancer's host when that is unset, as the systemd user unit `narwhal-<run-id>-witness.service`, which restarts it on failure. It runs from the deployment directory with the witness's role environment, which holds only `NARWHAL_ROUTER_TOKEN`:
+`witness-start` starts [`narwhal-witness`](../cli/Witness.md) on `spec.ssh.lease.witnessHost`, or on the load balancer's host when that is unset, as the container `narwhal-<run-id>-witness`, which Docker restarts on failure. It runs from the deployment directory with the witness's role environment, which holds only `NARWHAL_ROUTER_TOKEN`:
 
 ```bash
 narwhal-witness --state <deployment directory>/witness/lease.json \
@@ -36,7 +36,7 @@ The witness must answer `/health` on its host within 60 seconds. Each router hos
 
 A witness that starts without its state file, as on its first start, grants no lease for its `--max-ttl`, 30 seconds. `router-start` waits that out before it starts the primary, and `plan` prints the wait.
 
-A witness that systemd restarted, or that you restarted with `systemctl --user restart`, keeps running: once it answers `/health`, the next `run` or `status` records its new identity, and `witness-start` does not run again. When the stage does run again, as after a new package, it prepares the new unit first and then stops the old witness and starts the new one in one command on the host. The witness is down only while it stops and starts, well inside the primary's lease deadline, and it keeps the lease in its state file, so the primary renews it and keeps serving.
+A witness that Docker restarted, or that you restarted with `docker restart`, keeps running: once it answers `/health`, the next `run` or `status` records its new identity, and `witness-start` does not run again. When the stage does run again, as after a new package, it prepares the new container first and then stops the old witness and starts the new one in one command on the host. The witness is down only while it stops and starts, well inside the primary's lease deadline, and it keeps the lease in its state file, so the primary renews it and keeps serving.
 
 ## Checking the shared lease path
 
@@ -83,14 +83,14 @@ The stage names each offending option and its fix. Other file systems pass this 
 
 ## Starting the router pair
 
-`router-start` runs for the primary first, then for the standby. With a lease file, before either starts, the stage checks on that router's host that the lease directory holds the `.narwhal-lease-witness` file and has the file system type that `lease-check` recorded, so a host that rebooted without the shared mount starts no router. It also checks the mount's options again, since a remount may have changed them. Each router runs as a systemd user unit that restarts it on failure:
+`router-start` runs for the primary first, then for the standby. With a lease file, before either starts, the stage checks on that router's host that the lease directory holds the `.narwhal-lease-witness` file and has the file system type that `lease-check` recorded, so a host that rebooted without the shared mount starts no router. It also checks the mount's options again, since a remount may have changed them. Each router runs as a container that Docker restarts on failure:
 
 - The primary serves `spec.ssh.router.url` with `--standby-of` the standby and [`--first-start-primary`](../cli/Serve.md#standby-takeover-and-lease-fencing). It claims the lease when no lease file exists, or when the lease expired more than 30 seconds ago, the standby's `--standby-max-handoff-age`, so no standby can still take it over. Otherwise it starts as the standby of its peer. When the lease expired more recently, as when the pair stopped moments before, the stage waits until no standby can take it over before it starts the primary. When the lease's holder is this host's router from an earlier attempt of the stage, such as one that claimed the lease and then failed its overhead check, the stage stops that router first and waits the same way, from the lease's expiry. Otherwise the new primary would start as the standby of a router it then replaces, and no router would hold the lease.
 - The standby serves `spec.ssh.standby.url` with `--standby-of` the primary.
 
 When the running standby watches another lease than the run's, after a change of the lease kind, path or witness, the stage stops it before the primary starts. Otherwise the standby could take over the old lease as it ages out and serve beside the new primary. The standby's own `router-start` starts it again on the run's lease, so the pair serves through the primary alone until then.
 
-The stage never removes the lease. It reads the lease's holder and expiry on the router's host before the start and keeps them in `router.json`. The unit `narwhal-<run-id>-router.service` runs, from the deployment directory with the router's role environment:
+The stage never removes the lease. It reads the lease's holder and expiry on the router's host before the start and keeps them in `router.json`. The container `narwhal-<run-id>-router` runs, from the deployment directory with the router's role environment:
 
 ```bash
 narwhal-serve --fleet <fleet-limits attempt>/fleet.json --host <host> --port <port> \
@@ -99,7 +99,7 @@ narwhal-serve --fleet <fleet-limits attempt>/fleet.json --host <host> --port <po
   --standby-of <other router's URL> --deployment-status runs/deployment/deployment-status.json
 ```
 
-with `--first-start-primary` added for the primary. With a witness, `--lease-url http://<witness address>:8470` takes the place of `--lease-path` and `--lease-witness`. A single router runs without the lease and `--standby-of` options. Each router must pass `/health` within 60 seconds. The stage then waits up to 180 seconds for one router of the pair to control the fleet, and keeps that router's health, readiness, state, metrics and lifecycle responses and one completion under `router/`. The router's output goes to `router.log`, and its request journal to `journal.jsonl`, both in the stage's attempt directory on its host. systemd restarts the unit when it fails, and the next `run` or `status` checks the router's health before it records the new identity. A stopping router finishes its requests in flight for up to `spec.serving.gracefulTimeoutS`, 30 seconds by default, so the unit's stop timeout is that timeout plus 10 seconds, after which systemd sends SIGKILL.
+with `--first-start-primary` added for the primary. With a witness, `--lease-url http://<witness address>:8470` takes the place of `--lease-path` and `--lease-witness`. A single router runs without the lease and `--standby-of` options. Each router must pass `/health` within 60 seconds. The stage then waits up to 180 seconds for one router of the pair to control the fleet, and keeps that router's health, readiness, state, metrics and lifecycle responses and one completion under `router/`. `docker logs narwhal-<run-id>-router` reads the router's output, and its request journal goes to `journal.jsonl` in the stage's attempt directory on its host. Docker restarts the container when its process fails, and the next `run` or `status` checks the router's health before it records the new identity. A stopping router finishes its requests in flight for up to `spec.serving.gracefulTimeoutS`, 30 seconds by default, so the container's stop timeout is that timeout plus 10 seconds, after which Docker sends SIGKILL.
 
 Every `router-start`, including a readmission and a primary that rejoins as the standby, then measures the router overhead under load on the router that controls the fleet. It first sends 16 warm-up completions, 8 at a time, which it does not measure. It then measures five rounds. Each round sends 64 completions, 8 at a time, and reads that router's `/metrics` before and after. Over the completions that reached a first token in a round, the overhead is the router's time to first token less the time in the prefill legs and in the admission and prefill seat queues, per completion:
 
@@ -115,7 +115,7 @@ The stage judges the median of the five rounds, so one noisy round does not fail
 
 When an engine restarts and the routers still run on an unchanged fleet, the router that holds the lease readmits the engine, and its standby follows through state handoffs.
 
-A router whose unit runs with other router pair settings than the fleet file's, such as another URL, standby, lease path, lease kind or witness URL, starts again instead. The primary's host goes first: its router drains, starts on the new settings and must answer `/health` and pass the overhead check before the standby's host does the same.
+A router whose container runs with other router pair settings than the fleet file's, such as another URL, standby, lease path, lease kind or witness URL, starts again instead. The primary's host goes first: its router drains, starts on the new settings and must answer `/health` and pass the overhead check before the standby's host does the same.
 
 ## Starting the load balancer
 

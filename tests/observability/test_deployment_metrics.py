@@ -178,8 +178,8 @@ class RouterExportTests(unittest.TestCase):
                 monitor_interval_s=60,
             )
             with (
-                patch.dict("os.environ", {restarts.UNIT_ENV: "narwhal-x-router.service"}),
-                patch.object(restarts, "systemd_restarts", return_value=3),
+                patch.dict("os.environ", {restarts.CONTAINER_ENV: "narwhal-x-router"}),
+                patch.object(restarts, "docker_restarts", return_value=3),
             ):
                 app = create_app(cfg, deployment_status=path)
                 text = TestClient(app).get("/metrics").text

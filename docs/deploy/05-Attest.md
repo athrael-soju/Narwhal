@@ -10,7 +10,7 @@ The fifth gate binds each live engine to its checked plan, serves that binding f
 | --- | --- | --- |
 | `fleet-inventory` | Once for each router host, after `images` | `inventory.json` |
 | `attest-capture` | Once for each engine role, after `fabric-edge` and `fleet-inventory` | `published-attestation.json` and `attestation/`, the published capture attempt |
-| `sidecar-start` | Once for each engine role, after `attest-capture` | The sidecar unit's identity in the run record |
+| `sidecar-start` | Once for each engine role, after `attest-capture` | The sidecar container's identity in the run record |
 | `sidecar-verify` | Once for each engine role, after `sidecar-start` | `check/`, the verification's captures |
 | `finalize-fleet` | Once for each router host, after every `sidecar-verify` | `host/`: the fleet with its `engine_contract`, and the copy from before |
 
@@ -119,13 +119,13 @@ For a GGUF model, the document's `launch` records the file's `model_sha256` from
 
 ### Starting the sidecar
 
-`sidecar-start` runs the sidecar as the systemd user unit `narwhal-<run-id>-sidecar-<n>.service` on the engine host, from the deployment directory with the engine's role environment, as the SSH user that started the engine. For a container engine, that user needs Docker access, as `narwhal-engine start` already requires. The unit runs:
+`sidecar-start` runs the sidecar as the container `narwhal-<run-id>-sidecar-<n>` on the engine host, from the deployment directory with the engine's role environment, as the SSH user that started the engine. For a container engine, that user needs Docker access, as `narwhal-engine start` already requires. The container runs:
 
 ```bash
 python -m narwhal.deployment.attestation_contract.cli serve --run <launch>
 ```
 
-The stage stops the previous attempt's unit first, then waits up to 60 seconds for the engine's attestation URL to answer. The unit's output goes to `sidecar-<n>.log` in the stage's attempt directory on the engine host, and systemd restarts the unit when it fails. The run records the unit's name, invocation ID, main PID, start ticks and boot ID. After an automatic restart, the next `run` or `status` repeats `sidecar-verify` before it records the new identity, as [Running the stage graph](../cli/Deploy.md#running-the-stage-graph) describes. Run alone in the role shell, the same command serves in the foreground with no supervisor.
+The stage stops the previous attempt's container first, then waits up to 60 seconds for the engine's attestation URL to answer. `docker logs narwhal-<run-id>-sidecar-<n>` reads its output on the engine host, and Docker restarts the container when its process fails. The run records the container's name, ID, image ID, start time and restart count. After an automatic restart, the next `run` or `status` repeats `sidecar-verify` before it records the new identity, as [Running the stage graph](../cli/Deploy.md#running-the-stage-graph) describes. Run alone in the role shell, the same command serves in the foreground with no supervisor.
 
 `serve` refuses to start when the published `engine-attestation.json` differs from the launch directory's current evidence or the container has started again. On vLLM, it also reads the live `/metrics` and refuses when the process start differs from the attempt's `metrics.txt`, which means the engine process started again inside its container. [`narwhal-attest`](../cli/Attest.md) exits when the engine's version differs from the document's. When `checked.json` shows prefix caching on and cache events published, the sidecar serves the [residency routes](../cli/Attest.md#residency).
 

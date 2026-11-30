@@ -190,7 +190,7 @@ Run the routers as in [Starting a router pair](01-Start-Routers.md#starting-a-ro
 5. While the stopped router drains, confirm that the standby's `/ready` returns HTTP 200 with a higher `epoch` and that the load balancer marks it up.
 6. Confirm that the new primary is the only backend returning HTTP 200 from `/ready`.
 7. Compare `/narwhal/state` on the new primary with the state saved in step 2. The roles match, and the new primary counts the open stream as offered but not served.
-8. After the supervisor restarts the stopped router with `--standby-of`, confirm that its `/ready` and its `/narwhal/engines` return HTTP 503 with reason `shadowing`. On a `narwhal deploy` fleet, systemd does not restart a router that `SIGTERM` stopped cleanly, and its unit is gone, so run `narwhal deploy run --run <run>` to start it again.
+8. After the supervisor restarts the stopped router with `--standby-of`, confirm that its `/ready` and its `/narwhal/engines` return HTTP 503 with reason `shadowing`. On a `narwhal deploy` fleet, Docker's `on-failure` policy does not restart a router that `SIGTERM` stopped cleanly, so run `narwhal deploy run --run <run>` to start it again.
 9. At the new primary's own address, confirm that `/narwhal/engines` returns HTTP 200 with the new primary's `generation`. Through the load balancer, confirm that `/narwhal/targets` returns HTTP 200. The load balancer of a `narwhal deploy` pair answers `/narwhal/engines` with HTTP 404.
 
 ### Frozen engine drill
