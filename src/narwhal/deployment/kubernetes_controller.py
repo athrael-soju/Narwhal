@@ -52,7 +52,10 @@ node is not Ready is not `Ready`: it is `Reconciling` with reason `EngineNodeNot
 passes go on every resync until the node returns, and `status.engines` leaves out the engines
 on that node. Work pinned to a lost node, such as a gate Job or an engine pod's start, ends at
 once as an interrupted attempt, and a route to that node is not observed while it is lost, so
-a pass never waits on a node that runs nothing. `Stopped` reports `spec.stopped`. One condition
+a pass never waits on a node that runs nothing. `discover` stops the fleet's engines before it
+inspects their nodes, so it stops none while one of those nodes is lost, and once it has
+stopped them `status.serving` is false and `status.engines` counts only the engines checked
+since, until `router-start` passes again. `Stopped` reports `spec.stopped`. One condition
 per stage, typed `stage.<GROUP>/<stage>`, gives its run-record status as its reason and the
 reasons it last ran as its message, or `Reused` for a stage whose evidence the pass copied from
 the earlier run directory `spec.reuseFrom` names. The fleet is `Stalled`, and no pass runs,
@@ -625,10 +628,15 @@ def progress(
     engines: int,
     stopped: bool = False,
     was_serving: bool = False,
+    engines_stopped_at: float | None = None,
 ) -> Progress:
     """The status a run record gives: one condition and one count per stage it holds. A
     stopped fleet serves nothing, whatever its record holds. A fleet that `was_serving`
-    keeps serving while `router-start` runs again: it rolls the routers one at a time."""
+    keeps serving while `router-start` runs again: it rolls the routers one at a time.
+
+    `engines_stopped_at` is when `discover` last stopped the engines. The record keeps the
+    earlier pass's `engine-check` and `router-start` entries as passed until those stages run
+    again, so an engine counts, and the fleet serves, only by an entry that started since."""
     entries = list((record or {}).get("stages", {}).values())
     order = stage_order(until)
     conditions = []
@@ -681,10 +689,14 @@ def progress(
     settled = all(
         entry["status"] == PASSED for entry in entries if entry["stage"] in order
     ) and bool(entries)
-    checked = (counts.get("engine-check") or {}).get("passed", 0)
+    checked = len(_checked(record, engines_stopped_at))
     router = [entry for entry in entries if entry["stage"] == kubernetes_target.LAST_STAGE]
     serves = (PASSED, RUNNING) if was_serving else (PASSED,)
-    serving = not stopped and bool(router) and all(e["status"] in serves for e in router)
+    serving = (
+        not stopped
+        and bool(router)
+        and all(e["status"] in serves and _since(e, engines_stopped_at) for e in router)
+    )
     # Stopping invalidates the stages whose objects it deleted, but starts none, so the stage
     # started last is still the one the latest pass reached.
     reached = max(entries, key=lambda entry: entry["started_at"])["stage"] if entries else ""
@@ -699,26 +711,51 @@ def progress(
     )
 
 
-def _on_ready_nodes(engines: str, record: Mapping[str, Any] | None, nodes: EngineNodes) -> str:
+def _since(entry: Mapping[str, Any], stopped_at: float | None) -> bool:
+    """Whether a stage's entry started since `discover` last stopped the engines."""
+    return stopped_at is None or entry["started_at"] > stopped_at
+
+
+def _checked(record: Mapping[str, Any] | None, stopped_at: float | None) -> set[str]:
+    """The engine roles whose `engine-check` passed since `discover` last stopped the
+    engines: the engines that run."""
+    return {
+        entry["instance"]
+        for entry in ((record or {}).get("stages") or {}).values()
+        if entry["stage"] == "engine-check"
+        and entry["status"] == PASSED
+        and _since(entry, stopped_at)
+    }
+
+
+def _on_ready_nodes(
+    engines: str,
+    record: Mapping[str, Any] | None,
+    nodes: EngineNodes,
+    stopped_at: float | None = None,
+) -> str:
     """`status.engines`, "<passed>/<total>", without the engines that passed `engine-check` on
     a node that is not Ready now: they hold no capacity until it returns."""
     return _without(
-        engines, record, {role for role, node in nodes.nodes.items() if node in nodes.lost}
+        engines,
+        record,
+        {role for role, node in nodes.nodes.items() if node in nodes.lost},
+        stopped_at,
     )
 
 
-def _without(engines: str, record: Mapping[str, Any] | None, roles: set[str]) -> str:
+def _without(
+    engines: str,
+    record: Mapping[str, Any] | None,
+    roles: set[str],
+    stopped_at: float | None = None,
+) -> str:
     """`status.engines`, "<passed>/<total>", less the engine `roles` that passed
     `engine-check`, such as those the routers hold out of placement."""
     if not roles:
         return engines
     passed, _, total = engines.partition("/")
-    gone = sum(
-        entry["stage"] == "engine-check"
-        and entry["instance"] in roles
-        and entry["status"] == PASSED
-        for entry in ((record or {}).get("stages") or {}).values()
-    )
+    gone = len(_checked(record, stopped_at) & roles)
     return f"{max(int(passed) - gone, 0)}/{total}"
 
 
@@ -2152,6 +2189,9 @@ class Controller:
         nodes = self._nodes.get(uid)
         engines = _engine_count(record, spec)
         stopped = bool(spec.get("stopped"))
+        stopped_at = (
+            kubernetes_target.engines_stopped_at(directory) if directory is not None else None
+        )
         # The status last written, by this controller or, after a restart, by the one before.
         was = live["serving"] if "serving" in live else (cached.get("status") or {}).get("serving")
         found = progress(
@@ -2160,6 +2200,7 @@ class Controller:
             engines=engines,
             stopped=stopped or outcome.stopped,
             was_serving=bool(was),
+            engines_stopped_at=stopped_at,
         )
         observed = generation
         if outcome.stalled is None and not outcome.stopped and started is None:
@@ -2238,9 +2279,11 @@ class Controller:
         engines_count = found.engines
         if nodes is not None:
             node_conditions.append(_condition(ENGINE_NODES_READY, *nodes.condition()))
-            engines_count = _on_ready_nodes(found.engines, record, nodes)
+            engines_count = _on_ready_nodes(found.engines, record, nodes, stopped_at)
         if held:
-            engines_count = _without(engines_count, record, {f"engine-{iid[1:]}" for iid in held})
+            engines_count = _without(
+                engines_count, record, {f"engine-{iid[1:]}" for iid in held}, stopped_at
+            )
         now = _time(self._clock())
         conditions = _timed(
             [

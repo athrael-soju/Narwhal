@@ -358,10 +358,14 @@ def host_machine(name: str, observed: Mapping[str, Any], rdma: bool) -> Machine:
     return network(machine, observed, rdma)
 
 
+# Why a Node that no longer exists is not Ready.
+GONE = "is gone from the cluster"
+
+
 def node_not_ready(node: Mapping[str, Any] | None) -> str:
     """Why a Node is not Ready, or "" when it is."""
     if node is None:
-        return "is gone from the cluster"
+        return GONE
     for condition in (node.get("status") or {}).get("conditions") or []:
         if condition.get("type") == "Ready":
             if condition.get("status") == "True":
