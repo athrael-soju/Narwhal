@@ -1063,7 +1063,8 @@ class Controller:
         self._fleet_running: str | None = None
         # The answers `status.fleetRequests` holds, by fleet uid.
         self._fleet_answers: dict[str, list[dict[str, Any]]] = {}
-        # One status write at a time: a pass's, an export's or a fleet request's.
+        # One status write at a time: a pass's, an export's or a fleet request's. The informer's
+        # handler takes it under the informer's lock, so no holder of it takes the informer's lock.
         self._status_lock = threading.RLock()
         # Whether the Grafana admin Secret the settings name exists, and the last reason it
         # could not be made.
@@ -2161,19 +2162,22 @@ class Controller:
         A failed write is made again on the next change or reconcile, since its outcome may be
         unknown.
         """
+        # The informer's handler takes the status lock under the informer's lock, so the cached
+        # fleet is read before the status lock is taken.
+        cached = self.informer.get(kubernetes_api.key(fleet))
         with self._status_lock:
-            self._publish_now(fleet, outcome, directory=directory, started=started)
+            self._publish_now(fleet, cached, outcome, directory=directory, started=started)
 
     def _publish_now(
         self,
         fleet: Mapping[str, Any],
+        cached: Mapping[str, Any] | None,
         outcome: _Outcome,
         *,
         directory: Path | None,
         started: int | None,
     ) -> None:
         uid, generation = _uid(fleet), _generation(fleet)
-        cached = self.informer.get(kubernetes_api.key(fleet))
         if cached is None or _uid(cached) != uid:
             # Deleted, or made again under the name: this fleet has no status to write.
             return
