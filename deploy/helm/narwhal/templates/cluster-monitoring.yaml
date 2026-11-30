@@ -3,9 +3,7 @@ What the cluster's own Prometheus Operator and Grafana read in place of the bund
 
 The monitors select what the fleet controller builds by the labels and ports
 kubernetes_objects gives it: the router Service `routers` (app.kubernetes.io/name: narwhal,
-app.kubernetes.io/component: router, port `http`), the engine pods
-(app.kubernetes.io/component: engine) and their container `attestation`, and the Service
-`haproxy` on port 8000. Each target gets the job name, address and relabelings of its job in
+app.kubernetes.io/component: router, port `http`) and the Service `haproxy` on port 8000. Each target gets the job name, address and relabelings of its job in
 prometheus.yml, so the series carry the labels the alert rules and dashboard read, as under the
 bundled Prometheus.
 */ -}}
@@ -71,42 +69,6 @@ spec:
         - action: labeldrop
           regex: container|endpoint|pod|service
         {{- include "narwhal.relabelings" (dict "configs" (index $jobs "narwhal-router").relabel_configs "fleet" $fleet) | fromJsonArray | toYaml | nindent 8 }}
-{{- /* Each engine pod's attestation sidecar. The pod template lists no container ports, so the
-pod gives one target per container; the address is the one the fleet's engine URLs name. */}}
-{{- with ($.Values.fleet).engines }}
----
-apiVersion: monitoring.coreos.com/v1
-kind: PodMonitor
-metadata:
-  name: {{ $.Release.Name }}-sidecars
-  labels:
-    {{- toYaml $labels | nindent 4 }}
-spec:
-  selector:
-    matchLabels:
-      app.kubernetes.io/name: narwhal
-      app.kubernetes.io/component: engine
-  podMetricsEndpoints:
-    - path: /metrics
-      interval: {{ $interval }}
-      relabelings:
-        - action: keep
-          sourceLabels: [__meta_kubernetes_pod_container_name]
-          regex: attestation
-        {{- /* Each engine's sidecar listens on its own port, as engines on one node must. */}}
-        {{- $ports := .ports }}
-        {{- range $n, $node := .nodes }}
-        - sourceLabels: [__meta_kubernetes_pod_name]
-          regex: {{ printf "engine-%d" (add1 $n) }}
-          targetLabel: __address__
-          replacement: {{ printf "engine-%d.engines.%s.svc:%d" (add1 $n) $namespace (int ((($node.ports).attestation) | default $ports.attestation)) | quote }}
-        {{- end }}
-        - targetLabel: job
-          replacement: sidecars
-        - action: labeldrop
-          regex: container|endpoint|pod|service
-        {{- include "narwhal.relabelings" (dict "configs" (index $jobs "sidecars").relabel_configs "fleet" $fleet) | fromJsonArray | toYaml | nindent 8 }}
-{{- end }}
 {{- /* The engines, from /narwhal/targets through HAProxy, which reaches the active router, so
 a router pair lists each engine once. */}}
 {{- $engines := index $jobs "engines" }}

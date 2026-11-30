@@ -1,5 +1,7 @@
-# Every value without a default is a deployment input; values.schema.json refuses a release
-# that leaves one out. Keep a filled values file in the ignored config/helm/ directory.
+# The released chart installs with these defaults and no values file: the controller, its RBAC
+# and admission policy, a state claim from the cluster's default StorageClass, and Prometheus
+# and Grafana. values.schema.json refuses a value of the wrong form. Keep any values file you
+# write in the ignored config/helm/ directory.
 
 # The images by registry digest, <repository>@sha256:<hex>. A released chart sets each to the
 # image its release manifest names; a fleet's spec.images overrides host and haproxy.
@@ -33,10 +35,6 @@ controller:
 # with, and which the controller, the routers and the gate Jobs run with.
 sidecarUser: 10002
 
-# The NarwhalFleet the chart installs, as its spec; `kubectl explain narwhalfleet.spec` describes
-# each field. Leave it out to apply the fleet with narwhal deploy or a GitOps tool.
-# fleet: {}
-
 # Engines that start directly from their image, as narwhal dev starts them on a host, with no
 # launch plan or attestation; direct_values derives them. They serve on CPUs, for a chart test
 # or a development cluster. Their fleet has no engine_contract.
@@ -44,11 +42,12 @@ directEngines: {}
 
 # The state volume: the controller's run directories, the fleet file, profiles, calibration and
 # every stage's evidence. The controller's engine pods, routers and gate Jobs on different nodes
-# share it. helm uninstall keeps the claim.
+# share it, so its StorageClass must offer ReadWriteMany. helm uninstall keeps the claim.
 state:
   claimName: narwhal-state
-  storageClassName: ""
-  size: ""
+  # The StorageClass of the claim. Without one, the cluster's default StorageClass.
+  # storageClassName: ""
+  size: 200Gi
 
 haproxy:
   # The cluster's DNS domain, in the addresses Prometheus scrapes.
@@ -132,7 +131,7 @@ gateway:
 # Prometheus and Grafana, from the configuration files `make observe` uses. Prometheus scrapes
 # both routers and finds the engines through the load balancer's /narwhal/targets.
 monitoring:
-  enabled: false
+  enabled: true
   # The fleet label of every series Prometheus scrapes. Empty for the release name.
   fleet: ""
   # The Alertmanager the chart's Prometheus sends alerts to, such as
@@ -169,12 +168,10 @@ monitoring:
   grafana:
     # The Grafana image by registry digest.
     image: "grafana/grafana:13.3.2@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101"
-    # The rendered dashboard. Pass it with
-    # --set-file monitoring.grafana.dashboard=<file from python -m narwhal.observability.stack.chart_dashboard>.
-    dashboard: ""
     # The Secret that holds the Grafana admin login: {"secretName", "userKey", "passwordKey"},
-    # all three required, such as {"secretName": "grafana-admin", "userKey": "user",
-    # "passwordKey": "password"}.
+    # all three, such as {"secretName": "site-grafana", "userKey": "user", "passwordKey":
+    # "password"}. Without one, the controller creates the Secret grafana-admin, with the user
+    # admin under the key user and a random password under the key password, unless it exists.
     admin: {}
     # Let anyone who reaches Grafana view the dashboards without signing in, as make observe
     # does on a workstation.

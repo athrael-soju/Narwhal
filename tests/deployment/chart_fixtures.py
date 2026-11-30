@@ -1,11 +1,13 @@
 """Synthetic Kubernetes engine launches, the engine values a fleet of them takes, and the chart
 values `make chart-check` renders the chart with.
 
-`python -m tests.deployment.chart_fixtures <values.json> <direct-values.json> <cluster-values.json>
-<route-values.json> <pool-values.json>` writes those values: a release that installs a fleet of
-attested engines, a release of engines that start directly, the first release with its
-monitoring left to the cluster's Prometheus Operator and Grafana, the first release behind a
-Gateway's HTTPRoute, and the third registered as an InferencePool.
+`python -m tests.deployment.chart_fixtures <values.json> <direct-values.json>
+<cluster-values.json> <route-values.json> <pool-values.json> <defaults.json>` writes those
+values: a release for a fleet of attested engines with every optional value set, a release of
+engines that start directly, the first release with its monitoring left to the cluster's
+Prometheus Operator and Grafana, the first release behind a Gateway's HTTPRoute, the third
+registered as an InferencePool, and the release stamps alone, as the released chart installs
+with no values file.
 """
 
 from __future__ import annotations
@@ -23,9 +25,8 @@ from narwhal.deployment.launch_engine import engine_set
 from narwhal.deployment.launch_engine.backend import cache_capture
 from narwhal.deployment.launch_engine.plan import prepare
 from narwhal.deployment.launch_engine.runtime import digest
-from narwhal.observability.stack.chart_dashboard import chart_dashboard
 from tests.backends.contract import MODEL_CONFIG, fixtures, launch_record
-from tests.deployment import fleet_fixtures, kubernetes_cluster
+from tests.deployment import kubernetes_cluster
 from tests.deployment.fixtures import launcher_inputs
 from tests.deployment.pod_fixtures import INPUTS, RDMA_TRANSFER, kubernetes_env
 
@@ -99,11 +100,10 @@ def example(root: Path, count: int = 2, backend: str = "vllm") -> tuple[list[Pat
 
 
 def values(**overrides: object) -> dict:
-    """Complete chart values: a release that installs `fleet_fixtures.fleet()`, with monitoring."""
-    spec = fleet_fixtures.fleet()["spec"]
+    """Chart values that set the images, the state claim's class and size, and the monitoring
+    storage, resources and Grafana login, for `fleet_fixtures.fleet()` applied beside them."""
     document = {
         "images": {"narwhal": kubernetes_cluster.NARWHAL_IMAGE},
-        "fleet": spec,
         "state": {"claimName": "narwhal-state", "storageClassName": "shared", "size": "10Gi"},
         "monitoring": {
             "enabled": True,
@@ -114,7 +114,6 @@ def values(**overrides: object) -> dict:
             },
             "grafana": {
                 "image": GRAFANA_IMAGE,
-                "dashboard": chart_dashboard(),
                 "admin": {
                     "secretName": "grafana-admin",
                     "userKey": "user",
@@ -151,9 +150,7 @@ def direct_engines(count: int = 2, **overrides: object) -> dict:
 
 def direct_example(count: int = 2) -> dict:
     """Complete chart values of direct engines, with no fleet resource."""
-    document = values(directEngines=direct_engines(count))
-    del document["fleet"]
-    return document
+    return values(directEngines=direct_engines(count))
 
 
 def cluster_monitoring(**overrides: object) -> dict:
@@ -164,7 +161,6 @@ def cluster_monitoring(**overrides: object) -> dict:
         "enabled": True,
         "serviceMonitors": {"enabled": True, "labels": {"release": "kube-prometheus-stack"}},
         "dashboardConfigMap": {"enabled": True},
-        "grafana": {"dashboard": document["monitoring"]["grafana"]["dashboard"]},
     }
     return document
 
@@ -189,7 +185,17 @@ def gateway(mode: str, base: dict | None = None, **settings: object) -> dict:
     return document
 
 
+def defaults() -> dict:
+    """The values that stand in for the release's stamps: the chart's defaults with only the
+    Narwhal and narwhal-host images set, as `helm install` with no values file renders the
+    released chart."""
+    return {
+        "images": {"narwhal": kubernetes_cluster.NARWHAL_IMAGE, "host": FABRIC_IMAGE},
+    }
+
+
 if __name__ == "__main__":
+    Path(sys.argv[6]).write_text(json.dumps(defaults(), indent=2) + "\n")
     Path(sys.argv[1]).write_text(json.dumps(values(), indent=2) + "\n")
     Path(sys.argv[2]).write_text(json.dumps(direct_example(), indent=2) + "\n")
     Path(sys.argv[3]).write_text(json.dumps(cluster_monitoring(), indent=2) + "\n")

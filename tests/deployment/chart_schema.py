@@ -7,6 +7,7 @@ pass here unchecked.
 
 from __future__ import annotations
 
+import copy
 import re
 from typing import Any
 
@@ -122,3 +123,37 @@ def _counted(keyword: str) -> str:
     return {"Items": "array", "Properties": "object", "Length": "string"}[
         keyword.removeprefix("min").removeprefix("max")
     ]
+
+
+def json_schema(node: Any) -> Any:
+    """A CRD's structural schema as JSON schema: without its `x-kubernetes-` extensions and
+    formats, and refusing every property it does not name, as `kubectl --validate` does."""
+    if isinstance(node, list):
+        return [json_schema(item) for item in node]
+    if not isinstance(node, dict):
+        return node
+    converted = {
+        key: json_schema(value)
+        for key, value in node.items()
+        if not key.startswith("x-kubernetes-") and key != "format"
+    }
+    if "properties" in converted:
+        converted["properties"] = {
+            name: json_schema(child) for name, child in node["properties"].items()
+        }
+        converted["additionalProperties"] = False
+    return converted
+
+
+def spec_schema() -> dict:
+    """The JSON schema of a fleet's `spec` on Kubernetes, without the CEL rules, which only the
+    API server runs: the fields the API server's rules require there are required here too."""
+    from narwhal.deployment import fleet_resource
+
+    schema = dict(json_schema(copy.deepcopy(fleet_resource.SCHEMA["properties"]["spec"])))
+    for name in fleet_resource.KUBERNETES_REQUIRED_FIELDS:
+        node = schema
+        for part in name.removeprefix("spec.").split("."):
+            node["required"] = sorted({*node.get("required", ()), part})
+            node = node["properties"][part]
+    return schema

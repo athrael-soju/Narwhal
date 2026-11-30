@@ -14,6 +14,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import ClassVar
 from unittest.mock import patch
 
 from narwhal.deployment import fleet_resource, kubernetes_controller, kubernetes_target, run_record
@@ -40,6 +41,7 @@ from tests.deployment.kubernetes_cluster import (
     NODE,
     PERSISTENT_VOLUME_CLAIM,
     POD,
+    SECRET_KIND,
     SERVER,
     SERVICE,
     STATEFUL_SET,
@@ -1082,6 +1084,143 @@ class EditTests(ControllerTest):
         self.assertIn("preflight", self.rig.kinds[jobs:])
         self.assertNotIn("profile", self.rig.kinds[jobs:])
         self.assertEqual(self.condition(fleet_resource.READY)["status"], "True")
+
+
+class GrafanaAdminTests(ControllerTest):
+    """The Grafana admin Secret the chart's settings name: created once by the Lease holder,
+    owned by Grafana's Deployment, and never replaced or read."""
+
+    ADMIN: ClassVar[dict[str, str]] = {
+        "secretName": "grafana-admin",
+        "userKey": "user",
+        "passwordKey": "password",
+        "owner": "grafana",
+    }
+
+    def setUp(self):
+        super().setUp()
+        self.settings = Settings.of({**self.settings.values, "grafanaAdmin": dict(self.ADMIN)})
+
+    def grafana(self) -> dict:
+        return self.store.create(
+            {
+                "apiVersion": "apps/v1",
+                "kind": "Deployment",
+                "metadata": {
+                    "name": "grafana",
+                    "namespace": NAMESPACE,
+                    "labels": {
+                        "app.kubernetes.io/name": "narwhal",
+                        "app.kubernetes.io/instance": "fleet",
+                        "app.kubernetes.io/component": "grafana",
+                        "app.kubernetes.io/managed-by": "Helm",
+                    },
+                },
+                "spec": {
+                    "selector": {"matchLabels": {"app.kubernetes.io/component": "grafana"}},
+                    "template": {
+                        "metadata": {"labels": {"app.kubernetes.io/component": "grafana"}},
+                        "spec": {"containers": [{"name": "grafana", "image": "grafana"}]},
+                    },
+                },
+            },
+            field_manager="helm",
+        )
+
+    def secret(self) -> dict | None:
+        try:
+            return self.store.get(SECRET_KIND, NAMESPACE, "grafana-admin")
+        except ApiError:
+            return None
+
+    def login(self) -> dict[str, str]:
+        secret = self.secret()
+        assert secret is not None
+        if "stringData" in secret:
+            return dict(secret["stringData"])
+        return {k: base64.b64decode(v).decode() for k, v in secret["data"].items()}
+
+    def test_the_holder_creates_the_login_once_owned_by_grafana(self):
+        grafana = self.grafana()
+        controller = self.leader()
+        self.work(controller)
+        secret = self.secret()
+        assert secret is not None
+        self.assertEqual(
+            secret["metadata"]["ownerReferences"],
+            [
+                {
+                    "apiVersion": "apps/v1",
+                    "kind": "Deployment",
+                    "name": "grafana",
+                    "uid": grafana["metadata"]["uid"],
+                }
+            ],
+        )
+        self.assertEqual(
+            secret["metadata"]["labels"],
+            {
+                "app.kubernetes.io/name": "narwhal",
+                "app.kubernetes.io/instance": "fleet",
+                "app.kubernetes.io/component": "grafana",
+                "app.kubernetes.io/managed-by": objects.MANAGER,
+            },
+        )
+        login = self.login()
+        self.assertEqual(set(login), {"user", "password"})
+        self.assertEqual(login["user"], "admin")
+        self.assertGreaterEqual(len(login["password"]), 32)
+        # Asked again, as a later holder would be, the controller leaves the login as it is.
+        self.assertTrue(controller.make_grafana_admin())
+        self.assertEqual(self.login(), login)
+
+    def test_two_logins_differ(self):
+        self.grafana()
+        first = self.leader()
+        self.assertTrue(first.make_grafana_admin())
+        password = self.login()["password"]
+        self.store.delete(SECRET_KIND, NAMESPACE, "grafana-admin")
+        self.assertTrue(first.make_grafana_admin())
+        self.assertNotEqual(self.login()["password"], password)
+
+    def test_a_secret_someone_made_stays_as_it_is(self):
+        self.grafana()
+        self.store.create(
+            {
+                "apiVersion": "v1",
+                "kind": "Secret",
+                "metadata": {"name": "grafana-admin", "namespace": NAMESPACE},
+                "stringData": {"user": "site", "password": "kept"},
+            }
+        )
+        self.assertTrue(self.leader().make_grafana_admin())
+        self.assertEqual(self.login(), {"user": "site", "password": "kept"})
+
+    def test_without_grafana_the_controller_waits_and_creates_nothing(self):
+        controller = self.leader()
+        self.work(controller)
+        self.assertIsNone(self.secret())
+        self.grafana()
+        controller.work_once()
+        self.assertEqual(self.login()["user"], "admin")
+
+    def test_without_the_setting_the_controller_writes_no_secret(self):
+        self.settings = Settings.of({**self.settings.values, "grafanaAdmin": None})
+        self.grafana()
+        self.work(self.leader())
+        self.assertIsNone(self.secret())
+
+    def test_the_setting_must_name_a_secret_two_keys_and_an_owner(self):
+        cases = {
+            "missing owner": {k: v for k, v in self.ADMIN.items() if k != "owner"},
+            "same keys": {**self.ADMIN, "passwordKey": "user"},
+            "bad name": {**self.ADMIN, "secretName": "Grafana Admin"},
+            "bad key": {**self.ADMIN, "userKey": "a/b"},
+            "extra": {**self.ADMIN, "namespace": "other"},
+        }
+        for name, admin in cases.items():
+            with self.subTest(name), self.assertRaisesRegex(ValueError, "grafanaAdmin"):
+                Settings.of({**self.settings.values, "grafanaAdmin": admin})
 
 
 class StallTests(ControllerTest):

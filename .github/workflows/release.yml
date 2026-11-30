@@ -208,9 +208,9 @@ jobs:
             echo "$output=$digest" >> "$GITHUB_OUTPUT"
           done
 
-  # Both charts at the release version, every image default of the narwhal chart naming the
-  # release manifest's image by digest, pushed to GHCR as OCI artifacts. A retry keeps a chart
-  # an earlier attempt pushed once it checks against the same images.
+  # The narwhal chart at the release version, with its CRD and dashboard, every image default
+  # naming the release manifest's image by digest, pushed to GHCR as an OCI artifact. A retry
+  # keeps a chart an earlier attempt pushed once it checks against the same images.
   charts:
     needs: [inspect, image]
     if: needs.inspect.outputs.release == 'true'
@@ -228,7 +228,6 @@ jobs:
       HOST_DIGEST: ${{ needs.image.outputs.host-digest }}
     outputs:
       narwhal: ${{ steps.push.outputs.narwhal }}
-      narwhal-crds: ${{ steps.push.outputs.narwhal-crds }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -246,7 +245,7 @@ jobs:
           printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           printf '%s' "$GH_TOKEN" |
             helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-      - name: Package and check both charts from the release's images
+      - name: Package and check the chart from the release's images
         run: |
           set -euo pipefail
           python3 tools/maintenance/release_artifacts.py manifest --version "$VERSION" \
@@ -256,11 +255,11 @@ jobs:
             --manifest "$RUNNER_TEMP/images.json" --out "$RUNNER_TEMP/charts"
           python3 tools/maintenance/release_artifacts.py verify \
             --manifest "$RUNNER_TEMP/images.json" "$RUNNER_TEMP/charts"
-      - name: Check each chart an earlier attempt pushed
+      - name: Check the chart an earlier attempt pushed
         run: |
           set -euo pipefail
           mkdir "$RUNNER_TEMP/kept"
-          for chart in narwhal narwhal-crds; do
+          for chart in narwhal; do
             digest=$(python3 tools/maintenance/release_artifacts.py published \
               "${CHARTS#oci://}/$chart:$VERSION")
             if [ -n "$digest" ]; then
@@ -272,12 +271,12 @@ jobs:
           done
           python3 tools/maintenance/release_artifacts.py verify \
             --manifest "$RUNNER_TEMP/images.json" "$RUNNER_TEMP/kept"
-      - name: Push each chart GHCR does not hold at the release version
+      - name: Push the chart unless GHCR holds it at the release version
         id: push
         run: |
           set -euo pipefail
           touch "$RUNNER_TEMP/kept/digests"
-          for chart in narwhal narwhal-crds; do
+          for chart in narwhal; do
             digest=$(sed -n "s/^$chart=//p" "$RUNNER_TEMP/kept/digests")
             if [ -n "$digest" ]; then
               echo "Kept ${CHARTS#oci://}/$chart@$digest, which an earlier attempt pushed"
@@ -289,7 +288,7 @@ jobs:
             echo "$chart=$digest" >> "$GITHUB_OUTPUT"
           done
 
-  # The release manifest: both images, the upstream images and both charts, by digest.
+  # The release manifest: both images, the upstream images and the chart, by digest.
   manifest:
     needs: [inspect, image, charts]
     if: needs.inspect.outputs.release == 'true'
@@ -306,7 +305,6 @@ jobs:
       DIGEST: ${{ needs.image.outputs.digest }}
       HOST_DIGEST: ${{ needs.image.outputs.host-digest }}
       NARWHAL_CHART_DIGEST: ${{ needs.charts.outputs.narwhal }}
-      CRDS_CHART_DIGEST: ${{ needs.charts.outputs.narwhal-crds }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -321,7 +319,6 @@ jobs:
           mkdir -p "$RUNNER_TEMP/manifest"
           python3 tools/maintenance/release_artifacts.py manifest --version "$VERSION" \
             --image "narwhal=$IMAGE@$DIGEST" --image "narwhal-host=$HOST_IMAGE@$HOST_DIGEST" \
-            --chart "narwhal-crds=$CHARTS/narwhal-crds:$VERSION@$CRDS_CHART_DIGEST" \
             --chart "narwhal=$CHARTS/narwhal:$VERSION@$NARWHAL_CHART_DIGEST" \
             --out "$RUNNER_TEMP/manifest/narwhal-release-manifest.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -330,7 +327,7 @@ jobs:
           path: ${{ runner.temp }}/manifest/narwhal-release-manifest.json
           if-no-files-found: error
 
-  # The only job that requests an OIDC token for the images, charts and manifest: cosign signs
+  # The only job that requests an OIDC token for the images, chart and manifest: cosign signs
   # each keylessly as this workflow, attaches each image's SBOM as a signed attestation, writes
   # the manifest's bundle, and GitHub attests each image's SLSA build provenance.
   sign:
@@ -350,7 +347,6 @@ jobs:
       DIGEST: ${{ needs.image.outputs.digest }}
       HOST_DIGEST: ${{ needs.image.outputs.host-digest }}
       NARWHAL_CHART_DIGEST: ${{ needs.charts.outputs.narwhal }}
-      CRDS_CHART_DIGEST: ${{ needs.charts.outputs.narwhal-crds }}
       CERTIFICATE_IDENTITY_REGEXP: '^https://github\.com/athrael-soju/Narwhal/\.github/workflows/release\.yml@refs/heads/main$'
       CERTIFICATE_OIDC_ISSUER: https://token.actions.githubusercontent.com
     steps:
@@ -378,11 +374,11 @@ jobs:
           syft scan "registry:$IMAGE@$DIGEST" --quiet --output "spdx-json=$RUNNER_TEMP/sbom.spdx.json"
           syft scan "registry:$HOST_IMAGE@$HOST_DIGEST" --quiet \
             --output "spdx-json=$RUNNER_TEMP/host-sbom.spdx.json"
-      - name: Sign both images, both charts and the manifest, and attach the SBOMs
+      - name: Sign both images, the chart and the manifest, and attach the SBOMs
         run: |
           set -euo pipefail
           for reference in "$IMAGE@$DIGEST" "$HOST_IMAGE@$HOST_DIGEST" \
-            "$CHARTS/narwhal@$NARWHAL_CHART_DIGEST" "$CHARTS/narwhal-crds@$CRDS_CHART_DIGEST"; do
+            "$CHARTS/narwhal@$NARWHAL_CHART_DIGEST"; do
             cosign sign --yes "$reference"
           done
           cosign attest --yes --type spdxjson --predicate "$RUNNER_TEMP/sbom.spdx.json" "$IMAGE@$DIGEST"
@@ -407,7 +403,7 @@ jobs:
         run: |
           set -euo pipefail
           for reference in "$IMAGE@$DIGEST" "$HOST_IMAGE@$HOST_DIGEST" \
-            "$CHARTS/narwhal@$NARWHAL_CHART_DIGEST" "$CHARTS/narwhal-crds@$CRDS_CHART_DIGEST"; do
+            "$CHARTS/narwhal@$NARWHAL_CHART_DIGEST"; do
             cosign verify "$reference" \
               --certificate-identity-regexp "$CERTIFICATE_IDENTITY_REGEXP" \
               --certificate-oidc-issuer "$CERTIFICATE_OIDC_ISSUER" > /dev/null

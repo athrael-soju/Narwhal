@@ -3,7 +3,7 @@ fleet's spec holds.
 
 `GROUP` is `contracts.API_GROUP`, the one place the API group is written. Every label,
 annotation, condition type, scheduling gate and Lease name derives from it, and
-`tools/maintenance/crd_schema.py` writes it into the charts. The group is a placeholder under
+`tools/maintenance/crd_schema.py` writes it into the narwhal chart. The group is a placeholder under
 `example.com`, which RFC 2606 reserves, so nobody else can own it.
 
 `SCHEMA` is the only copy of the schema. The same tool renders the CRD from it, and the unit
@@ -76,8 +76,9 @@ CONTROLLER_LEASE = f"controller.{GROUP}"
 # The field manager of `narwhal deploy`; a fleet whose spec another manager owns is followed,
 # never written.
 CLI_MANAGER = "narwhal-cli"
-# Keeps a resource when `helm uninstall` removes its release.
-KEEP = {"helm.sh/resource-policy": "keep"}
+# The CRD's labels. Helm installs it from the narwhal chart's crds/ directory, which it never
+# templates, upgrades or deletes, so they name no release.
+CRD_LABELS = {"app.kubernetes.io/name": "narwhal", "app.kubernetes.io/part-of": "narwhal"}
 
 # kstatus conditions, and one condition per stage.
 READY = "Ready"
@@ -1533,13 +1534,14 @@ def crd_current(stored: Mapping[str, Any]) -> bool:
 
 
 def crd() -> dict:
-    """The CRD, as the CRD chart installs it apart from the chart's labels."""
+    """The CRD, as the narwhal chart's crds/ directory holds it."""
     return {
         "apiVersion": "apiextensions.k8s.io/v1",
         "kind": "CustomResourceDefinition",
         "metadata": {
             "name": CRD_NAME,
-            "annotations": {**KEEP, SCHEMA_SHA256: schema_digest()},
+            "labels": dict(CRD_LABELS),
+            "annotations": {SCHEMA_SHA256: schema_digest()},
         },
         "spec": crd_spec(),
     }

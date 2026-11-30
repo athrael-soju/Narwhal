@@ -1,19 +1,21 @@
-"""Write the NarwhalFleet CRD and the narwhal chart's generated files from `fleet_resource`.
+"""Write the narwhal chart's generated files: the NarwhalFleet CRD, the templates it shares with
+`fleet_resource`, and the dashboard its Grafana serves.
 
-Run it after changing `src/narwhal/deployment/fleet_resource.py`, or the gate kinds or model
-volume name in `kubernetes_objects.py`. With `--check` it changes nothing and exits 1 when a
-chart file differs from what it renders; the unit suite runs that check.
+Run it after changing `src/narwhal/deployment/fleet_resource.py`, the gate kinds or model
+volume name in `kubernetes_objects.py`, or the dashboard in
+`src/narwhal/observability/stack/grafana-narwhal.json`. With `--check` it changes nothing and
+exits 1 when a chart file differs from what it renders; the unit suite runs that check.
 
-`group_template()` renders the `narwhal.group` template and `fleet_template()` the names and
-patterns the narwhal chart's admission policy shares with `fleet_resource` and
-`kubernetes_objects`. `values_schema()` renders the JSON schema of a chart's `fleet` value,
-which the narwhal chart's `values.schema.json` holds.
+`crd_template()` renders `crds/narwhalfleets.yaml`, plain YAML, since Helm never templates the
+`crds/` directory. `group_template()` renders the `narwhal.group` template and
+`fleet_template()` the names and patterns the chart's admission policy shares with
+`fleet_resource` and `kubernetes_objects`. The dashboard is the one `make observe` renders, so
+`helm package` embeds it in the chart and no install passes it in.
 """
 
 from __future__ import annotations
 
 import argparse
-import copy
 import json
 import re
 import sys
@@ -23,22 +25,18 @@ from typing import Any
 
 from narwhal.deployment import fleet_resource, kubernetes_objects
 from narwhal.deployment.launch_engine.kubernetes import CHECKED_ANNOTATION, MODEL_VOLUME_SOURCES
+from narwhal.observability.stack.chart_dashboard import chart_dashboard
 
 ROOT = Path(__file__).resolve().parents[2]
-CRD_CHART = ROOT / "deploy/helm/narwhal-crds"
 CHART = ROOT / "deploy/helm/narwhal"
 SOURCE = "src/narwhal/deployment/fleet_resource.py"
 HEADER = (
     f"{{{{- /* Generated from {SOURCE} by tools/maintenance/crd_schema.py. "
     "Edit the schema, then run the tool. */}}"
 )
-# The chart's labels; Helm fills them in, so they stay out of `fleet_resource.crd()`.
-LABELS = (
-    "app.kubernetes.io/name: {{ .Chart.Name }}",
-    "app.kubernetes.io/part-of: narwhal",
-    "app.kubernetes.io/managed-by: {{ .Release.Service }}",
-    "app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}",
-    'helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}',
+CRD_HEADER = (
+    f"# Generated from {SOURCE} by tools/maintenance/crd_schema.py. Edit the schema, then run "
+    "the tool."
 )
 _PLAIN_KEY = re.compile(r"[A-Za-z][A-Za-z0-9_.-]*")
 # Plain keys YAML 1.1 reads as booleans or null.
@@ -93,21 +91,8 @@ def yaml_lines(value: Any, indent: int = 0) -> list[str]:
 
 
 def crd_template() -> str:
-    """The CRD chart's template: `fleet_resource.crd()` with the chart's labels."""
-    document = fleet_resource.crd()
-    metadata = yaml_lines(document["metadata"], 2)
-    lines = [
-        HEADER,
-        *yaml_lines({key: document[key] for key in ("apiVersion", "kind")}),
-        "metadata:",
-        metadata[0],
-        "  labels:",
-        *(f"    {label}" for label in LABELS),
-        *metadata[1:],
-        "spec:",
-        *yaml_lines(document["spec"], 2),
-    ]
-    return "\n".join(lines) + "\n"
+    """The chart's `crds/` file: `fleet_resource.crd()` as plain YAML."""
+    return "\n".join([CRD_HEADER, *yaml_lines(fleet_resource.crd())]) + "\n"
 
 
 def group_template() -> str:
@@ -165,56 +150,11 @@ def fleet_template() -> str:
     return "\n".join(lines) + "\n"
 
 
-def _json_schema(node: Any) -> Any:
-    if isinstance(node, list):
-        return [_json_schema(item) for item in node]
-    if not isinstance(node, dict):
-        return node
-    converted = {
-        key: _json_schema(value)
-        for key, value in node.items()
-        if not key.startswith("x-kubernetes-") and key != "format"
-    }
-    if "properties" in converted:
-        converted["properties"] = {
-            name: _json_schema(child) for name, child in node["properties"].items()
-        }
-        converted["additionalProperties"] = False
-    return converted
-
-
-def values_schema() -> dict:
-    """The JSON schema of a chart's `fleet` value: a fleet's `spec`, which Helm checks before
-    it renders. Helm cannot run CEL, so the API server checks those rules when it stores the
-    fleet, and every object refuses fields the schema does not name, as `kubectl --validate`
-    does. The chart installs a fleet on Kubernetes, so the fields the API server's rules
-    require there are required here too."""
-    schema = dict(_json_schema(copy.deepcopy(fleet_resource.SCHEMA["properties"]["spec"])))
-    for field in fleet_resource.KUBERNETES_REQUIRED_FIELDS:
-        node = schema
-        for name in field.removeprefix("spec.").split("."):
-            node["required"] = sorted({*node.get("required", ()), name})
-            node = node["properties"][name]
-    return schema
-
-
-def chart_values_schema() -> str:
-    """The narwhal chart's `values.schema.json`, with its `fleet` value from `values_schema()`
-    and every other value as the file holds it."""
-    document = json.loads((CHART / "values.schema.json").read_text())
-    document["properties"]["fleet"] = {
-        **values_schema(),
-        "description": "The NarwhalFleet the chart installs, as its spec; leave it out to "
-        "apply the fleet another way",
-    }
-    return json.dumps(document, indent=2, ensure_ascii=False) + "\n"
-
-
 FILES: dict[Path, Callable[[], str]] = {
-    CRD_CHART / "templates" / f"{fleet_resource.PLURAL}.yaml": crd_template,
+    CHART / "crds" / f"{fleet_resource.PLURAL}.yaml": crd_template,
     CHART / "templates" / "_group.tpl": group_template,
     CHART / "templates" / "_fleet.tpl": fleet_template,
-    CHART / "values.schema.json": chart_values_schema,
+    CHART / "files" / "observability" / "grafana-narwhal.json": chart_dashboard,
 }
 
 
@@ -234,7 +174,7 @@ def main(argv: list[str] | None = None) -> int:
     paths = stale()
     if args.check:
         for path in paths:
-            print(f"{path.relative_to(ROOT)} differs from {SOURCE}", file=sys.stderr)
+            print(f"{path.relative_to(ROOT)} differs from what its source renders", file=sys.stderr)
         return 1 if paths else 0
     for path in paths:
         path.parent.mkdir(parents=True, exist_ok=True)

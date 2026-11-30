@@ -9,7 +9,11 @@ metadata:
     helm.sh/resource-policy: keep
 spec:
   accessModes: [ReadWriteMany]
-  storageClassName: {{ .Values.state.storageClassName }}
+  {{- /* Without a class, the cluster's default StorageClass provisions the claim; an empty
+  storageClassName would ask for a volume with no class instead. */}}
+  {{- with .Values.state.storageClassName }}
+  storageClassName: {{ . }}
+  {{- end }}
   resources:
     requests:
       storage: {{ .Values.state.size }}

@@ -204,10 +204,11 @@ class ReleaseTriggerTests(unittest.TestCase):
             'gh release upload "v$VERSION" --repo "$GITHUB_REPOSITORY" "${upload[@]}"', attached
         )
 
-    def test_the_manifest_names_both_charts_and_the_sign_job_bundles_it(self) -> None:
+    def test_the_manifest_names_the_chart_and_the_sign_job_bundles_it(self) -> None:
         written = "\n".join(step.get("run", "") for step in self.jobs["manifest"]["steps"])
-        for chart in ("narwhal", "narwhal-crds"):
-            self.assertIn(f'--chart "{chart}=$CHARTS/{chart}:$VERSION@', written)
+        self.assertEqual(written.count("--chart "), 1)
+        self.assertIn('--chart "narwhal=$CHARTS/narwhal:$VERSION@', written)
+        self.assertNotIn("narwhal-crds", RELEASE.read_text())
         signed = "\n".join(step.get("run", "") for step in self.jobs["sign"]["steps"])
         self.assertIn("cosign sign-blob --yes", signed)
         self.assertIn("narwhal-release-manifest.json.sigstore.json", signed)
@@ -377,34 +378,30 @@ class KeylessIdentityTests(unittest.TestCase):
         verified = [
             argument for argument in self.verify if "/" in argument and "://" not in argument
         ]
-        self.assertEqual(len(verified), 4, self.verify)
+        self.assertEqual(len(verified), 3, self.verify)
         self.assertTrue(verified[0].startswith(f"{image}@sha256:"), verified)
         self.assertTrue(verified[1].startswith(f"{host}@sha256:"), verified)
-        self.assertEqual(
-            sorted(reference.rsplit(":", 1)[0] for reference in verified[2:]),
-            [f"{charts}/narwhal", f"{charts}/narwhal-crds"],
-        )
+        self.assertEqual(verified[2].rsplit(":", 1)[0], f"{charts}/narwhal")
         self.assertEqual(len(LAYOUTS), 2, LAYOUTS)
         for page in LAYOUTS:
-            install = section(page.read_text(), "Installing the charts", level=2)
+            install = section(page.read_text(), "Installing the chart", level=2)
             with self.subTest(page=page.name):
-                for chart in ("narwhal", "narwhal-crds"):
-                    self.assertRegex(
-                        install,
-                        rf"helm install {chart} oci://{re.escape(charts)}/{chart} --version",
-                    )
+                self.assertRegex(
+                    install, rf"helm install narwhal oci://{re.escape(charts)}/narwhal --version"
+                )
                 self.assertIn("#verifying-a-release", install)
                 self.assertNotIn("deploy/helm/", install)
                 self.assertNotIn("docker build", install)
-                # The chart's values, the section's first block, leave the image to the chart.
-                self.assertNotIn("images.narwhal", install.split("```")[1])
-                self.assertNotIn("narwhal:", install.split("```")[1])
+                # The released chart takes no values file and leaves the images to itself.
+                self.assertNotIn("--values", install)
+                self.assertNotIn("images.narwhal", install)
 
     def test_the_build_it_yourself_path_stays_for_air_gapped_clusters(self) -> None:
         build = section(KUBERNETES.read_text(), "Building the image yourself")
         self.assertIn("docker build", build)
-        self.assertIn("helm install narwhal deploy/helm/narwhal ", build)
-        self.assertIn("--set images.narwhal=<registry>/narwhal@sha256:<digest>", build)
+        self.assertIn("--image narwhal=<registry>/narwhal@sha256:<digest>", build)
+        self.assertIn("release_artifacts.py package --manifest images.json", build)
+        self.assertIn("helm install narwhal charts/narwhal-<version>.tgz ", build)
 
 
 if __name__ == "__main__":

@@ -1,8 +1,9 @@
-"""Run both charts and the fleet controller on a local kind cluster with no GPUs.
+"""Run the narwhal chart and the fleet controller on a local kind cluster with no GPUs.
 
 `make chart-e2e` runs this. It creates a kind cluster with a control plane and two workers,
-installs the CRD chart and then the narwhal chart (the controller, its RBAC, the admission
-policy, the NetworkPolicy and monitoring for the cluster's Prometheus Operator), and applies a
+installs the narwhal chart (the CRD from its crds/ directory, the controller, its RBAC, the
+admission policy, the NetworkPolicy and monitoring for the cluster's Prometheus Operator), and
+applies a
 `NarwhalFleet` with `kubectl apply --server-side` only, as a GitOps tool would. It prints one
 JSON line per check and fails on the first check that does not hold.
 
@@ -50,7 +51,8 @@ token renews the router Lease, both before and after it refuses taking the pod's
 label off, and the routers, holding the Lease the chart made, may create no Lease.
 
 The gateway checks then install the pinned Gateway API and Inference Extension CRDs, Istio with
-the Inference Extension on, and one Gateway, and upgrade the release into each `gateway.mode`.
+the Inference Extension on, and one Gateway, and upgrade the release into each `gateway.mode`,
+each upgrade applying the chart's CRD server-side first, as an upgrade to a new release does.
 Through the HTTPRoute to HAProxy and through the InferencePool, completions are served, the
 serving routes answer and `/narwhal/state`, `/narwhal/handoff`, `POST /narwhal/engines`,
 `POST /narwhal/lifecycle/drain`, `/metrics` and `POST /health` get 404; a pod of the fleet's
@@ -98,12 +100,10 @@ from narwhal.config.loading import load as load_fleet
 from narwhal.deployment import fleet_resource, kubernetes_cli
 from narwhal.deployment import kubernetes_objects as objects
 from narwhal.deployment.direct_engine_set import direct_values, fleet_engines
-from narwhal.observability.stack.chart_dashboard import chart_dashboard
 from narwhal.serving.control_token import ROUTER_TOKEN_ENV
 from tests.deployment import chart_live, fleet_fixtures
 from tests.deployment import layouts as reference_layouts
 
-CRD_CHART = ROOT / "deploy" / "helm" / "narwhal-crds"
 CHART = ROOT / "deploy" / "helm" / "narwhal"
 RELEASE = "narwhal"
 NAMESPACE = "narwhal-e2e"
@@ -573,14 +573,12 @@ def values(narwhal_image: str, model: dict, runtime: dict) -> dict:
             "enabled": True,
             "serviceMonitors": {"enabled": True},
             "dashboardConfigMap": {"enabled": True},
-            "grafana": {"dashboard": chart_dashboard()},
         },
     }
 
 
 def install(cluster: Cluster, document: dict, summary: Summary) -> None:
-    """The CRD chart, the Prometheus Operator's CRDs, then the narwhal chart."""
-    cluster.helm("install", "narwhal-crds", str(CRD_CHART))
+    """The Prometheus Operator's CRDs, then the narwhal chart, whose CRD Helm installs first."""
     bundle = cluster.work / operator_schemas.BUNDLE
     bundle.write_bytes(operator_schemas.bundle(SCHEMAS))
     run(
@@ -2240,6 +2238,19 @@ def install_gateway(cluster: Cluster, summary: Summary) -> None:
 
 
 def upgrade(cluster: Cluster, document: dict) -> None:
+    """Apply the chart's CRD server-side, taking its fields from Helm's install, then upgrade
+    the release, as Kubernetes.md upgrades it."""
+    run(
+        [
+            *cluster.kubectl_argv()[:3],
+            "apply",
+            "--server-side",
+            "--force-conflicts",
+            "-f",
+            str(CHART / "crds"),
+        ],
+        capture=True,
+    )
     path = cluster.work / "values.json"
     path.write_text(json.dumps(document))
     cluster.helm("upgrade", RELEASE, str(CHART), "--namespace", NAMESPACE, "-f", str(path))

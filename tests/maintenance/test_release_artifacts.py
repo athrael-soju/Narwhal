@@ -36,6 +36,8 @@ def write_package(directory: Path, name: str, version: str, values: str | None =
              f"appVersion: {version}\n"}  # fmt: skip
     if values is not None:
         files[f"{name}/values.yaml"] = values
+        for path in release_artifacts.EMBEDDED:
+            files[f"{name}/{path}"] = (VALUES.parent / path).read_text()
     with tarfile.open(directory / f"{name}-{version}.tgz", "w:gz") as archive:
         for member, text in files.items():
             data = text.encode()
@@ -136,7 +138,6 @@ class VerifyTests(unittest.TestCase):
 
     def packages(self, version: str = "1.2.3", values: str | None = None) -> None:
         write_package(self.directory, "narwhal", version, values or self.values)
-        write_package(self.directory, "narwhal-crds", version)
 
     def test_matching_packages_pass(self) -> None:
         self.packages()
@@ -160,15 +161,31 @@ class VerifyTests(unittest.TestCase):
 
     def test_another_version_fails(self) -> None:
         self.packages(version="1.2.3")
-        with self.assertRaisesRegex(ValueError, "holds no narwhal-crds-1.2.4.tgz"):
+        with self.assertRaisesRegex(ValueError, "holds no narwhal-1.2.4.tgz"):
             release_artifacts.verify(self.directory, manifest(version="1.2.4"))
-        write_package(self.directory, "narwhal-crds", "1.2.3")
-        os.replace(
-            self.directory / "narwhal-crds-1.2.3.tgz", self.directory / "narwhal-crds-1.2.5.tgz"
-        )
-        write_package(self.directory, "narwhal", "1.2.5", self.values)
-        with self.assertRaisesRegex(ValueError, "narwhal-crds-1.2.5.tgz has version 1.2.3"):
+        self.packages(version="1.2.3")
+        os.replace(self.directory / "narwhal-1.2.3.tgz", self.directory / "narwhal-1.2.5.tgz")
+        with self.assertRaisesRegex(ValueError, "narwhal-1.2.5.tgz has version 1.2.3"):
             release_artifacts.verify(self.directory, manifest(version="1.2.5"))
+
+    def test_a_package_without_the_charts_crd_or_dashboard_fails(self) -> None:
+        for path in release_artifacts.EMBEDDED:
+            with self.subTest(path):
+                self.packages()
+                with tarfile.open(self.directory / "narwhal-1.2.3.tgz") as archive:
+                    members = {
+                        m.name: archive.extractfile(m).read()  # type: ignore[union-attr]
+                        for m in archive.getmembers()
+                        if m.name != f"narwhal/{path}"
+                    }
+                members[f"narwhal/{path}"] = b"{}\n"
+                with tarfile.open(self.directory / "narwhal-1.2.3.tgz", "w:gz") as archive:
+                    for name, data in members.items():
+                        info = tarfile.TarInfo(name)
+                        info.size = len(data)
+                        archive.addfile(info, io.BytesIO(data))
+                with self.assertRaisesRegex(ValueError, f"holds another {path}"):
+                    release_artifacts.verify(self.directory, self.manifest)
 
     def test_a_version_must_be_major_minor_patch(self) -> None:
         for version in ("v1.2.3", "1.2", "1.2.3-rc1", "01.2.3"):
@@ -176,10 +193,10 @@ class VerifyTests(unittest.TestCase):
                 release_artifacts.verify(self.directory, manifest(version=version))
 
     @unittest.skipUnless(helm(), "no helm: run make chart-tools")
-    def test_helm_packages_both_charts_at_the_release_version(self) -> None:
+    def test_helm_packages_the_chart_at_the_release_version(self) -> None:
         found = manifest(version="9.8.7")
         packages = release_artifacts.package(found, self.directory, str(helm()))
-        self.assertEqual(set(packages), {"narwhal", "narwhal-crds"})
+        self.assertEqual(set(packages), {"narwhal"})
         release_artifacts.verify(self.directory, found)
         shown = subprocess.run(
             [str(helm()), "show", "values", str(packages["narwhal"])],

@@ -53,10 +53,10 @@ help:
 	  '  docs-serve   Preview docs at http://127.0.0.1:8000/Narwhal/' \
 	  '  docs-build   Build documentation in strict mode' \
 	  '  chart-tools  Install the pinned helm and kubeconform into local/bin' \
-	  '  chart-check  Lint, render and validate the Helm charts, and run their tests' \
-	  '  chart-e2e    Run both charts and the fleet controller on kind, and fail over its routers' \
+	  '  chart-check  Lint, render and validate the Helm chart, and run its tests' \
+	  '  chart-e2e    Run the chart and the fleet controller on kind, and fail over its routers' \
 	  '  release-tools    Install the pinned helm, cosign and syft into local/bin' \
-	  '  release-dry-run  Publish both images, the charts and the manifest to a throwaway local registry and verify them' \
+	  '  release-dry-run  Publish both images, the chart and the manifest to a throwaway local registry and verify them' \
 	  '  observe      Start provisioned Prometheus and Grafana services' \
 	  '  help         Show this command list without setting up an environment' \
 	  '' \
@@ -122,18 +122,15 @@ docs-build: $(BOOTSTRAP)
 observe: $(BOOTSTRAP)
 	$(VENV_PYTHON) -m narwhal.observability.stack.start.cli
 
-# The Helm charts. The main chart is rendered for the synthetic fleet of the chart tests, with
-# the bundled Prometheus and Grafana and with the cluster's, and validated against the
-# Kubernetes API schemas of CHART_KUBE_VERSION, the pinned Prometheus Operator CRDs that
+# The Helm chart. It is rendered with the release's image stamps alone, as the released chart
+# installs with no values file, and for the synthetic fleet of the chart tests, with the bundled
+# Prometheus and Grafana and with the cluster's, and validated against the Kubernetes API schemas
+# of CHART_KUBE_VERSION, the pinned Prometheus Operator CRDs that
 # tools/maintenance/operator_schemas.py writes, and the pinned Gateway API and Inference
 # Extension CRDs that tools/maintenance/gateway_crds.py writes, for the release behind a Gateway
-# in each mode, and for each Kubernetes reference layout of deploy/layouts with its fleet, its
-# placeholders set. kubeconform has no schema for a CustomResourceDefinition, so the CRD chart's
-# test compares its rendered CRD with the one fleet_resource defines. It has none for the
-# NarwhalFleet either, which helm checks against the same schema in the chart's
-# values.schema.json.
+# in each mode. kubeconform has no schema for a CustomResourceDefinition, so the chart's test
+# compares the CRD in its crds/ directory with the one fleet_resource defines.
 CHART := deploy/helm/narwhal
-CRD_CHART := deploy/helm/narwhal-crds
 CHART_TOOLS := local/bin
 CHART_SCHEMAS := local/schemas
 CHART_OUT := runs/chart
@@ -146,24 +143,19 @@ chart-tools:
 
 chart-check: $(BOOTSTRAP) chart-tools
 	mkdir -p $(CHART_OUT)
-	$(HELM) lint --strict $(CRD_CHART)
-	$(HELM) template narwhal-crds $(CRD_CHART) --kube-version $(CHART_KUBE_VERSION) \
-	  > $(CHART_OUT)/crds.manifests.yaml
 	$(VENV_PYTHON) tools/maintenance/operator_schemas.py $(CHART_SCHEMAS)
 	$(VENV_PYTHON) tools/maintenance/gateway_crds.py $(CHART_SCHEMAS)
 	$(VENV_PYTHON) -m tests.deployment.chart_fixtures $(CHART_OUT)/values.json \
 	  $(CHART_OUT)/direct-values.json $(CHART_OUT)/cluster-values.json \
-	  $(CHART_OUT)/route-values.json $(CHART_OUT)/pool-values.json
-	$(VENV_PYTHON) -m tests.deployment.layouts --filled $(CHART_OUT)
-	for fleet in values direct-values cluster-values route-values pool-values \
-	  layout-kubernetes-one-node layout-kubernetes-two-nodes; do \
+	  $(CHART_OUT)/route-values.json $(CHART_OUT)/pool-values.json $(CHART_OUT)/defaults.json
+	for fleet in defaults values direct-values cluster-values route-values pool-values; do \
 	  $(HELM) lint --strict $(CHART) --namespace example -f $(CHART_OUT)/$$fleet.json && \
 	  $(HELM) template narwhal $(CHART) --namespace example --kube-version $(CHART_KUBE_VERSION) \
 	    -f $(CHART_OUT)/$$fleet.json > $(CHART_OUT)/$$fleet.manifests.yaml && \
 	  $(KUBECONFORM) -strict -summary -kubernetes-version $(CHART_KUBE_VERSION) \
 	    -schema-location default \
 	    -schema-location '$(CHART_SCHEMAS)/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
-	    -skip NarwhalFleet $(CHART_OUT)/$$fleet.manifests.yaml || exit 1; \
+	    $(CHART_OUT)/$$fleet.manifests.yaml || exit 1; \
 	done
 	HELM=$(HELM) $(VENV_PYTHON) -m unittest tests.deployment.test_helm_chart \
 	  tests.deployment.test_crd_chart

@@ -1,80 +1,64 @@
-"""The CRD chart: it installs the CRD that `fleet_resource` defines, keeps it when its release is
-uninstalled, and follows the release version.
+"""The narwhal chart's CRD: its crds/ directory holds the CRD that `fleet_resource` defines, as
+plain YAML that Helm installs before the templates and never templates, upgrades or deletes.
 
 The rendering tests need helm, as `test_helm_chart` finds it, and skip without it.
 """
 
 import subprocess
-import tomllib
 import unittest
 
 import yaml
 
 from narwhal.deployment import fleet_resource
-from tests.deployment.test_helm_chart import HELM, ROOT
+from tests.deployment.chart_fixtures import defaults
+from tests.deployment.test_helm_chart import CHART, HELM, ROOT
 
-CHART = ROOT / "deploy" / "helm" / "narwhal-crds"
+CRDS = CHART / "crds"
 
 
-class Chart(unittest.TestCase):
-    def test_the_chart_follows_the_release_version(self):
-        chart = yaml.safe_load((CHART / "Chart.yaml").read_text())
-        project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
-        self.assertEqual(chart["version"], project["version"])
-        self.assertEqual(chart["appVersion"], project["version"])
-        self.assertEqual(chart["kubeVersion"], ">=1.35.0-0")
+class Directory(unittest.TestCase):
+    def test_the_chart_holds_one_crd_as_plain_yaml(self):
+        [path] = sorted(CRDS.iterdir())
+        self.assertEqual(path.name, f"{fleet_resource.PLURAL}.yaml")
+        text = path.read_text()
+        self.assertNotIn("{{", text)
+        self.assertEqual(yaml.safe_load(text), fleet_resource.crd())
 
-    def test_release_please_bumps_the_chart(self):
-        config = (ROOT / "release-please-config.json").read_text()
-        for field in ("version", "appVersion"):
-            self.assertIn(
-                f'{{"type": "yaml", "path": "deploy/helm/narwhal-crds/Chart.yaml", '
-                f'"jsonpath": "$.{field}"}}',
-                config,
-            )
-
-    def test_the_crd_lies_in_templates_so_an_upgrade_updates_it(self):
-        self.assertFalse((CHART / "crds").exists())
+    def test_the_crd_names_no_release_and_carries_its_schema_digest(self):
+        metadata = yaml.safe_load((CRDS / f"{fleet_resource.PLURAL}.yaml").read_text())["metadata"]
+        self.assertEqual(metadata["labels"], fleet_resource.CRD_LABELS)
         self.assertEqual(
-            sorted(path.name for path in (CHART / "templates").iterdir()),
-            [f"{fleet_resource.PLURAL}.yaml"],
+            metadata["annotations"], {fleet_resource.SCHEMA_SHA256: fleet_resource.schema_digest()}
         )
+
+    def test_no_crd_chart_remains(self):
+        self.assertEqual(sorted(p.name for p in (ROOT / "deploy" / "helm").iterdir()), ["narwhal"])
+        self.assertFalse((CHART / "templates" / f"{fleet_resource.PLURAL}.yaml").exists())
 
 
 @unittest.skipUnless(HELM, "needs helm")
 class Rendering(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
+    def render(self, *flags: str) -> list[dict]:
         assert HELM is not None
         output = subprocess.run(
-            [HELM, "template", "narwhal-crds", str(CHART), "--namespace", "example"],
+            [HELM, "template", "narwhal", str(CHART), "--namespace", "example", *flags, "-f", "-"],
+            input=yaml.safe_dump(defaults()),
             check=True,
             capture_output=True,
             text=True,
         ).stdout
-        cls.documents = [document for document in yaml.safe_load_all(output) if document]
+        return [document for document in yaml.safe_load_all(output) if document]
 
-    def test_the_chart_installs_the_fleet_crd(self):
-        [crd] = self.documents
-        labels = crd["metadata"].pop("labels")
-        self.assertEqual(crd, fleet_resource.crd())
-        chart = yaml.safe_load((CHART / "Chart.yaml").read_text())
-        self.assertEqual(
-            labels,
-            {
-                "app.kubernetes.io/name": "narwhal-crds",
-                "app.kubernetes.io/part-of": "narwhal",
-                "app.kubernetes.io/managed-by": "Helm",
-                "app.kubernetes.io/version": chart["appVersion"],
-                "helm.sh/chart": f"narwhal-crds-{chart['version']}",
-            },
-        )
+    def test_an_install_applies_the_crd_before_the_templates(self):
+        documents = self.render("--include-crds")
+        self.assertEqual(documents[0], fleet_resource.crd())
+        crds = [d for d in documents if d["kind"] == "CustomResourceDefinition"]
+        self.assertEqual(crds, [fleet_resource.crd()])
 
-    def test_uninstalling_the_release_keeps_the_crd_and_its_fleets(self):
-        [crd] = self.documents
-        annotations = crd["metadata"]["annotations"]
-        self.assertEqual(annotations["helm.sh/resource-policy"], "keep")
-        self.assertEqual(annotations[fleet_resource.SCHEMA_SHA256], fleet_resource.schema_digest())
+    def test_the_templates_render_no_crd(self):
+        kinds = {document["kind"] for document in self.render()}
+        self.assertNotIn("CustomResourceDefinition", kinds)
+        self.assertNotIn(fleet_resource.KIND, kinds)
 
 
 if __name__ == "__main__":

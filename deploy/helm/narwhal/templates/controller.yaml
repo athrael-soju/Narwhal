@@ -1,8 +1,9 @@
 {{- /*
 The fleet controller: one pod that runs the stage graph for the namespace's NarwhalFleet. Its
 Role holds only the verbs the controller uses, and its ClusterRole only reads nodes and its own
-CRD. It has no verb on Secrets, RBAC or pods/exec. The pod mounts no ServiceAccount token
-itself; the controller container alone mounts a projected one.
+CRD. Its only verb on Secrets is create, and only while it generates Grafana's admin login;
+it has none on RBAC or pods/exec. The pod mounts no ServiceAccount token itself; the
+controller container alone mounts a projected one.
 */ -}}
 {{- /* The users every other Narwhal pod runs as: the controller's, which its routers and gate
 Jobs also run as, and the Narwhal image's own. */ -}}
@@ -30,6 +31,11 @@ Jobs also run as, and the Narwhal image's own. */ -}}
   "runAsGroup" .Values.controller.runAsGroup
   "fleet" (.Values.monitoring.fleet | default .Release.Name)
 }}
+{{- $grafanaAdmin := include "narwhal.grafanaAdmin" . | fromJson }}
+{{- if $grafanaAdmin.generated }}
+{{- /* The controller creates Grafana's admin login once, owned by the Deployment grafana. */}}
+{{- $_ := set $settings "grafanaAdmin" (dict "secretName" $grafanaAdmin.secretName "userKey" $grafanaAdmin.userKey "passwordKey" $grafanaAdmin.passwordKey "owner" "grafana") }}
+{{- end }}
 {{- if eq .Values.gateway.mode "inferencePool" }}
 {{- /* The controller refuses routers that fence before the endpoint picker stops picking them. */}}
 {{- $_ := set $settings "pickerLeaseSafetyMargin" .Values.gateway.endpointPicker.leaseSafetyMargin }}
@@ -54,7 +60,8 @@ data:
   # model volume and RuntimeClass allow-lists, the admission policy that bounds the fleet, how
   # often the controller checks the engine API key, the controller's image, user and
   # group, which its export Jobs run as, the narwhal-host and HAProxy images a fleet that
-  # names none runs, and the fleet label of its monitoring.
+  # names none runs, the fleet label of its monitoring, and the Grafana admin Secret it
+  # generates.
   controller.json: {{ $config | quote }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -102,6 +109,13 @@ rules:
     resources: [leases]
     resourceNames: [{{ include "narwhal.routerName" . | quote }}]
     verbs: [get]
+  {{- if $grafanaAdmin.generated }}
+  # Grafana's admin login, which the controller creates and never reads. Create cannot name
+  # its object.
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [create]
+  {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

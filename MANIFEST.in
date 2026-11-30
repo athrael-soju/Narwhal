@@ -17,7 +17,9 @@ recursive-include overrides *.html *.py
 include deploy/ha/haproxy.cfg
 include deploy/helm/narwhal/Chart.yaml deploy/helm/narwhal/README.md
 include deploy/helm/narwhal/values.yaml deploy/helm/narwhal/values.schema.json
+include deploy/helm/narwhal/crds/narwhalfleets.yaml
 include deploy/helm/narwhal/files/observability/grafana-dashboards.yml
+include deploy/helm/narwhal/files/observability/grafana-narwhal.json
 include deploy/helm/narwhal/files/observability/grafana-datasources.yml
 include deploy/helm/narwhal/files/observability/prometheus-alerts.yml
 include deploy/helm/narwhal/files/observability/prometheus.yml
@@ -29,18 +31,13 @@ include deploy/helm/narwhal/templates/cluster-monitoring.yaml
 include deploy/helm/narwhal/templates/controller.yaml
 include deploy/helm/narwhal/templates/direct-engines.yaml
 include deploy/helm/narwhal/templates/disruption-budget.yaml
-include deploy/helm/narwhal/templates/fleet.yaml deploy/helm/narwhal/templates/monitoring.yaml
+include deploy/helm/narwhal/templates/monitoring.yaml
 include deploy/helm/narwhal/templates/gateway.yaml
 include deploy/helm/narwhal/templates/network-policy.yaml
 include deploy/helm/narwhal/templates/router-access.yaml
 include deploy/helm/narwhal/templates/storage.yaml
-include deploy/helm/narwhal-crds/Chart.yaml deploy/helm/narwhal-crds/README.md
-include deploy/helm/narwhal-crds/values.yaml
-include deploy/helm/narwhal-crds/templates/narwhalfleets.yaml
 include deploy/layouts/kubernetes-one-node/fleet.yaml
-include deploy/layouts/kubernetes-one-node/values.yaml
 include deploy/layouts/kubernetes-two-nodes/fleet.yaml
-include deploy/layouts/kubernetes-two-nodes/values.yaml
 include deploy/layouts/ssh-one-host/fleet.yaml deploy/layouts/ssh-two-hosts/fleet.yaml
 include deploy/vllm-gguf/Dockerfile deploy/vllm-gguf/requirements.txt
 include deploy/vllm-gguf/check_packages.py deploy/vllm-gguf/install_plugin_sources.py

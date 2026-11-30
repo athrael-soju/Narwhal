@@ -6,7 +6,7 @@ description: Deploy a first Narwhal fleet on two or more Kubernetes GPU nodes th
 
 This page deploys engine pods on two or more GPU nodes, sending KV between nodes over RDMA, and a router pair on two different nodes behind HAProxy. [Deploying on Kubernetes](../Kubernetes.md) covers each stage, and the [NarwhalFleet reference](../NarwhalFleet.md) lists every field.
 
-The cluster admin provides the nodes, with a GPU device plugin and an RDMA device plugin on each, a ReadWriteMany storage class, a PersistentVolumeClaim for the checkpoint, a network plugin that enforces NetworkPolicy and the images, each pinned by digest. On each node the RDMA resource must hold only the HCA the engines send KV through, and the engine pods and the fabric Jobs must be able to hold it at once: [An RDMA resource from the generic device plugin](../Kubernetes.md#an-rdma-resource-from-the-generic-device-plugin) gives a plugin configuration that does this, and [Cluster requirements](../Kubernetes.md#cluster-requirements) the rest.
+The cluster admin provides the nodes, with a GPU device plugin and an RDMA device plugin on each, a default StorageClass that offers ReadWriteMany, a PersistentVolumeClaim for the checkpoint, a network plugin that enforces NetworkPolicy and the images, each pinned by digest. On each node the RDMA resource must hold only the HCA the engines send KV through, and the engine pods and the fabric Jobs must be able to hold it at once: [An RDMA resource from the generic device plugin](../Kubernetes.md#an-rdma-resource-from-the-generic-device-plugin) gives a plugin configuration that does this, and [Cluster requirements](../Kubernetes.md#cluster-requirements) the rest.
 
 With two engines on a node, as `init` writes for nodes with two GPUs or more, each node also needs readable HCA port counters: `cat /sys/class/infiniband/<hca>/ports/<port>/counters/port_xmit_data` must print a number on the node. Those engines reach each other only through the HCA, and preflight reads the counter to check that their KV crossed it. A node that runs as a container on a shared kernel lists its HCAs without counters. `discover` refuses such a fleet and names the port, so on those nodes [send KV over `ucx_tcp`](#sending-kv-over-ucx_tcp), or [run one engine on each node](#running-one-engine-on-each-node). The workstation needs `kubectl`, `helm`, cosign v3 and the `narwhal-inference` package:
 
@@ -33,7 +33,7 @@ narwhal deploy init --target kubernetes --model models/<model> --engine-key \
 
 `init` also writes `config/helm/fleet-secrets.yaml` at mode 0600: a Secret `router-token-v1` with a new control token and, with `--engine-key`, a Secret `engine-key-v1` with a new engine API key, which the fleet names. It prints neither. Without `--engine-key` the engines run without an API key.
 
-To read the whole file before you run `init`, or to write it by hand, start from the reference layout [`deploy/layouts/kubernetes-two-nodes`](https://github.com/athrael-soju/Narwhal/tree/main/deploy/layouts/kubernetes-two-nodes). Its `fleet.yaml` is the file `init --engine-key` writes for two nodes with two GPUs and an RDMA resource each, on which `discover` derives four engines, two on each node, so the fleet serves through the loss of either. Each value that names your site, such as the nodes' names, their GPU and RDMA resources and the namespace, is left as `CHANGE-ME`, and its `values.yaml` holds the chart values of [Installing the charts](#installing-the-charts). Copy the fleet to `config/helm/fleet.yaml`, and create the Secrets it names yourself: `router-token-v1` with key `token` and `engine-key-v1` with key `key`, each holding 32 random bytes in hex.
+To read the whole file before you run `init`, or to write it by hand, start from the reference layout [`deploy/layouts/kubernetes-two-nodes`](https://github.com/athrael-soju/Narwhal/tree/main/deploy/layouts/kubernetes-two-nodes). Its `fleet.yaml` is the file `init --engine-key` writes for two nodes with two GPUs and an RDMA resource each, on which `discover` derives four engines, two on each node, so the fleet serves through the loss of either. Each value that names your site, such as the nodes' names, their GPU and RDMA resources and the namespace, is left as `CHANGE-ME`. Copy the fleet to `config/helm/fleet.yaml`, and create the Secrets it names yourself: `router-token-v1` with key `token` and `engine-key-v1` with key `key`, each holding 32 random bytes in hex.
 
 ### Sending KV over ucx_tcp
 
@@ -64,41 +64,25 @@ Each value `init` could not derive holds `CHANGE-ME`, with a `Set:` comment abov
 
 On nodes whose default container runtime exposes no GPUs, also set `engines.resources.runtimeClassName` to the GPU RuntimeClass.
 
-## Installing the charts
+## Installing the chart
 
-Write the narwhal chart's values to `config/helm/controller.yaml`, without a `fleet`, so the controller waits for the fleet you apply:
-
-```yaml
-runtimeClassNames: ["<GPU RuntimeClass>"]
-state:
-  storageClassName: <ReadWriteMany storage class>
-  size: 200Gi
-monitoring:
-  enabled: true
-  grafana:
-    admin:
-      secretName: grafana-admin
-      userKey: user
-      passwordKey: password
-```
-
-The released chart names every image by digest from its [release manifest](../Kubernetes.md#the-release-manifest): the Narwhal and narwhal-host images, HAProxy, Prometheus and Grafana. Check the images' and both charts' signatures first, as [Verifying a release](../Kubernetes.md#verifying-a-release) shows. A cluster that cannot reach `ghcr.io` runs [images you build yourself](../Kubernetes.md#building-the-image-yourself). Leave out `runtimeClassNames` where the default runtime exposes the GPUs. Then create the namespace, the Secrets and the dashboard, and install both charts:
+The released chart installs with no values file. It names every image by digest from its [release manifest](../Kubernetes.md#the-release-manifest): the Narwhal image, which the controller, the routers, the gate Jobs and the sidecars run, the narwhal-host image, HAProxy, Prometheus and Grafana. It takes the state volume from the cluster's default StorageClass, runs Prometheus and Grafana, and has the controller generate Grafana's admin login. Check the images' and the chart's signatures first, as [Verifying a release](../Kubernetes.md#verifying-a-release) shows. A cluster that cannot reach `ghcr.io` runs [images you build yourself](../Kubernetes.md#building-the-image-yourself). Create the namespace and the Secrets, then install the chart:
 
 ```bash
 kubectl create namespace narwhal
 kubectl label namespace narwhal pod-security.kubernetes.io/enforce=privileged
 kubectl apply --namespace narwhal -f config/helm/fleet-secrets.yaml
-kubectl create secret generic grafana-admin --namespace narwhal --from-literal=user=admin \
-  --from-literal=password="$(python -c 'import secrets; print(secrets.token_urlsafe(24))')"
-python -m narwhal.observability.stack.chart_dashboard config/helm/dashboard.json
-helm install narwhal-crds oci://ghcr.io/athrael-soju/charts/narwhal-crds --version <version> \
-  --namespace narwhal-system --create-namespace
 helm install narwhal oci://ghcr.io/athrael-soju/charts/narwhal --version <version> \
-  --namespace narwhal --values config/helm/controller.yaml \
-  --set-file monitoring.grafana.dashboard=config/helm/dashboard.json
+  --namespace narwhal
 ```
 
-Skip the `narwhal-crds` install when the CRD chart is already installed, as it is after [One Kubernetes node](Kubernetes-One-Node.md): deleting that fleet's namespace leaves its release in `narwhal-system`, and `helm install` refuses a release that exists. `helm list --namespace narwhal-system` shows it.
+The namespace label is needed only where the cluster enforces the Pod Security `baseline` level by default. Helm installs the `NarwhalFleet` CRD with the chart, or leaves it as it is when another namespace's release installed it; [Upgrading the chart and its CRD](../Kubernetes.md#upgrading-the-chart-and-its-crd) applies a newer one.
+
+Add a setting only where the site differs from the defaults:
+
+- where the nodes' default container runtime exposes no GPUs, `--set 'runtimeClassNames={<GPU RuntimeClass>}'`;
+- where the default StorageClass offers no ReadWriteMany, or the cluster has none, `--set state.storageClassName=<ReadWriteMany storage class>`;
+- for a checkpoint in a directory on the node, `--set 'modelVolumeSources={persistentVolumeClaim,hostPath}' --set 'modelHostPathPrefixes={<directory>}'`.
 
 ## Checking the fleet with plan
 

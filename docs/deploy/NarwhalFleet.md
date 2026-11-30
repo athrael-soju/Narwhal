@@ -12,7 +12,7 @@ Most fields hold on both targets. `spec.ssh` holds what only SSH hosts need: the
 
 The API group `narwhal.example.com` is a placeholder. `example.com` is reserved by RFC 2606, so nobody else can own the name, but the group and the version `v1alpha1` will change before the resource reaches `v1beta1`, once the project owns a domain. Every label, annotation, condition type, scheduling gate and Lease name derives from the group, so all of them change with it, and each fleet will need moving to the new group.
 
-The CRD chart, `deploy/helm/narwhal-crds`, installs the schema below. `kubectl explain narwhalfleet.spec` prints the same descriptions from a cluster.
+The narwhal chart installs the schema below from its `crds/` directory, `deploy/helm/narwhal/crds`. `kubectl explain narwhalfleet.spec` prints the same descriptions from a cluster.
 
 ## On SSH hosts
 
