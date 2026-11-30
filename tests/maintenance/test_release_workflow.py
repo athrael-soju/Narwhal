@@ -17,6 +17,12 @@ RELEASE = WORKFLOWS / "release.yml"
 KUBERNETES = ROOT / "docs" / "deploy" / "Kubernetes.md"
 # The getting-started pages, one per Kubernetes layout, each installing the released charts.
 LAYOUTS = [ROOT / "docs" / "deploy" / "getting-started" / "Kubernetes.md"]
+# The pages that tell an operator to verify the release manifest before a deploy pins it.
+MANIFEST_PAGES = [
+    KUBERNETES,
+    ROOT / "docs" / "deploy" / "getting-started" / "SSH.md",
+    ROOT / "docs" / "operate" / "04-Upgrade-and-Validate.md",
+]
 RELEASE_GATE = "needs.inspect.outputs.release == 'true'"
 # A step that writes to a registry, a package index or a release, or that signs.
 PUBLISHING_RUN = re.compile(
@@ -390,20 +396,25 @@ class KeylessIdentityTests(unittest.TestCase):
         self.assertIn('--certificate-identity-regexp "$CERTIFICATE_IDENTITY_REGEXP"', steps)
         self.assertIn('--certificate-oidc-issuer "$CERTIFICATE_OIDC_ISSUER"', steps)
 
-    def test_the_documented_manifest_check_is_the_one_the_sign_job_runs(self) -> None:
-        text = KUBERNETES.read_text()
-        commands = re.findall(r"(?m)^cosign verify-blob (?:[^\n]*\\\n)*[^\n]*$", text)
-        self.assertEqual(len(commands), 1)
-        verify = shlex.split(commands[0].replace("\\\n", " "))
-        self.assertEqual(verify[2], "narwhal-release-manifest.json")
-        self.assertEqual(option(verify, "--bundle"), "narwhal-release-manifest.json.sigstore.json")
-        self.assertEqual(
-            option(verify, "--certificate-identity-regexp"),
-            self.sign["env"]["CERTIFICATE_IDENTITY_REGEXP"],
-        )
-        self.assertEqual(
-            option(verify, "--certificate-oidc-issuer"), self.sign["env"]["CERTIFICATE_OIDC_ISSUER"]
-        )
+    def test_each_documented_manifest_check_is_the_one_the_sign_job_runs(self) -> None:
+        for page in MANIFEST_PAGES:
+            with self.subTest(page=page.name):
+                text = page.read_text()
+                commands = re.findall(r"(?m)^ *cosign verify-blob (?:[^\n]*\\\n)*[^\n]*$", text)
+                self.assertEqual(len(commands), 1)
+                verify = shlex.split(commands[0].replace("\\\n", " "))
+                self.assertEqual(verify[2], "narwhal-release-manifest.json")
+                self.assertEqual(
+                    option(verify, "--bundle"), "narwhal-release-manifest.json.sigstore.json"
+                )
+                self.assertEqual(
+                    option(verify, "--certificate-identity-regexp"),
+                    self.sign["env"]["CERTIFICATE_IDENTITY_REGEXP"],
+                )
+                self.assertEqual(
+                    option(verify, "--certificate-oidc-issuer"),
+                    self.sign["env"]["CERTIFICATE_OIDC_ISSUER"],
+                )
 
     def test_the_pages_install_and_verify_what_the_workflow_publishes(self) -> None:
         image = self.sign["env"]["IMAGE"]

@@ -21,6 +21,21 @@ ssh-keygen -lf ssh.known_hosts
 
 Compare each fingerprint with one from a source you trust, such as the provider console, before you go on. [Preparing the workstation](../Getting-Started.md#preparing-the-workstation) covers a jump host and a port other than 22.
 
+## Verifying the release manifest
+
+`init` downloads the release manifest over HTTPS and pins its SHA-256. It does not check the manifest's signature. To check it, download the manifest and its cosign bundle from the GitHub release and verify the bundle with cosign v3:
+
+```bash
+gh release download v<version> --repo athrael-soju/Narwhal \
+  --pattern 'narwhal-release-manifest.json*'
+cosign verify-blob narwhal-release-manifest.json \
+  --bundle narwhal-release-manifest.json.sigstore.json \
+  --certificate-identity-regexp '^https://github\.com/athrael-soju/Narwhal/\.github/workflows/release\.yml@refs/heads/main$' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+cosign fails unless the bundle's certificate names Narwhal's release workflow running on `main`. Then pass `--release-manifest narwhal-release-manifest.json` to `init`, or to the first `run` below, so that the fleet pins the file you verified. `plan` and `run` refuse any later manifest whose SHA-256 differs from that pin. [The release manifest](../Kubernetes.md#the-release-manifest) describes the file.
+
 ## Deploying in one command
 
 ```bash
@@ -40,7 +55,7 @@ narwhal deploy init --hosts deploy@<host-a>,deploy@<host-b> --known-hosts ssh.kn
   --model /srv/models/<model> --engine-key
 ```
 
-`init` reads the manifest of the installed release from its GitHub release. On each host, `init` does these steps:
+`init` reads the manifest of the installed release from its GitHub release, or from the file you [verified](#verifying-the-release-manifest) with `--release-manifest`. On each host, `init` does these steps:
 
 - It pulls the release's `narwhal-host` image and checks its ID against the manifest.
 - It creates `~/narwhal/runs` for the engines' runs.
