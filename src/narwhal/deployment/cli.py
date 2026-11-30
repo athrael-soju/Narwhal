@@ -1348,6 +1348,17 @@ def _local_plan(args: argparse.Namespace, fleet: Any, directory: Path) -> int:
 def _local_run(args: argparse.Namespace, fleet: Any, directory: Path) -> int:
     try:
         result = local_target.run(fleet, directory, alongside=args.alongside)
+    except KeyboardInterrupt:
+        # The run record holds the cancelled stage, where the next run resumes.
+        results.set_data({"run": str(directory)})
+        results.record_error("interrupted", "interrupted", stage="run")
+        results.set_status("interrupted")
+        print(
+            "narwhal: deploy run: interrupted; run narwhal deploy run --target local to resume, "
+            "or narwhal deploy down --target local to stop the fleet",
+            file=sys.stderr,
+        )
+        return 130
     except Exception as error:
         # The dev runtime names the graph stage a run failed at.
         stage = getattr(error, "run_stage", None)
