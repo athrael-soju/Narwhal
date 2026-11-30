@@ -738,10 +738,12 @@ class SshTests(unittest.TestCase):
         self.env["NARWHAL_STAGE_ACCESS_TIMEOUT_SECONDS"] = "0.5"
         body = f"sleep 30 & echo $! > {shlex.quote(str(children))}\nwait"
         for host in self.hosts:
+            # The second connection that stops the command gets no answer either.
             with (
                 self.subTest(host=host.id),
                 self.fake_ssh(body),
                 patch("narwhal.deployment.hosts.HOST_GRACE_S", 0.5),
+                patch("narwhal.deployment.hosts.STOP_LIMIT_S", 0.5),
             ):
                 ssh = SSH(self.env, self.root / "logs")
                 with self.assertRaisesRegex(RemoteTimeout, f"^{host.id}: management access"):

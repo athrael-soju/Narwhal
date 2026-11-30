@@ -67,7 +67,9 @@ class RunnerTests(unittest.TestCase):
                 pass
 
         server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker = threading.Thread(
+            target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+        )
         worker.start()
         self.addCleanup(worker.join)
         self.addCleanup(server.server_close)

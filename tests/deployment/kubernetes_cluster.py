@@ -27,12 +27,12 @@ from __future__ import annotations
 import base64
 import binascii
 import contextlib
-import copy
 import functools
 import hashlib
 import hmac
 import io
 import json
+import pickle
 import random
 import re
 import tarfile
@@ -60,6 +60,18 @@ from narwhal.deployment.launch_engine.backend import launcher
 from narwhal.deployment.role_env import helpers, write_environment
 from narwhal.runtime.kubernetes_api import ApiClient, Connection
 from narwhal.serving.control_token import ROUTER_TOKEN_ENV
+
+
+def _clone(value: Any) -> Any:
+    """A deep copy of `value`, as `copy.deepcopy` makes one. The store copies every object it
+    hands out or keeps, on every request and controller pass, and a pickle round trip copies
+    these plain JSON documents several times faster."""
+    return pickle.loads(pickle.dumps(value, pickle.HIGHEST_PROTOCOL))
+
+
+def _same(value: Any) -> Any:
+    return value
+
 
 # The API server's refusals.
 
@@ -495,7 +507,7 @@ def _step(value: Any, element: str) -> Any:
         return value[rest]
     if not isinstance(value, list):
         return _MISSING
-    wanted = json.loads(rest)
+    wanted = _element(rest)
     if prefix == "v":
         return wanted if wanted in value else _MISSING
     for item in value:
@@ -506,12 +518,34 @@ def _step(value: Any, element: str) -> Any:
     return _MISSING
 
 
+@functools.cache
+def _element(text: str) -> Any:
+    """A list element's key or value, as its field path spells it. Only read, never changed."""
+    return json.loads(text)
+
+
 def _lookup(value: Any, path: FieldPath) -> Any:
     for element in path:
         value = _step(value, element)
         if value is _MISSING:
             break
     return value
+
+
+class _Finder:
+    """`_lookup` in one document that is not changed while it is searched. Field paths share
+    their prefixes, so each prefix is walked once."""
+
+    def __init__(self, document: Any) -> None:
+        self._found: dict[FieldPath, Any] = {(): document}
+
+    def __call__(self, path: FieldPath) -> Any:
+        if path in self._found:
+            return self._found[path]
+        parent = self(path[:-1])
+        found = parent if parent is _MISSING else _step(parent, path[-1])
+        self._found[path] = found
+        return found
 
 
 def _remove_path(obj: Any, path: FieldPath) -> None:
@@ -540,18 +574,18 @@ def _merge_applied(live: Any, applied: Any, kind: Kind, names: tuple[str, ...] =
         if keys == "set":
             return [*live, *(item for item in applied if item not in live)]
         if isinstance(keys, tuple):
-            out = [copy.deepcopy(item) for item in live]
+            out = [_clone(item) for item in live]
             for item in applied:
                 at = next(
                     (i for i, have in enumerate(out) if _key_of(have, keys) == _key_of(item, keys)),
                     None,
                 )
                 if at is None:
-                    out.append(copy.deepcopy(item))
+                    out.append(_clone(item))
                 else:
                     out[at] = _merge_applied(out[at], item, kind, names)
             return out
-    return copy.deepcopy(applied)
+    return _clone(applied)
 
 
 # Structural schemas: what a CRD's `openAPIV3Schema` keeps of a custom resource.
@@ -798,7 +832,7 @@ def _resolve(doc: Any, parts: Sequence[str], text: str) -> Any:
 
 def json_patch(doc: Any, operations: Sequence[Mapping[str, Any]]) -> Any:
     """An RFC 6902 patch of a copy of `doc`, all or nothing."""
-    doc = copy.deepcopy(doc)
+    doc = _clone(doc)
     for operation in operations:
         op, text = operation.get("op"), str(operation.get("path", ""))
         parts = _pointer(text)
@@ -808,7 +842,7 @@ def json_patch(doc: Any, operations: Sequence[Mapping[str, Any]]) -> Any:
             continue
         if op in ("move", "copy"):
             source = _pointer(str(operation["from"]))
-            value = copy.deepcopy(_resolve(doc, source, str(operation["from"])))
+            value = _clone(_resolve(doc, source, str(operation["from"])))
             if op == "move":
                 doc = json_patch(doc, [{"op": "remove", "path": operation["from"]}])
             doc = json_patch(doc, [{"op": "add", "path": text, "value": value}])
@@ -816,7 +850,7 @@ def json_patch(doc: Any, operations: Sequence[Mapping[str, Any]]) -> Any:
         if not parts:
             if op not in ("add", "replace"):
                 raise ValueError(f"cannot {op} the whole document")
-            doc = copy.deepcopy(operation["value"])
+            doc = _clone(operation["value"])
             continue
         parent = _resolve(doc, parts[:-1], text)
         last = parts[-1]
@@ -830,7 +864,7 @@ def json_patch(doc: Any, operations: Sequence[Mapping[str, Any]]) -> Any:
                 continue
             op = "add"
         if op == "add":
-            value = copy.deepcopy(operation.get("value"))
+            value = _clone(operation.get("value"))
             if isinstance(parent, dict):
                 parent[last] = value
             elif isinstance(parent, list) and last == "-":
@@ -847,7 +881,7 @@ def json_patch(doc: Any, operations: Sequence[Mapping[str, Any]]) -> Any:
 def merge_patch(target: Any, patch: Any) -> Any:
     """An RFC 7386 merge patch."""
     if not isinstance(patch, dict):
-        return copy.deepcopy(patch)
+        return _clone(patch)
     out = dict(target) if isinstance(target, dict) else {}
     for key, value in patch.items():
         if value is None:
@@ -862,7 +896,7 @@ def _directives(value: Any) -> Any:
         return {k: _directives(v) for k, v in value.items() if not k.startswith("$")}
     if isinstance(value, list):
         return [_directives(item) for item in value]
-    return copy.deepcopy(value)
+    return _clone(value)
 
 
 def strategic_merge_patch(target: Any, patch: Any, name: str = "") -> Any:
@@ -891,7 +925,7 @@ def _strategic_list(live: list, patch: list, name: str) -> list:
     keys = _list_keys(name, [*live, *patch])
     if keys is None:
         return _directives(patch)
-    out = [copy.deepcopy(item) for item in live]
+    out = [_clone(item) for item in live]
     for item in patch:
         at = next(
             (i for i, have in enumerate(out) if _key_of(have, keys) == _key_of(item, keys)), None
@@ -1024,7 +1058,7 @@ def _validate_pod_update(old: Mapping[str, Any], new: Mapping[str, Any]) -> list
                 f"Forbidden: only deletion is allowed, but found new scheduling gate '{added}'",
             )
         ]
-    candidate = copy.deepcopy(dict(before))
+    candidate = _clone(dict(before))
     if kept:
         candidate["schedulingGates"] = [{"name": name} for name in kept]
     else:
@@ -1040,7 +1074,7 @@ def _validate_pod_update(old: Mapping[str, Any], new: Mapping[str, Any]) -> list
     tolerations = after.get("tolerations") or []
     if all(toleration in tolerations for toleration in before.get("tolerations") or []):
         if "tolerations" in after:
-            candidate["tolerations"] = copy.deepcopy(after["tolerations"])
+            candidate["tolerations"] = _clone(after["tolerations"])
         else:
             candidate.pop("tolerations", None)
     if gates:
@@ -1050,7 +1084,7 @@ def _validate_pod_update(old: Mapping[str, Any], new: Mapping[str, Any]) -> list
         if selector is not None and all(
             selector.get(k) == v for k, v in (before.get("nodeSelector") or {}).items()
         ):
-            candidate["nodeSelector"] = copy.deepcopy(selector)
+            candidate["nodeSelector"] = _clone(selector)
         had = (before.get("affinity") or {}).get("nodeAffinity")
         wants = (after.get("affinity") or {}).get("nodeAffinity")
         if had is None or had == wants:
@@ -1058,7 +1092,7 @@ def _validate_pod_update(old: Mapping[str, Any], new: Mapping[str, Any]) -> list
             if wants is None:
                 affinity.pop("nodeAffinity", None)
             else:
-                affinity["nodeAffinity"] = copy.deepcopy(wants)
+                affinity["nodeAffinity"] = _clone(wants)
             if affinity or "affinity" in after:
                 candidate["affinity"] = affinity
             else:
@@ -1473,9 +1507,7 @@ class ObjectStore:
 
     def get(self, kind: Kind, namespace: str | None, name: str) -> dict:
         kind = self._registered(kind)
-        return self._call(
-            "get", kind, name, lambda: copy.deepcopy(self._live(kind, namespace, name))
-        )
+        return self._call("get", kind, name, lambda: _clone(self._live(kind, namespace, name)))
 
     def list(
         self,
@@ -1529,7 +1561,7 @@ class ObjectStore:
     ) -> list[dict]:
         wanted, matches = match_labels(labels), match_fields(kind, fields)
         found = [
-            copy.deepcopy(obj)
+            _clone(obj)
             for (ns, _), obj in sorted(self._objects[kind].items())
             if (not namespace or ns == namespace)
             and wanted(obj["metadata"].get("labels") or {})
@@ -1589,7 +1621,7 @@ class ObjectStore:
                             event.type if now or (event.type == "DELETED" and before) else ""
                         )
                     if kind_of_event:
-                        events.append({"type": kind_of_event, "object": copy.deepcopy(event.obj)})
+                        events.append({"type": kind_of_event, "object": _clone(event.obj)})
             if bookmarks:
                 events.append(
                     {
@@ -1798,7 +1830,7 @@ class ObjectStore:
     def put(self, obj: Mapping[str, Any]) -> dict:
         """Store `obj` as it is, with a new resourceVersion and a watch event."""
         kind = self.kind_of(obj)
-        new = copy.deepcopy(dict(obj))
+        new = _clone(dict(obj))
         meta = new.setdefault("metadata", {})
         if kind.namespaced and not meta.get("namespace"):
             raise ValueError("put needs metadata.namespace")
@@ -1807,14 +1839,14 @@ class ObjectStore:
         meta.setdefault("uid", str(uuid.uuid4()))
         meta.setdefault("creationTimestamp", self._now())
         self._commit(kind, new, old)
-        return copy.deepcopy(new)
+        return _clone(new)
 
     @_locked
     def remove(self, kind: Kind, namespace: str | None, name: str) -> None:
         """Remove the object at once, as an etcd edit does, past its finalizers."""
         kind = self._registered(kind)
         obj = self._live(kind, namespace, name)
-        self._remove(kind, copy.deepcopy(obj))
+        self._remove(kind, _clone(obj))
 
     @_locked
     def live(self, kind: Kind, namespace: str | None = None) -> list[dict]:
@@ -1829,7 +1861,7 @@ class ObjectStore:
     def restart_container(self, namespace: str, pod: str, container: str) -> dict:
         """The kubelet restarts one running container: a new container ID and start."""
         old = self._live(POD, namespace, pod)
-        new = copy.deepcopy(old)
+        new = _clone(old)
         for status in new.get("status", {}).get("containerStatuses") or []:
             if status["name"] == container:
                 status["lastState"] = {
@@ -1843,7 +1875,7 @@ class ObjectStore:
                 status["restartCount"] = status.get("restartCount", 0) + 1
                 status["state"] = {"running": {"startedAt": self._now()}}
         self._system(POD, old, new, "kubelet")
-        return copy.deepcopy(self._live(POD, namespace, pod))
+        return _clone(self._live(POD, namespace, pod))
 
     # The write pipeline.
 
@@ -1869,8 +1901,8 @@ class ObjectStore:
                 kind,
                 meta.get("namespace", ""),
                 "MODIFIED" if old else "ADDED",
-                copy.deepcopy(obj),
-                copy.deepcopy(old) if old else None,
+                _clone(obj),
+                _clone(old) if old else None,
             )
         )
 
@@ -1886,8 +1918,8 @@ class ObjectStore:
                 kind,
                 meta.get("namespace", ""),
                 "DELETED",
-                copy.deepcopy(obj),
-                copy.deepcopy(old),
+                _clone(obj),
+                _clone(old),
             )
         )
 
@@ -1895,7 +1927,7 @@ class ObjectStore:
         causes = _validate(kind, obj, old)
         for validator in self.validators.get(kind, []):
             try:
-                validator(copy.deepcopy(obj), copy.deepcopy(old) if old else None)
+                validator(_clone(obj), _clone(old) if old else None)
             except ValueError as error:
                 causes.append(("", str(error)))
         if causes:
@@ -1905,21 +1937,23 @@ class ObjectStore:
         if kind.custom and kind.schema is not None:
             self._warnings += prune(kind.schema, obj)
 
-    def _view(self, kind: Kind, obj: Mapping[str, Any] | None, subresource: str) -> dict:
-        """The part of `obj` a write to `subresource` manages."""
+    def _view(
+        self, kind: Kind, obj: Mapping[str, Any] | None, subresource: str, *, copy: bool = True
+    ) -> dict:
+        """The part of `obj` a write to `subresource` manages. Without `copy`, the view shares
+        its values with `obj`, for a caller that only reads it."""
         if obj is None:
             return {}
+        take = _clone if copy else _same
         if subresource == "status":
-            return {"status": copy.deepcopy(obj["status"])} if obj.get("status") is not None else {}
+            return {"status": take(obj["status"])} if obj.get("status") is not None else {}
         out = {
-            k: copy.deepcopy(v)
+            k: take(v)
             for k, v in obj.items()
             if k not in ("apiVersion", "kind", "metadata") and not (kind.status and k == "status")
         }
         meta = {
-            k: copy.deepcopy(v)
-            for k, v in (obj.get("metadata") or {}).items()
-            if k not in _SERVER_METADATA
+            k: take(v) for k, v in (obj.get("metadata") or {}).items() if k not in _SERVER_METADATA
         }
         if meta:
             out["metadata"] = meta
@@ -1930,12 +1964,14 @@ class ObjectStore:
     ) -> None:
         """Give `manager` an Update entry for the fields this write changed."""
         managers = _managers(new)
-        before, after = self._view(kind, old, subresource), self._view(kind, new, subresource)
+        before = self._view(kind, old, subresource, copy=False)
+        after = self._view(kind, new, subresource, copy=False)
         old_fields, new_fields = _fields(before, kind), _fields(after, kind)
+        in_before, in_after = _Finder(before), _Finder(after)
         changed = {
             path
             for path, leaf in new_fields.items()
-            if path not in old_fields or (leaf and _lookup(before, path) != _lookup(after, path))
+            if path not in old_fields or (leaf and in_before(path) != in_after(path))
         }
         if changed:
             mine = next((m for m in managers if m.key == (manager, "Update", subresource)), None)
@@ -1953,10 +1989,8 @@ class ObjectStore:
 
     def _store_managers(self, kind: Kind, obj: dict, managers: list[_Manager]) -> None:
         for manager in managers:
-            view = self._view(kind, obj, manager.subresource)
-            manager.fields = {
-                path for path in manager.fields if _lookup(view, path) is not _MISSING
-            }
+            in_view = _Finder(self._view(kind, obj, manager.subresource, copy=False))
+            manager.fields = {path for path in manager.fields if in_view(path) is not _MISSING}
         entries = [manager.entry() for manager in managers if manager.fields]
         if entries:
             obj["metadata"]["managedFields"] = entries
@@ -1965,11 +1999,17 @@ class ObjectStore:
 
     @staticmethod
     def _comparable(obj: Mapping[str, Any]) -> dict:
-        out = copy.deepcopy(dict(obj))
-        meta = out.get("metadata", {})
-        meta.pop("resourceVersion", None)
-        for entry in meta.get("managedFields") or []:
-            entry.pop("time", None)
+        """`obj` without what every write changes, to compare, never to change: only the maps
+        that lose a key are copies."""
+        out = dict(obj)
+        if "metadata" in out:
+            meta = out["metadata"] = dict(out["metadata"])
+            meta.pop("resourceVersion", None)
+            if meta.get("managedFields"):
+                meta["managedFields"] = [
+                    {k: v for k, v in entry.items() if k != "time"}
+                    for entry in meta["managedFields"]
+                ]
         return out
 
     @staticmethod
@@ -1986,7 +2026,7 @@ class ObjectStore:
         dry_run: bool,
         managed: Callable[[dict], None] | None = None,
     ) -> dict:
-        new = copy.deepcopy(dict(obj))
+        new = _clone(dict(obj))
         meta = new.setdefault("metadata", {})
         if kind.namespaced and not meta.get("namespace"):
             raise ApiError(400, "the object has no namespace; a namespace is required")
@@ -2041,7 +2081,7 @@ class ObjectStore:
         if dry_run:
             return new
         self._commit(kind, new, None)
-        return copy.deepcopy(new)
+        return _clone(new)
 
     def _defaults(self, kind: Kind, obj: dict) -> None:
         spec = obj.setdefault("spec", {}) if kind in (POD, JOB, STATEFUL_SET, DEPLOYMENT) else None
@@ -2092,7 +2132,7 @@ class ObjectStore:
     ) -> dict:
         if subresource not in ("", "status") or (subresource and not kind.status):
             raise ApiError(404, f"{kind.resource} has no {subresource} subresource")
-        new = copy.deepcopy(dict(obj))
+        new = _clone(dict(obj))
         meta = new.setdefault("metadata", {})
         name = old["metadata"]["name"]
         if meta.get("resourceVersion") not in (None, "", old["metadata"]["resourceVersion"]):
@@ -2111,7 +2151,7 @@ class ObjectStore:
             )
         if subresource == "status":
             status = new.get("status")
-            new = copy.deepcopy(old)
+            new = _clone(old)
             if status is None:
                 new.pop("status", None)
             else:
@@ -2119,12 +2159,12 @@ class ObjectStore:
             meta = new["metadata"]
         elif kind.status:
             if "status" in old:
-                new["status"] = copy.deepcopy(old["status"])
+                new["status"] = _clone(old["status"])
             else:
                 new.pop("status", None)
         for field_name in _SERVER_METADATA:
             if field_name in old["metadata"]:
-                meta[field_name] = copy.deepcopy(old["metadata"][field_name])
+                meta[field_name] = _clone(old["metadata"][field_name])
             else:
                 meta.pop(field_name, None)
         if old["metadata"].get("deletionTimestamp"):
@@ -2154,18 +2194,21 @@ class ObjectStore:
 
     def _write(self, kind: Kind, old: dict, new: dict, dry_run: bool) -> dict:
         if self._comparable(new) == self._comparable(old):
-            return copy.deepcopy(old)
+            return _clone(old)
         if dry_run:
             return new
         if _removable(new):
             self._remove(kind, new)
-            return copy.deepcopy(new)
+            return _clone(new)
         self._commit(kind, new, old)
-        return copy.deepcopy(new)
+        return _clone(new)
 
     def _system(self, kind: Kind, old: dict, new: dict, manager: str) -> None:
         """A write by a controller, the scheduler or the kubelet: no validation or generation."""
-        new["metadata"]["managedFields"] = copy.deepcopy(old["metadata"].get("managedFields") or [])
+        if new == old:
+            # Most controller passes change nothing, and an unchanged write keeps the object.
+            return
+        new["metadata"]["managedFields"] = _clone(old["metadata"].get("managedFields") or [])
         self._track(kind, old, new, manager, "")
         if kind.status:
             self._track(kind, old, new, manager, "status")
@@ -2195,6 +2238,7 @@ class ObjectStore:
         if kind.custom and kind.schema is not None:
             self._warnings += prune(kind.schema, applied)
         fields = _fields(applied, kind)
+        in_live, in_applied = _Finder(live), _Finder(applied)
         managers = _managers(live) if live else []
         key = (manager, "Apply", subresource)
         conflicts = [
@@ -2202,8 +2246,8 @@ class ObjectStore:
             for path, leaf in fields.items()
             if leaf
             and live is not None
-            and _lookup(live, path) is not _MISSING
-            and _lookup(live, path) != _lookup(applied, path)
+            and in_live(path) is not _MISSING
+            and in_live(path) != in_applied(path)
             for other in managers
             if other.key != key and path in other.fields
         ]
@@ -2260,13 +2304,13 @@ class ObjectStore:
             )
         if meta.get("resourceVersion") not in (None, "", live["metadata"]["resourceVersion"]):
             raise self._conflict(kind, meta["name"])
-        merged = copy.deepcopy(live)
+        merged = _clone(live)
         for path in dropped:
             if not any(owned[: len(path)] == path for owned in others):
                 _remove_path(merged, path)
         merged = _merge_applied(merged, applied, kind)
         if subresource == "status":
-            merged = {**copy.deepcopy(live), "status": merged.get("status", {})}
+            merged = {**_clone(live), "status": merged.get("status", {})}
         return self._update(
             kind,
             live,
@@ -2281,7 +2325,7 @@ class ObjectStore:
         self, kind: Kind, obj: dict, policy: str, dry_run: bool, grace_period: int | None = None
     ) -> dict:
         meta = obj["metadata"]
-        new = copy.deepcopy(obj)
+        new = _clone(obj)
         finalizers = list(meta.get("finalizers") or [])
         grace = 0
         if kind == POD:
@@ -2296,7 +2340,7 @@ class ObjectStore:
             # Deleting again may only shorten a pod's grace period.
             current = meta.get("deletionGracePeriodSeconds") or 0
             if dry_run or kind != POD or grace_period is None or grace_period >= current:
-                return copy.deepcopy(obj)
+                return _clone(obj)
         else:
             wanted = {"Orphan": "orphan", "Foreground": "foregroundDeletion"}.get(policy)
             if wanted and wanted not in finalizers:
@@ -2305,7 +2349,7 @@ class ObjectStore:
             return new
         if not finalizers and grace == 0:
             self._remove(kind, new)
-            return copy.deepcopy(new)
+            return _clone(new)
         if finalizers:
             new["metadata"]["finalizers"] = finalizers
         new["metadata"]["deletionTimestamp"] = _time(self.clock() + grace)
@@ -2313,7 +2357,7 @@ class ObjectStore:
         if kind.generation and not meta.get("deletionTimestamp"):
             new["metadata"]["generation"] = meta.get("generation", 1) + 1
         self._commit(kind, new, obj)
-        return copy.deepcopy(new)
+        return _clone(new)
 
     # The cluster behind the API.
 
@@ -2356,7 +2400,7 @@ class ObjectStore:
     def _drop_finalizer(
         self, kind: Kind, obj: dict, finalizer: str, manager: str = "kube-garbage-collector"
     ) -> None:
-        new = copy.deepcopy(obj)
+        new = _clone(obj)
         new["metadata"]["finalizers"] = [
             f for f in obj["metadata"].get("finalizers", []) if f != finalizer
         ]
@@ -2373,7 +2417,7 @@ class ObjectStore:
             uid, finalizers = obj["metadata"]["uid"], obj["metadata"].get("finalizers") or []
             if "orphan" in finalizers:
                 for dependent_kind, dependent in self._dependents(uid):
-                    new = copy.deepcopy(dependent)
+                    new = _clone(dependent)
                     refs = [
                         r for r in dependent["metadata"]["ownerReferences"] if r.get("uid") != uid
                     ]
@@ -2427,7 +2471,7 @@ class ObjectStore:
             if not live and not obj["metadata"].get("deletionTimestamp"):
                 self._delete(kind, obj, "Background", False)
             elif live and len(live) < len(refs):
-                new = copy.deepcopy(obj)
+                new = _clone(obj)
                 new["metadata"]["ownerReferences"] = live
                 self._system(kind, obj, new, "kube-garbage-collector")
 
@@ -2502,7 +2546,7 @@ class ObjectStore:
             ):
                 self._release(pod)
         for job in list(self._objects[JOB].values()):
-            status = copy.deepcopy(job.get("status") or {})
+            status = _clone(job.get("status") or {})
             pods = self._owned(POD, job)
             finished = any(
                 c.get("type") in ("Complete", "Failed") and c.get("status") == "True"
@@ -2578,14 +2622,14 @@ class ObjectStore:
             if not status["active"]:
                 status.pop("active")
             if status != (job.get("status") or {}):
-                self._system(JOB, job, {**copy.deepcopy(job), "status": status}, _SYSTEM)
+                self._system(JOB, job, {**_clone(job), "status": status}, _SYSTEM)
             for pod in counted:
                 current = self._current(POD, pod)
                 if current is not None:
                     self._release(current)
 
     def _job_pod(self, job: Mapping[str, Any]) -> dict:
-        template = copy.deepcopy(job["spec"]["template"])
+        template = _clone(job["spec"]["template"])
         meta = template.get("metadata") or {}
         pod = {
             "apiVersion": "v1",
@@ -2618,7 +2662,7 @@ class ObjectStore:
                 "availableReplicas": replicas,
             }
             if status != (deployment.get("status") or {}):
-                new = {**copy.deepcopy(deployment), "status": status}
+                new = {**_clone(deployment), "status": status}
                 self._system(DEPLOYMENT, deployment, new, _SYSTEM)
 
     def _run_stateful_sets(self) -> None:
@@ -2647,21 +2691,21 @@ class ObjectStore:
                     if not any(r.get("controller") for r in refs) and selector_matches(
                         spec.get("selector"), labels
                     ):
-                        new = copy.deepcopy(existing)
+                        new = _clone(existing)
                         new["metadata"]["ownerReferences"] = [
                             *refs,
                             self._reference(STATEFUL_SET, sts),
                         ]
                         self._system(POD, existing, new, _SYSTEM)
                     continue
-                meta = copy.deepcopy(template.get("metadata") or {})
+                meta = _clone(template.get("metadata") or {})
                 labels = {
                     **(meta.get("labels") or {}),
                     "controller-revision-hash": revision,
                     "statefulset.kubernetes.io/pod-name": pod_name,
                     "apps.kubernetes.io/pod-index": str(index),
                 }
-                pod_spec = copy.deepcopy(template.get("spec") or {})
+                pod_spec = _clone(template.get("spec") or {})
                 pod_spec["hostname"] = pod_name
                 if spec.get("serviceName"):
                     pod_spec["subdomain"] = spec["serviceName"]
@@ -2716,7 +2760,7 @@ class ObjectStore:
                 "collisionCount": 0,
             }
             if status != old_status:
-                self._system(STATEFUL_SET, sts, {**copy.deepcopy(sts), "status": status}, _SYSTEM)
+                self._system(STATEFUL_SET, sts, {**_clone(sts), "status": status}, _SYSTEM)
 
     def _schedule(self) -> None:
         nodes = {node["metadata"]["name"]: node for node in self._objects[NODE].values()}
@@ -2728,7 +2772,7 @@ class ObjectStore:
                 or status.get("phase", "Pending") != "Pending"
             ):
                 continue
-            new = copy.deepcopy(pod)
+            new = _clone(pod)
             conditions = status.get("conditions") or []
             if spec.get("schedulingGates"):
                 new.setdefault("status", {})["conditions"] = self._condition(
@@ -2785,10 +2829,10 @@ class ObjectStore:
             elif phase == "Pending" and (short := self._short(pod, host)):
                 outcome = short
             else:
-                outcome = self.kubelet(copy.deepcopy(pod))
+                outcome = self.kubelet(_clone(pod))
             new = self._pod_status(pod, phase, outcome)
-            if new is not None:
-                self._system(POD, pod, new, "kubelet")
+            if new is not None and new != pod:
+                self._system(POD, pod, _clone(new), "kubelet")
 
     def _short(self, pod: Mapping[str, Any], host: Mapping[str, Any]) -> Reject | None:
         """The kubelet's admission of a pod's extended resources, such as GPUs: it refuses a
@@ -2830,15 +2874,15 @@ class ObjectStore:
         meta = pod["metadata"]
         if not meta.get("deletionGracePeriodSeconds"):
             return
-        outcome = self.kubelet(copy.deepcopy(pod))
+        outcome = self.kubelet(_clone(pod))
         ends = datetime.fromisoformat(meta["deletionTimestamp"].replace("Z", "+00:00")).timestamp()
         if phase == "Running" and not isinstance(outcome, Exit) and self.clock() < ends:
             return
         if phase == "Running":
             stopped = outcome if isinstance(outcome, Exit) else Exit(137)
-            new = self._pod_status(pod, "Running", stopped) or copy.deepcopy(pod)
+            new = _clone(self._pod_status(pod, "Running", stopped) or pod)
         else:
-            new = copy.deepcopy(pod)
+            new = _clone(pod)
             if phase not in ("Succeeded", "Failed"):
                 new.setdefault("status", {})["phase"] = "Failed"
         # The kubelet's final delete: the pod goes once its finalizers do.
@@ -2847,8 +2891,11 @@ class ObjectStore:
         self._system(POD, pod, new, "kubelet")
 
     def _pod_status(self, pod: dict, phase: str, outcome: Outcome) -> dict | None:
-        new = copy.deepcopy(pod)
-        status = new.setdefault("status", {})
+        """`pod` with the status `outcome` gives it, or None when the kubelet reports nothing.
+        Only its status is a copy: the rest is the stored pod's own, which the caller copies
+        before it writes."""
+        new = {**pod, "status": _clone(pod.get("status") or {})}
+        status = new["status"]
         spec = pod.get("spec") or {}
         namespace, uid = pod["metadata"].get("namespace", ""), pod["metadata"]["uid"]
         prior = {s["name"]: s for s in status.get("containerStatuses") or []}
@@ -3331,7 +3378,7 @@ class _Objects(MutableMapping[str, dict]):
         return self._found()[name]
 
     def __setitem__(self, name: str, obj: dict) -> None:
-        new = copy.deepcopy(obj)
+        new = _clone(obj)
         new.setdefault("apiVersion", self.kind.api_version)
         new.setdefault("kind", self.kind.kind)
         new.setdefault("metadata", {}).update(name=name, namespace=NAMESPACE)
@@ -3621,7 +3668,7 @@ class Rig:
         for role, elsewhere in list(self.misplace.items()):
             pod = self.store._objects[POD].get((NAMESPACE, role))
             if pod is not None and pod["spec"].get("schedulingGates"):
-                moved = copy.deepcopy(pod)
+                moved = _clone(pod)
                 moved["spec"].pop("schedulingGates")
                 moved["spec"]["nodeName"] = elsewhere
                 self.store.put(moved)
@@ -3631,7 +3678,7 @@ class Rig:
             name = parts[-1]
             if b"schedulingGates" in request.content and b'"remove"' in request.content:
                 self.gate_ahead.discard(name)
-                pod = copy.deepcopy(self.store.get(POD, NAMESPACE, name))
+                pod = _clone(self.store.get(POD, NAMESPACE, name))
                 pod["spec"]["schedulingGates"].insert(0, {"name": "example.com/other"})
                 self.store.put(pod)
 
@@ -3639,7 +3686,7 @@ class Rig:
         """Record each Job, and each gate Job's entry, as the API server first stores it."""
         if old is not None:
             return
-        self.workloads.append(copy.deepcopy(obj))
+        self.workloads.append(_clone(obj))
         gate = (obj["metadata"].get("labels") or {}).get(fleet_resource.GATE_LABEL)
         # An export Job is no stage's gate; the workstation tests run its pods.
         if gate is None or gate == "export":
@@ -3649,7 +3696,7 @@ class Rig:
         if entry["name"] in self.jobs:
             # A Job made again under its name, after the earlier one went.
             self._gates[entry["name"]] = _Gate(entry)
-            self.jobs[entry["name"]] = {"entry": entry, "job": copy.deepcopy(obj)}
+            self.jobs[entry["name"]] = {"entry": entry, "job": _clone(obj)}
             return
         self.kinds.append(entry["kind"])
         self.timeline.append(("Job", entry["kind"]))
@@ -3663,16 +3710,16 @@ class Rig:
             ]
             self.calls["client while its server runs"] += bool(servers)
             self.hold.discard("fabric-server")
-        self.jobs[entry["name"]] = {"entry": entry, "job": copy.deepcopy(obj)}
+        self.jobs[entry["name"]] = {"entry": entry, "job": _clone(obj)}
         self._gates[entry["name"]] = _Gate(entry)
         if "inputs" in entry:
             found = self.store._objects[CONFIG_MAP].get((NAMESPACE, entry["inputs"]))
             if found is not None:
-                self.inputs[entry["name"]] = copy.deepcopy(found)
+                self.inputs[entry["name"]] = _clone(found)
 
     def _workload_created(self, obj: dict, old: dict | None) -> None:
         if old is None:
-            self.workloads.append(copy.deepcopy(obj))
+            self.workloads.append(_clone(obj))
             self.timeline.append((obj["kind"], obj["metadata"]["name"]))
 
     def live_jobs(self) -> list[dict]:
@@ -3846,7 +3893,7 @@ class Rig:
     def set_key(self, value: str, reference: Mapping[str, str] | None = None) -> None:
         """Edit the key in the engines' Secret, or in the Secret `reference` names, in place."""
         reference = reference or self.secret
-        secret = copy.deepcopy(self.store.get(SECRET_KIND, NAMESPACE, reference["name"]))
+        secret = _clone(self.store.get(SECRET_KIND, NAMESPACE, reference["name"]))
         secret["data"][reference["key"]] = base64.b64encode(value.encode()).decode()
         self.store.put(secret)
 

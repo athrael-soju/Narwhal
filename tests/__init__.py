@@ -17,6 +17,21 @@ from tests import process_guard
 # A test fails when it leaves a process it started running.
 process_guard.install()
 
+
+def _fsync(descriptor):
+    """`os.fsync` without the wait for the disk, for this test process.
+
+    Run records and evidence are written durably, with an fsync of the file and of its
+    directory, and the suite writes thousands of them: on a busy disk each fsync takes
+    milliseconds. A test cannot observe durability, so it gets the call without the flush, and a
+    descriptor that is not open still fails. Tests that check the order of the fsyncs patch
+    `os.fsync` themselves; processes a test starts keep the real one.
+    """
+    os.fstat(descriptor if isinstance(descriptor, int) else descriptor.fileno())
+
+
+os.fsync = _fsync
+
 # Per-run cache-event socket root for test launch plans.
 _KV_EVENTS_ROOT = Path(tempfile.mkdtemp(prefix="narwhal-test-"))
 atexit.register(shutil.rmtree, _KV_EVENTS_ROOT, True)
