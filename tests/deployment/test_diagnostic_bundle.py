@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 import httpx
 
+from narwhal.deployment import deploy_init
 from narwhal.dev.cli import main
 from narwhal.diagnostics import bundle
 from narwhal.serving.app import create_app
@@ -282,6 +283,44 @@ class DiagnosticBundleTests(unittest.IsolatedAsyncioTestCase):
             next(row for row in manifest["sources"] if row["source"].endswith("/.env"))["status"],
             "excluded",
         )
+
+    async def test_a_fleet_directory_bundle_keeps_no_credential_in_either_spelling(self):
+        fleet = self.root / "narwhal-fleet.yaml"
+        fleet.write_text("spec:\n  ssh:\n    secretsFile: narwhal-fleet-secrets.yaml\n")
+        secrets = {
+            "routerToken": "synthetic-router-token",
+            "engineKey": "synthetic-engine-key",
+            "modelToken": "synthetic-model-token",
+        }
+        secrets_file = deploy_init.secrets_path(fleet)
+        secrets_file.write_text(
+            deploy_init.ssh_secrets_text(secrets) + "sshPasswords:\n  host-a: synthetic-password\n"
+        )
+        # The same keys in a file of another name, and in JSON.
+        notes = self.root / "notes.txt"
+        notes.write_text("engineKey: synthetic-engine-key\nsshPasswords: synthetic-password\n")
+        status = self.root / "status.json"
+        status.write_text(
+            json.dumps(
+                {
+                    **secrets,
+                    "hfToken": "synthetic-hf-token",
+                    "engine_key": "synthetic-snake-key",
+                    "sshPasswords": {"host-a": "synthetic-password"},
+                    "secretsFile": "narwhal-fleet-secrets.yaml",
+                    "maxTokens": 2048,
+                }
+            )
+        )
+        manifest = await self.collect(fleet=fleet, artifacts=(secrets_file, notes, status))
+        exported = self.exported(manifest)
+        for value in (*secrets.values(), "synthetic-hf-token", "synthetic-snake-key"):
+            self.assertNotIn(value.encode(), exported)
+        self.assertNotIn(b"synthetic-password", exported)
+        rows = {Path(row["source"]).name: row for row in manifest["sources"] if "source" in row}
+        self.assertEqual(rows[secrets_file.name]["status"], "excluded")
+        self.assertIn(b'"secretsFile": "narwhal-fleet-secrets.yaml"', exported)
+        self.assertIn(b'"maxTokens": 2048', exported)
 
     async def test_request_content_requires_explicit_inclusion(self):
         run = self.root / "run"
