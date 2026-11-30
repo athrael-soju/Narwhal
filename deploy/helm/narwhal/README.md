@@ -190,11 +190,11 @@ Prometheus keeps 30 days of samples, as under `make observe`. A changed configur
 
 ### The cluster's Prometheus and Grafana
 
-On a cluster that already runs the Prometheus Operator and Grafana, such as kube-prometheus-stack, the chart can leave both to them. The chart is tested with kube-prometheus-stack 94.2.0 (Prometheus Operator v0.95.2, Grafana 13.3.2), installed as the release `kps`:
+On a cluster that already runs the Prometheus Operator and Grafana, such as kube-prometheus-stack, the chart can leave both to them. The chart is tested with kube-prometheus-stack 94.2.2 (Prometheus Operator v0.95.2, Prometheus v3.16.0, Grafana 13.3.2), installed as the release `kps`:
 
 ```bash
 helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
-helm install kps prometheus-community/kube-prometheus-stack --version 94.2.0 \
+helm install kps prometheus-community/kube-prometheus-stack --version 94.2.2 \
   --namespace monitoring --create-namespace
 ```
 

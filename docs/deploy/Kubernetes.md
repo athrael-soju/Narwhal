@@ -426,11 +426,11 @@ The chart's monitoring runs in one of two modes. [Monitoring](https://github.com
 - **The chart's own Prometheus and Grafana**, the default. The chart runs both from the files `make observe` uses. Prometheus scrapes both routers, the engines that `/narwhal/targets` lists through HAProxy and each engine pod's attestation sidecar, with the alert rules of `make observe`. The controller lists the sidecars once `discover` has derived the engines, in the ConfigMap `sidecar-targets` that Prometheus mounts.
 - **The cluster's Prometheus Operator and Grafana**, such as kube-prometheus-stack. With `monitoring.serviceMonitors.enabled` and `monitoring.dashboardConfigMap.enabled`, the chart runs neither. It renders `ServiceMonitor`, `PodMonitor` and `ScrapeConfig` objects that scrape the same targets with the same labels and interval, the alert rules as a `PrometheusRule`, and the dashboard as a ConfigMap for the Grafana dashboard sidecar. Put the labels the cluster's Prometheus selects by in `monitoring.serviceMonitors.labels`, and admit its namespace to the routers in `networkPolicy.monitoring`. The `PodMonitor` scrapes each sidecar at the port the controller sets in its engine pod's `narwhal.example.com/attestation-port` annotation as it pins the pod to its node.
 
-Tested with kube-prometheus-stack 94.2.0 (Prometheus Operator v0.95.2, Grafana 13.3.2), installed with:
+Tested with kube-prometheus-stack 94.2.2 (Prometheus Operator v0.95.2, Prometheus v3.16.0, Grafana 13.3.2), installed with:
 
 ```bash
 helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
-helm install kps prometheus-community/kube-prometheus-stack --version 94.2.0 \
+helm install kps prometheus-community/kube-prometheus-stack --version 94.2.2 \
   --namespace monitoring --create-namespace
 ```
 
@@ -456,7 +456,7 @@ The dashboard's **Supervisor restarts** panel shows the kubelet restart counts o
 
 Cluster health stays with the cluster's own monitoring. Narwhal's Prometheus scrapes only the routers and the engines, so it holds no node GPU health, no PersistentVolumeClaim usage and no Job outcomes. Watch those through the cluster's GPU exporter, the kubelet's volume statistics and kube-state-metrics, and alert on them there. Narwhal ships neither kube-state-metrics nor an Alertmanager. With the chart's own Prometheus, set `monitoring.alertmanagerUrl` to deliver the fleet's alerts to yours. With the cluster's Prometheus, the cluster's Prometheus sends the `PrometheusRule`'s alerts to the Alertmanager its own configuration names, and the chart refuses `monitoring.alertmanagerUrl`.
 
-The chart's Prometheus avoids the routers' nodes where another node can take it, so the node that holds the active router does not take the alerts about its loss down with it. `monitoring.prometheus.nodeSelector`, `tolerations` and `affinity` place it elsewhere; an `affinity` replaces that default. Without `monitoring.prometheus.storage`, a Prometheus that moves to another node starts with no samples.
+The chart's Prometheus avoids the routers' nodes where another node can take it, so the node that holds the active router does not take the alerts about its loss down with it. `monitoring.prometheus.nodeSelector`, `tolerations` and `affinity` place it elsewhere; an `affinity` replaces that default. Without `monitoring.prometheus.storage`, its samples last as long as its pod: a new pod starts with none, whether it moves to another node or an upgrade changes its configuration, such as `monitoring.alertmanagerUrl`.
 
 ## Serving through a Gateway
 
