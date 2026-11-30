@@ -21,7 +21,7 @@ from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import IO, TypeVar
+from typing import IO, Any, TypeVar
 
 ROLE = re.compile(r"router|standby-router|load-balancer|witness|engine-[1-9][0-9]*")
 # The primary router of a pair first, then its standby.
@@ -95,6 +95,26 @@ HOST_CAUSE = "narwhal-host: "
 CLIENT_KEYS = frozenset({"PATH", "HOME", "TERM", "SSH_AUTH_SOCK", "XDG_RUNTIME_DIR"})
 # OpenSSH reports a host key that the known-hosts file lacks or contradicts with these lines.
 HOST_KEY_FAILURES = ("Host key verification failed", "REMOTE HOST IDENTIFICATION HAS CHANGED")
+# A host command prints this and its token first, on a line of its own, so the workstation
+# knows that the connection authenticated and the command began.
+START_REPORT = "narwhal-started-"
+# OpenSSH exits with this status when the connection failed, and otherwise with the command's.
+SSH_FAILED = 255
+# sshd counts a connection against MaxStartups from its accept until it authenticates.
+# OpenSSH's default, 10:30:100, starts dropping new connections once 10 are unauthenticated.
+SSH_STARTUPS = 10
+# The connections of this process that may be unauthenticated at once: below SSH_STARTUPS,
+# which leaves room for the connection that stops an interrupted command and for one of
+# another client.
+STARTUPS = SSH_STARTUPS - 2
+# Seconds before each retry of a connection that failed before its command started. sshd
+# drops a connection while others are still logging in, which takes them well under a
+# second, so four retries over 15 seconds outlast a burst. No retry starts later than
+# CONNECT_TIMEOUT_S after the first attempt, so a host that never answers fails as soon as
+# before, and the whole wait stays under the shortest default stage limit.
+CONNECT_RETRY_S = (1.0, 2.0, 4.0, 8.0)
+# A retry cannot change these connection failures: the host key, or the login, was refused.
+REFUSALS = (*HOST_KEY_FAILURES, "Permission denied")
 
 
 @dataclass(frozen=True)
@@ -247,6 +267,9 @@ def bounded(script: str, limit: float, token: str) -> str:
     link can redirect, and renames it into place. The record directory must belong to the SSH
     user and be writable by no one else. When any of that fails, the script does not run, so no
     command runs that the limit could not stop.
+
+    The command's first output is the line `START_REPORT` and `token`. A connection that ends
+    without it ran nothing on the host.
     """
     marker = _marker(token)
     directory = f'"$HOME"/{COMMANDS_DIRECTORY}'
@@ -266,6 +289,7 @@ def bounded(script: str, limit: float, token: str) -> str:
         f'exec sh -c "$1" narwhal-{token}'
     )
     return (
+        f"echo {START_REPORT}{token}\n"
         "command -v timeout > /dev/null 2>&1 || "
         f"{{ echo '{HOST_CAUSE}the host lacks the coreutils timeout command' >&2; exit 127; }}\n"
         f"(umask 077 && mkdir -p {directory}) 2> /dev/null\n"
@@ -432,27 +456,89 @@ class Interruption:
             self._hit.discard(token)
 
 
-def _communicate(
+class _Output:
+    """Reads a host command's output as it arrives, and notes the report of its start.
+
+    `started` is set, and `on_start` called from the reading thread, once standard output
+    holds the start report of `token`, which is left out of `stdout`.
+    """
+
+    def __init__(
+        self, process: subprocess.Popen[bytes], token: str, on_start: Callable[[], None]
+    ) -> None:
+        self.started = threading.Event()
+        self._report = f"{START_REPORT}{token}\n".encode()
+        self._on_start = on_start
+        self._stdout = bytearray()
+        self._stderr = bytearray()
+        self._threads = [
+            threading.Thread(target=self._read, args=(process.stdout, self._stdout, True)),
+            threading.Thread(target=self._read, args=(process.stderr, self._stderr, False)),
+        ]
+        for thread in self._threads:
+            thread.daemon = True
+            thread.start()
+
+    def _read(self, stream: Any, into: bytearray, reports: bool) -> None:
+        if stream is None:
+            return
+        searched = 0
+        with suppress(OSError, ValueError), stream:
+            while chunk := stream.read1(65536):
+                into += chunk
+                if reports and not self.started.is_set():
+                    at = into.find(self._report, searched)
+                    if at < 0:
+                        # The report may straddle this chunk and the next.
+                        searched = max(0, len(into) - len(self._report) + 1)
+                        continue
+                    del into[at : at + len(self._report)]
+                    self.started.set()
+                    self._on_start()
+
+    def join(self, timeout: float | None = None) -> bool:
+        """Wait for both streams to end, and return whether they did within `timeout`."""
+        deadline = None if timeout is None else time.monotonic() + timeout
+        for thread in self._threads:
+            thread.join(None if deadline is None else max(0.0, deadline - time.monotonic()))
+        return not any(thread.is_alive() for thread in self._threads)
+
+    @property
+    def stdout(self) -> bytes:
+        return bytes(self._stdout)
+
+    @property
+    def stderr(self) -> bytes:
+        return bytes(self._stderr)
+
+
+def _await(
     process: subprocess.Popen[bytes],
+    output: _Output,
     timeout: float,
     interruption: Interruption | None,
     token: str,
     reached: str,
-) -> tuple[bytes, bytes]:
-    """`process.communicate(timeout)`, which raises `CommandCancelled` with `reached` once
-    `interruption` interrupts the command `token` names."""
-    if interruption is None:
-        return process.communicate(timeout=timeout)
+) -> None:
+    """Wait up to `timeout` for the output of `process` to end and for it to exit.
+
+    It raises `subprocess.TimeoutExpired` at the timeout, and `CommandCancelled` with `reached`
+    once `interruption` interrupts the command `token` names.
+    """
     deadline = time.monotonic() + timeout
     while True:
-        wait = min(INTERRUPT_POLL_S, max(0.0, deadline - time.monotonic()))
-        try:
-            return process.communicate(timeout=wait)
-        except subprocess.TimeoutExpired:
-            if time.monotonic() >= deadline:
-                raise
-            if interruption._interrupted(token):
-                raise CommandCancelled(reached) from None
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise subprocess.TimeoutExpired(process.args, timeout)
+        step = left if interruption is None else min(INTERRUPT_POLL_S, left)
+        # The output ends as the client exits, and a thread's end wakes this one at once,
+        # where `wait` would poll for the exit.
+        if output.join(step):
+            with suppress(subprocess.TimeoutExpired):
+                process.wait(timeout=step)
+                return
+        if interruption is not None and interruption._interrupted(token):
+            raise CommandCancelled(reached)
 
 
 _THREAD = threading.local()
@@ -504,7 +590,22 @@ def _input(
         yield stream, sink
 
 
-def _feed(feed: Callable[[IO[bytes]], None], sink: IO[bytes], errors: list[BaseException]) -> None:
+def _feed(
+    feed: Callable[[IO[bytes]], None],
+    sink: IO[bytes],
+    errors: list[BaseException],
+    settled: threading.Event,
+    started: threading.Event,
+) -> None:
+    """Write the command's input once it started, so a connection that ran nothing read none.
+
+    `settled` is set once the command started or its connection ended.
+    """
+    settled.wait()
+    if not started.is_set():
+        with suppress(OSError):
+            sink.close()
+        return
     try:
         feed(sink)
         sink.close()
@@ -514,49 +615,87 @@ def _feed(feed: Callable[[IO[bytes]], None], sink: IO[bytes], errors: list[BaseE
             sink.close()
 
 
-# The most host commands that hold an SSH connection at once, across every `SSH` of this
-# process, or None for no limit. `deploy run` sets it from `--concurrency`.
-_connections: threading.BoundedSemaphore | None = None
+class _Startups:
+    """Counts the connections of this process that sshd may still hold unauthenticated."""
+
+    def __init__(self, slots: int) -> None:
+        self.slots = slots
+        self._free = slots
+        self._changed = threading.Condition()
+
+    def acquire(self, count: int, timeout: float | None) -> bool:
+        """Take `count` slots, and return False when they did not free within `timeout`."""
+        with self._changed:
+            if not self._changed.wait_for(lambda: self._free >= count, timeout):
+                return False
+            self._free -= count
+            return True
+
+    def release(self, count: int) -> None:
+        with self._changed:
+            self._free += count
+            self._changed.notify_all()
 
 
-def limit_connections(count: int | None) -> None:
-    """Let at most `count` host commands hold an SSH connection at once; None lifts the limit.
+# The limit on unauthenticated connections across every `SSH` of this process, so stage
+# instances and their live checks, which run in threads of their own, share it.
+_startups: _Startups | None = _Startups(STARTUPS)
 
-    Each command opens a connection of its own, through the jump host when there is one, and
-    sshd drops new connections past its MaxStartups. The limit spans every thread, so stage
-    instances and their live checks share it.
+
+def limit_startups(slots: int | None) -> None:
+    """Let at most `slots` connections be unauthenticated at once; None lifts the limit.
+
+    A host command holds its slots from before `ssh` starts until the host reports the
+    command's start, or the connection ends. It holds two through a jump host.
     """
-    global _connections
-    _connections = None if count is None else threading.BoundedSemaphore(count)
+    global _startups
+    _startups = None if slots is None else _Startups(slots)
 
 
-@contextmanager
-def _connection(interruption: Interruption | None, token: str, message: str) -> Iterator[None]:
-    """Hold one of the process's SSH connections for the block, waiting for one if needed.
+class _Startup:
+    """The slots one connection holds until its command starts; `release` may run twice."""
 
-    A command waiting for a connection counts as running for `interruption`, so an interrupt
-    cancels it before it starts.
-    """
-    limit = _connections
-    if limit is None:
-        yield
-        return
-    if interruption is not None:
-        interruption._enter(token)
-    try:
-        while not limit.acquire(timeout=0.1):
+    def __init__(self, limit: _Startups | None, count: int) -> None:
+        self._limit = limit
+        self._count = 0 if limit is None else min(count, limit.slots)
+        self._lock = threading.Lock()
+        self._held = False
+
+    def acquire(self, interruption: Interruption | None, token: str, message: str) -> None:
+        """Wait for the slots; an interruption of the command `token` names raises
+        `CommandCancelled` with `message`."""
+        if self._limit is None:
+            return
+        poll = None if interruption is None else INTERRUPT_POLL_S
+        while not self._limit.acquire(self._count, poll):
             if interruption is not None and interruption._interrupted(token):
                 raise CommandCancelled(message)
+        with self._lock:
+            self._held = True
         if interruption is not None and interruption._interrupted(token):
-            limit.release()
+            self.release()
             raise CommandCancelled(message)
-    finally:
-        if interruption is not None:
-            interruption._leave(token)
-    try:
-        yield
-    finally:
-        limit.release()
+
+    def release(self) -> None:
+        with self._lock:
+            held, self._held = self._held, False
+        if held and self._limit is not None:
+            self._limit.release(self._count)
+
+
+@dataclass
+class _Attempt:
+    """What one connection of a host command came to."""
+
+    returncode: int
+    stdout: bytes
+    stderr: bytes
+    # Whether the host reported the command's start.
+    started: bool
+    # Whether the host gave no answer by the time limit and its grace.
+    unanswered: bool
+    began: float
+    fed: list[BaseException]
 
 
 class SSH:
@@ -579,8 +718,15 @@ class SSH:
         self.logs.mkdir(mode=0o700, parents=True, exist_ok=True)
         # The host commands in flight, by token, so `cancel` can stop them from any thread.
         self._running: dict[str, tuple[Host, str, str, subprocess.Popen]] = {}
+        # The commands that wait to retry a failed connection, by token, which `cancel` ends.
+        self._pausing: dict[str, threading.Event] = {}
         self._lock = threading.Lock()
         self.options = trust_options(trusted)
+        # The startup slots a command takes: two through a jump host, for the hop's connection
+        # and the host's, which reach one sshd when the jump host is one of the fleet's hosts.
+        # OpenSSH 9.6 logs the hop in before it opens the host's connection, so one would do
+        # there; two holds whatever order an sshd counts them in.
+        self._startups = 2 if env.get("NARWHAL_SSH_JUMP") else 1
         if jump := env.get("NARWHAL_SSH_JUMP"):
             # The jump connection holds to the same known-hosts file and authenticates with a
             # key, because the jump host has no password input.
@@ -674,6 +820,10 @@ class SSH:
         the script, exit status and output. A failure quotes the last error line that starts
         with `HOST_CAUSE` or with `reason`.
 
+        A connection that fails before the host reports the command's start ran nothing there,
+        so it is tried again after each of `CONNECT_RETRY_S`, unless a retry could not change
+        the failure. A connection lost after the report fails the command.
+
         `feed`, in place of `payload`, writes the script's standard input from a thread, for
         input too large to hold, such as a tree of files. The script may stop reading early;
         an error of `feed` fails the command only when the script succeeded.
@@ -682,86 +832,65 @@ class SSH:
         log_path = self.log(host)
         token = uuid.uuid4().hex
         interruption = current_interruption()
+        before = f"{host.id}: {operation} was interrupted before it started"
         if interruption is not None and interruption._take():
-            raise CommandCancelled(f"{host.id}: {operation} was interrupted before it started")
+            raise CommandCancelled(before)
         command = "sh -c " + shlex.quote(bounded(script, limit, token))
-        # An interrupted or unanswered command may still run on the host, since sshd signals
-        # no command that has no terminal. A second connection stops it before this one is
-        # read to its end.
-        with (
-            _connection(
-                interruption, token, f"{host.id}: {operation} was interrupted before it started"
-            ),
-            self._record(host, f"{stage}: {operation}") as log,
-            self._client(host) as client,
-        ):
-            log.write(script + "\n")
-            log.flush()
-            args = [*self._arguments(host, ["-T", "-o", "ClearAllForwardings=yes"]), command]
-            fed: list[BaseException] = []
-            writer: threading.Thread | None = None
-            with _input(payload, feed) as (stream, sink):
-                started = time.monotonic()
-                process = subprocess.Popen(
-                    args,
-                    stdin=stream,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    env=client,
-                    start_new_session=True,
-                )
-                stream.close()
-                if feed is not None and sink is not None:
-                    writer = threading.Thread(target=_feed, args=(feed, sink, fed), daemon=True)
-                    writer.start()
-                with self._lock:
-                    self._running[token] = (host, stage, operation, process)
-                if interruption is not None:
-                    interruption._enter(token)
-                unanswered = False
-                try:
-                    stdout, stderr = _communicate(
-                        process,
-                        limit + HOST_GRACE_S,
-                        interruption,
-                        token,
-                        f"{host.id}: {operation} was interrupted",
+        if interruption is not None:
+            interruption._enter(token)
+        try:
+            with self._record(host, f"{stage}: {operation}") as log:
+                log.write(script + "\n")
+                log.flush()
+                first = time.monotonic()
+                failed = 0
+                while True:
+                    attempt = self._attempt(
+                        host, stage, operation, command, token, limit, payload, feed, before
                     )
-                except subprocess.TimeoutExpired:
-                    unanswered = True
-                    _kill_group(process)
-                    self.stop(host, stage, operation, token)
-                    stdout, stderr = process.communicate()
-                except BaseException:
-                    # An interrupt, from Ctrl+C or another thread's `Interruption`, can land
-                    # after the client exited; it stays the error.
-                    _kill_group(process)
-                    self.stop(host, stage, operation, token)
-                    process.communicate()
-                    raise
-                finally:
-                    with self._lock:
-                        self._running.pop(token, None)
-                    if interruption is not None:
-                        interruption._leave(token)
-                    if writer is not None:
-                        writer.join()
-            expired = unanswered or (
-                process.returncode in TIMEOUT_STATUSES and time.monotonic() - started >= limit
-            )
-            if unanswered:
-                log.write(f"timeout={limit:g}s; the host did not answer\n")
-            elif expired:
-                log.write(f"timeout={limit:g}s; the host stopped the command\n")
-            else:
-                log.write(f"exit={process.returncode}\n")
-            for output in (stdout, stderr):
-                if output:
-                    log.write(output.decode(errors="replace"))
+                    expired = attempt.unanswered or (
+                        attempt.returncode in TIMEOUT_STATUSES
+                        and time.monotonic() - attempt.began >= limit
+                    )
+                    if attempt.unanswered:
+                        log.write(f"timeout={limit:g}s; the host did not answer\n")
+                    elif expired:
+                        log.write(f"timeout={limit:g}s; the host stopped the command\n")
+                    else:
+                        log.write(f"exit={attempt.returncode}\n")
+                    for output in (attempt.stdout, attempt.stderr):
+                        if output:
+                            log.write(output.decode(errors="replace"))
+                    lines = attempt.stderr.decode(errors="replace").splitlines()
+                    # The command ran nothing on the host: the connection failed first.
+                    unstarted = (
+                        attempt.returncode == SSH_FAILED
+                        and not attempt.started
+                        and not attempt.unanswered
+                    )
+                    if not unstarted or any(
+                        refusal in line for line in lines for refusal in REFUSALS
+                    ):
+                        break
+                    failed += 1
+                    if failed > len(CONNECT_RETRY_S):
+                        break
+                    delay = CONNECT_RETRY_S[failed - 1]
+                    if time.monotonic() - first + delay > CONNECT_TIMEOUT_S:
+                        break
+                    log.write(
+                        "\nthe connection failed before the command started; "
+                        f"retry {failed} of {len(CONNECT_RETRY_S)} in {delay:g}s\n"
+                    )
+                    log.flush()
+                    if not self._pause(token, delay, interruption, before):
+                        break
+        finally:
+            if interruption is not None:
+                interruption._leave(token)
         if expired:
             raise RemoteTimeout(host.id, stage, operation, log_path, limit)
-        if process.returncode:
-            lines = stderr.decode(errors="replace").splitlines()
+        if attempt.returncode:
             causes = [
                 line[len(prefix) :]
                 for line in lines
@@ -772,12 +901,132 @@ class SSH:
                 causes.append(
                     "the host key differs from the spec.ssh.knownHosts file or is missing from it"
                 )
+            if failed and not causes:
+                times = f", on each of {failed} attempts" if failed > 1 else ""
+                last = f": {lines[-1].strip()}" if lines and lines[-1].strip() else ""
+                causes.append(f"the SSH connection failed before the command started{times}{last}")
             cause = f": {causes[-1]}" if causes else ""
             raise RemoteError(host.id, stage, operation, log_path, cause)
-        failures = [error for error in fed if not isinstance(error, BrokenPipeError)]
+        failures = [error for error in attempt.fed if not isinstance(error, BrokenPipeError)]
         if failures:
             raise RemoteError(host.id, stage, operation, log_path, f": {failures[0]}")
-        return stdout.decode(errors="replace").strip()
+        return attempt.stdout.decode(errors="replace").strip()
+
+    def _attempt(
+        self,
+        host: Host,
+        stage: str,
+        operation: str,
+        command: str,
+        token: str,
+        limit: float,
+        payload: Path | None,
+        feed: Callable[[IO[bytes]], None] | None,
+        before: str,
+    ) -> _Attempt:
+        """Open one connection to `host` for `command` and wait for it to end.
+
+        The connection holds its startup slots until the host reports the command's start, and
+        `feed` writes nothing before that report.
+        """
+        interruption = current_interruption()
+        startup = _Startup(_startups, self._startups)
+        settled = threading.Event()
+
+        def started() -> None:
+            startup.release()
+            settled.set()
+
+        with self._client(host) as client, _input(payload, feed) as (stream, sink):
+            args = [*self._arguments(host, ["-T", "-o", "ClearAllForwardings=yes"]), command]
+            fed: list[BaseException] = []
+            writer: threading.Thread | None = None
+            startup.acquire(interruption, token, before)
+            try:
+                began = time.monotonic()
+                process = subprocess.Popen(
+                    args,
+                    stdin=stream,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    env=client,
+                    start_new_session=True,
+                )
+                stream.close()
+                output = _Output(process, token, started)
+                if feed is not None and sink is not None:
+                    writer = threading.Thread(
+                        target=_feed, args=(feed, sink, fed, settled, output.started), daemon=True
+                    )
+                    writer.start()
+                with self._lock:
+                    self._running[token] = (host, stage, operation, process)
+                unanswered = False
+                # An interrupted or unanswered command may still run on the host, since sshd
+                # signals no command that has no terminal. A second connection stops it before
+                # this one is read to its end.
+                try:
+                    _await(
+                        process,
+                        output,
+                        limit + HOST_GRACE_S,
+                        interruption,
+                        token,
+                        f"{host.id}: {operation} was interrupted",
+                    )
+                except subprocess.TimeoutExpired:
+                    unanswered = True
+                    _kill_group(process)
+                    self.stop(host, stage, operation, token)
+                    process.wait()
+                    output.join()
+                except BaseException:
+                    # An interrupt, from Ctrl+C or another thread's `Interruption`, can land
+                    # after the client exited; it stays the error.
+                    _kill_group(process)
+                    self.stop(host, stage, operation, token)
+                    process.wait()
+                    output.join()
+                    raise
+                finally:
+                    with self._lock:
+                        self._running.pop(token, None)
+            finally:
+                startup.release()
+                settled.set()
+                if writer is not None:
+                    writer.join()
+        return _Attempt(
+            process.returncode,
+            output.stdout,
+            output.stderr,
+            output.started.is_set(),
+            unanswered,
+            began,
+            fed,
+        )
+
+    def _pause(
+        self, token: str, delay: float, interruption: Interruption | None, before: str
+    ) -> bool:
+        """Wait `delay` seconds before a retry, and return False when `cancel` ended the wait.
+
+        An interruption of the command `token` names raises `CommandCancelled` with `before`.
+        """
+        cancelled = threading.Event()
+        with self._lock:
+            self._pausing[token] = cancelled
+        try:
+            deadline = time.monotonic() + delay
+            while (left := deadline - time.monotonic()) > 0:
+                if cancelled.wait(left if interruption is None else min(INTERRUPT_POLL_S, left)):
+                    return False
+                if interruption is not None and interruption._interrupted(token):
+                    raise CommandCancelled(before)
+            return True
+        finally:
+            with self._lock:
+                self._pausing.pop(token, None)
 
     def stop(self, host: Host, stage: str, operation: str, token: str) -> None:
         """Stop the host command started under `token`, within `STOP_LIMIT_S`.
@@ -810,13 +1059,16 @@ class SSH:
                 log.write(f"the command may still run until its time limit: {error}\n")
 
     def cancel(self) -> None:
-        """Stop every host command in flight, locally and on its host.
+        """Stop every host command in flight, locally and on its host, and end every wait to
+        retry a connection.
 
         Their `run` calls return in their own threads with a failed command. Call this from the
         thread that received an interruption, so commands that other threads run end as well.
         """
         with self._lock:
             running = dict(self._running)
+            for pausing in self._pausing.values():
+                pausing.set()
         for _, _, _, process in running.values():
             with suppress(ProcessLookupError):
                 os.killpg(process.pid, signal.SIGKILL)

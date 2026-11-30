@@ -79,7 +79,6 @@ from .hosts import (
     Host,
     RemoteError,
     RemoteTimeout,
-    limit_connections,
     load_hosts,
     parallel,
     stage_limit,
@@ -99,14 +98,10 @@ from .runner import Input, Outcome, Refreshed, Runner, Spent, StageContext, chec
 # `narwhal deploy run` ends at the monitoring stack, or with `--trial` at the capacity trial.
 LAST_STAGE = "monitoring"
 TRIAL_STAGE = "trial"
-# Each host command opens its own SSH connection, through the jump host when there is one.
-# OpenSSH's default MaxStartups, 10:30:100, starts refusing unauthenticated connections beyond
-# 10 at once, on each host and on the jump host.
-SSH_STARTUPS = 10
-# How many instances of a concurrent stage run at once by default: below SSH_STARTUPS, which
-# leaves room for the second connection that stops an interrupted command. Raise
-# `--concurrency` only for hosts with a higher MaxStartups.
-CONCURRENCY = SSH_STARTUPS - 2
+# How many instances of a concurrent stage, and of their live checks, run at once by default.
+# Each host command opens its own SSH connection, and `hosts.STARTUPS` keeps the ones still
+# logging in under sshd's MaxStartups whatever this is.
+CONCURRENCY = 8
 # Seconds before the trial prepares its workload that its series window also covers: three
 # Prometheus scrape intervals.
 SERIES_MARGIN_S = 15
@@ -741,9 +736,6 @@ class Deployment:
         self.env = dict(env)
         # How many instances of a concurrent stage, and of their live checks, run at once.
         self.concurrency = concurrency
-        # Instances and checks run in threads of their own, so the connections they open are
-        # capped together, under the hosts' MaxStartups.
-        limit_connections(concurrency)
         # The release manifest spec.release pins, which the images stage pulls and checks the
         # images of. Only `run` reads it; the other subcommands start no stage.
         self.release = release

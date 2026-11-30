@@ -2,6 +2,7 @@
 
 import base64
 import contextlib
+import io
 import json
 import os
 import shlex
@@ -127,15 +128,16 @@ class FakeProcess:
     def __init__(self, test, result, args, **kwargs):
         self.args, self.kwargs = args, kwargs
         self.pid = 0
-        self.returncode, self.stdout, self.stderr = result
+        self.returncode = result[0]
+        self.stdout, self.stderr = io.BytesIO(result[1]), io.BytesIO(result[2])
         test.started.append(self)
         helper = kwargs["env"].get("SSH_ASKPASS")
         self.password = helper and askpass_answer(helper)
         self.stdin = kwargs["stdin"].read()
 
-    def communicate(self, timeout=None):
+    def wait(self, timeout=None):
         self.timeout = timeout
-        return self.stdout, self.stderr
+        return self.returncode
 
 
 class SshTests(unittest.TestCase):
@@ -247,7 +249,7 @@ class SshTests(unittest.TestCase):
             self.assertFalse(any(name.startswith("NARWHAL_") for name in process.kwargs["env"]))
             self.assertTrue(process.kwargs["start_new_session"])
             self.assertEqual(process.stdin, payload.read_bytes())
-            self.assertEqual(process.timeout, 1800 + HOST_GRACE_S)
+            self.assertAlmostEqual(process.timeout, 1800 + HOST_GRACE_S, delta=1)
             self.assertEqual(shlex.split(args[-1])[:2], ["sh", "-c"])
             self.assertRegex(
                 shlex.split(args[-1])[2],
@@ -492,19 +494,209 @@ class SshTests(unittest.TestCase):
             ssh.run(self.hosts[1], "access", "management access", "true")
             self.assertEqual(popen.call_count, 1)
 
-    def test_host_commands_share_the_connection_limit_across_threads(self):
-        # sshd drops connections past its MaxStartups, so the commands of every thread, such as
-        # stage instances and their live checks, hold at most the limit of connections at once.
+    @contextlib.contextmanager
+    def dropping_ssh(self, drops, message="Connection closed by UNKNOWN port 65535", then=""):
+        """Put an `ssh` on PATH whose first `drops` connections end before the command starts.
+
+        Each connection adds a line to `self.attempts`. The later ones run the command as sshd
+        would, and then `then`.
+        """
+        self.attempts = self.root / "attempts"
+        body = (
+            f"echo attempt >> {self.attempts}\n"
+            f'if test "$(wc -l < {self.attempts})" -le {drops}; then\n'
+            f"  echo {shlex.quote(message)} >&2; exit 255\n"
+            "fi\n"
+            'bash -c "$last"\n' + then
+        )
+        home = self.root / "host-home"
+        home.mkdir(exist_ok=True)
+        with self.fake_ssh(body), patch.dict(os.environ, {"HOME": str(home)}):
+            yield
+
+    def attempted(self):
+        return len(self.attempts.read_text().splitlines())
+
+    def test_a_connection_dropped_before_the_command_started_is_retried(self):
+        # sshd drops a connection past its MaxStartups before the command runs, so nothing ran
+        # on the host and the command is safe to send again, with its input and its password.
+        ran, payload = self.root / "ran", self.root / "payload"
+        payload.write_bytes(b"synthetic-role-file")
+        with self.dropping_ssh(2), patch.object(hosts, "CONNECT_RETRY_S", (0.01, 0.01, 0.01, 0.01)):
+            ssh = SSH(self.env, self.root / "logs")
+            for host in self.hosts:
+                with self.subTest(host=host.id):
+                    self.attempts.unlink(missing_ok=True)
+                    ran.unlink(missing_ok=True)
+                    output = ssh.run(
+                        host, "access", "probe", f"echo once >> {ran}; cat", payload=payload
+                    )
+                    self.assertEqual(output, "synthetic-role-file")
+                    self.assertEqual(ran.read_text(), "once\n")
+                    self.assertEqual(self.attempted(), 3)
+                    log = ssh.log(host).read_text()
+                    self.assertEqual(
+                        log.count("exit=255\nConnection closed by UNKNOWN port 65535"), 2
+                    )
+                    for retry in ("retry 1 of 4 in 0.01s", "retry 2 of 4 in 0.01s"):
+                        self.assertIn(
+                            f"the connection failed before the command started; {retry}", log
+                        )
+                    self.assertNotIn("retry 3 of 4", log)
+        self.assert_private_logs()
+
+    def test_a_retried_command_reads_its_fed_input_once(self):
+        # The feed writes nothing until the command starts, so a dropped connection read none.
+        feeds = []
+
+        def feed(sink):
+            feeds.append(sink)
+            sink.write(b"synthetic-tree")
+
+        with self.dropping_ssh(1), patch.object(hosts, "CONNECT_RETRY_S", (0.01,)):
+            ssh = SSH(self.env, self.root / "logs")
+            output = ssh.run(self.hosts[1], "access", "probe", "cat", feed=feed)
+        self.assertEqual(output, "synthetic-tree")
+        self.assertEqual((len(feeds), self.attempted()), (1, 2))
+
+    def test_a_connection_lost_after_the_command_started_is_not_retried(self):
+        # The command reported its start, so it may have changed the host: it runs once.
+        ran = self.root / "ran"
+        with (
+            self.dropping_ssh(0, then="exit 255"),
+            patch.object(hosts, "CONNECT_RETRY_S", (0.01, 0.01)),
+        ):
+            ssh = SSH(self.env, self.root / "logs")
+            with self.assertRaisesRegex(RemoteError, "^node-2: blocked at probe; inspect "):
+                ssh.run(self.hosts[1], "access", "probe", f"echo once >> {ran}")
+            self.assertEqual((ran.read_text(), self.attempted()), ("once\n", 1))
+            self.assertNotIn("retry", ssh.log(self.hosts[1]).read_text())
+
+    def test_the_retries_of_a_dropped_connection_are_bounded_and_name_the_cause(self):
+        ran = self.root / "ran"
+        script = f"echo once >> {ran}"
+        with self.dropping_ssh(99), patch.object(hosts, "CONNECT_RETRY_S", (0.01, 0.01, 0.01)):
+            ssh = SSH(self.env, self.root / "logs")
+            with self.assertRaisesRegex(
+                RemoteError,
+                "^node-2: blocked at probe: the SSH connection failed before the command "
+                "started, on each of 4 attempts: Connection closed by UNKNOWN port 65535; "
+                "inspect ",
+            ):
+                ssh.run(self.hosts[1], "access", "probe", script)
+            self.assertEqual(self.attempted(), 4)
+            # A retry later than the connection timeout after the first attempt never starts.
+            self.attempts.unlink()
+            with (
+                patch.object(hosts, "CONNECT_TIMEOUT_S", 0),
+                self.assertRaisesRegex(
+                    RemoteError,
+                    "blocked at probe: the SSH connection failed before the command started: "
+                    "Connection closed by UNKNOWN port 65535; inspect ",
+                ),
+            ):
+                ssh.run(self.hosts[1], "access", "probe", script)
+            self.assertEqual(self.attempted(), 1)
+        self.assertFalse(ran.exists())
+
+    def test_a_refused_login_or_host_key_is_not_retried(self):
+        for refusal, cause in (
+            ("operator@synthetic.invalid: Permission denied (publickey).", "probe; inspect "),
+            ("Host key verification failed.", "probe: the host key differs from "),
+        ):
+            with (
+                self.subTest(refusal=refusal),
+                self.dropping_ssh(99, message=refusal),
+                patch.object(hosts, "CONNECT_RETRY_S", (0.01, 0.01)),
+            ):
+                self.attempts.unlink(missing_ok=True)
+                ssh = SSH(self.env, self.root / "logs")
+                with self.assertRaisesRegex(RemoteError, f"^node-2: blocked at {cause}"):
+                    ssh.run(self.hosts[1], "access", "probe", "true")
+                self.assertEqual(self.attempted(), 1)
+
+    def pausing(self, ssh):
+        """Return an event that is set once a command of `ssh` waits to retry its connection."""
+        waiting = threading.Event()
+        pause = ssh._pause
+
+        def paused(*args):
+            waiting.set()
+            return pause(*args)
+
+        ssh._pause = paused
+        return waiting
+
+    def test_an_interrupt_cancels_a_command_that_waits_to_retry_its_connection(self):
+        interruption = hosts.Interruption()
+        errors: list[BaseException] = []
+
+        def run():
+            try:
+                with hosts.interruptible(interruption):
+                    ssh.run(self.hosts[1], "access", "probe", "true")
+            except BaseException as error:
+                errors.append(error)
+
+        with self.dropping_ssh(99), patch.object(hosts, "CONNECT_RETRY_S", (20.0,)):
+            ssh = SSH(self.env, self.root / "logs")
+            waiting = self.pausing(ssh)
+            thread = threading.Thread(target=run)
+            thread.start()
+            self.assertTrue(waiting.wait(10))
+            interruption.interrupt()
+            thread.join(10)
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(self.attempted(), 1)
+        self.assertIsInstance(errors[0], hosts.CommandCancelled)
+        self.assertIn("probe was interrupted before it started", str(errors[0]))
+
+    def test_cancel_ends_a_command_that_waits_to_retry_its_connection(self):
+        errors: list[BaseException] = []
+
+        def run():
+            try:
+                ssh.run(self.hosts[1], "access", "probe", "true")
+            except BaseException as error:
+                errors.append(error)
+
+        with self.dropping_ssh(99), patch.object(hosts, "CONNECT_RETRY_S", (20.0,)):
+            ssh = SSH(self.env, self.root / "logs")
+            waiting = self.pausing(ssh)
+            thread = threading.Thread(target=run)
+            thread.start()
+            self.assertTrue(waiting.wait(10))
+            # The wait is registered under the lock that `cancel` takes.
+            while not ssh._pausing:
+                time.sleep(0.01)
+            ssh.cancel()
+            thread.join(10)
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(self.attempted(), 1)
+        self.assertIsInstance(errors[0], RemoteError)
+        self.assertIn("the SSH connection failed before the command started", str(errors[0]))
+
+    def logging_in(self, jump=False):
+        """Run six commands at once and return how many connections were logging in at once.
+
+        The stand-in for `ssh` takes 0.2 s to log in, before the command starts.
+        """
         live, peaks = self.root / "live", self.root / "peaks"
         live.mkdir()
-        script = f'touch {live}/"$$"; ls {live} | wc -l >> {peaks}; sleep 0.3; rm {live}/"$$"'
-        hosts.limit_connections(2)
-        self.addCleanup(hosts.limit_connections, None)
-        with self.sshd_like():
-            ssh = SSH(self.env, self.root / "logs")
+        body = (
+            f'touch {live}/"$$"; ls {live} | wc -l >> {peaks}; sleep 0.2; rm {live}/"$$"\n'
+            'exec bash -c "$last"'
+        )
+        home = self.root / "host-home"
+        home.mkdir()
+        env = (
+            {**self.env, "NARWHAL_SSH_JUMP": "operator@jump.example.invalid"} if jump else self.env
+        )
+        with self.fake_ssh(body), patch.dict(os.environ, {"HOME": str(home)}):
+            ssh = SSH(env, self.root / "logs")
             threads = [
                 threading.Thread(
-                    target=ssh.run, args=(self.hosts[0], "access", f"check {n}", script)
+                    target=ssh.run, args=(self.hosts[1], "access", f"check {n}", "true")
                 )
                 for n in range(6)
             ]
@@ -514,11 +706,56 @@ class SshTests(unittest.TestCase):
                 thread.join(30)
         counts = [int(line) for line in peaks.read_text().split()]
         self.assertEqual(len(counts), 6)
-        self.assertLessEqual(max(counts), 2)
+        return max(counts)
 
-    def test_a_command_waiting_for_a_connection_is_cancelled_by_an_interrupt(self):
-        hosts.limit_connections(1)
-        self.addCleanup(hosts.limit_connections, None)
+    def test_connections_that_log_in_share_the_startup_limit_across_threads(self):
+        # sshd drops connections past its MaxStartups, which counts the ones still logging in,
+        # so the commands of every thread, such as stage instances and their live checks, have
+        # at most the limit of them at once.
+        self.assertEqual((hosts.SSH_STARTUPS, hosts.STARTUPS, hosts._startups.slots), (10, 8, 8))
+        hosts.limit_startups(2)
+        self.addCleanup(hosts.limit_startups, hosts.STARTUPS)
+        self.assertLessEqual(self.logging_in(), 2)
+
+    def test_a_jump_host_halves_the_connections_that_log_in_at_once(self):
+        # Through a jump host a command opens two connections, and both may reach one sshd.
+        hosts.limit_startups(2)
+        self.addCleanup(hosts.limit_startups, hosts.STARTUPS)
+        self.assertEqual(self.logging_in(jump=True), 1)
+
+    def test_a_command_gives_up_its_startup_slot_once_it_started(self):
+        # Only a connection that is logging in counts against MaxStartups, so a command that
+        # runs for an hour holds no other command back.
+        hosts.limit_startups(1)
+        self.addCleanup(hosts.limit_startups, hosts.STARTUPS)
+        began, finish = self.root / "began", self.root / "finish"
+        long = f"touch {began}; while ! test -e {finish}; do sleep 0.02; done; echo long"
+        results = []
+        with self.sshd_like():
+            ssh = SSH(self.env, self.root / "logs")
+            first = threading.Thread(
+                target=lambda: results.append(ssh.run(self.hosts[1], "access", "long", long))
+            )
+            first.start()
+            deadline = time.monotonic() + 10
+            while not began.exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            second = threading.Thread(
+                target=lambda: results.append(
+                    ssh.run(self.hosts[1], "access", "short", "echo short")
+                )
+            )
+            second.start()
+            second.join(20)
+            self.assertEqual(results, ["short"])
+            self.assertTrue(first.is_alive())
+            finish.touch()
+            first.join(20)
+        self.assertEqual(results, ["short", "long"])
+
+    def test_a_command_waiting_for_a_startup_slot_is_cancelled_by_an_interrupt(self):
+        hosts.limit_startups(1)
+        self.addCleanup(hosts.limit_startups, hosts.STARTUPS)
         interruption = hosts.Interruption()
         waiting = threading.Event()
         errors: list[BaseException] = []
@@ -531,7 +768,10 @@ class SshTests(unittest.TestCase):
             except BaseException as error:
                 errors.append(error)
 
-        with self.sshd_like(), hosts._connection(None, "holder", "held"):
+        holder = hosts._Startup(hosts._startups, 1)
+        holder.acquire(None, "holder", "held")
+        self.addCleanup(holder.release)
+        with self.sshd_like():
             ssh = SSH(self.env, self.root / "logs")
             thread = threading.Thread(target=run)
             thread.start()
@@ -560,16 +800,16 @@ class SshTests(unittest.TestCase):
         # killing it raises ESRCH; the interrupt must still reach the caller.
         class Exited:
             pid = 4242
+            returncode = 0
             stdin = SimpleNamespace(write=lambda data: None, flush=lambda: None, close=lambda: None)
-            stdout = SimpleNamespace(fileno=lambda: -1)
 
             def __init__(self, *args, **kwargs):
-                pass
+                self.stdout, self.stderr = io.BytesIO(), io.BytesIO()
 
-            def communicate(self, timeout=None):
+            def wait(self, timeout=None):
                 if timeout is not None:
                     raise KeyboardInterrupt
-                return b"", b""
+                return 0
 
         def gone(pid, sig):
             raise ProcessLookupError(3, "No such process")
