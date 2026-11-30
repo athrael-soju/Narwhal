@@ -728,7 +728,7 @@
             "kind": "table",
             "spec": {
               "options": {
-                "cellHeight": "md",
+                "cellHeight": "lg",
                 "footer": {
                   "show": false
                 },
@@ -1226,7 +1226,7 @@
                 "legend": {
                   "displayMode": "list",
                   "placement": "bottom",
-                  "showLegend": false
+                  "showLegend": true
                 },
                 "mergeValues": true,
                 "rowHeight": 0.8,
@@ -5118,7 +5118,7 @@
                         "x": 0,
                         "y": 0,
                         "width": 16,
-                        "height": 12,
+                        "height": 13,
                         "element": {
                           "kind": "ElementReference",
                           "name": "panel-7"
@@ -5131,7 +5131,7 @@
                         "x": 16,
                         "y": 0,
                         "width": 8,
-                        "height": 12,
+                        "height": 13,
                         "element": {
                           "kind": "ElementReference",
                           "name": "panel-8"
