@@ -668,6 +668,18 @@ class RouterSettings(unittest.TestCase):
         [problem] = router_settings.problems(env)
         self.assertTrue(problem.startswith("spec.serving.maxAttempts "), problem)
 
+    def test_a_whole_wave_fleet_plans_with_the_contract_the_run_attests(self):
+        # The router needs a complete engine contract for whole-wave restarts; the run writes it.
+        env = router_settings.env({"recovery": {"engineRestartPolicy": "whole_wave"}})
+        self.assertEqual(router_settings.problems(env), [])
+        # Its other requirements still hold at plan time.
+        env = router_settings.env(
+            {"recovery": {"engineRestartPolicy": "whole_wave", "livenessEvery": 0}}
+        )
+        [problem] = router_settings.problems(env)
+        self.assertTrue(problem.startswith("spec.recovery.engineRestartPolicy whole_wave"), problem)
+        self.assertTrue(problem.endswith("requires spec.recovery.livenessEvery > 0"), problem)
+
     def test_the_sections_reach_the_router_fleet_file(self):
         fleet = {"serving": {"queue_capacity": 4}, "model": "m"}
         router_settings.merge(fleet, {"serving": {"max_attempts": 2}})
