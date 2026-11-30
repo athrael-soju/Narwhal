@@ -376,7 +376,8 @@ def readmit(base: str, engines: list[str], seconds: float) -> int:
     finds a restarted process itself: its liveness sweep ejects the engine for
     `process_identity`, and recovery returns it to placement when its checks pass. An
     engine the router holds `blocked` or `drained` is readmitted with one request of its own,
-    and a refused readmission fails with the router's reason. An engine is back once it is
+    and a held whole wave with one request for every member, once all of them are among
+    `engines`. A refused readmission fails with the router's reason. An engine is back once it is
     `active`, accepts new requests and the router's accepted process start differs from START.
     A readmission carries the router's control token from `NARWHAL_ROUTER_TOKEN`.
     """
@@ -389,16 +390,43 @@ def readmit(base: str, engines: list[str], seconds: float) -> int:
     pending = list(baseline)
     waiting: dict[str, str] = {}
     deadline = time.monotonic() + seconds
+    wave_sent = False
     while True:
         lifecycle = _lifecycle(base)
         result.setdefault("lifecycle_before", lifecycle)
         result["lifecycle_after"] = lifecycle
-        if lifecycle.get("wave", {}).get("active"):
-            _emit("readmission.json", json.dumps(result, indent=2).encode())
-            return _fail(
-                "the router holds a whole-wave restart; restart the engine wave as "
-                "docs/operate/03-Restart-Engines.md describes"
+        wave = lifecycle.get("wave", {})
+        if wave.get("active"):
+            members = sorted(
+                iid
+                for iid, engine in lifecycle.get("engines", {}).items()
+                if engine.get("wave_id") == wave.get("id")
             )
+            # A held wave returns as one set, once every member runs a restarted process.
+            if wave_sent or not members or set(members) - set(baseline):
+                _emit("readmission.json", json.dumps(result, indent=2).encode())
+                missing = ", ".join(sorted(set(members) - set(baseline)))
+                return _fail(
+                    "the router holds a whole-wave restart"
+                    + (f" whose members {missing} this run did not restart" if missing else "")
+                    + "; restart the engine wave as docs/operate/03-Restart-Engines.md describes"
+                )
+            status, content = _request(
+                base + "/narwhal/lifecycle/readmit",
+                json.dumps({"wave": True, "engines": members}).encode(),
+                token=token,
+            )
+            body = json.loads(content or b"null")
+            result["requests"].append({"wave": members, "status": status, "body": body})
+            if status != 200:
+                _emit("readmission.json", json.dumps(result, indent=2).encode())
+                reasons = "; ".join(f"{iid}: {_reason(body, iid)}" for iid in members)
+                return _fail(
+                    f"the router refused to readmit the wave {', '.join(members)} with HTTP "
+                    f"{status}: {reasons}"
+                )
+            wave_sent = True
+            continue
         starts = lifecycle.get("process_starts", {})
         for iid in list(pending):
             engine = lifecycle.get("engines", {}).get(iid)

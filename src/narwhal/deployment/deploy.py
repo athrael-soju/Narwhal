@@ -1948,7 +1948,7 @@ class Deployment:
             self._stop_other_lease_standby(context, ssh, lease_options)
         previous = context.previous
         if previous is not None and previous["status"] == PASSED:
-            kept = self._readmit(context, host, units, previous, state, url)
+            kept = self._readmit(context, host, units, previous, state, url, peer)
             if kept is not None:
                 self._measure(context, host, env, remote_dir, (url, peer), values)
                 return kept
@@ -2230,6 +2230,7 @@ class Deployment:
         previous: Mapping[str, Any],
         state: Mapping[str, Any],
         url: str,
+        peer: str | None = None,
     ) -> Outcome | None:
         """Readmit restarted engines to a router that still runs on an unchanged fleet.
 
@@ -2237,8 +2238,10 @@ class Deployment:
         container runs with other router pair settings than the run's, such as another port, lease
         or witness. A record from before the settings were kept counts as other settings. The
         stage's instances run one router host at a time, so the router that starts again
-        drains and comes back before the next host's does. Only the router that controls the
-        fleet readmits; its standby follows through handoffs.
+        drains and comes back before the next host's does. The engines are readmitted to the
+        router of the pair that controls the fleet, `url` or `peer`, from whichever host's
+        instance runs first, since the other router's check needs them serving; the standby
+        follows through handoffs.
         """
         earlier = self.directory / previous["directory"] / "router.json"
         recorded = previous["products"].get("router_identity")
@@ -2264,20 +2267,26 @@ class Deployment:
         )
         env, remote_dir, _ = self.package_of(context)
         ssh = self.image_ssh(context, env)
-        controls = ssh.run(
-            host,
-            context.stage,
-            "ask whether the router controls the fleet",
-            _host_http(remote_dir, "status", url + "/narwhal/targets"),
-        )
-        if controls == "200":
+        controlling = None
+        for candidate in (url, peer) if peer else (url,):
+            controls = ssh.run(
+                host,
+                context.stage,
+                "ask whether the router controls the fleet",
+                _host_http(remote_dir, "status", candidate + "/narwhal/targets"),
+            )
+            if controls == "200":
+                controlling = candidate
+                break
+        if controlling is not None:
             iids = [f"n{_node(role)}" for role in restarted]
             # The process start the router accepted for each engine before it restarted, from
             # the earlier attempt's lifecycle; the router serves the restart once it differs.
             lifecycle = self.directory / previous["directory"] / "router" / "lifecycle.json"
             starts = _json(lifecycle).get("process_starts", {}) if lifecycle.is_file() else {}
             engines = [f"{iid}={starts[iid]!r}" if iid in starts else iid for iid in iids]
-            self.announce(f"router-start: readmitting {', '.join(iids) or 'no engines'}")
+            through = "" if controlling == url else f" through {urlsplit(controlling).netloc}"
+            self.announce(f"router-start: readmitting {', '.join(iids) or 'no engines'}{through}")
             output = ssh.run(
                 host,
                 context.stage,
@@ -2285,7 +2294,7 @@ class Deployment:
                 _host_http(
                     remote_dir,
                     "readmit",
-                    url,
+                    controlling,
                     str(READMIT_SECONDS),
                     *engines,
                     role=self.router_role(host.id),
@@ -2293,7 +2302,7 @@ class Deployment:
             )
             remote.write(context.directory, remote.files(output))
         else:
-            self.announce(f"router-start: {host.id}'s router is the standby and readmits none")
+            self.announce("router-start: no router of the pair controls the fleet; readmits none")
         _private(context.directory / "router.json", {**before, **state})
         current = observation.identity
         assert current is not None
