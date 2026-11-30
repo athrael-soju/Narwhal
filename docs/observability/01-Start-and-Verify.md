@@ -48,6 +48,8 @@ The [engine table](05-Dashboard.md#engine-states) shows which tool keeps an engi
 export NARWHAL_TOOL_METRICS_URL=http://127.0.0.1:18030
 ```
 
+The `monitoring` stage of `narwhal deploy run` does not pass this address, so the stack it starts has no `narwhal-tools` target, and a tool's engines read Probing there.
+
 Give the address an explicit port that Prometheus can reach. Run one tool at a time. A second tool finds the port in use, prints `tool metrics: cannot listen on`, and runs with its engines reading Probing.
 
 ## Starting Prometheus and Grafana

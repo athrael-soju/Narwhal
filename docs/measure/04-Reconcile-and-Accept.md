@@ -49,11 +49,13 @@ The trial `manifest.json` records the Narwhal version, the Git description when 
 
 ## Confirming KV transfer after load
 
-Run the post-load KV ring on the router, as in the [initial capacity trial](../deploy/07-Serve-and-Measure.md#running-the-initial-capacity-trial):
+Run the post-load KV ring on the router's host with the fleet file that `fleet-limits` wrote, as in the [initial capacity trial](../deploy/07-Serve-and-Measure.md#running-the-initial-capacity-trial):
 
 ```bash
-.venv/bin/narwhal-check --fleet runs/deployment/fleet.json --ring
+narwhal-check --fleet <fleet-limits fleet> --ring
 ```
+
+`runs/deployment/fleet.json` is the fleet before `finalize-fleet` and `fleet-limits`. With it, the ring edges pass but the `profile` gate fails on every engine, and the command exits 1.
 
 ## Recording deployment acceptance
 
