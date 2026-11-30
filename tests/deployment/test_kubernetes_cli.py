@@ -147,7 +147,7 @@ class BuildTests(unittest.TestCase):
             "NARWHAL_STANDBY_ROUTER_URL": "http://192.0.2.2:8000",
             "NARWHAL_LOAD_BALANCER_SSH": "operator@balancer",
             "NARWHAL_LOAD_BALANCER_URL": "http://192.0.2.3:18000",
-            "NARWHAL_LEASE_PATH": "/srv/narwhal/lease.json",
+            "NARWHAL_WITNESS_URL": "http://192.0.2.3:8470",
             "NARWHAL_HAPROXY_IMAGE": "haproxy:3.0",
             "NARWHAL_FLEET_NAME": "fleet-a",
             "NARWHAL_ALERTMANAGER_URL": "http://192.0.2.4:9093",

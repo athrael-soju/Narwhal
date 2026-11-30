@@ -50,9 +50,6 @@ TOPOLOGY = StaticTopology(
         "cache_capture": ("engine-1",),
         "transfer_measurement": ("engine-2",),
         "router_pair": ("",),
-        # Both lease stages, so every stage of the graph runs here; a real pair has one.
-        "file_lease": ("",),
-        "witness_lease": ("",),
         "model_fetch": ("",),
     },
 )
@@ -82,7 +79,6 @@ ORDER = (
     "calibrate",
     "fleet-limits",
     "preflight",
-    "lease-check",
     "witness-start",
     "router-start",
     "load-balancer",
@@ -111,7 +107,6 @@ ROWS = {
     "fabric_test": {"all": ("fabric-edge",)},
     "router": {
         "all": (
-            "lease-check",
             "witness-start",
             "router-start",
             "load-balancer",

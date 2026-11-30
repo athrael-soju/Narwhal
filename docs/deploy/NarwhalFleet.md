@@ -16,7 +16,7 @@ The narwhal chart installs the schema below from its `crds/` directory, `deploy/
 
 ## On SSH hosts
 
-This fleet runs two engines on two hosts, with a router pair behind HAProxy. Every field it leaves out takes the default the [Fields](#fields) table states, such as each engine's ports, the profiling and calibration lengths, the fabric workload and the HAProxy image:
+This fleet runs two engines on two hosts, with a router pair behind HAProxy and the witness on a third host, as `narwhal deploy init --router-pair` writes it. Every field it leaves out takes the default the [Fields](#fields) table states, such as each engine's ports, the profiling and calibration lengths, the fabric workload and the HAProxy image:
 
 ```yaml
 apiVersion: narwhal.example.com/v1alpha1
@@ -47,15 +47,18 @@ spec:
         destination: deploy@<host-a>
       - name: host-b
         destination: deploy@<host-b>
+      - name: host-c
+        destination: deploy@<host-c>
     router:
       url: http://<host-a address>:8000
     standby:
       host: host-b
       url: http://<host-b address>:8000
     loadBalancer:
-      url: http://<host-a address>:8080
+      host: host-c
+      url: http://<host-c address>:8080
     lease:
-      path: /srv/shared/narwhal/router.lease
+      witnessHost: host-c
     modelDir: /srv/models/<model>
     runDir: /srv/narwhal/runs
 ```
@@ -377,10 +380,8 @@ Target names which target reads a field: SSH hosts, Kubernetes, or both. A field
 | `spec.ssh.loadBalancer` | object | SSH |  | The HAProxy load balancer of a router pair. Its host is the primary router's by default. |
 | `spec.ssh.loadBalancer.host` | string | SSH |  | The name of the host in spec.ssh.hosts. At most 63 characters. |
 | `spec.ssh.loadBalancer.url` | string | SSH | Yes | http://HOST:PORT HAProxy binds, the origin clients use. At most 256 characters. |
-| `spec.ssh.lease` | object | SSH |  | How the router pair elects its primary: through narwhal-witness on a third host, or through a lease file on storage both router hosts mount. API server rule: a lease of kind file needs a path. API server rule: a witness lease takes no path. API server rule: witnessHost needs a witness lease. |
-| `spec.ssh.lease.kind` | string | SSH |  | witness or file. It defaults to file when path is set, and to witness otherwise. One of `witness`, `file`. |
+| `spec.ssh.lease` | object | SSH |  | How the router pair elects its primary: through narwhal-witness, which grants the lease. |
 | `spec.ssh.lease.witnessHost` | string | SSH |  | The host, from spec.ssh.hosts, that runs the witness on port 8470. It defaults to the load balancer's host. Give a host other than both router hosts, so the pair survives the loss of either. At most 63 characters. |
-| `spec.ssh.lease.path` | string | SSH |  | Absolute path of the lease file, in a directory that both router hosts mount at that path from shared storage. Required with kind file. At most 4096 characters. |
 | `spec.ssh.modelDir` | string | SSH |  | The checkpoint directory on each engine host, which the engine mounts read-only. Required unless every engine sets its own in spec.ssh.engines. 1 to 4096 characters. |
 | `spec.ssh.runDir` | string | SSH |  | An existing directory on each engine host. Required unless every engine sets its own in spec.ssh.engines. 1 to 4096 characters. |
 | `spec.ssh.modelCache` | string | SSH |  | The workstation directory the model stage fetches spec.engines.model.fetch into before it streams the tree to each engine host. Defaults to runs/models. 1 to 4096 characters. |

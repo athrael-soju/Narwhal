@@ -10,31 +10,23 @@ from __future__ import annotations
 
 import base64
 import contextlib
-import fcntl
-import functools
 import hashlib
-import io
 import json
-import os
 import re
 import shlex
-import subprocess
-import sys
 import uuid
 from collections import Counter
 from collections.abc import Iterator
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
 from narwhal.deployment import cli as deploy_cli
-from narwhal.deployment import deploy, lease_check, release_manifest, remote, supervision
+from narwhal.deployment import deploy, release_manifest, remote, supervision
 from narwhal.deployment.hosts import Host, RemoteError, stage_limit, write_private
 from narwhal.deployment.role_env import write_environment
 from narwhal.deployment.supervision import DockerContainer, Observation, Supervisor
-from narwhal.runtime.lease import WITNESS_NAME, FileLease
 from narwhal.serving.control_token import ROUTER_TOKEN_ENV
 from tests import CONTROL_TOKEN
 
@@ -107,7 +99,7 @@ def environment(root: Path) -> dict[str, str]:
         "NARWHAL_STANDBY_ROUTER_SSH": "deploy@h2",
         "NARWHAL_STANDBY_ROUTER_URL": "http://10.0.0.2:8000",
         "NARWHAL_LOAD_BALANCER_URL": "http://10.0.0.1:8080",
-        "NARWHAL_LEASE_PATH": "/srv/shared/narwhal-lease.json",
+        "NARWHAL_WITNESS_URL": "http://10.0.0.1:8470",
         "NARWHAL_HAPROXY_IMAGE": HAPROXY,
         "NARWHAL_FLEET_NAME": "fleet-a",
     }
@@ -225,18 +217,8 @@ class Fleet:
         # container, once created but before `container.id`, or while it waits for health.
         self.interrupt_start: dict[str, str] = {}
         self.uploads: dict[str, bytes] = {}
-        # Whether the standby router's host reads the probe lease the primary's host claimed.
-        self.lease_coherent = True
-        self.lease = ProbeLease(root / "shared")
-        # Each router host's lease mount type, its clock offset and bound, and the hosts whose
-        # lease directory is not mounted.
-        self.mounts: dict[str, str] = {}
-        self.clocks: dict[str, tuple[float, float]] = {}
-        self.unmounted: set[str] = set()
-        # Each host's lease mount options, where they differ from a mount the lease accepts.
-        self.mount_options: dict[str, list[str]] = {}
-        # Seconds since the pair's last lease expired, when no router runs and a lease file
-        # is left; None for no lease file.
+        # Seconds since the pair's last lease expired, when no router runs and the witness
+        # still records it; None for a lease no router held.
         self.lease_expired_ago: float | None = None
         # With a witness lease: the router hosts that cannot reach the witness, and the seconds
         # its start hold has left.
@@ -280,24 +262,6 @@ class Fleet:
         self.prometheus_closed = 0
         # When the monitoring stack's Prometheus started, in seconds since the epoch.
         self.prometheus_start = 1_700_000_000.0
-
-    def mount(self, host: str) -> str:
-        """`lease_check mount` on `host`: the lease directory's mount."""
-        # As the kernel lists a mount made with actimeo=1.
-        accepted = [
-            "rw",
-            "vers=4.2",
-            "hard",
-            "acregmin=1",
-            "acregmax=1",
-            "acdirmin=1",
-            "acdirmax=1",
-            "local_lock=none",
-        ]
-        options = self.mount_options.get(host, accepted)
-        return json.dumps(
-            {"type": self.mounts.get(host, "nfs4"), "target": "/srv/shared", "options": options}
-        )
 
     def witness_url(self) -> str:
         """The address the witness last started listening at."""
@@ -867,11 +831,6 @@ class _SSH:
         finally:
             self.fleet.open_forwards -= 1
 
-    def clock_offset(self, host: Host, stage: str, operation: str, script: str, samples: int):
-        assert "lease_check clock" in script, script
-        stage_limit({}, stage)
-        return self.fleet.clocks.get(host.id, (0.0, 0.01))
-
     def run(self, host: Host, stage: str, operation: str, script: str, payload=None, reason=None):
         fleet = self.fleet
         if fleet.interrupt_at == operation:
@@ -980,17 +939,6 @@ class _SSH:
                 "problem": fleet.overhead_problem,
             }
             return _file("overhead.json", json.dumps(measured).encode())
-        if operation == "remove the lease":
-            fleet.calls[operation] += 1
-            return ""
-        if operation == "read the lease mount":
-            assert "lease_check mount /srv/shared" in script, script
-            return fleet.mount(host.id)
-        if operation == "check the lease mount":
-            assert f"lease_check witness /srv/shared/{WITNESS_NAME} --check" in script, script
-            if host.id in fleet.unmounted:
-                return "missing"
-            return f"present\n{fleet.mount(host.id)}"
         if operation == "read the witness lease":
             fleet.calls[operation] += 1
             assert script.endswith(f"host_http witness {fleet.witness_url()}"), script
@@ -1007,22 +955,10 @@ class _SSH:
                     "hold_s": fleet.witness_hold,
                 }
             )
-        if operation == "read the pair's lease" and "host_http witness" in script:
+        if operation == "read the pair's lease":
             fleet.calls[operation] += 1
             assert script.endswith(f"host_http witness {fleet.witness_url()}"), script
             hold, fleet.witness_hold = fleet.witness_hold, 0.0
-            holder = fleet.lease_holder()
-            return json.dumps(
-                {
-                    "holder": f"{holder}:token" if holder else None,
-                    "epoch": 1 if holder else 0,
-                    "expires_at": 1005.0 if holder else 1000.0,
-                    "now": 1000.0,
-                    "hold_s": hold,
-                }
-            )
-        if operation == "read the pair's lease":
-            fleet.calls[operation] += 1
             holder = fleet.lease_holder()
             if holder is None and fleet.lease_expired_ago is not None:
                 expires = 1000.0 - fleet.lease_expired_ago
@@ -1032,12 +968,17 @@ class _SSH:
                         "epoch": 2,
                         "expires_at": expires,
                         "now": 1000.0,
+                        "hold_s": hold,
                     }
                 )
-            if holder is None:
-                return json.dumps({"holder": None, "now": 1000.0})
             return json.dumps(
-                {"holder": f"{holder}:token", "epoch": 1, "expires_at": 1005.0, "now": 1000.0}
+                {
+                    "holder": f"{holder}:token" if holder else None,
+                    "epoch": 1 if holder else 0,
+                    "expires_at": 1005.0 if holder else 1000.0,
+                    "now": 1000.0,
+                    "hold_s": hold,
+                }
             )
         if operation == "read the router journal":
             run_id = shlex.split(script.split("grep -F -- ", 1)[1])[0]
@@ -1045,10 +986,6 @@ class _SSH:
             return "\n".join(json.dumps(row) for row in rows if run_id in row["client_rid"])
         if operation == "ask which router controls the fleet":
             return "200" if _router_host(script) == fleet.active_router else "503"
-        if operation in _LEASE_CHECK:
-            if operation == "read the claim" and not fleet.lease_coherent:
-                return "null"
-            return fleet.lease.run(operation, script)
         if operation == "read the monitoring containers":
             if "docker ps" in script:
                 fleet.monitoring_listing = script
@@ -1079,97 +1016,6 @@ class _SSH:
         """The workstation attempt directory of a host directory under runs/deploy/<run ID>/."""
         parts = Path(remote_path).parts
         return self.fleet.run_directory / Path(*parts[3:-1])
-
-
-_LEASE_CHECK = (
-    "leave the lease witness",
-    "read the lease witness",
-    "claim the probe lease",
-    "read the claim",
-    "claim the held lease",
-    "hold the lease lock",
-    "probe the held lock",
-    "claim the expired lease",
-    "read the takeover",
-)
-
-
-class ProbeLease:
-    """The lease check's host commands, run through `lease_check` on one local directory that
-    stands for the shared mount, on a clock that each SSH session advances as on real hosts."""
-
-    # Seconds an SSH session that starts Python takes, as measured on the router hosts.
-    STEP_S = 2.0
-
-    def __init__(self, directory: Path) -> None:
-        self.directory = directory
-        self.now = 1_000_000.0
-
-    def clock(self) -> float:
-        return self.now
-
-    def local(self, path: str) -> str:
-        """The local stand-in of a probe lease path on the shared mount."""
-        self.directory.mkdir(exist_ok=True)
-        return str(self.directory / Path(path).name)
-
-    def hold(self, script: str) -> None:
-        """Run the hold command as the host's shell would, from the SSH login directory, with
-        the lease helper on this interpreter, so the shell's grouping is what the test checks."""
-        home = self.directory.parent / "home"
-        remote = re.match(r"cd (\S+) && ", script)
-        assert remote is not None, script
-        (home / remote[1]).mkdir(parents=True, exist_ok=True)
-        found = re.search(r"lease_check hold (\S+) 4 ", script)
-        assert found is not None, script
-        probe = found[1]
-        # The stand-in holds the lock for a fraction of the host's 4 seconds.
-        held = f"{shlex.quote(probe)} 4 "
-        assert held in script, script
-        # The hold runs in a container of the host image, which starts in the home directory;
-        # here it runs in the deployment directory the host script changed to.
-        inner = f"cd {remote[1]} && python -m"
-        assert inner in script, script
-        script = script.replace(inner, f"{shlex.quote(sys.executable)} -m").replace(
-            held, f"{shlex.quote(self.local(probe))} 0.2 "
-        )
-        environment = {**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)}
-        done = subprocess.run(
-            ["sh", "-c", script], cwd=home, env=environment, check=False, timeout=30
-        )
-        if done.returncode:
-            raise RemoteError("node-1", "lease-check", "hold the lease lock", home, ": exit 1")
-
-    def sleep(self, seconds: float) -> None:
-        self.now += seconds
-
-    def run(self, operation: str, script: str) -> str:
-        self.now += self.STEP_S
-        if operation == "hold the lease lock":
-            self.hold(script)
-            return ""
-        if operation == "probe the held lock":
-            return "blocked"
-        argv = shlex.split(script.split("narwhal.deployment.lease_check", 1)[1])
-        argv[1] = self.local(argv[1])
-        if operation == "claim the expired lease":
-            # On the fake clock the claim cannot wait out the real hold, so wait for it here.
-            with open(argv[1] + ".lock", "a+") as lock:
-                fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-                fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
-        lease = functools.partial(
-            FileLease, wall_clock=self.clock, monotonic_clock=self.clock, sleep=self.sleep
-        )
-        clock = SimpleNamespace(monotonic=self.clock, sleep=self.sleep)
-        output = io.StringIO()
-        with (
-            patch.object(lease_check, "FileLease", lease),
-            patch.object(lease_check, "time", clock),
-            contextlib.redirect_stdout(output),
-            contextlib.redirect_stderr(output),
-        ):
-            assert lease_check.main(argv) == 0, (argv, output.getvalue())
-        return output.getvalue().strip()
 
 
 # Each router host's router origin in `environment`.

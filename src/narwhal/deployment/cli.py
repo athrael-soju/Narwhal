@@ -437,6 +437,13 @@ def _init_options(action: argparse.ArgumentParser) -> None:
         "%(default)s)",
     )
     action.add_argument(
+        "--router-pair",
+        action="store_true",
+        help="with --target ssh, run a standby router on the second host, and HAProxy and the "
+        "witness that grants the pair's lease on the third, so the fleet survives the loss of "
+        "any one host; needs three hosts or more (default: one router, with no failover)",
+    )
+    action.add_argument(
         "--model-token-env",
         metavar="NAME",
         help="with --target ssh and a private hf:// or s3:// source, the variable on this "
@@ -563,6 +570,7 @@ def _init(args: argparse.Namespace, env: dict[str, str]) -> int:
         release_file=args.release_manifest,
         model_token_env=args.model_token_env,
         name=args.name,
+        router_pair=args.router_pair,
     )
     results.add_artifact("fleet", written.out)
     results.add_artifact("secrets", written.secrets)
@@ -1259,6 +1267,7 @@ def _local_init(args: argparse.Namespace, directory: Path) -> int:
             "release",
             "release_manifest",
             "model_token_env",
+            "router_pair",
         )
         if getattr(args, option)
     ]

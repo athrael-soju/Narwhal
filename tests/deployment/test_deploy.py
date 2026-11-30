@@ -7,6 +7,7 @@ import io
 import json
 import os
 import shlex
+import stat
 import subprocess
 import sys
 import tempfile
@@ -24,6 +25,7 @@ from narwhal.deployment import (
     discovery,
     feasibility,
     hosts,
+    images,
     remote,
     run_record,
     supervision,
@@ -43,7 +45,7 @@ RUN_STEP = remote.run
 EDGES = ("node-1-to-node-2", "node-2-to-node-1")
 # The primary router's host, then the standby's.
 ROUTERS = ("node-1", "node-2")
-UNITS = 4
+UNITS = 5
 
 
 def assert_stack_accepts(test: unittest.TestCase, command: str) -> None:
@@ -72,7 +74,7 @@ HOSTS = ("node-1", "node-2")
 
 def every_stage() -> set[str]:
     keys = {"discover", "cache-groups", "profile", "calibrate", "fleet-limits"}
-    keys |= {"lease-check", "load-balancer", "monitoring"}
+    keys |= {"witness-start", "load-balancer", "monitoring"}
     keys |= {f"access[{host}]" for host in ("node-1", "node-2")}
     keys |= {f"images[{host}]" for host in ("node-1", "node-2")}
     keys |= {f"roles[{host}]" for host in ("node-1", "node-2")}
@@ -724,14 +726,13 @@ class DeployTests(unittest.TestCase):
         self.assertEqual(self.ran(result), SLO_RERUN)
         self.assertEqual(self.fleet.calls["start router"], 4)
         self.assertEqual(len(self.fleet.units), UNITS)
-        # No start removes the lease; each reads it first. The primary's rerun finds its own
-        # router holding the lease, stops it and reads the lease again.
-        self.assertEqual(self.fleet.calls["remove the lease"], 0)
+        # Each start reads the lease first. The primary's rerun finds its own router holding
+        # the lease, stops it and reads the lease again.
         self.assertEqual(self.fleet.calls["read the pair's lease"], 5)
 
     def test_a_changed_router_pair_setting_restarts_each_router_on_it(self):
         changes = (
-            ("NARWHAL_LEASE_PATH", "/srv/shared/other-lease.json", "--lease-path"),
+            ("NARWHAL_WITNESS_SSH", "deploy@h2", "--lease-url"),
             ("NARWHAL_STANDBY_ROUTER_URL", "http://10.0.0.2:8001", "--port"),
         )
         self.deploy("run")
@@ -747,8 +748,8 @@ class DeployTests(unittest.TestCase):
                 # Both routers start again, the primary first, each draining the old one.
                 self.assertEqual(self.fleet.calls["start router"], starts + 2)
                 argv = {host: self.fleet.argv[f"{host}:router"] for host in ROUTERS}
-                expected = value if option == "--lease-path" else "8001"
-                restarted = ROUTERS if option == "--lease-path" else ("node-2",)
+                expected = "http://10.0.0.2:8470" if option == "--lease-url" else "8001"
+                restarted = ROUTERS if option == "--lease-url" else ("node-2",)
                 for host in restarted:
                     self.assertEqual(argv[host][argv[host].index(option) + 1], expected)
                 self.assertEqual(
@@ -767,7 +768,7 @@ class DeployTests(unittest.TestCase):
 
     def test_a_changed_lease_stops_the_standby_before_the_primary_starts(self):
         changes = (
-            ("NARWHAL_LEASE_PATH", "/srv/shared/other-lease.json"),
+            ("NARWHAL_WITNESS_SSH", "deploy@h2"),
             ("NARWHAL_STANDBY_ROUTER_URL", "http://10.0.0.2:8001"),
         )
         self.deploy("run")
@@ -778,8 +779,8 @@ class DeployTests(unittest.TestCase):
                 code, result = self.deploy("run")
                 self.assertEqual(code, 0, result)
                 starts = self.fleet.router_starts[before:]
-                if name == "NARWHAL_LEASE_PATH":
-                    # A standby on the old lease could take it over beside the new primary.
+                if name == "NARWHAL_WITNESS_SSH":
+                    # A standby on the old witness could take its lease beside the new primary.
                     self.assertEqual(starts, [("node-1", ()), ("node-2", ("node-1",))])
                 else:
                     # On the same lease, the standby keeps watching while the primary restarts.
@@ -816,22 +817,8 @@ class DeployTests(unittest.TestCase):
         argv = self.fleet.argv["router"]
         self.assertTrue(argv[argv.index("--fleet") + 1].endswith(f"{limits}/fleet.json"), argv)
 
-    def test_a_lease_path_the_hosts_do_not_share_stops_the_run_before_the_routers(self):
-        self.fleet.lease_coherent = False
-        code, result = self.deploy("run")
-        self.assertEqual((code, result["status"]), (1, "failed_gate"), result)
-        error = result["errors"][0]
-        self.assertEqual(error["stage"], "lease-check")
-        self.assertIn("does not read the primary's claim", error["message"])
-        self.assertEqual(self.fleet.calls["start router"], 0)
-        self.fleet.lease_coherent = True
-        code, result = self.deploy("run")
-        self.assertEqual(code, 0, result)
-        self.assertIn("router-start[node-1]", self.ran(result))
-
     def test_a_lost_primary_rejoins_the_standby_that_took_over(self):
         self.deploy("run")
-        self.assertEqual(self.fleet.calls["remove the lease"], 0)
         del self.fleet.units[
             next(n for n in self.fleet.units if n.startswith("node-1:") and n.endswith("-router"))
         ]
@@ -841,7 +828,6 @@ class DeployTests(unittest.TestCase):
         self.assertEqual(self.ran(result), {"router-start[node-1]"})
         # The standby holds a live lease, which stays; the primary rejoins as its standby, and
         # the rejoin measures the overhead on the standby that controls the fleet.
-        self.assertEqual(self.fleet.calls["remove the lease"], 0)
         self.assertEqual(self.fleet.calls["start router"], 3)
         self.assertIn("http://10.0.0.2:8000", self.fleet.measured[-1])
         start = self.run / "stages/router-start/node-1/attempt-2/router.json"
@@ -849,8 +835,8 @@ class DeployTests(unittest.TestCase):
         self.assertEqual((lease["holder"], lease["live"]), ("node-2:token", True))
 
     def test_a_cold_start_waits_out_a_lease_a_standby_could_still_take_over(self):
-        # The pair stopped 10 s ago: its lease file is left and expired, and the primary
-        # claims it only once no standby's handoff can take it over.
+        # The pair stopped 10 s ago: the witness still records its expired lease, and the
+        # primary claims it only once no standby's handoff can take it over.
         self.fleet.lease_expired_ago = 10.0
         waits = []
 
@@ -862,7 +848,6 @@ class DeployTests(unittest.TestCase):
             code, result = self.deploy("run")
         self.assertEqual(code, 0, result)
         self.assertEqual(waits, [21.0])
-        self.assertEqual(self.fleet.calls["remove the lease"], 0)
         start = self.run / "stages/router-start/node-1/attempt-1/router.json"
         self.assertEqual(json.loads(start.read_text())["lease"]["expires_at"], 969.0)
 
@@ -891,100 +876,12 @@ class DeployTests(unittest.TestCase):
         start = self.run / "stages/router-start/node-1/attempt-2/router.json"
         lease = json.loads(start.read_text())["lease"]
         self.assertEqual((lease["holder"], lease["live"]), ("node-1:old", False))
-        self.assertEqual(self.fleet.calls["remove the lease"], 0)
 
     def test_a_cold_start_after_a_long_stop_starts_the_primary_at_once(self):
         self.fleet.lease_expired_ago = 3600.0
         with patch.object(deploy, "_pause", lambda seconds: self.fail("waited")):
             code, result = self.deploy("run")
         self.assertEqual(code, 0, result)
-
-    def test_both_routers_start_with_the_lease_witness(self):
-        self.deploy("run")
-        argv = self.fleet.argv["router"]
-        at = argv.index("--lease-witness")
-        self.assertEqual(argv[at + 1], "/srv/shared/.narwhal-lease-witness")
-
-    def test_a_default_nfs_mount_caches_the_lease_too_long_for_lease_check(self):
-        # Without actimeo, the kernel caches attributes for up to 60 s.
-        self.fleet.mount_options["node-2"] = ["rw", "vers=4.2", "hard", "local_lock=none"]
-        code, result = self.deploy("run")
-        self.assertEqual((code, result["status"]), (1, "failed_gate"), result)
-        error = result["errors"][0]
-        self.assertEqual(error["stage"], "lease-check")
-        self.assertIn("node-2's lease mount /srv/shared", error["message"])
-        self.assertIn("acregmax=60", error["message"])
-        self.assertIn("remount with actimeo=1 or noac", error["message"])
-        self.assertEqual(self.fleet.calls["start router"], 0)
-
-    def test_a_lease_mount_back_with_nocto_starts_no_router(self):
-        self.deploy("run")
-        self.stop_primary_router()
-        self.fleet.mount_options["node-1"] = [
-            "rw",
-            "vers=4.2",
-            "nocto",
-            "acregmin=1",
-            "acregmax=1",
-            "acdirmin=1",
-            "acdirmax=1",
-            "local_lock=none",
-        ]
-        code, result = self.deploy("run")
-        self.assertEqual((code, result["status"]), (1, "failed_gate"), result)
-        error = result["errors"][0]
-        self.assertEqual(error["stage"], "router-start[node-1]")
-        self.assertIn("remount without nocto", error["message"])
-        self.assertEqual(self.fleet.calls["start router"], 2)
-
-    def test_a_lease_directory_of_another_file_system_type_starts_no_router(self):
-        # The witness is there, but on a local file system rather than the shared mount.
-        self.deploy("run")
-        self.stop_primary_router()
-        self.fleet.mounts["node-1"] = "ext4"
-        code, result = self.deploy("run")
-        self.assertEqual((code, result["status"]), (1, "failed_gate"), result)
-        error = result["errors"][0]
-        self.assertEqual(error["stage"], "router-start[node-1]")
-        self.assertIn("a ext4 mount, not a nfs4 one", error["message"])
-        self.assertEqual(self.fleet.calls["start router"], 2)
-
-    def stop_primary_router(self):
-        del self.fleet.units[
-            next(n for n in self.fleet.units if n.startswith("node-1:") and n.endswith("-router"))
-        ]
-        self.fleet.active_router = "node-2"
-
-    def test_a_router_host_without_its_lease_mount_starts_no_router(self):
-        self.deploy("run")
-        del self.fleet.units[
-            next(n for n in self.fleet.units if n.startswith("node-1:") and n.endswith("-router"))
-        ]
-        self.fleet.active_router = "node-2"
-        # The host rebooted without the shared mount; lease-check's result still stands.
-        self.fleet.unmounted.add("node-1")
-        code, result = self.deploy("run")
-        self.assertEqual((code, result["status"]), (1, "failed_gate"), result)
-        error = result["errors"][0]
-        self.assertEqual(error["stage"], "router-start[node-1]")
-        self.assertIn("not the shared mount that lease-check saw", error["message"])
-        self.assertEqual(self.fleet.calls["start router"], 2)
-
-    def test_router_hosts_whose_clocks_differ_beyond_the_lease_margin_fail_lease_check(self):
-        self.fleet.clocks = {"node-1": (0.0, 0.04), "node-2": (0.8, 0.27)}
-        code, result = self.deploy("run")
-        self.assertEqual((code, result["status"]), (1, "failed_gate"), result)
-        error = result["errors"][0]
-        self.assertEqual(error["stage"], "lease-check")
-        self.assertIn("clocks differ by 0.800s, measured to within 0.310s", error["message"])
-        self.assertEqual(self.fleet.calls["start router"], 0)
-        self.fleet.clocks = {"node-1": (0.0, 0.05), "node-2": (0.5, 0.2)}
-        code, result = self.deploy("run")
-        self.assertEqual(code, 0, result)
-        checked = json.loads(
-            (self.run / "stages/lease-check/attempt-2/lease-check.json").read_text()
-        )
-        self.assertAlmostEqual(checked["clock"]["skew_s"], 0.5)
 
     def test_an_interrupt_during_router_start_records_it_cancelled(self):
         self.fleet.interrupt_at = "ask which router controls the fleet"
@@ -1158,6 +1055,7 @@ class DeployTests(unittest.TestCase):
             {
                 ("monitoring", True),
                 ("load-balancer", True),
+                ("witness", True),
                 ("router", True),
                 ("sidecar-1", True),
                 ("sidecar-2", True),
@@ -1390,10 +1288,16 @@ class DeployTests(unittest.TestCase):
         token = CONTROL_TOKEN.encode()
         plain = hashlib.sha256(token).hexdigest().encode()
         for path in self.run.rglob("*"):
-            if path.is_file():
-                with self.subTest(path=str(path.relative_to(self.run))):
-                    self.assertNotIn(token, path.read_bytes())
-                    self.assertNotIn(plain, path.read_bytes())
+            if not path.is_file():
+                continue
+            with self.subTest(path=str(path.relative_to(self.run))):
+                if images.ROLES in path.relative_to(self.run).parts[:-2]:
+                    # The role files carry the token to the routers' and witness's hosts, so
+                    # they stay private to this user.
+                    self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+                    continue
+                self.assertNotIn(token, path.read_bytes())
+                self.assertNotIn(plain, path.read_bytes())
         self.assertNotIn(CONTROL_TOKEN, self.stderr.getvalue())
         for value in run_record.read(self.run)["inputs"].values():
             self.assertRegex(value["digest"], "^hmac-sha256:[0-9a-f]{64}$")
@@ -1472,9 +1376,9 @@ WITNESS_URL = "http://10.0.0.1:8470"
 
 
 def witness_pair(env: dict[str, str]) -> dict[str, str]:
-    """`env` with the pair electing through a witness on the load balancer's host, node-1."""
-    paired = {name: value for name, value in env.items() if name != "NARWHAL_LEASE_PATH"}
-    return {**paired, "NARWHAL_WITNESS_URL": WITNESS_URL}
+    """`env` with the pair electing through a witness on the load balancer's host, node-1,
+    as every pair does."""
+    return {**env, "NARWHAL_WITNESS_URL": WITNESS_URL}
 
 
 class WitnessPairTests(unittest.TestCase):
@@ -1499,7 +1403,7 @@ class WitnessPairTests(unittest.TestCase):
     def test_run_starts_the_witness_and_both_routers_on_it_instead_of_a_lease_file(self):
         code, result = self.deploy("run")
         self.assertEqual((code, result["status"]), (0, "success"), result)
-        self.assertEqual(self.ran(result), every_stage() - {"lease-check"} | {"witness-start"})
+        self.assertEqual(self.ran(result), every_stage())
         argv = self.fleet.argv["witness"]
         self.assertEqual(argv[0], "narwhal-witness")
         root = f"/home/deploy/Narwhal-deploy/{run_record.read(self.run)['run_id']}"
@@ -1619,12 +1523,6 @@ class WitnessPairTests(unittest.TestCase):
         for change, problem in (
             ({"NARWHAL_WITNESS_URL": ""}, "give spec.ssh.lease.witnessHost a destination"),
             ({"NARWHAL_WITNESS_URL": "http://127.0.0.1:8470"}, "a loopback address"),
-            (
-                {"NARWHAL_LEASE_PATH": "/srv/shared/x.json", "NARWHAL_ROUTER_LEASE": "witness"},
-                "a witness lease takes no path",
-            ),
-            ({"NARWHAL_ROUTER_LEASE": "nfs"}, "set spec.ssh.lease.kind to witness or file"),
-            ({"NARWHAL_ROUTER_LEASE": "file"}, "set NARWHAL_LEASE_PATH"),
         ):
             with self.subTest(change=change):
                 with self.assertRaises(deploy.InputError) as raised:
@@ -1643,14 +1541,9 @@ class LayoutTests(unittest.TestCase):
         cases = (
             (
                 env,
-                "through a lease file, while its shared storage stays up. It keeps serving "
-                "through the loss of node-2 (standby router), and stops when node-1 (primary "
-                "router, load balancer) is lost. Put spec.ssh.loadBalancer.host on a third host",
-            ),
-            (
-                {**env, **third},
-                "It keeps serving through the loss of node-1 (primary router) or node-2 "
-                "(standby router), and stops when load-balancer (load balancer) is lost",
+                "through narwhal-witness. It keeps serving through the loss of node-2 (standby "
+                "router), and stops when node-1 (primary router, load balancer, witness) is "
+                "lost. Put spec.ssh.loadBalancer.host on a third host",
             ),
             (
                 {**witness_pair(env), **third},
@@ -1675,7 +1568,7 @@ PAIR_INPUTS = (
     "NARWHAL_STANDBY_ROUTER_SSH",
     "NARWHAL_STANDBY_ROUTER_URL",
     "NARWHAL_LOAD_BALANCER_URL",
-    "NARWHAL_LEASE_PATH",
+    "NARWHAL_WITNESS_URL",
     "NARWHAL_HAPROXY_IMAGE",
 )
 
@@ -1718,7 +1611,7 @@ class SingleRouterTests(unittest.TestCase):
         code, out, _ = self.deploy("plan")
         self.assertEqual(code, 0, out)
         self.assertEqual(out.count("no router failover"), 1, out)
-        self.assertNotIn("lease-check", out)
+        self.assertNotIn("witness-start", out)
         self.assertNotIn("load-balancer", out)
         code, result = self.json("plan")
         self.assertIn(deploy.SINGLE_ROUTER, result["data"]["notes"])
@@ -1727,7 +1620,7 @@ class SingleRouterTests(unittest.TestCase):
         code, out, err = self.deploy("run")
         self.assertEqual(code, 0, err)
         self.assertEqual(out.count("no router failover"), 1, out)
-        self.assertNotIn("lease-check", out)
+        self.assertNotIn("witness-start", out)
         self.assertNotIn("load-balancer", out)
         self.assertIn("router-start[node-1]: passed", out)
         self.assertEqual(self.fleet.calls["start router"], 1)
@@ -1759,13 +1652,6 @@ class InputTests(unittest.TestCase):
         after = deploy.inputs({**self.env, **values})
         return {name for name in before if before[name].digest != after[name].digest}
 
-    def test_a_lease_path_a_shell_could_misread_or_in_the_root_is_refused(self):
-        for lease in ("/srv/it's/lease.json", "/srv/a b/lease.json", "/lease.json", "/srv/../x/l"):
-            with self.subTest(lease=lease), self.assertRaises(deploy.InputError) as raised:
-                deploy.pair({**self.env, "NARWHAL_LEASE_PATH": lease})
-            self.assertIn("NARWHAL_LEASE_PATH", raised.exception.problems[0])
-        self.assertEqual(deploy.pair(self.env).lease_path, "/srv/shared/narwhal-lease.json")
-
     def test_each_input_reruns_only_its_own_fact(self):
         self.assertEqual(self.changed(NARWHAL_TTFT_S="5"), {"slo"})
         self.assertEqual(self.changed(NARWHAL_ROUTER_OVERHEAD_S="0.1"), {"slo"})
@@ -1776,7 +1662,7 @@ class InputTests(unittest.TestCase):
         self.assertEqual(self.changed(NARWHAL_FABRIC_TEST_PORT="5202"), {"fabric_test"})
         self.assertEqual(self.changed(NARWHAL_RDMA_GID_INDEX="3"), {"fabric_test"})
         self.assertEqual(self.changed(NARWHAL_ROUTER_URL="http://10.0.0.1:9000"), {"router"})
-        self.assertEqual(self.changed(NARWHAL_LEASE_PATH="/srv/other/lease.json"), {"router"})
+        self.assertEqual(self.changed(NARWHAL_WITNESS_URL="http://10.0.0.2:8470"), {"router"})
         self.assertEqual(self.changed(NARWHAL_GRAFANA_BIND_ADDRESS="127.0.0.1"), {"monitoring"})
         self.assertEqual(self.changed(NARWHAL_FLEET_NAME="fleet-b"), {"monitoring"})
         self.assertEqual(

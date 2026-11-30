@@ -12,6 +12,7 @@ from typing import Any
 
 import yaml
 
+from narwhal.deployment import fleet_spec
 from tests.deployment import deploy_hosts, layouts, test_deploy
 from tests.deployment.test_kubernetes_cli import WorkstationTest
 
@@ -198,3 +199,21 @@ class SshLayoutTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ChartEndToEndLayoutTests(unittest.TestCase):
+    """chart-e2e applies each Kubernetes layout with the kind cluster's values; the unit suite
+    builds the same documents, since chart-e2e runs outside it."""
+
+    def test_each_kubernetes_layout_builds_a_fleet_the_schema_accepts(self):
+        from tools.maintenance import chart_e2e
+
+        image = "registry.example.com/engine@sha256:" + "a" * 64
+        for layout in layouts.KUBERNETES:
+            with self.subTest(layout=layout.name):
+                document = chart_e2e.layout_document(layout, image, None)  # type: ignore[arg-type]
+                self.assertEqual(document["metadata"]["namespace"], chart_e2e.NAMESPACE)
+                self.assertEqual(document["spec"]["until"], "discover")
+                self.assertEqual(
+                    fleet_spec.check_document(document, target="kubernetes"), [], document
+                )

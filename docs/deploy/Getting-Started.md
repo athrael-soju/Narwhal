@@ -53,15 +53,10 @@ On each engine host:
 - The checkpoint at one path on every engine host, which `init --model` names. Or give `init` its `hf://` or `s3://` source, and the `model` stage copies it to every engine host, as [Fetching the checkpoint](01-Discover.md#fetching-the-checkpoint) describes.
 - A firewall that lets the routers reach each engine and attestation port, lets the engines reach each other's KV side-channel ports and UCX port range, and lets the hosts reach each other's `spec.fabric.testPort`, 5201 by default, on the fabric addresses.
 
-For a router pair, on both router hosts, a firewall that lets each router and HAProxy reach both routers' ports, and clients reach the load balancer's. With the default witness lease, also:
+For a router pair, on both router hosts, a firewall that lets each router and HAProxy reach both routers' ports, and clients reach the load balancer's. Also:
 
 - Port 8470 on the witness host open to both router hosts, and to nothing else.
 - Clocks within 30 seconds of each other on the router hosts and the witness host, kept by NTP or chrony.
-
-With `spec.ssh.lease.kind: file`, instead, on both router hosts:
-
-- The lease directory, the directory of `spec.ssh.lease.path`, mounted from shared storage at the same path, writable by the SSH user, and mounted again at boot. On NFS, mount it and create the lease directory as [Mount options for the lease](07-Serve-and-Measure.md#mount-options-for-the-lease) shows, with the options that `lease-check` checks.
-- Clocks within one second of each other, kept by NTP or chrony. `lease-check` measures the skew.
 
 A router pair also needs Docker on the load balancer's host, which is the primary router's host unless `spec.ssh.loadBalancer.host` names another.
 

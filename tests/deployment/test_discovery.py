@@ -318,11 +318,6 @@ class DiscoveryTests(unittest.TestCase):
         env["NARWHAL_WITNESS_SSH"] = "deploy@third"
         roles = {host.id: host.roles for host in derive_hosts(env)}
         self.assertEqual(roles["witness"], ("witness",))
-        # A lease file needs no witness.
-        lease = {**env, "NARWHAL_LEASE_PATH": "/srv/shared/lease.json"}
-        del lease["NARWHAL_WITNESS_SSH"]
-        roles = {host.id: host.roles for host in derive_hosts(lease)}
-        self.assertNotIn("witness", {role for found in roles.values() for role in found})
         env["NARWHAL_STANDBY_ROUTER_SSH"] = env["NARWHAL_NODE_1_SSH"]
         with self.assertRaisesRegex(ValueError, "another host than NARWHAL_NODE_1_SSH"):
             derive_hosts(env)

@@ -489,6 +489,40 @@ class SshInitTests(unittest.TestCase):
                 out.unlink()
                 (self.root / "fleet-secrets.yaml").unlink()
 
+    def test_a_router_pair_puts_the_witness_and_haproxy_on_the_third_host(self):
+        observations = {
+            f"deploy@h{n}": host(f"10.0.0.{n}", f"192.0.2.{9 + n}", model=self.config)
+            for n in range(1, 4)
+        }
+        out, document, _ = self.layout(observations, "--router-pair")
+        ssh = document["spec"]["ssh"]
+        self.assertEqual(ssh["router"], {"url": "http://192.0.2.10:8000"})
+        self.assertEqual(ssh["standby"], {"host": "node-2", "url": "http://192.0.2.11:8000"})
+        self.assertEqual(ssh["loadBalancer"], {"host": "node-3", "url": "http://192.0.2.12:8080"})
+        self.assertEqual(ssh["lease"], {"witnessHost": "node-3"})
+        code, result = self.deploy("plan", "--fleet", str(out))
+        self.assertEqual(code, 0, (result, self.stderr.getvalue()))
+        planned = {row["stage"] for row in result["data"]["stages"]}
+        self.assertLessEqual({"witness-start", "load-balancer"}, planned)
+        # The pair survives the loss of any one host.
+        [survival] = [note for note in result["data"]["notes"] if "router pair" in note]
+        self.assertIn(
+            "keeps serving through the loss of node-1 (primary router) or node-2 (standby "
+            "router), and stops when node-3 (load balancer, witness) is lost",
+            survival,
+        )
+
+    def test_a_router_pair_on_fewer_than_three_hosts_is_refused_before_any_host(self):
+        self.observations = {"deploy@h1": host("10.0.0.1", "192.0.2.10", model=self.config)}
+        self.probed = None
+        code, _, err = self.init(
+            "--hosts", "deploy@h1,deploy@h2", "--model", "/models/checkpoint", "--router-pair"
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("--router-pair needs 3 hosts or more, not 2", err)
+        self.assertIsNone(self.probed)
+        self.assertFalse((self.root / "narwhal-fleet.yaml").exists())
+
     def test_the_context_comes_from_the_hosts_config_json(self):
         _, document, stdout = self.layout(
             {"deploy@h1": host("10.0.0.1", "192.0.2.10", model=self.config)},

@@ -1,7 +1,9 @@
-# A NarwhalFleet for narwhal deploy on SSH hosts: two engines on two hosts, with a router
-# pair behind HAProxy. Copy it to config/fleet.yaml, which stays out of the repository,
-# replace every placeholder, and run:
-#   narwhal deploy plan --fleet config/fleet.yaml --run runs/deploy/<run>
+# A NarwhalFleet written by hand for narwhal deploy on SSH hosts: two engines on two hosts,
+# with a router pair behind HAProxy and the witness on a third host. narwhal deploy init
+# writes a fleet from the hosts themselves; this file shows the same fields written out.
+# Set each value to your hosts', save it as narwhal-fleet.yaml, which stays out of the
+# repository, and run:
+#   narwhal deploy plan
 # docs/deploy/NarwhalFleet.md lists every field, the target that reads it and its default.
 # A field left out takes that default. Relative paths are relative to the directory
 # narwhal deploy runs in.
@@ -45,16 +47,18 @@ spec:
   #   queueCapacity: 64
   #   queueTimeoutS: "2.0"
   ssh:
-    knownHosts: config/ssh.known_hosts
+    knownHosts: ssh.known_hosts
     # The secrets file: routerToken, and optionally engineKey, modelToken and
     # sshPasswords by host name. A regular file you own, at mode 0600.
-    secretsFile: config/fleet-secrets.yaml
+    secretsFile: narwhal-fleet-secrets.yaml
     # jump: bastion.example.invalid
     hosts:
       - name: host-a
         destination: deploy@host-a.example.invalid
       - name: host-b
         destination: deploy@host-b.example.invalid
+      - name: host-c
+        destination: deploy@host-c.example.invalid
     # The primary router runs on engine 1's host unless router.host names another.
     router:
       url: http://host-a.example.invalid:8000
@@ -62,11 +66,13 @@ spec:
     standby:
       host: host-b
       url: http://host-b.example.invalid:8000
+    # HAProxy and the witness that grants the pair's lease run on a host with neither
+    # router, so the pair survives the loss of any one host.
     loadBalancer:
-      url: http://host-a.example.invalid:8080
+      host: host-c
+      url: http://host-c.example.invalid:8080
     lease:
-      # On storage both router hosts mount at this path.
-      path: /srv/shared/narwhal/router.lease
+      witnessHost: host-c
     # The checkpoint directory and an existing run directory on each engine host.
     modelDir: /srv/models/served-model
     runDir: /srv/narwhal/runs

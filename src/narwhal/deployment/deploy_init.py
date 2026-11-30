@@ -55,6 +55,10 @@ SHORT_CALIBRATION = 256
 # deadline grows with the longest calibration length; a fleet over ucx_tcp starts here.
 TCP_CONTEXT = 8192
 ROUTER_PORT = 8000
+# HAProxy's port in front of a router pair, and the hosts a pair takes: the primary, the
+# standby, and the witness and HAProxy on a third.
+BALANCER_PORT = 8080
+PAIR_HOSTS = 3
 FLEET_NAME = "first-fleet"
 # A fleet name: the fleet label of its series, and its run directory's name.
 FLEET_LABEL = re.compile(r"[a-z0-9][a-z0-9_.-]{0,62}")
@@ -334,6 +338,8 @@ class Derivation:
     secrets: dict[str, str] = field(default_factory=dict)
     # The fleet's name: its series' fleet label and its run directory's name.
     name: str = ""
+    # Whether the fleet runs a router pair, from --router-pair.
+    router_pair: bool = False
 
     @property
     def calibration(self) -> list[int]:
@@ -692,6 +698,8 @@ def ssh_section(
         f"http://{_url_host(router.route_address)}:{ROUTER_PORT}",
         f"discovery: the default route's address on {router.label}, port {ROUTER_PORT}",
     )
+    if derived.router_pair:
+        _router_pair(tree, machines)
     release = derived.release
     assert release is not None
     tree.put(("release", "version"), release.manifest.version, "the installed Narwhal's release")
@@ -701,6 +709,49 @@ def ssh_section(
         (*here, "monitoring", "fleetName"),
         derived.name or FLEET_NAME,
         "--name: the fleet label of every series, and the name of the fleet's run directory",
+    )
+
+
+def _router_pair(tree: _Tree, machines: Sequence[Any]) -> None:
+    """With `--router-pair`, a standby router on the second host, and HAProxy and the witness
+    that grants the pair's lease on the third, so the fleet survives the loss of any one."""
+    if len(machines) < PAIR_HOSTS:
+        raise ValueError(
+            f"--router-pair needs {PAIR_HOSTS} hosts or more, not {len(machines)}: the standby "
+            "router takes the second and the witness and HAProxy the third, since a witness on "
+            "a router's host fails with it. Give another host, or write spec.ssh.standby, "
+            "spec.ssh.loadBalancer and spec.ssh.lease with a host of your own"
+        )
+    standby, balancer = machines[1], machines[2]
+    for machine in (standby, balancer):
+        if not machine.route_address:
+            raise ValueError(
+                f"{machine.label} has no default route, so init cannot name its address for "
+                "the router pair; give the host a default route"
+            )
+    here = ("ssh",)
+    tree.note(
+        (*here, "standby"),
+        f"From --router-pair: the standby router runs on {standby.label}, and HAProxy and the "
+        f"witness on {balancer.label}, so the pair survives the loss of any one host.",
+    )
+    tree.put((*here, "standby", "host"), standby.name, "--router-pair: the second host")
+    tree.put(
+        (*here, "standby", "url"),
+        f"http://{_url_host(standby.route_address)}:{ROUTER_PORT}",
+        f"discovery: the default route's address on {standby.label}, port {ROUTER_PORT}",
+    )
+    tree.put((*here, "loadBalancer", "host"), balancer.name, "--router-pair: the third host")
+    tree.put(
+        (*here, "loadBalancer", "url"),
+        f"http://{_url_host(balancer.route_address)}:{BALANCER_PORT}",
+        f"discovery: the default route's address on {balancer.label}, port {BALANCER_PORT}; "
+        "clients send requests here",
+    )
+    tree.put(
+        (*here, "lease", "witnessHost"),
+        balancer.name,
+        "--router-pair: the third host, which runs neither router",
     )
 
 
@@ -842,6 +893,7 @@ def ssh_init(
     release_file: Path | None = None,
     model_token_env: str | None = None,
     name: str = FLEET_NAME,
+    router_pair: bool = False,
     fetcher: Callable[[str], bytes] = release_manifest.fetch,
 ) -> Written:
     """Derive a fleet from the SSH hosts and write it at `out`, with `spec.ssh`, and the
@@ -853,6 +905,9 @@ def ssh_init(
             f"--name {name}: give lowercase letters, digits, '.', '_' or '-', at most 63, "
             "starting with a letter or digit"
         )
+    if router_pair and len(given := _split(hosts)) < PAIR_HOSTS:
+        # Refused before any host is reached.
+        _router_pair(_Tree(), [None] * len(given))
     if not Path(known_hosts).is_file():
         raise ValueError(
             f"--known-hosts {known_hosts}: write the hosts' keys to this file first; init "
@@ -877,6 +932,7 @@ def ssh_init(
         model_token=token,
     )
     derived.name = name
+    derived.router_pair = router_pair
     tree = fleet_spec(derived)
     ssh_section(tree, derived, known_hosts=known_hosts, jump=jump, secrets_file=secrets_file)
     generated = {ROUTER_TOKEN_KEY: token_hex(32), **derived.secrets}

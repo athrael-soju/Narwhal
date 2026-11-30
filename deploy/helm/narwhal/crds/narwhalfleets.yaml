@@ -7,7 +7,7 @@ metadata:
     "app.kubernetes.io/name": "narwhal"
     "app.kubernetes.io/part-of": "narwhal"
   annotations:
-    "narwhal.example.com/schema-sha256": "63f92cac9ddeff9ec628e847f7f488fbd26c6fe05176807a55e654ad9a527c29"
+    "narwhal.example.com/schema-sha256": "0c0a70b6b66e1e0f552c0a4c92f64f18baf295fcf0c381047f5bf4f2e54bcbfb"
 spec:
   group: "narwhal.example.com"
   names:
@@ -1197,11 +1197,6 @@ spec:
                           description: "The images stage's limit"
                           minimum: 1
                           maximum: 604800
-                        lease-check:
-                          type: "integer"
-                          description: "The lease-check stage's limit"
-                          minimum: 1
-                          maximum: 604800
                         load-balancer:
                           type: "integer"
                           description: "The load-balancer stage's limit"
@@ -1324,32 +1319,13 @@ spec:
                         - "url"
                     lease:
                       type: "object"
-                      description: "How the router pair elects its primary: through narwhal-witness on a third host, or through a lease file on storage both router hosts mount"
+                      description: "How the router pair elects its primary: through narwhal-witness, which grants the lease"
                       properties:
-                        kind:
-                          type: "string"
-                          description: "witness or file. It defaults to file when path is set, and to witness otherwise"
-                          maxLength: 7
-                          enum:
-                            - "witness"
-                            - "file"
                         witnessHost:
                           type: "string"
                           description: "The host, from spec.ssh.hosts, that runs the witness on port 8470. It defaults to the load balancer's host. Give a host other than both router hosts, so the pair survives the loss of either"
                           maxLength: 63
                           pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
-                        path:
-                          type: "string"
-                          description: "Absolute path of the lease file, in a directory that both router hosts mount at that path from shared storage. Required with kind file"
-                          maxLength: 4096
-                          pattern: "^(/[A-Za-z0-9_][A-Za-z0-9._-]*){2,}$"
-                      x-kubernetes-validations:
-                        - rule: "!has(self.kind) || self.kind != 'file' || has(self.path)"
-                          message: "a lease of kind file needs a path"
-                        - rule: "!has(self.path) || !has(self.kind) || self.kind == 'file'"
-                          message: "a witness lease takes no path"
-                        - rule: "!has(self.witnessHost) || (has(self.kind) ? self.kind == 'witness' : !has(self.path))"
-                          message: "witnessHost needs a witness lease"
                     modelDir:
                       type: "string"
                       description: "The checkpoint directory on each engine host, which the engine mounts read-only. Required unless every engine sets its own in spec.ssh.engines"
