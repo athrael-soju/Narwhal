@@ -72,7 +72,7 @@ async def run(
     print(f"slo:   ttft <= {cfg.slo.ttft_s}s, tpot <= {cfg.slo.tpot_s}s, {cfg.slo.origin}")
     rep = report or Report()
     client = EngineClient(**client_options(cfg))
-    # The gates switch engines to place each pair; a running router keeps the roles it set.
+    # The gates switch engines to place each pair. A running router keeps the roles it set.
     switcher = load_backend(cfg.backend).role_switcher(cfg.connector)
     roles: dict[str, tuple[Role, Mapping[str, Any] | None]] = {}
     # Reach, calibration, contract, profile, generation, model, pace, tokenize, produce,

@@ -38,7 +38,7 @@ BACKENDS = ("container", "kubernetes", "native")
 # The variable a Kubernetes container that calls an engine holds the engine API key in, from
 # its Secret.
 API_KEY_ENV = "NARWHAL_ENGINE_KEY"
-# Short root for per-plan event sockets; launch directories can exceed the socket path limit.
+# Short root for per-plan event sockets. Launch directories can exceed the socket path limit.
 KV_EVENTS_ROOT = Path("/tmp")
 # An engine in an image reads NARWHAL_MODEL_DIR at this path, and its hook files at HOOK_MOUNT.
 MODEL_MOUNT = "/model"
@@ -153,9 +153,9 @@ def discovered_launch_settings(setting: Callable[[str, str], str]) -> dict:
 def gpu_transport(role: str, transfer: Mapping, visibility: str, *, pod: bool = False) -> str:
     """Return the UCX GPU transport of a launch record, or its default when it names none.
 
-    `ucx_rdma` takes the GPU runtime's copy transport, `cuda_copy` or `rocm_copy`: without GPU
+    `ucx_rdma` takes the GPU runtime's copy transport, `cuda_copy` or `rocm_copy`. Without GPU
     IPC, and with the shared-memory devices off, engines on one host move KV over their HCAs.
-    A Kubernetes engine pod takes the copy transport on `ucx_tcp` too: GPU IPC between pods
+    A Kubernetes engine pod takes the copy transport on `ucx_tcp` too. GPU IPC between pods
     needs the host's IPC namespace, which the chart's admission policy refuses.
     """
     rocm = visibility == "ROCR_VISIBLE_DEVICES"
@@ -343,7 +343,7 @@ ENV_SALT = "env.salt"
 
 
 def env_digest(run: Path, plan: dict, *, create: bool = False) -> str:
-    """The digest a plan keeps of its engine environment file, which holds the credential.
+    """Return the digest a plan keeps of its engine environment file, which holds the credential.
 
     A container or native plan keys it under the launch directory's `env.salt`, so a copy of
     `launch.json` cannot check a guessed credential. A Kubernetes plan keeps its SHA-256.
@@ -360,7 +360,7 @@ def env_digest(run: Path, plan: dict, *, create: bool = False) -> str:
 def env_matches(run: Path, plan: dict) -> bool:
     """Whether the engine environment file still has the digest the plan recorded.
 
-    A plan an earlier version prepared keeps the file's unkeyed SHA-256.
+    A recorded digest without the keyed prefix is the file's unkeyed SHA-256.
     """
     recorded = plan.get("env_sha256")
     if not isinstance(recorded, str):
@@ -371,8 +371,11 @@ def env_matches(run: Path, plan: dict) -> bool:
 
 
 def launch_headers(run: Path, plan: dict) -> dict[str, str] | None:
-    """The engine's authorization header. A Kubernetes plan keeps no key in its launch files: the
-    pod or Job that calls the engine holds the key from its Secret in `API_KEY_ENV`."""
+    """Return the engine's authorization header.
+
+    A Kubernetes plan keeps no key in its launch files. The pod or Job that calls the engine holds
+    the key from its Secret in `API_KEY_ENV`.
+    """
     if plan.get("backend") == "kubernetes":
         named = plan.get("kubernetes", {}).get("api_key_secret")
         key = os.environ.get(API_KEY_ENV, "") if named else ""
@@ -390,7 +393,7 @@ def build(
 
     The `container` and `kubernetes` backends serve the engine from its image, with the model
     at MODEL_MOUNT and the hook files at HOOK_MOUNT. A Kubernetes engine takes its GPUs and its
-    HCA from device plugins, so the plan names neither, and advertises its pod address.
+    HCA from device plugins, so the plan names neither. The engine advertises its pod address.
     """
     if backend not in BACKENDS:
         raise ValueError(f"unsupported engine launch backend: {backend}")
@@ -443,8 +446,8 @@ def build(
     values.update(
         {
             "UCX_TLS": f"{'rc' if rdma else 'tcp'},sm,self,{gpu_tls}",
-            # Engines on one host then reach each other only through their HCAs, and engine
-            # pods, which share no memory, only through the network.
+            # Engines on one host then reach each other only through their HCAs. Engine pods
+            # share no memory, so they reach each other only through the network.
             **({"UCX_SHM_DEVICES": "none"} if rdma or pod else {}),
             "UCX_TCP_PORT_RANGE": env["NARWHAL_UCX_TCP_PORT_RANGE"],
             **engine.engine_env(
@@ -511,7 +514,7 @@ def build(
             common.extend(["--device", device])
         if visibility == "CUDA_VISIBLE_DEVICES":
             common.extend(["--gpus", "all"])
-            # UCX CUDA IPC reaches a colocated engine only from the same PID namespace, and tells
+            # UCX CUDA IPC reaches a colocated engine only from the same PID namespace. It tells
             # peers apart by host PID. In separate namespaces, UCX 1.23 sends KV over TCP.
             if ipc_peers:
                 common.extend(["--pid", "host"])
@@ -608,8 +611,8 @@ def build(
 def check_model_file(plan: dict, env: Mapping[str, str], backend: str) -> bool:
     """Check the planned model file before `prepare` hashes it, and return whether one is named.
 
-    A launch from an image requires NARWHAL_MODEL_SHA256; a native launch checks it when it is
-    set.
+    A launch from an image requires NARWHAL_MODEL_SHA256. A native launch checks it when it
+    is set.
     """
     if "model_path" not in plan:
         return False
@@ -828,7 +831,7 @@ def check_model_files(plan: dict) -> None:
     The check compares file status, so it reads no model file.
     """
     if "model_status_sha256" not in plan:
-        raise ValueError("launch plan predates model file digests; prepare a fresh launch plan")
+        raise ValueError("the launch plan holds no model file digests. Prepare a fresh launch plan")
     try:
         status = _model_status(plan)
     except (OSError, ValueError) as exc:

@@ -1600,8 +1600,8 @@ class PreflightTests(unittest.IsolatedAsyncioTestCase):
         with chdir(elsewhere.name):
             gate_profile(self.cfg, report)
         self.assertEqual(report.warnings, [warning])
-        # A sidecar merged before merges recorded paths from the merged store names its sources
-        # from the directory the merge ran in.
+        # A sidecar whose merge recorded no paths from the merged store names its sources from the
+        # directory the merge ran in.
         merged.with_suffix(".samples.json").write_text(
             json.dumps(
                 {
@@ -1670,7 +1670,7 @@ class PreflightTests(unittest.IsolatedAsyncioTestCase):
                 },
                 [stale],
             ),
-            # A sidecar written before profiles recorded the limits file's path.
+            # A sidecar with no limits file path.
             ({"engines": {"e0": {"max_num_seqs": 32, "profile": asdict(row)}}}, [unnamed]),
         ):
             with self.subTest(document=document):
@@ -1823,7 +1823,7 @@ class PreflightTests(unittest.IsolatedAsyncioTestCase):
         store = ProfileStore(self.cfg.profiles_path)
         self.cfg.slo = replace(self.cfg.slo, tpot_s=0.5)
         first, second = (spec.iid for spec in self.cfg.engines)
-        # The first engine is the fastest; the budget must price the slowest, the second.
+        # The first engine is the fastest. The budget must price the slowest, the second.
         store.put(profile(first))
         store.put(profile(second, ttft_c=0.5))
         slow = store.get(second).prefill_time(8192)

@@ -1,15 +1,11 @@
-"""The engine topology of a fleet: the machines that run engines, the engines on each, the GPUs,
-ports and fabric interface of each engine, and the HCA port, GID index, RoCE mode and transport
-its KV takes.
+"""The engine topology of a fleet: its machines, the engines on each and their fabric values.
 
-`discover` derives it from the inventory: on SSH hosts from a read-only inspection of each
-engine host, and on Kubernetes from the cluster's Ready, schedulable GPU nodes and a probe Job
-on each node's host network. A value the fleet sets, in `spec.engines.nodes[]`, a fleet-wide
-field or a `NARWHAL_NODE_<n>_*` launch entry, takes precedence over the derived one. `init`
-uses the same derivation to check the hosts or nodes and to note the topology `discover` will
-derive, and `plan` on SSH hosts to price its first-token estimate.
-
-One rule lays out any number of machines, so there is no procedure per fleet size.
+`discover` derives it from the inventory. On SSH hosts it reads a read-only inspection of each
+engine host. On Kubernetes it reads the cluster's Ready, schedulable GPU nodes and a probe Job on
+each node's host network. A value the fleet sets, in `spec.engines.nodes[]`, a fleet-wide field or a
+`NARWHAL_NODE_<n>_*` launch entry, takes precedence over the derived one. `init` uses the same
+derivation to check the hosts or nodes. `plan` uses it on SSH hosts to price its first-token
+estimate.
 """
 
 from __future__ import annotations
@@ -87,14 +83,13 @@ print(
 """
 )
 
-# The node probe: the same network inspection, as a shell script for the interface probe Job
-# on a node's host network, in the narwhal-host image or the fleet's spec.images.host, which
-# needs only `ip`, not Python. Each HCA port
-# prints one `narwhal-hca-port` line, one `narwhal-hca-gid` line for each of its GID entries,
-# and its transmit counter as a `narwhal-hca` line. It names an HCA's verbs device only where
-# the device node exists, as the SSH inspection does: in a pod, the device the RDMA resource
-# gave it, which the engine pods get the same way. A node that runs as a container lists every
-# HCA of its machine in sysfs and holds the device nodes of some.
+# The node probe: the same network inspection as a shell script, for the interface probe Job on a
+# node's host network. It runs in the narwhal-host image or the fleet's spec.images.host and needs
+# only `ip`, not Python. Each HCA port prints one `narwhal-hca-port` line, one `narwhal-hca-gid`
+# line for each of its GID entries, and its transmit counter as a `narwhal-hca` line. As the SSH
+# inspection does, it names an HCA's verbs device only where the device node exists. In a pod, that
+# is the device the RDMA resource gave it, which the engine pods get the same way. A node that runs
+# as a container lists every HCA of its machine in sysfs and holds the device nodes of some.
 NODE_PROBE = r"""addresses=$(ip -json address show)
 addresses=$(printf '%s' "$addresses" | tr -d '\n')
 printf 'narwhal-interfaces %s\n' "$addresses"
@@ -139,8 +134,11 @@ NODE_PROBE_DONE = "narwhal-topology-done"
 
 
 def node_observation(output: str) -> dict[str, Any]:
-    """The interfaces, default routes and HCA ports the node probe printed, in the shape the
-    SSH inspection gives them. Raises `ValueError` for output that ends early or is no JSON."""
+    """Return the interfaces, default routes and HCA ports that the node probe printed.
+
+    The result has the shape of the SSH inspection. Raises `ValueError` for output that ends early
+    or holds invalid JSON.
+    """
     lines = output.splitlines()
     if NODE_PROBE_DONE not in lines:
         raise ValueError("the node probe ended before it listed the node's HCAs")
@@ -180,8 +178,8 @@ def node_observation(output: str) -> dict[str, Any]:
                 owner["gids"].append(
                     {"index": int(index), "type": gid_type, "ndev": "" if ndev == "-" else ndev}
                 )
-    # The shell lists a port's GIDs in glob order, 0, 1, 10, 11, ..., 2; the SSH inspection
-    # sorts them by index, and `roce` takes the first that fits, so both targets sort.
+    # The shell lists a port's GIDs in glob order: 0, 1, 10, 11, ..., 2. The SSH inspection sorts
+    # them by index, and `roce` takes the first that fits, so both targets sort.
     for port in found["hcas"]:
         port["gids"].sort(key=lambda gid: gid["index"])
     return found
@@ -209,7 +207,7 @@ class Machine:
     observed: dict[str, Any] = field(default_factory=dict)
 
     def port(self, name: str) -> dict[str, Any] | None:
-        """The inspected HCA port `name`, `<device>:<port>`, or None when there is none."""
+        """Return the inspected HCA port `name` (`<device>:<port>`), or None when there is none."""
         for port in self.observed.get("hcas") or []:
             if name == f"{port.get('device')}:{port.get('port')}":
                 return dict(port)
@@ -234,8 +232,10 @@ def _global_addresses(interfaces: Sequence[Mapping[str, Any]], name: str) -> lis
 
 
 def _family(route: Mapping[str, Any]) -> int:
-    """The IP version of a default route: its source or gateway's, otherwise 4, since
-    `ip route show default` lists IPv4 routes."""
+    """Return the IP version of a default route, from its source or gateway.
+
+    The version is 4 when the route has neither, since `ip route show default` lists IPv4 routes.
+    """
     for key in ("prefsrc", "gateway"):
         try:
             return ipaddress.ip_address(route.get(key, "")).version
@@ -247,8 +247,11 @@ def _family(route: Mapping[str, Any]) -> int:
 def _one_address(
     interfaces: Sequence[Mapping[str, Any]], name: str, family: int, source: str = ""
 ) -> str:
-    """The global address of interface `name`: `source` when the interface holds it, its only
-    global address, or on a dual-stack interface its only one of IP version `family`."""
+    """Return the global address of interface `name`, or "" when none is unambiguous.
+
+    The address is `source` when the interface holds it, else its only global address, else on a
+    dual-stack interface its only address of IP version `family`.
+    """
     addresses = _global_addresses(interfaces, name)
     if source in addresses:
         return source
@@ -263,8 +266,11 @@ def _active(port: Mapping[str, Any]) -> bool:
 
 
 def choose_hca(observed: Mapping[str, Any]) -> tuple[dict[str, Any] | None, str]:
-    """The HCA port the engine sends KV through: the first ACTIVE port with a verbs device,
-    preferring one whose HCA has a network interface with a global address."""
+    """Return the HCA port the engine sends KV through, and why.
+
+    The port is the first ACTIVE one with a verbs device. A port whose HCA has a network interface
+    with a global address comes first.
+    """
     ports = [port for port in observed.get("hcas", []) if _active(port)]
     if not ports:
         return None, "no ACTIVE HCA port with a verbs device"
@@ -281,7 +287,7 @@ def choose_hca(observed: Mapping[str, Any]) -> tuple[dict[str, Any] | None, str]
 
 
 def roce(port: Mapping[str, Any], interface: str) -> tuple[str, int] | None:
-    """The RoCE mode and GID index of `port`, as Fabric qualification inputs describes."""
+    """Return the RoCE mode and GID index of `port`, as Fabric qualification inputs describes."""
     if port.get("link_layer") == "InfiniBand":
         return "infiniband", 0
     for gid in port.get("gids", []):
@@ -297,9 +303,11 @@ def _routes(observed: Mapping[str, Any]) -> list[Mapping[str, Any]]:
 def fabric_interface(
     observed: Mapping[str, Any], label: str, hca: Mapping[str, Any] | None, why: str
 ) -> tuple[str, str, str]:
-    """The interface the KV of machine `label` takes, its address and its source: the first
-    interface of `hca` with one global address, `why` naming that HCA, else the default
-    route's. ("", "", "") when neither has one."""
+    """Return the interface that the KV of machine `label` takes, its address and its source.
+
+    The interface is the first one of `hca` with one global address, with `why` naming that HCA,
+    else the default route's. The result is ("", "", "") when neither has one.
+    """
     interfaces = observed.get("interfaces") or []
     routes = _routes(observed)
     # On a dual-stack interface, the address of the default route's IP version.
@@ -319,8 +327,10 @@ def fabric_interface(
 
 
 def network(machine: Machine, observed: Mapping[str, Any], rdma: bool) -> Machine:
-    """`machine` with the HCA port, fabric interface and route address `observed` shows. With
-    `rdma` the engines' KV prefers the chosen HCA's interface, else the default route's."""
+    """Fill `machine` with the HCA port, fabric interface and route address that `observed` shows.
+
+    With `rdma`, the engines' KV prefers the chosen HCA's interface over the default route's.
+    """
     machine.observed = dict(observed)
     machine.hca, machine.hca_source = choose_hca(observed)
     machine.interface, machine.address, machine.interface_source = fabric_interface(
@@ -338,14 +348,18 @@ def network(machine: Machine, observed: Mapping[str, Any], rdma: bool) -> Machin
 
 
 def without_gpus(observed: Mapping[str, Any]) -> bool:
-    """Whether the inspection `observed` shows a host with no GPU at all, rather than one
-    whose GPUs it failed to read."""
+    """Return whether `observed` shows a host with no GPU at all.
+
+    A host whose GPUs the inspection failed to read does not count.
+    """
     return observed.get("gpu_devices") is False and not observed.get("gpus")
 
 
 def host_machine(name: str, observed: Mapping[str, Any], rdma: bool) -> Machine:
-    """The SSH host `name` as the inspection `observed` shows it. Raises `ValueError` for a
-    host whose inspection found no GPU."""
+    """Return the SSH host `name` as the inspection `observed` shows it.
+
+    Raises `ValueError` for a host whose inspection found no GPU.
+    """
     if not observed.get("gpus"):
         cause = observed.get("gpu_error") or "no GPU"
         if observed.get("gpu_devices") is False:
@@ -358,7 +372,7 @@ def host_machine(name: str, observed: Mapping[str, Any], rdma: bool) -> Machine:
     return network(machine, observed, rdma)
 
 
-# Why a Node that no longer exists is not Ready.
+# Why a Node that is gone is not Ready.
 GONE = "is gone from the cluster"
 
 
@@ -402,12 +416,13 @@ CONDITION_TAINTS = "node.kubernetes.io/"
 
 
 def untolerated(node: Mapping[str, Any], resources: Sequence[str] = ()) -> list[str]:
-    """Each taint of `node` that keeps the engine pods off it, as `key[=value]:effect`.
+    """Return each taint of `node` that keeps the engine pods off it, as `key[=value]:effect`.
 
-    Engine pods carry no toleration of their own, so every NoSchedule and NoExecute taint
-    counts, apart from one whose key is one of `resources`, the extended resources the pods
-    request: clusters that taint a GPU node by its resource name, such as `nvidia.com/gpu`,
-    add the toleration to each pod that requests the resource."""
+    Engine pods carry no toleration of their own, so every NoSchedule and NoExecute taint counts. A
+    taint whose key is one of `resources`, the extended resources the pods request, does not count.
+    Clusters that taint a GPU node by its resource name, such as `nvidia.com/gpu`, add the
+    toleration to each pod that requests the resource.
+    """
     found = []
     for taint in (node.get("spec") or {}).get("taints") or []:
         key, effect = str(taint.get("key") or ""), str(taint.get("effect") or "")
@@ -429,9 +444,11 @@ def tainted(taints: Sequence[str]) -> str:
 def node_machines(
     nodes: Sequence[Mapping[str, Any]], chosen: Sequence[str], gpu_resource: str = ""
 ) -> tuple[list[Machine], list[str]]:
-    """The Ready, schedulable GPU nodes, or the ones `chosen` names, and the nodes skipped.
-    `gpu_resource`, when the fleet names it, is the GPU resource each node must offer. A node
-    whose taints keep the engine pods off it is not schedulable for them."""
+    """Return the Ready, schedulable GPU nodes (or the `chosen` ones) and the nodes skipped.
+
+    `gpu_resource`, when the fleet names it, is the GPU resource each node must offer. A node whose
+    taints keep the engine pods off it is not schedulable for them.
+    """
     machines, skipped = [], []
     by_name = {str(node["metadata"]["name"]): node for node in nodes}
     missing = [name for name in chosen if name not in by_name]
@@ -483,9 +500,12 @@ class Engine:
 
 
 def per_machine(count: int, *, node_loss: bool, gpus: int | None = None) -> int:
-    """How many engines each of `count` machines runs: the fewest that give the fleet
-    SERVING_ENGINES engines, or with `node_loss`, the fewest that keep that many through the
-    loss of any one machine, where the fewest GPUs a machine has, `gpus`, allow it."""
+    """Return how many engines each of `count` machines runs.
+
+    The count is the fewest that give the fleet SERVING_ENGINES engines. With `node_loss`, it is the
+    fewest that keep that many through the loss of any one machine, within the fewest GPUs a machine
+    has, `gpus`.
+    """
     fewest = math.ceil(SERVING_ENGINES / count)
     if node_loss:
         for per in range(fewest, max(fewest, gpus or 0) + 1):
@@ -495,8 +515,11 @@ def per_machine(count: int, *, node_loss: bool, gpus: int | None = None) -> int:
 
 
 def placement(count: int, *, node_loss: bool = False) -> list[int]:
-    """The machine of each engine, by index, before any machine is inspected: `per_machine`
-    engines on each, the first engine of every machine before any second one."""
+    """Return the machine of each engine, by index, before any machine is inspected.
+
+    Each machine gets `per_machine` engines, the first engine of every machine before any second
+    one.
+    """
     per = per_machine(count, node_loss=node_loss) if count else 0
     return [index for _ in range(per) for index in range(count)]
 
@@ -510,9 +533,11 @@ def survives(engines: Sequence[Engine]) -> bool:
 
 
 def assign(machines: Sequence[Machine], places: Sequence[int]) -> list[Engine]:
-    """The engines at `places`, engine n on machine `places[n - 1]`, each taking an equal share
-    of its machine's GPUs: the GPUs of the machine with the fewest per engine, divided evenly.
-    Raises `ValueError` when a machine has fewer GPUs than engines."""
+    """Return the engines at `places`, engine n on machine `places[n - 1]`.
+
+    Each engine takes an equal share of its machine's GPUs: the GPUs of the machine with the fewest
+    per engine, divided evenly. Raises `ValueError` when a machine has fewer GPUs than engines.
+    """
     held = [places.count(index) for index in range(len(machines))]
     short = [
         f"{machine.label} has {len(machine.gpus)} GPUs for {count} engines, one each at least"
@@ -533,8 +558,10 @@ def assign(machines: Sequence[Machine], places: Sequence[int]) -> list[Engine]:
 
 
 def layout(machines: Sequence[Machine], *, node_loss: bool) -> tuple[list[Engine], str]:
-    """The engines on `machines` and why: `per_machine` engines on each machine, each with an
-    equal share of the GPUs."""
+    """Return the engines on `machines` and why.
+
+    Each machine runs `per_machine` engines, each with an equal share of the GPUs.
+    """
     count = len(machines)
     per = per_machine(count, node_loss=node_loss, gpus=min(len(m.gpus) for m in machines))
     engines = assign(machines, [index for _ in range(per) for index in range(count)])
@@ -551,11 +578,12 @@ def layout(machines: Sequence[Machine], *, node_loss: bool) -> tuple[list[Engine
 
 
 def layout_by_gpus(machines: Sequence[Machine], per_engine: int) -> tuple[list[Engine], str]:
-    """The engines on `machines` when each takes `per_engine` GPUs, and why: every machine runs
-    as many engines as its GPUs hold, the first engine of every machine before any second one.
-    Raises `ValueError` when `per_engine` does not divide a machine's GPUs, since the engines
-    of a machine share its GPUs equally, or when the fleet would hold fewer than
-    SERVING_ENGINES engines."""
+    """Return the engines on `machines` when each takes `per_engine` GPUs, and why.
+
+    Every machine runs as many engines as its GPUs hold, the first engine of every machine before
+    any second one. Raises `ValueError` when `per_engine` does not divide a machine's GPUs, or when
+    the fleet would hold fewer than SERVING_ENGINES engines.
+    """
     if per_engine < 1:
         raise ValueError("an engine takes one GPU at least")
     uneven = [
@@ -590,7 +618,7 @@ def layout_by_gpus(machines: Sequence[Machine], per_engine: int) -> tuple[list[E
 
 
 def default_ports(n: int) -> dict[str, str]:
-    """The ports engine `n` takes where no field sets them, by variable name."""
+    """Return the ports engine `n` takes where no field sets them, by variable name."""
     low = UCX_BASE + UCX_SPAN * (n - 1)
     return {
         **{name: str(base + n) for name, base in PORT_BASES.items()},
@@ -618,9 +646,11 @@ def transport(
     *,
     lacking: Callable[[Machine], str] = no_hca,
 ) -> tuple[str, str]:
-    """The engines' transport and why: the fleet's when it names one, else ucx_rdma when the
-    engines span machines that each can send KV over it, else ucx_tcp. `lacking` says why a
-    machine cannot."""
+    """Return the engines' transport and why.
+
+    The transport is the fleet's when it names one, else ucx_rdma when the engines span machines
+    that each can send KV over it, else ucx_tcp. `lacking` says why a machine cannot.
+    """
     if "NARWHAL_TRANSFER_TRANSPORT" in env:
         return env["NARWHAL_TRANSFER_TRANSPORT"], "the fleet"
     used = [machines[index] for index in sorted({engine.machine for engine in engines})]
@@ -639,10 +669,12 @@ _MEASURED = re.compile(rf"NARWHAL_NODE_([1-9][0-9]*)_({'|'.join(MEASURED)})")
 
 
 def overlay(env: Mapping[str, str], derived: Mapping[str, str]) -> dict[str, str]:
-    """`env`, the fleet's variables, with `derived`, those a passed `discover` wrote, over it.
-    An engine's GID index and RoCE mode that the fleet sets are the fleet's, though the fleet
-    set them after that `discover` derived its own: the fleet's value outranks the derived
-    one, and only `fabric-edge` reruns on its change."""
+    """Return `env`, the fleet's variables, with `derived` laid over it.
+
+    `derived` holds the variables a passed `discover` wrote. An engine's GID index or RoCE mode that
+    the fleet sets stays the fleet's, even when the fleet set it after `discover` derived its own.
+    Only `fabric-edge` reruns when it changes.
+    """
     found = {**env, **derived}
     for name in derived:
         match = _MEASURED.fullmatch(name)
@@ -655,15 +687,17 @@ def overlay(env: Mapping[str, str], derived: Mapping[str, str]) -> dict[str, str
 
 
 def product(record: Mapping[str, Any]) -> dict[str, Any]:
-    """The `topology` product of `discover`: the record without the sources, so its digest
-    changes only with a value, never with the prose of a source such as an address."""
+    """Return the `topology` product of `discover`: the record without its sources.
+
+    The digest of the product changes only with a value, never with the prose of a source such as an
+    address.
+    """
     return {key: value for key, value in record.items() if key != "sources"}
 
 
 @dataclass
 class Derived:
-    """The topology `discover` derived: each variable it sets with its source, and a record
-    of every engine."""
+    """The topology that `discover` derived: its variables with sources, and its engines."""
 
     values: dict[str, str] = field(default_factory=dict)
     sources: dict[str, str] = field(default_factory=dict)
@@ -677,8 +711,7 @@ class Derived:
             self.sources[variable] = source
 
     def record(self) -> dict[str, Any]:
-        """The topology as `discover` writes it to topology.json: each engine, each derived
-        value and its source."""
+        """Return the topology as `discover` writes it to topology.json."""
         return {
             "engines": self.engines,
             "derived": dict(sorted(self.values.items())),
@@ -686,7 +719,7 @@ class Derived:
         }
 
     def product(self) -> dict[str, Any]:
-        """The topology as the run record keeps it: `product` of the record."""
+        """Return the topology as the run record keeps it: `product` of the record."""
         return product(self.record())
 
 
@@ -697,10 +730,13 @@ def derive(
     *,
     node_variable: str | None = None,
 ) -> Derived:
-    """Each engine's GPU IDs, ports, fabric interface and transport, and for a ucx_rdma
-    engine its HCA port, verbs device, GID index and RoCE mode, where `env`, the fleet's
-    variables, sets none. `node_variable` names the variable that places an engine on its
-    machine, which is set too where the fleet places no engine."""
+    """Derive each engine's GPU IDs, ports, fabric interface and transport.
+
+    A ucx_rdma engine also gets its HCA port, verbs device, GID index and RoCE mode. Nothing is
+    derived for a variable that `env`, the fleet's variables, sets. `node_variable` names the
+    variable that places an engine on its machine, which is set too where the fleet places no
+    engine.
+    """
     found = Derived()
     kind, why = transport(env, machines, engines)
     if not any(re.fullmatch(r"NARWHAL_(NODE_[0-9]+_)?TRANSFER_TRANSPORT", name) for name in env):

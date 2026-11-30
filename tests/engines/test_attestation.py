@@ -369,9 +369,9 @@ class AttestationTests(unittest.IsolatedAsyncioTestCase):
                     )
                     self.assertIn("counters/port_xmit_data", reading["counter_error"])
                     self.assertNotIn("initial one", reading["counter_error"])
-                    # A port the kernel shows without its counters, as it does to a network
-                    # namespace other than its initial one, such as a node that runs as a
-                    # container: the reason names that, since no mount can show the counter.
+                    # A kernel shows a port without its counters to a network namespace other than
+                    # the initial one, such as a node that runs as a container. No mount can show
+                    # the counter, so the reason names the namespace.
                     counters.rmdir()
                     hidden = await read_hca_counters(
                         "http://sidecar/v1/attestation",
@@ -461,8 +461,10 @@ class KeyedEngineSidecarTests(unittest.TestCase):
         return httpx.MockTransport(handle)
 
     def run_sidecar(self, backend, argv, **kwargs):
-        """Run `main` against the fake engine; return its status, stderr, the headers the engine
-        saw, and the served app's /health status."""
+        """Run `main` against the fake engine.
+
+        Return its status, stderr, the headers the engine saw, and the served app's /health status.
+        """
         seen: list[str | None] = []
         transport = self.engine(backend, seen)
         client = httpx.AsyncClient

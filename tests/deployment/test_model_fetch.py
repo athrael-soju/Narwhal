@@ -1,7 +1,8 @@
-"""The `model` stage: fetching a checkpoint from a fake Hub and a fake object store, staging it
-on hosts, the digest and interruption rules, the token's secrecy, and the skip and rerun rules.
+"""Tests for the `model` stage.
 
-No test reaches the network: each source is a server on the loopback interface.
+They cover fetching a checkpoint from a fake Hub and a fake object store, staging it on hosts, the
+digest and interruption rules, the token's secrecy, and the skip and rerun rules. No test reaches
+the network: each source is a server on the loopback interface.
 """
 
 from __future__ import annotations
@@ -66,7 +67,7 @@ EXPECTED = tree_digest(FILES)
 
 
 def etag(data: bytes) -> str:
-    """The ETag S3 gives an object uploaded in one part: its quoted MD5."""
+    """Return the ETag S3 gives an object uploaded in one part: its quoted MD5."""
     return '"' + hashlib.md5(data, usedforsecurity=False).hexdigest() + '"'
 
 
@@ -244,7 +245,7 @@ class _Store(_Handler):
 
 @contextlib.contextmanager
 def servers() -> Iterator[tuple[Served, str, str]]:
-    """The fake Hub and its content host, and the fake object store, on loopback ports."""
+    """Serve the fake Hub, its content host and the fake object store on loopback ports."""
     state = Served()
     started = []
     origins = []
@@ -635,7 +636,7 @@ class HostTests(unittest.TestCase):
         result = self.host("receive", data[: len(data) // 2])
         self.assertEqual(result.returncode, 1)
         self.assertEqual(checkpoint.inspect_checkpoint(self.target)["model_tree_sha256"], before)
-        # A stage killed part way leaves its hidden directory; the next one removes it.
+        # A stage killed part way leaves its hidden directory. The next one removes it.
         left = self.target.parent / f".tiny.narwhal-{'d' * 32}"
         write_tree(left, {"config.json": b"partial"})
         result = self.host("receive", data)
@@ -848,9 +849,11 @@ class StageTests(unittest.TestCase):
 
     @contextlib.contextmanager
     def without_docker(self, deployment: deploy.Deployment) -> Iterator[None]:
-        """The fake `ssh` runs each host script here, where there is no Docker: `images`
-        records the release's host image without pulling it, and a host-image step runs its
-        script on the fake host directly."""
+        """Run each host script on the machine, where there is no Docker, through the fake `ssh`.
+
+        `images` records the release's host image without pulling it, and a host-image step runs its
+        script on the fake host directly.
+        """
         deployment.release = deploy_hosts.manifest()
         host_image = deployment.release.images[release_manifest.HOST].digest
 
@@ -893,7 +896,7 @@ class StageTests(unittest.TestCase):
             self.assertEqual(
                 checkpoint.inspect_checkpoint(self.dirs[1])["model_tree_sha256"], EXPECTED
             )
-            # A new revision runs it again; the hosts already hold that tree and keep it.
+            # A new revision runs it again. The hosts already hold that tree and keep it.
             env[model_fetch.REVISION_ENV] = OTHER_REVISION
             self.assertEqual(self.deploy(env)["model"], ["model changed"])
             # Rotating the token changes nothing.
@@ -976,7 +979,7 @@ class StageTests(unittest.TestCase):
             [d.key for d in result.decisions],
             ["access[node-1]", "access[node-2]", "images[node-1]", "images[node-2]"],
         )
-        # The discovery input still holds the manually staged tree's digest and directory.
+        # The discovery input holds the manually staged tree's digest and directory.
         with_source = deploy.inputs({**env, model_fetch.SOURCE_ENV: "host:/srv/share/tiny"})
         self.assertEqual(with_source["discovery"], inputs["discovery"])
         self.assertNotEqual(with_source["model"], inputs["model"])

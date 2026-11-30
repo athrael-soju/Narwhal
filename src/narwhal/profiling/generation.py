@@ -49,7 +49,7 @@ async def read_generation(
     timeout_s: float | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> GenerationEvidence:
-    """Read the engine's process generation; under a contract, its verified attestation.
+    """Read the engine's process generation. Under a contract, read its verified attestation.
 
     Under a contract the attestation verifies before any request carries the engine credential.
     """
@@ -93,7 +93,7 @@ def bound_profiles(store: ProfileStore, iid: str) -> tuple[Profile, ...]:
 
 
 def nominal_problem(store: ProfileStore, iid: str) -> str | None:
-    """A fleet with an engine contract admits measured profiles only."""
+    """Return why a fleet with an engine contract refuses the engine's nominal profile."""
     if any(profile.nominal for profile in store.profiles_for_engine(iid)):
         return f"{iid} has a nominal profile; engine_contract requires a measured one"
     return None

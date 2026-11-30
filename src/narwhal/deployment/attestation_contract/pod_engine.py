@@ -1,14 +1,13 @@
-"""The engine container of a Kubernetes pod, as the attestation sidecar in that pod reads it.
+"""Read the engine container of a Kubernetes pod as the attestation sidecar in that pod sees it.
 
-The sidecar mounts its launch files read-only, its pod's own directory, an emptyDir, at the
-pod steps' STATE, the engine volume at ENGINE and the model at MODEL.
-It binds the engine to its container through the pod's shared process namespace and the
-Kubernetes API (`narwhal.engines.pod_identity`), and reads what the engine container's serve
-step recorded in the engine process's directory of the engine volume.
+The sidecar mounts its launch files read-only, its pod's own directory (an emptyDir, at the
+pod steps' STATE), the engine volume at ENGINE and the model at MODEL. It binds the engine to
+its container through the pod's shared process namespace and the Kubernetes API
+(`narwhal.engines.pod_identity`).
 
-Each engine container gets its own attestation: its captures and published attempt lie under
-`containers/<container ID>/` of the pod's directory, so a container the kubelet restarts is
-attested afresh.
+Each engine container has its own attestation. Its captures and published attempt lie under
+`containers/<container ID>/` of the pod's directory, so the sidecar attests a container that
+the kubelet restarts again from the start.
 """
 
 from __future__ import annotations
@@ -66,8 +65,10 @@ class PodEngine:
         return {"image_id": self.identity.image_id, "container_id": self.identity.container_id}
 
     def environment(self, values: dict[str, str]) -> dict[str, str]:
-        """Return launch environment values as the engine received them, with the pod address
-        Kubernetes substitutes and the allocated HCA."""
+        """Return launch environment values as the engine received them.
+
+        The values include the pod address that Kubernetes substitutes and the allocated HCA.
+        """
         return {
             **{
                 name: value.replace(POD_ADDRESS, self.identity.pod_ip)
@@ -97,7 +98,7 @@ def live_pod(checked: dict) -> PodEngine:
 
 
 def engine_home(pod_evidence: Path, container_id: str) -> Path:
-    """The directory of one engine container's attestation in the pod's directory."""
+    """Return the directory of one engine container's attestation in the pod's directory."""
     return pod_evidence / CONTAINERS / container_id
 
 
@@ -133,8 +134,10 @@ def engine_record(engine: PodEngine, name: str) -> Path:
 
 
 def recorded_inspection(engine: PodEngine, name: str, argv: list[str], log: Path) -> str:
-    """Return the output of an inspection the engine container ran before the engine started,
-    kept in `log`. Raise when it ran other arguments or failed."""
+    """Return the output of an inspection the engine container ran before the engine started.
+
+    The output is kept in `log`. Raise when the inspection ran other arguments or failed.
+    """
     records = json.loads(engine_record(engine, pod_steps.INSPECTIONS_RECORD).read_text())
     record = records.get(name)
     if not isinstance(record, dict):
@@ -150,11 +153,10 @@ def recorded_inspection(engine: PodEngine, name: str, argv: list[str], log: Path
 
 
 def require_model_files(checked: dict) -> None:
-    """Refuse the pod's model files when they changed after its checkpoint init container
-    hashed them. The check compares file status, so it reads no model file.
+    """Refuse the pod's model files when they changed after the checkpoint step hashed them.
 
-    The kubelet restarts the engine container without its init containers, so each
-    attestation compares the files again.
+    The check compares file status, so it reads no model file. The kubelet restarts the engine
+    container without its init containers, so each attestation compares the files again.
     """
     recorded = checked.get("model_status_sha256")
     if not isinstance(recorded, str):
@@ -174,5 +176,5 @@ def require_model_files(checked: dict) -> None:
 
 
 def model_config() -> Path:
-    """The model configuration the pod serves."""
+    """Return the model configuration the pod serves."""
     return pod_path(pod_steps.MODEL) / "config.json"

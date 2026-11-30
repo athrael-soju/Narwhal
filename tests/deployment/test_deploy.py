@@ -127,7 +127,7 @@ class DeployTests(unittest.TestCase):
         return set(result["data"]["ran"])
 
     def test_a_fleet_file_sets_up_no_fleet_control(self):
-        # The fleet control service is retired; a converted .env leaves its inputs out.
+        # A converted .env leaves out the fleet control service's inputs.
         control = {
             "NARWHAL_CONTROL_METRICS_URL": "http://127.0.0.1:8020",
             "NARWHAL_CONTROL_TOKEN": "synthetic-fleet-control-token",
@@ -307,8 +307,7 @@ class DeployTests(unittest.TestCase):
         self.assertEqual(self.fleet.calls["images[node-1]"], 1)
 
     def reuse(self) -> tuple[int, dict]:
-        """Stop the fleet, then deploy it into a second run directory that reuses the first's
-        evidence."""
+        """Stop the fleet, then deploy into a second run directory that reuses its evidence."""
         code, result = self.deploy("down")
         self.assertEqual(code, 0, result)
         first = self.run
@@ -426,8 +425,8 @@ class DeployTests(unittest.TestCase):
                 ),
             },
         )
-        # Each host's instance readmits to the router that holds the lease, with the control
-        # token from its role file rather than its command line; the second finds it serving.
+        # Each host's instance readmits to the router that holds the lease, with the control token
+        # from its role file rather than its command line. The second finds it serving.
         self.assertEqual(self.fleet.readmitted, [["n2"], ["n2"]])
         first, second = self.fleet.readmissions
         self.assertIn(". ./runs/deployment/.env.router && ", first)
@@ -475,8 +474,8 @@ class DeployTests(unittest.TestCase):
         self.assertLessEqual({"cache-groups", "fabric-budget[engine-1]"}, self.ran(result))
 
     def test_an_engine_container_restarted_in_place_is_removed_before_the_new_start(self):
-        # Docker restarted the recorded container: same ID, new start. It still holds the
-        # engine's port and GPUs, so the new start removes it first.
+        # Docker restarted the recorded container: same ID, new start. It holds the engine's port
+        # and GPUs, so the new start removes it first.
         self.deploy("run")
         cid, _ = self.fleet.containers["engine-2"]
         self.fleet.containers["engine-2"] = (cid, "2026-01-01T01:00:00Z")
@@ -510,9 +509,11 @@ class DeployTests(unittest.TestCase):
         self.assertEqual((code, self.ran(result)), (0, set()))
 
     def resume_an_interrupted_start(self, point: str, *, exited: bool = False) -> None:
-        """Interrupt the start of a freshly prepared engine at `point`, then run again: the
-        next run resumes at that start, from the same checked launch directory. With `exited`,
-        the container the interrupted start left exits before the next run."""
+        """Interrupt the start of a freshly prepared engine at `point`, then run again.
+
+        The next run resumes at that start, from the same checked launch directory. With `exited`,
+        the container the interrupted start left exits before the next run.
+        """
         self.deploy("run")
         # The engine stopped, so the next run prepares and checks a fresh launch directory.
         del self.fleet.containers["engine-1"]
@@ -924,8 +925,8 @@ class DeployTests(unittest.TestCase):
     def test_docker_lets_a_stopping_router_finish_its_streams(self):
         code, result = self.deploy("run")
         self.assertEqual(code, 0, result)
-        # The router's default 30 s graceful timeout and the 10 s stop grace; the sidecars
-        # drain nothing and keep the grace alone.
+        # The router's default 30 s graceful timeout and the 10 s stop grace. The sidecars drain
+        # nothing and keep the grace alone.
         self.assertEqual(self.fleet.stop_timeouts["router"], 40)
         self.assertEqual(self.fleet.stop_timeouts["sidecar-1"], supervision.STOP_GRACE_SECONDS)
         # The fleet file the routers load sets the timeout, so the container follows it.
@@ -961,8 +962,8 @@ class DeployTests(unittest.TestCase):
         code, result = self.deploy("run")
         self.assertEqual(code, 0, result)
         self.assertEqual(self.ran(result), {"router-start[node-1]"})
-        # The standby holds a live lease, which stays; the primary rejoins as its standby, and
-        # the rejoin measures the overhead on the standby that controls the fleet.
+        # The standby holds a live lease, which stays. The primary rejoins as its standby, and the
+        # rejoin measures the overhead on the standby that controls the fleet.
         self.assertEqual(self.fleet.calls["start router"], 3)
         self.assertIn("http://10.0.0.2:8000", self.fleet.measured[-1])
         start = self.run / "stages/router-start/node-1/attempt-2/router.json"
@@ -988,8 +989,8 @@ class DeployTests(unittest.TestCase):
 
     def test_a_rerun_after_a_failed_overhead_check_stops_its_own_lease_holder_first(self):
         # The first attempt's router claimed the lease, then failed its overhead check and kept
-        # running. Its replacement must not shadow it: the stage stops it, waits until no
-        # standby could take its lease over, and starts the primary to claim it.
+        # running. Its replacement must not shadow it. The stage stops it, waits until no standby
+        # could take its lease over, and starts the primary to claim it.
         self.fleet.overhead_problem = "overhead 0.068s exceeds 0.05s"
         code, result = self.deploy("run")
         self.assertEqual(code, 1, result)
@@ -1077,7 +1078,7 @@ class DeployTests(unittest.TestCase):
         self.assertEqual(self.fleet.calls["engine-prepare[engine-1]"], 1)
 
     def test_every_engine_that_fails_a_concurrent_stage_is_reported(self):
-        # Both engines check at once, so both fail; the first in instance order is the error.
+        # Both engines check at once, so both fail. The first in instance order is the error.
         self.fleet.fail_stage = "engine-check"
         code, result = self.deploy("run")
         self.assertEqual(code, 1)
@@ -1155,7 +1156,7 @@ class DeployTests(unittest.TestCase):
                 step = dataclasses.replace(step, remote_dir=str(host), workdir=None)
                 with self.assertRaises(remote.StepFailed) as caught:
                     RUN_STEP(Shell(), step, Path(tempfile.mkdtemp()))
-                # Exit 4 is an operational error; only a Narwhal command's 1 rejects a gate.
+                # Exit 4 is an operational error. Only a Narwhal command's 1 rejects a gate.
                 self.assertEqual(caught.exception.context["exit_status"], 4)
 
     def test_plan_names_every_missing_input_before_any_host(self):
@@ -1181,8 +1182,8 @@ class DeployTests(unittest.TestCase):
         self.assertIn("set spec.slo.ttftS to a positive number", messages)
 
     def test_plan_refuses_a_grafana_bind_address_that_carries_a_port(self):
-        # Grafana always listens on port 3000; a port here once passed plan and failed only
-        # in the monitoring stage, at the end of the run.
+        # Grafana always listens on port 3000. `plan` refuses a port here, before the monitoring
+        # stage at the end of the run.
         for address in ("127.0.0.1:13000", "[::1]:13000", "grafana.example:3000"):
             with self.subTest(address=address):
                 os.environ["NARWHAL_GRAFANA_BIND_ADDRESS"] = address
@@ -1261,8 +1262,8 @@ class DeployTests(unittest.TestCase):
         self.assertIn("pins prometheus", message)
 
     def test_plan_names_what_holds_a_port_the_fleet_listens_on(self):
-        # An older monitoring stack holds Grafana's and Prometheus's ports on the primary
-        # router's host; once passed plan and failed only in the monitoring stage.
+        # An older monitoring stack holds Grafana's and Prometheus's ports on the primary router's
+        # host. `plan` names what holds them, before the monitoring stage.
         self.fleet.listening["node-1"] = (
             "LISTEN 0 4096 127.0.0.1:9090 0.0.0.0:*\nLISTEN 0 4096 *:3000 *:*\n"
         )
@@ -1299,8 +1300,8 @@ class DeployTests(unittest.TestCase):
         self.assertFalse(self.run.exists())
 
     def test_plan_names_an_address_a_host_does_not_hold(self):
-        # A router at an address of another host once passed plan and failed in router-start,
-        # after profiling and calibration.
+        # A router at an address of another host fails in `plan`, before router-start, profiling and
+        # calibration.
         self.fleet.host_files["node-1"] = {
             "addresses": b"1: lo    inet 127.0.0.1/8 scope host lo\n"
             b"2: eth0    inet 192.0.2.1/24 scope global eth0\n"
@@ -1341,7 +1342,8 @@ class DeployTests(unittest.TestCase):
         )
 
     def test_plan_names_what_holds_the_fabric_test_port(self):
-        # fabric-edge found the port held only after every engine had started.
+        # `plan` names the holder of the port. Otherwise fabric-edge finds it held only after every
+        # engine has started.
         self.fleet.listening["node-2"] = (
             'LISTEN 0 128 0.0.0.0:5201 0.0.0.0:* users:(("iperf3",pid=41,fd=3))\n'
         )
@@ -1357,7 +1359,8 @@ class DeployTests(unittest.TestCase):
         )
 
     def test_plan_names_a_checkpoint_and_an_engine_image_a_host_lacks(self):
-        # discover refused both, minutes into a run, after access and images.
+        # `plan` names both. Otherwise discover refuses them, minutes into a run, after access and
+        # images.
         self.fleet.host_files["node-2"] = {"directory.0": b"absent\n", "image.0": b"1\n"}
         self.fleet.host_files["node-1"] = {"directory.0": b"present\n", "image.0": b"0\n"}
         code, result = self.deploy("plan")
@@ -1412,8 +1415,8 @@ class DeployTests(unittest.TestCase):
         self.assertFalse(self.run.exists())
 
     def test_plan_names_a_host_whose_inspection_fails(self):
-        # A host whose Docker passed no GPU to a container failed discover, after access and
-        # images.
+        # `plan` names a host whose Docker passes no GPU to a container. Otherwise discover fails
+        # it, after access and images.
         self.held_host_image()
         self.fleet.uninspectable = {"node-2"}
         code, result = self.deploy("plan")
@@ -1523,8 +1526,7 @@ class DeployTests(unittest.TestCase):
         self.assertFalse(self.fleet.monitoring_up)
 
     def down_after_an_interrupted_start(self, point: str) -> dict:
-        """Interrupt the first start of engine-1 at `point`, then run `down`; return the
-        engine's entry."""
+        """Interrupt the first start of engine-1 at `point`, run `down`, and return its entry."""
         self.fleet.interrupt_start["engine-1"] = point
         # One start at a time, so engine-1's is the only one the interruption leaves.
         code, result = self.deploy("run", "--concurrency", "1")
@@ -1775,8 +1777,8 @@ class DeployTests(unittest.TestCase):
         self.assertIn("load-balancer", self.fleet.containers)
 
     def test_down_leaves_the_monitoring_stack_of_another_runs_deployment_directory(self):
-        # This run's monitoring start was interrupted, so nothing is recorded; the stack on
-        # the host runs from another run's deployment directory.
+        # This run's monitoring start was interrupted, so nothing is recorded. The stack on the host
+        # runs from another run's deployment directory.
         self.fleet.interrupt_at = "read the monitoring containers"
         self.deploy("run")
         self.fleet.monitoring_of = ("node-1", "f" * 32)
@@ -1834,7 +1836,7 @@ class DeployTests(unittest.TestCase):
         self.assertNotIn("compose", scripts[1])
 
     def test_down_stops_what_a_renamed_host_holds(self):
-        # The record names node-2, which the fleet file now calls worker-b.
+        # The record names node-2, which the fleet file calls worker-b.
         self.deploy("run")
         hosts = deploy.discovery.derive_hosts
 
@@ -1863,7 +1865,7 @@ class DeployTests(unittest.TestCase):
             if unit.startswith("node-2:") and unit.endswith("-router")
         )
         del self.fleet.units[standby]
-        # The machine is worker-b now, and a later start replaced its router.
+        # The machine is worker-b, and a later start replaced its router.
         self.fleet.units[standby.replace("node-2:", "worker-b:")] = ("a-later-start", "start", 0)
         hosts = deploy.discovery.derive_hosts
 
@@ -2121,8 +2123,10 @@ WITNESS_URL = "http://10.0.0.1:8470"
 
 
 def witness_pair(env: dict[str, str]) -> dict[str, str]:
-    """`env` with the pair electing through a witness on the load balancer's host, node-1,
-    as every pair does."""
+    """Return `env` with the pair electing through a witness on the load balancer's host, node-1.
+
+    Every pair does.
+    """
     return {**env, "NARWHAL_WITNESS_URL": WITNESS_URL}
 
 
@@ -2178,7 +2182,7 @@ class WitnessPairTests(unittest.TestCase):
         self.assertEqual(self.fleet.calls["start router"], 0)
 
     def test_the_primary_waits_out_a_witness_that_started_without_its_state(self):
-        # The witness reads half its 30 s hold left; each stage says that is the remainder.
+        # The witness reads half its 30 s hold left. Each stage says that is the remainder.
         self.fleet.witness_hold = 15.0
         waits = []
         with patch.object(deploy, "_pause", waits.append):
@@ -2276,7 +2280,7 @@ class WitnessPairTests(unittest.TestCase):
         )
 
     def test_witness_inputs_are_checked_before_any_host_is_touched(self):
-        # The fleet spec derives these variables from spec.ssh.lease; the problems name it.
+        # The fleet spec derives these variables from spec.ssh.lease. The problems name it.
         for change, problem in (
             ({"NARWHAL_WITNESS_URL": ""}, "give spec.ssh.lease.witnessHost a destination"),
             ({"NARWHAL_WITNESS_URL": "http://127.0.0.1:8470"}, "a loopback address"),
@@ -2345,8 +2349,10 @@ def one_host(env: dict[str, str]) -> dict[str, str]:
 
 
 class SingleRouterTests(unittest.TestCase):
-    """A fleet on one SSH host: its engines and one router, with no standby, lease or load
-    balancer."""
+    """A fleet on one SSH host.
+
+    It has its engines and one router, with no standby, lease or load balancer.
+    """
 
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
@@ -2440,8 +2446,8 @@ class InputTests(unittest.TestCase):
         self.assertEqual(self.changed(NARWHAL_FABRIC_BURST="3"), {"fabric_workload"})
         self.assertEqual(self.changed(NARWHAL_FABRIC_TEST_PORT="5202"), {"fabric_test"})
         self.assertEqual(self.changed(NARWHAL_RDMA_GID_INDEX="3"), {"fabric_test"})
-        # A setting the router role files hold also changes `role_settings`, which reruns
-        # `roles`; tests.deployment.test_role_inputs covers each of them.
+        # A setting the router role files hold also changes `role_settings`, which reruns `roles`.
+        # tests.deployment.test_role_inputs covers each of them.
         self.assertEqual(
             self.changed(NARWHAL_ROUTER_URL="http://10.0.0.1:9000"), {"router", "role_settings"}
         )

@@ -41,12 +41,12 @@ def trial_fleet(
     active_role: str = "1x40",
     active_series: str = "1x40",
 ):
-    """A fleet of two engines behind a router pair through a trial, beside another fleet.
+    """Return two engines behind a router pair through a trial, beside another fleet.
 
-    The active router reports both engines and both pools; `decode` is its decode pool's load,
+    The active router reports both engines and both pools. `decode` is its decode pool's load,
     `active_series` the samples of its role and pool series, and `active_role` its active-role
-    gauge. The standby reports only n1, as prefill, and only a decode pool, so a check that
-    read the standby would see series the active router did not report.
+    gauge. The standby reports only n1, as prefill, and only a decode pool, so a check that read the
+    standby would see series the active router did not report.
     """
     inputs = []
     inputs += series("up", engine("n1"), "1x40")
@@ -79,8 +79,11 @@ def trial_fleet(
 
 
 def expected(failing: dict[str, dict[str, float | None]] | None = None) -> list[list[str]]:
-    """The samples each check returns at the trial's end: every sample 1 unless `failing`
-    gives a check's samples by its meaning, where None means the check returns no sample."""
+    """Return the samples each check returns at the trial's end.
+
+    Every sample is 1 unless `failing` gives a check's samples by its meaning. None means the check
+    returns no sample.
+    """
     found = []
     for check in trial.SERIES:
         if check.per == "iid":

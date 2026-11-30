@@ -25,7 +25,7 @@ ATTENTION_BACKEND = "triton"
 # An uncapped request pool sized from the whole GPU fails decode kernel warmup. A launch may
 # set a lower cap.
 MAX_RUNNING_REQUESTS = 256
-# Prefill gives up on an absent decode peer after this many seconds; the connector's
+# Prefill gives up on an absent decode peer after this many seconds. The connector's
 # decode wait follows it.
 BOOTSTRAP_TIMEOUT_S = 30
 VALUE_OPTIONS = {

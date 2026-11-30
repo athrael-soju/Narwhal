@@ -1,6 +1,8 @@
-"""A router whose lease renewal failed serves again once the lease store answers and still holds
-its epoch, and otherwise exits, for its supervisor to start it again as the standby; its
-/health tells its pod's readiness probe meanwhile."""
+"""A router whose lease renewal failed serves again once the store answers.
+
+It serves again only if it still holds its epoch. Otherwise it exits, and its supervisor starts it
+again as the standby. Meanwhile its /health tells its pod's readiness probe.
+"""
 
 from __future__ import annotations
 
@@ -21,8 +23,10 @@ from tests.fixtures import fleet
 
 
 class LostLease:
-    """A lease this router held: every renewal fails, and the store answers a read only after
-    `unreachable` reads."""
+    """A lease this router held, whose every renewal fails.
+
+    The store answers a read only after `unreachable` reads.
+    """
 
     holder = "router-0:4f2a"
     epoch = 3
@@ -60,8 +64,8 @@ class LostLease:
 
 class LeaseLostTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_fenced_router_waits_for_the_lease_store_then_asks_to_exit(self):
-        # A router fenced while its node was cut off kept answering 503 for ten minutes after
-        # the node came back, and the pair had no standby until someone deleted its pod.
+        # A router fenced while its node was cut off stops answering 503 once the node returns and
+        # the store answers. Otherwise the pair has no standby until someone deletes its pod.
         lease = LostLease(unreachable=3)
         router = types.SimpleNamespace(
             lease=lease,
@@ -128,8 +132,8 @@ class LeaseLostTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(stops, [standby.LEASE_LOST_EXIT])
 
     async def test_a_lease_file_whose_storage_returns_in_time_keeps_the_router_serving(self):
-        # A new primary fenced while its lease store stalled, then restarted although no
-        # other router had taken the lease, and clients met no router for seconds.
+        # A new primary that fences while its lease store stalls must not restart when no other
+        # router has taken the lease, or clients meet no router for seconds.
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         storage = Path(folder.name) / "lease"

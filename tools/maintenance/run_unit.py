@@ -1,9 +1,10 @@
 """Run the unit suite in parallel processes, each a shard of the test modules.
 
-unittest discovery lists the modules and counts their tests. The modules are split into shards of
-about equal weight, by the seconds `unit_weights.py` records for each, and each shard runs in its
-own `python -m unittest` process. The run fails when a shard fails, or when the shards ran fewer
-tests than discovery counted, as when a shard's process dies part way.
+unittest discovery lists the modules and counts their tests. The modules are split into
+shards of about equal weight, by the seconds `unit_weights.py` records for each. Each shard
+runs in its own `python -m unittest` process. The run fails when a shard fails. It also
+fails when the shards ran fewer tests than discovery counted, as when a shard's process dies
+part way.
 """
 
 from __future__ import annotations
@@ -31,8 +32,8 @@ MAX_JOBS = 4
 # A module that takes less than this in one process weighs DEFAULT_WEIGHT.
 WEIGH_FLOOR_S = 1.0
 
-# Lists each discovered module and its test count as JSON, in discovery order. A module that does
-# not import still counts its one failed test, so its shard reports the import error.
+# Lists each discovered module and its test count as JSON, in discovery order. A module that
+# does not import counts its one failed test, so its shard reports the import error.
 DISCOVER = """
 import json, sys, unittest
 from unittest import loader
@@ -116,8 +117,10 @@ def plan(
     weights: dict[str, float],
     default: float,
 ) -> list[Shard]:
-    """Split `modules` into at most `jobs` shards: heaviest module first, each to the lightest
-    shard. Each shard keeps its modules in discovery order."""
+    """Split `modules` into at most `jobs` shards, heaviest module first.
+
+    Each module goes to the lightest shard, and each shard keeps its modules in discovery order.
+    """
     order = {module: index for index, (module, _) in enumerate(modules)}
     counts = dict(modules)
     shards = [Shard([]) for _ in range(max(1, min(jobs, len(modules))))]
@@ -133,7 +136,7 @@ def plan(
 
 
 def summarize(output: str) -> Summary:
-    """The test count, time and outcome at the end of a `unittest` run's output."""
+    """Return the test count, time and outcome at the end of a `unittest` run's output."""
     summary = Summary()
     for line in output.splitlines():
         if ran := RAN.match(line):
@@ -148,7 +151,7 @@ def summarize(output: str) -> Summary:
 
 
 def status_line(ok: bool, counts: Counter[str]) -> str:
-    """unittest's last line, its counts in unittest's order."""
+    """Return unittest's last line, with its counts in unittest's order."""
     known = [name for name in ORDER if counts[name]]
     names = known + sorted(name for name in counts if name not in ORDER and counts[name])
     detail = ", ".join(f"{name}={counts[name]}" for name in names)
@@ -156,7 +159,7 @@ def status_line(ok: bool, counts: Counter[str]) -> str:
 
 
 def failures(output: str) -> str:
-    """The failure and error reports of a run's output, or its last lines when it has none."""
+    """Return the failure and error reports of a run, or its last lines when it has none."""
     lines = output.splitlines()
     start = next((i for i, line in enumerate(lines) if line.startswith("=" * 70)), None)
     if start is None:
@@ -222,14 +225,14 @@ def main(argv: list[str] | None = None) -> int:
         "--jobs",
         type=int,
         default=default_jobs(),
-        help="processes to run at once; the CPU count, at most 4, by default",
+        help="processes to run at once (default: the CPU count, at most 4)",
     )
     parser.add_argument("--start", default="tests", help="directory to discover tests in")
     parser.add_argument("--top", type=Path, default=ROOT, help="top-level directory of the tests")
     parser.add_argument(
         "--weigh",
         action="store_true",
-        help=f"also time each test and rewrite {WEIGHTS_FILE.name}; use --jobs 1 for "
+        help=f"also time each test and rewrite {WEIGHTS_FILE.name}. Use --jobs 1 for "
         "the seconds of one process",
     )
     args = parser.parse_args(argv)

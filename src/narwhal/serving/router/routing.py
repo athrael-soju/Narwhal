@@ -101,9 +101,9 @@ class NarwhalRouter:
         self.lease: RouterLease | None = None
         self.lease_epoch = 0
         self.lease_holder = ""
-        # Set while a renewal of the lease this process held failed. Once it can reach the lease
-        # store, the router serves again when the store still holds its epoch; otherwise only a
-        # new process may control the fleet, so it exits with `exit_status` and its supervisor
+        # Set while a renewal of the lease this process held failed. Once the router can reach the
+        # lease store, it serves again if the store still holds its epoch. Otherwise only a new
+        # process may control the fleet, so the router exits with `exit_status` and its supervisor
         # starts it again as the standby.
         self.lease_lost = False
         self.exit_status = 0
@@ -327,11 +327,9 @@ class NarwhalRouter:
         """Replace the snapshot and bring every per-engine table to its engine set.
 
         This is the only writer of membership in the router process. Callers that remove engines
-        hold `lifecycle.lock` or run with no await between their checks and the change, so no
-        lifecycle validation is in progress. A new member starts in its spec's role with no
-        resident work. A removed member's entries leave the monitor,
-        availability, drift, verifier, sizer, peer release, lifecycle, attested limits, launch
-        records, role changes and switch holds.
+        hold `lifecycle.lock` or run with no await between their checks and the change. A new member
+        starts in its spec's role with no resident work. A removed member's entries leave every
+        per-engine table.
         """
         current = self.membership
         if membership.generation <= current.generation:

@@ -178,7 +178,7 @@ def _sized_in_mib(spec: dict) -> bool:
 
 
 def _fraction(mib: int, total_mib: int) -> float:
-    """The smallest fraction of the GPU, to four places, that holds `mib`."""
+    """Return the smallest fraction of the GPU, to four places, that holds `mib`."""
     share = (Decimal(mib) / Decimal(total_mib)).quantize(Decimal("0.0001"), rounding=ROUND_CEILING)
     return float(min(share, Decimal(1)))
 
@@ -196,14 +196,14 @@ def _check_budgets(allocation: dict, count: int) -> None:
 
 
 def instance_gpus(value: dict) -> list[str]:
-    """The GPU UUIDs of an instance's engines: one shared GPU, or one GPU per engine."""
+    """Return the GPU UUIDs of an instance's engines: one shared GPU, or one GPU per engine."""
     return list(value["gpu_uuids"]) if "gpu_uuids" in value else [value["gpu_uuid"]]
 
 
 def _select_gpus(
     rows: list[dict[str, str]], gpu_uuid: str | None, gpu_uuids: list[str] | None, count: int
 ) -> list[dict[str, str]]:
-    """The discovered GPU of a shared instance, or the GPU of each engine in engine order."""
+    """Return the discovered GPU of a shared instance, or the GPU of each engine in engine order."""
     if gpu_uuids is None:
         selected = [row for row in rows if gpu_uuid is None or row["uuid"] == gpu_uuid]
         if len(selected) != 1:
@@ -263,9 +263,11 @@ def materialize(
     engine_memory_mib: int | None = None,
     device_memory_mib: int | None = None,
 ) -> Path:
-    """Check the host against the template and the settings, then write a fresh instance's
-    files into `output`, which may exist but holds no instance yet. `recorded` adds facts the
-    caller keeps with the instance to `instance.json`."""
+    """Check the host against the template and the settings, then write a fresh instance's files.
+
+    The files go into `output`, which may exist but holds no instance yet. `recorded` adds facts
+    the caller keeps with the instance to `instance.json`.
+    """
     output = output.expanduser().resolve()
     if (output / "instance.json").exists():
         raise ValueError(f"{output} already holds an instance")
@@ -373,7 +375,7 @@ def materialize(
     ports, used_ports = _port_layout(spec, count)
     if gpu_uuids is not None:
         _check_gpu_list(gpu_uuids, count)
-    # Engines on a shared GPU split its allowance; an engine on its own GPU has the allowance
+    # Engines on a shared GPU split its allowance. An engine on its own GPU has the allowance
     # of that GPU.
     per_gpu = count if gpu_uuids is None else 1
     sized = _sized_in_mib(spec)
@@ -417,7 +419,7 @@ def materialize(
         _check_budgets(needs, per_gpu)
     fraction = spec["allocation"]["gpu_memory_utilization"]
     allowance = spec["allocation"]["device_allowance"]
-    # A shared GPU holds the whole allowance; a GPU of its own holds one engine's fraction.
+    # A shared GPU holds the whole allowance. A GPU of its own holds the fraction of one engine.
     held = allowance if gpu_uuids is None else fraction
     for uuid, memory in memories.items():
         available = memory["total_mib"] - memory["used_mib"]
@@ -436,7 +438,7 @@ def materialize(
     engine.check_dev_files(spec["runtime"])
     address = _address(fabric_interface)
     _check_free_ports(used_ports, "127.0.0.1")
-    # Engines on one GPU form its shared_device group; engines on their own GPUs form none.
+    # Engines on one GPU form its shared_device group. Engines on their own GPUs form none.
     shared = (
         {
             "group": f"{socket.gethostname()}:{gpus[0]['uuid']}",

@@ -190,7 +190,7 @@ class ResidencyIndexTests(unittest.TestCase):
                 kv_cache_spec_sliding_window=5,
             ),
         )
-        # The window frees early blocks; a 5-token window needs one block before each end.
+        # The window frees early blocks. A 5-token window needs one block before each end.
         self.apply(index, 1, {"type": "BlockRemoved", "block_hashes": [1, 2], "group_idx": 1})
         self.assertEqual(index.cached_prefix_blocks(names), 6)
         self.apply(index, 2, {"type": "BlockRemoved", "block_hashes": [6], "group_idx": 1})

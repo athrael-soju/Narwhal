@@ -1,9 +1,10 @@
-"""Write the field tables of docs/deploy/NarwhalFleet.md from the `NarwhalFleet` schema, and
-the `.env` mapping table of docs/operate/04-Upgrade-and-Validate.md from `fleet_spec.MAPPING`.
+"""Write the NarwhalFleet field tables and the `.env` mapping table in the docs.
 
+The field tables of docs/deploy/NarwhalFleet.md come from the `NarwhalFleet` schema. The
+mapping table of docs/operate/04-Upgrade-and-Validate.md comes from `fleet_spec.MAPPING`.
 Run it after changing `SCHEMA` in `src/narwhal/deployment/fleet_resource.py` or the mapping in
 `src/narwhal/deployment/fleet_spec.py`. With `--check` it changes nothing and exits 1 when a
-page differs; the unit suite runs that check.
+page differs. The unit suite runs that check.
 """
 
 from __future__ import annotations
@@ -32,7 +33,7 @@ MAPPING_BEGIN = (
     "Edit the mapping, then run the tool. -->"
 )
 MAPPING_END = "<!-- End of the generated mapping table. -->"
-# The router fleet-file sections fleet-control overlays set, which were files, not variables.
+# The router fleet-file sections that fleet-control overlays set. They are files, not variables.
 OVERLAYS = (
     "Fleet-control overlays of the router fleet file's `controller`, `serving` and "
     "`recovery` sections",
@@ -58,7 +59,7 @@ def _type(node: Mapping[str, Any]) -> str:
 
 
 def _limits(node: Mapping[str, Any]) -> list[str]:
-    """The bounds, choices, default and CEL rules of one field, in words."""
+    """Return the bounds, choices, default and CEL rules of one field, in words."""
     found = []
     if "enum" in node:
         found.append("One of " + ", ".join(_code(item) for item in node["enum"]) + ".")
@@ -92,13 +93,13 @@ def _limits(node: Mapping[str, Any]) -> list[str]:
 def _properties(node: Mapping[str, Any]) -> Mapping[str, Any]:
     properties = node.get("properties") or {}
     if set(properties) == set(fleet_resource.TIMEOUT_STAGES):
-        # Every stage has the same field; one row stands for them all.
+        # Every stage has the same field. One row stands for them all.
         return {STAGE_KEY: properties[fleet_resource.TIMEOUT_STAGES[0]]}
     return properties
 
 
 def target(field: str) -> str:
-    """The target that reads `field`: SSH, Kubernetes, or both."""
+    """Return the target that reads `field`: SSH, Kubernetes, or both."""
     for path, name in fleet_resource.TARGET_ONLY.items():
         if field == path or field.startswith((path + ".", path + "[")):
             return name
@@ -158,7 +159,10 @@ def _rules(node: Mapping[str, Any]) -> str:
 
 
 def tables() -> str:
-    """The generated part of the page: the resource's rules, then the spec and status fields."""
+    """Return the generated part of the page: the resource's rules, then its fields.
+
+    The fields are the spec's and then the status's.
+    """
     schema = fleet_resource.SCHEMA
     spec = schema["properties"]["spec"]
     status = schema["properties"]["status"]
@@ -196,7 +200,7 @@ _FIELD = re.compile(
 
 
 def mapping() -> str:
-    """The table of each `.env` variable and the field that replaces it."""
+    """Return the table of each `.env` variable and the field that replaces it."""
     lines = ["| `.env` variable | Replaced by |", "| --- | --- |"]
     for row in fleet_spec.MAPPING:
         field = _FIELD.sub(r"`\1`", row.field.removeprefix("none: "))

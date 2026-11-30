@@ -1,17 +1,11 @@
 """A router lease held at `narwhal-witness`, for a router pair on SSH hosts without shared storage.
 
-The witness is the one place a claim is decided, and it compares no clock with another host's:
-
-- A holder is `valid` until its own monotonic time when it sent its last granted request, plus
-  `ttl_s - safety_margin_s`. Past that deadline it stops controlling the fleet whether or not the
-  witness answers. The witness counts the lease's TTL from when it granted that request, which is
-  later, so the holder stops first while the clocks' rates differ by less than the margin allows.
-- Another router takes the lease only through the witness, which grants a new holder only once
-  the old holder's lease has expired on the witness's own clock.
-- Every request is signed with the control token, which never crosses the network, and an
-  answer counts only once its signature proves the witness answered this very request.
-- A refusal, HTTP 409, is a lost or held lease. A request that gets no answer changes nothing
-  here: a claim raises `LeaseError`, and a renewal keeps the lease while its deadline holds.
+The witness alone decides a claim, and no clock is compared with another host's. A holder is `valid`
+until its own monotonic time at its last granted request, plus `ttl_s - safety_margin_s`. The
+witness counts the TTL from later, so the holder stops first. Every request is signed with the
+control token, and an answer counts only once its signature proves the witness answered that
+request. A refusal, HTTP 409, is a lost or held lease. A request with no answer changes nothing
+here. A claim raises `LeaseError`, and a renewal keeps the lease while its deadline holds.
 """
 
 from __future__ import annotations
@@ -43,7 +37,10 @@ log = logging.getLogger("narwhal.witness_lease")
 
 
 def check_url(url: str) -> str:
-    """The witness origin `url` names, without a trailing slash; raises `ValueError` otherwise."""
+    """Return the witness origin `url` names, without a trailing slash.
+
+    Raise `ValueError` for any other `url`.
+    """
     address = urlsplit(url)
     try:
         port = address.port
@@ -141,7 +138,10 @@ class WitnessLease:
         return self._owned and self._monotonic_clock() < self._valid_until
 
     def serving_delay(self) -> float:
-        """A granted claim is valid at once: the witness holds back a lease it cannot vouch for."""
+        """Return zero, since a granted claim is valid at once.
+
+        The witness holds back a lease it cannot vouch for.
+        """
         return 0.0
 
     # Requests.
@@ -303,7 +303,7 @@ class WitnessLease:
         return response.status_code, answer
 
     def _view(self, body: dict[str, Any]) -> dict[str, Any]:
-        """The lease fields of a witness answer, checked; records the epoch it names."""
+        """Return the lease fields of a witness answer, checked, and record the epoch it names."""
         epoch, holder = body.get("epoch"), body.get("holder")
         remaining, hold = body.get("remaining_s"), body.get("hold_s")
         if not isinstance(epoch, int) or isinstance(epoch, bool) or epoch < 0:

@@ -1,27 +1,14 @@
 """A router lease on a `coordination.k8s.io` Lease, for a router pair on Kubernetes.
 
-The fence follows client-go's leader election and never compares one host's clock with another's,
-or with the API server's:
+The fence never compares one host's clock with another's, or with the API server's. A holder is
+`valid` until its own monotonic time at its last successful write, plus `ttl_s - safety_margin_s`.
+Another router takes a held Lease only by an update conditional on a version it saw stay unchanged
+for a lease duration. It takes a release it watched at once. A Lease it creates, or a free one it
+never saw released, becomes valid one lease duration after the claim.
 
-- A holder is `valid` until its own monotonic time when it sent its last successful write, plus
-  `ttl_s - safety_margin_s`. Past that deadline it stops controlling the fleet whether or not the
-  API server answers.
-- Another router takes a held Lease only once it has seen one version of it, by uid and
-  resourceVersion, stay unchanged for a lease duration on its own monotonic clock, and only by
-  an update conditional on that version. Every write the holder lands is a new version, so the
-  holder's deadline passes at least `safety_margin_s` before such a takeover.
-- A release this router watched can be taken at once: the holder stopped controlling the fleet
-  before it sent the release. A release is the same Lease, held and then freed at the same
-  epoch, carrying the `RELEASED` annotation that names that holder and epoch. Any other free
-  Lease, such as one an operator patched free, may hide a live holder.
-- A Lease this router has to create, or a free Lease it never saw released, may hide a holder
-  this router never saw. Such a claim holds the Lease at once and becomes valid one lease
-  duration later.
-
-A `Conflict` or an `OutcomeUnknown` is never read as a lost or won Lease: the router reads the
-Lease again and checks `holderIdentity`, the epoch and the `renewTime` it wrote. `renewTime` and
-`acquireTime` carry this router's wall clock for people reading the Lease; no decision reads
-them.
+After a `Conflict` or an `OutcomeUnknown`, the router reads the Lease again and checks
+`holderIdentity`, the epoch and the `renewTime` it wrote. No decision reads `renewTime` or
+`acquireTime`.
 """
 
 from __future__ import annotations
@@ -55,8 +42,9 @@ RELEASED = f"{API_GROUP}/released-by"
 # `{"epoch": <leaseTransitions>, "engines": {<iid>: <why>}}`, for the fleet controller to
 # report. No router reads it, and a release removes it.
 HELD = f"{API_GROUP}/held-engines"
-# Recent renewTime stamps this process wrote, each with the time before which that write may
-# not serve, to recognise its own write after a lost reply without dropping its wait.
+# Recent renewTime stamps this process wrote, each with the time before which that write may not
+# serve. They let the process recognise its own write after a lost reply without dropping its
+# wait.
 STAMPS_KEPT = 32
 _NAME = re.compile(r"[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*")
 
@@ -101,8 +89,11 @@ def check_settings(name: str, ttl_s: float, safety_margin_s: float) -> None:
 
 
 def held_engines(lease: Mapping[str, Any] | None) -> dict[str, str]:
-    """The engines the Lease's holder keeps out of placement, by why, from its `HELD`
-    annotation. A free Lease, or a value another epoch wrote, holds none."""
+    """Return the engines the Lease's holder keeps out of placement, by why.
+
+    The engines come from the `HELD` annotation. A free Lease, or a value another epoch wrote, holds
+    none.
+    """
     meta = (lease or {}).get("metadata") or {}
     spec = (lease or {}).get("spec") or {}
     raw = (meta.get("annotations") or {}).get(HELD)
@@ -183,7 +174,7 @@ class KubernetesLease:
         *,
         safety_margin_s: float = DEFAULT_SAFETY_MARGIN_S,
     ) -> KubernetesLease:
-        """The Lease `name` in the pod's namespace, through its ServiceAccount token.
+        """Return the Lease `name` in the pod's namespace, through its ServiceAccount token.
 
         Each request waits half the renew deadline at most, and two seconds at most.
         """
@@ -227,7 +218,7 @@ class KubernetesLease:
             return LeaseRecord(seen.epoch, seen.holder, expires, observed)
 
     def _get(self) -> tuple[dict[str, Any], _Seen] | None:
-        """The Lease and the version of it this router has seen, or None when it is absent."""
+        """Return the Lease and the version this router has seen, or None when it is absent."""
         try:
             lease = self._client.get(k.LEASE, self.name)
         except (k.KubernetesError, ValueError) as exc:
@@ -299,11 +290,11 @@ class KubernetesLease:
             and seen.holder
             and now - seen.at < seen.duration_s + self.safety_margin_s
         ):
-            # A live peer on a longer --lease-ttl would let this router's created Lease serve
-            # inside the peer's deadline after a deletion. Refuse to take part while it may
-            # renew. Once the Lease has stood unchanged for its own duration and the margin,
-            # its holder fenced on its own longer deadline, so a router started again with a
-            # shorter --lease-ttl takes it below, and nobody need delete it.
+            # A live peer on a longer --lease-ttl would let a Lease this router created serve
+            # inside the peer's deadline after a deletion. Refuse to take part while the peer may
+            # renew. Once the Lease has stood unchanged for its own duration and the margin, its
+            # holder has fenced on its own longer deadline. A router started again with a shorter
+            # --lease-ttl then takes the Lease below, and nobody needs to delete it.
             raise LeaseError(
                 f"Lease {self.name} lasts {seen.duration_s:g}s, longer than this router's "
                 f"--lease-ttl {self.ttl_s:g}; run both routers with the same --lease-ttl"
@@ -380,9 +371,9 @@ class KubernetesLease:
     def renew(self) -> bool:
         """Keep the Lease, and return whether this router still holds it.
 
-        A failed write that leaves the Lease this router's, such as an unavailable API server,
-        returns True while the renew deadline lasts. The deadline moves only with a write that
-        landed, counted from when it was sent.
+        A write can fail and leave the Lease this router's, for example when the API server is
+        unavailable. The method then returns True while the renew deadline lasts. The deadline
+        moves only with a write that landed, counted from when the router sent it.
         """
         with self._lock:
             if not self._live():
@@ -509,7 +500,7 @@ class KubernetesLease:
         return None
 
     def _reread(self) -> dict[str, Any] | None:
-        """The Lease, or None when it cannot be read or is absent."""
+        """Return the Lease, or None when it cannot be read or is absent."""
         try:
             found = self._get()
         except LeaseError as exc:
@@ -540,7 +531,7 @@ class KubernetesLease:
         return False
 
     def _next_stamp(self, not_before: float = -math.inf) -> str:
-        """A MicroTime after every one this router wrote, so each write is a new version."""
+        """Return a MicroTime after every one this router wrote, so each write is a new version."""
         self._stamp_us = max(int(self._wall_clock() * 1_000_000), self._stamp_us + 1)
         stamp = _micro_time(self._stamp_us)
         # Recorded before the write is sent: a write whose reply is lost keeps its wait.

@@ -42,8 +42,8 @@ PASSWORD = "synthetic-management-secret"
 def askpass_answer(helper):
     """Return what the askpass helper answers, read without starting a process.
 
-    The tests that patch `subprocess` cannot run the helper; the tests with a fake `ssh` on
-    PATH run it. The helper reads the password from a FIFO, never from a file.
+    The tests that patch `subprocess` cannot run the helper. The tests with a fake `ssh` on PATH run
+    it. The helper reads the password from a FIFO, never from a file.
     """
     channel = Path(shlex.split(Path(helper).read_text().splitlines()[1])[-1])
     assert stat.S_ISFIFO(channel.stat().st_mode), f"{channel} is not a FIFO"
@@ -54,9 +54,9 @@ def askpass_answer(helper):
         os.close(pipe)
 
 
-# Stands in for `ssh` and the host's sshd: it runs the command string in a session of its own
-# with bash as the login shell, which runs a lone command in place of itself as sshd's login
-# shells do, and exits with 255 when a signal ended that shell, as OpenSSH does.
+# Stands in for `ssh` and the host's sshd. It runs the command string in a session of its own, with
+# bash as the login shell. Like sshd's login shells, bash runs a lone command in place of itself. It
+# exits with 255 when a signal ended that shell, as OpenSSH does.
 SSHD_LIKE = """#!/usr/bin/env python3
 import os, subprocess, sys
 helper = os.environ.get("SSH_ASKPASS")
@@ -417,7 +417,7 @@ class SshTests(unittest.TestCase):
         return patch.dict(os.environ, {"PATH": f"{tools}:{os.environ['PATH']}", "HOME": str(home)})
 
     def interrupt_when(self, *paths):
-        """Send this process SIGINT once every path in `paths` exists; return when it was sent."""
+        """Send this process SIGINT once every path in `paths` exists. Return when it was sent."""
         sent = []
 
         def interrupt():
@@ -449,8 +449,8 @@ class SshTests(unittest.TestCase):
         self.assert_private_logs()
 
     def test_another_thread_interrupts_a_command_and_it_is_stopped_on_the_host(self):
-        # A concurrent stage's instance runs in a worker thread, which Ctrl+C never reaches;
-        # the main thread interrupts its commands through their Interruption instead.
+        # A concurrent stage's instance runs in a worker thread, which Ctrl+C never reaches. The
+        # main thread interrupts its commands through their Interruption instead.
         children = self.root / "children"
         script = f"sleep 30 & echo $! > {shlex.quote(str(children))}; wait"
         interruption = hosts.Interruption()
@@ -540,8 +540,8 @@ class SshTests(unittest.TestCase):
         return len(self.attempts.read_text().splitlines())
 
     def test_a_connection_dropped_before_the_command_started_is_retried(self):
-        # sshd drops a connection past its MaxStartups before the command runs, so nothing ran
-        # on the host and the command is safe to send again, with its input and its password.
+        # sshd drops a connection past its MaxStartups before the command runs. Nothing ran on the
+        # host, so the command is safe to send again, with its input and its password.
         ran, payload = self.root / "ran", self.root / "payload"
         payload.write_bytes(b"synthetic-role-file")
         with self.dropping_ssh(2), patch.object(hosts, "CONNECT_RETRY_S", (0.01, 0.01, 0.01, 0.01)):
@@ -731,9 +731,9 @@ class SshTests(unittest.TestCase):
         return max(counts)
 
     def test_connections_that_log_in_share_the_startup_limit_across_threads(self):
-        # sshd drops connections past its MaxStartups, which counts the ones still logging in,
-        # so the commands of every thread, such as stage instances and their live checks, have
-        # at most the limit of them at once.
+        # sshd drops connections past its MaxStartups, which counts the connections still logging
+        # in. So the commands of every thread, such as stage instances and their live checks, have
+        # at most that many logging in at once.
         self.assertEqual((hosts.SSH_STARTUPS, hosts.STARTUPS, hosts._startups.slots), (10, 8, 8))
         hosts.limit_startups(2)
         self.addCleanup(hosts.limit_startups, hosts.STARTUPS)
@@ -819,7 +819,7 @@ class SshTests(unittest.TestCase):
 
     def test_an_interrupt_after_the_client_exited_stays_an_interrupt(self):
         # Ctrl+C can land after `ssh` exited and was reaped, so its process group is gone and
-        # killing it raises ESRCH; the interrupt must still reach the caller.
+        # killing it raises ESRCH. The interrupt must still reach the caller.
         class Exited:
             pid = 4242
             returncode = 0
@@ -875,8 +875,8 @@ class SshTests(unittest.TestCase):
         return patch.dict(os.environ, {"PATH": f"{tools}:{os.environ['PATH']}"})
 
     def test_a_host_command_keeps_the_default_sigint_and_sigquit(self):
-        # A background job of a shell without job control ignores SIGINT and SIGQUIT, and a
-        # `timeout` that sets no handlers of its own passes that on to the script.
+        # A background job of a shell without job control ignores SIGINT and SIGQUIT. A `timeout`
+        # that sets no handlers of its own passes that on to the script.
         script = "awk '/^SigIgn:/ { print $2 }' /proc/$$/status"
         for tools in ("host", "child-only"):
             with (
@@ -962,8 +962,8 @@ class SshTests(unittest.TestCase):
         self.assertIn("the parent of the command is not its timeout", log)
 
     def test_a_recorded_process_id_with_a_leading_zero_kills_no_group(self):
-        # dash reads `kill -- -01` as `kill -- -1`. The fake `timeout` records 01 and reports a
-        # time limit; a shell function stands in for `kill`, so nothing is signalled.
+        # dash reads `kill -- -01` as `kill -- -1`. The fake `timeout` records 01 and reports a time
+        # limit. A shell function stands in for `kill`, so nothing is signalled.
         tools = self.root / "zero-timeout"
         tools.mkdir()
         (tools / "timeout").write_text(
@@ -1124,9 +1124,12 @@ class SshTests(unittest.TestCase):
         self.assert_private_logs()
 
     def listening_ssh(self, record: Path, listen_for: float = 60):
-        """A fake `ssh` that listens on each -L socket for `listen_for` seconds, as OpenSSH
-        does once it has logged in, and writes its process ID and forwards to `record`. `ssh`
-        gets no other environment, so the script names the interpreter and the record itself."""
+        """Return a fake `ssh` that listens on each -L socket for `listen_for` seconds.
+
+        OpenSSH listens once it has logged in, and so does the fake. It writes its process ID and
+        forwards to `record`. `ssh` gets no other environment, so the script names the interpreter
+        and the record itself.
+        """
         listener = self.root / "listener.py"
         listener.write_text(LISTENER)
         python, script = shlex.quote(sys.executable), shlex.quote(str(listener))

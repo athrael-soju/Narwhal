@@ -288,9 +288,11 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
 
 @contextmanager
 def local_router(unix_socket: Path | None = None, *, serving_only: bool = False):
-    """Serve a fake router on loopback, or on `unix_socket`, and yield its base URL and the
-    streamed prompts. With `serving_only` it answers as the load balancer does, 404 on every
-    route but `balancer.SERVING_ROUTES`."""
+    """Serve a fake router on loopback, or on `unix_socket`, and yield its base URL and prompts.
+
+    The prompts are the ones streamed. With `serving_only` it answers as the load balancer does,
+    404 on every route but `balancer.SERVING_ROUTES`.
+    """
     prompts = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -380,7 +382,7 @@ class AccountingTests(unittest.TestCase):
         self.assertEqual(manifest["settings"]["state_socket"], str(router))
 
     def test_cli_offers_through_the_load_balancer_and_drains_at_the_holder_over_tcp(self):
-        # The load balancer answers /narwhal/state with 404; the lease holder answers it.
+        # The load balancer answers /narwhal/state with 404. The lease holder answers it.
         with local_router() as (holder, _):
             manifest = self.prepare_and_run(serving_only=True, state_base=holder)
         self.assertEqual(manifest["settings"]["state_base"], holder)
@@ -543,7 +545,7 @@ class AccountingTests(unittest.TestCase):
 
 
 class SharedPrefixWorkloadTests(unittest.TestCase):
-    """Repeated-prefix prompts share family prefixes; cold controls share none."""
+    """Repeated-prefix prompts share family prefixes. Cold controls share none."""
 
     def workload(self, families):
         return {

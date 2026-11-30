@@ -1,32 +1,17 @@
-"""The workstation side of `narwhal deploy --target kubernetes`: it applies the namespace's
-`NarwhalFleet` the operator's fleet file holds, follows the fleet controller's status and
-copies the controller's evidence into the workstation's run directory.
+"""The workstation side of `narwhal deploy --target kubernetes`.
 
-The fleet is the only thing the workstation writes. `prepare` sets the file's `spec.until` and
-keeps the rest as written, `spec.ssh` included, which the controller ignores.
-`Session.apply` applies the fleet server-side as the field manager `narwhal-cli`, never
-forcing a conflict. A fleet whose `spec` another manager owns, such as Helm, Argo CD or Flux,
-is followed and never written, so the workstation never takes a field from a GitOps tool.
+The module applies the operator's `NarwhalFleet`, follows the controller's status and copies its
+evidence into the run directory. `Session.apply` applies the fleet server-side as the field manager
+`narwhal-cli` and never forces a conflict, so a fleet whose `spec` Helm, Argo CD or Flux owns is
+followed and never written.
 
-The run directory stays the workstation's, with the owner and mode checks of an SSH run's. It
-names the fleet it follows in `kubernetes-fleet.json` and mirrors the controller's run
-directory: its `run.json` and every finished attempt's evidence. The mirror arrives through
-export Jobs, never exec, and the workstation never creates one: it sets the fleet's
-`<GROUP>/export-request` annotation, the fleet controller makes the Job from its own image and
-names it in `status.exports`, then reads the pod's log and adds the pod and the log's SHA-256
-there; the workstation imports the pod's log only when it has that digest. `kubernetes_export`
-describes the Job, which mounts only the run record and the attempt directories asked for,
-read-only, so the salt that keys the record's digests and the key check's salt and HMACs
-never reach an export pod. `kubernetes_target.gate_files` checks the files against the log's
-manifest, so a truncated or altered log writes nothing, and an exported file never replaces
-evidence the run directory already holds. `kubernetes-export.json` keeps which attempts the
-run directory holds whole.
+The run directory names the fleet it follows in `kubernetes-fleet.json` and mirrors the controller's
+run directory through export Jobs, which `kubernetes_export` describes. The workstation imports an
+export only when the pod's log has the digest the controller names. `kubernetes-export.json` records
+which attempts the run directory holds whole.
 
-The workstation's identity needs the chart's fleet-editor Role, of which it uses get, create,
-patch and delete on `narwhalfleets` (`FLEET_RULES`), and `WORKSTATION_RULES`: get on pods, to
-check the export Job's pod the controller names and for the live checks of `plan` and
-`status`, and get on `pods/log`, to read the export. It needs no verb on Jobs, Secrets, RBAC
-or `pods/exec`, so it cannot start a pod of its own.
+The workstation's identity needs `FLEET_RULES` and `WORKSTATION_RULES`: get on pods and `pods/log`.
+It needs no verb on Jobs, Secrets, RBAC or `pods/exec`.
 """
 
 from __future__ import annotations
@@ -104,13 +89,13 @@ NEVER_EXPORTED = (
 # Where the controller keeps a fleet's run directory on the state volume.
 RUNS = "runs"
 DEFAULT_STATE_CLAIM = "narwhal-state"
-# The engines' ServiceAccount the chart names `<release>-engine`; inputs() checks only its
+# The engines' ServiceAccount, which the chart names `<release>-engine`. inputs() checks only its
 # form, and no fleet holds it.
 _ENGINE_ACCOUNT = "narwhal-engine"
 # The controller's own image, which the chart pins; inputs() checks only its form.
 _NARWHAL_IMAGE = "narwhal@sha256:" + "0" * 64
 _HOST_IMAGE = "narwhal-host@sha256:" + "0" * 64
-# The chart's engine image, which a fleet that names none runs; the controller refuses the fleet
+# The chart's engine image, which a fleet that names none runs. The controller refuses the fleet
 # when the chart names none for its backend.
 _ENGINE_IMAGE = "engine@sha256:" + "0" * 64
 _PLACEHOLDER_UID = "00000000-0000-4000-8000-000000000000"
@@ -119,7 +104,7 @@ _PLACEHOLDER_UID = "00000000-0000-4000-8000-000000000000"
 EXPORT_LOG_BYTES = kubernetes_export.EXPORT_LOG_BYTES
 EXPORT_RESERVE = kubernetes_export.EXPORT_RESERVE
 EXPORT_SECONDS = kubernetes_export.EXPORT_SECONDS
-# Export Jobs one export asks for at most; the next export carries on.
+# The most export Jobs one export asks for. The next export carries on.
 EXPORT_ROUNDS = 32
 SUMMARY = kubernetes_export.SUMMARY
 TEMPORARY = kubernetes_export.TEMPORARY
@@ -130,8 +115,8 @@ EXPORT_FILE = "kubernetes-export.json"
 _sleep: Callable[[float], None] = time.sleep
 _clock: Callable[[], float] = time.monotonic
 POLL_SECONDS = 5.0
-# How long following a fleet waits out an API server it cannot reach, between two reads that
-# answer: the controller carries on meanwhile, so one failed read ends no follow.
+# How long following a fleet waits out an API server it cannot reach, between two reads that answer.
+# The controller carries on meanwhile, so one failed read ends no follow.
 UNREACHABLE_SECONDS = 300.0
 JOB_POLL_SECONDS = 1.0
 FOLLOW_SECONDS = 24 * 3600
@@ -196,8 +181,10 @@ class Workstation(Cluster, Protocol):
 
 
 class KubectlWorkstation(KubectlCluster):
-    """`KubectlCluster` as the workstation's field manager: its fleet applies never force a
-    conflict, and every fleet it reads keeps its `managedFields`."""
+    """A `KubectlCluster` as the workstation's field manager.
+
+    Its fleet applies never force a conflict, and every fleet it reads keeps its `managedFields`.
+    """
 
     def _call(
         self, argv: list[str], data: bytes | None, timeout: float, *, write: bool
@@ -238,7 +225,7 @@ class KubectlWorkstation(KubectlCluster):
         raise target._kubectl_error(argv, result.returncode, cause, log, write=write)
 
     def log(self, pod: str, container: str) -> bytes:
-        """The container's log byte for byte, as the export's digest needs it."""
+        """Return the container's log byte for byte, as the export's digest needs it."""
         context = ["--context", self.context] if self.context else []
         argv = [self.kubectl_path, "logs", *context, "--namespace", self.namespace]
         argv += [f"pod/{pod}", "--container", container, f"--limit-bytes={target.LOG_BYTES + 1}"]
@@ -320,8 +307,10 @@ _FLEET_UID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 
 
 def _reuse_from(spec: dict[str, Any], uid: str) -> list[str]:
-    """Set `--reuse-from`'s earlier fleet UID as `spec.reuseFrom`, or name why not: a UID that
-    is malformed, or one that differs from the UID the fleet file already names."""
+    """Set `--reuse-from`'s earlier fleet UID as `spec.reuseFrom`, or name why not.
+
+    A UID is refused when it is malformed or differs from the UID the fleet file already names.
+    """
     if not re.fullmatch(_FLEET_UID, uid):
         return [
             f"--reuse-from {uid}: with --target kubernetes, name an earlier fleet's UID from "
@@ -340,10 +329,12 @@ def prepare(
     until: str | None = None,
     reuse_from: str | None = None,
 ) -> Built:
-    """The fleet `run` applies: the fleet file's document as written, with `spec.until` from
-    `--until`, `spec.reuseFrom` from `--reuse-from` and `spec.stopped` false, as `run` starts
-    the fleet. Raises `InputError` naming each problem `kubernetes_target.inputs()` finds in
-    what the controller would read."""
+    """Return the fleet `run` applies.
+
+    It is the fleet file's document as written, with `spec.until` from `--until`, `spec.reuseFrom`
+    from `--reuse-from` and `spec.stopped` false. Raise `InputError` naming each problem that
+    `kubernetes_target.inputs()` finds in what the controller would read.
+    """
     problems: list[str] = []
     if until is not None and until not in STAGES:
         problems.append(f"--until {until}: the Kubernetes stage graph has no stage {until}")
@@ -363,8 +354,11 @@ def prepare(
 
 
 def permissive(fleets: Sequence[Mapping[str, Any]]) -> VolumePolicy:
-    """A volume policy that admits the model volumes of `fleets`: the cluster admin's own
-    allow-lists stay with the controller, which refuses a fleet outside them."""
+    """Return a volume policy that admits the model volumes of `fleets`.
+
+    The cluster admin's own allow-lists stay with the controller, which refuses a fleet outside
+    them.
+    """
     prefixes, servers, drivers, exports = [], [], [], []
     for fleet in fleets:
         source = ((fleet.get("spec") or {}).get("engines") or {}).get("modelVolume") or {}
@@ -388,8 +382,10 @@ def permissive(fleets: Sequence[Mapping[str, Any]]) -> VolumePolicy:
 def fleet_env(
     fleet: Mapping[str, Any], env: Mapping[str, str], policy: VolumePolicy
 ) -> dict[str, str]:
-    """The variables the controller reads from `fleet`, as `settings_env` gives them, with the
-    workstation's state claim and stand-ins for the controller's other settings."""
+    """Return the variables the controller reads from `fleet`, as `settings_env` gives them.
+
+    They include the workstation's state claim and stand-ins for the controller's other settings.
+    """
     stored = {
         **dict(fleet),
         "metadata": {
@@ -410,8 +406,11 @@ def fleet_env(
 
 
 def _derived_problems(fleet: Mapping[str, Any], env: Mapping[str, str]) -> list[str]:
-    """What `kubernetes_target.inputs()` refuses in the fleet the controller would read, and
-    the engine addresses the workstation sets that the fleet would serve elsewhere."""
+    """Return what `kubernetes_target.inputs()` refuses in the fleet the controller would read.
+
+    The result also names the engine addresses the workstation sets that the fleet would serve
+    elsewhere.
+    """
     problems: list[str] = []
     try:
         derived = fleet_env(fleet, env, permissive([fleet]))
@@ -435,8 +434,11 @@ def _derived_problems(fleet: Mapping[str, Any], env: Mapping[str, str]) -> list[
 
 
 def spec_managers(fleet: Mapping[str, Any] | None) -> list[str]:
-    """The field managers other than `narwhal-cli`'s apply that own a field of the fleet's
-    `spec`, such as Helm, Argo CD or Flux. The controller's status writes own no spec field."""
+    """Return the other field managers that own a field of the fleet's `spec`.
+
+    `narwhal-cli`'s apply is not counted. Such managers are Helm, Argo CD or Flux. The controller's
+    status writes own no spec field.
+    """
     found = []
     for entry in ((fleet or {}).get("metadata") or {}).get("managedFields") or []:
         if entry.get("subresource"):
@@ -453,7 +455,7 @@ def spec_managers(fleet: Mapping[str, Any] | None) -> list[str]:
 
 
 def conflicts(error: KubernetesError) -> list[tuple[str, str]]:
-    """The managers and fields an apply's conflict names, as the API server reports them."""
+    """Return the managers and fields an apply's conflict names, as the API server reports them."""
     return [(manager, path) for manager, path in _CONFLICT.findall(error.message)]
 
 
@@ -466,7 +468,7 @@ def conditions(fleet: Mapping[str, Any] | None) -> dict[str, dict[str, Any]]:
 
 
 def summary(fleet: Mapping[str, Any]) -> dict[str, Any]:
-    """The fleet's identity and kstatus conditions, as the command results report them."""
+    """Return the fleet's identity and kstatus conditions, as the command results report them."""
     metadata = fleet.get("metadata") or {}
     status = fleet.get("status") or {}
     found = conditions(fleet)
@@ -542,8 +544,11 @@ class Session:
         announce: Callable[[str], None] | None = None,
         logs: Path | None = None,
     ) -> None:
-        """`logs` holds each kubectl call's log. By default each command logs to its own
-        directory under `kubectl/` of the run directory, named by when it started."""
+        """Create a session whose `logs` holds each kubectl call's log.
+
+        By default each command logs to its own directory under `kubectl/` of the run directory,
+        named by when it started.
+        """
         self.directory = directory
         self.env = dict(env)
         if logs is None:
@@ -557,7 +562,7 @@ class Session:
     # The run directory.
 
     def binding(self) -> dict[str, Any] | None:
-        """The fleet the run directory follows, or None for a directory that follows none."""
+        """Return the fleet the run directory follows, or None for a directory that follows none."""
         path = self.directory / FLEET_FILE
         if not path.is_file():
             return None
@@ -612,8 +617,10 @@ class Session:
         return self.ws.get(FLEET, NAME)
 
     def apply(self, fleet: Mapping[str, Any], *, dry_run: bool = False) -> dict[str, Any]:
-        """Apply the fleet as `narwhal-cli`, or raise `FleetConflict` naming the fields
-        another manager owns."""
+        """Apply the fleet as `narwhal-cli`.
+
+        Raise `FleetConflict` naming the fields another manager owns.
+        """
         try:
             return self.ws.apply_fleet(fleet, dry_run=dry_run)
         except Conflict as error:
@@ -628,8 +635,11 @@ class Session:
             ) from None
 
     def retry(self, live: Mapping[str, Any]) -> str | None:
-        """Ask the controller to run a fleet stalled on a failed stage again, by a new
-        `requested-at` value; return when the stall began, to tell it from the next one."""
+        """Ask the controller to run again a fleet stalled on a failed stage.
+
+        The request is a new `requested-at` value. Return when the stall began, to tell it from the
+        next one.
+        """
         stall = conditions(live).get(STALLED) or {}
         if stall.get("status") != "True" or stall.get("reason") != STAGE_FAILED:
             return None
@@ -660,13 +670,14 @@ class Session:
         timeout_s: float,
         stale_stall: str | None = None,
     ) -> Followed:
-        """Follow the fleet's status until it is ready, stalled, stopped with `stopped`, gone,
-        or `timeout_s` passes. Each stage's progress is printed as it changes, and the
-        evidence is exported each time a stage instance passes. A failed stage's stall whose
-        transition time is `stale_stall` began before a retry, and is waited out.
+        """Follow the fleet's status until it ends or `timeout_s` passes.
 
-        A read the API server does not answer is tried again for up to UNREACHABLE_SECONDS,
-        and within `timeout_s`; past that the error is raised."""
+        It ends when the fleet is ready, stalled, stopped with `stopped`, or gone. The workstation
+        prints each stage's progress and exports the evidence each time a stage instance passes. It
+        waits out the stall whose transition time is `stale_stall`, which began before a retry. A
+        read the API server does not answer is tried again for up to UNREACHABLE_SECONDS, within
+        `timeout_s`. Past that, the error is raised.
+        """
         deadline = self.clock() + timeout_s
         shown: dict[str, tuple[Any, ...]] = {}
         exported: tuple[Any, ...] | None = None
@@ -754,9 +765,11 @@ class Session:
         deadline_s: float | None,
         timeout_s: float,
     ) -> tuple[kubernetes_fleet.Request, dict[str, Any]]:
-        """Ask the controller to run one fleet request and return it with its result
-        document. While another request of the fleet runs, ask again under a new nonce, until
-        `timeout_s` passes."""
+        """Ask the controller to run one fleet request and return it with its result document.
+
+        While another request of the fleet runs, ask again under a new nonce, until `timeout_s`
+        passes.
+        """
         deadline = self.clock() + timeout_s
         while True:
             request = kubernetes_fleet.Request(uuid.uuid4().hex, verb, tuple(engines), deadline_s)
@@ -781,8 +794,10 @@ class Session:
         return request, document
 
     def _fleet_answer(self, nonce: str, deadline: float) -> dict[str, Any]:
-        """The controller's answer to fleet request `nonce` once it holds a result or an
-        error."""
+        """Return the controller's answer to fleet request `nonce`.
+
+        The answer is returned once it holds a result or an error.
+        """
         while True:
             live = self.live()
             if live is None:
@@ -801,7 +816,7 @@ class Session:
     # Evidence.
 
     def held(self, uid: str) -> dict[str, list[int]]:
-        """The attempts the run directory holds whole, by stage instance directory."""
+        """Return the attempts the run directory holds whole, by stage instance directory."""
         path = self.directory / EXPORT_FILE
         if not path.is_file():
             return {}
@@ -824,8 +839,10 @@ class Session:
         os.replace(pending, path)
 
     def export(self) -> Exported:
-        """Bring the controller's run record and every finished attempt the run directory
-        lacks, one export Job at a time, each within `EXPORT_LOG_BYTES`."""
+        """Bring the controller's run record and every finished attempt the run directory lacks.
+
+        Each export Job copies up to `EXPORT_LOG_BYTES`, and one runs at a time.
+        """
         check_directory(self.directory)
         live = self.live()
         if live is None:
@@ -867,9 +884,11 @@ class Session:
     def _export_round(
         self, request: kubernetes_export.Request
     ) -> tuple[dict[str, bytes], dict[str, Any]]:
-        """Ask the controller for one export Job and read what its pod printed. While another
-        export Job of the fleet runs, ask again under a new nonce, for as long as one export
-        Job may run."""
+        """Ask the controller for one export Job and read what its pod printed.
+
+        While another export Job of the fleet runs, ask again under a new nonce, for as long as one
+        export Job may run.
+        """
         deadline = self.clock() + EXPORT_SECONDS + 2 * target.GRACE_SECONDS
         while True:
             try:
@@ -920,8 +939,10 @@ class Session:
         return files, report
 
     def _answer(self, nonce: str) -> dict[str, Any]:
-        """The controller's answer to the export request `nonce`, from the fleet's status,
-        once it names the pod that ran the Job and its log's digest."""
+        """Return the controller's answer to the export request `nonce`, from the fleet's status.
+
+        The answer is returned once it names the pod that ran the Job and its log's digest.
+        """
         deadline = self.clock() + EXPORT_SECONDS + 2 * target.GRACE_SECONDS
         while True:
             live = self.live()
@@ -943,9 +964,11 @@ class Session:
             self.sleep(JOB_POLL_SECONDS)
 
     def _job_log(self, answer: Mapping[str, Any]) -> bytes:
-        """The log of the pod the controller read, when it is the log the controller read:
-        a pod the Job of the answer's UID controls, whose log has the answer's SHA-256 and
-        size. The workstation reads no Job."""
+        """Return the log of the pod the controller read, when it is the log the controller read.
+
+        The pod is one the Job of the answer's UID controls, and its log has the answer's SHA-256
+        and size. The workstation reads no Job.
+        """
         name, pod_name = str(answer["job"]), str(answer["pod"])
         pod = self.ws.get(POD, pod_name) or {}
         metadata = pod.get("metadata") or {}
@@ -970,9 +993,11 @@ class Session:
         return log
 
     def _write(self, files: Mapping[str, bytes]) -> None:
-        """Write the exported files into the run directory, each private and whole, the run
-        record last, so it never names evidence the directory lacks. Only the run record is
-        ever replaced: evidence the directory holds stays as it was copied."""
+        """Write the exported files into the run directory, each private and whole.
+
+        The run record goes last, so it never names evidence the directory lacks. Only the run
+        record is ever replaced: evidence the directory holds stays as it was copied.
+        """
         check_directory(self.directory)
         for name in files:
             if not exportable(name):
@@ -1005,8 +1030,10 @@ class Session:
     # The controller's record, as the workstation reads it.
 
     def deployment(self, fleet: Mapping[str, Any]) -> KubernetesDeployment:
-        """A dry deployment of the mirrored record, which reads the cluster and starts no Job,
-        for the live checks of `plan` and `status`."""
+        """Return a dry deployment of the mirrored record, for the live checks.
+
+        It reads the cluster and starts no Job.
+        """
         env = fleet_env(fleet, self.env, permissive([fleet]))
         for name in (target.CONTEXT, target.KUBECTL):
             if self.env.get(name):
@@ -1023,12 +1050,12 @@ class Session:
     def plan(
         self, fleet: Mapping[str, Any], live: Mapping[str, Any] | None, *, until: str
     ) -> tuple[list[Decision], list[str]]:
-        """What `run` would have the controller run for `fleet`, decided from the inputs that
-        change against the live fleet and from the mirrored run record.
+        """Return what `run` would have the controller run for `fleet`.
 
-        The controller keys its record's digests under a salt that stays in the cluster, so
-        the workstation compares the two fleets' inputs itself: each changed input reruns the
-        stages the graph names for it, and every stage instance that has not passed runs.
+        The result is decided from the inputs that change against the live fleet and from the
+        mirrored run record. The controller keys its record's digests under a salt that stays in the
+        cluster, so the workstation compares the two fleets' inputs itself: each changed input
+        reruns the stages the graph names for it, and every stage instance that has not passed runs.
         """
         order = STAGES[: STAGES.index(until) + 1]
         record = None
@@ -1111,7 +1138,10 @@ def _stored(fleet: Mapping[str, Any], live: Mapping[str, Any] | None) -> dict[st
 
 
 def failure_of(directory: Path) -> tuple[str, dict[str, Any]] | None:
-    """The first failed or timed-out stage instance of the mirrored record, with its entry."""
+    """Return the first failed or timed-out stage instance of the mirrored record.
+
+    The result includes its entry.
+    """
     if not (directory / run_record.RECORD).is_file():
         return None
     record = run_record.read(directory)
@@ -1122,9 +1152,11 @@ def failure_of(directory: Path) -> tuple[str, dict[str, Any]] | None:
 
 
 def exportable(name: str) -> bool:
-    """Whether an export may write `name`: a run-relative file of plain parts, none of the
-    workstation's own files or the controller's secrets, compared without case, since a
-    workstation's file system may ignore it."""
+    """Return whether an export may write `name`.
+
+    The name must be a run-relative file of plain parts, none of the workstation's own files or the
+    controller's secrets, compared without case since a workstation's file system may ignore it.
+    """
     if not kubernetes_export.safe_path(name):
         return False
     parts = name.split("/")
@@ -1144,8 +1176,11 @@ def input_stall(stall: Mapping[str, Any]) -> bool:
 
 
 def stall_result(stall: Mapping[str, Any], failed: Any) -> tuple[str, str, int]:
-    """The command result of a stalled fleet: a stage's rejected check is a failed gate, a
-    refused input an invalid one, and anything else an error."""
+    """Return the command result of a stalled fleet.
+
+    A stage's rejected check is a failed gate, a refused input an invalid one, and anything else an
+    error.
+    """
     reason = str(stall.get("reason") or "")
     if input_stall(stall):
         return "invalid_input", "invalid_input", 2
@@ -1160,7 +1195,9 @@ def stall_result(stall: Mapping[str, Any], failed: Any) -> tuple[str, str, int]:
 
 @contextlib.contextmanager
 def locked(directory: Path) -> Iterator[None]:
-    """The run directory's lock, which keeps two workstation commands from writing the mirror
-    at once."""
+    """Return the run directory's lock.
+
+    It keeps two workstation commands from writing the mirror at once.
+    """
     with run_record.locked(directory):
         yield

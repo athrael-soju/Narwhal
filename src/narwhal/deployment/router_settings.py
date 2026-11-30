@@ -1,11 +1,11 @@
-"""The router settings a `NarwhalFleet` sets: `spec.controller`, `spec.serving` and
-`spec.recovery`, the fleet-file sections fleet control's configuration overlays used to set.
+"""The router settings of a `NarwhalFleet`: three sections of the fleet file.
 
-`SETTINGS` lists each field once: its fleet-file key, its kind and the router's default, which
-`narwhal.config` applies when the field is unset. The schema leaves every field without a
-schema default, so a fleet that sets none writes none into its fleet file and its inputs stay
-the same; the reference states each default. `fleet-limits` merges the sections a fleet sets
-into the routers' fleet file, and a change to them reruns the stages an SLO change reruns.
+`spec.controller`, `spec.serving` and `spec.recovery` hold them. `SETTINGS` lists each field
+once: its fleet-file key, its kind and the router's default, which `narwhal.config` applies
+when the field is unset. The schema gives no field a schema default. A fleet that sets none
+writes none into its fleet file, so its inputs stay the same. `fleet-limits` merges the
+sections a fleet sets into the routers' fleet file. A change to them reruns the stages that an
+SLO change reruns.
 """
 
 from __future__ import annotations
@@ -26,8 +26,11 @@ _DECIMAL = r"^(0|[1-9][0-9]{0,6})(\.[0-9]{1,6})?$"
 
 @dataclass(frozen=True)
 class Setting:
-    """One field: its path in the fleet file, the kind of its value, the router's default and
-    what it does."""
+    """One field of the router settings.
+
+    It holds its path in the fleet file, the kind of its value, the router's default and what
+    it does.
+    """
 
     path: tuple[str, ...]
     kind: str
@@ -267,7 +270,7 @@ def _leaf(setting: Setting, max_length: int = 16) -> dict[str, Any]:
 
 
 def schema(section: str, description: str) -> dict[str, Any]:
-    """The schema of one section, from `SETTINGS`."""
+    """Return the schema of one section, from `SETTINGS`."""
     root: dict[str, Any] = {"type": "object", "description": description, "properties": {}}
     for setting in SETTINGS:
         if setting.path[0] != section:
@@ -289,7 +292,7 @@ def _value(setting: Setting, value: Any) -> Any:
 
 
 def sections(spec: Mapping[str, Any]) -> dict[str, Any]:
-    """The fleet-file sections a fleet's spec sets, with fleet-file keys and values."""
+    """Return the fleet-file sections a fleet's spec sets, with fleet-file keys and values."""
     found: dict[str, Any] = {}
     for setting in SETTINGS:
         node: Any = spec
@@ -305,7 +308,7 @@ def sections(spec: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def env(spec: Mapping[str, Any]) -> dict[str, str]:
-    """The variable that carries the sections, when the spec sets any."""
+    """Return the variable that carries the sections, when the spec sets any."""
     found = sections(spec)
     if not found:
         return {}
@@ -326,7 +329,7 @@ def merge(fleet: dict[str, Any], settings: Mapping[str, Any]) -> None:
 
 
 def read(env: Mapping[str, str]) -> dict[str, Any]:
-    """The sections the variable carries, or none."""
+    """Return the sections the variable carries, or none."""
     text = env.get(ENV)
     if not text:
         return {}
@@ -337,7 +340,7 @@ def read(env: Mapping[str, str]) -> dict[str, Any]:
 
 
 def _option(args: Sequence[str], name: str) -> str | None:
-    """The last value `args` give the narwhal-serve option `name`, as argparse takes it."""
+    """Return the last value `args` give the narwhal-serve option `name`, as argparse takes it."""
     found = None
     for index, argument in enumerate(args):
         if argument == name and index + 1 < len(args):
@@ -348,12 +351,13 @@ def _option(args: Sequence[str], name: str) -> str | None:
 
 
 def drain_seconds(fleet: Mapping[str, Any], args: Sequence[str] = ()) -> float:
-    """Seconds a stopping router may spend on its requests in flight: its `--shutdown-drain`
-    when `args` set it, and its graceful timeout, `--graceful-timeout` in `args` or else the
-    fleet file's `serving.graceful_timeout_s`, which defaults as `narwhal.config` does.
+    """Return the seconds a stopping router may spend on its requests in flight.
 
-    `fleet` is the routers' fleet file and `args` the narwhal-serve options a fleet adds. A
-    supervisor gives the router this long, and its stop grace on top, before SIGKILL.
+    That is its `--shutdown-drain` when `args` set it, else its graceful timeout:
+    `--graceful-timeout` in `args`, or the fleet file's `serving.graceful_timeout_s`, which
+    defaults as `narwhal.config` does. `fleet` is the routers' fleet file and `args` the
+    narwhal-serve options a fleet adds. A supervisor gives the router this long, and its stop
+    grace on top, before SIGKILL.
     """
     from ..config.model import FleetConfig
 
@@ -375,8 +379,11 @@ def drain_seconds(fleet: Mapping[str, Any], args: Sequence[str] = ()) -> float:
 
 
 def lease_safety_margin(args: Sequence[str] = ()) -> float:
-    """Seconds a router fences before its lease expires: its `--lease-safety-margin` when the
-    narwhal-serve options `args` set it, else the router's default."""
+    """Return the seconds a router fences before its lease expires.
+
+    That is its `--lease-safety-margin` when the narwhal-serve options `args` set it, else the
+    router's default.
+    """
     from ..runtime.lease import DEFAULT_SAFETY_MARGIN_S
 
     value = _option(args, "--lease-safety-margin")
@@ -386,13 +393,13 @@ def lease_safety_margin(args: Sequence[str] = ()) -> float:
         raise ValueError(f"the router's --lease-safety-margin {value!r} is no number") from None
 
 
-# The check fleet has no engine_contract; a run writes the attested one before a router reads
+# The check fleet has no engine_contract. A run writes the attested one before a router reads
 # the fleet file.
 _CONTRACT_SUPPLIED = "recovery.engine_restart_policy whole_wave requires a complete engine_contract"
 
 
 def problems(env: Mapping[str, str]) -> list[str]:
-    """What the router's own fleet-file check refuses in the sections, by spec field."""
+    """Return what the router's own fleet-file check refuses in the sections, by spec field."""
     try:
         found = read(env)
     except ValueError as error:

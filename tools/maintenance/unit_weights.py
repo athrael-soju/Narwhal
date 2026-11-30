@@ -1,7 +1,8 @@
-"""Seconds each slow unit test module takes in one process, which run_unit.py balances its
-shards by. A module not listed here weighs DEFAULT_WEIGHT, so a new test file still runs.
+"""Seconds each slow unit test module takes in one process.
 
-`python tools/maintenance/run_unit.py --weigh` measures the suite and rewrites this file.
+run_unit.py balances its shards by these. A module not listed here weighs DEFAULT_WEIGHT, so
+a new test file runs with that weight. `python tools/maintenance/run_unit.py --weigh`
+measures the suite and rewrites this file.
 """
 
 DEFAULT_WEIGHT = 0.25

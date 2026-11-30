@@ -1,7 +1,7 @@
 """Check the Kubernetes router lease against the stub API server, each router on its own clocks.
 
-Every router here reads its own monotonic and wall clocks, offset from each other and from the
-API server's, so a test that passes cannot depend on two clocks agreeing. `fenced` checks the
+Every router here reads its own monotonic and wall clocks, offset from each other and from the API
+server's. A test that passes therefore cannot depend on two clocks agreeing. `fenced` checks the
 property that matters at every step: no two routers are valid at once.
 """
 
@@ -461,7 +461,7 @@ class LostReplyWaitTests(LeaseCase):
 class FenceClockTests(unittest.TestCase):
     @unittest.skipUnless(hasattr(time, "CLOCK_BOOTTIME"), "CLOCK_BOOTTIME is Linux only")
     def test_both_leases_fence_on_a_clock_that_counts_suspend(self):
-        # CLOCK_MONOTONIC stops while the host sleeps; a resumed holder would still serve.
+        # CLOCK_MONOTONIC stops while the host sleeps. A resumed holder would still serve.
         for lease in (
             KubernetesLease(Router(ObjectStore(), Time(), "a", 0.0).client, NAME, "a", TTL),
             FileLease(Path("/nonexistent/lease.json"), "a", TTL),
@@ -494,8 +494,8 @@ class ConflictTests(LeaseCase):
     def test_a_renewal_that_meets_another_holder_fences_the_router(self):
         a, b = self.router("a", 0.0), self.router("b", 2.0)
         self.holding(a)
-        # A sends a renewal before its deadline; it reaches the API server only after B took
-        # the Lease over, so A's update conflicts.
+        # A sends a renewal before its deadline. It reaches the API server only after B took the
+        # Lease over, so A's update conflicts.
         b.lease.read()
 
         def late() -> None:
@@ -679,8 +679,8 @@ class UnavailableTests(LeaseCase):
         self.assertFalse(a.lease.renew())
 
     def test_a_holder_fenced_by_a_stall_keeps_its_epoch_when_no_one_took_the_lease(self):
-        # A new primary fenced 4 s after its takeover while the API server stalled on disk,
-        # then exited and restarted although its peer had never claimed the Lease.
+        # A new primary fences 4 s after its takeover while the API server stalls on disk. It keeps
+        # its epoch and serves again, because its peer never claimed the Lease.
         a, b = self.router("a", 0.0), self.router("b", 21.0)
         self.holding(a)
         epoch = a.lease.epoch
@@ -697,7 +697,7 @@ class UnavailableTests(LeaseCase):
         self.assertTrue(a.lease.valid())
         self.assertEqual(self.stored()["spec"]["leaseTransitions"], epoch)
         self.assertFalse(b.lease.claim())
-        # It renews as before, and the standby keeps waiting.
+        # It renews, and the standby keeps waiting.
         self.live(a, for_s=TTL + 1)
         self.assertFalse(b.lease.claim())
         self.assertTrue(a.lease.valid())
@@ -909,17 +909,22 @@ class StandbyTakeoverTests(FleetCase):
 
 
 class ColdStartTests(FleetCase):
-    """A pair that stopped together, as after `spec.stopped`, a recreated fleet or both pods
-    restarting, comes back as two standbys whose handoffs are stale. One of them claims the
-    Lease as a cold start, and the other shadows it."""
+    """A pair that stopped together comes back as two standbys whose handoffs are stale.
+
+    This follows `spec.stopped`, a recreated fleet or both pods restarting. One of them claims the
+    Lease as a cold start, and the other shadows it.
+    """
 
     # Long beside the renewal interval, so a slow renewal under load never fences the holder.
     TTL = 10
     MAX_AGE = 30.0
 
     async def restart_both(self, previous: str) -> None:
-        """Run the pair, stop both routers as `previous` says, keep them down 40 s, then start
-        both as standbys of each other, as router-start.py does once each holds a handoff."""
+        """Run the pair, stop both routers as `previous` says, and keep them down 40 s.
+
+        Then start both as standbys of each other, as router-start.py does once each holds a
+        handoff.
+        """
         quiet(self)
         clock = Time()
         store = ObjectStore()
@@ -1054,8 +1059,10 @@ class ColdStartTests(FleetCase):
 
 
 class AbsentLeaseFile(FileLease):
-    """A lease file both routers miss, as a cached negative lookup on NFS shows it: every read
-    finds no file, and every claim writes epoch 1."""
+    """A lease file both routers miss, as a cached negative lookup on NFS shows it.
+
+    Every read finds no file, and every claim writes epoch 1.
+    """
 
     def read(self):
         return None

@@ -5,11 +5,11 @@ metadata:
   labels:
     {{- include "narwhal.labels" (dict "root" . "component" "state") | nindent 4 }}
   annotations:
-    # The run directories and evidence outlive the release; a new install finds them.
+    # The run directories and evidence outlive the release. A new install finds them.
     helm.sh/resource-policy: keep
 spec:
   accessModes: [ReadWriteMany]
-  {{- /* Without a class, the cluster's default StorageClass provisions the claim; an empty
+  {{- /* Without a class, the cluster's default StorageClass provisions the claim. An empty
   storageClassName would ask for a volume with no class instead. */}}
   {{- with .Values.state.storageClassName }}
   storageClassName: {{ . }}

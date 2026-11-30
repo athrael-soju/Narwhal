@@ -1,13 +1,15 @@
 """Count client errors through the shipped HAProxy configuration across router takeovers.
 
 The check starts two simulated engines, a router pair on one lease, and HAProxy in Docker
-with `deploy/ha/haproxy.cfg`. It offers open-loop Poisson load through HAProxy, stops the
-active router with a signal, and restarts it on the same port as a standby of the other
-router, as soon as it exits or `--restart-after` seconds after the new holder is ready. With
-`--both`, it also stops the standby with SIGTERM and restarts both routers at once, each a
-standby of the other. It prints one JSON report and exits 1 when a client request got a status
-other than 200 or 429, a stream that started after the signal did not complete, or both routers
-reported ready at once.
+with `deploy/ha/haproxy.cfg`. It offers open-loop Poisson load through HAProxy and stops the
+active router with a signal. It restarts that router on the same port as a standby of the
+other router. The restart comes as soon as the router exits, or `--restart-after` seconds
+after the new holder is ready. With `--both`, it also stops the standby with SIGTERM and
+restarts both routers at once, each a standby of the other.
+
+It prints one JSON report. It exits 1 in any of three cases. A client request got a status
+other than 200 or 429. A stream that started after the signal did not complete. Both
+routers reported ready at once.
 """
 
 from __future__ import annotations
@@ -64,8 +66,10 @@ POLL_S = 0.02
 
 
 def haproxy_config(text: str, port: int, routers: dict[str, int]) -> str:
-    """Return the shipped configuration as `narwhal deploy` renders it, with its route filter,
-    bound to local ports, with request logging."""
+    """Return the shipped configuration as `narwhal deploy` renders it.
+
+    It keeps its route filter, binds to local ports and logs requests.
+    """
     addresses = (f"127.0.0.1:{routers['router-a']}", f"127.0.0.1:{routers['router-b']}")
     rendered = balancer.render(text, f"127.0.0.1:{port}", addresses)
     logging = "defaults\n    log global\n    option httplog"
@@ -282,8 +286,8 @@ async def takeovers(
     records = []
     await asyncio.sleep(args.warmup)
     for _ in range(args.takeovers):
-        # Under load the standby can take the lease during the warmup, so stop whichever
-        # router holds it now rather than the one that started as the primary.
+        # Under load the standby can take the lease during the warmup. Stop whichever router holds
+        # it at this moment, not the one that started as the primary.
         active = await current_holder(http, routers)
         standby = "router-b" if active == "router-a" else "router-a"
         old = routers.processes[active]
@@ -521,7 +525,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--takeover-after",
         type=int,
         default=4,
-        help="failed probes, 0.25 s apart, before the standby takes over; raise it to "
+        help="failed probes, 0.25 s apart, before the standby takes over. Raise it to "
         "delay the new holder's readiness after a SIGTERM",
     )
     options.add_argument("--seed", type=int, default=1)

@@ -43,9 +43,11 @@ def launch_directory(run, number, attempt=1):
 
 
 def routed(content="5", paths=None):
-    """Answer every request with a chat completion holding `content`, so the verify stage's
-    routed canary, metrics and readiness checks pass when `content` is 5. `paths` collects each
-    request's port and path."""
+    """Answer every request with a chat completion holding `content`.
+
+    The verify stage's routed canary, metrics and readiness checks pass when `content` is 5. `paths`
+    collects each request's port and path.
+    """
     client = httpx.Client
 
     def reply(request):
@@ -662,7 +664,7 @@ class DevTests(unittest.TestCase):
                 lifecycle.up(self.root)
             state = lifecycle.read(self.root / "lifecycle.json")
             self.assertEqual(state["phase"], "failed")
-            # The sidecars and the router were never stopped; the engines' records stay.
+            # The sidecars and the router were never stopped. The engines' records stay.
             self.assertEqual(
                 [record["name"] for record in state["processes"]],
                 [f"sidecar-{number}" for number in (1, 2, 3, 4)],

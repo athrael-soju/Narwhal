@@ -77,7 +77,7 @@ class FakePublisher:
                 self.replied.notify_all()
 
     def reply_frames(self, request, timeout=30.0):
-        """Wait until replay request number `request` is served; return the frames it sent."""
+        """Wait until replay request number `request` is served, then return the frames it sent."""
         with self.replied:
             self.replied.wait_for(lambda: len(self.replies) > request, timeout)
             return self.replies[request] if len(self.replies) > request else 0
@@ -94,9 +94,9 @@ class FakePublisher:
 class PacedDealer:
     """A replay socket whose poll times out exactly when the fake has nothing more to send.
 
-    The feed detects a reply that lost its tail by its replay timeout. On a loaded host a real
-    timeout can also expire before the first frame of a reply arrives, so a paced feed waits for
-    every frame the fake sent and then reports the timeout at once.
+    The feed detects a reply that lost its tail by its replay timeout. On a loaded host, a real
+    timeout can also expire before the first frame of a reply arrives. A paced feed instead waits
+    for every frame the fake sent, then reports the timeout at once.
     """
 
     def __init__(self, socket, publisher, request):
@@ -111,7 +111,7 @@ class PacedDealer:
     def poll(self, timeout=None, flags=zmq.POLLIN):
         if self._received >= self._publisher.reply_frames(self._request):
             return 0
-        # A frame is on its way; the bound only stops a broken test from hanging.
+        # A frame is on its way. The bound stops a broken test from hanging.
         return self._socket.poll(30_000, flags)
 
     def recv_multipart(self, *args, **kwargs):

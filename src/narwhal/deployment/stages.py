@@ -42,7 +42,7 @@ def write_evidence(path: Path, record: dict) -> None:
 
 
 class StageTimeout(ValueError):
-    """A helper exhausted its execution budget; context records cleanup separately."""
+    """A helper exhausted its execution budget. `context` records cleanup separately."""
 
     def __init__(self, stage: str, context: dict):
         self.stage = stage
@@ -301,7 +301,7 @@ def run(
     default_timeout: float = 300,
     retain_descendants: bool = False,
 ) -> subprocess.CompletedProcess[str]:
-    """Execute one stage; execution and cleanup have independent finite budgets."""
+    """Execute one stage. Execution and cleanup have independent finite budgets."""
     default = seconds("NARWHAL_STAGE_TIMEOUT_SECONDS", default_timeout)
     override = "NARWHAL_STAGE_" + re.sub(r"[^A-Z0-9]", "_", stage.upper()) + "_TIMEOUT_SECONDS"
     budget = timeout if timeout is not None else seconds(override, default)
@@ -368,8 +368,8 @@ def run(
                 _discover(owned, child.pid)
                 context.update(pid=child.pid, processes=owned, status="running")
                 write_evidence(evidence, context)
-                # The worker starts the helper only now that the evidence names it, and exits
-                # on its own when this controller dies before then.
+                # The worker starts the helper only after the evidence names it.
+                # It exits on its own when this controller dies before then.
                 start_path.touch(mode=0o600)
                 while child.poll() is None:
                     previous_count = len(owned)

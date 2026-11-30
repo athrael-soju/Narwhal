@@ -87,8 +87,8 @@ class OverheadTests(unittest.TestCase):
         self.assertEqual(terms["requests"], 10)
 
     def test_a_counter_reset_is_refused_and_the_window_measured_again(self):
-        # The router restarted during the first window: its counters went back, then a
-        # window without a restart measures it.
+        # The router restarted during the first window, so its counters reset.
+        # A window without a restart measures it.
         windows = iter(
             [
                 scrape(30.0, 20, 18.0, 4.0, 1.5),
@@ -118,8 +118,8 @@ class OverheadTests(unittest.TestCase):
         self.assertIn("reset in 3 measurement windows", result["problem"])
 
     def test_the_median_round_is_judged_and_every_round_is_reported(self):
-        # Three rounds as one live pair measured them: one noisy round above the limit does
-        # not decide the verdict, and the file keeps each round.
+        # Three rounds as one live pair measured them. One noisy round above the limit does
+        # not decide the verdict. The file keeps each round.
         with self.rounds(0.023, 0.068, 0.003):
             result = self.overhead(requests=4, limit=0.05, rounds=3)
         self.assertIsNone(result["problem"], result)
@@ -168,8 +168,10 @@ class OverheadTests(unittest.TestCase):
         self.assertEqual(len(result["rounds"]), 1)
 
     def rounds(self, *seconds, requests=4):
-        """Serve one measurement window for each of `seconds`, the router's own time per
-        request."""
+        """Serve one measurement window for each of `seconds`.
+
+        Each value is the router's own time per request.
+        """
         windows = iter(
             scrape(value, count, 0.0, 0.0, 0.0)
             for each in seconds

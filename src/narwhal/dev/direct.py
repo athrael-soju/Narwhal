@@ -54,9 +54,10 @@ def _runtime(spec: dict) -> dict:
 
 
 def _cgroup_quota(cgroups: Path, membership: Path) -> float | None:
-    """CPUs the process's cgroup quota allows, the tightest along its path; None if unlimited.
+    """Return the CPUs that the cgroup quota of the process allows, or None for no limit.
 
-    Reads cgroup v2 `cpu.max`, or cgroup v1 `cpu.cfs_quota_us` and `cpu.cfs_period_us`.
+    The tightest quota along the process's path wins. It reads cgroup v2 `cpu.max`, or cgroup v1
+    `cpu.cfs_quota_us` and `cpu.cfs_period_us`.
     """
     try:
         lines = membership.read_text().splitlines()
@@ -66,7 +67,7 @@ def _cgroup_quota(cgroups: Path, membership: Path) -> float | None:
     for line in lines:
         _, controllers, path = line.split(":", 2)
         if controllers == "":
-            # v2: one hierarchy; a limit may sit on any ancestor.
+            # v2 has one hierarchy, and a limit may sit on any ancestor.
             here = cgroups / path.lstrip("/")
             for directory in (here, *here.parents):
                 if not directory.is_relative_to(cgroups):
@@ -141,8 +142,10 @@ def materialize(
     accelerated: bool | None,
     recorded: dict | None = None,
 ) -> Path:
-    """Check the engine build, the model file, host memory and ports, then write a fresh
-    instance into `output`."""
+    """Check the engine build, the model file, host memory and ports, then write a fresh instance.
+
+    The instance goes into `output`.
+    """
     spec = copy.deepcopy(spec)
     if engine_count is not None:
         spec["allocation"]["engine_count"] = engine_count

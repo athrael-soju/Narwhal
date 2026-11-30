@@ -1,69 +1,13 @@
 """Run the narwhal chart and the fleet controller on a local kind cluster with no GPUs.
 
-`make chart-e2e` runs this. It creates a kind cluster with a control plane and two workers,
-installs the narwhal chart (the CRD from its crds/ directory, the controller, its RBAC, the
-admission policy, the NetworkPolicy and monitoring for the cluster's Prometheus Operator), and
-applies a
-`NarwhalFleet` with `kubectl apply --server-side` only, as a GitOps tool would. It prints one
-JSON line per check and fails on the first check that does not hold.
+`make chart-e2e` runs this. `--tools` names the directory that `make chart-e2e-tools` fills
+with kind, kubectl, helm and istioctl. Docker builds the Narwhal image and runs the cluster,
+which has a control plane and two workers. Each worker advertises a fake GPU and a fake RDMA
+resource, so the test checks the controller on the stages kind can reach: `access` and the
+start of `discover`. The serving path runs on two llama.cpp engines on CPUs.
 
-Each worker advertises a fake GPU and a fake RDMA extended resource for each engine it runs, so
-the fleet passes `access`. The fleet runs three engines, two of them on the first worker with
-their own ports. The stages after it need what kind cannot give: `discover` reads `nvidia-smi` and
-`/proc/driver/nvidia` in the engine image, and `engine-prepare` needs the launcher of an
-attested backend. So the controller is tested on the stages it can reach:
-
-- with `spec.until: access`, the fleet becomes Ready, and an SLO edit makes it Ready again
-  without running `access` again. The API server refuses the fleet with its routers' control
-  token in the engine key's Secret key;
-- with `spec.until: discover`, one discovery Job for each worker, which takes all its GPUs,
-  and an interface probe for each engine start and wait on a model volume whose directory does
-  not exist yet. An SLO edit leaves them running; a checkpoint digest edit
-  cancels the stage and starts it again with new Jobs;
-- deleting the controller pod mid-Job leaves the Jobs alone, and the next controller adopts
-  them: the same Jobs, the same attempt, no duplicate and no stall;
-- `spec.stopped` deletes the routers, HAProxy and Jobs and keeps the volumes, and clearing it
-  starts the stage again;
-- a namespace editor's forged engine pod is refused by the admission policy;
-- `narwhal deploy plan|run|status|down --target kubernetes`, as a ServiceAccount holding only
-  the workstation's documented role, follows the fleet without changing its spec, copies its
-  evidence through an export Job the controller makes, and cannot create a Job itself;
-- deleting the fleet leaves its objects to garbage collection;
-- the fleet made again with `spec.reuseFrom` naming the deleted one becomes Ready, lists it in
-  `status.previousRuns`, and the controller keeps its run directory. The redeploy never reaches
-  `profile` and `calibrate` on kind, so the controller tests cover their reuse;
-- each Kubernetes reference layout of `deploy/layouts`, its site values set to the cluster's
-  workers and fakes, applied with kubectl alone, passes `access` on its nodes and starts
-  `discover`: a discovery Job for each node and an interface probe for each engine, waiting on
-  the model volume. The two-node layout runs four engines, two on each worker.
-
-The serving path runs on two llama.cpp engines that the chart's `directEngines` starts on
-CPUs, as `narwhal dev` starts them on a host. A Job measures their nominal profiles and writes
-the fleet file, standing in for the gate Jobs. The router pair and HAProxy come from the
-controller's own builders, sent as the controller's ServiceAccount with the fleet as their
-owner, because the controller builds them only at `router-start`. The test checks that the
-routers run on separate workers and refuse `POST /narwhal/engines` without the control token
-(which HAProxy does not forward), sends completions through HAProxy, and under a steady stream
-deletes the router pod that holds the router Lease: every request must succeed, and none may
-wait longer than the 10 seconds HAProxy holds a request while no router is in rotation. Before
-the failover, the admission policy must refuse an ephemeral container on a router pod, whose
-token renews the router Lease, both before and after it refuses taking the pod's component
-label off, and the routers, holding the Lease the chart made, may create no Lease.
-
-The gateway checks then install the pinned Gateway API and Inference Extension CRDs, Istio with
-the Inference Extension on, and one Gateway, and upgrade the release into each `gateway.mode`,
-each upgrade applying the chart's CRD server-side first, as an upgrade to a new release does.
-Through the HTTPRoute to HAProxy and through the InferencePool, completions are served, the
-serving routes answer and `/narwhal/state`, `/narwhal/handoff`, `POST /narwhal/engines`,
-`POST /narwhal/lifecycle/drain`, `/metrics` and `POST /health` get 404; a pod of the fleet's
-namespace cannot reach the endpoint picker. Under a stream through the InferencePool the test
-deletes the Lease holder's pod: the picker holds the requests that find no ready holder,
-completions resume within the takeover window, every request is tallied as served or as the new
-holder's `not_ready` 503, none gets the picker's 503 or reaches a standby, and the picker never
-picks the deleted router again. The release then returns to its values.
-
-The cluster, its volumes and the Narwhal image it builds are removed at the end, unless
-`--keep` is given.
+The test prints one JSON line per check and fails on the first check that does not hold. It
+removes the cluster, its volumes and the image it built at the end, unless `--keep` is given.
 """
 
 from __future__ import annotations
@@ -164,8 +108,9 @@ STORAGE_CLASS = "narwhal-e2e"
 MODEL_CLAIM = "narwhal-models"
 FLEET_MODEL_CLAIM = "fleet-model"
 FLEET_MODEL_DIR = f"{NODE_VOLUMES}/fleet-model"
-# The routers' fleet file and its profiles, in a directory of the state volume that the
-# profile Job and the routers mount by its own subPath, as the controller's Jobs mount theirs.
+# The routers' fleet file and its profiles. They sit in a directory of the state volume.
+# The profile Job and the routers mount it by its own subPath, as the controller's Jobs mount
+# theirs.
 SERVING_DIR = "deploy/chart-e2e"
 FLEET_FILE = f"{SERVING_DIR}/fleet.json"
 # The routers' control token, which the routes that change membership or lifecycle require.
@@ -263,7 +208,7 @@ def sha256(path: Path) -> str:
 
 
 def fetch_model(model: dict) -> Path:
-    """The template's model file in the cache, downloaded and checked against its SHA-256."""
+    """Download the template's model file into the cache and check its SHA-256."""
     MODEL_CACHE.mkdir(parents=True, exist_ok=True)
     path = MODEL_CACHE / model["filename"]
     if path.is_file() and sha256(path) == model["sha256"]:
@@ -410,7 +355,7 @@ class Cluster:
     def delete(self) -> None:
         if not self.created:
             return
-        # Files the cluster's users wrote in the shared directory; the host user cannot.
+        # Files the cluster's users wrote in the shared directory. The host user cannot remove them.
         for name in [*SHARED_VOLUMES, Path(FLEET_MODEL_DIR).name]:
             self.node_exec(self.workers[0], "rm", "-rf", f"{NODE_VOLUMES}/{name}", check=False)
         run([str(self.tools / "kind"), "delete", "cluster", "--name", self.name], check=False)
@@ -438,7 +383,7 @@ class Cluster:
         return reference
 
     def read_state(self, relative: str) -> str:
-        """A file on the state volume, read as root on a worker."""
+        """Return a file on the state volume, read as root on a worker."""
         return self.node_exec(
             self.workers[0], "cat", f"{NODE_VOLUMES}/narwhal-state/{relative}", check=False
         )
@@ -474,7 +419,7 @@ def claim(name: str, size: str) -> dict:
 
 
 def prepare(cluster: Cluster) -> None:
-    """The namespace, the volumes behind every claim and the workers' fake devices."""
+    """Create the namespace, the volumes behind every claim and the workers' fake devices."""
     admin = cluster.kubectl_argv()[:3]
     # kind waits for the control plane only. A pod on a worker whose network and Service
     # proxy are not up yet cannot reach the API server.
@@ -566,8 +511,8 @@ def values(narwhal_image: str, model: dict, runtime: dict) -> dict:
         namespace=NAMESPACE,
     )
     return {
-        # The fabric Jobs only run Python here, so the Narwhal image stands in for narwhal-host,
-        # as the release manifest's would for a fleet that names no spec.images.
+        # The fabric Jobs only run Python here, so the Narwhal image stands in for narwhal-host. The
+        # release manifest's image would do so for a fleet that names no spec.images.
         "images": {"narwhal": narwhal_image, "host": narwhal_image},
         "directEngines": engines,
         "state": {"storageClassName": STORAGE_CLASS, "size": SHARED_VOLUMES["narwhal-state"]},
@@ -581,7 +526,7 @@ def values(narwhal_image: str, model: dict, runtime: dict) -> dict:
 
 
 def install(cluster: Cluster, document: dict, summary: Summary) -> None:
-    """The Prometheus Operator's CRDs, then the narwhal chart, whose CRD Helm installs first."""
+    """Install the Prometheus Operator's CRDs, then the narwhal chart."""
     bundle = cluster.work / operator_schemas.BUNDLE
     bundle.write_bytes(operator_schemas.bundle(SCHEMAS))
     run(
@@ -674,9 +619,11 @@ def lease_holder(cluster: Cluster) -> str:
 
 
 def fleet_document(narwhal_image: str, cluster: Cluster, **changes: Any) -> dict:
-    """The NarwhalFleet the test applies: three engines on the two workers, two of them on the
-    first with their own ports and GPUs, the fake devices, and a model claim whose directory is
-    missing."""
+    """Return the NarwhalFleet the test applies.
+
+    It has three engines on the two workers, two of them on the first with their own ports and
+    GPUs. It also sets the fake devices and a model claim whose directory is missing.
+    """
     document = fleet_fixtures.fleet()
     document["metadata"] = {"name": fleet_resource.NAME, "namespace": NAMESPACE}
     spec = document["spec"]
@@ -697,8 +644,8 @@ def fleet_document(narwhal_image: str, cluster: Cluster, **changes: Any) -> dict
         *engines["launch"],
         *({"name": f"NARWHAL_NODE_{n}_GPU_IDS", "value": str(n - 1)} for n in (1, 2)),
     ]
-    # Each router keeps its state in an emptyDir, and HAProxy runs its default count: one pod
-    # on each of the two workers the engines run on.
+    # Each router keeps its state in an emptyDir. HAProxy runs its default count: one pod on
+    # each of the two workers the engines run on.
     spec["routers"] = {"size": "64Mi"}
     spec["haproxy"].pop("replicas", None)
     spec["controlTokenSecret"] = dict(CONTROL_SECRET)
@@ -772,7 +719,7 @@ class Fleet:
             return kubernetes_target.engine_nodes(read_environment(env))
 
     def access_mark(self) -> tuple[Any, Any]:
-        """What changes when access runs again: its attempt and its last passed time."""
+        """Return what changes when access runs again: its attempt and its last passed time."""
         passed = ((self.get().get("status") or {}).get("stages") or {}).get("access") or {}
         return self.stage("access").get("attempt"), passed.get("lastPassedTime")
 
@@ -783,7 +730,7 @@ class Fleet:
 
 
 def gate_jobs(cluster: Cluster) -> dict[str, dict]:
-    """The live gate Jobs: name to uid, gate kind and node."""
+    """Return the live gate Jobs: name to uid, gate kind and node."""
     found = {}
     for job in cluster.get("jobs", "-l", GATE_SELECTOR)["items"]:
         if job["metadata"].get("deletionTimestamp"):
@@ -798,15 +745,17 @@ def gate_jobs(cluster: Cluster) -> dict[str, dict]:
 
 
 def fleet_nodes(cluster: Cluster) -> list[str]:
-    """The worker of each engine of the fleet `fleet_document` writes."""
+    """Return the worker of each engine of the fleet `fleet_document` writes."""
     return [cluster.workers[worker] for worker in FLEET_ENGINES]
 
 
 def no_duplicates(
     cluster: Cluster, jobs: dict[str, dict], engine_nodes: Sequence[str] | None = None
 ) -> None:
-    """Fail when one gate on one node has more live Jobs than it runs there: an interface probe
-    for each engine of the node, and one Job of every other gate."""
+    """Fail when one gate on one node has more live Jobs than it runs there.
+
+    A node runs an interface probe for each of its engines and one Job of every other gate.
+    """
     counted: dict[tuple[str, str], list[str]] = {}
     for name, job in jobs.items():
         counted.setdefault((job["gate"], job["node"]), []).append(name)
@@ -824,8 +773,10 @@ def no_duplicates(
 def discovery_held(
     cluster: Cluster, engine_nodes: Sequence[str] | None = None
 ) -> dict[str, dict] | None:
-    """The discover stage's Jobs once all are made and every discovery pod waits for its
-    model volume."""
+    """Return the discover stage's Jobs once all are made and every discovery pod waits.
+
+    The pods wait for their model volume.
+    """
     engine_nodes = list(engine_nodes or fleet_nodes(cluster))
     jobs = gate_jobs(cluster)
     discovery = [name for name, job in jobs.items() if job["gate"] == "discovery"]
@@ -845,8 +796,10 @@ def discovery_held(
 
 
 def gitops(cluster: Cluster, fleet: Fleet, summary: Summary) -> None:
-    """Apply the fleet with kubectl alone and wait until it is Ready up to access, with the
-    documented `kubectl wait --for=condition=Ready`."""
+    """Apply the fleet with kubectl alone and wait until it is Ready up to access.
+
+    The wait is the documented `kubectl wait --for=condition=Ready`.
+    """
     generation = fleet.apply()
     cluster.kubectl(
         "wait",
@@ -981,7 +934,7 @@ def edits(cluster: Cluster, fleet: Fleet, summary: Summary) -> dict[str, dict]:
 
 
 def restart(cluster: Cluster, fleet: Fleet, jobs: dict[str, dict], summary: Summary) -> None:
-    """Delete the controller pod mid-Job; the next controller adopts the running Jobs."""
+    """Delete the controller pod mid-Job. The next controller adopts the running Jobs."""
     old = controller_pod(cluster)
     attempt = fleet.stage("discover").get("attempt")
     started = time.monotonic()
@@ -1028,7 +981,7 @@ def restart(cluster: Cluster, fleet: Fleet, jobs: dict[str, dict], summary: Summ
 
 
 def stop(cluster: Cluster, fleet: Fleet, summary: Summary) -> None:
-    """`spec.stopped` deletes the workloads and keeps the volumes; clearing it runs again."""
+    """`spec.stopped` deletes the workloads and keeps the volumes. Clearing it runs it again."""
     access = fleet.access_mark()
     attempt = fleet.stage("discover").get("attempt")
     before = owned(cluster, fleet.uid)
@@ -1072,8 +1025,11 @@ def stop(cluster: Cluster, fleet: Fleet, summary: Summary) -> None:
 
 
 def generated_secrets(cluster: Cluster, uid: str, *, required: bool = True) -> list[str]:
-    """The Secrets the controller generated for the fleet `uid`: each Opaque, immutable, and
-    controlled by the fleet. With `required`, fail unless both exist."""
+    """Return the Secrets the controller generated for the fleet `uid`.
+
+    Each must be Opaque, immutable and controlled by the fleet. With `required`, fail unless both
+    exist.
+    """
     found = []
     for secret in fleet_resource.GENERATED_SECRETS:
         result = cluster.kubectl("get", "secret", secret["name"], "-o", "json", check=False)
@@ -1100,7 +1056,7 @@ def generated_secrets(cluster: Cluster, uid: str, *, required: bool = True) -> l
 
 
 def owned(cluster: Cluster, uid: str) -> dict[str, str]:
-    """The objects whose controlling owner is the fleet, or a workload of the fleet's, by uid."""
+    """Return the objects the fleet or one of its workloads controls, by uid."""
     items = cluster.get(",".join(FLEET_KINDS))["items"]
     owners = {uid}
     # Pods belong to the fleet through their Job, StatefulSet or ReplicaSet.
@@ -1115,14 +1071,16 @@ def owned(cluster: Cluster, uid: str) -> dict[str, str]:
 
 
 def remaining(cluster: Cluster, recorded: dict[str, str]) -> list[str]:
-    """The recorded objects that still exist, terminating ones included. A pod whose Job is
-    gone no longer leads back to the fleet, so it is found by its uid."""
+    """Return the recorded objects that exist, terminating ones included.
+
+    A pod whose Job is gone does not lead back to the fleet, so it is found by its uid.
+    """
     items = cluster.get(",".join(FLEET_KINDS))["items"]
     return sorted(recorded[i["metadata"]["uid"]] for i in items if i["metadata"]["uid"] in recorded)
 
 
 def forged(cluster: Cluster, summary: Summary) -> None:
-    """A namespace editor's engine pod on the host network is refused by the admission policy."""
+    """Check that the admission policy refuses a namespace editor's host-network engine pod."""
     binding = {
         "apiVersion": "rbac.authorization.k8s.io/v1",
         "kind": "RoleBinding",
@@ -1159,7 +1117,7 @@ def forged(cluster: Cluster, summary: Summary) -> None:
 
 
 def chart_drift(cluster: Cluster, summary: Summary) -> None:
-    """The controller changed nothing the chart rendered."""
+    """Check that the controller changed nothing the chart rendered."""
     import yaml
 
     text = yaml.safe_dump_all(manifests(cluster))
@@ -1176,8 +1134,10 @@ def chart_drift(cluster: Cluster, summary: Summary) -> None:
 
 
 def workstation(cluster: Cluster) -> Path:
-    """A kubeconfig for the ServiceAccount `WORKSTATION`, bound to the chart's fleet-editor Role
-    and `kubernetes_cli.WORKSTATION_RULES` alone."""
+    """Return a kubeconfig for the ServiceAccount `WORKSTATION`.
+
+    It is bound to the chart's fleet-editor Role and `kubernetes_cli.WORKSTATION_RULES` alone.
+    """
     account = {
         "apiVersion": "v1",
         "kind": "ServiceAccount",
@@ -1227,9 +1187,12 @@ def workstation(cluster: Cluster) -> Path:
 
 
 def workstation_cli(cluster: Cluster, fleet: Fleet, summary: Summary) -> None:
-    """`narwhal deploy plan|run|status|down --target kubernetes` from a workstation that holds
-    only its documented role: it follows the fleet kubectl applied without changing its spec,
-    copies the evidence through an export Job the controller makes, and cannot create a Job."""
+    """Run `narwhal deploy plan|run|status|down --target kubernetes` from a workstation.
+
+    The workstation holds only its documented role. The commands follow the fleet kubectl applied
+    without changing its spec, copy the evidence through an export Job the controller makes, and
+    cannot create a Job.
+    """
     # Stop the discovery that waits on the missing model directory, then run up to access.
     fleet.apply(stopped=True)
     wait_for("the fleet to report Stopped", lambda: fleet.condition("Stopped") == "True", 120)
@@ -1337,7 +1300,7 @@ def workstation_cli(cluster: Cluster, fleet: Fleet, summary: Summary) -> None:
     for item in exports:
         pod = item["spec"]["template"]["spec"]
         mounts = pod["containers"][0]["volumeMounts"]
-        # Who wrote the Job itself; the Job controller writes its status.
+        # Who wrote the Job itself. The Job controller writes its status.
         writers = {
             entry["manager"]
             for entry in item["metadata"].get("managedFields") or []
@@ -1364,7 +1327,7 @@ def workstation_cli(cluster: Cluster, fleet: Fleet, summary: Summary) -> None:
 
 
 def delete(cluster: Cluster, fleet: Fleet, summary: Summary) -> None:
-    """Deleting the fleet leaves its objects to garbage collection."""
+    """Delete the fleet and check that its objects go to garbage collection."""
     before = owned(cluster, fleet.uid)
     started = time.monotonic()
     cluster.kubectl("delete", "narwhalfleet", fleet_resource.NAME, "--wait=true", "--timeout=60s")
@@ -1385,8 +1348,11 @@ def delete(cluster: Cluster, fleet: Fleet, summary: Summary) -> None:
 
 
 def redeploy_reusing(cluster: Cluster, fleet: Fleet, summary: Summary) -> None:
-    """The deleted fleet made again with `spec.reuseFrom` naming it becomes Ready, lists it in
-    `status.previousRuns` and keeps its run directory; then it is deleted again."""
+    """Make the deleted fleet again with `spec.reuseFrom` naming it, and check the redeploy.
+
+    The fleet becomes Ready, lists the deleted one in `status.previousRuns` and keeps its run
+    directory. The test then deletes it again.
+    """
     source = fleet.uid
     generation = fleet.apply(reuseFrom=source)
     if fleet.uid == source:
@@ -1420,8 +1386,10 @@ def redeploy_reusing(cluster: Cluster, fleet: Fleet, summary: Summary) -> None:
 
 
 def layout_document(layout: reference_layouts.Layout, image: str, cluster: Cluster) -> dict:
-    """The layout's fleet with each example value set to what the kind cluster offers, run
-    until discover, the last stage kind can start."""
+    """Return the layout's fleet with each example value set to what the kind cluster offers.
+
+    It runs until discover, the last stage kind can start.
+    """
     template = json.loads(TEMPLATE.read_text())
     settings = {
         "metadata.namespace": NAMESPACE,
@@ -1446,11 +1414,13 @@ def layout_document(layout: reference_layouts.Layout, image: str, cluster: Clust
 
 
 def layouts(cluster: Cluster, image: str, summary: Summary) -> None:
-    """Apply each Kubernetes reference layout as its page does, with kubectl alone, and follow
-    it as far as kind can: the controller generates the fleet's Secrets, access takes every
-    node that offers a GPU, and discover derives the engines from them and starts one
-    discovery Job for each node and an interface probe for each engine, which wait for the
-    model volume. Deleting it leaves its objects and Secrets to garbage collection."""
+    """Apply each Kubernetes reference layout as its page does, with kubectl alone, and follow it.
+
+    It follows each layout as far as kind can. The controller generates the fleet's Secrets,
+    `access` takes every node that offers a GPU, and `discover` starts one discovery Job for each
+    node and an interface probe for each engine, which wait for the model volume. Deleting the
+    fleet leaves its objects and Secrets to garbage collection.
+    """
     for layout in reference_layouts.KUBERNETES:
         document = layout_document(layout, image, cluster)
         if "nodes" in document["spec"]["engines"]:
@@ -1512,7 +1482,7 @@ def layouts(cluster: Cluster, image: str, summary: Summary) -> None:
 
 
 def fleet_file(spec: dict, engines: dict) -> dict:
-    """The fleet of the direct engines, as the local target writes it for a host."""
+    """Return the fleet of the direct engines, as the local target writes it for a host."""
     document = {
         "schema": "narwhal.fleet",
         "schema_version": 2,
@@ -1535,8 +1505,10 @@ def fleet_file(spec: dict, engines: dict) -> dict:
 
 
 def gate_job(name: str, *arguments: Any) -> dict:
-    """`pod_job` labelled as a gate Job of the controller's, as the admission policy lets only
-    those mount the state claim."""
+    """Return `pod_job` labelled as a gate Job of the controller's.
+
+    The admission policy lets only those mount the state claim.
+    """
     job = pod_job(name, *arguments)
     labels = objects.labels(objects.GATE, gate="state")
     job["metadata"]["labels"] = labels
@@ -1551,8 +1523,10 @@ def pod_job(
     mounts: dict[str, str],
     sub_paths: dict[str, str] | None = None,
 ) -> dict:
-    """A Job of one container that mounts each claim of `mounts` at its path, by the subPath
-    `sub_paths` names for it."""
+    """Return a Job of one container that mounts each claim of `mounts` at its path.
+
+    The subPath of each claim is the one `sub_paths` names for it.
+    """
     paths = sub_paths or {}
     return {
         "apiVersion": "batch/v1",
@@ -1610,7 +1584,7 @@ def wait_job(cluster: Cluster, name: str, timeout_s: float) -> str:
 
 
 def router_ready(cluster: Cluster, pod: str) -> int:
-    """The HTTP status of a router's /ready, read inside its own pod."""
+    """Return the HTTP status of a router's /ready, read inside its own pod."""
     script = (
         "import os, urllib.error, urllib.request\n"
         "url = f\"http://{os.environ['NARWHAL_POD_IP']}:8000/ready\"\n"
@@ -1645,8 +1619,10 @@ print(json.dumps({"own": post(own, {}), "own_wrong_token": post(own, wrong),
 
 
 def control_routes(cluster: Cluster, summary: Summary) -> None:
-    """A control route sent to a router without the control token is refused with 401, and
-    HAProxy does not forward it at all."""
+    """Check that a control route sent to a router without the control token gets 401.
+
+    HAProxy does not forward the route at all.
+    """
     domain = f"{objects.ROUTER_SERVICE}.{NAMESPACE}.svc.cluster.local"
     balancer = (
         f"http://{objects.HAPROXY}.{NAMESPACE}.svc.cluster.local:{objects.HAPROXY_PORT}"
@@ -1676,8 +1652,11 @@ def control_routes(cluster: Cluster, summary: Summary) -> None:
 
 
 def router_ephemeral(cluster: Cluster, summary: Summary) -> None:
-    """No one adds an ephemeral container to a router pod, whose token renews the router Lease,
-    nor opens the pod to one by taking its component label off first."""
+    """Check that no one adds an ephemeral container to a router pod.
+
+    The pod's token renews the router Lease. No one opens the pod to one by taking its component
+    label off first.
+    """
     pod = objects.ROUTER_PODS[0]
     # Named by digest and on the pod's seccomp filter, so only the ephemeral rule refuses it.
     debug = {"name": "debug", "image": chart_live.NARWHAL, "command": ["true"]}
@@ -1724,8 +1703,10 @@ def router_ephemeral(cluster: Cluster, summary: Summary) -> None:
 
 
 def router_access(cluster: Cluster, summary: Summary) -> None:
-    """The routers hold the Lease the chart made, and their ServiceAccount creates no Lease, so
-    it cannot take the controller Lease's name while that Lease is missing."""
+    """Check that the routers hold the Lease the chart made and create no Lease.
+
+    Their ServiceAccount cannot take the controller Lease's name while that Lease is missing.
+    """
     account = f"system:serviceaccount:{NAMESPACE}:{objects.ROUTER_ACCOUNT}"
     found = {}
     for verb, target in (
@@ -1752,7 +1733,7 @@ def active_router(cluster: Cluster) -> str | None:
 
 
 def serving_objects(cluster: Cluster, fleet: Fleet) -> list[dict]:
-    """The router pair and HAProxy, as `router-start` builds them for this fleet."""
+    """Return the router pair and HAProxy, as `router-start` builds them for this fleet."""
     spec = fleet.get()["spec"]
     built = objects.Fleet(
         objects.Owner(fleet_resource.NAME, fleet.uid, NAMESPACE),
@@ -1777,12 +1758,12 @@ def serving_objects(cluster: Cluster, fleet: Fleet) -> list[dict]:
     return [*objects.routers(built, settings), *objects.haproxy(built)]
 
 
-# The long-running pods that keep a ReadWriteMany claim, by component, and why: the controller
-# holds every run directory on the state claim, and direct engines hand KV over through slot
-# files on their shared claim. docs/deploy/Kubernetes.md#storage-on-a-lost-node says to mount
-# both soft. No other long-running pod (engine, sidecar, router, HAProxy, endpoint picker,
-# Prometheus or Grafana) mounts one: a pod whose node lost an NFS server mounted `hard` would
-# hang the node's shutdown as it exits.
+# The long-running pods that keep a ReadWriteMany claim, by component, and why. The
+# controller holds every run directory on the state claim. Direct engines hand KV over through
+# slot files on their shared claim. docs/deploy/Kubernetes.md#storage-on-a-lost-node says to
+# mount both soft. No other long-running pod (engine, sidecar, router, HAProxy, endpoint
+# picker, Prometheus or Grafana) mounts one. A pod whose node lost an NFS server mounted
+# `hard` would hang the node's shutdown as it exits.
 KEPT_CLAIMS = {"controller": "narwhal-state", "direct-engine": "narwhal-engine-shared"}
 WORKLOADS = ("Deployment", "StatefulSet", "DaemonSet", "ReplicaSet")
 
@@ -1793,9 +1774,12 @@ def _pod_spec(document: dict) -> dict:
 
 
 def shared_claims(documents: list[dict], access: dict[str, list[str]]) -> dict[str, list[str]]:
-    """Fail if a long-running pod, or a workload that makes one, mounts a ReadWriteMany claim
-    other than the one KEPT_CLAIMS lets its component keep. `access` holds each claim's access
-    modes; an unknown claim counts as ReadWriteMany. Return the claims each one mounts."""
+    """Fail if a long-running pod, or a workload that makes one, mounts a disallowed claim.
+
+    A claim is allowed when it is not ReadWriteMany or is the one KEPT_CLAIMS lets its component
+    keep. `access` holds each claim's access modes, and an unknown claim counts as ReadWriteMany.
+    Return the claims each one mounts.
+    """
     found: dict[str, list[str]] = {}
     for document in documents:
         kind = document["kind"]
@@ -1832,8 +1816,10 @@ def claim_access(cluster: Cluster) -> dict[str, list[str]]:
 
 
 def no_shared_claims(cluster: Cluster, rendered: list[dict]) -> dict[str, dict[str, list[str]]]:
-    """`shared_claims` of the `rendered` workloads and of every live pod and workload in the
-    namespace, gate Jobs' pods aside."""
+    """Return `shared_claims` of the `rendered` workloads and of every live pod and workload.
+
+    The live ones are those in the namespace, gate Jobs' pods aside.
+    """
     access = claim_access(cluster)
     # Each item of a list carries its kind.
     live = [
@@ -1845,8 +1831,10 @@ def no_shared_claims(cluster: Cluster, rendered: list[dict]) -> dict[str, dict[s
 
 
 def apply_serving(cluster: Cluster, fleet: Fleet) -> None:
-    """Send the serving objects as the controller's ServiceAccount, which the admission policy
-    trusts with their labels."""
+    """Send the serving objects as the controller's ServiceAccount.
+
+    The admission policy trusts that account with their labels.
+    """
     for item in serving_objects(cluster, fleet):
         cluster.apply(item, as_controller=True)
 
@@ -1865,8 +1853,8 @@ def serve(
     )
     cluster.kubectl("wait", "--for=condition=Ready", "pod", "-l", selector, "--timeout=600s")
     profiled = fleet_file(template, document["directEngines"])
-    # It stands in for the controller's gate Jobs, which alone may mount the state claim, so
-    # it carries their labels and is sent as the controller.
+    # It stands in for the controller's gate Jobs, which alone may mount the state claim. It
+    # carries their labels and is sent as the controller.
     cluster.kubectl(
         "create",
         "--as",
@@ -1989,7 +1977,7 @@ def failover(cluster: Cluster, model: dict, summary: Summary) -> dict:
         300,
     )
     lines: list[dict] = []
-    # Followed only once the container runs; kubectl gives up on a container still waiting.
+    # Followed only once the container runs. kubectl gives up on a container that waits.
     log = subprocess.Popen(
         [*cluster.kubectl_argv(), "logs", "-f", pod],
         stdout=subprocess.PIPE,
@@ -2116,8 +2104,8 @@ GATEWAY_PEERS = [
 ]
 PICKER = f"{RELEASE}-endpoint-picker"
 PICKER_SELECTOR = f"{objects.COMPONENT_LABEL}=endpoint-picker"
-# Sent through the Gateway from a pod of the fleet's namespace: the status of each route, and
-# whether a pod that is not the Gateway's reaches the endpoint picker.
+# Sent through the Gateway from a pod of the fleet's namespace. It records the status of each
+# route, and whether a pod that is not the Gateway's reaches the endpoint picker.
 GATEWAY_PROBE = """
 import json, socket, sys, time, urllib.error, urllib.request
 base, model, picker = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -2179,10 +2167,10 @@ ROUTE_STATUSES = {
     "metrics": 404,
     "post_health": 404,
 }
-# The 503 a request through the InferencePool may still get while the Lease moves: the new
-# holder's own while it finishes taking over, which the picker cannot see. The picker holds a
-# request while no ready router holds the Lease, so its `no_router` is a failure here, and so is
-# a standby's `standby`.
+# The 503 a request through the InferencePool may get while the Lease moves. It is the new
+# holder's own, while it finishes taking over, which the picker cannot see. The picker holds
+# a request while no ready router holds the Lease, so its `no_router` is a failure here, and
+# so is a standby's `standby`.
 TAKEOVER_CODES = ('"code":"not_ready"', '"code": "not_ready"')
 PICKER_METRICS = (
     "import urllib.request; print(urllib.request.urlopen("
@@ -2191,7 +2179,7 @@ PICKER_METRICS = (
 
 
 def admin(cluster: Cluster, *args: str, **kw: Any) -> str:
-    """kubectl without the fleet's namespace, for cluster objects and other namespaces."""
+    """Run kubectl without the fleet's namespace, for cluster objects and other namespaces."""
     return run([*cluster.kubectl_argv()[:3], *args], capture=True, **kw)
 
 
@@ -2213,14 +2201,17 @@ def accepted(item: dict) -> bool:
 
 
 def install_gateway(cluster: Cluster, summary: Summary) -> None:
-    """The pinned Gateway API and Inference Extension CRDs, Istio with the Inference Extension
-    on and no retries, and a Gateway every namespace's routes may attach to."""
+    """Install the pinned Gateway API and Inference Extension CRDs, Istio and one Gateway.
+
+    Istio runs with the Inference Extension on and no retries. Every namespace's routes may attach
+    to the Gateway.
+    """
     bundles = gateway_crds.install(SCHEMAS)
     for bundle in bundles:
         admin(cluster, "apply", "--server-side", "-f", str(bundle))
     admin(cluster, "wait", "--for=condition=Established", "crd", "--all", "--timeout=60s")
     # The gateway's Envoy retries a request on its fallback load balancer, which may pick any
-    # pod of the pool; without retries it sends each request only to the picked router.
+    # pod of the pool. Without retries it sends each request only to the picked router.
     operator = {
         "apiVersion": "install.istio.io/v1alpha1",
         "kind": "IstioOperator",
@@ -2257,7 +2248,7 @@ def install_gateway(cluster: Cluster, summary: Summary) -> None:
         "metadata": {
             "name": GATEWAY_NAME,
             "namespace": GATEWAY_NAMESPACE,
-            # kind has no load balancer; clients reach the Gateway inside the cluster.
+            # kind has no load balancer. Clients reach the Gateway inside the cluster.
             "annotations": {"networking.istio.io/service-type": "ClusterIP"},
         },
         "spec": {
@@ -2291,8 +2282,10 @@ def install_gateway(cluster: Cluster, summary: Summary) -> None:
 
 
 def upgrade(cluster: Cluster, document: dict) -> None:
-    """Apply the chart's CRD server-side, taking its fields from Helm's install, then upgrade
-    the release, as Kubernetes.md upgrades it."""
+    """Apply the chart's CRD server-side, then upgrade the release, as Kubernetes.md upgrades it.
+
+    The server-side apply takes the CRD's fields from Helm's install.
+    """
     run(
         [
             *cluster.kubectl_argv()[:3],
@@ -2333,7 +2326,7 @@ def probe_gateway(cluster: Cluster, image: str, model: dict, name: str, picker: 
 
 
 def picker_counts(cluster: Cluster) -> dict[str, float]:
-    """The endpoint picker pods' metrics, summed over the pods."""
+    """Return the endpoint picker pods' metrics, summed over the pods."""
     total: dict[str, float] = {}
     pods = cluster.get("pods", "-l", PICKER_SELECTOR)["items"]
     for pod in pods:
@@ -2354,8 +2347,10 @@ def picks(counts: dict[str, float], router: str) -> float:
 
 
 def gateway_routes(cluster: Cluster, document: dict, model: dict, summary: Summary) -> None:
-    """The HTTPRoute mode: the Gateway forwards the serving routes to HAProxy, and answers 404
-    to every control and state route."""
+    """Check the HTTPRoute mode: the Gateway forwards the serving routes to HAProxy.
+
+    It answers 404 to every control and state route.
+    """
     image = cluster.get("pod", objects.ROUTER_PODS[0])["spec"]["containers"][0]["image"]
     upgrade(cluster, gateway_values(document, "httpRoute"))
     wait_for(
@@ -2371,8 +2366,10 @@ def gateway_routes(cluster: Cluster, document: dict, model: dict, summary: Summa
 
 
 def gateway_pool(cluster: Cluster, document: dict, model: dict, summary: Summary) -> None:
-    """The InferencePool mode: the endpoint picker sends every request to the Lease holder, the
-    route filter holds, and only the Gateway reaches the picker."""
+    """Check the InferencePool mode: the endpoint picker sends every request to the Lease holder.
+
+    The route filter holds, and only the Gateway reaches the picker.
+    """
     image = cluster.get("pod", objects.ROUTER_PODS[0])["spec"]["containers"][0]["image"]
     upgrade(cluster, gateway_values(document, "inferencePool"))
     cluster.kubectl("rollout", "status", f"deployment/{PICKER}", "--timeout=180s")
@@ -2412,9 +2409,11 @@ def gateway_pool(cluster: Cluster, document: dict, model: dict, summary: Summary
 
 
 def gateway_failover(cluster: Cluster, model: dict, summary: Summary) -> None:
-    """Stream completions through the InferencePool and delete the Lease holder's pod: the
-    picks move to the new holder within the takeover window, every request is tallied, and no
-    request reaches a standby."""
+    """Stream completions through the InferencePool and delete the Lease holder's pod.
+
+    The picks move to the new holder within the takeover window, every request is tallied, and no
+    request reaches a standby.
+    """
     holder = active_router(cluster)
     if holder is None:
         raise Failure("no single router answers /ready with 200 before the gateway failover")
@@ -2462,7 +2461,7 @@ def gateway_failover(cluster: Cluster, model: dict, summary: Summary) -> None:
         ),
         300,
     )
-    # Followed only for the first completion, which starts the clock; the whole log is read once
+    # Followed only for the first completion, which starts the clock. The whole log is read once
     # the Job ends.
     log = subprocess.Popen(
         [*cluster.kubectl_argv(), "logs", "-f", pod], stdout=subprocess.PIPE, text=True
@@ -2560,9 +2559,9 @@ def gateways(cluster: Cluster, document: dict, model: dict, summary: Summary) ->
     )
 
 
-# A paused worker stops answering, as a node cut off from the cluster: the node lifecycle
-# controller marks it NotReady after its grace period, about 50 s on kind, and taints it, and
-# HAProxy's pod leaves it HAPROXY_EVICTION_SECONDS later.
+# A paused worker stops answering, as a node cut off from the cluster does. The node
+# lifecycle controller marks it NotReady after its grace period, about 50 s on kind, and taints
+# it. HAProxy's pod leaves it HAPROXY_EVICTION_SECONDS later.
 NODE_LOSS_S = 180.0
 HEALTH_SCRIPT = """
 import json, sys, time, urllib.request
@@ -2580,7 +2579,7 @@ print(json.dumps(answers))
 
 
 def haproxy_pods(cluster: Cluster) -> dict[str, str]:
-    """The HAProxy pods that are not being deleted, each with its node."""
+    """Return the HAProxy pods that are not being deleted, each with its node."""
     pods = cluster.get("pods", "-l", f"{objects.COMPONENT_LABEL}={objects.HAPROXY}")["items"]
     return {
         pod["metadata"]["name"]: pod["spec"].get("nodeName", "")
@@ -2590,7 +2589,7 @@ def haproxy_pods(cluster: Cluster) -> dict[str, str]:
 
 
 def ready_endpoints(cluster: Cluster) -> set[str]:
-    """The pods the Service haproxy sends connections to."""
+    """Return the pods the Service haproxy sends connections to."""
     slices = cluster.get("endpointslices", "-l", f"kubernetes.io/service-name={objects.HAPROXY}")
     return {
         endpoint["targetRef"]["name"]
@@ -2606,7 +2605,7 @@ def node_ready(cluster: Cluster, node: str) -> bool:
 
 
 def router_holder(cluster: Cluster) -> str:
-    """The router pod that holds the routers' Lease, from its holder identity."""
+    """Return the router pod that holds the routers' Lease, from its holder identity."""
     holder = cluster.kubectl(
         "get",
         "lease",
@@ -2624,7 +2623,7 @@ def router_container(cluster: Cluster, pod: str) -> dict:
 
 
 def router_reason(cluster: Cluster, pod: str) -> str:
-    """The `reason` of a router's /ready, read inside its own pod, or "" without one."""
+    """Return the `reason` of a router's /ready, read inside its own pod, or "" without one."""
     script = (
         "import json, os, urllib.error, urllib.request\n"
         "url = f\"http://{os.environ['NARWHAL_POD_IP']}:8000/ready\"\n"
@@ -2640,8 +2639,10 @@ def router_reason(cluster: Cluster, pod: str) -> str:
 
 
 def fleet_status(cluster: Cluster, fleet: Fleet, inside: str) -> dict:
-    """`narwhal fleet status` as the controller's router-check Job runs it, from inside the
-    router pod `inside`, which the NetworkPolicy lets reach both routers."""
+    """Return `narwhal fleet status` as the controller's router-check Job runs it.
+
+    It runs from inside the router pod `inside`, which the NetworkPolicy lets reach both routers.
+    """
     domain = f"{objects.ROUTER_SERVICE}.{NAMESPACE}.svc.cluster.local"
     urls = [f"http://{pod}.{domain}:{objects.ROUTER_PORT}" for pod in objects.ROUTER_PODS]
     engines = json.loads(fleet.router_files[FLEET_FILE.rpartition("/")[2]])["engines"]
@@ -2682,16 +2683,14 @@ def recovered(found: dict) -> str:
 
 
 def node_loss(cluster: Cluster, fleet: Fleet, summary: Summary) -> None:
-    """Pause the worker the controller does not run on, as a node that stops answering, with
-    the router that holds the routers' Lease on it. Once Kubernetes marks it NotReady, the
-    Service must send nothing to its HAProxy pod, every request through HAProxy must reach the
-    other pod, the lost pod's replacement must start on the live worker, and the fleet's
-    EngineNodesReady condition must name the node; the other router must take the Lease.
+    """Pause the worker the controller does not run on, as a node that stops answering.
 
-    Once the worker resumes, the router there finds its Lease taken: it must exit with status
-    3 and come back as the standby, the routers must take the engine there back into
-    placement, `narwhal fleet status` must find the pair and every engine whole, the fleet
-    must be Ready, and the controller must have logged the loss and the return."""
+    The router that holds the routers' Lease runs on that worker. Once Kubernetes marks the node
+    NotReady, every request through HAProxy must reach the other pod, the lost pod's replacement
+    must start on the live worker, and the other router must take the Lease. Once the worker
+    resumes, the router there must exit with status 3 and return as the standby, and the fleet
+    must be Ready.
+    """
     held = cluster.get("pod", controller_pod(cluster))["spec"]["nodeName"]
     [lost] = [worker for worker in cluster.workers if worker != held]
     routers = {
@@ -2841,8 +2840,11 @@ ROUTER_LOG_LINES = 150
 
 
 def routine(line: str) -> bool:
-    """A router log line that says nothing about its lease or role: its HTTP client's, its
-    access log's, or a monitoring pass's summary, which come several times a second."""
+    """Return whether a router log line says nothing about its lease or role.
+
+    These are its HTTP client's lines, its access log's, and a monitoring pass's summary, which
+    come several times a second.
+    """
     return (
         " httpx " in line
         or (line.startswith("INFO:") and " HTTP/1." in line)
@@ -2851,8 +2853,10 @@ def routine(line: str) -> bool:
 
 
 def router_logs(cluster: Cluster) -> str:
-    """Each router container's log, and the log of the one before it when the kubelet
-    restarted it, without the HTTP client's lines: why a router fenced, exited or restarted."""
+    """Return each router container's log, and that of the one before it after a kubelet restart.
+
+    The HTTP client's lines are left out. The log shows why a router fenced, exited or restarted.
+    """
     parts = []
     for pod in objects.ROUTER_PODS:
         try:

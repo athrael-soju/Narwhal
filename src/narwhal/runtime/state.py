@@ -341,7 +341,7 @@ class HandoffWriter:
         self._written = 0
 
     def take(self) -> int:
-        """The sequence number of a handoff the event loop takes now."""
+        """Return the sequence number of a handoff the event loop takes."""
         self._issued += 1
         return self._issued
 
@@ -355,7 +355,7 @@ class HandoffWriter:
 
 
 def writer(router: NarwhalRouter) -> HandoffWriter:
-    """The router's handoff writer, made on first use."""
+    """Return the router's handoff writer, made on first use."""
     found = getattr(router, "handoff_writer", None)
     if found is None or found.path != router.cfg.state_path:
         found = HandoffWriter(router.cfg.state_path)
@@ -370,8 +370,10 @@ def save(router: NarwhalRouter, doc: dict[str, Any]) -> None:
 
 
 async def publish(router: NarwhalRouter, doc: dict[str, Any] | None = None) -> None:
-    """Write `doc`, by default the router's snapshot taken now, in a worker thread, so that a
-    slow disk never stalls the event loop."""
+    """Write `doc` in a worker thread, so that a slow disk never stalls the event loop.
+
+    `doc` defaults to the router's snapshot taken at the call.
+    """
     handoffs = writer(router)
     sequence = handoffs.take()
     await asyncio.to_thread(handoffs.write, sequence, snapshot(router) if doc is None else doc)
@@ -386,9 +388,7 @@ def persist(router: NarwhalRouter) -> None:
 
 
 def write(path: Path, doc: dict[str, Any]) -> None:
-    """Validate the handoff, fsync a unique temporary file and atomically
-    replace the destination.
-    """
+    """Validate the handoff, then replace the destination atomically through an fsynced file."""
     validate(doc)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")

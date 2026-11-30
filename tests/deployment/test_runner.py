@@ -180,12 +180,12 @@ def instances(stage):
 
 
 def scope_instances(scope):
-    """A scope's instances, the one unnamed instance for a single scope."""
+    """Return a scope's instances: the one unnamed instance for a single scope."""
     return ("",) if DEPLOY_GRAPH.scopes[scope].single else TOPOLOGY.instances(scope)
 
 
 def expected(fact, instance=""):
-    """The stage instances a change of one fact instance reruns, from the written-out rows."""
+    """Return the stage instances that a change of one fact instance reruns."""
     keys = set()
     for how, names in ROWS[fact].items():
         for stage in names:
@@ -223,7 +223,7 @@ PROCESSES = (
 
 
 class Fleet:
-    """Stub stage bodies: each attempt writes its evidence and returns the fleet's values."""
+    """Stub stage bodies. Each attempt writes its evidence and returns the fleet's values."""
 
     def __init__(self, concurrency=1):
         self.concurrency = concurrency
@@ -448,8 +448,10 @@ class RunnerTests(unittest.TestCase):
         )
 
     def assert_plan_matches_run(self, probes=None):
-        """Plan names every stage instance the next run runs, and only a product that may
-        change makes it name more."""
+        """Check that the plan names every stage instance the next run runs.
+
+        Only a product that may change makes the plan name more.
+        """
         build = self.fleet.runner(self.directory)
         if probes:
             build.probes.update(probes)
@@ -703,7 +705,10 @@ class RunnerTests(unittest.TestCase):
                 )
 
     def signal_during_write(self, sig, when):
-        """Raise `sig` inside the first record write that `when` selects; it is held until after."""
+        """Raise `sig` inside the first record write that `when` selects.
+
+        It stays held until after.
+        """
         write = run_record.write
         fired = []
 
@@ -1111,7 +1116,7 @@ class ConcurrentStageTests(unittest.TestCase):
         self.assertIn("engine-1 failed", str(caught.exception))
         stages = self.record()["stages"]
         self.assertEqual(stages["together[engine-1]"]["status"], "failed")
-        # The running instance finished and kept its evidence; no other started.
+        # The running instance finished and kept its evidence. No other started.
         self.assertEqual(stages["together[engine-2]"]["status"], "passed")
         self.assertEqual(
             [output["path"] for output in stages["together[engine-2]"]["outputs"]],

@@ -133,7 +133,7 @@ def controller(root: Path, selected: str) -> None:
             barrier(root, selected)
         return Outcome({"router_identity": dict(outcome.processes[0])}, outcome.processes)
 
-    # The stages before the router's pass at once; the router and profiling run their helpers.
+    # The stages before the router's pass at once. The router and profiling run their helpers.
     stubs = {
         "package": lambda self, context: fleet(context),
         "prepare_engine": lambda self, context: Outcome(

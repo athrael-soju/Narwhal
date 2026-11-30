@@ -1,15 +1,12 @@
-"""The `NarwhalFleet` custom resource: its API group, its schema, and the deployment inputs a
-fleet's spec holds.
+"""Define the `NarwhalFleet` custom resource: its API group, its schema and its deployment inputs.
 
 `GROUP` is `contracts.API_GROUP`, the one place the API group is written. Every label,
-annotation, condition type, scheduling gate and Lease name derives from it, and
-`tools/maintenance/crd_schema.py` writes it into the narwhal chart. The group is a placeholder under
-`example.com`, which RFC 2606 reserves, so nobody else can own it.
+annotation, condition type, scheduling gate and Lease name derives from it.
 
-`SCHEMA` is the only copy of the schema. The same tool renders the CRD from it, and the unit
-suite fails when the rendered chart is stale. Every array has `maxItems`, every string
-`maxLength` and every map `maxProperties`, which bounds what a fleet can hold and keeps each
-CEL rule within the API server's cost budget.
+`SCHEMA` is the only copy of the schema. `tools/maintenance/crd_schema.py` renders the CRD
+from it, and the unit suite fails when the rendered chart is stale. Every array has `maxItems`,
+every string `maxLength` and every map `maxProperties`, to keep each CEL rule within the API
+server's cost budget.
 
 `spec_env` turns a fleet into the variables `kubernetes_target.inputs()` reads, so input
 validation, digests and rerun rules stay in that function.
@@ -56,7 +53,7 @@ NAME = "fleet"
 
 
 def qualified(name: str) -> str:
-    """A label, annotation or scheduling gate key in the fleet's group: `<GROUP>/<name>`."""
+    """Return a label, annotation or scheduling gate key in the fleet's group: `<GROUP>/<name>`."""
     return f"{GROUP}/{name}"
 
 
@@ -76,8 +73,8 @@ EXPORT_REQUEST = qualified("export-request")
 FLEET_REQUEST = qualified("fleet-request")
 # Lease names are DNS subdomains, so the group can follow a label.
 CONTROLLER_LEASE = f"controller.{GROUP}"
-# The field manager of `narwhal deploy`; a fleet whose spec another manager owns is followed,
-# never written.
+# The field manager of `narwhal deploy`. The CLI follows a fleet whose spec another manager
+# owns and never writes to it.
 CLI_MANAGER = "narwhal-cli"
 # The CRD's labels. Helm installs it from the narwhal chart's crds/ directory, which it never
 # templates, upgrades or deletes, so they name no release.
@@ -102,7 +99,7 @@ TIMEOUT_STAGES = (
 
 
 def stage_condition(stage: str) -> str:
-    """The condition type that reports `stage`."""
+    """Return the condition type that reports `stage`."""
     if stage not in STAGES:
         raise ValueError(f"{stage} is not a stage of the Kubernetes graph")
     return STAGE_CONDITION + stage
@@ -158,10 +155,10 @@ ROUTER_CLAIM_SIZE = "spec.routers.size is required with spec.routers.storageClas
 HAPROXY_REPLICAS = 2
 TIMEOUT_ENV = "NARWHAL_STAGE_TIMEOUT_SECONDS"
 
-# The `engines.launch` names a fleet refuses: the variables its own fields set, those the
-# runner or the pod sets, those that are not inputs, and anything named like a credential.
-# The same expression runs in the API server's CEL rule and in `spec_env`, so it keeps to the
-# syntax Python and RE2 share.
+# The `engines.launch` names a fleet refuses. They are the variables that the fleet's own
+# fields set, the variables that the runner or the pod sets, the names that are not inputs,
+# and any name that looks like a credential. The same expression runs in the API server's CEL
+# rule and in `spec_env`, so it uses only syntax that Python and RE2 share.
 LAUNCH_REFUSED = (
     r"^NARWHAL_(NODE_[0-9]+_)?("
     r"KUBERNETES_.*|KUBECTL|HELM|ENGINE_(IMAGE|MODEL_NAME|PORT|LAUNCH_CONFIG)|ATTEST_PORT"
@@ -170,8 +167,8 @@ LAUNCH_REFUSED = (
     r"|RUN_DIR|ROUTER_.*|TTFT_S|TPOT_S|FIRST_TOKEN_MARGIN_S|PROFILE_.*|CALIBRATION_.*"
     r"|STAGE_.*|TRIAL_.*|SSH.*|HOSTS|FLEET(_.*)?|LAUNCH_CONFIG|WHEEL.*|REQUIREMENTS.*|TOOLS_COMMIT"
     r"|DEPLOYMENT_.*|ROLE|POD_.*|NODE_NAME"
-    # A credential: a word that only credentials use, anywhere in the name, or a word that
-    # names one as a whole segment, with any prefix and any suffix such as _FILE.
+    # A credential is a name that holds a word only credentials use, or that has a word naming
+    # one as a whole segment. The name can have any prefix and any suffix, such as _FILE.
     r"|.*(SECRET|PASSWORD|PASSWD|CREDENTIAL|APIKEY).*|(.*_)?(TOKENS?|KEYS?|CREDS)(_.*)?"
     r")$"
 )
@@ -216,7 +213,7 @@ def _rule(rule: str, message: str) -> dict:
 
 
 def _matches(pattern: str) -> str:
-    """A CEL test of `self` against `pattern`, written as a raw CEL string."""
+    """Return a CEL test of `self` against `pattern`, written as a raw CEL string."""
     if "'" in pattern:
         raise ValueError("a CEL pattern must not hold a single quote")
     return f"self.matches(r'{pattern}')"
@@ -496,8 +493,10 @@ PORTS_IN_RANGE = (
 
 
 def default_ports(engine: int) -> dict[str, Any]:
-    """The ports engine `engine` (from 1) takes where neither engines.ports nor the engine's own
-    entry sets one: engines that share a host or node never take each other's."""
+    """Return the ports engine `engine` (from 1) takes when no setting names them.
+
+    Engines that share a host or node never take each other's ports.
+    """
     found = topology.default_ports(engine)
     return {
         key: found[name] if key == "ucxTcpPortRange" else int(found[name])
@@ -526,8 +525,8 @@ def _ports(description: str) -> dict:
         ),
     }
     # Either level may set some of the ports and leave the others to the engine's own entry or
-    # the defaults, so the controller and the SSH target check the ports they resolve; the
-    # rules check those this object sets.
+    # the defaults. So the controller and the SSH target check the ports they resolve, and the
+    # rules check the ports this object sets.
     held = ", ".join(f"has(self.{name}) ? self.{name} : -1" for name in _SINGLE_PORTS)
     pairs = [("engine", "attestation"), ("engine", "sideChannel"), ("attestation", "sideChannel")]
     distinct = " && ".join(
@@ -651,8 +650,8 @@ _NODE = _object(
     required=["node"],
 )
 
-# The digest forms an SSH host's engine image may take: an image ID, or a registry digest. A
-# cluster pulls the image, so it needs a registry digest.
+# The digest forms an SSH host's engine image may take: an image ID or a registry digest.
+# A cluster pulls the image, so it needs a registry digest.
 _ENGINE_IMAGE = r"^(sha256:[0-9a-f]{64}|[^\s@\x00-\x1f\x7f-\x9f]+@sha256:[0-9a-f]{64})$"
 
 _ENGINES = _object(
@@ -1180,7 +1179,7 @@ _SSH = _object(
 )
 
 # One workstation: `narwhal deploy --target local` reads spec.local. The CRD does not hold it,
-# since no cluster runs a workstation's fleet; `LOCAL_SPEC` is what that target checks.
+# because no cluster runs a workstation's fleet. That target checks `LOCAL_SPEC`.
 LOCAL = _object(
     "A fleet on one workstation, from a dev template that pins the model, the runtime, the "
     "memory budget and the ports. Each field but template overrides the template",
@@ -1266,7 +1265,7 @@ LOCAL_SPEC = _object(
 )
 
 # The fields a fleet needs on Kubernetes besides those the schema requires everywhere. The API
-# server checks them, as CEL rules of spec; the SSH target does not read them.
+# server checks them as CEL rules of spec. The SSH target does not read them.
 KUBERNETES_REQUIRED = (
     ("has(self.engines.modelVolume)", "spec.engines.modelVolume is required on Kubernetes"),
     (
@@ -1283,8 +1282,8 @@ KUBERNETES_REQUIRED = (
 KUBERNETES_REQUIRED_FIELDS = ("spec.engines.modelVolume",)
 # The fields SSH hosts require, which Kubernetes defaults or derives.
 SSH_REQUIRED_FIELDS = ("spec.engines.image", "spec.engines.model.treeSha256")
-# The fields only one target reads, by path. The reference page names the target of each; every
-# other field holds on both.
+# The fields only one target reads, by path. The reference page names the target of each.
+# Every other field holds on both targets.
 TARGET_ONLY = {
     "spec.ssh": "SSH",
     "spec.engines.modelVolume": "Kubernetes",
@@ -1536,7 +1535,7 @@ PRINTER_COLUMNS = [
 
 
 def crd_spec() -> dict:
-    """The CRD's spec."""
+    """Return the CRD's spec."""
     return {
         "group": GROUP,
         "names": {
@@ -1565,24 +1564,26 @@ def canonical(document: Any) -> bytes:
 
 
 def schema_digest() -> str:
-    """The SHA-256 of the CRD's spec, which the CRD carries as its `SCHEMA_SHA256` annotation."""
+    """Return the SHA-256 of the CRD's spec, which its `SCHEMA_SHA256` annotation carries."""
     return hashlib.sha256(canonical(crd_spec())).hexdigest()
 
 
 def stored_digest(stored: Mapping[str, Any]) -> str:
-    """The SHA-256 of a CRD the API server returned, over the fields `crd_spec()` sets.
+    """Return the SHA-256 of a CRD the API server returned, over the fields `crd_spec()` sets.
 
-    The API server adds defaults, such as `conversion`, so only the fields this module sets
-    count. The digest is computed from the stored spec itself; the CRD's `SCHEMA_SHA256`
-    annotation is never trusted.
+    The API server adds defaults, such as `conversion`, so only the fields this module sets count.
+    The function computes the digest from the stored spec itself and never trusts the CRD's
+    `SCHEMA_SHA256` annotation.
     """
     spec = _block(stored, "spec")
     return hashlib.sha256(canonical({key: spec.get(key) for key in crd_spec()})).hexdigest()
 
 
 def crd_current(stored: Mapping[str, Any]) -> bool:
-    """Whether a stored CRD holds this module's schema. The controller sets `Stalled` when
-    it does not."""
+    """Return whether a stored CRD holds this module's schema.
+
+    The controller sets `Stalled` when it does not.
+    """
     return (
         _block(stored, "metadata").get("name") == CRD_NAME
         and stored_digest(stored) == schema_digest()
@@ -1590,7 +1591,7 @@ def crd_current(stored: Mapping[str, Any]) -> bool:
 
 
 def crd() -> dict:
-    """The CRD, as the narwhal chart's crds/ directory holds it."""
+    """Return the CRD, as the narwhal chart's crds/ directory holds it."""
     return {
         "apiVersion": "apiextensions.k8s.io/v1",
         "kind": "CustomResourceDefinition",
@@ -1607,8 +1608,10 @@ def crd() -> dict:
 
 
 def with_defaults(value: Any, schema: Mapping[str, Any] = SCHEMA) -> Any:
-    """`value` with the schema's defaults filled in, as the API server fills them in: a field
-    that is absent takes its default, and an object the default creates takes its fields'.
+    """Return `value` with the schema's defaults filled in, as the API server fills them in.
+
+    An absent field takes its default, and an object that a default creates takes its fields'
+    defaults.
     """
     if isinstance(value, Mapping) and schema.get("type", "object") == "object":
         filled = dict(value)
@@ -1635,9 +1638,11 @@ _TYPES: dict[str, tuple[type, ...]] = {
 def structural_problems(
     value: Any, schema: Mapping[str, Any] = SCHEMA, path: str = ""
 ) -> list[str]:
-    """What the schema's structure refuses in `value`, by field: unknown fields, missing
-    required fields, types, bounds, patterns and choices. The CEL rules are the API server's;
-    the SSH target checks what they check from the variables `ssh_env` gives.
+    """Return what the schema's structure refuses in `value`, by field.
+
+    It covers unknown fields, missing required fields, types, bounds, patterns and choices. The
+    CEL rules belong to the API server. The SSH target checks the same things from the variables
+    that `ssh_env` gives.
     """
     where = path or "the fleet"
     kind = schema.get("type")
@@ -1724,7 +1729,7 @@ def _joined(env: dict[str, str], name: str, block: Mapping[str, Any], field: str
 
 
 def stage_timeout_env(stage: str) -> str:
-    """The variable that holds one stage's limit, as `stages.run` reads it."""
+    """Return the variable that holds one stage's limit, as `stages.run` reads it."""
     return "NARWHAL_STAGE_" + re.sub(r"[^A-Z0-9]", "_", stage.upper()) + "_TIMEOUT_SECONDS"
 
 
@@ -1739,12 +1744,11 @@ STATE_EXPORTS = "stateExports"
 
 @dataclass(frozen=True)
 class VolumePolicy:
-    """The cluster admin's allow-lists for a fleet's model volume, as the narwhal chart's
-    values hold them. The defaults are the chart's: only a PersistentVolumeClaim.
+    """The cluster admin's allow-lists for a fleet's model volume, as the chart's values hold them.
 
-    `state_exports` are the (server, path) pairs of the NFS export behind the state volume,
-    when the controller found one under its own mount of the state claim, which no model
-    volume may reach.
+    The defaults are the chart's: only a PersistentVolumeClaim. `state_exports` are the (server,
+    path) pairs of the NFS export behind the state volume. The controller sets them when it finds
+    an export under its own mount of the state claim. No model volume may reach them.
     """
 
     sources: tuple[str, ...] = ("persistentVolumeClaim",)
@@ -1768,8 +1772,10 @@ class VolumePolicy:
 
     @classmethod
     def from_values(cls, values: Mapping[str, Any]) -> VolumePolicy:
-        """The policy the narwhal chart's values set, with the chart's defaults, and the state
-        volume's exports the controller adds to its settings."""
+        """Return the policy the narwhal chart's values set, with the chart's defaults.
+
+        The controller adds the state volume's exports from its settings.
+        """
         default = cls()
         return cls(
             tuple(values.get("modelVolumeSources", default.sources)),
@@ -1782,7 +1788,7 @@ class VolumePolicy:
 
 
 def _unescaped(field: str) -> str:
-    """A mountinfo field with its octal escapes, such as \\040 for a space, decoded."""
+    r"""Return a mountinfo field with its octal escapes, such as \040 for a space, decoded."""
     return re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), field)
 
 
@@ -1791,13 +1797,12 @@ def _host(server: str) -> str:
 
 
 def state_exports(mountinfo: str, mount_point: str) -> tuple[tuple[str, str], ...]:
-    """The NFS export behind the mount at `mount_point`, from the text of
-    /proc/self/mountinfo, as (server, path) pairs: the server by the name the mount used and
-    by the address the kernel resolved it to, and the path of the export and, for a bind
-    mount of a directory inside it, that directory. Empty when the mount is not NFS.
+    """Return the NFS export behind the mount at `mount_point`, as (server, path) pairs.
 
-    The kubelet mounts an NFS PersistentVolume, and an NFS CSI driver its share, as an NFS
-    mount, so the pairs name the storage whatever made the volume.
+    `mountinfo` is the text of /proc/self/mountinfo. The server appears under the name the mount
+    used and under the address the kernel resolved it to. The path is the path of the export, or
+    for a bind mount of a directory inside the export, that directory. The result is empty when
+    the mount is not NFS.
     """
     found: list[str] | None = None
     for line in mountinfo.splitlines():
@@ -1831,7 +1836,7 @@ def state_exports(mountinfo: str, mount_point: str) -> tuple[tuple[str, str], ..
 
 
 def _path_of(*parts: str) -> str:
-    """The absolute path of `parts` joined, with empty segments dropped."""
+    """Return the absolute path of `parts` joined, with empty segments dropped."""
     segments = [segment for part in parts for segment in part.split("/") if segment]
     return "/" + "/".join(segments)
 
@@ -1844,8 +1849,10 @@ def _overlaps(path: str, other: str) -> bool:
 
 
 def _check_state_exports(field: str, server: str, path: str, policy: VolumePolicy) -> None:
-    """Refuse an NFS location that is, holds or lies in the state volume's export: the model
-    volume would mount the run directories' salts and the key check's HMACs."""
+    """Refuse an NFS location that is, holds or lies in the state volume's export.
+
+    The model volume would otherwise mount the run directories' salts and the key check's HMACs.
+    """
     for state_server, state_path in policy.state_exports:
         if _host(server) == state_server and _overlaps(path, state_path):
             raise ValueError(
@@ -1857,17 +1864,11 @@ def _check_state_exports(field: str, server: str, path: str, policy: VolumePolic
 def check_model_volume(fleet: Mapping[str, Any], policy: VolumePolicy) -> None:
     """Refuse a fleet whose model volume the admin's `policy` does not allow.
 
-    The source must be one of `policy.sources`. A hostPath must also pass `_check_host_path`,
-    an NFS export must come from one of `policy.nfs_servers` and lie in one of
-    `policy.nfs_path_prefixes`, and a CSI volume must use one of `policy.csi_drivers`; each list
-    is empty by default, which turns that source off. `spec_env` applies this check for the
-    controller. The narwhal chart's admission policy applies the same rules to every pod's
-    model volume; `tests/deployment/chart_live.py` checks that the two agree on an API server.
-
-    The controller alone also refuses an NFS export, or a CSI volume whose `server` and `share`
-    attributes name one, as NFS CSI drivers take them, that is, holds or lies in
-    `policy.state_exports`. The admission policy cannot see the state volume's storage, and a
-    CSI driver's other attributes mean nothing to either check.
+    The source must be one of `policy.sources` and meet the rule for its kind: `_check_host_path`
+    for a hostPath, `policy.nfs_servers` and `policy.nfs_path_prefixes` for NFS, and
+    `policy.csi_drivers` for CSI. An empty list turns that source off. Only the controller also
+    refuses an export in `policy.state_exports`, because the admission policy cannot see the state
+    volume's storage.
     """
     source = _block(_block(_block(fleet, "spec"), "engines"), "modelVolume")
     if len(source) != 1 or next(iter(source)) not in MODEL_VOLUME_SOURCES:
@@ -1913,8 +1914,10 @@ def check_model_volume(fleet: Mapping[str, Any], policy: VolumePolicy) -> None:
 
 
 def _check_nfs_path(path: str, prefixes: Sequence[str]) -> None:
-    """Refuse a model NFS path unless it is normalised and at or below one of `prefixes`,
-    matched by whole segments. Without a prefix, nfs is off."""
+    """Refuse a model NFS path unless it is normalised and at or below one of `prefixes`.
+
+    The match is by whole segments. Without a prefix, nfs is off.
+    """
     if not _normalised(path):
         raise ValueError(
             f"engines.modelVolume.nfs.path: {path!r} is not a normalised absolute path"
@@ -1929,9 +1932,11 @@ def _check_nfs_path(path: str, prefixes: Sequence[str]) -> None:
 
 
 def _check_host_path(path: str, prefixes: Sequence[str]) -> None:
-    """Refuse a model hostPath unless it is normalised, outside every directory
-    `HOST_PATH_REFUSED` names, and at or below one of `prefixes`, matched by whole segments.
-    Without a prefix, hostPath is off."""
+    """Refuse a model hostPath unless it is normalised, allowed and below a prefix.
+
+    The path must lie at or below one of `prefixes`, matched by whole segments. Without a prefix,
+    hostPath is off.
+    """
     if not _normalised(path):
         raise ValueError(
             f"engines.modelVolume.hostPath.path: {path!r} is not a normalised absolute path"
@@ -1953,8 +1958,10 @@ def _check_host_path(path: str, prefixes: Sequence[str]) -> None:
 
 
 def model_volume(spec: Mapping[str, Any]) -> dict:
-    """The model volume source of an engines block that `check_model_volume` allowed, with
-    `readOnly` forced on and a hostPath's type fixed to Directory."""
+    """Return the model volume source of an engines block that `check_model_volume` allowed.
+
+    It sets `readOnly` and sets a hostPath's type to Directory.
+    """
     [(kind, settings)] = _block(spec, "modelVolume").items()
     settings = dict(settings) if isinstance(settings, Mapping) else {}
     if kind == "hostPath":
@@ -1965,7 +1972,7 @@ def model_volume(spec: Mapping[str, Any]) -> dict:
 
 
 def node_ports(engines: Mapping[str, Any], engine: int) -> dict[str, Any]:
-    """The ports engine `engine` (from 1) takes: its own, else the fleet's, else the defaults."""
+    """Return the ports engine `engine` (from 1) takes: its own, the fleet's, or the defaults."""
     nodes = engines.get("nodes") or []
     own = _block(nodes[engine - 1], "ports") if engine <= len(nodes) else {}
     return {**default_ports(engine), **_block(engines, "ports"), **own}
@@ -1975,10 +1982,10 @@ def check_router_margin(fleet: Mapping[str, Any], picker_margin: float) -> None:
     """Refuse routers that fence earlier than the endpoint picker stops picking them.
 
     The picker stops picking a holder `picker_margin` seconds before the Lease it last saw
-    renewed would expire, and a router fences its own `--lease-safety-margin` before then. A
-    router margin above the picker's would leave the picker sending requests, for the
-    difference, to a holder that already refuses them; a smaller one only holds them a little
-    longer while the Lease changes hands.
+    renewed would expire. A router fences itself `--lease-safety-margin` seconds before then.
+    If the router margin is above the picker's, the picker sends requests to a holder that
+    already refuses them, for the difference. If the router margin is smaller, the picker
+    only holds requests a little longer while the Lease changes hands.
     """
     routers = _block(_block(fleet, "spec"), "routers")
     margin = router_settings.lease_safety_margin([str(a) for a in routers.get("args") or ()])
@@ -1998,17 +2005,13 @@ def spec_env(
     policy: VolumePolicy,
     picker_margin: float | None = None,
 ) -> dict[str, str]:
-    """The variables `kubernetes_target.inputs()` reads, from a `NarwhalFleet` object.
+    """Return the variables `kubernetes_target.inputs()` reads, from a `NarwhalFleet` object.
 
-    `state_claim` names the state PersistentVolumeClaim the chart made, and
-    `policy` the admin's model volume allow-lists. `picker_margin` is the endpoint picker's
-    lease safety margin when the chart runs one, which `check_router_margin` holds the routers
-    to. A field the fleet leaves out gives no variable, so `inputs()` names it.
-    `VARIABLE_FACTS` gives each variable's fact.
-
-    Raises `ValueError` for a fleet with another name, a launch input the fleet refuses, a
-    model volume `check_model_volume` refuses, routers `check_router_margin` refuses, a control
-    token in the engine key's Secret key, or a control character in any value.
+    `state_claim` names the state PersistentVolumeClaim that the chart made. `policy` holds the
+    admin's model volume allow-lists. `picker_margin` is the endpoint picker's lease safety margin
+    when the chart runs a picker, and `check_router_margin` holds the routers to it. A field that
+    the fleet leaves out gives no variable. Raise `ValueError` for a fleet with another name, or
+    for a value that the launch, model volume, router margin or key checks refuse.
     """
     metadata = _block(fleet, "metadata")
     if metadata.get("name") != NAME:
@@ -2139,9 +2142,9 @@ def spec_env(
     return env
 
 
-# The fact of each variable `spec_env` gives, by the full name's pattern, following the
-# design's table: `None` for a variable that is no input. `kubernetes_target.inputs()` files
-# every NARWHAL_ variable it does not claim under `discovery`.
+# The fact of each variable `spec_env` gives, by the full name's pattern. `None` marks a
+# variable that is no input. `kubernetes_target.inputs()` files every NARWHAL_ variable that
+# it does not claim under `discovery`.
 VARIABLE_FACTS: tuple[tuple[str, str | None], ...] = (
     (NAMESPACE_ENV, "cluster"),
     # The nodes access lists for discover to place the engines on.
@@ -2172,7 +2175,10 @@ VARIABLE_FACTS: tuple[tuple[str, str | None], ...] = (
 
 
 def variable_fact(name: str) -> str | None:
-    """The fact a `spec_env` variable belongs to; the first matching row of `VARIABLE_FACTS`."""
+    """Return the fact a `spec_env` variable belongs to, from the first matching row.
+
+    The rows are `VARIABLE_FACTS`.
+    """
     for pattern, fact in VARIABLE_FACTS:
         if re.fullmatch(pattern, name):
             return fact
@@ -2201,8 +2207,8 @@ SHARED_FIELDS = {
     "RDMA_ROCE_MODE": "spec.engines.rdma.roceMode",
     **{name: f"spec.engines.ports.{field}" for field, name in PORT_FIELDS},
 }
-# A deployment variable a message names. One the message already names as a launch entry
-# stays as it is, so neither rewrite names the entry twice.
+# A deployment variable that a message names. If the message already names the variable as a
+# launch entry, the variable stays as it is, so neither rewrite names the entry twice.
 VARIABLE = re.compile(
     r"(?<!spec\.engines\.launch entry )"
     r"\bNARWHAL_(?:NODE_([1-9][0-9]*)_)?([A-Z][A-Z0-9_]*[A-Z0-9])\b"
@@ -2228,8 +2234,11 @@ def _field(node: str | None, name: str) -> str | None:
 
 
 def fleet_terms(message: str) -> str:
-    """`message` with each deployment variable it names, as a message on SSH hosts names
-    them, replaced by the NarwhalFleet field that sets it. A variable no field sets stays."""
+    """Return `message` with each deployment variable it names replaced by the field that sets it.
+
+    The message is one that SSH hosts word with variable names. A variable that no field sets
+    stays in the message.
+    """
 
     def either(match: re.Match[str]) -> str:
         name, node = match[1], match[2]

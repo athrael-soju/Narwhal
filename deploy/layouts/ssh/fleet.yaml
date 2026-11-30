@@ -22,9 +22,10 @@ spec:
       # From: /srv/models/served-model/config.json on node-1: max_position_embeddings 32768, capped at 16384, the longest context init writes
       - name: "NARWHAL_CONTEXT_LENGTH"
         value: "16384"
-  # fleet-limits derives slo.ttftS and slo.tpotS from the measured fleet; set both to fix them instead.
+  # fleet-limits derives slo.ttftS and slo.tpotS from the measured fleet. Set both to fix them
+  # instead.
   slo:
-    # From: documented starting value; router-start measures it
+    # From: documented starting value. router-start measures it
     routerOverheadS: "0.05"
   # From: documented starting value
   firstTokenMarginS: "0.1"

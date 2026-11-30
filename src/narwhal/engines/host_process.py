@@ -53,7 +53,7 @@ def _reported_boot_time() -> int:
 
 
 def _records() -> int:
-    """Open this user's record directory, creating it; raise when others can reach it."""
+    """Open this user's record directory, creating it. Raise an error when others can reach it."""
     path = BOOT_RECORDS / f"narwhal-{os.geteuid()}"
     with contextlib.suppress(FileExistsError):
         os.mkdir(path, 0o700)
@@ -106,12 +106,12 @@ def _record(directory: int, name: str, reported: int) -> None:
 
 
 def boot_time() -> int:
-    """The boot time the host reported when one of this user's processes first read it in
-    this boot, kept in a private directory under `BOOT_RECORDS`.
+    """Return the host's boot time as first read by one of this user's processes in this boot.
 
-    /proc/stat derives btime from the wall clock less the uptime, so each clock correction
-    moves it. Readers that take the record agree on one value for the whole boot. A reader
-    that cannot use the record logs a warning and returns the reported value.
+    The record sits in a private directory under `BOOT_RECORDS`. /proc/stat derives btime from the
+    wall clock less the uptime, so each clock correction moves it. Readers that take the record
+    agree on one value for the whole boot. A reader that cannot use the record logs a warning and
+    returns the reported value.
     """
     reported = _reported_boot_time()
     try:

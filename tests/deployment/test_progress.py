@@ -44,7 +44,7 @@ class Clock:
 
 
 def recording(width: int = 80, encoding: str = "utf-8") -> Console:
-    """A console that draws as a terminal `width` columns wide and keeps what it drew."""
+    """Return a console that draws as a terminal `width` columns wide and keeps what it drew."""
     file = io.TextIOWrapper(io.BytesIO(), encoding=encoding)
     return Console(
         file=file,
@@ -59,7 +59,7 @@ def recording(width: int = 80, encoding: str = "utf-8") -> Console:
 
 
 def instances(stage) -> tuple[str, ...]:
-    """The instances of a deploy stage on one host that runs eight engines and one router."""
+    """Return the instances of a deploy stage on one host that runs eight engines and one router."""
     if stage.capability in ABSENT or stage.scope == EDGE:
         return ()
     if stage.scope == WORKSTATION:
@@ -133,7 +133,7 @@ class ViewTests(unittest.TestCase):
             if found.name == "engine-start":
                 break
             replay.run(found)
-        # Five engines have started; three are starting.
+        # Five engines have started. Three are starting.
         start = stage("engine-start")
         replay.view.stage(start.name, ENGINES)
         for engine in ENGINES:
@@ -547,8 +547,8 @@ class ReporterTests(unittest.TestCase):
         )
 
 
-# What `run` prints outside a terminal after `down`, on the fake fleet's one host with two
-# engines: the lines it has always printed, but for a stage whose containers are gone.
+# The lines `run` prints outside a terminal after `down`, on the fake fleet's one host with two
+# engines. They are the usual lines, except for a stage whose containers are gone.
 PLAIN_RUN = """\
 Note: spec.ssh.standby is unset, so the fleet runs one router with no standby, lease or load \
 balancer: it has no router failover
@@ -618,8 +618,11 @@ class CommandTests(unittest.TestCase):
         self.addCleanup(os.chdir, cwd)
 
     def deploy(self, action: str, console: Console | None = None) -> tuple[int, str, str]:
-        """Run one command; with `console`, as in the terminal it draws. Returns the exit
-        code, standard output with what the console drew, and standard error."""
+        """Run one command and return its exit code, its standard output and its standard error.
+
+        With `console`, it runs as in the terminal that console draws, and the standard output
+        includes what the console drew.
+        """
         out, err = io.StringIO(), io.StringIO()
         with (
             contextlib.redirect_stdout(out),
@@ -700,12 +703,12 @@ class CommandTests(unittest.TestCase):
         self.assertIn(f"\nEvidence {evidence}\n", out)
         self.assertRegex(out, r"(?m)^Recovery https://\S+/deploy/05-Attest/#verifying-the-sidecar$")
         self.assertRegex(out, r"(?m)^Resume   narwhal deploy run$")
-        # Standard error that is no terminal keeps the lines a failure always printed.
+        # Standard error that is no terminal keeps the lines a failure prints.
         self.assertIn("narwhal: deploy run: sidecar-verify[engine-1] failed: ", err)
         self.assertIn(f"Evidence: {evidence}", err)
         code, out, _ = self.deploy("status", recording(100))
         self.assertEqual(code, 1)
-        # A gate whose stages all passed takes one line; the one that stopped lists its own.
+        # A gate whose stages all passed takes one line. The one that stopped lists its own.
         self.assertRegex(out, r"(?m)^✓ 3 Validate engines +passed: 7 stages, 13 instances")
         self.assertNotRegex(out, r"(?m)^  ✓ engine-start")
         self.assertRegex(out, r"(?m)^✗ 5 Attest *$")

@@ -227,7 +227,7 @@ class Stages:
 
 
 def capture_attempt(run: Path) -> Path:
-    """A capture attempt directory in the launch directory `run`."""
+    """Return a capture attempt directory in the launch directory `run`."""
     attempt = run / "attestation" / ATTEMPT
     attempt.mkdir(parents=True)
     return attempt
@@ -258,8 +258,11 @@ class EngineAnswers:
 
 
 def started_container(root: Path, name: str) -> tuple[Path, Path]:
-    """Prepare, check and start a container engine of backend `name` in `root`. Return its
-    launch directory and an attempt, outside it, holding the captures the fixtures expect."""
+    """Start a container engine of backend `name` in `root`.
+
+    Return its launch directory and an attempt, outside it, holding the captures the fixtures
+    expect.
+    """
     fixture = fixtures(name)
     launcher = load_backend(name).launcher
     assert launcher is not None and fixture.check_output is not None
@@ -280,8 +283,11 @@ def started_container(root: Path, name: str) -> tuple[Path, Path]:
 
 
 class LiveContainer:
-    """A started container as its attestation captures reach it: Docker inspection, logs and
-    exec, inspection containers of its image, and the engine's HTTP routes."""
+    """A started container as its attestation captures reach it.
+
+    It answers Docker inspection, logs and exec, inspection containers of its image, and the
+    engine's HTTP routes.
+    """
 
     def __init__(self, run: Path, image_id: str, answers: EngineAnswers, startup_log: str) -> None:
         self.image_id = image_id
@@ -415,7 +421,8 @@ class Engines:
             if name in self.random_fields:
                 masked[key] = self.placeholder(name, value)
             elif key in ("prompt", "prompt_token_ids") and _char_ids(value):
-                # The simulated tokenizer gives one ID per character; record the text it read.
+                # The simulated tokenizer gives one ID per character. The record holds the text it
+                # read.
                 masked[key] = f"<token IDs of {''.join(map(chr, value))!r}>"
             elif isinstance(value, dict):
                 masked[key] = self.masked(value, name + ".")
@@ -505,7 +512,7 @@ class Engines:
         return [strip(call) for call in self._take()]
 
     def handoff(self) -> dict:
-        """The control calls, then each leg, and whether decode started after prefill ended."""
+        """Return the control calls, each leg, and whether decode started after prefill ended."""
         calls = self._take()
         legs = [i for i, call in enumerate(calls) if call["path"].startswith("/v1/")]
         prefill = [i for i in legs if not (calls[i]["body"] or {}).get("stream")]

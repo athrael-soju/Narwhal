@@ -85,7 +85,7 @@ class FormatTests(unittest.TestCase):
         self.document = yaml.safe_load(path.read_text())
 
     def problems(self, document: dict) -> list[str]:
-        """What `plan` refuses of `document` before it reaches a host, by fleet field."""
+        """Return what `plan` refuses of `document` before it reaches a host, by fleet field."""
         path = self.root / "edited.yaml"
         path.write_text(yaml.safe_dump(document))
         try:
@@ -99,7 +99,7 @@ class FormatTests(unittest.TestCase):
 
     def test_a_value_of_no_format_is_refused_or_the_field_is_free_text(self):
         fields = any_text_fields()
-        # The schema has such fields; an empty list would pass without checking any.
+        # The schema has such fields. An empty list would pass without checking any.
         self.assertIn("spec.ssh.monitoring.grafanaBindAddress", fields)
         for field in fields:
             with self.subTest(field=field):

@@ -59,8 +59,10 @@ def engine_identity(container_id: str = ENGINE_ID) -> PodIdentity:
 
 
 class PodCaptureTests(unittest.TestCase):
-    """The sidecar of a vLLM engine pod whose init containers and engine step passed, and whose
-    records `narwhal-engine check` passed."""
+    """The sidecar of a vLLM engine pod whose init containers and engine step passed.
+
+    The records `narwhal-engine check` wrote passed too.
+    """
 
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -152,7 +154,7 @@ class PodCaptureTests(unittest.TestCase):
         return contextlib.nullcontext()
 
     def launch_files(self) -> Path:
-        """The launch files the sidecar mounts from its launch ConfigMap: no check yet."""
+        """Return the launch files the sidecar mounts from its launch ConfigMap, before a check."""
         files = self.pod.root / "launch-files"
         files.mkdir(exist_ok=True)
         for name in kubernetes.LAUNCH_FILES:
@@ -160,8 +162,10 @@ class PodCaptureTests(unittest.TestCase):
         return files
 
     def read_identity(self, namespace, name, uid, image) -> PodIdentity:
-        """The pod as the API and the shared process namespace report it: each read takes the
-        next identity, and the last one stays."""
+        """Report the pod as the API and the shared process namespace do.
+
+        Each read takes the next identity, and the last one stays.
+        """
         if (namespace, name, uid, image) != ("engines", "engine-1", POD_UID, IMAGE):
             raise AssertionError(f"read another pod: {namespace}/{name} {uid} {image}")
         return self.identities.pop(0) if len(self.identities) > 1 else self.identities[0]

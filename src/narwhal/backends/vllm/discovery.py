@@ -16,7 +16,7 @@ GGUF_PLUGIN = "vllm-gguf-plugin"
 DEFAULT_ARGS = ["--gpu-memory-utilization", "0.9", "--enforce-eager"]
 # A GGUF file reads its Hugging Face configuration and tokenizer from the model directory.
 GGUF_ARGS = (("--load-format", "gguf"), ("--hf-config-path", MODEL_MOUNT))
-# A GGUF file holds the language model; this flag leaves out a multimodal model's encoders.
+# A GGUF file holds the language model. This flag leaves out a multimodal model's encoders.
 LANGUAGE_MODEL_ONLY = "--language-model-only"
 # Every engine must accept the same request inputs, so this choice applies to the whole fleet.
 FLEET_SETTINGS = frozenset({"LANGUAGE_MODEL_ONLY"})

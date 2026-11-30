@@ -51,8 +51,10 @@ class MonitoringStage:
 
 
 class MonitoringLedger:
-    """After `monitor_failure_limit` consecutive failed passes, the router admits no
-    new request until a pass with zero stage failures.
+    """The count of consecutive failed monitoring passes.
+
+    After `monitor_failure_limit` consecutive failed passes, the router admits no new request until
+    a pass with zero stage failures.
     """
 
     def __init__(
@@ -178,8 +180,10 @@ class MonitoringLedger:
 
 
 async def readmit(router: NarwhalRouter, after_s: float) -> list[str]:
-    """A declared engine contract adds the attestation, generation and fabric gates
-    of planned restarts.
+    """Probe the engines due for readmission and return those readmitted.
+
+    A declared engine contract adds the attestation, generation and fabric gates of planned
+    restarts.
     """
     if router.cfg.engine_restart_policy == "whole_wave" and router.scheduler.ejected:
         async with router.lifecycle.lock:
@@ -204,8 +208,8 @@ async def readmit(router: NarwhalRouter, after_s: float) -> list[str]:
         if set(due) != set(router.membership.ids):
             return []
     elif router.cfg.engine_contract is not None and controls_fleet(router):
-        # An engine a failed recovery holds out is tried again with backoff while it stays
-        # held, as a check that failed while its node or fabric came back may pass later.
+        # The router tries an engine that a failed recovery holds out again with backoff while it
+        # stays held. A check that failed while its node or fabric came back may pass later.
         due += [iid for iid in router.lifecycle.due_retries() if iid not in due]
     if not due:
         return []
@@ -233,8 +237,8 @@ async def readmit(router: NarwhalRouter, after_s: float) -> list[str]:
                 if iid not in router.scheduler.ejected:
                     back.append(iid)
                 continue
-            # Health-only readmission clears the health-evidence classes;
-            # inference classes wait on request-path or probe evidence.
+            # Health-only readmission clears the health-evidence classes. Inference classes wait
+            # on request-path or probe evidence.
             if not await allow_profile_recovery(router, iid):
                 continue
             router.scheduler.record_answer(iid, "health")
@@ -359,8 +363,10 @@ def run_controller(
     urgent: bool = False,
     scheduled: bool = True,
 ) -> Instance | None:
-    """Urgent evaluations preserve the periodic demand-sampling cadence while
-    allowing a revalidated prefill-risk event through the step timer.
+    """Run one controller step and return the engine whose role it changed, if any.
+
+    An urgent evaluation preserves the periodic demand-sampling cadence while it lets a revalidated
+    prefill-risk event through the step timer.
     """
     below_floor = router.scheduler.decode_live() < router.scheduler.min_decode
     out: Instance | None = None

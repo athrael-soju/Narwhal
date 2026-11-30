@@ -18,7 +18,7 @@ REQUEST_LIMIT = 8192
 
 
 def render(picker: Picker) -> str:
-    """The metrics in the Prometheus text format, every router and reason from zero."""
+    """Return the metrics in the Prometheus text format, every router and reason from zero."""
     picks, refusals, changes, held = picker.counts()
     lines = [
         f"# HELP {PICKS} Requests the endpoint picker sent to the router that holds the Lease.",
@@ -43,7 +43,7 @@ def render(picker: Picker) -> str:
 def handler(
     body: Callable[[], str],
 ) -> Callable[[asyncio.StreamReader, asyncio.StreamWriter], Awaitable[None]]:
-    """A connection handler that answers `GET /metrics` with `body()` and 404 otherwise."""
+    """Return a connection handler that answers `GET /metrics` with `body()` and 404 otherwise."""
 
     async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:

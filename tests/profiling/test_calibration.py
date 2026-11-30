@@ -35,7 +35,7 @@ TOKEN = 'data: {"choices":[{"text":"x","token_ids":[1]}]}'
 
 
 def engines(count, shared=()):
-    """Return unpinned engines; the engines named in `shared` use one device."""
+    """Return unpinned engines. The engines named in `shared` use one device."""
     allocation = SharedDeviceAllocation("g0", "GPU-0", 0.5, 0.4)
     return [
         EngineSpec(
@@ -565,7 +565,7 @@ class CalibrationTests(unittest.IsolatedAsyncioTestCase):
         _, document = await self._run_recorded(
             RecordingClient(), samples=3, input_tokens=(8, 16), activity=activity
         )
-        # Sweep 1 steps each group alone; each later step runs one round at one length.
+        # Sweep 1 steps each group alone. Each later step runs one round at one length.
         steps = {
             (row["producer"], row["consumer"], row["target_input_tokens"])
             if row["round"] is None

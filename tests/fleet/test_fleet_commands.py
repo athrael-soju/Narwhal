@@ -1,6 +1,9 @@
-"""`narwhal fleet` on SSH hosts: each verb against fake routers of a pair, by run directory and by
-`--router`, the lease holder it reaches, a takeover between its read and its action, the
-action log and the exit codes, and the SSH forwards that reach the fleet file's routers."""
+"""`narwhal fleet` on SSH hosts, against fake routers of a pair.
+
+The tests cover each verb by run directory and by `--router`, the lease holder a verb reaches, a
+takeover between a read and an action, the action log and the exit codes, and the SSH forwards that
+reach the fleet file's routers.
+"""
 
 from __future__ import annotations
 
@@ -42,8 +45,11 @@ def ssh_run(
     engines: list[dict[str, Any]],
     discovered: dict[str, str] | None = None,
 ) -> None:
-    """A private SSH run directory whose router-start and fleet-limits stages passed, and
-    with `discovered`, its discover stage, whose `deployment.env` holds those variables."""
+    """Return a private SSH run directory whose router-start and fleet-limits stages passed.
+
+    With `discovered`, the run directory also holds its discover stage, whose `deployment.env` holds
+    those variables.
+    """
     directory.mkdir(mode=0o700)
     stages: dict[str, Any] = {}
 
@@ -106,8 +112,10 @@ def ssh_run(
 
 
 def fleet_file(directory: Path) -> Path:
-    """The example SSH fleet file with the fake routers' URLs, and its secrets file at mode
-    0600 holding the control token."""
+    """Return the example SSH fleet file with the fake routers' URLs.
+
+    Its secrets file has mode 0600 and holds the control token.
+    """
     document = yaml.safe_load((ROOT / "config/fleet.example.yaml").read_text())
     ssh = document["spec"]["ssh"]
     secrets = directory / "fleet-secrets.yaml"
@@ -151,7 +159,7 @@ class FleetCommandTest(unittest.TestCase):
 
         stack.enter_context(patch.object(fleet_cli, "forwarded", forwarded))
         self.fleet_file = fleet_file(self.root)
-        # The token comes from the fleet file's secrets file; the environment holds none.
+        # The token comes from the fleet file's secrets file. The environment holds none.
         stack.enter_context(patch.dict(os.environ, {"NARWHAL_ROUTER_TOKEN": ""}))
         stack.enter_context(patch("narwhal.fleet.actions.POLL_SECONDS", 0.01))
 
@@ -313,8 +321,8 @@ class StatusTests(FleetCommandTest):
         self.assertIn("is not ready: no available engines", result["errors"][0]["message"])
 
     def test_a_pair_whose_other_router_cannot_take_over_is_degraded_and_names_it(self):
-        # A router that lost its lease answered /ready with 503 for ten minutes, and status
-        # reported the pair healthy with no router left to take over.
+        # Status reports the pair degraded when a router has lost its lease, answers /ready with
+        # 503, and no router is left to take over.
         router = self.pair.routers[ROUTER_A]
         handle = router.handle
         answers = {
@@ -417,7 +425,7 @@ class DrainTests(FleetCommandTest):
         self.assertEqual(len(self.pair.posts()), 2)
 
     def test_a_name_the_fleet_does_not_hold_is_refused_with_the_engine_ids_it_does(self):
-        # An engine pod's role name, as the docs once showed it, is no engine ID.
+        # An engine pod's role name is no engine ID.
         for verb in ("drain", "readmit"):
             with self.subTest(verb):
                 code, result, err = self.fleet_command(verb, "engine-2", "--run", str(self.run_dir))
@@ -577,8 +585,8 @@ class ResetTests(FleetCommandTest):
         self.assertEqual(self.fleet.members["e2"]["url"], "http://e2.invalid:8001")
 
     def test_reset_rejoins_an_engine_whose_url_discovery_derived(self):
-        # Discovery writes each engine's endpoints as references into the fleet file and
-        # their values into its deployment.env; neither the shell nor the fleet file holds them.
+        # Discovery writes each engine's endpoints as references into the fleet file. It writes
+        # their values into deployment.env. Neither the shell nor the fleet file holds the values.
         references = [
             {
                 **engine,
@@ -675,16 +683,15 @@ class OptionTests(FleetCommandTest):
 
 
 class ForwardTests(FleetCommandTest):
-    """The fleet file's routers are reached through SSH forwards to their hosts, and a
-    `--router` URL directly."""
+    """How routers are reached: SSH forwards for the fleet file, a direct URL for `--router`."""
 
     def setUp(self) -> None:
         super().setUp()
         self.ssh = ForwardingSSH(self.pair.handle, self.root)
         stack = contextlib.ExitStack()
         self.addCleanup(stack.close)
-        # The real forwards and the real client: nothing stands between the command and the
-        # sockets but httpx.
+        # The test uses the real forwards and the real client. Only httpx stands between the command
+        # and the sockets.
         stack.enter_context(patch.object(fleet_cli, "forwarded", FORWARDED))
         stack.enter_context(
             patch.object(fleet_cli, "RouterClient", functools.partial(RouterClient, retry_s=0.01))

@@ -152,7 +152,7 @@ select = ["E", "F", "W", "I", "UP", "B", "SIM", "C4", "PERF", "RUF", "S"]
 "src/narwhal/backends/sglang/*.py" = ["S"]
 "src/narwhal/backends/llamacpp/*.py" = ["S"]
 "src/narwhal/backends/trtllm/*.py" = ["S"]
-# The monitoring stack keeps the baseline it had under tools/.
+# The monitoring stack uses the lint baseline of tools/.
 "src/narwhal/observability/stack/**/*.py" = ["S"]
 
 [tool.mypy]

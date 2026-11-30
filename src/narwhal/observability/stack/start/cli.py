@@ -72,15 +72,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--router-url",
         action="append",
         help=(
-            "router HTTP origin scraped by Prometheus; repeat it for each router of a pair "
-            f"(default: {ROUTER_URL_ENV}, with commas between the origins of a pair)"
+            "router HTTP origin that Prometheus scrapes. Repeat the option for each router of "
+            f"a pair (default: {ROUTER_URL_ENV}, with commas between the origins of a pair)"
         ),
     )
     parser.add_argument(
         "--targets-url",
         default=os.environ.get(TARGETS_URL_ENV),
         help=(
-            "origin Prometheus reads the engine targets from, required for a router pair: "
+            "origin that Prometheus reads the engine targets from. A router pair requires it. Use "
             f"the load balancer that reaches the active router (default: {TARGETS_URL_ENV}, "
             "else the router)"
         ),
@@ -88,9 +88,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--sidecar-url",
         action="append",
-        help="attestation sidecar origin Prometheus scrapes for the restart counts and the host "
-        f"down alert; repeat it for each engine (default: {SIDECAR_URLS_ENV}, with commas "
-        "between origins)",
+        help="attestation sidecar origin that Prometheus scrapes for the restart counts and the "
+        f"host down alert. Repeat the option for each engine (default: {SIDECAR_URLS_ENV}, "
+        "with commas between origins)",
     )
     parser.add_argument(
         "--witness-url",
@@ -107,7 +107,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--alertmanager-url",
         default=os.environ.get(ALERTMANAGER_ENV) or None,
-        help="Alertmanager Prometheus sends alerts to; without one, alerts show only on the "
+        help="Alertmanager that Prometheus sends alerts to. Without one, alerts show only on the "
         f"Prometheus alerts page (default: {ALERTMANAGER_ENV})",
     )
     args = parser.parse_args(argv)

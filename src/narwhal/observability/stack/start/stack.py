@@ -29,9 +29,9 @@ BASE = Path(__file__).resolve().parents[1]
 COMPOSE_FILE = BASE / "compose.yml"
 RENDERER_PORT = 8081
 RENDERER_TOKEN = MOUNTS.parent / "renderer-token"
-# Grafana's admin password, private to the operator beside the renderer token, and the mount
-# that hands a copy to the Grafana container, whose user cannot read the private file. The
-# mounts directory itself is private to the operator.
+# Grafana's admin password is private to the operator, like the renderer token. The mount hands a
+# copy to the Grafana container, whose user cannot read the private file. The mounts directory
+# itself is private to the operator.
 ADMIN_PASSWORD = "grafana-admin-password"
 ADMIN_PASSWORD_MOUNT = Path("mounts") / "grafana-secrets"
 # Prometheus reads these staged files only at start.
@@ -46,11 +46,13 @@ WORKING_DIR_LABEL = "com.docker.compose.project.working_dir"
 
 
 def project_name(fleet: str) -> str:
-    """The Compose project of a fleet's monitoring stack, so that stacks of different fleets on
-    one host keep their own containers and volumes.
+    """Return the Compose project of a fleet's monitoring stack.
 
-    Compose takes lowercase letters, digits, `_` and `-`. A fleet name with another character,
-    such as `.`, has it replaced and a digest of the name appended, so two such names stay apart.
+    Stacks of different fleets on one host keep their own containers and volumes.
+
+    Compose accepts lowercase letters, digits, `_` and `-`. For a fleet name with another character,
+    such as `.`, the function replaces that character and appends a digest of the name, so two such
+    names stay apart.
     """
     name = re.sub(r"[^a-z0-9_-]", "-", fleet.lower())
     if name != fleet:
@@ -144,9 +146,11 @@ class ComposeStack:
         )
 
     def retire_others(self) -> None:
-        """Remove the containers of another project whose state directory is this stack's: the
-        same stack under an earlier fleet name, or under `observability`, the project of every
-        stack before projects took the fleet name. Their volumes stay."""
+        """Remove the containers of any other project whose state directory is this stack's.
+
+        Examples are the same stack under another fleet name, or under the project `observability`.
+        Their volumes stay.
+        """
         directory = str(STATE.resolve())
         listed = self._runner(
             [
@@ -199,9 +203,9 @@ class ComposeStack:
     def protect_grafana(self) -> None:
         """Reset Grafana's admin password to the private one.
 
-        Grafana reads `GF_SECURITY_ADMIN_PASSWORD__FILE` only when it creates its database, so a
-        database from an earlier start keeps the password it had, such as the default `admin`.
-        The password goes to the reset on standard input, never on a command line.
+        Grafana reads `GF_SECURITY_ADMIN_PASSWORD__FILE` only when it creates its database. A
+        database from an earlier start keeps its password, such as the default `admin`. The
+        password goes to the reset on standard input, never on a command line.
         """
         self._runner(
             [
@@ -285,7 +289,7 @@ def stage_admin_password(path: Path, mount: Path) -> None:
     """Copy the admin password into the directory the Grafana container mounts.
 
     Grafana runs as its own user, which cannot read the operator's private file, so the copy is
-    readable; the mounts directory above it is private to the operator.
+    readable. The mounts directory above it is private to the operator.
     """
     password = admin_password(path)
     mount.parent.mkdir(mode=0o700, parents=True, exist_ok=True)

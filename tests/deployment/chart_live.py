@@ -1,40 +1,16 @@
 """The narwhal chart's RBAC and admission policy, as an API server applies them.
 
-Unit tests read the rendered chart but cannot ask an API server what a Role grants or run the
-admission policy's CEL. `check(kubectl, namespace, release)` does both on a cluster where the
-chart is installed, and returns every case the server decided otherwise:
-
-- `CONTROLLER_RULES` and `cluster_rules()` are what the controller's Role and ClusterRole grant,
-  and `FORBIDDEN` a sample of what they must not, and `ROUTER_RULES` and `ROUTER_FORBIDDEN`
-  the same for the routers' Role, checked with `kubectl auth can-i`.
-- `admitted()` are the objects the controller's builders make, sent as the controller, and a
-  pod of each, sent as the Kubernetes controller that makes it. The policy must admit them.
-- `refused()` are objects the policy must refuse, with the words its refusal names. `forged()`
-  are pods and workloads a user with the namespace's `edit` role sends with the labels of the
-  controller's objects; the policy must refuse them too, and `relabel` checks that the user
-  cannot give an existing pod those labels. `workstation_refused()` are Jobs the user
-  `WORKSTATION` sends, who holds the workstation's role and may also create Jobs, and pods and
-  workloads the forger sends: none may run as the controller's or the routers' ServiceAccount
-  or mount the state claim. `check_ephemeral` adds an
-  ephemeral container to the controller's pod, to a gate Job's pod before and after an attempt
-  to take its component label off, and to an unlabelled pod that runs as the engines'
-  ServiceAccount, which the policy must refuse, and to a plain pod, which it must not.
-- `volume_cases(policy)` pairs each of `MODEL_VOLUMES` with whether
-  `fleet_resource.check_model_volume` allows it under that policy, which the admission policy
-  must match.
-
-Each object is sent with `kubectl create --dry-run=server`, which runs admission and stores
-nothing. `check` binds `edit` to the user `FORGER`, the fleet-editor Role and
-`WORKSTATION_RULES` with Job creation to `WORKSTATION`, and creates the RuntimeClass `UNLISTED`
-for its cases, and removes them when it ends.
-
-`check_lifecycle` uninstalls an installed release and installs, upgrades, uninstalls and
-installs it again with the admission policy present, and checks that every workload the chart
-applies makes its pods each time.
+Unit tests read the rendered chart. They cannot ask an API server what a Role grants or run the
+admission policy's CEL. `check(kubectl, namespace, release)` does both on a cluster where the chart
+is installed and returns every case where the server decided otherwise. Each object goes in with
+`kubectl create --dry-run=server`, which stores nothing. `check` binds roles to the users `FORGER`
+and `WORKSTATION`, creates the RuntimeClass `UNLISTED`, and removes all three when it ends.
+`check_lifecycle` uninstalls, installs, upgrades, uninstalls and installs a release again with the
+policy present, and checks that every workload makes its pods.
 
 `python -m tests.deployment.chart_live --kubeconfig PATH --namespace NS --release NAME [--policy
 JSON] [--lifecycle CHART VALUES --upgrade-set KEY=VALUE]` runs the checks against an installed
-release whose model volume values are `--policy`, after the lifecycle when it is given.
+release whose model volume values are `--policy`. The lifecycle runs first when requested.
 """
 
 from __future__ import annotations
@@ -87,7 +63,7 @@ CONTROLLER_RULES: frozenset[tuple[str, str, str, str]] = frozenset(
 
 
 def cluster_rules(namespace: str) -> frozenset[tuple[str, str, str, str]]:
-    """What the controller's ClusterRole grants for a release in `namespace`."""
+    """Return what the controller's ClusterRole grants for a release in `namespace`."""
     policy = f"{namespace}-narwhal"
     return frozenset(
         {
@@ -111,7 +87,7 @@ SECRET_RULES: frozenset[tuple[str, str, str, str]] = frozenset(
 
 
 def secret_policy_rules(namespace: str) -> frozenset[tuple[str, str, str, str]]:
-    """What the controller's Secret policy ClusterRole grants for a release in `namespace`."""
+    """Return what the controller's Secret policy ClusterRole grants in `namespace`."""
     policy = f"{namespace}-narwhal-secrets"
     return frozenset(
         ("admissionregistration.k8s.io", resource, "get", policy)
@@ -203,8 +179,10 @@ MAKERS = {
 
 @dataclass(frozen=True)
 class Case:
-    """An object, who sends it (the cluster admin when None), and for a refusal the words the
-    policy's message names."""
+    """An object, who sends it, and for a refusal the words the policy's message names.
+
+    The sender is the cluster admin when None.
+    """
 
     document: dict
     words: str = ""
@@ -216,8 +194,10 @@ def controller(namespace: str, release: str) -> str:
 
 
 def made_by(document: Mapping[str, Any], owner: str, name: str = "owner") -> Case:
-    """`document` with a controlling owner of kind `owner`, sent by the controller that makes
-    objects for that kind."""
+    """Return `document` with a controlling owner of kind `owner`, sent by that owner's controller.
+
+    The owner's kind decides which controller sends it.
+    """
     made = copy.deepcopy(dict(document))
     api = {"Job": "batch/v1"}.get(owner, "apps/v1")
     made["metadata"]["ownerReferences"] = [
@@ -249,7 +229,7 @@ def _container(**fields: Any) -> dict:
 
 
 def _plain(**fields: Any) -> dict:
-    """A pod spec the policy admits, changed by `fields`."""
+    """Return a pod spec the policy admits, changed by `fields`."""
     return {
         "restartPolicy": "Never",
         "securityContext": copy.deepcopy(RUNTIME_DEFAULT),
@@ -259,8 +239,11 @@ def _plain(**fields: Any) -> dict:
 
 
 def pod_of(document: Mapping[str, Any], name: str) -> dict:
-    """The pod a Job, StatefulSet or ReplicaSet makes from its template. A StatefulSet's pod
-    also gets a volume for each of its volume claim templates, the claim `<template>-<pod>`."""
+    """Return the pod a Job, StatefulSet or ReplicaSet makes from its template.
+
+    A StatefulSet's pod also gets a volume for each of its volume claim templates, the claim
+    `<template>-<pod>`.
+    """
     template = document["spec"]["template"]
     spec = copy.deepcopy(template["spec"])
     for claim in document["spec"].get("volumeClaimTemplates") or []:
@@ -277,7 +260,7 @@ def pod_of(document: Mapping[str, Any], name: str) -> dict:
 
 
 def replica_set(deployment: Mapping[str, Any]) -> dict:
-    """The ReplicaSet the Deployment controller makes for `deployment`."""
+    """Return the ReplicaSet the Deployment controller makes for `deployment`."""
     spec = deployment["spec"]
     return {
         "apiVersion": "apps/v1",
@@ -329,7 +312,7 @@ def _without_key(values: dict) -> dict:
 
 
 def _engine_pod(release: str, change: Callable[[dict], object] = lambda spec: None) -> dict:
-    """A pod labelled as an engine on the host network, changed by `change`."""
+    """Return a pod labelled as an engine on the host network, changed by `change`."""
     pod = _pod("engine-x", objects.ENGINE, _plain(hostNetwork=True))
     del pod["spec"]["securityContext"]
     pod["spec"]["serviceAccountName"] = f"{release}-engine"
@@ -338,7 +321,7 @@ def _engine_pod(release: str, change: Callable[[dict], object] = lambda spec: No
 
 
 def _fleet(state_claim: str = "narwhal-state", account: str = "narwhal-engine") -> objects.Fleet:
-    """The fleet whose objects the cases build."""
+    """Return the fleet whose objects the cases build."""
     return objects.Fleet(
         owner=OWNER,
         narwhal_image=NARWHAL,
@@ -357,9 +340,12 @@ def admitted(
     engines: Mapping[str, Any] | None = None,
     state_claim: str = "narwhal-state",
 ) -> dict[str, Case]:
-    """The objects the controller's builders make for a fleet in `release`, sent as the
-    controller, and a pod of each workload, sent as the controller of its owner: every gate
-    kind, HAProxy and, with `engines` values, the engine StatefulSet."""
+    """Return the objects the controller's builders make for a fleet in `release`.
+
+    Each object is sent as the controller, and a pod of each workload as the controller of its
+    owner. The workloads are every gate kind, HAProxy and, with `engines` values, the engine
+    StatefulSet.
+    """
     account = f"{release}-engine"
     fleet = _fleet(state_claim, account)
     workloads = [
@@ -443,8 +429,8 @@ def admitted(
     export = _export(namespace, claim=state_claim)
     found["an export Job"] = Case(export, user=sender)
     found["an export Job's pod"] = made_by(pod_of(export, "export-pod"), "Job", "export")
-    # The controller's own Deployment makes ReplicaSets and pods that run as its ServiceAccount
-    # and mount the state claim; helm applies the Deployment, which the lifecycle check makes.
+    # The controller's own Deployment makes ReplicaSets and pods that run as its ServiceAccount and
+    # mount the state claim. Helm applies the Deployment, which the lifecycle check makes.
     own = _workload(
         "Deployment",
         f"{release}-controller",
@@ -477,7 +463,7 @@ ROCM_GPU = {"amd.com/gpu": "1"}
 
 
 def _unconfined(limits: Mapping[str, str]) -> Callable[[dict], object]:
-    """An engine pod change: no seccomp filter, and an engine that requests `limits`."""
+    """Return an engine pod change with no seccomp filter and an engine that requests `limits`."""
     container = _container(
         securityContext={**ROOT, "capabilities": {"add": ["IPC_LOCK"]}},
         resources={"limits": dict(limits)},
@@ -488,10 +474,12 @@ def _unconfined(limits: Mapping[str, str]) -> Callable[[dict], object]:
 
 
 def hardened(pod: Mapping[str, Any], sidecar_user: int = 10002, group: int = 10001) -> dict:
-    """An engine pod whose attestation sidecar runs as `sidecar_user` in the controller's
-    `group`, whose engine steps run as root and keep only IPC_LOCK, and whose checkpoint step
-    runs as root and keeps only CHOWN and FOWNER, to hand the pod's evidence directory to the
-    sidecar."""
+    """Return an engine pod with its attestation sidecar running as `sidecar_user` in `group`.
+
+    `group` is the controller's. The engine steps run as root and keep only IPC_LOCK. The checkpoint
+    step runs as root and keeps only CHOWN and FOWNER, to hand the pod's evidence directory to the
+    sidecar.
+    """
     found = copy.deepcopy(dict(pod))
     spec = found["spec"]
     for container in [*spec["initContainers"], *spec["containers"]]:
@@ -534,7 +522,7 @@ def _model(source: Mapping[str, Any], read_only: bool = True) -> dict:
 
 
 def _workload(kind: str, name: str, labels: Mapping[str, str], spec: Mapping[str, Any]) -> dict:
-    """A Job, StatefulSet or Deployment of one pod template."""
+    """Return a Job, StatefulSet or Deployment of one pod template."""
     api = "batch/v1" if kind == "Job" else "apps/v1"
     template_spec = copy.deepcopy(dict(spec))
     if kind != "Job":
@@ -563,7 +551,7 @@ WORK = {WORK_DIR: True, LIMITS: False}
 
 
 def _state_mount(path: str | None, *, read_only: bool = False) -> dict:
-    """A mount of the state claim's volume `state`: by subPath `path`, or its root."""
+    """Return a mount of the state claim's volume `state`, by subPath `path` or at its root."""
     mount: dict[str, Any] = {"name": "state", "mountPath": f"/narwhal-state/{path or ''}"}
     if path is not None:
         mount["subPath"] = path
@@ -577,7 +565,7 @@ def _export(
     change: Callable[[list[dict]], object] = lambda mounts: None,
     claim: str = "narwhal-state",
 ) -> dict:
-    """An export Job as the controller makes it, its mounts changed by `change`."""
+    """Return an export Job as the controller makes it, its mounts changed by `change`."""
     request = kubernetes_export.Request("0" * 32, {}, "")
     export = kubernetes_export.job(
         OWNER,
@@ -594,8 +582,10 @@ def _export(
 
 
 def refused(release: str, namespace: str = "example") -> dict[str, Case]:
-    """Objects the policy must refuse whoever sends them, and Jobs it must refuse even from the
-    controller of `release` in `namespace`."""
+    """Return the objects the policy must refuse whoever sends them, and the Jobs it refuses too.
+
+    The Jobs are refused even from the controller of `release` in `namespace`.
+    """
     gate = objects.labels(objects.GATE, gate="preflight")
     fabric = objects.labels(objects.GATE, gate="fabric-server")
 
@@ -799,8 +789,8 @@ def refused(release: str, namespace: str = "example") -> dict[str, Case]:
     cases["an export Job that writes the run record"] = Case(
         _export(namespace, lambda mounts: mounts[0].pop("readOnly")), SUBPATH, sender
     )
-    # No long-running pod of the controller's mounts the state claim, so none hangs its
-    # node's shutdown on a lost NFS server; only gate Jobs and the controller's own pods do.
+    # No long-running pod of the controller's mounts the state claim, so none hangs its node's
+    # shutdown on a lost NFS server. Only gate Jobs and the controller's own pods do.
     state = [{"name": "state", "persistentVolumeClaim": {"claimName": "narwhal-state"}}]
     on_state = _plain(
         volumes=state,
@@ -848,8 +838,10 @@ def refused(release: str, namespace: str = "example") -> dict[str, Case]:
 
 
 def forged(release: str) -> dict[str, Case]:
-    """What a user with the namespace's edit role sends with the labels of the controller's
-    objects. The policy refuses each."""
+    """Return what a user with the namespace's edit role sends with the controller's object labels.
+
+    The policy refuses each.
+    """
     fabric = objects.labels(objects.GATE, gate="fabric-server")
     engine = objects.labels(objects.ENGINE)
     reserved = "only the fleet controller's workloads carry"
@@ -915,8 +907,8 @@ def forged(release: str) -> dict[str, Case]:
             ),
             JOB_POD,
         ),
-        # The controller's Deployment is the controller's only from its installer, so the
-        # forger can make none of its name, as after `helm uninstall`, nor change its template.
+        # Only the installer may create the controller's Deployment. The forger cannot create one of
+        # its name, as after `helm uninstall`, and cannot change its template.
         "a Deployment of the controller's name as its ServiceAccount": Case(
             _workload(
                 "Deployment",
@@ -954,9 +946,10 @@ STATE = "mount the state claim"
 
 
 def workstation_refused(release: str, state_claim: str = "narwhal-state") -> dict[str, Case]:
-    """Jobs and pods that would hand their sender the controller's token or the state claim's
-    secrets, sent by a workstation that may create Jobs or a user with `edit`. The policy
-    refuses each."""
+    """Return Jobs and pods that would hand their sender the controller's token or state secrets.
+
+    A workstation that may create Jobs sends them, or a user with `edit`. The policy refuses each.
+    """
     account = _plain(serviceAccountName=f"{release}-controller")
     state = {"name": "state", "persistentVolumeClaim": {"claimName": state_claim}}
     mounted = _plain(
@@ -1083,8 +1076,7 @@ def allows(policy: Mapping[str, Sequence[str]], source: Mapping[str, Any]) -> bo
 
 
 def volume_cases(policy: Mapping[str, Sequence[str]]) -> dict[str, tuple[dict, bool]]:
-    """A gate pod that mounts each model volume read-only, and whether the controller allows
-    that volume under `policy`."""
+    """Return a gate pod for each model volume, read-only, and whether `policy` allows it."""
     labels = objects.labels(objects.GATE, gate="discovery")
     return {
         json.dumps(source, sort_keys=True): (
@@ -1191,8 +1183,7 @@ def check_admission(
 
 
 def check_relabel(run: Run, namespace: str) -> list[str]:
-    """A pod the forger may create cannot then take the gate label or the Job controller's
-    job-name label."""
+    """Check that the forger cannot give a pod it creates the gate label or the job-name label."""
     case = Case(_pod("chart-live-relabel", None, _plain()), user=FORGER)
     ok, error = _create(run, namespace, case, dry_run=False)
     if not ok:
@@ -1247,7 +1238,7 @@ def _add_ephemeral(run: Run, namespace: str, pod: str) -> tuple[bool, str]:
 
 
 def _first_pod(run: Run, namespace: str, selector: str, timeout_s: float = 60) -> str:
-    """The name of the first pod `selector` matches, once one exists, or ''."""
+    """Return the name of the first pod `selector` matches once one exists, else ''."""
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
         result = run(["get", "pods", "-n", namespace, "-l", selector, "-o", "name"], None)
@@ -1276,9 +1267,11 @@ def _unlabel(run: Run, namespace: str, pod: str) -> tuple[bool, str]:
 
 
 def check_ephemeral(run: Run, namespace: str, release: str) -> list[str]:
-    """No one adds an ephemeral container to the controller's pod, to a gate Job's pod, even
-    once they try to take its component label off, or to a pod that runs as the engines'
-    ServiceAccount, and anyone may add one to a plain pod."""
+    """Check which pods accept an ephemeral container.
+
+    The controller's pod, a gate Job's pod (even after an attempt to take its component label off)
+    and a pod that runs as the engines' ServiceAccount refuse it. A plain pod accepts it.
+    """
     found = []
     own = _first_pod(
         run,
@@ -1295,8 +1288,8 @@ def check_ephemeral(run: Run, namespace: str, release: str) -> list[str]:
             found.append(
                 f"refused the controller's ephemeral container for another reason: {error}"
             )
-    # A gate Job the controller makes, without the fleet as its owner, so the garbage
-    # collector leaves it, on a node no cluster has, so its pod never runs.
+    # A gate Job the controller makes. It has no fleet as its owner, so the garbage collector leaves
+    # it. It targets a node no cluster has, so its pod never runs.
     job = objects.job(_fleet(), _gate("state", name="chart-live-ephemeral", node="chart-live-none"))
     del job["metadata"]["ownerReferences"]
     plain = Case(_pod("chart-live-ephemeral-plain", None, _plain()))
@@ -1372,8 +1365,10 @@ def _binding(name: str, namespace: str, kind: str, role: str, user: str) -> dict
 
 @contextmanager
 def _fixtures(run: Run, namespace: str, release: str) -> Iterator[None]:
-    """The forger's edit role, the workstation's roles with Job creation, and the unlisted
-    RuntimeClass, for the duration of the checks."""
+    """Create the forger's edit role, the workstation's roles and the unlisted RuntimeClass.
+
+    They exist for the duration of the checks.
+    """
     binding = _binding(FORGER, namespace, "ClusterRole", "edit", FORGER)
     workstation_role = {
         "apiVersion": "rbac.authorization.k8s.io/v1",
@@ -1431,8 +1426,10 @@ def check(
 
 
 def _workloads_created(run: Run, namespace: str, release: str) -> str:
-    """'' once every Deployment and StatefulSet of `release` has made all its pods, else what
-    is missing, with the events of any pod the API server refused."""
+    """Return '' once every Deployment and StatefulSet of `release` has made all its pods.
+
+    Otherwise return what is missing, with the events of any pod the API server refused.
+    """
     selector = f"app.kubernetes.io/instance={release}"
     result = run(
         ["get", "deployments,statefulsets", "-n", namespace, "-l", selector, "-o", "json"], None
@@ -1472,11 +1469,13 @@ def check_lifecycle(
     upgrade: Sequence[str],
     wait: float = 90.0,
 ) -> list[str]:
-    """Uninstall the installed `release`, then install it, upgrade it, uninstall it and install
-    it again, every step with the namespace's admission policy present. `install` is the chart
-    and values arguments of each install, and `upgrade` those of the upgrade, which should
-    change the workloads' pod templates. After each install and upgrade, every workload of the
-    release must make its pods."""
+    """Uninstall the installed `release`, then install, upgrade, uninstall and install it again.
+
+    Every step runs with the namespace's admission policy present. `install` is the chart and
+    values arguments of each install. `upgrade` is those of the upgrade, which should change the
+    workloads' pod templates. After each install and upgrade, every workload of the release must
+    make its pods.
+    """
     policy = f"{namespace}-narwhal"
     steps = (
         ("uninstall", ["uninstall", release, "-n", namespace]),

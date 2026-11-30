@@ -1,8 +1,8 @@
 name: ci
 on:
   workflow_dispatch: {}
-  # A pull request runs the suite while "Run CI" is ticked in its description: when the box is
-  # ticked, and on each push or reopen after that. Other description edits start nothing.
+  # A pull request runs the suite when its description ticks "Run CI", and again on each later push
+  # or reopen. Other description edits start nothing.
   pull_request:
     types: [opened, edited, synchronize, reopened]
 concurrency:

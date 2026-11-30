@@ -1,5 +1,7 @@
-"""The endpoint picker sends a request only to the router that holds the router Lease, while its
-pod is Ready and the Lease is renewed, and never to the standby."""
+"""The endpoint picker sends a request only to the router that holds the router Lease.
+
+It does so while the router's pod is Ready and the Lease is renewed. It never picks the standby.
+"""
 
 import unittest
 
@@ -19,7 +21,7 @@ class Clock:
 
 
 def lease(holder, epoch=1, version="10", uid="lease-uid", duration=5, process="0f3a"):
-    """The Lease as a router writes it: its holderIdentity is `<pod>:<process id>`."""
+    """Return the Lease as a router writes it: its holderIdentity is `<pod>:<process id>`."""
     return {
         "metadata": {"uid": uid, "resourceVersion": version},
         "spec": {
@@ -157,7 +159,7 @@ class PickerTests(unittest.TestCase):
     def test_a_restarted_holder_container_is_a_standby_until_the_lease_moves(self):
         self.renew()
         self.assertEqual(self.picker.pick().router, "router-0")
-        # The router container restarts; the new process starts as router-1's standby.
+        # The router container restarts. The new process starts as router-1's standby.
         self.picker.observe_pod("router-0", pod("router-0", ready=False, container=""))
         self.picker.observe_pod("router-0", pod("router-0", container="containerd://b"))
         self.renew(version="12")

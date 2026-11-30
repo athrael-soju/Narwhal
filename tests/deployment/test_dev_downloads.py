@@ -59,8 +59,7 @@ class DownloadTests(DirectInstance):
         shutil.copyfile(self.remote / url.rsplit("/", 1)[1], path)
 
     def prepare(self, accelerator=None, spec=None, get=None) -> dict:
-        """Download what the template pins and write an instance from it, as the local
-        target's prepare step does."""
+        """Download what the template pins and write an instance, as the local target does."""
         spec = spec or self.spec
         get = get or self.fetch
         self.assets.mkdir(parents=True, exist_ok=True)

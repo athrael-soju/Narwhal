@@ -216,8 +216,8 @@ class SSHRunnerTests(unittest.TestCase):
         self.assertEqual(self.runner(["narwhal-no-such-command"]).returncode, 127)
 
     def test_the_input_never_follows_a_link_planted_at_its_file(self):
-        # The input can hold a unit's credentials: its file is created new, so a link or file
-        # already at its path is refused rather than written through.
+        # The input can hold a unit's credentials. The step creates its file new.
+        # It refuses a link or file already at that path instead of writing through it.
         root = Path(tempfile.mkdtemp())
         folder = root / "input-folder"
         folder.mkdir(mode=0o700)
@@ -322,8 +322,8 @@ class HostHTTPTests(unittest.TestCase):
 class RealRouter:
     """The router's FastAPI app on a loopback port, for readmission against its own lifecycle.
 
-    The engines are not real, so the readmission validation that probes them is replaced; the
-    lifecycle states, the readmit route's rules and the lifecycle document are the router's.
+    The engines are not real, so the test replaces the readmission validation that probes them.
+    The lifecycle states, the readmit route's rules and the lifecycle document are the router's.
     """
 
     def __init__(self, test: unittest.TestCase) -> None:
@@ -400,8 +400,8 @@ class ReadmissionTests(unittest.TestCase):
         return ValidationOutcome(starts=dict.fromkeys(engines, 101.0))
 
     def test_a_held_engine_is_readmitted_alone_beside_one_recovery_returned(self):
-        # The router holds one engine at a time outside a wave; e3's restart was already
-        # validated by recovery, which records its new process start.
+        # Outside a wave the router holds one engine at a time.
+        # Recovery already validated e3's restart and recorded its new process start.
         self.router.router.lifecycle.process_starts["e3"] = 101.0
         self.router.drain(["e0"])
         code, files, err, validate = self.readmit("e0=100.0", "e3=100.0")
@@ -446,7 +446,7 @@ class ReadmissionTests(unittest.TestCase):
 
     def test_an_engine_the_router_has_not_seen_restart_is_not_counted_back(self):
         # Without a drain the router reports the engine active until its liveness sweep sees
-        # the new process, and then holds it out of placement until recovery validates it.
+        # the new process. It then holds the engine out of placement until recovery validates it.
         self.router.router.lifecycle.process_starts["e0"] = 100.0
         code, _, err, validate = self.readmit("e0=100.0", seconds="1")
         self.assertEqual(code, 1)
@@ -502,7 +502,7 @@ class DigestTests(unittest.TestCase):
         data = b"calibration attempt\n" * 50_000
         packed = base64.b64encode(gzip.compress(data, mtime=0)).decode()
         self.assertEqual(remote.files(f"{remote.FILE_GZ}c.json {packed}"), {"c.json": data})
-        # A stream that expands past the limit, or carries more after it, is refused.
+        # The step refuses a stream that expands past the limit or carries more after it.
         with (
             patch.object(remote, "FILE_GZ_LIMIT", len(data) - 1),
             self.assertRaisesRegex(ValueError, "c.json in an unreadable form"),

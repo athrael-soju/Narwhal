@@ -1,5 +1,7 @@
-"""Check `narwhal-witness`: its compare-and-swap, its state file, its start holds, its limits and
-its HTTP routes."""
+"""Tests of `narwhal-witness`.
+
+They cover its compare-and-swap, its state file, its start holds, its limits and its HTTP routes.
+"""
 
 import json
 import os
@@ -190,7 +192,8 @@ class WitnessTests(unittest.TestCase):
         self.path.unlink()
         witness = self.restart()
         self.assertEqual(witness.read().body["hold_s"], w.DEFAULT_MAX_TTL_S)
-        # The holder's renewal is refused too: the witness no longer knows its epoch.
+        # The holder's renewal is refused too, because the restarted witness does not know its
+        # epoch.
         self.assertEqual(witness.renew(renew("a:1", 5)).status, 409)
         held = witness.acquire(acquire("b:1", after=5))
         self.assertEqual(held.status, 409)

@@ -9,8 +9,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 
-# A stand-in for a venv's python or for uv: it logs its arguments, and as a python it has
-# pip only when PIP is set.
+# A stand-in for a venv's python or for uv. It logs its arguments. As a python, it has pip only when
+# PIP is set.
 FAKE = """#!/bin/sh
 printf '%s %s\\n' "$(basename "$0")" "$*" >> "$LOG"
 if [ "$1 $2 $3" = "-m pip --version" ] && [ -z "$PIP" ]; then

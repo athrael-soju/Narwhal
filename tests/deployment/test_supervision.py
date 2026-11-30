@@ -36,9 +36,11 @@ BOOT = "boot-1"
 
 
 class FakeDocker:
-    """A Docker daemon's containers, reached through the `Runner` interface. `start` in an
-    argument list creates the container `argv[1]` from the environment file `argv[2]`, as
-    `remote.supervised_argv`'s command does; other commands run on this host."""
+    """A Docker daemon's containers, reached through the `Runner` interface.
+
+    `start` in an argument list creates the container `argv[1]` from the environment file
+    `argv[2]`, as `remote.supervised_argv`'s command does. Other commands run on this host.
+    """
 
     def __init__(self) -> None:
         self.containers: dict[str, dict] = {}

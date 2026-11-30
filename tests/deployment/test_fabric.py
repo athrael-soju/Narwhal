@@ -283,7 +283,7 @@ class ReuseTests(FabricTestCase):
         failed.mkdir()
         with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(fabric.BelowBudget):
             fabric.qualify(self.load(fleet, groups), fleet.ssh, failed)
-        # The operator fixes the fabric; nothing in the link record changes.
+        # The operator fixes the fabric. Nothing in the link record changes.
         (fleet.ssh.home("node-2") / "rate").unlink()
         clients = len(self.clients(fleet))
         _, summary = self.qualify(fleet, groups, retained=failed)
@@ -615,8 +615,11 @@ else:
 
 
 class ImageShellTests(FabricTestCase):
-    """A fabric sample through the host image: the server in a detached container on the
-    destination, the client in the image on the source."""
+    """A fabric sample through the host image.
+
+    The server runs in a detached container on the destination. The client runs in the image on
+    the source.
+    """
 
     def shell(self, fleet):
         socket_path = self.root / "docker.sock"
@@ -644,7 +647,7 @@ class ImageShellTests(FabricTestCase):
             return fabric.qualify(plan, self.shell(fleet), out)
 
     def left(self, fleet):
-        """The containers each host still holds, by host."""
+        """Return the containers each host still holds, by host."""
         found = {}
         for host in fleet.hosts:
             containers = fleet.ssh.home(host.id) / "containers"
@@ -902,8 +905,8 @@ class ProbeQuotingTests(unittest.TestCase):
         tools = root / "bin"
         tools.mkdir()
         for name in ("ip", "ss", "setsid", "ib_write_bw"):
-            # Every tool is present; `ip` fails, as for an interface the host lacks, unless
-            # it answers.
+            # Every tool is present. `ip` fails, as for an interface the host lacks, unless it
+            # answers.
             stub = tools / name
             fails = name == "ip" and not ip_answers
             stub.write_text("#!/bin/sh\nexit 1\n" if fails else "#!/bin/sh\necho '[]'\n")

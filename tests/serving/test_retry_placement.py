@@ -16,7 +16,7 @@ FAST_RETRY = {"retry_base_s": 0.001, "retry_cap_s": 0.001}
 
 
 class RetryPlacementTests(HttpHarness):
-    """Two prefill and two decode engines; each test injects faults by engine or by leg."""
+    """Two prefill and two decode engines. Each test injects faults by engine or by leg."""
 
     def setUp(self):
         super().setUp()
@@ -66,7 +66,7 @@ class RetryPlacementTests(HttpHarness):
         return await self.engine(request)
 
     def inject(self, leg, fault):
-        """Fail the next `leg`; a connect fault refuses the next new connection instead."""
+        """Fail the next `leg`. A connect fault refuses the next new connection instead."""
         self.once = {"connect": True} if fault == "connect" else {leg: fault}
 
     def used(self, *legs):

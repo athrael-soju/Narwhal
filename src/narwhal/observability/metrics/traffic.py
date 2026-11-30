@@ -340,8 +340,10 @@ def render_outcomes(state: dict) -> list[str]:
 
 
 def render_slo(state: dict) -> list[str]:
-    """Render the latency budgets that define histogram buckets and admission, with their
-    origin: `configured` from the fleet, or `derived` from the profiles and calibration."""
+    """Render the latency budgets that define histogram buckets and admission, with their origin.
+
+    The origin is `configured` from the fleet, or `derived` from the profiles and calibration.
+    """
     slo = state.get("slo") or {}
     origin = str(slo.get("origin") or "configured")
     return metric_lines(

@@ -14,6 +14,6 @@ SOURCE = BASE / "grafana-narwhal.json"
 
 
 def chart_dashboard(source: Path = SOURCE) -> str:
-    """The rendered dashboard scoped to a fleet."""
+    """Render the dashboard scoped to a fleet."""
     shipped = json.loads(source.read_text(encoding="utf-8"))
     return json.dumps(narwhal_dashboard(shipped), indent=2) + "\n"

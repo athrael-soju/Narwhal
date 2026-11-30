@@ -1,10 +1,9 @@
-"""Write the stage and rerun tables in docs/Deploy.md, docs/deploy/Kubernetes.md and docs/cli/Dev.md
-from the stage graphs.
+"""Write the stage and rerun tables in the deployment docs from the stage graphs.
 
-Run it after changing `src/narwhal/deployment/deploy_graph.py`, `dev_graph.py` or
-`kubernetes_graph.py`. With `--check`
-it changes nothing and exits 1 when a page differs from its graphs; the unit suite runs that
-check.
+The tables are in docs/Deploy.md, docs/deploy/Kubernetes.md and docs/cli/Dev.md. Run it
+after changing `src/narwhal/deployment/deploy_graph.py`, `dev_graph.py` or
+`kubernetes_graph.py`. With `--check` it changes nothing and exits 1 when a page differs from
+its graphs. The unit suite runs that check.
 """
 
 from __future__ import annotations
@@ -61,8 +60,8 @@ def capabilities() -> dict[str, str]:
     """Where each capability-limited stage runs: the backends whose launcher has it.
 
     A capability is named as the `launch_engine.backend` function that finds it on a launcher.
-    While this build has no such function, or no backend has the capability, the page gives
-    the capability's meaning from the graph instead of backend names.
+    This build may have no such function, or no backend may have the capability. The page then
+    gives the capability's meaning from the graph instead of backend names.
     """
     labels = {}
     for capability, meaning in CAPABILITIES.items():

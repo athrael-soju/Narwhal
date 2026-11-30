@@ -1,5 +1,7 @@
-"""The parallel unit-suite runner: how it splits modules into shards, reads each shard's summary,
-and fails a run whose shard fails or runs fewer tests than discovery found."""
+"""The parallel unit-suite runner splits modules into shards and reads each shard's summary.
+
+It fails a run whose shard fails or runs fewer tests than discovery found.
+"""
 
 import contextlib
 import io

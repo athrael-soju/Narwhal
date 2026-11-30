@@ -37,9 +37,9 @@ def _boot_clock() -> float:
     return time.clock_gettime(time.CLOCK_BOOTTIME)
 
 
-# The clock a lease fences on. CLOCK_MONOTONIC stops while the host is suspended, so a holder
-# that resumed would still count its deadline as unexpired; CLOCK_BOOTTIME keeps counting.
-# Where it does not exist, the monotonic clock is the best this host has.
+# The clock a lease fences on. CLOCK_MONOTONIC stops while the host is suspended, so a holder that
+# resumes would count its deadline as unexpired. CLOCK_BOOTTIME keeps counting. Where
+# CLOCK_BOOTTIME does not exist, the monotonic clock is the best this host has.
 FENCE_CLOCK: Callable[[], float] = (
     _boot_clock if hasattr(time, "CLOCK_BOOTTIME") else time.monotonic
 )
@@ -92,9 +92,9 @@ class RouterLease(Protocol):
 class FileLease:
     """Coordinate one active router through a shared POSIX lock and JSON file."""
 
-    # A standby never starts the pair cold on a lease file: over NFS two routers can both miss
-    # a file another just wrote and both claim epoch 1. A first start applies the cold-start
-    # rule and the witness instead.
+    # A standby never starts the pair cold on a lease file. Over NFS two routers can both miss a
+    # file that another router just wrote, and both claim epoch 1. A first start applies the
+    # cold-start rule and the witness instead.
     cold_start = False
 
     def __init__(
@@ -142,16 +142,17 @@ class FileLease:
         return self._owned and self._monotonic_clock() < self._valid_until
 
     def serving_delay(self) -> float:
-        """A claimed file lease is valid at once."""
+        """Return zero, since a claimed file lease is valid at once."""
         return 0.0
 
     def remove_orphans(self) -> list[Path]:
         """Remove this lease's temporary files that a writer left when it died mid-write.
 
-        Only regular files named as `_write_unlocked` or `_storage_now` name them, for this
-        lease file, and last modified more than `ORPHAN_TTLS` lease TTLs before the lease
-        storage's own clock, are removed. Nothing else in the directory is touched. It holds
-        the lease lock, so no writer of this lease is mid-write meanwhile.
+        The method removes only regular files whose names match the temporary names that
+        `_write_unlocked` and `_storage_now` create for this lease file, and that were last
+        modified more than `ORPHAN_TTLS` lease TTLs before the lease storage's own clock. It
+        touches nothing else in the directory. It holds the lease lock, so no writer of this lease
+        is mid-write meanwhile.
         """
         name = re.compile(rf"\.{re.escape(self.path.name)}\.[0-9]+\.[0-9a-f]{{32}}\.(tmp|now)")
         with self._locked():
@@ -175,7 +176,7 @@ class FileLease:
         return True
 
     def _storage_now(self) -> float:
-        """The lease storage's clock: the modification time of a file created on it now."""
+        """Return the lease storage's clock: the modification time of a file created on it."""
         probe = self.path.with_name(f".{self.path.name}.{os.getpid()}.{uuid.uuid4().hex}.now")
         descriptor = os.open(probe, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         try:

@@ -13,7 +13,7 @@ DECODE_CONCURRENCY = (1, 4, 16, 48)
 DECODE_INPUT_LENS = (512, 4096, 8192)
 DECODE_TOKENS = 64
 PREFILL_REPEATS = 3
-# The decode sweep runs three passes over its cells, and a cell is the median of its passes, so a
+# The decode sweep runs three passes over its cells, and a cell is the median of its passes. A
 # slowdown that holds one cohort for part of its run stays out of the fit.
 DECODE_REPEATS = 3
 # Warm sweep grid.
@@ -42,7 +42,10 @@ class Sweep:
 
 
 def sweep_record(sweep: Sweep) -> dict[str, object]:
-    """The sweep as the sample sidecar records it; a run without warm-up records no count."""
+    """Return the sweep as the sample sidecar records it.
+
+    A run without warm-up records no count.
+    """
     record: dict[str, object] = asdict(sweep)
     if not sweep.warmup_requests:
         del record["warmup_requests"]

@@ -1,7 +1,8 @@
 {{- /*
-The bundled Prometheus and Grafana. monitoring.serviceMonitors leaves Prometheus to the
-cluster, and monitoring.dashboardConfigMap leaves Grafana to it; cluster-monitoring.yaml then
-renders the monitors, alert rules and dashboard ConfigMap the cluster's own read instead.
+The bundled Prometheus and Grafana. monitoring.serviceMonitors leaves Prometheus to the cluster, and
+monitoring.dashboardConfigMap leaves Grafana to it. Then cluster-monitoring.yaml renders the
+monitors, alert rules and dashboard ConfigMap that the cluster's own Prometheus and Grafana read
+instead.
 */ -}}
 {{- with .Values.monitoring }}
 {{- if .enabled }}
@@ -24,7 +25,7 @@ for a router pair, so Prometheus scrapes each engine once. */}}
 {{- $config = replace "<<alertmanagers>>" (ternary (quote $alertmanager.host) "" (ne .alertmanagerUrl "")) $config }}
 {{- /* The discovery files, byte for byte as src/narwhal/observability/stack/artifacts.py stages them.
 The sidecars' file comes from the ConfigMap the controller writes from the engines discover
-derived, so it is missing, and Prometheus scrapes no sidecar, until discover has passed. */}}
+derived. It is missing, and Prometheus scrapes no sidecar, until discover has passed. */}}
 {{- $routerTargets := printf "[\n  {\n    \"targets\": [\n      \"%s\",\n      \"%s\"\n    ]\n  }\n]\n" (index $routers 0) (index $routers 1) }}
 {{- $prometheus := dict
   "prometheus.yml" $config

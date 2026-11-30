@@ -655,9 +655,9 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn(source, state)
         # An aggregated engine holds both roles and serves both phases.
         self.assertIn("unless on(iid) (count by(iid) (count by(iid, role) (", state)
-        # Probing needs engine-side work in a window that ends 8 seconds ago and at the latest
-        # scrape, and no work any router sent or held on the engine, and no tool report, over a
-        # wider window.
+        # Probing needs two things. Engine-side work must fall in a window that ends 8 seconds ago
+        # and at the latest scrape. No router may have sent or held work on the engine, and no tool
+        # may have reported it, over a wider window.
         self.assertIn("label_replace(3 * clamp_max(((max_over_time(((sum by(iid) (", state)
         for source in (
             "[15s:1s] offset 8s) > 0) or (changes(((sum by(iid) ({__name__=~",

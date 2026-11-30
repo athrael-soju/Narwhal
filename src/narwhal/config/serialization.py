@@ -22,7 +22,7 @@ def engine_row(e: EngineSpec) -> dict[str, Any]:
 
 
 def document(config: FleetConfig) -> dict[str, Any]:
-    """The document holds credential references, never secret values."""
+    """Return the fleet document, which holds credential references and never secret values."""
     out = {
         "model": config.model,
         "engines": [engine_row(e) for e in config.engines],

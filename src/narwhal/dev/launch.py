@@ -1,10 +1,9 @@
-"""`narwhal deploy run --target local` as stages of the dev stage graphs, run by the deployment
-stage runner.
+"""Run `narwhal deploy run --target local` as stages of the dev stage graphs.
 
-Each run directory of an instance holds the runner's own directory, `launch`, beside the files
-of the running fleet: the router's fleet file, its journal and state, and the memory samples. A
-stage that passes keeps the processes it started, and a stage that fails or is interrupted stops
-them first, so the next run resumes at the stage that did not pass.
+The deployment stage runner executes them. Each run directory of an instance holds the
+runner's directory, `launch`, beside the files of the running fleet: the router's fleet file,
+journal and state, and the memory samples. A stage that passes keeps the processes it started.
+A stage that fails or is interrupted stops them, so the next run resumes at that stage.
 """
 
 from __future__ import annotations
@@ -115,11 +114,12 @@ ROUTER_TOKEN_FILE = "router-token"  # noqa: S105 - a file name
 
 
 def router_token(root: Path) -> str:
-    """The router's control token: a set `NARWHAL_ROUTER_TOKEN`, or else the instance's own.
+    """Return the router's control token, `NARWHAL_ROUTER_TOKEN` when set.
 
-    The instance's token is drawn once and kept at mode 0600 in `root/router-token`, so a
-    restarted router takes the token the operator already exported from it. A set
-    `NARWHAL_ROUTER_TOKEN` that is no valid token is refused rather than replaced.
+    Otherwise it returns the instance token. `narwhal dev` draws that token once and keeps it
+    at mode 0600 in `root/router-token`. A restarted router takes the token that the operator
+    already exported from that file. A
+    `NARWHAL_ROUTER_TOKEN` that is set but is not a valid token is refused, not replaced.
     """
     if exported := os.environ.get(ROUTER_TOKEN_ENV, ""):
         if problem := token_problem(exported):
@@ -137,7 +137,7 @@ def router_token(root: Path) -> str:
 
 
 def _key_variable(fleet: dict) -> str | None:
-    """The variable that holds the engines' API key, as the run's fleet file names it."""
+    """Return the variable that holds the engines' API key, as the run's fleet file names it."""
     configured = fleet.get("engine", {}).get("engine_api_key_env")
     if configured:
         return str(configured)
@@ -182,8 +182,8 @@ def _undisturbed() -> Iterator[None]:
 
 def _profiles(run: Path, fleet: dict, spec: dict) -> None:
     count = len(fleet["engines"])
-    # Neighbour load follows the split's roles; without it, one split's profiles cover every split.
-    # Engines on their own GPUs have no neighbours.
+    # Neighbour load follows the roles of the split. Without it, the profiles of one split cover
+    # every split. Engines on their own GPUs have no neighbours.
     shared = any("shared_device" in engine for engine in fleet["engines"])
     colocated = shared and "neighbour_prefill_rps" in spec["profile"]
     opening = sum(engine["role"] == "prefill" for engine in fleet["engines"])
@@ -337,13 +337,13 @@ class _Launch:
 
         return announced
 
-    # Live checks: each returns the recorded value while it still holds, and None once not.
+    # Live checks. Each returns the recorded value while it holds, and None when it does not.
 
     def process_running(self, instance: str, recorded: Any) -> Any:
         return recorded if _running(recorded) else None
 
     def verification_holds(self, instance: str, recorded: Any) -> Any:
-        """A verification holds while its router runs, answers `/ready` and its evidence stays."""
+        """Return `recorded` while the router runs, answers `/ready` and keeps its evidence."""
         if not _running(recorded["router"]) or not Path(recorded["evidence"]).is_dir():
             return None
         try:
@@ -357,8 +357,11 @@ class _Launch:
         return recorded if all(map(_running, recorded.values())) else None
 
     def launch_usable(self, instance: str, recorded: Any) -> Any:
-        """A launch directory holds while no engine started from it, or while every engine of
-        the fleet runs from the newest launch directory of its own."""
+        """Return `recorded` while no engine started from the launch directory.
+
+        It also holds while every engine of the fleet runs from the newest launch directory of its
+        own.
+        """
         directory = self.run / RECORD / recorded["directory"]
         if not (directory / "launch.json").is_file():
             return None
@@ -434,7 +437,7 @@ class _Launch:
         url: str,
         checks: Sequence[tuple[str, float]],
     ) -> Outcome:
-        """Start one process and wait for each route; a process that fails a check stops."""
+        """Start one process and wait for each route. A process that fails a check stops."""
         group = self._start(context, name, argv, environment, url)
         try:
             for route, seconds in checks:
@@ -448,7 +451,7 @@ class _Launch:
 
     @staticmethod
     def _log(context: StageContext, name: str) -> Path:
-        """The log that the process `name` writes for as long as it runs."""
+        """Return the log that the process `name` writes for as long as it runs."""
         return context.directory / f"{name}.log"
 
     # Stages shared by both graphs.
@@ -559,7 +562,7 @@ class _Launch:
         )
 
     def _arithmetic(self, client: httpx.Client, fleet: dict, evidence: Path) -> None:
-        """A routed `2 + 3` must return `5`."""
+        """Require that a routed `2 + 3` returns `5`."""
         payload = {
             "model": fleet["model"],
             "temperature": 0,
@@ -669,7 +672,8 @@ class _Launch:
                         )
             # An engine that compiles kernels on its first start needs a longer window.
             ready = self.spec["runtime"].get("ready_seconds", READY_SECONDS)
-            # Engines on one GPU start as its shared group; engines on their own GPUs one each.
+            # Engines on one GPU start as its shared group. Engines on their own GPUs start one
+            # by one.
             start, stage = (
                 ("start-native", "native-start")
                 if "gpu_uuids" in self.config
@@ -818,7 +822,7 @@ def run(root: Path, run: Path, config: dict, spec: dict, state: dict, resuming: 
 
 
 def planned(root: Path, run: Path, config: dict, spec: dict, state: dict) -> RunResult:
-    """What a run in `run` would do, read-only: every live fact is checked again."""
+    """Plan what a run in `run` would do, read-only, with every live fact checked again."""
     launch = _Launch(root, run, config, spec, state, False)
     return launch.runner().plan(launch.inputs())
 
@@ -826,12 +830,12 @@ def planned(root: Path, run: Path, config: dict, spec: dict, state: dict) -> Run
 def inspected(
     root: Path, run: Path, config: dict, spec: dict, state: dict
 ) -> tuple[dict[str, Any], tuple[LiveCheck, ...]]:
-    """The run record of `run`, and each live fact of its passed stages as it holds now."""
+    """Return the run record of `run` and each live fact of its passed stages as it holds now."""
     return _Launch(root, run, config, spec, state, False).runner().inspect(refresh=False)
 
 
 def verification(run: Path) -> str | None:
-    """The evidence directory of the run's passed `verify` stage, or None."""
+    """Return the evidence directory of the run's passed `verify` stage, or None."""
     from narwhal.deployment import run_record
 
     if not (run / RECORD / run_record.RECORD).is_file():

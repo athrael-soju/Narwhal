@@ -311,7 +311,7 @@ class EngineLauncherTests(unittest.TestCase):
             _, env = launcher_inputs(root)
             (root / "model/real").write_bytes(b"weights")
             loop = root / "model/loop"
-            # On the host, ../model/real names model/real; under /model it names /model/real.
+            # On the host, ../model/real names model/real. Under /model it names /model/real.
             loop.symlink_to("../model/real")
             message = "outside the model directory as a mount sees it: loop"
             with self.assertRaisesRegex(ValueError, message):
@@ -395,7 +395,7 @@ class EngineLauncherTests(unittest.TestCase):
             ):
                 check(run, plan)
             docker.assert_not_called()
-            with self.assertRaisesRegex(ValueError, "predates model file digests"):
+            with self.assertRaisesRegex(ValueError, "holds no model file digests"):
                 check(run, {k: v for k, v in plan.items() if k != "model_status_sha256"})
 
     def test_a_native_model_file_outside_the_model_dir_joins_the_tree(self):
@@ -730,8 +730,10 @@ class EngineLauncherTests(unittest.TestCase):
             self.assertEqual([call.args[3] for call in waited.call_args_list], waits)
 
     def wait_ready(self, states, metrics_start):
-        """`wait_ready` against a container whose inspections return `states` in turn, and an
-        endpoint whose /metrics names `metrics_start` as its process start."""
+        """Run `wait_ready` against a container whose inspections return `states` in turn.
+
+        The endpoint's /metrics names `metrics_start` as its process start.
+        """
         plan = {"role": "engine-1", "endpoint": "http://127.0.0.1:8001"}
         inspected = iter(states)
         clock = iter(range(1000))
@@ -1042,7 +1044,7 @@ class EngineLauncherTests(unittest.TestCase):
                     self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
                 mount = f"type=bind,src={socket_dir},dst=/narwhal-kv-events"
                 self.assertEqual(mount in plan["common"], backend == "container")
-                # A host restart clears /tmp; check and start recreate the directory.
+                # A host restart clears /tmp. check and start recreate the directory.
                 socket_dir.rmdir()
                 launch_plan.kv_events_directory(plan)
                 self.assertTrue(socket_dir.is_dir())
@@ -1811,7 +1813,7 @@ class UnrecordedStartTests(unittest.TestCase):
         stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
 
     def started(self) -> None:
-        """The records an interrupted start wrote before it was stopped."""
+        """Return the records an interrupted start wrote before it was stopped."""
         (self.run / "container.id").write_text(self.LEFT + "\n")
         record = {"container_id": self.LEFT, "started_at": "2026-01-01T00:00:00Z"}
         (self.run / "container-start.json").write_text(json.dumps(record))

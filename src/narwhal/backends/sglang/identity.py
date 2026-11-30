@@ -45,7 +45,7 @@ class SglangIdentity(EngineIdentityReader):
     async def version(
         self, client: httpx.AsyncClient, base: str, headers: Mapping[str, str] | None = None
     ) -> str:
-        # /server_info also carries the engine's API keys; only the version leaves this call.
+        # /server_info also carries the engine's API keys. Only the version leaves this call.
         return server_version(await server_info(client, base, headers))
 
     async def read(

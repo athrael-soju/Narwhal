@@ -39,7 +39,7 @@ from tests.backends.contract import ATTEMPT
 from tests.deployment.fixtures import model_file_fields
 
 ROOT = Path(__file__).resolve().parents[2]
-# The container start that engine_evidence records; its metrics report the same start.
+# The container start that engine_evidence records. Its metrics report the same start.
 STARTED_AT = "1970-01-01T00:01:40Z"
 # Files engine_evidence writes into the launch directory rather than the attempt.
 INPUTS = ("model-dimensions.json", "cache-layout.json")
@@ -201,7 +201,7 @@ class AttestationContractTests(unittest.TestCase):
     def test_native_sidecar_uses_frozen_startup_evidence(self):
         with tempfile.TemporaryDirectory() as folder:
             run, attempt, process = self.native_evidence(Path(folder))
-            # The engine keeps writing its own log; the attempt holds the copy it attests.
+            # The engine keeps writing its own log. The attempt holds the copy it attests.
             log = run / "startup.log"
             log.write_text((attempt / "startup.log").read_text())
             with (
@@ -237,8 +237,8 @@ class AttestationContractTests(unittest.TestCase):
                     output.write("GET /metrics HTTP/1.1 200 OK\n")
                 self.assertEqual(serve(run), 0)
                 sidecar.assert_called_once()
-                # The sidecar reads the engine with the launch's key; the key stays off its
-                # argument list.
+                # The sidecar reads the engine with the launch's key. The key stays off its argument
+                # list.
                 self.assertEqual(
                     sidecar.call_args.kwargs["engine_headers"],
                     {"Authorization": "Bearer engine-key"},
@@ -314,7 +314,7 @@ class AttestationContractTests(unittest.TestCase):
     def engine_evidence(
         self, root: Path, extra_args: tuple[str, ...] = (), plan_fields: dict | None = None
     ) -> tuple[Path, Path]:
-        """A started container's launch directory and a capture attempt holding its captures."""
+        """Return a started container's launch directory and an attempt holding its captures."""
         run = root / "run"
         run.mkdir()
         model = root / "model"
@@ -629,7 +629,7 @@ class AttestationContractTests(unittest.TestCase):
                 )
 
     def test_http_identity_requires_the_recorded_process_start(self):
-        # The container started 100 s after the epoch; /metrics names its first process.
+        # The container started 100 s after the epoch. /metrics names its first process.
         for backend, start, passes in (
             ("container", "100.6", True),
             ("container", "98.5", True),

@@ -41,7 +41,7 @@ class RouterVerificationTests(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(self.router.engines.aclose)
 
     async def test_token_id_prompt_uses_its_exact_length_without_tokenization(self):
-        """vLLM's string-only tokenizer is unnecessary for a token-ID completion."""
+        """A token-ID completion does not need vLLM's string-only tokenizer."""
         self.cfg.tokenize = True
         with patch.object(
             self.router.engines,
@@ -79,7 +79,7 @@ class RouterVerificationTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(count.await_args.kwargs["strict"])
 
     async def test_sizing_skips_a_failed_tokenizer_until_a_count_succeeds(self):
-        """Failed exact counting fails this request; the next counts avoid that engine."""
+        """Failed exact counting fails this request. The next counts avoid that engine."""
         self.cfg.tokenize = True
         # One exact-count attempt per request isolates the backoff from moved counts.
         self.cfg.serving = replace(self.cfg.serving, max_attempts=1)
@@ -116,7 +116,7 @@ class RouterVerificationTests(unittest.IsolatedAsyncioTestCase):
         self.cfg.tokenize = True
         # One exact-count attempt per request isolates the backoff from moved counts.
         self.cfg.serving = replace(self.cfg.serving, max_attempts=1)
-        # Failed counts feed the breaker; these engines stay live to show the backoff alone.
+        # Failed counts feed the breaker. These engines stay live to show the backoff alone.
         self.router.scheduler.availability.eject_after = 10**6
         now = [100.0]
         self.router._clock = lambda: now[0]
@@ -152,9 +152,9 @@ class RouterVerificationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(bad, urls)
 
     async def test_backoff_doubles_caps_and_clears_on_own_success(self):
-        """A failed engine's backoff doubles to its cap; its next successful count clears it."""
+        """A failed engine's backoff doubles to its cap. Its next successful count clears it."""
         self.cfg.tokenize = True
-        # Failed counts feed the breaker; these engines stay live to show the backoff alone.
+        # Failed counts feed the breaker. These engines stay live to show the backoff alone.
         self.router.scheduler.availability.eject_after = 10**6
         now = [100.0]
         self.router._clock = lambda: now[0]
@@ -190,7 +190,7 @@ class RouterVerificationTests(unittest.IsolatedAsyncioTestCase):
         self.cfg.tokenize = True
         # One exact-count attempt per request isolates the backoff from moved counts.
         self.cfg.serving = replace(self.cfg.serving, max_attempts=1)
-        # Failed counts feed the breaker; these engines stay live to show the backoff alone.
+        # Failed counts feed the breaker. These engines stay live to show the backoff alone.
         self.router.scheduler.availability.eject_after = 10**6
         now = [100.0]
         self.router._clock = lambda: now[0]
@@ -209,7 +209,7 @@ class RouterVerificationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual({until for _, until in backoff}, {now[0] + TOKENIZE_BACKOFF_MAX_S})
 
     async def test_exact_counts_spread_across_the_least_occupied_engines(self):
-        """Idle engines share the counts in turn; an occupied engine is left out."""
+        """Idle engines share the counts in turn. The counts skip an occupied engine."""
         self.cfg.tokenize = True
         live = self.router.scheduler.live_instances()
         busy = live[0]
@@ -425,7 +425,7 @@ class RouterVerificationTests(unittest.IsolatedAsyncioTestCase):
 
 
 class OverloadVerificationTests(unittest.IsolatedAsyncioTestCase):
-    """Overload stays out of inference verification; the only engine of a pinned role stays live."""
+    """Overload stays out of inference verification. The only engine of a pinned role stays live."""
 
     def setUp(self):
         folder = tempfile.TemporaryDirectory()

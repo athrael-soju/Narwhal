@@ -37,7 +37,7 @@ ENGINE_TICKS = 10 * TICKS_PER_S
 
 
 def pod_object(**changes) -> dict:
-    """The pod object the Kubernetes API returns for a running engine pod."""
+    """Return the pod object the Kubernetes API returns for a running engine pod."""
     engine = {
         "name": "engine",
         "containerID": f"containerd://{ENGINE_ID}",
@@ -72,8 +72,10 @@ class ProcFixture:
         self.root = root
 
     def process(self, pid: int, cgroup: str, *, parent: int = 0, ticks: int, state="S") -> None:
-        """Add a process; `cgroup` is a cgroup v2 path, or a whole cgroup file when it holds a
-        colon."""
+        """Add a process.
+
+        `cgroup` is a cgroup v2 path, or a whole cgroup file when it holds a colon.
+        """
         directory = self.root / str(pid)
         directory.mkdir()
         fields = [state, str(parent), *["0"] * 17, str(ticks), "0"]
@@ -150,8 +152,8 @@ class PodIdentityTests(unittest.TestCase):
             self.identity(pod)
 
     def test_the_process_binds_however_long_the_runtime_took_to_start_its_container(self):
-        # The runtime forks the first process before its hooks run, and reports the start
-        # after them; a clock step moves the boot time the start ticks count from.
+        # The runtime forks the first process before its hooks run, and reports the start after
+        # them. A clock step moves the boot time the start ticks count from.
         for started_at in ("2023-11-14T22:13:33Z", "2023-11-14T23:13:30Z"):
             with self.subTest(started_at=started_at):
                 pod = pod_object()
@@ -167,8 +169,8 @@ class PodIdentityTests(unittest.TestCase):
             pod_identity.container_process(ENGINE_ID)
 
     def test_a_process_left_by_kubectl_exec_does_not_stand_in_for_an_ended_engine(self):
-        # The engine's first process has ended; a process `kubectl exec` started 3 seconds after
-        # the container remains in its cgroup.
+        # The engine's first process has ended. A process `kubectl exec` started 3 seconds after the
+        # container remains in its cgroup.
         for path in (self.proc.root / "7").iterdir():
             path.unlink()
         (self.proc.root / "7").rmdir()
@@ -411,7 +413,7 @@ class SidecarPodTests(unittest.TestCase):
             return sidecar.pod_verification(self.evidence, {"pod_uid": POD_UID})
 
     def test_the_sidecar_waits_for_the_check_in_its_pods_annotation(self):
-        # The launch ConfigMap gives the plan and environment file; the check comes later.
+        # The launch ConfigMap gives the plan and environment file. The check comes later.
         run = self.root / "launch"
         run.mkdir()
         (run / "launch.json").write_text('{"backend": "kubernetes"}')

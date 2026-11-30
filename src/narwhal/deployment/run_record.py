@@ -38,7 +38,7 @@ FAILED = "failed"
 CANCELLED = "cancelled"
 TIMEOUT = "timeout"
 INVALIDATED = "invalidated"
-# The runner that held the attempt ended during it; the next runner may resume the attempt.
+# The runner that held the attempt ended during it. The next runner may resume the attempt.
 INTERRUPTED = "interrupted"
 STATUSES = (RUNNING, PASSED, FAILED, CANCELLED, TIMEOUT, INVALIDATED, INTERRUPTED)
 
@@ -65,27 +65,27 @@ class RunLocked(RuntimeError):
 
 
 def salt(directory: Path) -> bytes:
-    """The run directory's salt in `run.salt`, made once; see `salt_file`."""
+    """Return the run directory's salt in `run.salt`, making it once (see `salt_file`)."""
     secret = salt_file(directory / SALT)
     assert secret is not None
     return secret
 
 
 def find_salt(directory: Path) -> bytes | None:
-    """The run directory's salt, or None before a run has made one."""
+    """Return the run directory's salt, or None before a run has made one."""
     return salt_file(directory / SALT, create=False)
 
 
 def keyed(secret: bytes, digest: str) -> str:
-    """The key of a `sha256:` digest of an input or a file under the run's salt."""
+    """Return the key of a `sha256:` digest of an input or a file under the run's salt."""
     return keyed_digest(secret, digest)
 
 
 def key_digests(record: dict[str, Any], secret: bytes, inputs: Container[str]) -> None:
     """Key, in place, the digests of inputs and outputs that an earlier runner kept unkeyed.
 
-    `inputs` names the input facts. A key of an old digest equals the key of the same digest
-    computed now, so the change reruns no stage.
+    `inputs` names the input facts. Keying an unkeyed digest gives the key that a fresh
+    computation of the same digest gives, so the change reruns no stage.
     """
     for value in record.get("inputs", {}).values():
         if _digest(value["digest"]):
@@ -109,12 +109,15 @@ def key_digests(record: dict[str, Any], secret: bytes, inputs: Container[str]) -
 
 
 def key(stage: str, instance: str) -> str:
-    """The record key of one stage instance; a single-scope stage has the empty instance."""
+    """Return the record key of one stage instance.
+
+    A single-scope stage has the empty instance.
+    """
     return f"{stage}[{instance}]" if instance else stage
 
 
 def owner() -> dict[str, Any]:
-    """The identity of this process, as a run record names the runner that holds its lock."""
+    """Return this process's identity, as a run record names the runner that holds its lock."""
     pid = os.getpid()
     return {
         "pid": pid,
@@ -127,7 +130,7 @@ def owner() -> dict[str, Any]:
 
 
 def owner_running(recorded: Mapping[str, Any]) -> bool:
-    """Whether the recorded owner is a live process on this host, by boot and start ticks."""
+    """Return whether the recorded owner is a live process on this host, by boot and start ticks."""
     if recorded["hostname"] != socket.gethostname() or recorded["boot_id"] != _boot_id():
         return False
     try:
@@ -146,7 +149,7 @@ def describe(recorded: Mapping[str, Any]) -> str:
 
 @contextlib.contextmanager
 def locked(directory: Path) -> Iterator[None]:
-    """Hold the run directory's lock; a second holder is refused with the recorded owner."""
+    """Hold the run directory's lock. A second holder is refused with the recorded owner."""
     descriptor = os.open(directory / LOCK, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     try:
         try:
@@ -160,8 +163,8 @@ def locked(directory: Path) -> Iterator[None]:
 
 
 def _holder(directory: Path) -> Mapping[str, Any] | None:
-    # The holder names itself in the record just after it takes the lock, so until then the
-    # record can still name an earlier owner that has ended; only a live owner is reported.
+    # The holder names itself in the record just after it takes the lock. Until then the record
+    # can still name an earlier owner that has ended, so the check reports only a live owner.
     try:
         lock = read(directory)["lock"] if (directory / RECORD).exists() else None
     except (OSError, ContractVersionError):
@@ -173,10 +176,10 @@ def _holder(directory: Path) -> Mapping[str, Any] | None:
 
 
 def read(directory: Path) -> dict[str, Any]:
-    """Read and validate the run record; the result carries no schema fields.
+    """Read and validate the run record. The result carries no schema fields.
 
-    A record of an earlier version is refused with the way on: its stages are not this build's,
-    so a new run directory starts again from host access.
+    The function refuses a record of an earlier version, because its stages are not this build's.
+    The refusal says to start a new run directory, which starts again from host access.
     """
     path = directory / RECORD
     try:
@@ -205,8 +208,8 @@ def read(directory: Path) -> dict[str, Any]:
 def write(directory: Path, body: dict[str, Any]) -> None:
     """Replace the run record atomically at mode 0600, as the current version.
 
-    A body read from a version 2 record has its digests keyed in place first, under the run
-    directory's salt, which this makes when the directory has none yet.
+    First the function keys in place the digests of a body read from a version 2 record, under
+    the run directory's salt. It makes that salt when the directory has none yet.
     """
     if not _keyed_body(body):
         key_digests(body, salt(directory), set(body.get("inputs", {})))
@@ -215,7 +218,7 @@ def write(directory: Path, body: dict[str, Any]) -> None:
 
 
 def _keyed_body(body: Mapping[str, Any]) -> bool:
-    """Whether every digest of an input and of an output in `body` is keyed."""
+    """Return whether every digest of an input and of an output in `body` is keyed."""
     inputs = body.get("inputs", {})
     stages_ = body.get("stages", {})
     return (
@@ -279,8 +282,10 @@ _OWNER = ("pid", "boot_id", "start_ticks", "hostname", "user", "argv")
 
 
 def validate(body: Mapping[str, Any], path: Path) -> None:
-    """Refuse a run record whose fields differ from the `narwhal.deployment-run` contract,
-    which keeps every digest of an input and of an output keyed."""
+    """Refuse a run record whose fields differ from the `narwhal.deployment-run` contract.
+
+    The contract keeps every digest of an input and of an output keyed.
+    """
     keyed_digests = True
 
     def check(condition: bool, message: str) -> None:
@@ -460,8 +465,11 @@ def _validate_stage(
 
 
 def _reused(value: Any) -> bool:
-    """Whether `value` names the earlier run a stage's evidence came from, and the digests
-    that matched it: keyed for an input or a host fingerprint, and `sha256:` for a product."""
+    """Return whether `value` names the earlier run a stage's evidence came from.
+
+    It also names the digests that matched it: keyed for an input or a host fingerprint, and
+    `sha256:` for a product.
+    """
     return (
         isinstance(value, dict)
         and set(value) == {"run_id", "run", "attempt", "measured_at", "digests"}
@@ -491,7 +499,7 @@ def _lock(value: Any, fields: set[str]) -> bool:
 
 
 def _relative(value: Any) -> bool:
-    """A path inside the run directory: relative, and never through `..`."""
+    """Return whether `value` is a path inside the run directory, never through `..`."""
     if not _text(value):
         return False
     path = PurePosixPath(value)

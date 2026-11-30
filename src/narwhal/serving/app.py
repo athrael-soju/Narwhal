@@ -109,15 +109,11 @@ def create_app(
 ) -> FastAPI:
     """Build the router application.
 
-    With `standby_of`, the router shadows that peer and takes over its lease. `claim_first`
-    makes it try to claim the lease at start instead: it is the primary when the claim
-    succeeds, and shadows the peer as any standby does when another router claimed first.
-    The lease is a file at `lease_path` on shared storage, the Kubernetes Lease named
-    `kubernetes_lease` in the pod's namespace, or the lease `narwhal-witness` holds at
-    `lease_url`.
-
-    `control_token`, by default `NARWHAL_ROUTER_TOKEN`, is the bearer token every route that
-    changes membership, trust or lifecycle requires. The router refuses to start without one.
+    With `standby_of`, the router shadows that peer and takes over its lease. `claim_first` makes it
+    claim the lease at start instead. The lease is a file at `lease_path`, the Kubernetes Lease
+    named `kubernetes_lease`, or the lease `narwhal-witness` holds at `lease_url`. `control_token`,
+    by default `NARWHAL_ROUTER_TOKEN`, is the bearer token that membership, trust and lifecycle
+    routes require. The router refuses to start without one.
     """
     if control_token is None:
         control_token = read_token()

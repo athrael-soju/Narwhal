@@ -69,7 +69,7 @@ class DemoTests(DirectInstance):
         self.assertEqual(result["failed"], prompts["failed"])
         self.assertEqual(result["split"], {"prefill": 1, "decode": 3})
         self.assertEqual(result["role_switches"], 7)
-        # Long replies cycle the short prompts; long prompts ask for two tokens.
+        # Long replies cycle the short prompts. Long prompts ask for two tokens.
         first, last = self.bodies[0], self.bodies[-1]
         self.assertEqual(first["max_tokens"], demo.REPLY_TOKENS)
         self.assertEqual(first["model"], "served")
@@ -98,7 +98,7 @@ class DemoTests(DirectInstance):
         self.assertEqual(stopped.exception.code, 2)
 
     def demo_command(self, *flags, prepared=True):
-        """Run the command with the local target faked; return the code and the fakes."""
+        """Run the command with the local target faked. Return the code and the fakes."""
         outcome = {"status": "completed", "failed": self.failed, "requests": 9}
         fleet = object()
         with (

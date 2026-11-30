@@ -30,8 +30,8 @@ def _main(argv: list[str]) -> int:
     """Parse a fleet-check operation."""
     ap = argparse.ArgumentParser(
         description="Check running engines and their measured profiles before starting the "
-        "router. By default, probe the full eligible directed KV mesh; retain it with "
-        "--evidence-out or verify a saved mesh with --verify-evidence.",
+        "router. By default, probe the full eligible directed KV mesh. Retain the mesh with "
+        "--evidence-out, or verify a saved mesh with --verify-evidence.",
     )
     add_version_argument(ap)
     results.add_format(ap)
@@ -80,13 +80,13 @@ def _main(argv: list[str]) -> int:
     ap.add_argument(
         "--pairs-with",
         metavar="IID",
-        help="measure only the calibration groups that include this engine; the artifact lists "
-        "the rest as unmeasured for a later run with it as --calibration-base",
+        help="measure only the calibration groups that include this engine. The artifact lists "
+        "the other groups as unmeasured, for a later run that takes it as --calibration-base",
     )
     ap.add_argument(
         "--router-url",
-        help="active router that must report every engine the calibration measures as drained "
-        "or outside its fleet, so the probes meet no client traffic",
+        help="active router that must report every engine that the calibration measures as "
+        "drained or outside its fleet. The probes then meet no client traffic",
     )
     ap.add_argument(
         "--repeats",
@@ -103,15 +103,15 @@ def _main(argv: list[str]) -> int:
     ap.add_argument(
         "--evidence-out",
         type=Path,
-        help="fresh JSON path for process-bound full-mesh KV evidence; requires "
-        "engine_contract and full KV mesh; exclusive with --ring, --no-kv and --verify-evidence "
+        help="fresh JSON path for process-bound full-mesh KV evidence. Requires "
+        "engine_contract and full KV mesh. Exclusive with --ring, --no-kv and --verify-evidence "
         "(default: gate output only)",
     )
     ap.add_argument(
         "--verify-evidence",
         type=Path,
-        help="verify saved KV evidence against the current fleet, profiles and live processes; "
-        "requires engine_contract; exclusive with --evidence-out; "
+        help="verify saved KV evidence against the current fleet, profiles and live processes. "
+        "Requires engine_contract. Exclusive with --evidence-out. "
         "--ring, --no-kv and --repeats apply to new probes "
         "(default: run preflight)",
     )
@@ -119,8 +119,8 @@ def _main(argv: list[str]) -> int:
     ap.add_argument(
         "--print-example-config",
         action="store_true",
-        help="print the annotated example fleet config and exit before fleet loading; "
-        "takes precedence over --print-contract-versions (default: false)",
+        help="print the annotated example fleet config and exit before fleet loading. "
+        "It takes precedence over --print-contract-versions (default: false)",
     )
     ap.add_argument(
         "--print-contract-versions",

@@ -1,12 +1,12 @@
 """Send requests to the router that controls a fleet.
 
-A router pair has one router that holds the lease. The other, and a router that lost the
-lease, answers fleet-state reads with HTTP 503, so a read moves to the next router on a 503
-and keeps the one that answers. An action goes to one router only: the one that answered a
-state read just before it.
+A router pair has one router that holds the lease. The other router, and a router that lost the
+lease, answer fleet-state reads with HTTP 503. A read therefore moves to the next router on a
+503 and keeps the router that answers. An action goes to one router only: the router that
+answered a state read just before it.
 
 A router is called at its URL, or through a Unix socket that reaches it, such as the
-workstation end of an SSH forward to its host. Either way it is named by its URL.
+workstation end of an SSH forward to its host. Either way the URL names the router.
 """
 
 from __future__ import annotations
@@ -58,8 +58,8 @@ class RouterClient:
         self._retry_s = retry_s
         # The index of the router that last answered a read with anything but HTTP 503.
         self._current = 0
-        # httpx sends a request whose URL starts with a mount's key through that mount's
-        # transport, so a router with a socket never has its own address connected to.
+        # httpx sends a request whose URL starts with the key of a mount through the transport
+        # of that mount. A router with a socket therefore never has its own address connected to.
         mounts: dict[str, httpx.AsyncBaseTransport | None] = {
             _origin(url): httpx.AsyncHTTPTransport(uds=path) for url, path in reached.items()
         }
@@ -120,8 +120,10 @@ class RouterClient:
             await asyncio.sleep(min(self._retry_s, remaining))
 
     async def each(self, path: str, timeout_s: float) -> list[tuple[str, httpx.Response | None]]:
-        """GET `path` from every router, each within `timeout_s`; None for one that does not
-        answer."""
+        """GET `path` from every router, each within `timeout_s`.
+
+        None stands for a router that does not answer.
+        """
 
         async def one(url: str) -> tuple[str, httpx.Response | None]:
             try:
@@ -135,8 +137,8 @@ class RouterClient:
         """Send one action to the router that controls the fleet, and to no other router.
 
         With a pair, a state read first finds that router, since a takeover can have moved
-        control since the action's earlier reads. A router that loses control after that read
-        refuses the action with HTTP 503, and the caller reports the refusal: the action is
+        control since the earlier reads of the action. A router that loses control after that
+        read refuses the action with HTTP 503. The caller reports the refusal, and the action is
         never repeated on the other router. Raise `NoController` when no router answers the
         read by `deadline`.
         """
@@ -156,7 +158,7 @@ class RouterClient:
 
 
 def _origin(url: str) -> str:
-    """The scheme, host and port of `url`, as the key httpx matches a request's URL by."""
+    """Return the scheme, host and port of `url`, as the key httpx matches a request's URL by."""
     parsed = httpx.URL(url)
     port = f":{parsed.port}" if parsed.port is not None else ""
     host = f"[{parsed.host}]" if ":" in parsed.host else parsed.host

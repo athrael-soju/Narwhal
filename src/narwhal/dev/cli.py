@@ -33,8 +33,8 @@ def main(argv: list[str] | None = None) -> int:
 def _main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="narwhal",
-        description="Deploy a fleet to SSH hosts, a Kubernetes cluster or this workstation, act "
-        "on a deployed fleet, exercise a workstation's fleet, inspect fleet files and collect "
+        description="Deploy a fleet to SSH hosts, a Kubernetes cluster or this workstation. Act on "
+        "a deployed fleet. Exercise a workstation's fleet. Inspect fleet files and collect "
         "diagnostics",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
@@ -66,10 +66,10 @@ def _main(argv: list[str]) -> int:
         "dev",
         help="Exercise a fleet that narwhal deploy runs on this workstation",
         description="Exercise a fleet that narwhal deploy run --target local runs on this "
-        "workstation. ask sends prompts through its router, watch shows each engine's role and "
-        "load, and demo writes the fleet file, starts the fleet when it is not up and shows "
-        "roles change under load. setup, init, up, verify, status and down are retired: each "
-        "names the narwhal deploy command that replaces it and exits 2.",
+        "workstation. ask sends prompts through the router of the fleet. watch shows the role and "
+        "load of each engine. demo writes the fleet file, starts the fleet if it is not up and "
+        "shows roles change under load. setup, init, up, verify, status and down are retired. "
+        "Each names the narwhal deploy command that replaces it and exits 2.",
         epilog="Documentation: https://athrael-soju.github.io/Narwhal/cli/Dev/",
     )
     actions = dev.add_subparsers(dest="action", required=True)
@@ -112,27 +112,27 @@ def _main(argv: list[str]) -> int:
             )
             action.add_argument(
                 "--model-name",
-                help="when demo writes the fleet file, the served name of the model, among the "
-                "installed templates that start their engines directly (default: the default "
+                help="when demo writes the fleet file, the served name of the model. Choose one of "
+                "the installed templates whose engines start directly (default: the default "
                 "template's model)",
             )
             action.add_argument(
                 "--accelerator",
-                help="when demo writes the fleet file, the engine build to download; auto "
-                "selects by the host's devices, none keeps the model on the CPU, and another "
-                "value names a build the template pins (default: auto)",
+                help="when demo writes the fleet file, the engine build to download. auto selects "
+                "a build by the host's devices. none keeps the model on the CPU. Another value "
+                "names a build that the template pins (default: auto)",
             )
             action.add_argument(
                 "--engine-count",
                 type=int,
-                help="when demo writes the fleet file, engines, 2 to 8 "
+                help="when demo writes the fleet file, the number of engines, from 2 to 8 "
                 "(default: the template's, 4)",
             )
             action.add_argument(
                 "--port-base",
                 type=int,
-                help="when demo writes the fleet file, the router's TCP port; engine ports start "
-                "at +1 (default: router 18000, engines from 18101)",
+                help="when demo writes the fleet file, the TCP port of the router. Engine ports "
+                "start one above it (default: router 18000, engines from 18101)",
             )
         if name in ("watch", "demo"):
             action.add_argument(
@@ -150,8 +150,8 @@ def _main(argv: list[str]) -> int:
             action.add_argument(
                 "--repeat",
                 type=int,
-                help="send this many requests, of the prompt when one is given and of the "
-                "built-in prompts otherwise",
+                help="send this many requests. Each request uses the prompt when one is given, "
+                "and the built-in prompts otherwise",
             )
             action.add_argument(
                 "--concurrency",
@@ -289,8 +289,10 @@ RETIRED = {
 
 
 def _retired_action(argv: list[str]) -> tuple[str, list[str]] | None:
-    """A retired `narwhal dev` subcommand and the arguments after it, or None. Only the root's
-    --format may come before `dev`."""
+    """Return a retired `narwhal dev` subcommand and the arguments after it, or None.
+
+    Only the --format option of the root command may come before `dev`.
+    """
     if "dev" not in argv:
         return None
     start = argv.index("dev")
@@ -319,8 +321,10 @@ def _retired(action: str, rest: list[str]) -> int:
 
 
 def _demo(root: Path, args: argparse.Namespace) -> dict:
-    """Write the fleet file when there is none, start the fleet unless it is up, then run the
-    demo load under the live view."""
+    """Write the fleet file if there is none, start the fleet if it is down, and run the demo load.
+
+    The load runs under the live view.
+    """
     path = root / local_target.FLEET_FILE
     fields = {
         field: value

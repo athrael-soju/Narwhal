@@ -1,39 +1,16 @@
 """The release manifest: every image and chart one Narwhal release pins, by digest.
 
 A release writes `narwhal-release-manifest.json`, a `narwhal.release-manifest` document, and
-attaches it with a keyless cosign bundle to its GitHub release:
-
-    {
-      "schema": "narwhal.release-manifest", "schema_version": 1, "version": "0.14.0",
-      "images": {
-        "narwhal": {
-          "reference": "ghcr.io/athrael-soju/narwhal@sha256:<index>",
-          "digest": "sha256:<index>",
-          "platforms": {"linux/amd64": {"manifest": "sha256:<m>", "image_id": "sha256:<c>"}}
-        },
-        "narwhal-host": {...}, "haproxy": {...}, "prometheus": {...}, "grafana": {...},
-        "grafana-image-renderer": {...}
-      },
-      "engines": {},
-      "charts": {
-        "narwhal": {"reference": "oci://ghcr.io/athrael-soju/charts/narwhal:0.14.0",
-                    "digest": "sha256:<chart manifest>"}
-      }
-    }
-
-`reference` is what a host or cluster pulls, and `digest` is what `RepoDigests` shows and, under
-Docker's containerd image store, the image's `.Id`. Each platform's `manifest` is the digest
-`docker image inspect --platform` shows there, and `image_id` the config digest, which the
-classic image store gives as `.Id` and the kubelet as `imageID`. `image_matches` accepts an
-image ID only if it is the digest or the host platform's config digest. `engines` holds a
-tested engine image for each backend, in the same shape, when the release names one.
+attaches it with a keyless cosign bundle to its GitHub release. Each image entry holds the
+`reference` a host or cluster pulls, its `digest`, and a `manifest` and `image_id` for each
+platform. `image_matches` accepts an image ID only if it is the digest or the host platform's
+config digest. `engines` holds a tested engine image for each backend when the release names one.
 
 A fleet pins the manifest it deploys in `spec.release`: the version and the SHA-256 of the
-manifest's bytes. `resolve` reads the manifest from a file or, for the pinned version, from
-the GitHub release over HTTPS, and refuses bytes whose SHA-256 differs from the pin.
+manifest's bytes. `resolve` reads the manifest from a file or from the GitHub release over
+HTTPS, and refuses bytes whose SHA-256 differs from the pin.
 
-The upstream images the release names are pinned here and in `services.py`, once: the CRD, the
-chart, the Compose file and `takeover_check` take them from there.
+The upstream images the release names are pinned here and in `services.py`, once.
 """
 
 from __future__ import annotations
@@ -107,9 +84,11 @@ class Image:
     platforms: Mapping[str, Platform]
 
     def matches(self, image_id: str, platform: str) -> bool:
-        """Whether `image_id`, a pulled image's `.Id` on a host of `platform`, is this image:
-        the digest under the containerd image store, the platform's config digest under the
-        classic one."""
+        """Return whether `image_id`, a pulled image's `.Id` on `platform`, is this image.
+
+        The `.Id` is the digest under the containerd image store and the platform's config
+        digest under the classic one.
+        """
         found = self.platforms.get(platform)
         return image_id == self.digest or (found is not None and image_id == found.image_id)
 
@@ -156,7 +135,7 @@ class Manifest:
         )
 
     def encode(self) -> bytes:
-        """The manifest's bytes as a release writes them: indented JSON and a newline."""
+        """Return the manifest's bytes as a release writes them: indented JSON and a newline."""
         return (json.dumps(self.document(), indent=2) + "\n").encode()
 
     def reference(self, name: str) -> str:
@@ -164,8 +143,10 @@ class Manifest:
 
 
 def tested_engines() -> dict[str, str]:
-    """The engine image each backend's release qualification ran, by backend name, which a
-    release pins under `engines` and `init` writes into spec.engines.image."""
+    """Return the engine image each backend's release qualification ran, by backend name.
+
+    A release pins it under `engines` and `init` writes it into spec.engines.image.
+    """
     from ..backends import load, names
 
     found = {name: load(name).tested_image for name in names()}
@@ -173,7 +154,7 @@ def tested_engines() -> dict[str, str]:
 
 
 def sha256(data: bytes) -> str:
-    """The pin of a manifest's bytes, as `spec.release.manifestSha256` holds it."""
+    """Return the pin of a manifest's bytes, as `spec.release.manifestSha256` holds it."""
     return hashlib.sha256(data).hexdigest()
 
 
@@ -223,9 +204,11 @@ def image(value: Any, where: str) -> Image:
 
 
 def parse(data: bytes, *, charts: bool = True) -> Manifest:
-    """The manifest `data` holds. Raises `ManifestError` naming the first problem. With
-    `charts` false, a manifest that names no chart yet passes, as the release's chart
-    packaging reads it before the charts exist."""
+    """Return the manifest `data` holds.
+
+    Raise `ManifestError` naming the first problem. With `charts` false, a manifest that names
+    no chart yet passes, as the release's chart packaging reads it before the charts exist.
+    """
     if len(data) > MAX_BYTES:
         raise ManifestError(f"a release manifest is at most {MAX_BYTES} bytes")
     try:
@@ -284,7 +267,7 @@ class _HttpsOnly(urllib.request.HTTPRedirectHandler):
 
 
 def fetch(version: str, *, timeout: float = 30.0) -> bytes:
-    """The manifest of release `version`, from its GitHub release over HTTPS."""
+    """Return the manifest of release `version`, from its GitHub release over HTTPS."""
     url = release_url(version)
     opener = urllib.request.build_opener(_HttpsOnly())
     try:
@@ -296,7 +279,7 @@ def fetch(version: str, *, timeout: float = 30.0) -> bytes:
 
 
 def pin(fleet: Mapping[str, Any]) -> tuple[str, str] | None:
-    """The fleet's `spec.release` as (version, manifestSha256), or None when unset."""
+    """Return the fleet's `spec.release` as (version, manifestSha256), or None when unset."""
     release = (fleet.get("spec") or {}).get("release")
     if not release:
         return None
@@ -310,12 +293,13 @@ def resolve(
     path: Path | None = None,
     fetcher: Callable[[str], bytes] = fetch,
 ) -> Manifest | None:
-    """The release manifest a deploy of `fleet` uses, checked against `spec.release`.
+    """Return the release manifest a deploy of `fleet` uses, checked against `spec.release`.
 
-    `path` is `--release-manifest`, a file for an air-gapped or pre-release deploy, and
-    `version` is `--release`; without either, the fleet's pinned version is fetched. A fleet
-    with no `spec.release` uses no manifest, and refuses one given on the command line, since
-    nothing pins it."""
+    `path` is `--release-manifest`, a file for an air-gapped or pre-release deploy. `version` is
+    `--release`. Without either, the function fetches the fleet's pinned version. A fleet with no
+    `spec.release` uses no manifest. It refuses one given on the command line, because nothing
+    pins it.
+    """
     pinned = pin(fleet)
     if pinned is None:
         if path is None and version is None:
@@ -345,8 +329,11 @@ def resolve(
 
 
 def image_defaults(manifest: Manifest | None) -> dict[str, str]:
-    """The image each `spec.images` field defaults to: the manifest's, else this build's own
-    pin. `host` has no default without a manifest, since only a release builds it."""
+    """Return the default image of each `spec.images` field.
+
+    The default is the manifest's, else this build's own pin. `host` has no default without a
+    manifest, since only a release builds it.
+    """
     if manifest is None:
         return {"haproxy": HAPROXY_IMAGE}
     return {"haproxy": manifest.reference("haproxy"), "host": manifest.reference(HOST)}

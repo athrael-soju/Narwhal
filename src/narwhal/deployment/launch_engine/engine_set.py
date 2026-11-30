@@ -1,26 +1,16 @@
 """Turn the Kubernetes launch plans of a fleet's engines into the values of their StatefulSet.
 
-`kubernetes_objects.engines` runs every engine in one StatefulSet named `engine` whose ordinals
-start at 1, so each pod's name is its engine role, the name the plans' engine and attestation
-URLs give it.
-Each plan renders its own pod in `kubernetes.json`. The plans differ only where the role does:
-the commands and environment of the engine's steps, the hook files and the sidecar's launch
-files. Everything else must be equal across the plans, or the fleet cannot share one pod
-template, and `statefulset_values` refuses it.
+`kubernetes_objects.engines` runs every engine in one StatefulSet named `engine`. Its ordinals
+start at 1, so each pod's name is its engine role. Each plan renders its own pod in
+`kubernetes.json`. The plans differ only in the commands and environment of the engine's steps,
+the hook files and the sidecar's launch files. If anything else differs, the fleet cannot share
+one pod template, and `statefulset_values` refuses the plans.
 
-The pod template takes each pod's role from its name, in `NARWHAL_ROLE`. The role's hook,
-pod-step and launch ConfigMaps are projected under `<role>/` in one volume each and mounted
-with `subPathExpr`, so each container sees exactly the files its plan delivers. The pod mounts
-no PersistentVolumeClaim but the model's. Each step container
-runs `LAUNCHER`, which checks the role's spec file against the SHA-256 the template pins,
-expands it as the kubelet expands a container's command and environment, and replaces itself
-with the command the plan rendered. The engine process therefore keeps the container's first
-PID and the environment the plan gives it, which the attestation sidecar binds.
-
-Two pod fields are not carried over. The template lists no container ports, because engines on
-one node listen on different host ports and a template's ports would be every pod's. The
-resource limits, the engine image and the model volume become values of their own, which
-`kubernetes_objects.engines` sets where the template holds None.
+The pod template takes each pod's role from its name, in `NARWHAL_ROLE`, and mounts the role's
+ConfigMaps under `<role>/` with `subPathExpr`. Each step container runs `LAUNCHER`, which checks
+the role's spec file against the SHA-256 that the template pins, then replaces itself with the
+command that the plan rendered. The template lists no container ports, because engines on one
+node listen on different host ports.
 """
 
 from __future__ import annotations
@@ -95,7 +85,7 @@ def _load(run: Path) -> tuple[str, dict, dict]:
 
 
 def _service(role: str, plan: dict) -> tuple[str, str]:
-    """The headless Service and namespace the plan's engine URL names: <role>.<svc>.<ns>.svc."""
+    """Return the headless Service and namespace of the plan's engine URL, <role>.<svc>.<ns>.svc."""
     host = plan["endpoint"].split("://", 1)[-1].split("/", 1)[0].rsplit(":", 1)[0]
     labels = host.split(".")
     if len(labels) < 4 or labels[0] != role or labels[3] != "svc":
@@ -107,8 +97,11 @@ def _service(role: str, plan: dict) -> tuple[str, str]:
 
 
 def _neutral(role: str, spec: dict, configs: dict[str, dict]) -> tuple[dict, dict, dict]:
-    """Split one role's pod spec into the role-neutral template, the role's spec files and the
-    values `kubernetes_objects.engine_pod` sets, such as the image and resource limits."""
+    """Split one role's pod spec into the role-neutral template, its spec files and its values.
+
+    The values are the ones `kubernetes_objects.engine_pod` sets, such as the image and
+    resource limits.
+    """
     spec = copy.deepcopy(spec)
     files: dict[str, dict] = {}
     extracted: dict[str, Any] = {}
@@ -174,7 +167,7 @@ def _one(values: set[str], what: str) -> str:
 
 
 def _projected(sources: list[tuple[str, str, list[str]]]) -> dict:
-    """A projected volume that places each ConfigMap's keys under its role's directory."""
+    """Return a projected volume that places each ConfigMap's keys under its role's directory."""
     return {
         "defaultMode": 0o444,
         "sources": [
@@ -190,7 +183,10 @@ def _projected(sources: list[tuple[str, str, list[str]]]) -> dict:
 
 
 def spec_map(role: str, data: dict[str, str]) -> str:
-    """The name of a role's spec ConfigMap, which follows its content as the map is immutable."""
+    """Return the name of a role's spec ConfigMap, which follows its content.
+
+    The map is immutable.
+    """
     return f"narwhal-spec-{role}-{json_digest(data)[:12]}"
 
 
@@ -204,8 +200,8 @@ def check(
     """Refuse engine values that cannot run in the fleet they are for.
 
     The plans fix the engines' namespace, sidecar image and API key Secret, so each must be
-    the one the fleet names. `api_key_secret` is the fleet's `{"name", "key"}`
-    reference, or None for a fleet without an engine API key.
+    the one that the fleet names. `api_key_secret` is the fleet's `{"name", "key"}` reference.
+    It is None for a fleet without an engine API key.
     """
     if values["namespace"] != namespace:
         raise ValueError(

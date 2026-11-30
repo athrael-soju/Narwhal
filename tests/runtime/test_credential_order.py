@@ -129,7 +129,7 @@ class CredentialOrderHarness(unittest.IsolatedAsyncioTestCase):
         )
         self.addAsyncCleanup(self.router.engines.aclose)
         self.router.lifecycle.process_starts = {"e0": 100.0, "e3": 100.0}
-        # The fabric legs run on the data connections; record whether each carried the key.
+        # The fabric legs run on the data connections. Record whether each carried the key.
         self.legs = []
         self.router.engines.prefill = AsyncMock(side_effect=self.prefill)
         self.router.engines.decode = self.decode
@@ -158,8 +158,10 @@ class CredentialOrderHarness(unittest.IsolatedAsyncioTestCase):
         yield [parse_event('data: {"choices":[{"token_ids":[1,2],"text":"ok"}]}')]
 
     def assert_key_follows_verification(self, iid):
-        """Every request with the key came after the attestation of the generation it reached,
-        and that attestation verifies."""
+        """Assert every request with the key came after the attestation of its generation.
+
+        That attestation verifies.
+        """
         engine = self.stub(iid)
         for index, (path, keyed, start) in enumerate(engine.log):
             if not keyed:

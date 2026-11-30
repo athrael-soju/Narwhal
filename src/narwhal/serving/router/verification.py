@@ -191,7 +191,7 @@ class SuspectVerifier:
         log.info("suspect %s passed inference verification; failures cleared", iid)
 
     def producers(self, iid: str, recorded: str) -> list[str]:
-        """An empty ID stands for the standalone probe."""
+        """Return the producers to try for `iid`, where an empty ID is the standalone probe."""
         scheduler = self.router.scheduler
         if not recorded and not scheduler.availability.roles_bound:
             return [""]
@@ -209,7 +209,10 @@ class SuspectVerifier:
         return [*order, ""]
 
     async def _verify_path(self, iid: str, url: str, recorded: str) -> bool:
-        """A failed producer leg tests nothing on `iid`, so the next producer runs the probe."""
+        """Verify `iid` through each producer until one runs the probe.
+
+        A failed producer leg tests nothing on `iid`, so the next producer runs the probe.
+        """
         scheduler = self.router.scheduler
         if scheduler.availability.roles_bound:
             inst = self.router.monitor.instances.get(iid)

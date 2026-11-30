@@ -126,8 +126,11 @@ def _counted(keyword: str) -> str:
 
 
 def json_schema(node: Any) -> Any:
-    """A CRD's structural schema as JSON schema: without its `x-kubernetes-` extensions and
-    formats, and refusing every property it does not name, as `kubectl --validate` does."""
+    """Return a CRD's structural schema as JSON schema.
+
+    It drops the `x-kubernetes-` extensions and formats and refuses every property it does not name,
+    as `kubectl --validate` does.
+    """
     if isinstance(node, list):
         return [json_schema(item) for item in node]
     if not isinstance(node, dict):
@@ -146,8 +149,10 @@ def json_schema(node: Any) -> Any:
 
 
 def spec_schema() -> dict:
-    """The JSON schema of a fleet's `spec` on Kubernetes, without the CEL rules, which only the
-    API server runs: the fields the API server's rules require there are required here too."""
+    """Return the JSON schema of a fleet's `spec` on Kubernetes, without the CEL rules.
+
+    Only the API server runs CEL, so the fields its rules require there are required here too.
+    """
     from narwhal.deployment import fleet_resource
 
     schema = dict(json_schema(copy.deepcopy(fleet_resource.SCHEMA["properties"]["spec"])))

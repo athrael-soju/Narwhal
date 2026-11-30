@@ -1,11 +1,11 @@
 """Fail a test that leaves a process it started still running, and stop that process.
 
 `install` marks every process the test run starts through an environment variable and wraps
-`unittest.TestCase.run`. After each test's own cleanups, the guard looks for processes that
-started during the test and still run: descendants of the test process, and processes that
-carry this run's mark, which finds a helper whose parent died and left it with init. It waits
-`GRACE_SECONDS` for them to exit, then kills and reaps them and fails the test with their
-command lines. Processes that a class or module fixture started before the test are left alone.
+`unittest.TestCase.run`. After each test's own cleanups, the guard looks for processes that started
+during the test and still run. These are descendants of the test process, and processes that carry
+this run's mark, which finds a helper whose parent died and left it with init. The guard waits
+`GRACE_SECONDS` for them to exit, then kills and reaps them and fails the test with their command
+lines. It leaves alone processes that a class or module fixture started before the test.
 """
 
 from __future__ import annotations
@@ -58,7 +58,7 @@ def _marked(pid: int) -> bool:
 
 
 def processes() -> dict[int, int]:
-    """The live processes of this test run other than the test process, by start tick."""
+    """Return the live processes of this test run other than the test process, by start tick."""
     rows = _rows()
     if _SELF not in rows:
         return {}
@@ -105,7 +105,7 @@ def _kill(pid: int, ticks: int) -> None:
 
 
 def _interpreter_helpers() -> set[int]:
-    """The multiprocessing resource tracker and fork server, which serve the whole run."""
+    """Return the multiprocessing resource tracker and fork server, which serve the whole run."""
     from multiprocessing import forkserver, resource_tracker
 
     pids = {
@@ -116,7 +116,10 @@ def _interpreter_helpers() -> set[int]:
 
 
 def leftovers(before: dict[int, int]) -> dict[int, str]:
-    """Processes started since `before` that outlive the grace period, killed and reaped."""
+    """Return the processes started since `before` that outlive the grace period.
+
+    It kills and reaps them.
+    """
     grace = GRACE_SECONDS
     deadline = time.monotonic() + grace
     while True:

@@ -1,11 +1,11 @@
 """The fleet file: the one input format of `narwhal deploy`, on SSH hosts and on Kubernetes.
 
 A fleet file is a `NarwhalFleet` manifest, YAML or JSON, checked against
-`fleet_resource.SCHEMA`. On Kubernetes it is applied as written. On SSH hosts `ssh_env` turns
-it, with the secrets file that `spec.ssh.secretsFile` names, into the deployment variables
-that `deploy.inputs()` checks and digests, as `fleet_resource.spec_env` does for the fleet
-controller. Digests, rerun rules and stages therefore stay keyed on those variables and never on
-the file's layout.
+`fleet_resource.SCHEMA`. On Kubernetes, narwhal applies it as written. On SSH hosts, `ssh_env`
+turns it into the deployment variables that `deploy.inputs()` checks and digests. It uses the
+file and the secrets file that `spec.ssh.secretsFile` names, as `fleet_resource.spec_env`
+does for the fleet controller. Digests, rerun rules and stages therefore depend on those
+variables and never on the file's layout.
 
 `MAPPING` names the field that replaces each variable the `.env` held. It drives the refusal
 of an `.env`, the messages that name fields instead of variables, and the table in the
@@ -86,9 +86,9 @@ LAUNCH_INPUTS = (
     "GGUF_PLUGIN_EXTENSION_SHA256",
     "MODEL_CONFIG_SHA256",
 )
-# Variables `narwhal deploy` still reads from the workstation's environment: how it reaches a
-# cluster, as KUBECONFIG is read, and the cleanup budgets of the workstation's stage runner,
-# which `narwhal dev` shares. None is a deployment input.
+# Variables `narwhal deploy` reads from the workstation's environment. They set how it
+# reaches a cluster, as KUBECONFIG does, and the cleanup budgets of the workstation's stage
+# runner, which `narwhal dev` shares. None is a deployment input.
 WORKSTATION = (
     "NARWHAL_KUBERNETES_CONTEXT",
     "NARWHAL_KUBECTL",
@@ -107,8 +107,10 @@ ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 @dataclass(frozen=True)
 class Row:
-    """One row of the mapping: the variables a pattern matches, and the field that replaces
-    them. `node` marks a field of one engine, where `<n>` stands for the engine's number."""
+    """One row of the mapping: the variables a pattern matches, and the field that replaces them.
+
+    `node` marks a field of one engine, where `<n>` stands for the engine's number.
+    """
 
     pattern: str
     shown: str
@@ -467,7 +469,7 @@ _FIELDLESS = "none: "
 
 
 def row_of(name: str) -> tuple[Row, re.Match[str]] | None:
-    """The mapping row of a variable, and the match that names its engine or stage."""
+    """Return the mapping row of a variable, and the match that names its engine or stage."""
     for row in MAPPING:
         if match := re.fullmatch(row.pattern, name):
             return row, match
@@ -475,8 +477,10 @@ def row_of(name: str) -> tuple[Row, re.Match[str]] | None:
 
 
 def replacement(name: str) -> str | None:
-    """The field that replaces variable `name`, with its engine's index filled in, or None
-    for a variable that was no deployment input."""
+    """Return the field that replaces variable `name`, with its engine's index filled in.
+
+    Return None for a variable that was no deployment input.
+    """
     found = row_of(name)
     if found is None:
         return None
@@ -493,7 +497,7 @@ def replacement(name: str) -> str | None:
 
 
 def retired(env: Mapping[str, str]) -> list[str]:
-    """A problem for each deployment variable `env` sets, naming the field that replaces it."""
+    """Return a problem for each deployment variable `env` sets, naming its replacement field."""
     problems = []
     for name in sorted(env):
         if not name.startswith("NARWHAL_") or WORKSTATION_NAME.fullmatch(name):
@@ -509,8 +513,10 @@ def retired(env: Mapping[str, str]) -> list[str]:
 
 
 def terms(message: str) -> str:
-    """`message` with each deployment variable it names replaced by the fleet field, so a
-    problem `deploy.inputs()` finds in the variables names what to change in the file."""
+    """Return `message` with each deployment variable it names replaced by the fleet field.
+
+    A problem that `deploy.inputs()` finds in the variables then names what to change in the file.
+    """
 
     def one(match: re.Match[str]) -> str:
         found = replacement(match[0])
@@ -529,8 +535,10 @@ class EnvFileRefused(InputError):
 
 
 def parse_env(text: str, source: str = ".env") -> dict[str, str]:
-    """The variables of an `.env` as the shell's `set -a; . ./.env` would set them, for files
-    of `NAME=value` lines with shell quoting; it expands nothing."""
+    """Return the variables of an `.env` as the shell's `set -a; . ./.env` would set them.
+
+    It reads files of `NAME=value` lines with shell quoting and expands nothing.
+    """
     values: dict[str, str] = {}
     for number, line in enumerate(text.splitlines(), start=1):
         try:
@@ -549,8 +557,10 @@ def parse_env(text: str, source: str = ".env") -> dict[str, str]:
 
 
 def read_document(path: Path) -> dict[str, Any]:
-    """The fleet document in `path`. An `.env` is refused, naming the field that replaces each
-    variable it sets."""
+    """Return the fleet document in `path`.
+
+    An `.env` is refused, naming the field that replaces each variable it sets.
+    """
     try:
         text = path.read_text()
     except UnicodeDecodeError:
@@ -578,7 +588,7 @@ def read_document(path: Path) -> dict[str, Any]:
 
 
 def check_document(document: Mapping[str, Any], *, target: str) -> list[str]:
-    """What is wrong with a fleet document for `target`, field by field."""
+    """Return what is wrong with a fleet document for `target`, field by field."""
     problems = []
     if document.get("apiVersion") != API_VERSION:
         problems.append(f"set apiVersion to {API_VERSION}")
@@ -628,8 +638,10 @@ def check_document(document: Mapping[str, Any], *, target: str) -> list[str]:
 
 
 def read_secrets(path: Path) -> dict[str, Any]:
-    """The secrets file, after checking that it is a regular file the user owns, which nobody
-    else may read or write."""
+    """Return the secrets file, after a check that it is a regular file that the user owns.
+
+    Nobody else may read or write it.
+    """
     try:
         found = os.lstat(path)
     except FileNotFoundError:
@@ -706,10 +718,13 @@ def _block(document: Mapping[str, Any], key: str) -> Mapping[str, Any]:
 
 @dataclass
 class Hosts:
-    """Each host's destination, the destination variable of its first role, whose
-    `_PASSWORD` variable carries the host's password as discovery reads it, and the fields
-    that name each host `spec.ssh.hosts` does not hold: an engine's index into
-    `spec.engines.nodes`, or the field's name."""
+    """The hosts of a fleet.
+
+    It holds each host's destination, which is the destination variable of its first role (its
+    `_PASSWORD` variable carries the host's password as discovery reads it). It also holds the
+    fields that name each host that `spec.ssh.hosts` does not hold, as an engine's index into
+    `spec.engines.nodes` or as the field's name.
+    """
 
     destinations: dict[str, str] = field(default_factory=dict)
     variables: dict[str, str] = field(default_factory=dict)
@@ -723,8 +738,10 @@ class Hosts:
         self.variables.setdefault(host, name)
 
     def problems(self) -> list[str]:
-        """One problem for each host name `spec.ssh.hosts` does not hold, naming the fields
-        that name it and the hosts it does hold."""
+        """Return one problem for each host name that `spec.ssh.hosts` does not hold.
+
+        It names the fields that name that host and the hosts that `spec.ssh.hosts` does hold.
+        """
         held = ", ".join(self.destinations)
         holds = f"which holds {held}" if held else "which holds no host"
         return [
@@ -734,8 +751,10 @@ class Hosts:
 
 
 def _naming(fields: Sequence[int | str]) -> str:
-    """The fields that name one host, with the engines' indices into `spec.engines.nodes`
-    folded into runs: `spec.engines.nodes[0..7].node, spec.ssh.router.host`."""
+    """Return the fields that name one host, with the engines' indices folded into runs.
+
+    The result looks like `spec.engines.nodes[0..7].node, spec.ssh.router.host`.
+    """
     indices = sorted(where for where in fields if isinstance(where, int))
     runs: list[list[int]] = []
     for index in indices:
@@ -759,12 +778,13 @@ WITNESS_PORT = 8470
 def witness_address(
     ssh: Mapping[str, Any], nodes: Sequence[Mapping[str, Any]], destinations: Mapping[str, str]
 ) -> str:
-    """The address the witness binds and both routers reach, or "" when the spec has none.
+    """Return the address the witness binds and both routers reach, or "" when the spec has none.
 
     The witness runs on `lease.witnessHost`, else on the load balancer's host, which is the
-    primary router's unless the spec names one, which is engine 1's unless the spec names one.
-    Its address is that of a router or the load balancer on the same host, as their URLs give
-    it, else the host part of the host's SSH destination.
+    primary router's host unless the spec names another. The primary router's host is engine 1's
+    host unless the spec names another. The address is that of a router or of the load balancer on
+    the same host, as their URLs give it. If neither is on that host, it is the host part of the
+    host's SSH destination.
     """
     router = str(_block(ssh, "router").get("host") or (nodes[0].get("node") if nodes else ""))
     balancer = str(_block(ssh, "loadBalancer").get("host") or router)
@@ -785,10 +805,12 @@ def witness_address(
 
 
 def _launch_owner(name: str, env: Mapping[str, str]) -> str | None:
-    """What sets the variable a `spec.engines.launch` entry names, when that is not the entry:
-    the field that sets it in this fleet, the stage input that reads it from another field,
-    or the rule that refuses credentials and the runner's own variables. None for a name of
-    the launch policy."""
+    """Return what sets the variable that a `spec.engines.launch` entry names.
+
+    The setter is the field that sets the variable in this fleet, the stage input that reads the
+    variable from another field, or the rule that refuses credentials and the runner's own
+    variables. The result is None for a name of the launch policy.
+    """
     field = replacement(name)
     if re.fullmatch(LAUNCH_REFUSED, name):
         return f"{field or 'another field'}, or names a credential"
@@ -805,9 +827,12 @@ def ssh_env(
     secrets: Mapping[str, Any],
     release: release_manifest.Manifest | None = None,
 ) -> dict[str, str]:
-    """The deployment variables the SSH target reads, from a checked fleet document, its
-    secrets and the release manifest `spec.release` pins, whose images stand in for those the
-    fleet leaves out. Raises `InputError` naming each field that does not fit."""
+    """Return the deployment variables the SSH target reads, from a checked fleet document.
+
+    It also reads the secrets and the release manifest that `spec.release` pins. The manifest's
+    images replace the images that the fleet leaves out. Raise `InputError` naming each field that
+    does not fit.
+    """
     problems: list[str] = []
     raw_spec = _block(fleet, "spec")
     spec = _block(with_defaults(dict(fleet)), "spec")
@@ -874,8 +899,8 @@ def ssh_env(
     )
     problems.extend(hosts.problems())
     unused = sorted(set(hosts.destinations) - set(hosts.variables))
-    # A host the fleet names nowhere may be one a misspelt name meant, so it is reported
-    # only once every name is a host's.
+    # A host that the fleet names nowhere may be the host that a misspelt name meant. So the
+    # check reports it only when every name is a host's.
     if unused and not hosts.unknown:
         problems.append(
             "spec.ssh.hosts: no engine, router, load balancer or witness runs on "
@@ -1041,8 +1066,10 @@ def ssh_env(
 
 @dataclass(frozen=True)
 class Loaded:
-    """A fleet file read for one target: the document, the variables it gives there, and the
-    release manifest its `spec.release` pins."""
+    """A fleet file read for one target.
+
+    The manifest is the one its `spec.release` pins.
+    """
 
     path: Path
     document: dict[str, Any]
@@ -1060,13 +1087,14 @@ def load(
     release_file: Path | None = None,
     fetcher: Callable[[str], bytes] = release_manifest.fetch,
 ) -> Loaded:
-    """Read and check the fleet file at `path` for `target`, `ssh` or `kubernetes`, and give
-    the variables its target reads: `ssh_env`'s on SSH hosts, and on Kubernetes those the fleet
-    controller would read, with the workstation's settings from `environ`. With `manifest`,
-    as `plan` and `run` read the fleet, a fleet with `spec.release` reads the release manifest
-    that `release_file` holds, or that `fetcher` reads for the pinned version or `release`, and
-    it must match the pin; the other subcommands read no manifest and use this build's image
-    defaults. Raises `InputError` naming every problem by field."""
+    """Read and check the fleet file at `path` for `target`, `ssh` or `kubernetes`.
+
+    Return the variables that the target reads: `ssh_env`'s on SSH hosts, and the fleet
+    controller's on Kubernetes, with the workstation's settings from `environ`. With `manifest`
+    (as `plan` and `run` read the fleet), a fleet with `spec.release` reads the release manifest
+    from `release_file` or `fetcher`, and it must match the pin. Other subcommands read no
+    manifest. Raise `InputError` naming every problem by field.
+    """
     document = read_document(path)
     problems = check_document(document, target=target)
     if problems:
@@ -1094,8 +1122,10 @@ def load(
 
 
 def workstation(environ: Mapping[str, str]) -> dict[str, str]:
-    """The part of the workstation's environment `narwhal deploy` keeps: everything but the
-    `NARWHAL_` variables, apart from those `WORKSTATION` names."""
+    """Return the part of the workstation's environment `narwhal deploy` keeps.
+
+    It is everything but the `NARWHAL_` variables, apart from those `WORKSTATION` names.
+    """
     return {
         name: value
         for name, value in environ.items()
@@ -1104,8 +1134,10 @@ def workstation(environ: Mapping[str, str]) -> dict[str, str]:
 
 
 def generated(config: Path) -> dict[str, str]:
-    """The variables that name the files `discover` generates under `config`, for the
-    subcommands run alone."""
+    """Return the variables that name the files `discover` generates under `config`.
+
+    They serve the subcommands that run alone.
+    """
     return {
         "NARWHAL_HOSTS": str(config / "hosts.local.json"),
         "NARWHAL_FLEET": str(config / "fleet.json"),

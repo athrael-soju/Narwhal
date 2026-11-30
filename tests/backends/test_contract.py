@@ -674,7 +674,7 @@ class BackendCharacterization(Launched, unittest.IsolatedAsyncioTestCase):
         assert_golden(self, f"contract_{self.name}_{aspect}", random_ids(record), self.replacements)
 
     def inherited(self) -> contextlib.AbstractContextManager:
-        # A native engine inherits the caller's environment; this one holds only an engine key.
+        # A native engine inherits the caller's environment. This one holds only an engine key.
         return patch.dict(os.environ, {self.launcher.api_key_env: "inherited-key"}, clear=True)
 
     def launched(self, native: bool) -> dict:
@@ -923,10 +923,10 @@ class BackendCharacterization(Launched, unittest.IsolatedAsyncioTestCase):
 
 
 def pod_manifests(manifests: dict) -> dict:
-    """A launch's Kubernetes manifests as a golden record holds them.
+    """Return a launch's Kubernetes manifests as a golden record holds them.
 
-    ConfigMap data and file digests change with the delivered files, so the record keeps file
-    names and the digest placeholder; a multi-line argument becomes its lines.
+    ConfigMap data and file digests change with the delivered files. The record keeps file names and
+    the digest placeholder. A multi-line argument becomes its lines.
     """
 
     def shaped(value: object) -> object:

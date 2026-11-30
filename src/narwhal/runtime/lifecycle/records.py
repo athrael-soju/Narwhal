@@ -34,7 +34,7 @@ LEAVE_OUTCOMES = ("left", "refused", "cancelled")
 
 @dataclass
 class MembershipCounts:
-    """Join and leave outcomes since the router process started; a handoff does not carry them."""
+    """Join and leave outcomes since the router process started. A handoff does not carry them."""
 
     joins: dict[str, int] = field(default_factory=lambda: dict.fromkeys(JOIN_OUTCOMES, 0))
     leaves: dict[str, int] = field(default_factory=lambda: dict.fromkeys(LEAVE_OUTCOMES, 0))
@@ -69,7 +69,9 @@ class ValidationOutcome:
         self.fabric[iid] = self.fabric.get(iid, 0) + 1
 
     def fabric_only(self, iid: str) -> bool:
-        """Whether the engine failed only KV transfers: every gate before them passed, as the
-        fabric pairs run only then."""
+        """Return whether the engine failed only KV transfers.
+
+        Every gate before them passed, as the fabric pairs run only then.
+        """
         failures = self.failures.get(iid, [])
         return bool(failures) and len(failures) == self.fabric.get(iid, 0)

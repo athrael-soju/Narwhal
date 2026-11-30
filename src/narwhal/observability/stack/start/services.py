@@ -9,7 +9,7 @@ from dataclasses import dataclass
 
 GRAFANA_PORT = 3000
 COMMAND_TIMEOUT_S = 10.0
-# Each image is pinned by tag and registry digest, as compose.yml names it; a test keeps the two
+# Each image is pinned by tag and registry digest, as compose.yml names it. A test keeps the two
 # files and the versions in step.
 PROMETHEUS_IMAGE = (
     "prom/prometheus:v3.16.0"
@@ -129,14 +129,16 @@ DEFAULT_GRAFANA_BIND_ADDRESS = "127.0.0.1"
 
 
 def grafana_bind_host(value: str) -> str:
-    """The host Grafana listens on, from an address with no port: a name, an IPv4 address, or
-    an IPv6 address, bare or in brackets. Grafana always listens on `GRAFANA_PORT`, so an
-    address that carries a port is refused rather than left for Grafana to reject."""
+    """Return the host Grafana listens on, from an address with no port.
+
+    The address is a name, an IPv4 address, or an IPv6 address, bare or in brackets. Grafana always
+    listens on `GRAFANA_PORT`, so the function refuses an address that carries a port.
+    """
     raw = value.strip()
     if not raw:
         raise StartupError("NARWHAL_GRAFANA_BIND_ADDRESS requires an address")
-    # One colon is `host:port`, and a bracketed address followed by `:` carries a port too;
-    # a bare IPv6 address has two or more.
+    # One colon marks `host:port`. A bracketed address followed by `:` also carries a port. A bare
+    # IPv6 address has two or more colons.
     bracketed = raw.startswith("[") and raw.endswith("]")
     if not bracketed and (raw.startswith("[") or raw.count(":") == 1):
         raise StartupError(

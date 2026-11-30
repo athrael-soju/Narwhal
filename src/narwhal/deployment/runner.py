@@ -1,31 +1,14 @@
-"""Run a stage graph in a run directory, skipping each stage whose recorded result still holds.
+"""Run a stage graph in a run directory, skipping each stage whose recorded result holds.
 
-A stage instance is skipped when its last attempt passed, its stage definition is unchanged,
-the digests of the facts that rerun it match, every output still matches its SHA-256, and
-every live fact it produces is still there. A changed fact reruns the stages its rule names.
-A changed output reruns its stage, and the record marks every stage after it `invalidated`
-before anything reruns, so a stop before those stages run does not lose them.
-
-Each attempt writes its outputs to its own directory, `stages/<stage>/[<instance>/]attempt-<n>`,
-so a rerun never meets an earlier attempt's files. SIGINT and SIGTERM end the current stage:
-the stage's own cleanup runs, the record keeps the attempt as cancelled, and the run stops.
-
-A stage marked `concurrent` runs its instances in up to `concurrency` threads, and checks
-their live facts the same way. The main thread alone decides each instance, writes the record
-and receives signals; a thread runs one attempt's action and hands back what it returned.
-When one instance fails, the instances already running finish and keep their evidence, no
-other starts, and the stage fails with the first failed instance in instance order. SIGINT and
-SIGTERM interrupt every running instance's host commands, and each is recorded cancelled.
-
-A runner that ends during an attempt without recording its end leaves it `running`. The next
-runner records it `interrupted` and resumes it when its action adopts the work it recorded, such
-as its Jobs; otherwise the stage runs a new attempt. A `Stop` ends a pass early from another
-thread, at the next instance boundary or by cancelling the running stage.
-
-A pass given an earlier run directory, its source, copies a reusable stage's evidence from it
-instead of running the stage, when every digest that reruns the stage and every host
-fingerprint matches the source's, and records the attempt `passed` with `reused` naming the
-source; see `reuse`. Any mismatch runs the stage as usual.
+A stage instance is skipped when its last attempt passed, its definition is unchanged, the digests
+of the facts that rerun it match, every output matches its SHA-256 and every live fact it produces
+is there. A changed output marks every later stage `invalidated` before anything reruns. Each
+attempt writes to `stages/<stage>/[<instance>/]attempt-<n>`. SIGINT and SIGTERM end the current
+stage, which cleans up and is recorded `cancelled`. An attempt that ends unrecorded stays `running`.
+The next runner records it `interrupted`, and resumes it when its action adopts the recorded work. A
+`concurrent` stage runs its instances in up to `concurrency` threads, and only the main thread
+writes the record. A pass given an earlier run directory copies a reusable stage's evidence from it
+when every digest and host fingerprint matches (see `reuse`).
 """
 
 from __future__ import annotations
@@ -128,8 +111,8 @@ class Outcome:
     """What a passed stage returns: one value per fact it produces, and the processes it started.
 
     `live` names the files and directories in the attempt directory that those processes keep
-    writing, such as their logs. The run record lists them without a digest, so their growth
-    never reruns the stage; the processes' own live checks decide whether it still holds.
+    writing, such as their logs. The run record lists them without a digest, so their growth never
+    reruns the stage. The processes' own live checks decide whether it holds.
     """
 
     products: Mapping[str, Any] = field(default_factory=dict)
@@ -156,13 +139,13 @@ class Command:
 class Refreshed:
     """What a probe returns for a supervised process that restarted and passed its check again.
 
-    `value` is the process's new identity. The record keeps it in place of the old one, for the
-    stage that started the process too, so that stage holds and only the stages after it that
-    the fact reruns run again.
+    `value` is the process's new identity. The record keeps it in place of the old one, also for the
+    stage that started the process. That stage holds. Only the stages after it that the fact reruns
+    run again.
 
-    A probe in a pass that must not change the host, such as `plan`, returns `checked=False`
-    for a restart whose check it did not run. `plan` decides as if the check passes and says
-    so; `run` and `inspect` treat an unchecked restart as gone.
+    A probe in a pass that must not change the host, such as `plan`, returns `checked=False` for a
+    restart whose check it did not run. `plan` decides as if the check passes and says so. `run` and
+    `inspect` treat an unchecked restart as gone.
     """
 
     value: Any
@@ -171,18 +154,23 @@ class Refreshed:
 
 @dataclass(frozen=True)
 class Unobserved:
-    """What a probe returns in a pass that must not change the target when observing its fact
-    would, such as a route that only a Job on the node can read. `plan` keeps the recorded
-    value and says it did not observe it; `run` and `inspect` never take it as holding."""
+    """What a probe returns when observing its fact would change the target.
+
+    This applies in a pass that must not change the target. An example is a route that only a Job on
+    the node can read. `plan` keeps the recorded value and says it did not observe it. `run` and
+    `inspect` never take it as holding.
+    """
 
     value: Any
 
 
 @dataclass(frozen=True)
 class Held:
-    """What a probe returns when its fact cannot be observed now, as a route whose node is
-    lost, but nothing says it changed. Every pass keeps the recorded value and does not count
-    it as an observation, so the next pass probes again, and the stages after it still run."""
+    """What a probe returns when its fact cannot be observed but nothing says it changed.
+
+    An example is a route whose node is lost. Every pass keeps the recorded value and does not count
+    it as an observation. The next pass probes again, and the stages after it run as usual.
+    """
 
     value: Any
 
@@ -191,11 +179,11 @@ class Held:
 class Adoptable:
     """A stage action whose interrupted attempt can resume, adopting the work it started.
 
-    `adopt(previous)` receives the interrupted attempt's record and returns whether the work it
-    recorded, such as the Jobs in `jobs`, still exists. The next pass then resumes that attempt
-    in its own directory, when the stage's definition and the digests it started from still
-    match, and the action takes up that work again instead of starting it twice. Any action
-    object with an `adopt` method works the same way.
+    `adopt(previous)` receives the interrupted attempt's record. It returns whether the work the
+    record names, such as the Jobs in `jobs`, exists. If it does, the next pass resumes that attempt
+    in its own directory, provided the stage's definition and the digests it started from match. The
+    action takes up that work instead of starting it twice. Any action object with an `adopt` method
+    works the same way.
     """
 
     action: Callable[[StageContext], Outcome | None]
@@ -209,9 +197,9 @@ class Stop:
     """Ends one pass early, from another thread.
 
     `request()` ends the pass at the next stage instance boundary, after the running instance
-    finishes. `cancel(stage, ...)` also asks the running attempt of those stages to stop: its
-    action sees `StageContext.cancelled`, removes what it started and raises `Cancelled`, and
-    the record keeps the attempt `cancelled`. Either way `Runner.run` returns with `stopped`.
+    finishes. `cancel(stage, ...)` also asks the running attempt of those stages to stop. Its action
+    sees `StageContext.cancelled`, removes what it started and raises `Cancelled`. The record keeps
+    the attempt `cancelled`. Either way `Runner.run` returns with `stopped`.
     """
 
     def __init__(self) -> None:
@@ -243,14 +231,19 @@ class Cancelled(Exception):
 
 
 class Interrupted(Exception):
-    """What an action raises when it loses sight of work that may still run, such as a Job
-    whose log the API would not give. The attempt is recorded interrupted and the pass ends
-    with `StageFailed`; the next pass asks the action to adopt that work, as after a restart."""
+    """What an action raises when it loses sight of work that may still run.
+
+    An example is a Job whose log the API would not give. The runner records the attempt interrupted
+    and the pass ends with `StageFailed`. The next pass asks the action to adopt that work, as after
+    a restart.
+    """
 
 
 def check_directory(directory: Path) -> None:
-    """Refuse a run directory another user owns or may write, or a run record that is not a
-    regular file: `run`, `status` and `down` act on what the record names."""
+    """Refuse a run directory that another user owns or may write, or a record that is no file.
+
+    `run`, `status` and `down` act on what the record names.
+    """
     info = directory.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
         raise ValueError(f"{directory} must be a directory this user owns")
@@ -323,12 +316,12 @@ class StaticTopology:
 
 @dataclass(frozen=True)
 class Decision:
-    """Whether one stage instance ran, and why. `unobserved` names the live facts of a skipped
-    stage that `plan` could not observe without changing the target; `run` observes them.
+    """Whether one stage instance ran, and why.
 
-    `reuse` compares a reusable stage that needed an attempt with the source run's record. A
-    stage whose evidence was copied, or that `plan` would copy, did not run: `ran` is false
-    and `reuse.reusable` true.
+    `unobserved` names the live facts of a skipped stage that `plan` could not observe without
+    changing the target. `run` observes them. `reuse` compares a reusable stage that needed an
+    attempt with the source run's record. A stage whose evidence was copied, or that `plan` would
+    copy, did not run: `ran` is false and `reuse.reusable` true.
     """
 
     key: str
@@ -352,22 +345,22 @@ class Observer:
     """
 
     def begin(self, stages: Sequence[Stage], record: Mapping[str, Any]) -> None:
-        """The pass starts: the stages it runs up to, in order, and the record it found."""
+        """Hear that the pass starts, with the stages it runs up to and the record it found."""
 
     def stage(self, name: str, instances: Sequence[str]) -> None:
-        """The pass reached a stage, which runs for these instances."""
+        """Hear that the pass reached a stage, which runs for these instances."""
 
     def decided(self, decision: Decision) -> None:
         """One stage instance holds, runs or copies an earlier run's evidence."""
 
     def started(self, stage: str, instance: str, attempt: int) -> None:
-        """An attempt's action starts."""
+        """Hear that an attempt's action starts."""
 
     def passed(self, stage: str, instance: str) -> None:
-        """An attempt's action returned."""
+        """Hear that an attempt's action returned."""
 
     def ended(self, stage: str, instance: str, status: str) -> None:
-        """An attempt ended with a status other than passed, such as failed or cancelled."""
+        """Hear that an attempt ended failed, cancelled or otherwise not passed."""
 
 
 @dataclass(frozen=True)
@@ -382,11 +375,11 @@ class RunResult:
 
 
 class StageFailed(RuntimeError):
-    """A stage failed or timed out; `record` is its stage record with the failure and recovery.
+    """A stage failed or timed out. `record` is its stage record with the failure and recovery.
 
-    `stale_lock`, as on every error the run raises after taking its lock, names the owner of a
-    stale lock this run found; the record's `stale_locks` keeps it too. `others` names the
-    other instances of a concurrent stage that failed while this one ran, in instance order.
+    `stale_lock`, as on every error the run raises after taking its lock, names the owner of a stale
+    lock this run found. The record's `stale_locks` keeps it too. `others` names the other instances
+    of a concurrent stage that failed while this one ran, in instance order.
     """
 
     def __init__(self, key: str, record: Mapping[str, Any]) -> None:
@@ -412,10 +405,10 @@ class RunCancelled(KeyboardInterrupt):
 class Spent(RuntimeError):
     """An action found that an earlier stage's live product it needs is used up.
 
-    A launch directory that has already started an engine is one: a new start needs a fresh
-    directory. The runner records the attempt as failed, invalidates the stage that produced
-    the fact, and decides the graph again from the start, once per fact instance, so the
-    producer runs before the stage that raised it runs again.
+    An example is a launch directory that has started an engine: a new start needs a fresh
+    directory. The runner records the attempt as failed and invalidates the stage that produced the
+    fact. It then decides the graph again from the start, once per fact instance. The producer runs
+    before the stage that raised `Spent` runs again.
     """
 
     def __init__(self, fact: str, instance: str, reason: str) -> None:
@@ -453,11 +446,11 @@ class StageContext:
     """What a stage action sees: its instance, its attempt directory and the upstream results.
 
     `previous` is this instance's record from before the attempt, or None. A stage that starts
-    long-lived processes reads the `processes` of an interrupted attempt there, so it can stop
-    or adopt them instead of starting them twice. A new attempt finds the Jobs of earlier
-    attempts in `stale_jobs`, deletes them and confirms each with `jobs_deleted`; until then
-    every later attempt names them too. A resumed attempt has the attempt number of `previous`
-    and keeps its Jobs.
+    long-lived processes reads the `processes` of an interrupted attempt there, so it can stop or
+    adopt them instead of starting them twice. A new attempt finds the Jobs of earlier attempts in
+    `stale_jobs`, deletes them and confirms each with `jobs_deleted`. Until then, every later
+    attempt names them too. A resumed attempt has the attempt number of `previous` and keeps its
+    Jobs.
     """
 
     def __init__(
@@ -498,8 +491,10 @@ class StageContext:
         self._run.record_jobs(key(self.stage, self.instance), names)
 
     def record_job_uid(self, name: str, uid: str) -> None:
-        """Record the uid of a Job this attempt created, once the API returns it, so a resumed
-        attempt adopts that Job alone, not another made under its name since."""
+        """Record the uid of a Job this attempt created, once the API returns it.
+
+        A resumed attempt then adopts that Job alone, not another made under its name since.
+        """
         self._run.record_job_uid(key(self.stage, self.instance), name, uid)
 
     @property
@@ -517,23 +512,23 @@ class StageContext:
         self._run.jobs_deleted(key(self.stage, self.instance), names)
 
     def sibling(self, instance: str) -> Mapping[str, Any] | None:
-        """This stage's record for another of its instances, or None when it has none.
+        """Return this stage's record for another of its instances, or None when it has none.
 
-        In a stage that runs one instance at a time, the record is the one from before this
-        pass while that instance has not run yet. In a concurrent stage the other instance may
-        be running, so such a stage reads no sibling.
+        In a stage that runs one instance at a time, the record is the one from before this pass
+        while that instance has not run yet. In a concurrent stage the other instance may be
+        running, so such a stage reads no sibling.
         """
         return self._run.record["stages"].get(key(self.stage, instance))
 
     def product(self, fact: str, instance: str = "") -> Any:
-        """The current value of a fact a stage before this one produced."""
+        """Return the current value of a fact that a stage before this one produced."""
         producer = self._run.graph.producer(fact)
         if producer not in self._run.graph.upstream(self.stage):
             raise ValueError(f"{self.stage} does not run after {producer}, which produces {fact}")
         return self._run.values[key(fact, instance)]
 
     def outputs(self, stage: str, instance: str = "") -> Path:
-        """The attempt directory of a passed stage before this one."""
+        """Return the attempt directory of a passed stage before this one."""
         if stage not in self._run.graph.upstream(self.stage):
             raise ValueError(f"{self.stage} does not run after {stage}")
         return self._run.directory / self._run.record["stages"][key(stage, instance)]["directory"]
@@ -564,18 +559,14 @@ class Runner:
         concurrency: int = 1,
         observer: Observer | None = None,
     ) -> None:
-        """`max_age` gives, in seconds, how long an observation of a live fact holds: a pass
-        reuses a recorded value observed more recently than that instead of probing again. A
-        live fact it does not name is probed on every pass. `clock` times the observations.
+        """Set up a pass over `graph` in `directory`.
 
-        `fingerprint` reads the target's host fingerprints from a run's evidence; a reusable
-        stage reuses a source run's evidence only while they match this run's. `place` puts a
-        reused attempt's copied files where the target's later stages read them, when that is
-        somewhere besides the attempt directory.
-
-        `concurrency` caps how many instances of a concurrent stage run at once, and how many
-        of their live checks; 1 runs every instance in turn. `observer` hears the pass as it
-        goes; `plan` and `inspect` tell it nothing."""
+        `max_age` is how many seconds an observation of a live fact holds, by fact. A live fact it
+        does not name is probed on every pass. `fingerprint` reads the target's host fingerprints
+        from a run's evidence. `place` puts a reused attempt's copied files where the target's later
+        stages read them. `concurrency` caps the instances of a concurrent stage, and their live
+        checks, that run at once. `observer` hears `run` but not `plan` or `inspect`.
+        """
         if concurrency < 1:
             raise ValueError("concurrency must be at least 1")
         if target not in TARGETS:
@@ -614,9 +605,9 @@ class Runner:
     ) -> RunResult:
         """Run every stage up to and including `until`, or the whole graph.
 
-        `stop` is checked before each stage instance, and its cancellations by the running
-        action; see `Stop`. `reuse_from` names an earlier run directory whose evidence a
-        reusable stage copies while it matches; the source is only read.
+        `stop` is checked before each stage instance. The running action checks its cancellations
+        (see `Stop`). `reuse_from` names an earlier run directory whose evidence a reusable stage
+        copies while it matches. The pass only reads the source.
         """
         order = self._order(until)
         self._check_inputs(inputs)
@@ -637,13 +628,10 @@ class Runner:
         """Decide every stage up to `until` as `run` would, without running or recording one.
 
         Each live fact is checked again, read-only. A stage that would run leaves its products
-        undecided, so every stage that a change of one would rerun is reported as running after
-        it, a process its rerun starts again included. A changed output marks the stages after
-        it as `run` would invalidate them. A stage whose instances only an earlier stage's
-        result names runs after that stage.
-
-        With `reuse_from`, a reusable stage that needs an attempt is compared with the source:
-        its decision names each mismatch, or the facts that only earlier stages decide.
+        undecided, so `plan` reports every stage that a change of one of them would rerun as
+        running. A changed output marks the stages after it as `run` would invalidate them. With
+        `reuse_from`, a reusable stage that needs an attempt is compared with the source, and its
+        decision names each mismatch.
         """
         order = self._order(until)
         self._check_inputs(inputs)
@@ -651,7 +639,7 @@ class Runner:
         return _Run(self, inputs, until, order, dry=True, source=source).execute()
 
     def _source(self, directory: Path | None) -> reuse.Source | None:
-        """The earlier run `reuse_from` names, checked as `status` checks a run directory."""
+        """Return the earlier run `reuse_from` names, checked as `status` checks a run directory."""
         if directory is None:
             return None
         if directory.resolve() == self.directory.resolve():
@@ -664,19 +652,13 @@ class Runner:
     def inspect(
         self, *, refresh: bool, watcher: Any = None
     ) -> tuple[dict[str, Any], tuple[LiveCheck, ...]]:
-        """Check the live facts of every passed stage; return the record and what was found.
+        """Check the live facts of every passed stage, and return the record and what was found.
 
-        `watcher`, when given, hears the checks as they go: `planned(keys)` with every check's
-        key before the first is made, and `checked(key)` as each one returns, from the thread
-        that made it.
-
-        The returned record lists its stage instances, and the checks follow them, in the
-        graph's stage order, whatever order the record stored them in: a later run that adds
-        hosts records their instances after every earlier one.
-
-        With `refresh`, a restarted process that passed its check again replaces its recorded
-        identity in the record, under the run's lock. The checks of a concurrent stage's
-        instances run at once, up to `concurrency`.
+        `watcher`, when given, hears `planned(keys)` before the first check and `checked(key)` as
+        each one returns, from the thread that made it. Checks follow the graph's stage order, and
+        those of a concurrent stage's instances run at once, up to `concurrency`. With `refresh`, a
+        restarted process that passed its check again replaces its recorded identity, under the
+        run's lock.
         """
         if not (self.directory / run_record.RECORD).exists():
             raise ValueError(f"{self.directory} holds no run record; run narwhal deploy run")
@@ -777,10 +759,10 @@ class Runner:
         return {**record, "stages": ordered}, tuple(checks)
 
     def _observe(self, calls: Sequence[tuple[bool, Callable[[], Any]]]) -> list[tuple[bool, Any]]:
-        """Make each live check; return, in order, `(True, value)` or `(False, error)`.
+        """Make each live check, and return `(True, value)` or `(False, error)` for each in order.
 
-        A run of checks that may run together, those of a concurrent stage's instances, runs
-        in up to `concurrency` threads.
+        A run of checks that may run together, those of a concurrent stage's instances, runs in up
+        to `concurrency` threads.
         """
         results: list[tuple[bool, Any]] = []
         batch: list[Callable[[], Any]] = []
@@ -840,9 +822,11 @@ class _Planned:
 
 @dataclass(eq=False)
 class _Task:
-    """One attempt of a concurrent stage: what the main thread started, and what its thread
-    handed back. Only the main thread changes the record; the thread fills in `processes`,
-    `returned` and `error`, and the main thread reads them once its future is done."""
+    """One attempt of a concurrent stage: what the main thread started and its thread handed back.
+
+    Only the main thread changes the record. The thread fills in `processes`, `returned` and
+    `error`, and the main thread reads them once its future is done.
+    """
 
     spec: Stage
     instance: str
@@ -874,9 +858,9 @@ class _Ordered:
     """Writes what concurrent calls print in the order of their slots.
 
     While installed it stands in for `sys.stdout` and `sys.stderr`. The thread of the earliest
-    slot that has not finished writes through; a later slot's output waits until every slot
-    before it has finished, so each call's lines stay together and in order. Any other
-    thread, the main thread among them, writes through.
+    unfinished slot writes through. A later slot's output waits until every slot before it has
+    finished, so each call's lines stay together and in order. Any other thread, the main thread
+    among them, writes through.
     """
 
     def __init__(self, count: int) -> None:
@@ -960,16 +944,17 @@ class _Stream:
 
 
 def _bound(probe: Probe, instance: str, recorded: Any) -> Callable[[], Any]:
-    """A call of `probe` for one recorded fact instance."""
+    """Return a call of `probe` for one recorded fact instance."""
     return lambda: probe(instance, recorded)
 
 
 def _at_once(calls: Sequence[Callable[[], Any]], limit: int) -> list[tuple[bool, Any]]:
-    """Make each call, in up to `limit` threads; return, in order, `(True, value)` or
-    `(False, error)` for each. What the calls print comes out in their order.
+    """Make each call in up to `limit` threads, and return `(True, value)` or `(False, error)` each.
 
-    An interruption in the main thread drops the calls not yet started and waits for the
-    running ones, which are short live checks."""
+    The results come in call order, and what the calls print comes out in that order. An
+    interruption in the main thread drops the calls not yet started and waits for the running ones,
+    which are short live checks.
+    """
 
     def made(call: Callable[[], Any]) -> tuple[bool, Any]:
         try:
@@ -1086,8 +1071,8 @@ class _Run:
                 with self._writing():
                     self.record.update(lock=None, updated_at=time.time())
                     run_record.write(self.directory, self.record)
-        # A restarted pass decides the stages again; each keeps the decision that ran it, or
-        # copied an earlier run's evidence, over a later pass that found it holding.
+        # A restarted pass decides the stages again. Each stage keeps the decision that ran it or
+        # copied an earlier run's evidence, not a later pass's finding that it holds.
         decided: dict[str, Decision] = {}
         for decision in self.decisions:
             earlier = decided.get(decision.key)
@@ -1253,8 +1238,10 @@ class _Run:
         return stale
 
     def _recover(self, stale: Mapping[str, Any] | None) -> None:
-        """Stop the helpers of a stage an earlier runner left running, record it interrupted,
-        and ask its action whether the work it recorded can be adopted."""
+        """Stop the helpers of a stage an earlier runner left running, and record it interrupted.
+
+        Then ask its action whether the work it recorded can be adopted.
+        """
         holder = run_record.describe(stale) if stale else "an earlier runner"
         for name, entry in self.record["stages"].items():
             if entry["status"] == INTERRUPTED:
@@ -1319,7 +1306,7 @@ class _Run:
         return self.scopes[scope]
 
     def _stage_instances(self, spec: Stage) -> tuple[str, ...]:
-        """The instances a stage runs for: its scope's, narrowed to those with its capability."""
+        """Return the instances a stage runs for: its scope's that have its capability."""
         if spec.name not in self.stage_instances:
             instances = self._instances(spec.scope)
             capability = spec.capability
@@ -1350,9 +1337,9 @@ class _Run:
             self._boundary()
             self._stage(spec, instance, first=True)
         if self._reruns_itself(spec):
-            # A changed product of this stage invalidated the instances that had not passed in
-            # this run, some of them before the change; they rerun once here. Every instance
-            # has then passed in this run, so no later change can invalidate one again.
+            # A changed product of this stage invalidated the instances that had not passed in this
+            # run. Some were invalidated before the change. They rerun once here. Every instance has
+            # then passed in this run, so no later change can invalidate one again.
             for instance in instances:
                 self._boundary()
                 self._stage(spec, instance)
@@ -1424,12 +1411,10 @@ class _Run:
     def _together(self, spec: Stage, instances: Sequence[str], *, first: bool) -> None:
         """Run a concurrent stage's instances in up to `concurrency` threads.
 
-        The main thread checks the instances' live facts at once, decides each instance in
-        instance order as `_stage` does, and starts the attempts in that order. A thread runs
-        one attempt's action and hands back what it returned; the main thread records it. Once
-        an attempt fails, or the `Stop` asks, no further attempt starts; the running ones
-        finish and are recorded, and the stage ends with the first failed instance in
-        instance order. SIGINT and SIGTERM interrupt every running attempt.
+        The main thread checks the live facts at once, decides each instance in instance order, as
+        `_stage` does, and starts the attempts in that order. A thread runs one attempt's action.
+        Once an attempt fails or the `Stop` asks, no further attempt starts, and the running ones
+        finish and are recorded. The stage ends with the first failed instance in instance order.
         """
         self._boundary()
         self._prefetch(spec, instances)
@@ -1469,9 +1454,11 @@ class _Run:
         pool: ThreadPoolExecutor,
         output: _Ordered,
     ) -> None:
-        """Start the planned attempts in turn, up to `limit` at once, and record each as it
-        ends. `tasks` lists each attempt before the record names it, so a signal at any point
-        finds every attempt the record names there for `_interrupt`."""
+        """Start the planned attempts in turn, up to `limit` at once, and record each as it ends.
+
+        `tasks` lists each attempt before the record names it, so a signal at any point finds every
+        attempt the record names there for `_interrupt`.
+        """
         waiting = deque(planned)
         while True:
             # An attempt that failed, even one not recorded yet, starts no other.
@@ -1495,9 +1482,11 @@ class _Run:
             self._settle_ended(running, output)
 
     def _interrupt(self, tasks: Sequence[_Task], output: _Ordered) -> None:
-        """Interrupt every running attempt, as SIGINT interrupts the main thread's, and record
-        each as it ends. A second signal interrupts them again, as it would interrupt the
-        cleanup of an attempt in the main thread."""
+        """Interrupt every running attempt, as SIGINT interrupts the main thread's, and record each.
+
+        A second signal interrupts them again, as it would interrupt the cleanup of an attempt in
+        the main thread.
+        """
         while True:
             running = [t for t in tasks if not t.settled]
             for task in running:
@@ -1526,9 +1515,11 @@ class _Run:
         return self.stop is not None and self.stop.requested
 
     def _begin(self, spec: Stage, batch: Sequence[_Planned], tasks: list[_Task]) -> list[_Task]:
-        """Add concurrent attempts to `tasks`, record them as running in one write and make
-        their directories, as `_attempt` does. A signal held during the write arrives here and
-        cancels them."""
+        """Add concurrent attempts to `tasks`, record them running and make their directories.
+
+        The record changes in one write. This is what `_attempt` does for one attempt. A signal held
+        during the write arrives here and cancels them.
+        """
         begun = []
         for planned in batch:
             entry = self._entry(
@@ -1564,8 +1555,10 @@ class _Run:
         return begun
 
     def _work(self, task: _Task, output: _Ordered) -> None:
-        """Run one attempt's action in this thread and keep what it returned for the main
-        thread; its host commands stop when the main thread interrupts them."""
+        """Run one attempt's action in this thread and keep what it returned for the main thread.
+
+        Its host commands stop when the main thread interrupts them.
+        """
         assert task.context is not None
         with output.writer(task.slot), interruptible(task.interruption):
             try:
@@ -1593,8 +1586,11 @@ class _Run:
         task.raises = self._ended(task.spec, task.entry, error, task.interrupted)
 
     def _conclude(self, planned: Sequence[_Planned], tasks: Sequence[_Task]) -> None:
-        """End a concurrent stage after its attempts: with its first failure in instance
-        order, at a stop, or not at all once every attempt passed."""
+        """End a concurrent stage after its attempts.
+
+        The stage ends with its first failure in instance order, at a stop, or not at all once every
+        attempt passed.
+        """
         started = len(tasks)
         if started < len(planned):
             # The instances that never started have no attempt to report.
@@ -1620,8 +1616,11 @@ class _Run:
         raise first.raises from first.error
 
     def _prefetch(self, spec: Stage, instances: Sequence[str]) -> None:
-        """Check at once, up to `concurrency`, the live facts `_reasons` would check one by one
-        for these instances of a concurrent stage; `_probe` hands each result over."""
+        """Check at once the live facts `_reasons` would check one by one for these instances.
+
+        The checks run in up to `concurrency` threads, for a concurrent stage. `_probe` hands each
+        result over.
+        """
         checks: list[tuple[str, Callable[[], Any]]] = []
         definition = self.graph.definition(spec.name)
         for instance in instances:
@@ -1643,7 +1642,7 @@ class _Run:
         self.probed = {name: found for (name, _), found in zip(checks, results, strict=True)}
 
     def _probe(self, fact: str, instance: str, recorded: Any) -> Any:
-        """A live fact's current value: from the checks `_prefetch` made, or checked now."""
+        """Return a live fact's current value, from the checks `_prefetch` made or checked now."""
         found = self.probed.pop(key(fact, instance), None)
         if found is None:
             return self.runner.probes[fact](instance, recorded)
@@ -1653,12 +1652,15 @@ class _Run:
         return value
 
     def _resumes(self, spec: Stage, instance: str, previous: Mapping[str, Any] | None) -> bool:
-        """Whether an interrupted attempt resumes: its action adopted its work, and it started
-        from the stage definition and the digests this pass would start a new attempt from.
+        """Return whether an interrupted attempt resumes.
 
-        An attempt that recorded no Job never resumes. A copy of reused evidence records none,
-        so an interrupted copy starts again in a new directory: a resumed attempt's action
-        clears its directory as partial output, and the copy is no output of that action."""
+        It resumes when its action adopted its work, and it started from the stage definition and
+        the digests this pass would start a new attempt from.
+
+        An attempt that recorded no Job never resumes. A copy of reused evidence records none, so an
+        interrupted copy starts again in a new directory. A resumed attempt's action clears its
+        directory as partial output, and the copy is not output of that action.
+        """
         return (
             previous is not None
             and previous["status"] == INTERRUPTED
@@ -1686,7 +1688,7 @@ class _Run:
             if self.graph.facts[fact].kind == LIVE:
                 fact_key = key(fact, instance)
                 if self._fresh(previous, fact):
-                    # Observed recently enough; the recorded value still holds.
+                    # Observed recently enough, so the recorded value holds.
                     self.values[fact_key] = previous["products"][fact]
                     continue
                 try:
@@ -1715,8 +1717,8 @@ class _Run:
                     else:
                         current = None
                 if isinstance(current, Refreshed):
-                    # The process restarted and passed its check; the record keeps its new
-                    # identity, and the stages after it that the fact names run again.
+                    # The process restarted and passed its check. The record keeps its new identity,
+                    # and the stages after it that the fact names run again.
                     current = json.loads(json.dumps(current.value))
                     if self.dry:
                         # As `run` would record it, without writing the record.
@@ -1728,8 +1730,8 @@ class _Run:
                             _refresh(entry, fact_key, fact, current, self.runner.clock())
                             run_record.write(self.directory, self.record)
                 elif current is not None and not self.dry:
-                    # The record keeps the observation for the next pass; a value other than
-                    # the recorded one is observed again, since the record cannot stand for it.
+                    # The record keeps the observation for the next pass. A value other than the
+                    # recorded one is observed again, since the record cannot stand for it.
                     observed = self.record["stages"][key(spec.name, instance)]["observed_at"]
                     if canonical_digest(current) == canonical_digest(previous["products"][fact]):
                         observed[fact] = self.runner.clock()
@@ -1756,9 +1758,11 @@ class _Run:
         return 0 <= self.runner.clock() - observed < limit
 
     def _invalidate_later(self, spec: Stage, instance: str) -> None:
-        """Mark every passed or interrupted stage after a changed output invalidated, in the
-        record. An interrupted attempt's work was built from the old output, so it never
-        resumes; its Jobs pass to the next attempt's `stale_jobs`."""
+        """Mark every passed or interrupted stage after a changed output invalidated in the record.
+
+        An interrupted attempt's work was built from the old output, so it never resumes. Its Jobs
+        pass to the next attempt's `stale_jobs`.
+        """
         reason = f"output of {key(spec.name, instance)} changed"
         later = set(self.graph.downstream(spec.name))
         for entry in self.record["stages"].values():
@@ -1797,10 +1801,10 @@ class _Run:
                     entry.update(status=INVALIDATED, invalidation=f"{fact_key} changed")
 
     def _digests(self, spec: Stage, instance: str, *, starting: bool = False) -> dict[str, str]:
-        """The digest of every fact instance whose change reruns this stage instance.
+        """Return the digest of every fact instance whose change reruns this stage instance.
 
-        `starting` leaves out the facts the stage produces itself, which only its attempt
-        decides, as an attempt that has not returned yet records them.
+        `starting` leaves out the facts the stage produces itself, which only its attempt decides,
+        as an attempt that has not returned yet records them.
         """
         digests = {}
         for fact, rerun in self.graph.reruns_of(spec.name):
@@ -1819,7 +1823,7 @@ class _Run:
         return digests
 
     def _sources(self, fact: Fact, rerun: Rerun, spec: Stage, instance: str) -> tuple[str, ...]:
-        """The fact instances whose change reruns `spec` for `instance` under one rule."""
+        """Return the fact instances whose change reruns `spec` for `instance` under one rule."""
         if fact.kind == INPUT:
             return ("",)
         if fact.kind == PRODUCT and self.graph.producer(fact.name) == spec.name:
@@ -1961,7 +1965,7 @@ class _Run:
         *,
         resume: bool = False,
     ) -> dict[str, Any]:
-        """The record of a new or resumed attempt as it starts."""
+        """Return the record of a new or resumed attempt as it starts."""
         attempt = 1 if previous is None else previous["attempt"] + (0 if resume else 1)
         parts = (spec.name, instance) if instance else (spec.name,)
         relative = Path("stages", *parts, f"attempt-{attempt}")
@@ -1973,8 +1977,8 @@ class _Run:
             "attempt": attempt,
             "directory": str(relative),
             "definition": self.graph.definition(spec.name),
-            # The digests the attempt starts from; an interrupted attempt resumes only while
-            # they hold. A passed attempt records them again as it passes.
+            # The digests the attempt starts from. An interrupted attempt resumes only while they
+            # hold. A passed attempt records them again as it passes.
             "input_digests": self._digests(spec, instance, starting=True),
             "outputs": [],
             "live_outputs": [],
@@ -2163,7 +2167,7 @@ class _Run:
                 matched[name] = self._keyed(canonical_digest(ours[name]))
 
     def _read(self, name: str, path: str) -> bytes:
-        """A verified file of a stage instance that passed for this pass; see `reuse.Read`."""
+        """Return a verified file of a passed stage instance in this pass (see `reuse.Read`)."""
         entry = self.record["stages"].get(name)
         stage = name.partition("[")[0]
         if entry is None or entry["status"] != PASSED or (self.dry and stage in self.pending):
@@ -2288,7 +2292,7 @@ class _Run:
 
     @staticmethod
     def _live(directory: Path, live: Sequence[Path]) -> set[Path]:
-        """The absolute paths of `live`, each inside the attempt directory."""
+        """Return the absolute paths of `live`, each inside the attempt directory."""
         attempt = Path(os.path.abspath(directory))
         paths = set()
         for path in live:
@@ -2353,7 +2357,7 @@ class _Run:
 
 
 def stale_notice(stale: Mapping[str, Any]) -> str:
-    """The line that tells the operator about a stale lock a run found."""
+    """Return the line that tells the operator about a stale lock a run found."""
     return (
         f"this run found a stale lock of {run_record.describe(stale)}, which stopped without "
         "releasing the run; its owner is kept in the record's stale_locks"
@@ -2367,9 +2371,9 @@ def _install(handlers: Mapping[signal.Signals, Any]) -> BaseException | None:
     """Install `handlers` completely, and return the first exception a pending signal raised.
 
     Python may run a pending signal's handler between any two steps, including inside
-    `signal.signal` before it installs, so a raising handler could leave the other signal
-    half swapped. Installing a handler again is harmless, so every pass installs them all, until
-    one completes.
+    `signal.signal` before it installs. A raising handler could then leave the other signal half
+    swapped. Installing a handler again is harmless, so each pass installs all of them until one
+    pass completes.
     """
     error: BaseException | None = None
     while True:
@@ -2383,12 +2387,12 @@ def _install(handlers: Mapping[signal.Signals, Any]) -> BaseException | None:
 
 @contextlib.contextmanager
 def _held() -> Iterator[None]:
-    """Hold SIGINT and SIGTERM until the record write completes; they arrive right after it.
+    """Hold SIGINT and SIGTERM until the record write completes. They arrive right after it.
 
-    Python runs signal handlers in the main thread whichever thread the kernel delivers a signal
-    to, so the main thread swaps in handlers that note the signal and raises it again after the
-    write. Blocking the signals would cover only the main thread, while the runner's stages may
-    leave other threads running.
+    Python runs signal handlers in the main thread, whichever thread the kernel delivers a signal
+    to. So the main thread swaps in handlers that note the signal and raise it again after the
+    write. Blocking the signals would cover only the main thread, and the runner's stages may leave
+    other threads running.
     """
     if threading.current_thread() is not threading.main_thread():
         yield
@@ -2417,7 +2421,7 @@ def _held() -> Iterator[None]:
 
 
 def _fields(ours: Any, theirs: Any) -> str:
-    """The fields two fingerprints differ in, as a suffix of their mismatch."""
+    """Return the fields two fingerprints differ in, as a suffix of their mismatch."""
     if not isinstance(ours, Mapping) or not isinstance(theirs, Mapping):
         return ""
     fields = [

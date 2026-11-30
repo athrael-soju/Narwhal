@@ -62,8 +62,8 @@ from .pod_engine import (
 
 # How often a pod's sidecar looks again for the check of its pod and its engine's readiness.
 POD_POLL_S = 5.0
-# Where a pod's sidecar completes its launch files with the check of its pod, in the pod's
-# directory, private to the sidecar's user.
+# The directory where a pod's sidecar completes its launch files with the check of its pod.
+# It lies in the pod's directory and is private to the sidecar's user.
 POD_LAUNCH = "launch"
 
 
@@ -76,9 +76,9 @@ def residency_arguments(plan: dict, checked: dict) -> list[str]:
 
 
 def attestation_url(plan: dict) -> tuple[SplitResult, str, int]:
-    """The sidecar route of the plan's role, with its host and port.
+    """Return the sidecar route of the plan's role, with its host and port.
 
-    A Kubernetes plan pins the route; other plans read NARWHAL_NODE_<n>_ATTESTATION_URL.
+    A Kubernetes plan pins the route. Other plans read NARWHAL_NODE_<n>_ATTESTATION_URL.
     """
     role = plan.get("role", "")
     if not re.fullmatch(r"engine-[1-9][0-9]*", role):
@@ -92,8 +92,10 @@ def attestation_url(plan: dict) -> tuple[SplitResult, str, int]:
 
 
 def require_live_process_start(run: Path, plan: dict, process_start: float) -> None:
-    """Require the live engine to report the process start its captures attest; an engine
-    process can start again inside a container that keeps running."""
+    """Require the live engine to report the process start its captures attest.
+
+    An engine process can start again inside a container that keeps running.
+    """
     reader = engine_backend(plan.get("engine")).identity
     live = asyncio.run(
         fetch_engine_identity(plan["endpoint"], headers=launch_headers(run, plan), reader=reader)
@@ -120,10 +122,10 @@ def hca_arguments(
 ) -> list[str]:
     """Return `--hca` when the plan sends KV through its one HCA port, even on its own host.
 
-    UCX then has no shared-memory device and no GPU IPC, with `cuda_copy` on CUDA or
-    `rocm_copy` on ROCm, so KV between engines on one host crosses their HCAs, and preflight
-    checks that through the port's transmit counter. A Kubernetes engine sends through the HCA
-    its pod was allocated, `engine`'s, and the reading names the pod's node.
+    UCX then has no shared-memory device and no GPU IPC. It uses `cuda_copy` on CUDA or
+    `rocm_copy` on ROCm. KV between engines on one host crosses their HCAs, and preflight
+    checks this through the port's transmit counter. A Kubernetes engine sends through the
+    HCA allocated to its pod, which is `engine`'s. The reading names the pod's node.
     """
     path = run / env_file_name(plan)
     if not env_matches(run, plan):
@@ -143,9 +145,10 @@ def hca_arguments(
         and len(devices) == 1
         and re.fullmatch(r"[A-Za-z0-9_.-]+:[1-9][0-9]{0,2}", devices[0])
     ):
-        # Hosts can share a kernel, and with it a boot ID, such as containers on one machine,
-        # so the HCA names its host: a pod's node, or the address an SSH host's sidecar binds,
-        # which engines on one host share. A loopback or wildcard address names no host.
+        # Hosts can share a kernel and a boot ID, for example containers on one machine.
+        # So the HCA names its host. For a pod, the host is the pod's node. For an SSH host,
+        # it is the address the host's sidecar binds, which all engines on that host share.
+        # A loopback or wildcard address names no host.
         if engine is not None:
             return ["--hca", devices[0], "--hca-host", engine.identity.node]
         if host and not _unnamed(host):
@@ -163,8 +166,11 @@ def engine_ready(run: Path, plan: dict) -> bool:
 
 
 def checked_pod(run: Path) -> dict:
-    """Return the check of this pod from its launch directory; raise when the launch directory
-    holds another plan than the pod runs, or the check of another pod."""
+    """Return the check of this pod from its launch directory.
+
+    Raise when the launch directory holds a plan other than the one the pod runs, or the check
+    of another pod.
+    """
     hooks = pod_path(pod_steps.HOOKS) / "launch.json"
     if digest(run / "launch.json") != digest(hooks):
         raise ValueError(f"{run} holds another launch plan than the {hooks} this pod runs")
@@ -192,11 +198,11 @@ class _Waiting:
 
 
 class EvidenceServer:
-    """Serves the pod's evidence on EVIDENCE_PATH from the sidecar's start until the
-    attestation app takes the port, and answers 503 on every other route.
+    """Serve the pod's evidence on EVIDENCE_PATH until the attestation app takes the port.
 
-    engine-check reads the pod's records through it before the sidecar has the check it waits
-    for, and a gate reads a refused capture's reason through it while the sidecar holds.
+    The server answers 503 on every other route. engine-check reads the pod's records through it
+    before the sidecar has the check it waits for. A gate reads a refused capture's reason through
+    it while the sidecar holds.
     """
 
     def __init__(
@@ -247,11 +253,11 @@ class EvidenceServer:
 def await_launch(run: Path, pod_evidence: Path) -> Path:
     """Wait for the check of this pod, and return the launch directory it completes.
 
-    `run` holds the launch plan and environment file from the pod's launch ConfigMap. The
-    fleet controller sets the pod's CHECKED_ANNOTATION to checked.json once engine-check has
-    checked the pod's records, which the sidecar serves it, so the check appears after the pod
-    starts. The sidecar reads the annotation through the API, and writes the three files to a
-    directory of the pod's own. A plan whose engine runs on a host is refused.
+    `run` holds the launch plan and environment file from the pod's launch ConfigMap.
+    engine-check checks the pod's records, which the sidecar serves. Then the fleet controller
+    sets the pod's CHECKED_ANNOTATION to checked.json. The check therefore appears after the
+    pod starts. The sidecar reads the annotation through the API and writes the three files
+    to a directory of the pod's own. The function refuses a plan whose engine runs on a host.
     """
     plan = read_json(run / "launch.json")
     require_pod_evidence(plan, pod_evidence)
@@ -276,8 +282,8 @@ def await_launch(run: Path, pod_evidence: Path) -> Path:
     for file in LAUNCH_FILES:
         write_private(launch / file, (run / file).read_text())
     write_private(launch / "checked.json", checked)
-    # The copies of the pod's records the check keeps, named by their SHA-256 as it names
-    # them, which the attestation reads.
+    # The copies of the pod's records that the check keeps, named by their SHA-256 as the check
+    # names them. The attestation reads them.
     uid = json.loads(checked).get("pod_uid")
     if isinstance(uid, str) and re.fullmatch(UID, uid):
         kept = launch / POD_RECORDS / uid
@@ -305,8 +311,10 @@ def await_pod_engine(run: Path, plan: dict) -> PodEngine:
 
 
 def pod_attempt(run: Path, plan: dict, pod_evidence: Path) -> tuple[Path, PodEngine]:
-    """Return the published attempt of the pod's live engine container, captured now unless the
-    container published one before this sidecar started, and the engine container."""
+    """Return the published attempt of the pod's live engine container, and the engine container.
+
+    The attempt is captured now unless the container published one before this sidecar started.
+    """
     engine = await_pod_engine(run, plan)
     home = engine_home(pod_evidence, engine.identity.container_id)
     if not (home / PUBLISHED).exists():
@@ -325,8 +333,10 @@ def pod_attempt(run: Path, plan: dict, pod_evidence: Path) -> tuple[Path, PodEng
 
 
 def hold(run: Path, engine: PodEngine) -> None:
-    """Keep serving a refused capture's reason, which the gates read, while the engine
-    container it refused runs: the same container would be refused again."""
+    """Keep serving a refused capture's reason while the engine container it refused runs.
+
+    The gates read the reason. The same container would be refused again.
+    """
     print(
         f"narwhal-attest: published no attestation of engine container "
         f"{engine.identity.container_id}; waiting for a new engine container",
@@ -411,8 +421,11 @@ def serve(run: Path, pod_evidence: Path | None = None) -> int:
 
 
 def pod_verification(pod_evidence: Path, checked: dict) -> tuple[Path, dict]:
-    """Return the attestation directory of the pod's live engine container and the identity
-    its published attempt records, checked against the pod the Kubernetes API reports."""
+    """Return the attestation directory of the pod's live engine container and its identity.
+
+    The identity is the one its published attempt records, checked against the pod the Kubernetes
+    API reports.
+    """
     recorded = [
         read_json(published_attempt(published.parent) / IDENTITY_RECORD)
         for published in sorted((pod_evidence / CONTAINERS).glob(f"*/{PUBLISHED}"))
@@ -447,13 +460,12 @@ def pod_verification(pod_evidence: Path, checked: dict) -> tuple[Path, dict]:
 
 
 def verify(run: Path, pod_evidence: Path | None = None, into: Path | None = None) -> Path:
-    """Check the running sidecar against the live engine and the document's contract, keeping
-    the sidecar's responses and the live identity in a new attestation-check-* directory of
-    `into`, or of the directory that holds the attestation.
+    """Check the running sidecar against the live engine and the document's contract.
 
-    For a Kubernetes plan, the pod's live engine container must be the one its attestation
-    binds: the Kubernetes API reports its container ID, image ID and start, and the sidecar
-    serves its process start.
+    Keep the sidecar's responses and the live identity in a new attestation-check-* directory of
+    `into`, or of the directory that holds the attestation. For a Kubernetes plan, the pod's live
+    engine container must be the one its attestation binds: the Kubernetes API reports its
+    container ID, image ID and start, and the sidecar serves its process start.
     """
     plan = read_json(run / "launch.json")
     recorded = None
@@ -501,7 +513,7 @@ def verify(run: Path, pod_evidence: Path | None = None, into: Path | None = None
 
 
 def pod_failures(payload: dict, recorded: dict) -> list[str]:
-    """The ways a pod sidecar's attestation differs from the engine container it binds."""
+    """Return the ways a pod sidecar's attestation differs from the engine container it binds."""
     failures = []
     launch = attested_launch(payload)
     if launch.get("image_id") != recorded["image_id"]:

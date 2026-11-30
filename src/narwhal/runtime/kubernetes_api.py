@@ -1,11 +1,11 @@
 """Kubernetes API access from inside the cluster: client, informer and workqueue.
 
-`ApiClient` runs every verb but watch through lightkube, on objects held as plain dictionaries.
-It sends each request through one transport that adds the ServiceAccount token, re-reads that
-token on a 401 and retries 429 and 5xx responses with capped exponential backoff. Its watch
-asks for bookmarks and ends when the server ends the request, so `Informer` sees each end, can
-relist after a 410 and resumes from the last resourceVersion. `WorkQueue` coalesces keys the
-way client-go's workqueue does.
+`ApiClient` runs every verb but watch through lightkube, on objects held as plain dictionaries. It
+sends each request through one transport. The transport adds the ServiceAccount token, re-reads
+the token on a 401, and retries 429 and 5xx responses with capped exponential backoff. The watch
+of `ApiClient` asks for bookmarks and ends when the server ends the request. `Informer` sees each
+end, can relist after a 410 and resumes from the last resourceVersion. `WorkQueue` coalesces keys
+the way client-go's workqueue does.
 """
 
 from __future__ import annotations
@@ -50,8 +50,8 @@ log = logging.getLogger("narwhal.kubernetes_api")
 
 # The directory the kubelet mounts a pod's ServiceAccount token, CA and namespace into.
 SERVICE_ACCOUNT = Path("/var/run/secrets/kubernetes.io/serviceaccount")
-# client-go re-reads a token file once a minute; the kubelet rotates a projected token at 80%
-# of its lifetime, so the old token stays valid well past the next read.
+# client-go re-reads a token file once a minute. The kubelet rotates a projected token at 80% of
+# its lifetime, so the old token stays valid well past the next read.
 TOKEN_MAX_AGE_S = 60.0
 TOKEN_MAX_BYTES = 64 * 1024
 # client-go's reflector asks each watch to end after 5 to 10 minutes.
@@ -144,7 +144,7 @@ def _error(code: int, reason: str, message: str) -> KubernetesError:
 
 
 def _status_error(status: Mapping[str, Any], fallback: int = 0) -> KubernetesError:
-    """The error a `Status` document describes."""
+    """Return the error a `Status` document describes."""
     code = status.get("code")
     return _error(
         code if isinstance(code, int) else fallback,
@@ -196,7 +196,7 @@ class ServiceAccountToken:
         self._read_at = -math.inf
 
     def value(self) -> str:
-        """The token, read again when the last read is older than `max_age_s`."""
+        """Return the token, read again when the last read is older than `max_age_s`."""
         with self._lock:
             if self._value is None or self._clock() - self._read_at >= self.max_age_s:
                 return self._load()
@@ -228,7 +228,7 @@ class ServiceAccountToken:
 
 
 def cluster_ssl_context(ca: Path) -> ssl.SSLContext:
-    """A TLS context that trusts only the cluster CA in `ca` and checks the server's name."""
+    """Return a TLS context that trusts only the cluster CA in `ca` and checks the server's name."""
     try:
         context = ssl.create_default_context(ssl.Purpose.SERVER_AUTH, cafile=str(ca))
     except (OSError, ssl.SSLError) as exc:
@@ -252,7 +252,7 @@ class Connection:
 def in_cluster(
     account: Path = SERVICE_ACCOUNT, environ: Mapping[str, str] = os.environ
 ) -> Connection:
-    """The connection a pod's mounted ServiceAccount gives, refusing anything incomplete."""
+    """Return the connection a pod's mounted ServiceAccount gives, refusing anything incomplete."""
     host = environ.get("KUBERNETES_SERVICE_HOST", "")
     port = environ.get("KUBERNETES_SERVICE_PORT", "")
     if not host or not port.isdigit():
@@ -451,7 +451,7 @@ class Kind:
         return f"{self.group}/{self.version}" if self.group else self.version
 
     def path(self, namespace: str | None) -> str:
-        """The collection path, within `namespace` for a namespaced kind."""
+        """Return the collection path, within `namespace` for a namespaced kind."""
         root = f"/apis/{self.group}/{self.version}" if self.group else f"/api/{self.version}"
         if self.namespaced:
             if not namespace:
@@ -475,7 +475,7 @@ CUSTOM_RESOURCE_DEFINITION = Kind(
 
 @cache
 def _resources(kind: Kind) -> tuple[type[Any], type[Any]]:
-    """lightkube classes for `kind` and its status, kept out of lightkube's global registry."""
+    """Return the lightkube classes for `kind` and its status, outside lightkube's registry."""
     info = create_api_info(kind.group, kind.version, kind.kind, kind.plural)
     status_info = ApiInfo(
         resource=info.resource,
@@ -511,7 +511,7 @@ def _resource_version(obj: Mapping[str, Any]) -> str:
 
 
 def _selector(pairs: Mapping[str, str] | None) -> str | None:
-    """An equality selector, refusing keys and values that would change its meaning."""
+    """Return an equality selector, refusing keys and values that would change its meaning."""
     if not pairs:
         return None
     for name, value in pairs.items():
@@ -621,7 +621,7 @@ class ApiClient:
         return _label(namespace, "namespace") if namespace else self.namespace
 
     def _body(self, kind: Kind, obj: Mapping[str, Any]) -> tuple[dict[str, Any], str, str | None]:
-        """A copy of `obj` with its apiVersion and kind, its name and its namespace."""
+        """Return a copy of `obj` with its apiVersion and kind, its name and its namespace."""
         body = copy.deepcopy(dict(obj))
         body.setdefault("apiVersion", kind.api_version)
         body.setdefault("kind", kind.kind)
@@ -636,7 +636,7 @@ class ApiClient:
         return body, _object_name(metadata["name"]), namespace
 
     def get(self, kind: Kind, name: str, *, namespace: str | None = None) -> dict[str, Any] | None:
-        """The object, or None when it does not exist."""
+        """Return the object, or None when it does not exist."""
         resource, _ = _resources(kind)
         _object_name(name)
         try:
@@ -696,11 +696,11 @@ class ApiClient:
     ) -> Iterator[WatchEvent]:
         """Events after `resource_version`, with bookmarks, until the server ends the request.
 
-        `fields` selects by field, such as `{"metadata.name": name}` for one object, which an
-        RBAC rule restricted to that name authorizes. A 410, as a response or as an `ERROR`
-        event, raises `Gone`. The server ends the watch after `timeout_s`. A connection that
-        sends nothing for `read_timeout_s`, `timeout_s` and a margin by default, raises
-        `Unavailable`: a half-open connection gives no other sign.
+        `fields` selects by field. For example, `{"metadata.name": name}` selects one object,
+        which an RBAC rule restricted to that name authorizes. A 410, as a response or as an
+        `ERROR` event, raises `Gone`. The server ends the watch after `timeout_s`. A connection
+        that sends nothing for `read_timeout_s` raises `Unavailable`, because a half-open
+        connection gives no other sign. The default `read_timeout_s` is `timeout_s` plus a margin.
         """
         if not resource_version:
             raise ValueError("a watch starts from the resourceVersion of a list")
@@ -777,7 +777,7 @@ class ApiClient:
         status: bool = False,
         namespace: str | None = None,
     ) -> dict[str, Any]:
-        """A JSON patch (a list of operations) or a merge patch (a mapping)."""
+        """Return a JSON patch (a list of operations) or a merge patch (a mapping)."""
         _object_name(name)
         if patch_type == "json":
             if isinstance(body, Mapping):
@@ -855,7 +855,7 @@ class ApiClient:
         namespace: str | None = None,
         limit_bytes: int = LOG_MAX_BYTES,
     ) -> bytes:
-        """The container's whole log, byte for byte, or `LogTooLarge` past `limit_bytes`."""
+        """Return the container's whole log, or raise `LogTooLarge` past `limit_bytes`."""
         if limit_bytes < 1:
             raise ValueError("a log bound must be positive")
         path = f"{POD.path(self._namespace(POD, namespace))}/{_object_name(pod)}/log"
@@ -909,17 +909,15 @@ def _watch_event(line: str) -> WatchEvent:
 class Informer:
     """A local cache of one kind, kept by a list and then a watch.
 
-    `pump()` lists when the cache has no resourceVersion, then follows one watch request until
-    the server ends it. Bookmarks move the resourceVersion forward, so the next watch resumes
-    from it. A 410 clears the resourceVersion and lists again; the handler then hears what that
-    list changed, including deletions the expired watch never sent. `resync()` replays every
-    cached object as `SYNC` once `resync_s` has passed, without reading the API; `run()` calls
-    it on its own timer, so it does not wait for watch traffic.
+    `pump()` lists when the cache has no resourceVersion, then follows one watch request until the
+    server ends it. Bookmarks move the resourceVersion forward. A 410 clears it and lists again, so
+    the handler hears what that list changed, including deletions the expired watch never sent.
+    `resync()` replays every cached object as `SYNC` once `resync_s` has passed, without reading the
+    API.
 
-    The handler runs under the informer's lock, so it must not block, and `run()` calls it from
-    two threads. The cache and resourceVersion move only after the handler accepts every change,
-    so a handler that raises hears the same changes again. Objects it and `get` hand out are
-    copies.
+    The handler runs under the informer's lock, so it must not block. `run()` calls it from two
+    threads. The cache and resourceVersion move only after the handler accepts every change, so a
+    handler that raises hears the same changes again. The cache and `get` hand out copies.
     """
 
     def __init__(
@@ -965,13 +963,13 @@ class Informer:
         return self._version
 
     def get(self, object_key: str) -> dict[str, Any] | None:
-        """A copy of the cached object with this `key()`, or None."""
+        """Return a copy of the cached object with this `key()`, or None."""
         with self._lock:
             obj = self._store.get(object_key)
             return copy.deepcopy(obj) if obj is not None else None
 
     def items(self) -> list[dict[str, Any]]:
-        """Copies of every cached object, in key order."""
+        """Return copies of every cached object, in key order."""
         with self._lock:
             return [copy.deepcopy(self._store[k]) for k in sorted(self._store)]
 
@@ -1033,7 +1031,7 @@ class Informer:
                 due = self._last_resync + interval_s - self._clock()
             wait = max(due, 0.01) if self._synced else interval_s
             if failures:
-                # A failed resync stays due; back off as run() does, but at most one interval.
+                # A failed resync stays due. Back off as run() does, but at most one interval.
                 wait = min(interval_s, self._backoff.delay(failures - 1, rng=self._rng))
             if stop.wait(wait):
                 return
@@ -1191,7 +1189,10 @@ class WorkQueue:
             return self._failures.get(key, 0)
 
     def get(self, timeout_s: float | None = None) -> str | None:
-        """The next key, or None on timeout or shutdown. The caller must call `done`."""
+        """Return the next key, or None on timeout or shutdown.
+
+        The caller must call `done`.
+        """
         with self._cond:
             deadline = None if timeout_s is None else self._clock() + timeout_s
             while True:

@@ -1,26 +1,12 @@
 """The Envoy external processing service of the Gateway API Inference Extension's endpoint picker.
 
-The gateway opens one `envoy.service.ext_proc.v3.ExternalProcessor/Process` stream for each
-request. On the request headers the picker answers, as the endpoint picker protocol defines:
-
-- with the Lease holder's `ip:port` in the `x-gateway-destination-endpoint` header, which
-  replaces any value the client sent, and in the dynamic metadata
-  `envoy.lb/x-gateway-destination-endpoint`; or
-- when no router may take the request, with an immediate 503 that carries `retry-after: 1` and
-  a JSON error whose `code` is `no_router` and whose `reason` is `picker.REASONS`' entry. It
-  first holds the request for up to the hold time, `--hold-seconds`, while a takeover finishes.
-  A gateway whose `message_timeout` is shorter fails the stream instead; Istio's is 1000 s.
-
-When the gateway sends `envoy.lb.subset_hint/x-gateway-destination-endpoint-subset`, the holder
-must be in it. Every body chunk and trailer goes back unchanged: as a streamed body response when
-the gateway streams the body in `FULL_DUPLEX_STREAMED` mode, which the protocol requires the
-picker to support and which the protocol configuration of the stream's first message names, and
-as an empty body response in the other modes. The picker never reads a body, and never logs a
-header.
-
-The gRPC health service answers `liveness` while the process runs, and `readiness`, the
-overall service and the external processor's own name once the watches have read the Lease and
-both router pods.
+The gateway opens one `ExternalProcessor/Process` stream for each request. On the request
+headers, the picker answers with the `ip:port` of the Lease holder in the
+`x-gateway-destination-endpoint` header, which replaces any client value, and in the dynamic
+metadata. When no router may take the request, it answers with an immediate 503 that carries
+`retry-after: 1` and a JSON error. When the gateway sends `envoy.lb.subset_hint/...-subset`,
+the holder must be in it. The picker sends every body chunk back unchanged, streamed in
+`FULL_DUPLEX_STREAMED` mode and empty in the other modes, and never reads a body or logs a header.
 """
 
 from __future__ import annotations
@@ -58,7 +44,7 @@ NO_ROUTER = "no_router"
 
 
 def subset(request: Any) -> list[str] | None:
-    """The endpoints the gateway restricts the pick to, or None when it names none."""
+    """Return the endpoints the gateway restricts the pick to, or None when it names none."""
     namespaces = request.metadata_context.filter_metadata
     if SUBSET_NAMESPACE not in namespaces:
         return None
@@ -76,7 +62,7 @@ def _header(key: str, value: str) -> Any:
 
 
 def routed(destination: str) -> Any:
-    """The request headers response that sends the request to `destination`."""
+    """Return the request headers response that sends the request to `destination`."""
     metadata = struct_pb2.Struct()
     metadata.update({METADATA_NAMESPACE: {DESTINATION: destination}})
     return pb.ProcessingResponse(
@@ -90,7 +76,7 @@ def routed(destination: str) -> Any:
 
 
 def refused(reason: str) -> Any:
-    """The immediate 503 the gateway sends the client when no router may take the request."""
+    """Return the immediate 503 the gateway sends the client when no router may take the request."""
     body = {
         "error": {
             "message": "No router holds the fleet's Lease and is ready",
@@ -115,7 +101,7 @@ def refused(reason: str) -> Any:
 
 
 def _body(field: str, chunk: Any, streamed: bool) -> Any:
-    """The chunk back unchanged, in the mode the gateway sends it in."""
+    """Return the chunk back unchanged, in the mode the gateway sends it in."""
     common = pb.CommonResponse()
     if streamed:
         common.body_mutation.streamed_response.body = chunk.body
@@ -126,9 +112,10 @@ def _body(field: str, chunk: Any, streamed: bool) -> Any:
 class Processor(pb_grpc.ExternalProcessorServicer):
     """The `Process` stream, one for each request through the gateway.
 
-    While no ready router holds the Lease, the picker holds the request's headers response, and
-    looks again every `interval_s`, for up to `hold_s`: a takeover finishes inside that window,
-    as HAProxy holds a request for it. A request still without a router then gets the 503.
+    While no ready router holds the Lease, the picker holds the headers response of the request
+    and looks again every `interval_s`, for up to `hold_s`. A takeover finishes inside that
+    window, as HAProxy holds a request for it. A request that still has no router then gets the
+    503.
     """
 
     def __init__(self, picker: Picker, hold_s: float = 0.0, interval_s: float = 0.05) -> None:
@@ -201,7 +188,7 @@ class Health:
 def server(
     picker: Picker, health_service: Health, address: str, hold_s: float = 0.0
 ) -> tuple[Any, int]:
-    """A gRPC server on `address` with the processor and the health service, and its port."""
+    """Return a gRPC server on `address` with the processor and the health service, and its port."""
     found = grpc.aio.server()
     pb_grpc.add_ExternalProcessorServicer_to_server(Processor(picker, hold_s), found)
     health_pb2_grpc.add_HealthServicer_to_server(health_service.servicer, found)

@@ -59,8 +59,8 @@ EJECTION_CAUSES = (
 )
 READMISSION_EVIDENCE = (*_RECOVERY_EVIDENCE, "lifecycle")
 
-# Hold kinds: a timed quarantine expires at its deadline; an inference hold lasts
-# until an inference probe resolves it.
+# Hold kinds. A timed quarantine expires at its deadline. An inference hold lasts until an
+# inference probe resolves it.
 HOLD_TIMED = "timed"
 HOLD_INFERENCE = "inference"
 HOLD_KINDS = (HOLD_TIMED, HOLD_INFERENCE)

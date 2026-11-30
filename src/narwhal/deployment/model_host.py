@@ -1,16 +1,15 @@
 """Stage a checkpoint tree in a model directory, with the Python standard library only.
 
-The `model` stage runs this module's source on each engine host with `python3 -c`, as discovery
-runs `launch_engine/checkpoint.py`, before Narwhal is installed there. The workstation sends one
-JSON line on standard input first: the action, the model directory, the expected tree digest
-and the source of `checkpoint.py`, which hashes the tree as discovery does. `receive` then reads
-a tar stream of the tree from the rest of standard input; `copy` copies a directory on the host.
+The `model` stage runs this module's source on each engine host with `python3 -c`, before
+Narwhal is installed there. The workstation first sends one JSON line on standard input: the
+action, the model directory, the expected tree digest and the source of `checkpoint.py`, which
+hashes the tree as discovery does. The action `receive` then reads a tar stream of the tree
+from the rest of standard input. The action `copy` copies a directory on the host.
 
 Either action builds the tree in a hidden directory beside the model directory, hashes it, and
-renames it into place only when its digest is the expected one, so the model directory holds
-the old tree or the whole new one and never a partial tree. An interrupted stage leaves the
-hidden directory behind; the next stage of that directory removes it. A lock beside the model
-directory keeps two hosts that share it through a network mount from staging it at once.
+renames it into place only when its digest is the expected one. The next stage of the directory
+removes a hidden directory that an interrupted stage left. A lock beside the model directory
+keeps hosts that share it through a network mount from staging it at once.
 
 The Kubernetes model Job imports the same functions from the installed package.
 """
@@ -49,12 +48,12 @@ def load_checkpoint(source: str) -> types.ModuleType:
 
 
 def _excluded(relative: PurePosixPath) -> bool:
-    """Whether the tree digest leaves `relative` out: the cache metadata of `hf download`."""
+    """Return whether the tree digest leaves `relative` out: the cache metadata of `hf download`."""
     return relative.parts[:2] == (".cache", "huggingface")
 
 
 def safe_name(name: str) -> PurePosixPath:
-    """A tree entry's relative path, refusing an absolute path, `..`, `.` or an empty part."""
+    """Return a tree entry's relative path, refusing an absolute path, `..`, `.` or empty parts."""
     path = PurePosixPath(name)
     if (
         not name
@@ -68,7 +67,7 @@ def safe_name(name: str) -> PurePosixPath:
 
 
 def staged(checkpoint: Any, root: Path, expected: str) -> str | None:
-    """The file status fingerprint of `root` when it holds the tree with digest `expected`.
+    """Return the file status fingerprint of `root` when it holds the tree with digest `expected`.
 
     The marker a stage wrote names the digest and the status of the tree it staged, and a
     matching status shows that no file changed since, without reading one. A directory with no
@@ -247,11 +246,11 @@ def stage(
 def promote(checkpoint: Any, tree: Path, manifest: dict[str, Any], root: Path) -> str:
     """Make `root` hold exactly the files of `tree`, whose `manifest` matched, and mark it.
 
-    `root` is a mount point, as a Kubernetes model volume is, so it cannot be renamed. Each
-    file is hard-linked beside its place and renamed over it, or copied where the volume
-    refuses links; then every file the tree lacks goes. Until the marker is written last, the
-    tree at `root` is the old one, a mix that fails the digest check, or the new one. A stage
-    that stops part way links the same files again on its next run.
+    `root` is a mount point, as a Kubernetes model volume is, so it cannot be renamed. The
+    function hard-links each file beside its place and renames the link over the old file, or
+    copies the file where the volume refuses links. It then removes every file the tree lacks
+    and writes the marker last. Until then, the tree at `root` is the old one, a mix that fails
+    the digest check, or the new one. An interrupted stage links the same files again.
     """
     wanted = [str(row["path"]) for row in manifest["files"]]
     scratch = root / ".cache" / "huggingface"
@@ -302,7 +301,7 @@ def promote(checkpoint: Any, tree: Path, manifest: dict[str, Any], root: Path) -
 
 
 def status(checkpoint: Any, target: Path) -> str | None:
-    """The status fingerprint of the tree at `target`, or None when it holds none."""
+    """Return the status fingerprint of the tree at `target`, or None when it holds none."""
     try:
         return str(checkpoint.checkpoint_status(target))
     except (OSError, ValueError):

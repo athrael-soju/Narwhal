@@ -281,7 +281,7 @@ class MultiGpuLifecycleTests(Instance):
 
 
 def attested(cfg: FleetConfig, root: Path) -> FleetConfig:
-    """The fleet as `up` serves it, with the engine contract that attestation adds."""
+    """Return the fleet as `up` serves it, with the engine contract that attestation adds."""
     cfg.engine_contract = FleetConfig.load(ROOT / "tests/data/fleet.json").engine_contract
     cfg.profiles_path = root / "profiles.json"
     cfg.state_path = root / "handoff.json"

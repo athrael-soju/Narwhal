@@ -27,11 +27,12 @@ from .serving.control_token import read_token
 # uvicorn logs its shutdown steps here.
 server_log = logging.getLogger("uvicorn.error")
 
-# Map uvicorn's trace level to logging's DEBUG.
-# Seconds a stopping router keeps serving after its readiness fails and before it stops
-# listening. The shipped HAProxy configuration checks every 0.2 s, so it takes the router out
-# of rotation before the router closes a connection HAProxy might open or reuse.
+# Seconds that a stopping router keeps serving after its readiness fails and before it stops
+# listening. The shipped HAProxy configuration checks every 0.2 s. It therefore takes the
+# router out of rotation before the router closes a connection that HAProxy might open or reuse.
 SHUTDOWN_DRAIN_S = 0.5
+
+# Map uvicorn's trace level to logging's DEBUG.
 
 LOG_LEVELS = {
     "critical": "CRITICAL",
@@ -44,19 +45,12 @@ LOG_LEVELS = {
 
 
 def _first_start(args: argparse.Namespace) -> bool:
-    """Whether a `--first-start-primary` router starts as the primary and claims the lease.
+    """Return whether a `--first-start-primary` router starts as the primary and claims the lease.
 
-    It does when no lease exists. A lease file or witness lease that is free, or expired longer
-    ago than the
-    `--standby-max-handoff-age`, does too, since no standby then holds a handoff fresh enough
-    to take over. So does a Kubernetes Lease that no router ever held, at epoch 0 with no
-    holder, as the narwhal chart makes it. Any other Kubernetes Lease that exists does not: its
-    holder may have released it seconds ago as it stopped, while the other router takes over
-    with its handoff, and a router on an emptyDir volume starts with no state to tell it the
-    pair ran before. A pair that
-    stopped together still elects a primary, through the standby's cold start. A held lease,
-    or one a standby can still take over, makes it the standby of its peer, as does a lease
-    directory without its `--lease-witness` or a Lease it cannot read.
+    It does when no lease exists, when a lease file or witness lease is free or expired longer
+    ago than `--standby-max-handoff-age`, or when a Kubernetes Lease exists that no router ever
+    held (epoch 0, no holder). Any other Kubernetes Lease starts the router as the standby, as
+    does a lease it cannot read.
     """
     try:
         lease: RouterLease
@@ -89,7 +83,7 @@ def _first_start(args: argparse.Namespace) -> bool:
         record = lease.read()
     except (LeaseError, ValueError):
         # A missing directory, witness file or ServiceAccount, an unreachable witness, or a
-        # lease this version cannot read.
+        # lease that this version cannot read.
         return False
     if args.kubernetes_lease:
         # Every claim and creation sets leaseTransitions to 1 or more, and a release keeps it.
@@ -138,23 +132,24 @@ def serve(argv: list[str] | None = None) -> int:
         "--shutdown-drain",
         type=float,
         default=SHUTDOWN_DRAIN_S,
-        help="finite nonnegative seconds a stopping router keeps serving after its readiness "
-        "fails and before it stops listening, longer than the load balancer's health-check "
-        f"interval (default {SHUTDOWN_DRAIN_S:g})",
+        help="finite nonnegative seconds that a stopping router keeps serving after its readiness "
+        "fails and before it stops listening. Set it longer than the health-check interval of "
+        f"the load balancer (default {SHUTDOWN_DRAIN_S:g})",
     )
     ap.add_argument(
         "--standby-of",
         default="",
         metavar="URL",
-        help="run as a warm standby of the primary router at URL: remain "
-        "non-ready while shadowing its handoff, then attempt fenced takeover "
-        "after the primary is silent and its lease expires",
+        help="run as a warm standby of the primary router at URL. The standby stays non-ready "
+        "while it shadows the handoff of the primary. It attempts a fenced takeover after the "
+        "primary is silent and its lease expires",
     )
     ap.add_argument(
         "--first-start-primary",
         action="store_true",
-        help="start as the primary while the lease is absent or free, and as the standby of "
-        "--standby-of once another router holds it, so a supervisor's restart rejoins the pair",
+        help="start as the primary while the lease is absent or free. Start as the standby of "
+        "--standby-of once another router holds the lease, so that a restart by a supervisor "
+        "rejoins the pair",
     )
     ap.add_argument(
         "--standby-probe-interval",
@@ -183,7 +178,7 @@ def serve(argv: list[str] | None = None) -> int:
         "--lease-witness",
         default="",
         help="file on the shared lease storage that must exist before the router touches the "
-        "lease, such as the one narwhal deploy's lease check leaves beside it",
+        "lease. The lease check of narwhal deploy leaves such a file beside the lease",
     )
     ap.add_argument(
         "--kubernetes-lease",
@@ -208,8 +203,9 @@ def serve(argv: list[str] | None = None) -> int:
         "--lease-ttl",
         type=float,
         default=5.0,
-        help="finite lease lifetime in seconds, must exceed --lease-renew-interval plus "
-        "--lease-safety-margin, and whole with --kubernetes-lease (default: %(default)s)",
+        help="finite lease lifetime in seconds. It must exceed --lease-renew-interval plus "
+        "--lease-safety-margin. With --kubernetes-lease it must be a whole number "
+        "(default: %(default)s)",
     )
     ap.add_argument(
         "--lease-renew-interval",
@@ -221,16 +217,16 @@ def serve(argv: list[str] | None = None) -> int:
         "--lease-safety-margin",
         type=float,
         default=DEFAULT_SAFETY_MARGIN_S,
-        help="finite nonnegative seconds the holder fences before its lease expires: the "
-        "relative clock skew of a lease file, and a positive margin for clock rate and "
-        "scheduling with --kubernetes-lease or --lease-url (default: %(default)s)",
+        help="finite nonnegative seconds before its lease expires that the holder fences. For a "
+        "lease file, it covers the relative clock skew. With --kubernetes-lease or --lease-url, "
+        "it must be positive and cover clock rate and scheduling (default: %(default)s)",
     )
     ap.add_argument(
         "--deployment-status",
         default="",
         metavar="PATH",
-        help="narwhal.deployment-status document whose stage states, times, fabric edges and "
-        "attested engines /metrics exports, read on every scrape",
+        help="narwhal.deployment-status document. /metrics exports its stage states, times, "
+        "fabric edges and attested engines, and reads it on every scrape",
     )
     ap.add_argument(
         "--resume",
@@ -320,8 +316,8 @@ def serve(argv: list[str] | None = None) -> int:
             check_witness(args.lease_ttl, args.lease_safety_margin)
         except ValueError as exc:
             ap.error(f"--lease-url: {exc}")
-    # A first start claims the lease, and keeps its peer to shadow should another router
-    # claim first.
+    # A first start claims the lease. If another router claims it first, this router shadows
+    # that router.
     claim_first = bool(args.first_start_primary and _first_start(args))
     try:
         app = create_app(
@@ -372,13 +368,10 @@ class YieldingServer(uvicorn.Server):
     async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
         """Run uvicorn's shutdown, releasing the lease before the open requests drain.
 
-        The router first fails its readiness and fleet-state reads, so the load balancer's next
-        check and the standby's probes fail, and serves every request for `drain_s` while the
-        load balancer takes it out of rotation. Only then does it stop listening and close its
-        idle connections. Closing either earlier resets a connection the load balancer has
-        just opened or reused, which the client receives as HTTP 502. A request that reaches
-        the router is admitted while it still holds the lease. The steps follow
-        `uvicorn.Server.shutdown`.
+        The router fails its readiness and fleet-state reads, then serves every request for
+        `drain_s` seconds while the load balancer takes it out of rotation. Only then does it
+        stop listening. Closing earlier resets connections that the load balancer has just
+        opened, and the client receives HTTP 502. The steps follow `uvicorn.Server.shutdown`.
         """
         state = getattr(self.config.app, "state", None)
         yield_control = getattr(state, "yield_control", None)

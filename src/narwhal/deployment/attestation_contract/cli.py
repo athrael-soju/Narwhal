@@ -45,7 +45,7 @@ def main(argv: list[str] | None = None) -> int:
             "--pod-evidence",
             type=Path,
             help="the engine pod's own directory, which holds its records and attestation, or a "
-            "copy that fetch made; required for a Kubernetes plan and refused for the others",
+            "copy that fetch made. Required for a Kubernetes plan. Refused for other plans",
         )
     fetched = commands.add_parser(
         "fetch",
@@ -64,8 +64,8 @@ def main(argv: list[str] | None = None) -> int:
     fetched.add_argument(
         "--published",
         metavar="CONTAINER_ID",
-        help="wait for this engine container's published attestation; without, wait for the "
-        "pod's checkpoint and runtime-check records",
+        help="wait for this engine container's published attestation. Without this option, wait "
+        "for the pod's checkpoint and runtime-check records",
     )
     fetched.add_argument("--seconds", type=float, default=900.0, help="how long to wait")
     fleet = commands.add_parser("finalize-fleet", help="write or check the fleet's engine contract")

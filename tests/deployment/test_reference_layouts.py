@@ -1,7 +1,9 @@
-"""The reference layouts under `deploy/layouts`: the SSH layout is the fleet `narwhal deploy
-init` writes for two faked hosts, each Kubernetes layout holds only what the controller cannot
-default, and each passes `plan` with its machines' values. A Kubernetes layout's chart values
-are the ones its page shows."""
+"""Tests for the reference layouts under `deploy/layouts`.
+
+The SSH layout is the fleet `narwhal deploy init` writes for two faked hosts. Each Kubernetes
+layout holds only what the controller cannot default, and passes `plan` with its machines' values.
+A Kubernetes layout's chart values are the ones its page shows.
+"""
 
 from __future__ import annotations
 
@@ -36,7 +38,7 @@ def leaves(item: Any, path: str = "") -> dict[str, Any]:
 
 
 class LayoutFileTests(unittest.TestCase):
-    """The shipped files against what init writes now."""
+    """The shipped files against what init writes."""
 
     def test_each_layout_is_what_init_writes_now(self):
         for layout in layouts.LAYOUTS:
@@ -201,8 +203,10 @@ class SshLayoutTests(unittest.TestCase):
 
 
 class ChartEndToEndLayoutTests(unittest.TestCase):
-    """chart-e2e applies each Kubernetes layout with the kind cluster's values; the unit suite
-    builds the same documents, since chart-e2e runs outside it."""
+    """chart-e2e applies each Kubernetes layout with the kind cluster's values.
+
+    The unit suite builds the same documents, since chart-e2e runs outside it.
+    """
 
     def test_each_kubernetes_layout_builds_a_fleet_the_schema_accepts(self):
         from tools.maintenance import chart_e2e

@@ -1,10 +1,9 @@
 """Every value the `roles` stage writes to a role file comes from an input that reruns it.
 
 A role file on a host holds the values of the last `roles` attempt. A shell opened on the host
-and a monitoring stack started there by hand read them, so a value whose change reruns no
-`roles` goes stale there. The keys are read from what `write_roles` writes, with an environment
-that answers every variable it is asked for, so a key added later is checked without a list
-here.
+and a monitoring stack started there by hand read them. A value whose change reruns no `roles`
+goes stale there. The test reads the keys from what `write_roles` writes, with an environment
+that answers every variable it is asked for. A key added later is checked without a list here.
 """
 
 import hashlib
@@ -108,8 +107,9 @@ class RoleInputTests(unittest.TestCase):
     def sources(self) -> dict[str, set[str]]:
         """Each key a role file holds, with the variables or the release its values come from.
 
-        A key whose value follows neither the environment nor the release is left out: it is
-        the same in every run, or pins a helper file the same attempt writes beside it.
+        The result leaves out a key whose value follows neither the environment nor the release.
+        That value is the same in every run, or pins a helper file the same attempt writes
+        beside it.
         """
         found: dict[str, set[str]] = {}
         for overridden in (False, True):
@@ -143,8 +143,8 @@ class RoleInputTests(unittest.TestCase):
             self.assertEqual(sources[f"NARWHAL_{field}"], {f"NARWHAL_{field}"})
 
     def test_a_helper_pin_names_the_file_the_same_attempt_writes(self):
-        # The one value that follows neither an input nor the release: the SHA-256 of a helper
-        # of the Narwhal that runs `roles`, which the attempt copies with the role file.
+        # The one value that follows neither an input nor the release is the SHA-256 of a helper
+        # of the Narwhal that runs `roles`. The attempt copies the helper with the role file.
         values = self.written("a.", "1" * 64, overridden=False)["engine-1"]
         chosen = helpers(images.launcher(None))
         self.assertTrue(chosen)
@@ -170,7 +170,7 @@ class RoleInputTests(unittest.TestCase):
         )
 
     def test_a_changed_role_setting_changes_the_inputs_that_digest_it(self):
-        # `digested_by` reads a table; this holds the table to what `inputs` digests.
+        # `digested_by` reads a table. This holds the table to what `inputs` digests.
         self.assertEqual(set(CHANGED), set(deploy.ROLE_SETTINGS), "give each setting a value")
         (self.root / "fleet").mkdir()
         env = Fleet(self.root / "fleet").env

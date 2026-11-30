@@ -19,7 +19,7 @@ from narwhal.runtime.witness import StateFile, Witness
 
 
 def witness_metric_names() -> set[str]:
-    """The metric names a running witness exports."""
+    """Return the metric names a running witness exports."""
     with tempfile.TemporaryDirectory() as folder:
         state = StateFile(Path(folder) / "witness.json")
         state.save({"epoch": 0, "holder": "", "ttl_s": 0.0, "released": True})

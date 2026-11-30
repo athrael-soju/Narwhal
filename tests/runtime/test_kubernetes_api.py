@@ -26,14 +26,14 @@ QUICK = k.Backoff(base_s=0.5, cap_s=8.0, attempts=5, jitter=0.0)
 
 
 def status(code, reason, message="refused"):
-    """A Kubernetes `Status` failure response."""
+    """Return a Kubernetes `Status` failure response."""
     body = {"kind": "Status", "apiVersion": "v1", "status": "Failure"}
     body |= {"code": code, "reason": reason, "message": message}
     return httpx2.Response(code, json=body)
 
 
 def stream(*events):
-    """A watch response holding one JSON event per line."""
+    """Return a watch response holding one JSON event per line."""
     return httpx2.Response(200, content="\n".join(json.dumps(e) for e in events).encode())
 
 
@@ -866,7 +866,7 @@ class InClusterTests(unittest.TestCase):
                 k.in_cluster(self.account, env)
 
     def serve(self):
-        """An HTTPS server with a certificate the cluster CA signed, recording each token."""
+        """Serve over HTTPS with a certificate the cluster CA signed, recording each token."""
         tokens = []
 
         class Handler(http.server.BaseHTTPRequestHandler):

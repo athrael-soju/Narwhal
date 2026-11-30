@@ -10,7 +10,7 @@ from types import ModuleType
 
 
 def verdict(reader: ModuleType, plan: dict, environment: dict[str, str], output: str) -> dict:
-    """Return a passing probe's checked evidence and notes; raise ValueError for a failed one.
+    """Return a passing probe's checked evidence and notes. Raise ValueError for a failed one.
 
     `reader` is the engine backend's probe reader module.
     """

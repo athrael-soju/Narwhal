@@ -361,8 +361,8 @@ class Fleet:
     def groups_file(self, groups, transfers=None, name="cache-groups") -> Path:
         """Write the `cache-groups.json` that `narwhal deploy cache-groups` would derive.
 
-        A vLLM representative's geometry source is a workstation copy of its host's captured
-        layout; an SGLang representative's is its `transfers` entry, when given.
+        A vLLM representative's geometry source is a workstation copy of its host's captured layout.
+        An SGLang representative's is its `transfers` entry, when given.
         """
         folder = self.root / name
         folder.mkdir(parents=True, exist_ok=True)

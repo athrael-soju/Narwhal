@@ -1,9 +1,10 @@
-"""The objects the fleet controller derives: the pod specs the chart rendered, owner references,
-labels from the allow-list only, deterministic Job names and pruning.
+"""Tests of the objects the fleet controller derives.
 
-`golden/kubernetes_objects.json` holds `helm template` output of the chart's engine, gate and
-HAProxy templates before the builders replaced them, with the values it was rendered from.
-`golden/kubernetes_routers.json` holds the same of the chart's router templates.
+They cover the pod specs the chart rendered, owner references, labels from the allow-list only,
+deterministic Job names and pruning. `golden/kubernetes_objects.json` holds `helm template` output
+of the chart's engine, gate and HAProxy templates, with the values it was rendered from, and the
+tests compare the builders' objects with it. `golden/kubernetes_routers.json` holds the same of the
+chart's router templates.
 """
 
 import base64
@@ -60,7 +61,7 @@ STATE_CLAIM = "narwhal-state"
 
 
 def fleet(owner: Owner = OWNER, **overrides: Any) -> Fleet:
-    """The fleet the golden values describe."""
+    """Return the fleet the golden values describe."""
     engines = INPUTS["engines"]
     key = INPUTS["credentials"]["engineApiKey"]
     settings: dict[str, Any] = {
@@ -82,7 +83,7 @@ def fleet(owner: Owner = OWNER, **overrides: Any) -> Fleet:
 
 
 def gate(entry: dict, **overrides: Any) -> GateJob:
-    """The gate a chart `gates` entry describes."""
+    """Return the gate a chart `gates` entry describes."""
     settings: dict[str, Any] = {
         "name": entry["name"],
         "kind": entry["kind"],
@@ -104,7 +105,7 @@ def gate(entry: dict, **overrides: Any) -> GateJob:
 
 
 def gate_of(kind: str) -> GateJob:
-    """A gate of `kind` with the settings that kind needs."""
+    """Return a gate of `kind` with the settings that kind needs."""
     return GateJob(
         name=f"{kind}-job",
         kind=kind,
@@ -143,7 +144,7 @@ ROUTER_FILES = {
 
 
 def router_settings(**overrides: Any) -> Routers:
-    """The router settings the router golden's values describe."""
+    """Return the router settings the router golden's values describe."""
     values = ROUTER_GOLDEN["inputs"]["routers"]
     settings: dict[str, Any] = {
         "fleet_file": values["fleet"],
@@ -157,7 +158,7 @@ def router_settings(**overrides: Any) -> Routers:
 
 
 def router_fleet(**overrides: Any) -> Fleet:
-    """The fleet the router golden's values describe."""
+    """Return the fleet the router golden's values describe."""
     inputs = ROUTER_GOLDEN["inputs"]
     key = inputs["credentials"]["engineApiKey"]
     token = inputs["credentials"]["routerControlToken"]
@@ -173,7 +174,7 @@ def router_fleet(**overrides: Any) -> Fleet:
 
 
 def unpacked(documents: list[dict]) -> dict[str, bytes]:
-    """The files the routers' ConfigMaps among `documents` hold, joined and decompressed."""
+    """Return the files the routers' ConfigMaps among `documents` hold, joined and decompressed."""
     parts: dict[str, dict[int, bytes]] = {}
     for document in documents:
         if document["kind"] != "ConfigMap" or "binaryData" not in document:
@@ -188,9 +189,11 @@ def unpacked(documents: list[dict]) -> dict[str, bytes]:
 
 
 def sixteen_engine_files(engines: int) -> dict[str, bytes]:
-    """A fleet file, profiles and first-token calibration of `engines` engines, the calibration
-    as `narwhal-check --calibrate-first-token` writes it: 100 attempts of each directed pair at
-    each of three input lengths, with measured timings that do not repeat."""
+    """Return a fleet file, profiles and first-token calibration for `engines` engines.
+
+    The calibration is as `narwhal-check --calibrate-first-token` writes it: 100 attempts of each
+    directed pair at each of three input lengths, with measured timings that do not repeat.
+    """
     generator = random.Random(engines)
     iids = [f"n{n}" for n in range(1, engines + 1)]
     lengths = [256, 4096, 8190]
@@ -278,8 +281,11 @@ def metadata_blocks(document: Any) -> list[dict]:
 
 
 def spec_only(document: dict) -> dict:
-    """An object without what differs by design: the labels and annotations, the owner, the
-    namespace, the release in selectors and the group of the placement gate."""
+    """Return an object without what differs by design.
+
+    That is the labels and annotations, the owner, the namespace, the release in selectors and the
+    group of the placement gate.
+    """
     document = copy.deepcopy(document)
     for block in metadata_blocks(document):
         for key in ("labels", "annotations", "ownerReferences", "namespace"):
@@ -295,13 +301,13 @@ def spec_only(document: dict) -> dict:
     return document
 
 
-# The chart's Narwhal gates mounted the whole state volume writable. The builders mount only
-# the directories a gate names, by their own subPaths, which `GateTests` checks.
+# The golden Narwhal gates mount the whole state volume writable. The builders mount only the
+# directories a gate names, by their own subPaths, which `GateTests` checks.
 STATE_ROOT = {"name": "narwhal-state", "mountPath": "/narwhal-state"}
 
 
 def without_state_root(document: dict) -> dict:
-    """A Job without the chart's mount of the whole state volume."""
+    """Return a Job without the chart's mount of the whole state volume."""
     document = copy.deepcopy(document)
     if document["kind"] == "Job":
         for container in template(document)["containers"]:
@@ -309,13 +315,13 @@ def without_state_root(document: dict) -> dict:
     return document
 
 
-# The chart's gates ran as the Narwhal image's own user. The builders pin each gate in that
-# image to the controller's user and group, which `GateTests` checks.
+# The golden gates run as the Narwhal image's own user. The builders pin each gate in that image to
+# the controller's user and group, which `GateTests` checks.
 RUN_AS = ("runAsUser", "runAsGroup", "runAsNonRoot")
 
 
 def without_run_as(document: dict, target: Fleet) -> dict:
-    """A Job without the builders' pin of its pod to `target`'s user and group."""
+    """Return a Job without the builders' pin of its pod to `target`'s user and group."""
     document = copy.deepcopy(document)
     if document["kind"] == "Job":
         context = template(document)["securityContext"]
@@ -364,8 +370,8 @@ class GoldenTests(unittest.TestCase):
                 chart = spec_only(without_state_root(document))
                 self.assertEqual(ours, without_state_root(ours))
                 if key[1] in MOVED_KEY:
-                    # The chart gave the key to prepare, whose launch checks read it; the
-                    # builders give it to sidecar-verify, which calls the engine, instead.
+                    # The golden chart gives the key to prepare, whose launch checks read it. The
+                    # builders give it to sidecar-verify, which calls the engine.
                     has, lacks = (ours, chart) if key[1] == "verify-engine-1" else (chart, ours)
                     self.assertIn(KEY_VARIABLE, env_names(has))
                     self.assertNotIn(KEY_VARIABLE, env_names(lacks))
@@ -375,15 +381,15 @@ class GoldenTests(unittest.TestCase):
                             e for e in container["env"] if e["name"] != KEY_VARIABLE
                         ]
                 if key[0] == "Job" and key[1].startswith("probe-"):
-                    # The builders give the interface probe the fleet's RDMA resource, so it
-                    # lists only the HCA the node gives the engine pods, which the chart's
-                    # template did not.
+                    # The builders give the interface probe the fleet's RDMA resource, so it lists
+                    # only the HCA the node gives the engine pods. The golden template gives it
+                    # none.
                     [container] = template(ours)["containers"]
                     resources = container.pop("resources")
                     self.assertEqual(resources, {"limits": {fleet().rdma_resource: "1"}})
                 if key == ("Deployment", objects.HAPROXY):
-                    # The builders spread HAProxy across nodes and move it off a lost node
-                    # sooner, which the chart's template did not.
+                    # The builders spread HAProxy across nodes and move it off a lost node sooner.
+                    # The golden template does neither.
                     spec = template(ours)
                     selector = objects.labels(objects.HAPROXY)
                     self.assertEqual(
@@ -558,9 +564,9 @@ class EngineTests(unittest.TestCase):
                 "CHOWN"
             ]
         self.assertEqual(policy_refusals(broken), ["capabilities"])
-        # The engine container runs as root and the sidecar as its own user in the
-        # controller's group, whatever the images set; an engine image's own USER, such as the
-        # sidecar's, is refused.
+        # The engine container runs as root and the sidecar as its own user in the controller's
+        # group, whatever the images set. The test refuses an engine image's own USER, such as the
+        # sidecar's.
         for change, held in (
             ({"runAsUser": 10002, "runAsGroup": 10001}, "engine"),
             ({"runAsUser": 0, "runAsGroup": 10001}, "engine"),
@@ -703,9 +709,10 @@ class GateTests(unittest.TestCase):
         self.assertEqual(defined["PRICE"], "$$5 $(NARWHAL_GATE_KEEP)")
 
     def test_every_narwhal_image_gate_runs_as_the_controllers_user_and_group(self):
-        # Not the image's own user, which may be the sidecars' or any other: the sidecars share
-        # their published attempts with this primary group, which storage that ignores a
-        # client's supplementary groups, as an NFS server started with --manage-gids, honours.
+        # Not the image's own user, which may be the sidecars' or any other. The sidecars share
+        # their published attempts with this primary group. Storage that ignores a client's
+        # supplementary groups, as an NFS server started with --manage-gids does, honours the
+        # primary group.
         custom = dataclasses.replace(fleet(), run_as_user=2000, run_as_group=3000)
         pinned = {
             "seccompProfile": {"type": "RuntimeDefault"},
@@ -1078,7 +1085,7 @@ class MetadataTests(unittest.TestCase):
 
 
 def live(document: dict, *, uid: str = "", owner: Owner | None = OWNER, **meta: Any) -> dict:
-    """An object as the API returns it."""
+    """Return an object as the API returns it."""
     document = copy.deepcopy(document)
     document["metadata"]["uid"] = (
         uid
@@ -1114,19 +1121,12 @@ def named(
 
 
 def without_release(document: dict) -> dict:
-    """An object without what differs by design, as `spec_only`, and without the release in
-    the routers' spread constraint.
+    """Return an object without what differs by design, as `spec_only`, and without the release.
 
-    The chart at ad38650c ran the routers with no security context, no volume check and no
-    deployment status, and mounted the whole state volume; the builder adds the first three and
-    gives the router the fleet file's directory from ConfigMaps instead, unpacked by an init
-    container, on purpose. This drops the security contexts, the init containers, the scratch,
-    deployment status, state and fleet file volumes and mounts, the start script and
-    `--deployment-status`, which
-    `test_each_router_runs_unprivileged_on_a_read_only_root`,
-    `test_only_the_router_container_holds_the_lease_token`,
-    `test_the_router_pair_matches_the_chart`, `test_the_routers_export_the_runs_status` and
-    `test_a_router_pod_mounts_no_network_storage` check instead.
+    The release is the one in the routers' spread constraint. The golden routers have no security
+    context, volume check or deployment status, and the builder adds them. This also drops the init
+    containers, the scratch, state and fleet file volumes and mounts, the start script and
+    `--deployment-status`. Other tests check those.
     """
     document = spec_only(document)
     pod = document["spec"].get("template", {}).get("spec", {})
@@ -1203,9 +1203,11 @@ def policy_refusals(
     state_claim: str = "narwhal-state",
     sidecar: tuple[int, int] = (10002, 10001),
 ) -> list[str]:
-    """The validations of the admission policy that refuse a workload `requester` creates,
-    under the model volume allow-lists `volumes` and the RuntimeClasses `runtime_classes`, with
-    `sidecar` the chart's sidecarUser and controller.runAsGroup."""
+    """Return the admission policy's validations that refuse a workload `requester` creates.
+
+    `volumes` is the model volume allow-lists, `runtime_classes` the RuntimeClasses, and `sidecar`
+    the chart's sidecarUser and controller.runAsGroup.
+    """
     allowed = volumes or fleet_resource.VolumePolicy()
     pod = document["spec"]["template"]
     spec = pod["spec"]
@@ -1388,8 +1390,10 @@ def policy_refusals(
 
 
 def model_volume_allowed(volume: dict, policy: fleet_resource.VolumePolicy) -> bool:
-    """Whether the controller's check admits a pod's model volume under `policy`, its source
-    aside."""
+    """Report whether the controller's check admits a pod's model volume under `policy`.
+
+    The volume's source is not checked.
+    """
     [(kind, settings)] = [(k, v) for k, v in volume.items() if k != "name"]
     source = fleet_resource.VolumePolicy(
         (*policy.sources, kind),
@@ -1415,10 +1419,12 @@ GOLDEN_RUNTIME_CLASSES = ("nvidia",)
 
 
 def with_launch_identities(document: dict) -> dict:
-    """`document`, with the users and the RuntimeDefault seccomp profile the launch gives an
-    engine pod's containers on a GPU other than AMD's, when it is the engine StatefulSet: the
-    golden pod template, from the chart's old engine template, sets neither, and the builders
-    keep a template's containers as the launch writes them."""
+    """Return `document` with the identities the launch gives an engine pod's containers.
+
+    That is the users and the RuntimeDefault seccomp profile on a GPU other than AMD's, when the
+    document is the engine StatefulSet. The golden pod template sets neither, and the builders keep
+    a template's containers as the launch writes them.
+    """
     document = copy.deepcopy(document)
     if document["kind"] == "StatefulSet" and document["metadata"]["name"] == "engine":
         spec = template(document)
@@ -1431,13 +1437,15 @@ def with_launch_identities(document: dict) -> dict:
 
 
 def workloads(documents: list[dict]) -> list[dict]:
-    """The documents the admission policy checks."""
+    """Return the documents the admission policy checks."""
     return [d for d in documents if d["kind"] in ("Job", "StatefulSet", "Deployment")]
 
 
 class PolicyTests(unittest.TestCase):
-    """The chart's admission policy admits every workload the controller builds, and refuses
-    each one from another requester."""
+    """The chart's admission policy admits every workload the controller builds.
+
+    It refuses each one from another requester.
+    """
 
     def test_every_workload_the_controller_builds_passes_the_policy(self):
         documents = [with_launch_identities(d) for d in workloads(everything())]
@@ -1486,23 +1494,23 @@ class PolicyTests(unittest.TestCase):
 
 
 class RouterTests(unittest.TestCase):
-    """The router pair the chart ran on the Lease: its Service and StatefulSet."""
+    """The router pair of the chart's templates, on the Lease: its Service and StatefulSet."""
 
     def test_the_router_pair_matches_the_chart(self):
         built = by_name(objects.routers(router_fleet(), router_settings()))
         rendered = by_name(ROUTER_GOLDEN["rendered"])
-        # The chart had no ConfigMap of the fleet file; the routers read the state volume.
+        # The golden routers have no ConfigMap of the fleet file. They read the state volume.
         [files] = [key for key in built if key[0] == "ConfigMap"]
         self.assertEqual(files[1], router_settings().fleet_map() + "-0")
         del built[files]
         self.assertEqual(sorted(built), [("Service", "routers"), ("StatefulSet", "router")])
         self.assertEqual(sorted(built), sorted(rendered))
-        # The chart's router pods took the kubelet's 30 s grace, no longer than the router's
-        # default graceful timeout, so a stopping router could be killed mid-stream.
+        # The golden router pods take the kubelet's 30 s grace, no longer than the router's default
+        # graceful timeout, so a stopping router can be killed mid-stream.
         self.assertEqual(
             template(built[("StatefulSet", "router")]).pop("terminationGracePeriodSeconds"), 40
         )
-        # The chart's router had no readiness probe; its pod stayed Ready while it was fenced.
+        # The golden router has no readiness probe, so its pod stays Ready while it is fenced.
         [router] = template(built[("StatefulSet", "router")])["containers"]
         self.assertEqual(
             router.pop("readinessProbe"),
@@ -1881,7 +1889,7 @@ class RouterTests(unittest.TestCase):
         [mount] = [m for m in container["volumeMounts"] if m["name"] == "narwhal-api"]
         self.assertEqual(mount["mountPath"], "/var/run/secrets/kubernetes.io/serviceaccount")
         self.assertTrue(mount["readOnly"])
-        # The routers mount no claim but their own; test_a_router_pod_mounts_no_network_storage
+        # The routers mount no claim but their own. test_a_router_pod_mounts_no_network_storage
         # checks the ConfigMap of their fleet file.
         self.assertEqual([v for v in spec["volumes"] if "persistentVolumeClaim" in v], [])
         # No other derived object runs as the routers' ServiceAccount.

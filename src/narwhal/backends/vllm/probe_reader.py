@@ -29,7 +29,10 @@ def tagged(output: str, prefix: str) -> list:
 
 
 def probe_result(plan: dict, environment: dict[str, str], output: str) -> dict:
-    """Return the probe's version, cache settings, fields and notes; raise for a failed probe."""
+    """Return the probe's version, cache settings, fields and notes.
+
+    Raise an error for a failed probe.
+    """
     records = tagged(output, "NARWHAL_IMAGE_RUNTIME=")
     if len(records) != 1:
         raise ValueError("runtime check requires one runtime version record")
@@ -46,8 +49,8 @@ def probe_result(plan: dict, environment: dict[str, str], output: str) -> dict:
     if len(settings) != 1:
         raise ValueError("runtime check requires one resolved cache setting")
     ipc_cache = environment.get("UCX_CUDA_IPC_CACHE")
-    # The plan gives the connector an engine TTL when peers evict a stopped engine, which it does
-    # for CUDA IPC peers with UCX_CUDA_IPC_CACHE off.
+    # The plan gives the connector an engine TTL when peers evict a stopped engine. Peers do
+    # this for CUDA IPC with UCX_CUDA_IPC_CACHE off.
     evicts = "engine_ttl" in plan["connector"]["kv_connector_extra_config"]
     ipc_peers = plan.get("cuda_ipc_peers", evicts)
     peer_release = not ipc_peers or releases_peers(ucx, evicts)

@@ -46,18 +46,16 @@ class Relation:
 class Stage:
     """One stage: its scope, the stages it runs after, and the facts it produces.
 
-    With `capability`, the stage runs only for the instances the topology names as having it,
+    With `capability`, the stage runs only for the instances that the topology names as having it,
     such as the engines whose backend captures a cache layout.
 
-    With `reusable`, a new run directory may copy the stage's evidence from an earlier run
-    instead of running it, when every digest that reruns the stage matches that run's. A stage
-    that proves the live fleet, such as a fabric measurement or an attestation, is never
-    reusable, and a reusable stage produces no live fact.
+    With `reusable`, a new run directory may copy the stage's evidence from an earlier run instead
+    of running the stage. Every digest that reruns the stage must match the earlier run's. A stage
+    that proves the live fleet, such as a fabric measurement or an attestation, is never reusable.
 
-    With `concurrent`, a runner may run the stage's instances at once. Only a stage whose
-    instances share no input and measure nothing another instance could disturb is
-    concurrent, and only one of a scope with several instances. A concurrent stage is never
-    reusable.
+    With `concurrent`, a runner may run the stage's instances at once. The instances must share
+    no input, measure nothing that another instance could disturb, and be several. A concurrent
+    stage is never reusable.
     """
 
     name: str
@@ -75,11 +73,12 @@ class Stage:
 class Rerun:
     """A stage a changed fact reruns, and which of its instances.
 
-    With `via`, the relation names the instances. With `every`, every instance reruns; a
-    product that reruns the stage producing it uses `every`, and reruns the other instances.
-    Otherwise a stage in the fact's scope reruns for the same instance and a stage in another
-    scope reruns for every instance. With `onward`, every stage after `stage` reruns too; only
-    a single-scope fact uses it. `note` is documentation only, such as how the stage reruns.
+    With `via`, the relation names the instances. With `every`, every instance reruns. A
+    product that reruns the stage producing it uses `every` and reruns the other instances.
+    Without `via` and `every`, a stage in the fact's scope reruns for the same instance, and a
+    stage in another scope reruns for every instance. With `onward`, every stage after `stage`
+    reruns too. Only a single-scope fact uses `onward`. `note` is documentation only, such as
+    how the stage reruns.
     """
 
     stage: str
@@ -94,11 +93,11 @@ class Fact:
     """A value whose digest the run record keeps for each stage the fact reruns.
 
     An input comes from the run's inputs. A product is a value its producing stage returns.
-    A live product is also observed again on every run, because it can change with no stage
-    running, such as a process identity or a network route.
+    A live product is also observed again on every run, because it can change when no stage
+    runs, such as a process identity or a network route.
 
-    A `per_run` input names the run itself, such as a Kubernetes fleet's uid, rather than
-    anything a stage measures, so reusing an earlier run's evidence leaves it out.
+    A `per_run` input names the run itself, such as a Kubernetes fleet's uid, and not anything
+    that a stage measures. Reuse of an earlier run's evidence therefore leaves it out.
     """
 
     name: str
@@ -133,7 +132,7 @@ class StageGraph:
         return tuple(self.stages)
 
     def producer(self, fact: str) -> str:
-        """The stage that produces a product or live fact."""
+        """Return the stage that produces a product or live fact."""
         if fact not in self._producers:
             raise ValueError(f"fact {fact} has no producing stage")
         return self._producers[fact]
@@ -147,11 +146,11 @@ class StageGraph:
         return tuple(name for name in self.stages if stage in self._upstream[name])
 
     def reruns(self, fact: str) -> tuple[Rerun, ...]:
-        """The stages a change of `fact` reruns, with every `onward` rule expanded."""
+        """Return the stages a change of `fact` reruns, with every `onward` rule expanded."""
         return self._reruns[fact]
 
     def reruns_of(self, stage: str) -> tuple[tuple[Fact, Rerun], ...]:
-        """The facts whose change reruns `stage`, each with the rule that names it."""
+        """Return the facts whose change reruns `stage`, each with the rule that names it."""
         return tuple(
             (fact, rerun)
             for fact in self.facts.values()
@@ -176,7 +175,7 @@ class StageGraph:
         )
 
     def document(self) -> dict[str, Any]:
-        """The whole graph as JSON data."""
+        """Return the whole graph as JSON data."""
         return {
             "scopes": [vars(scope) for scope in self.scopes.values()],
             "relations": [vars(relation) for relation in self.relations.values()],
@@ -194,12 +193,12 @@ class StageGraph:
         return canonical_digest(self.document())
 
     def markdown(self, capabilities: Mapping[str, str], docs: str = "") -> str:
-        """The stage table and the rerun table, as Markdown for a documentation page.
+        """Return the stage table and the rerun table, as Markdown for a documentation page.
 
-        `capabilities` names, for each stage capability, where the stage runs, such as the
-        backends that have it. `docs` is the page's relative path to `docs/`, which the gate
-        section links start from. A graph with a reusable stage adds a `Reusable` column, and
-        one with a concurrent stage a `Concurrent` column.
+        `capabilities` names, for each stage capability, where the stage runs, such as the backends
+        that have it. `docs` is the page's relative path to `docs/`, where the gate section
+        links start. A graph with a reusable stage adds a `Reusable` column, and one with a
+        concurrent stage adds a `Concurrent` column.
         """
         used = {stage.capability for stage in self.stages.values() if stage.capability}
         if missing := sorted(name for name in used if name not in capabilities):

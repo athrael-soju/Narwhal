@@ -34,7 +34,7 @@ class ContractTests(unittest.TestCase):
             for value in invalid:
                 with self.subTest(name=name, value=value), self.assertRaises(ContractVersionError):
                     validate_document({**doc, "schema_version": value}, name)
-            # A reader still accepts the older versions it migrates.
+            # A reader accepts the older versions it migrates.
             for value in older:
                 with self.subTest(name=name, older=value):
                     self.assertEqual(

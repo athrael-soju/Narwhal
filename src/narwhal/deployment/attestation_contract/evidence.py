@@ -33,7 +33,7 @@ def write_private_json(path: Path, value: dict) -> None:
 
 
 def read_native_start(run: Path) -> dict:
-    """The start record of a native engine, from start-native or start-shared."""
+    """Return the start record of a native engine, from start-native or start-shared."""
     own = run / "native-start.json"
     return read_json(own if own.exists() else run / "shared-start.json")
 
@@ -53,7 +53,7 @@ def checked_plan(run: Path) -> tuple[dict, dict, str]:
         ):
             raise ValueError("Native runtime check differs from the serving plan")
     elif plan.get("backend") == "kubernetes":
-        # The pod reports the image it runs; the attestation reads it from the pod.
+        # The pod reports the image it runs. The attestation reads the image from the pod.
         if checked.get("backend") != "kubernetes" or not re.fullmatch(
             UID, str(checked.get("pod_uid"))
         ):
@@ -90,7 +90,7 @@ def live_container(run: Path, checked: dict) -> str:
 
 
 def container_start(run: Path) -> dict:
-    """The container start that narwhal-engine recorded in container-start.json."""
+    """Return the container start that narwhal-engine recorded in container-start.json."""
     path = run / "container-start.json"
     if not path.is_file():
         raise ValueError(
@@ -152,8 +152,10 @@ def live_native(run: Path, plan: dict, checked: dict) -> dict:
 
 
 def live_identity(run: Path, plan: dict, checked: dict) -> LiveEngine:
-    """The live engine of a checked plan, through the identity source of its launch backend:
-    the native process, the Docker container, or the Kubernetes pod."""
+    """Return the live engine of a checked plan, through the identity source of its launch backend.
+
+    The source is the native process, the Docker container or the Kubernetes pod.
+    """
     if plan.get("backend") == "native":
         return live_native(run, plan, checked)
     if plan.get("backend") == "kubernetes":
@@ -174,8 +176,11 @@ def live_binding(
 
 
 def engine_image(checked: dict, identity: LiveEngine) -> str:
-    """The immutable image ID the engine runs: the one its pod reports, or the one the image
-    check observed; a native engine runs none."""
+    """Return the immutable image ID the engine runs.
+
+    A pod reports it, and the image check observes it for a container. A native engine runs
+    no image.
+    """
     if isinstance(identity, PodEngine):
         return identity.identity.image_id
     return "" if isinstance(identity, dict) else str(checked["image_id"])
@@ -191,14 +196,16 @@ def engine_process_start(identity: LiveEngine) -> float:
 
 
 def engine_environment(run: Path, plan: dict, identity: LiveEngine) -> dict[str, str]:
-    """The engine's launch environment as the engine received it: a pod's holds its address
-    where the launch names the pod address."""
+    """Return the engine's launch environment as the engine received it.
+
+    For a pod, the environment holds the pod's address where the launch names the pod address.
+    """
     values = read_env(run / env_file_name(plan))
     return identity.environment(values) if isinstance(identity, PodEngine) else values
 
 
 def planned_model_config(plan: dict) -> Path:
-    """The model configuration the engine serves: in its pod, or in the model directory."""
+    """Return the model configuration the engine serves, from its pod or the model directory."""
     if plan.get("backend") == "kubernetes":
         return model_config()
     return Path(plan["model_dir"]) / "config.json"

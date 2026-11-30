@@ -1,10 +1,10 @@
 # The reference layout for a Kubernetes cluster, which
 # https://athrael-soju.github.io/Narwhal/deploy/getting-started/Kubernetes/ deploys.
 # It holds the inputs a fleet needs for a cluster of GPU nodes, written for two nodes with two GPUs
-# each, each under a Set: comment with an example value. discover derives the engines from every
-# Ready, schedulable node that offers the GPU resource, the first discover pins the checkpoint's
-# tree digest, fleet-limits derives the SLO targets, and the controller generates the router token
-# and engine key Secrets, which the fleet owns.
+# each. Each input has a Set: comment with an example value. discover
+# derives the engines from every Ready, schedulable node that offers the GPU resource. The first
+# discover pins the checkpoint's tree digest. fleet-limits derives the SLO targets. The controller
+# generates the router token and engine key Secrets, which the fleet owns.
 # Copy it to narwhal-fleet.yaml, set each value to your cluster's, and check it with narwhal deploy
 # plan --target kubernetes.
 # Every field: https://athrael-soju.github.io/Narwhal/deploy/NarwhalFleet/

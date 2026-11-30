@@ -1,16 +1,13 @@
-"""The evidence a Kubernetes engine pod keeps in its own directory, as its attestation sidecar
-serves it to the gate Jobs.
+"""Serve and fetch the evidence a Kubernetes engine pod keeps in its own directory.
 
-The pod's directory is an emptyDir, so no gate Job can mount it. The sidecar serves what the
-gates read there on `EVIDENCE_PATH`: the records the checkpoint and runtime-check steps
-wrote, and for each engine container its published attempt, or the record of why it published
-none. It serves nothing it keeps private, such as an attempt that holds the engine's key. With
-an engine key, only a caller that sends the key reads it, as only a caller with the key reads
-the engine.
+The pod's directory is an emptyDir, so no gate Job can mount it. The attestation sidecar
+serves what the gates read there on `EVIDENCE_PATH`: the records the checkpoint and
+runtime-check steps wrote, and for each engine container its published attempt or the record
+of why it published none. It serves nothing it keeps private, such as an attempt that holds
+the engine's key. With an engine key, only a caller that sends the key reads it.
 
 `fetch` runs in a gate Job. It asks the sidecar until the evidence the gate waits for is there,
-and writes it beneath a directory laid out as the pod's own, so the checks that read a pod's
-directory read it unchanged.
+and writes it beneath a directory laid out as the pod's own.
 """
 
 from __future__ import annotations
@@ -50,7 +47,7 @@ def _regular(path: Path) -> bool:
 
 
 def collect(pod_evidence: Path) -> dict[str, bytes]:
-    """What the gates read in the pod's directory, by path within it."""
+    """Return what the gates read in the pod's directory, by path within it."""
     found: dict[str, bytes] = {}
     for name in RECORDS:
         if _regular(pod_evidence / name):
@@ -75,7 +72,7 @@ def collect(pod_evidence: Path) -> dict[str, bytes]:
 
 
 def document(pod_evidence: Path) -> dict[str, Any]:
-    """The sidecar's answer on EVIDENCE_PATH."""
+    """Return the sidecar's answer on EVIDENCE_PATH."""
     return {
         "schema": SCHEMA,
         "schema_version": SCHEMA_VERSION,
@@ -86,8 +83,11 @@ def document(pod_evidence: Path) -> dict[str, Any]:
 
 
 def authorized(expected: Mapping[str, str] | None, sent: str | None) -> bool:
-    """Whether a request may read the evidence: any request for an engine without a key, and
-    otherwise one whose Authorization header is the engine's."""
+    """Return whether a request may read the evidence.
+
+    Any request may read it for an engine without a key. Otherwise the request's Authorization
+    header must be the engine's.
+    """
     key = next((v for k, v in (expected or {}).items() if k.lower() == "authorization"), "")
     if not key:
         return True
@@ -95,7 +95,7 @@ def authorized(expected: Mapping[str, str] | None, sent: str | None) -> bool:
 
 
 def files(answer: Any) -> dict[str, bytes]:
-    """The files of a sidecar's answer, refused when it is malformed or names an unsafe path."""
+    """Return a sidecar answer's files, and refuse a malformed answer or an unsafe path."""
     if (
         not isinstance(answer, dict)
         or answer.get("schema") != SCHEMA
@@ -120,7 +120,7 @@ def files(answer: Any) -> dict[str, bytes]:
 
 
 def evidence_url(attestation_url: str) -> str:
-    """The sidecar's EVIDENCE_PATH beside the attestation route the plan pins."""
+    """Return the sidecar's EVIDENCE_PATH beside the attestation route the plan pins."""
     url = urlsplit(attestation_url)
     return urlunsplit((url.scheme, url.netloc, EVIDENCE_PATH, "", ""))
 
@@ -143,8 +143,11 @@ def records_ready(directory: Path) -> str | None:
 
 
 def published_ready(container_id: str) -> Callable[[Path], str | None]:
-    """A wait for engine container `container_id`'s published attempt: None while it has none,
-    "" once it has, and the sidecar's reason once it refused to publish one."""
+    """Wait for engine container `container_id`'s published attempt.
+
+    The wait returns None while the container has none, "" once it has, and the sidecar's reason
+    once the sidecar refused to publish one.
+    """
 
     def ready(directory: Path) -> str | None:
         home = directory / CONTAINERS / container_id

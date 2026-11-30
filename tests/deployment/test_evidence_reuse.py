@@ -47,7 +47,7 @@ def _stage(name: str, scope: str, after: tuple[str, ...] = (), **options: Any) -
 
 
 def graph(*, per_run: bool = False) -> StageGraph:
-    """A graph shaped like the deployment's around profiling and calibration."""
+    """Return a graph shaped like the deployment's around profiling and calibration."""
     onward = (Rerun("discover", onward=True),)
     inputs = [
         Fact(name, INPUT, "W", name, name, onward)
@@ -237,8 +237,11 @@ class ReuseTests(unittest.TestCase):
         self.rig.calls.clear()
 
     def assert_reruns(self, stages: set[str], mismatch: str) -> None:
-        """A second run directory that reuses the first reruns exactly `stages` of profile
-        and calibrate, each naming `mismatch` among its differences."""
+        """Assert that a run reusing the first's evidence reruns exactly `stages`.
+
+        Only profile and calibrate can rerun. Each rerun stage names `mismatch` among its
+        differences.
+        """
         result = self.rig.run("second", reuse_from="first")
         found = decisions(result)
         record = run_record.read(self.root / "second")
@@ -280,7 +283,7 @@ class ReuseTests(unittest.TestCase):
             self.assertEqual(reused["run"], str((self.root / "first").resolve()))
             self.assertEqual(reused["measured_at"], source["stages"][stage]["ended_at"])
             self.assertEqual(entry["reasons"], ["no attempt yet"])
-            # Inputs and fingerprints are keyed under this run's salt; products are not.
+            # Inputs and fingerprints are keyed under this run's salt. Products are not.
             self.assertEqual(
                 reused["digests"]["discovery"],
                 run_record.keyed(salt, self.rig.inputs()["discovery"].digest),
@@ -317,8 +320,8 @@ class ReuseTests(unittest.TestCase):
         self.assertEqual([d.key for d in again.decisions if d.ran or d.reuse], [])
 
     def test_a_pass_restarted_after_the_copy_still_reports_the_reuse(self):
-        # A spent launch restarts the pass after profile and calibrate were copied; the new
-        # pass finds both holding, and the run still says it reused them.
+        # A spent launch restarts the pass after profile and calibrate were copied. The new pass
+        # finds both holding, and the run says it reused them.
         limits, spent = self.rig.limits, []
 
         def spends_once(context: StageContext) -> Outcome:
@@ -631,8 +634,11 @@ class StructureTests(unittest.TestCase):
 
 
 def prepared_launch(root: Path, run: str, **settings: str) -> tuple[str, str]:
-    """Discover engine-1 into run directory `run` and prepare its launch, as `discover` and
-    `engine-prepare` do in each new run; return the container name and attested binding."""
+    """Discover engine-1 into run directory `run`, prepare its launch, and return its identity.
+
+    It does what `discover` and `engine-prepare` do in each new run. The return value is the
+    container name and attested binding.
+    """
     env = {**environment(Path("/synthetic")), **settings}
     observations = {}
     for node in (1, 2):

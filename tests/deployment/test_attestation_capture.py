@@ -62,8 +62,10 @@ class StartedEngine(unittest.TestCase):
         self.index = 0
 
     def started(self, name: str, **answers: object) -> tuple[Path, LiveContainer]:
-        """A started container engine that answers its captures as the backend's fixtures hold,
-        with the answer fields in `answers` replaced."""
+        """Start a container engine that answers its captures as the backend's fixtures hold.
+
+        The answer fields in `answers` are replaced.
+        """
         self.index += 1
         root = self.root / f"{name}-{self.index}"
         root.mkdir()
@@ -216,7 +218,7 @@ class CaptureRecoveryTests(StartedEngine):
         ):
             capture(run)
             self.assertEqual(sidecar_module.serve(run), 0)
-            # The engine process starts again; its container keeps running.
+            # The engine process starts again. Its container keeps running.
             live.answers.routes["/metrics"] = "process_start_time_seconds 1767229200.0\n"
             with self.assertRaisesRegex(
                 ValueError,
@@ -330,7 +332,7 @@ class CommandTests(StartedEngine):
 
 
 def checked_run(root: Path, backend: str) -> Path:
-    """A vLLM launch directory whose plan and runtime check agree."""
+    """Return a vLLM launch directory whose plan and runtime check agree."""
     run = root / backend
     run.mkdir()
     plan = {
@@ -500,8 +502,8 @@ class StartupConnectorTests(unittest.TestCase):
             vllm_attestation.check_startup_connector(attempt)
 
     def test_another_class_is_refused(self):
-        # The fixture names NixlConnector in its layout and deprecation lines; only the
-        # factory line names the class the engine created.
+        # The fixture names NixlConnector in its layout and deprecation lines. Only the factory line
+        # names the class the engine created.
         self.assertIn("NixlConnector setting KV cache layout", STARTUP_LOG.read_text())
         with tempfile.TemporaryDirectory() as folder:
             attempt = self.attempt(Path(folder), "NixlPushConnector", STARTUP_LOG.read_text())

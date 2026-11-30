@@ -1,8 +1,12 @@
 """Cache-equivalence groups: the engine roles that share one fabric budget.
 
-Two roles belong to one group when they run the same image, model configuration, accelerator,
-tensor parallel size, GPU visibility variable, runtime settings and transport, and their live
-cache geometry matches: the captured cache layout of every TP rank, or the measured KV handoff.
+Two roles belong to one group when both of these hold:
+
+- They run the same image, model configuration, accelerator, tensor parallel size, GPU
+  visibility variable, runtime settings and transport.
+- Their live cache geometry matches: the captured cache layout of every TP rank, or the
+  measured KV handoff.
+
 The group's representative is its lowest-numbered role.
 
 Each layout or handoff record names the SHA-256 of the launch record its engine was prepared
@@ -42,10 +46,10 @@ def _node(role: str) -> int:
 def static_inputs(
     role: str, launch: Mapping[str, Any], base: Path | None = None
 ) -> tuple[dict, Path]:
-    """The launch inputs that decide a role's cache, and the discovery record they come from.
+    """Return the launch inputs that decide a role's cache, and the discovery record they come from.
 
-    Discovery names the record relative to its output's parent, the discover attempt, which
-    holds the launch record in `config/`; `base` is that directory.
+    Discovery names the record relative to its output's parent, the discover attempt, which holds
+    the launch record in `config/`. `base` is that directory.
     """
     source = Path(launch["sources"]["runtime"])
     if base is not None and not source.is_absolute():
@@ -67,9 +71,12 @@ def static_inputs(
 
 
 def geometry_digest(path: Path) -> str:
-    """The digest of a `cache-layout.json` that the `cache_geometry` fact records: the whole
-    document but its `plan_sha256`, the digest of the launch plan it was captured from, which
-    every fresh launch directory changes while the geometry stays."""
+    """Return the digest of a `cache-layout.json` that the `cache_geometry` fact records.
+
+    It covers the whole document except `plan_sha256`, the digest of the launch plan the layout
+    was captured from. Every fresh launch directory changes `plan_sha256`, and the geometry stays
+    the same.
+    """
     layout = json.loads(path.read_text())
     if not isinstance(layout, dict):
         raise ValueError(f"{path} is not a JSON object")
@@ -77,12 +84,12 @@ def geometry_digest(path: Path) -> str:
 
 
 def signature(inputs: Mapping[str, Any]) -> str:
-    """The 16-hex signature of a role's static cache inputs."""
+    """Return the 16-hex signature of a role's static cache inputs."""
     return _hash(dict(inputs))[:16]
 
 
 def packaged_launch(role: str, package: Path, launch: Mapping[str, Any]) -> Path:
-    """The launch record that `package` wrote for `role`, checked against the launch records."""
+    """Return the launch record `package` wrote for `role`, checked against the launch records."""
     found = sorted(package.glob(f"*/engine-launch.{role}.json"))
     if len(found) != 1:
         raise ValueError(f"{role}: the package {package} holds {len(found)} launch records for it")
@@ -132,7 +139,7 @@ def layout_geometry(
 
 
 def transfer_geometry(role: str, document: Any, launch_sha256: str) -> dict:
-    """The measured handoff size from a `transfer.json`."""
+    """Return the measured handoff size from a `transfer.json`."""
     if (
         not isinstance(document, dict)
         or document.get("schema") != TRANSFER_SCHEMA

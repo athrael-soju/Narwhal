@@ -1,13 +1,13 @@
 """`narwhal fleet`: read and change a deployed fleet at the router that controls it.
 
-On SSH hosts the workstation calls the routers itself. It reaches those the fleet file names
-through an SSH forward to each router's host, held for the command, as `narwhal deploy`
-reaches the hosts, so it needs no route to a router's address. Each `--router` URL, such as a
-tunnel's or one of a fleet started by hand, it calls directly. Its actions carry the router
-control token from the fleet file's secrets file, or from `NARWHAL_ROUTER_TOKEN` without one.
-The run directory gives the fleet file the routers loaded. On Kubernetes the command sets the
-fleet's `<GROUP>/fleet-request` annotation and reads the controller's answer from the fleet's
-status.
+On SSH hosts the workstation calls the routers itself. It reaches the routers that the fleet
+file names through an SSH forward to the host of each router. The forward is held for the
+command, as `narwhal deploy` reaches the hosts, so the workstation needs no route to the address
+of a router. It calls each `--router` URL directly, such as a tunnel or a router of a fleet that
+was started by hand. Its actions carry the router control token from the secrets file of the
+fleet file, or from `NARWHAL_ROUTER_TOKEN` without a secrets file. The run directory gives the
+fleet file that the routers loaded. On Kubernetes the command sets the `<GROUP>/fleet-request`
+annotation of the fleet and reads the answer of the controller from the status of the fleet.
 
 Each drain, readmit and reset appends its result document to `<run>/fleet/actions.jsonl`.
 """
@@ -88,11 +88,11 @@ def add_commands(commands: Any) -> None:
         "fleet",
         help="Read, drain, readmit and reset a deployed fleet at the router that controls it",
         description="Act on a deployed fleet at the router that holds the lease. status reports "
-        "the fleet against its fleet file, drain and readmit take engines out of placement and "
-        "back, and reset returns the fleet to its fleet file. On SSH hosts the routers come from "
-        "the fleet file, and the command reaches each through an SSH forward to its host, or "
-        "from --router, which it calls directly; on Kubernetes the fleet controller runs each "
-        "request.",
+        "the fleet against its fleet file. drain and readmit take engines out of placement and "
+        "back. reset returns the fleet to its fleet file. On SSH hosts, the routers come from "
+        "the fleet file, and the command reaches each router through an SSH forward to its "
+        "host. It calls a router from --router directly. On Kubernetes, the fleet controller "
+        "runs each request.",
         epilog="Documentation: https://athrael-soju.github.io/Narwhal/cli/Fleet/",
     )
     verbs = fleet.add_subparsers(dest="action", required=True)
@@ -113,17 +113,17 @@ def add_commands(commands: Any) -> None:
             "--fleet",
             type=Path,
             metavar="FILE",
-            help="the fleet file narwhal deploy reads: on SSH hosts it names the routers and its "
-            "secrets file holds the control token; on Kubernetes its metadata.namespace names "
-            "the fleet (default: narwhal-fleet.yaml, where it exists and neither --router, "
+            help="the fleet file that narwhal deploy reads. On SSH hosts, it names the routers "
+            "and its secrets file holds the control token. On Kubernetes, its metadata.namespace "
+            "names the fleet (default: narwhal-fleet.yaml, where it exists and neither --router, "
             "--namespace nor --run is given)",
         )
         verb.add_argument(
             "--run",
             type=Path,
-            help="run directory of narwhal deploy run: the fleet file its routers loaded, which "
-            "status compares and reset returns to, and where the action log goes (default: the "
-            "one narwhal deploy keeps for the fleet, where it exists)",
+            help="run directory of narwhal deploy run. It holds the fleet file that its routers "
+            "loaded, which status compares and reset returns to, and it receives the action log "
+            "(default: the one narwhal deploy keeps for the fleet, where it exists)",
         )
         verb.add_argument(
             "--router",
@@ -132,8 +132,8 @@ def add_commands(commands: Any) -> None:
             default=[],
             metavar="URL",
             help="on SSH hosts, a router to call directly at this URL, in place of reaching "
-            "those the fleet file names over SSH: a tunnel's local end, or a router of a fleet "
-            "started by hand; repeat for each router of a pair",
+            "those that the fleet file names over SSH. Use the local end of a tunnel, or a router "
+            "of a fleet started by hand. Repeat for each router of a pair",
         )
         verb.add_argument(
             "--namespace",
@@ -163,9 +163,11 @@ def add_commands(commands: Any) -> None:
 
 
 def _defaults(args: argparse.Namespace) -> None:
-    """The fleet file and run directory narwhal deploy uses by default, where they exist and
-    nothing else names the fleet: `narwhal-fleet.yaml`, and the run directory under
-    `.narwhal/runs` that deploy keeps for it."""
+    """Set the fleet file and run directory that narwhal deploy uses by default.
+
+    They apply where they exist and nothing else names the fleet: `narwhal-fleet.yaml`, and the
+    run directory under `.narwhal/runs` that deploy keeps for it.
+    """
     from ..deployment import cli as deploy_cli
     from ..deployment import deploy_init
 
@@ -214,8 +216,10 @@ def _json(path: Path) -> Any:
 
 
 def run_engines(directory: Path) -> list[dict[str, Any]]:
-    """The engines of the fleet file the SSH run's `fleet-limits` stage wrote, which its
-    routers loaded."""
+    """Return the engines of the fleet file that the SSH run's `fleet-limits` stage wrote.
+
+    The run's routers loaded that file.
+    """
     from ..deployment import run_record
     from ..deployment.runner import check_directory
 
@@ -237,8 +241,11 @@ def run_engines(directory: Path) -> list[dict[str, Any]]:
 
 
 def run_variables(directory: Path) -> dict[str, str]:
-    """The variables the SSH run's `discover` stage derived, such as each engine's
-    `NARWHAL_NODE_<n>_URL`, which the run resolved its fleet file's references with."""
+    """Return the variables that the SSH run's `discover` stage derived.
+
+    An example is each engine's `NARWHAL_NODE_<n>_URL`. The run resolved its fleet file's
+    references with them.
+    """
     from ..deployment import run_record
     from ..deployment.role_env import read_environment
 
@@ -250,7 +257,7 @@ def run_variables(directory: Path) -> dict[str, str]:
 
 
 def _loaded(args: argparse.Namespace) -> dict[str, str]:
-    """The variables the fleet file gives its target, or {} without one."""
+    """Return the variables the fleet file gives its target, or {} without one."""
     from ..deployment import fleet_spec
     from ..deployment.deploy import InputError
 
@@ -275,8 +282,10 @@ class Unreachable(Exception):
 
 @dataclasses.dataclass(frozen=True)
 class Reach:
-    """The SSH forwards held to a fleet's routers: for each router's URL, the Unix socket that
-    reaches it on its host."""
+    """The SSH forwards held to a fleet's routers.
+
+    For each router's URL it holds the Unix socket that reaches it on its host.
+    """
 
     sockets: Mapping[str, Path]
     held: Sequence[Any]
@@ -293,8 +302,11 @@ class Reach:
 
 
 def _unreachable(error: Exception) -> Unreachable:
-    """`error`, a failed forward, as the SSH cause and the log that holds it: the last line
-    `ssh` wrote, such as a refused connection or a refused key, and how the forward ended."""
+    """Return `error`, a failed forward, as the SSH cause and the log that holds it.
+
+    The cause is the last line `ssh` wrote, such as a refused connection or a refused key, and
+    how the forward ended.
+    """
     context = getattr(error, "context", {})
     host, log = context.get("host", "a router's host"), context.get("log", "")
     ended = _FORWARD_CAUSE.search(str(error))
@@ -321,11 +333,12 @@ def _unreachable(error: Exception) -> Unreachable:
 
 @contextlib.contextmanager
 def forwarded(env: Mapping[str, str], logs: Path) -> Iterator[Reach]:
-    """Hold an SSH forward to each router of the fleet `env` describes, from a Unix socket on
-    this workstation to the router's address on its own host, for the block.
+    """Hold an SSH forward to each router of the fleet that `env` describes, for the block.
 
-    The forwards go the way `narwhal deploy` reaches the hosts: with the fleet file's known
-    hosts, its jump host and each host's login. `logs` receives each host's SSH log.
+    Each forward runs from a Unix socket on this workstation to the address of the router on its
+    own host. The forwards go the way `narwhal deploy` reaches the hosts: with the known hosts of
+    the fleet file, its jump host and the login of each host. `logs` receives the SSH log of each
+    host.
     """
     from ..deployment import discovery
     from ..deployment.hosts import SSH, RemoteError
@@ -406,9 +419,9 @@ def _ssh(args: argparse.Namespace, timeout: float) -> dict[str, Any]:
             # A URL the operator gives is one this workstation reaches: a tunnel's local
             # end, or a router started by hand.
             return asyncio.run(_perform(args, urls, engines, token, timeout, env))
-        # The fleet file's routers are always reached over SSH, never tried directly first:
-        # a router's address is its hosts' to reach, so a direct call would work from one
-        # workstation and time out from the next, and the result would depend on its routes.
+        # The command always reaches the routers of the fleet file over SSH and never tries them
+        # directly first. The address of a router is reachable from its hosts only. A direct call
+        # would work from one workstation and time out from the next, depending on its routes.
         logs = (
             Path("runs") / f"access-{uuid.uuid4().hex}"
             if directory is None
@@ -472,8 +485,10 @@ def _kubernetes(args: argparse.Namespace, timeout: float) -> dict[str, Any]:
 
 
 def relaunch_hint(document: Mapping[str, Any], engine: str) -> str:
-    """What brings back an engine whose KV transfers fail under its own process: a new
-    process, which registers a new transfer agent with its peers."""
+    """Return what brings back an engine whose KV transfers fail under its own process.
+
+    A new process registers a new transfer agent with its peers.
+    """
     if document.get("target") == "kubernetes":
         return (
             f"{engine} needs a relaunch: its peers' KV transfers to its process fail, as after "
@@ -488,8 +503,10 @@ def relaunch_hint(document: Mapping[str, Any], engine: str) -> str:
 
 
 def _print(document: Mapping[str, Any]) -> None:
-    """Print the result for a person: the routers and engines for status, each change for an
-    action."""
+    """Print the result for a person.
+
+    Status prints the routers and engines. An action prints each change.
+    """
     if document["action"] == "status":
         for router in document.get("routers") or []:
             state = "ready" if router["ready"] else f"not ready ({router['reason'] or 'no reason'})"

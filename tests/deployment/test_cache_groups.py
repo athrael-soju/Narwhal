@@ -91,7 +91,7 @@ class CacheGroupTests(unittest.TestCase):
         }
 
     def bound(self, role, overrides, default):
-        """The role's evidence, bound to its image and packaged launch unless overridden."""
+        """Return the role's evidence, bound to its image and packaged launch unless overridden."""
         document = overrides.get(role) or default()
         binding = {"launch_config_sha256": self.launch_sha256[role]}
         if "sizing" in document:

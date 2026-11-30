@@ -1,5 +1,8 @@
-"""The `images` stage pulls and checks each host's release images and copies its role files;
-host steps run in containers of the host image; the deploy commands that need no stage."""
+"""Tests for the `images` stage and the deploy commands that need no stage.
+
+The stage pulls and checks each host's release images and copies its role files. Host steps run
+in containers of the host image.
+"""
 
 import argparse
 import contextlib
@@ -66,8 +69,10 @@ def manifest() -> release_manifest.Manifest:
 
 
 def host_shell(root: Path, script: str, *, payload: bytes = b"", env=None) -> tuple[int, str, str]:
-    """Run a host script in `root` as the SSH user's login shell would, with `root/bin` first on
-    the path so its stand-ins replace the host's commands."""
+    """Run a host script in `root` as the SSH user's login shell would.
+
+    `root/bin` comes first on the path, so its stand-ins replace the host's commands.
+    """
     environment = {
         **os.environ,
         "HOME": str(root),
@@ -336,8 +341,10 @@ class ImageTests(unittest.TestCase):
         self.assertEqual(set(images.wanted(engine, sglang, release)), {release_manifest.HOST})
 
     def docker(self, present: dict[str, str], *, version: str = "linux/amd64") -> Path:
-        """A stand-in `docker` that holds `present`, image IDs by reference, and records each
-        pull."""
+        """Return a stand-in `docker` that holds `present` (image IDs by reference).
+
+        It logs each pull.
+        """
         pulls = self.root / "pulls"
         store = self.root / "store"
         store.mkdir(exist_ok=True)

@@ -1,5 +1,7 @@
-"""The Prometheus Operator schemas `make chart-check` validates the chart's monitors with come
-only from the pinned CRDs, and refuse fields the CRDs do not name."""
+"""`make chart-check` validates the chart's monitors against Prometheus Operator schemas.
+
+The schemas come only from the pinned CRDs and refuse fields the CRDs do not name.
+"""
 
 import hashlib
 import importlib.util

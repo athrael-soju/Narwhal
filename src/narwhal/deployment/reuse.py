@@ -1,10 +1,11 @@
 """The evidence of an earlier run directory, which a new run copies for a reusable stage.
 
-A stage the graph marks `reusable` may take an earlier run's evidence instead of running, when
-every digest that reruns the stage matches the earlier run's record and the hosts' fingerprints
-match. The earlier run, the source, is only read: the runner checks its directory as `status`
-does, and each file it copies is read once, checked against the digest, size and mode the
-source record keeps under the source's own salt, and written from those bytes.
+A stage the graph marks `reusable` may take an earlier run's evidence instead of running. This
+needs two matches: every digest that reruns the stage matches the earlier run's record, and
+the hosts' fingerprints match. The runner only reads the earlier run, the source. It checks
+the source's directory as `status` does. It reads each file it copies once, checks it against
+the digest, size and mode that the source record keeps under the source's own salt, and writes
+the file from those bytes.
 """
 
 from __future__ import annotations
@@ -30,12 +31,12 @@ Fingerprint = Callable[[Read], Mapping[str, Any]]
 
 
 def host_fingerprint(observed: Mapping[str, Any]) -> dict[str, Any]:
-    """The fingerprint of an engine host from its discovery record.
+    """Return the fingerprint of an engine host from its discovery record.
 
     It is what the record holds of the host: its hostname, GPU runtime, GPUs and device nodes,
     the GPU and compute driver versions and HCA firmware that `driver_identity` reads, and its
-    fabric interface's name, link type, hardware address, MTU and addresses. An address's
-    lifetimes are left out, since they count down. A record written before discovery read the
+    fabric interface's name, link type, hardware address, MTU and addresses. It leaves out an
+    address's lifetimes, because they count down. A record written before discovery read the
     drivers holds none, which differs from any version a newer record holds.
     """
     drivers = observed.get("drivers") or {}
@@ -73,8 +74,10 @@ class Undecided(LookupError):
 
 @dataclass(frozen=True)
 class Evidence:
-    """One verified file of a source attempt: its path in the attempt directory, its bytes and
-    its mode."""
+    """One verified file of a source attempt.
+
+    It holds its path in the attempt directory, its bytes and its mode.
+    """
 
     path: str
     data: bytes
@@ -132,11 +135,11 @@ def verified(directory: Path, salt: bytes, output: Mapping[str, Any]) -> Evidenc
 
 
 def write(directory: Path, files: Sequence[Evidence]) -> None:
-    """Make `directory`, which must not exist yet, and write each of `files` into it from its
-    verified bytes, at its recorded mode.
+    """Write each of `files` into the new `directory`, from its verified bytes, at its mode.
 
-    A copy that ends part way leaves a directory no later copy writes into, so it is never
-    resumed. No file is written over, and none through a symbolic link.
+    `directory` must not exist yet. A copy that ends part way leaves a directory no later
+    copy writes into, so it is never resumed. No file is written over, and none through a
+    symbolic link.
     """
     for item in files:
         relative = PurePosixPath(item.path)
@@ -154,7 +157,7 @@ def write(directory: Path, files: Sequence[Evidence]) -> None:
 
 
 def read_output(directory: Path, salt: bytes, entry: Mapping[str, Any], path: str) -> bytes:
-    """The verified bytes of the file `path`, relative to the attempt directory of `entry`."""
+    """Return the verified bytes of `path`, relative to the attempt directory of `entry`."""
     wanted = str(PurePosixPath(entry["directory"], path))
     output = next((output for output in entry["outputs"] if output["path"] == wanted), None)
     if output is None:
@@ -185,19 +188,19 @@ class Source:
         self.run_id: str = self.record["run_id"]
 
     def entry(self, name: str) -> Mapping[str, Any] | None:
-        """The source's record of a stage instance."""
+        """Return the source's record of a stage instance."""
         found: Mapping[str, Any] | None = self.record["stages"].get(name)
         return found
 
     def read(self, name: str, path: str) -> bytes:
-        """A verified file of a passed stage instance of the source; see `Read`."""
+        """Return a verified file of a passed stage instance of the source. See `Read`."""
         entry = self.entry(name)
         if entry is None or entry["status"] != PASSED:
             raise Unverified(f"{name} has not passed in run {self.run_id}")
         return read_output(self.directory, self.salt, entry, path)
 
     def evidence(self, entry: Mapping[str, Any]) -> tuple[Evidence, ...]:
-        """Every file a passed source attempt wrote, verified, with paths in its directory."""
+        """Return every verified file a passed source attempt wrote, with paths in its directory."""
         attempt = PurePosixPath(entry["directory"])
         files = []
         for output in entry["outputs"]:

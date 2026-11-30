@@ -49,8 +49,8 @@ class TrtllmLauncher(EngineLauncher, CacheCapture):
     def engine_env(
         self, host: str, side_channel_port: int, api_key: str, bind_host: str | None = None
     ) -> dict[str, str]:
-        # trtllm-serve takes no API key and serves every caller: keep its port on a private
-        # network. The transceiver opens its own listener ports; the launch reserves this one.
+        # trtllm-serve takes no API key and serves every caller, so keep its port on a private
+        # network. The transceiver opens its own listener ports. The launch reserves this one.
         return {
             SIDE_CHANNEL_HOST_ENV: host,
             SIDE_CHANNEL_PORT_ENV: str(side_channel_port),

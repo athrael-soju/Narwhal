@@ -1,16 +1,14 @@
 """The ports a fleet on SSH hosts listens on, and `plan`'s check of each host.
 
 `plan` reads each host once over SSH: its Docker daemon, which `supervision.check_docker_host`
-judges, its TCP listeners, and its running containers. Each port the fleet will listen on must
-be free, or held by a container the run recorded for the process that listens there, as on a
-second run of a fleet that already serves. For any other holder, the problem names the
-process, or the container when Docker publishes the port or a host-network container's
-command or environment names it.
+judges, its TCP listeners and its running containers. Each port the fleet will listen on must
+be free, or held by a container the run recorded for the process that listens there. For any
+other holder, the problem names the process, or the container when Docker publishes the port
+or the command or environment of a host-network container names it.
 
-The same round trip reads what else a stage would need of the host and fail without: the
-addresses the host holds and the names it resolves, for each address a router, the load
-balancer, Prometheus or Grafana binds; each engine's checkpoint directory, when no model
-source stages it; and each engine image the release does not pull.
+The same round trip reads what a stage needs of the host, and the stage fails without it: the
+addresses the host holds and the names it resolves, each engine's checkpoint directory when no
+model source stages it, and each engine image the release does not pull.
 """
 
 from __future__ import annotations
@@ -98,8 +96,11 @@ SCRIPT = _READ + _PRINT
 
 @dataclass(frozen=True)
 class Port:
-    """A port the fleet listens on: where, what listens there, and the run record's name of
-    that process. `address` is None where the process listens on every address."""
+    """A port the fleet listens on, and what listens there.
+
+    The fields give where the port is and the run record's name of its process. `address` is
+    None where the process listens on every address.
+    """
 
     number: int
     what: str
@@ -135,8 +136,10 @@ def _origin(url: str) -> tuple[str | None, int] | None:
 
 
 def wanted(env: Mapping[str, str], hosts: Sequence[Host]) -> dict[str, list[Port]]:
-    """The ports each host's roles listen on, by host ID. A variable `plan` already refused
-    adds no port."""
+    """Return the ports each host's roles listen on, by host ID.
+
+    A variable `plan` already refused adds no port.
+    """
     found: dict[str, list[Port]] = {}
     engine_hosts = [host for host in hosts if any(r.startswith("engine-") for r in host.roles)]
     # Fabric qualification samples every directed edge between engine hosts, with a listener
@@ -194,7 +197,7 @@ def wanted(env: Mapping[str, str], hosts: Sequence[Host]) -> dict[str, list[Port
 
 
 def _monitoring(env: Mapping[str, str]) -> list[Port]:
-    """The monitoring stack's ports on the primary router's host."""
+    """Return the monitoring stack's ports on the primary router's host."""
     try:
         prometheus = parse_prometheus_listener(
             env.get("NARWHAL_PROMETHEUS_LISTEN_ADDRESS", DEFAULT_PROMETHEUS_LISTEN_ADDRESS)
@@ -257,11 +260,11 @@ def asked(
     ports: Sequence[Port],
     pulled: Sequence[str] | None = (),
 ) -> Asked:
-    """What `plan` asks `host`, from the ports of its roles and its engines' settings.
+    """Return what `plan` asks `host`, from the ports of its roles and its engines' settings.
 
     A checkpoint directory is asked about unless a model source stages it. `pulled` holds the
-    engine images the `images` stage pulls on the host, which may be absent until then; None
-    says that nothing tells which those are, and asks about no image.
+    engine images the `images` stage pulls on the host, which may be absent until then. None means
+    that nothing tells which images those are, so `asked` asks about no image.
     """
     staged = bool(env.get(SOURCE_ENV))
     names = [
@@ -290,7 +293,7 @@ def asked(
 
 
 def script(asks: Asked) -> str:
-    """The round trip's script for a host that is asked `asks`.
+    """Return the round trip's script for a host that is asked `asks`.
 
     Each name's answer is `getent ahosts` and its status, each directory's is `absent`,
     `empty` or `present`, and each image's the status of `docker image inspect`.
@@ -320,8 +323,10 @@ def script(asks: Asked) -> str:
 
 
 def recorded(record: Mapping[str, Any]) -> dict[str, dict[str, set[str]]]:
-    """The containers the run recorded, by host ID and process name: each passed stage's
-    processes, and the monitoring stack's containers."""
+    """Return the containers the run recorded, by host ID and process name.
+
+    They are each passed stage's processes and the monitoring stack's containers.
+    """
     found: dict[str, dict[str, set[str]]] = {}
     for entry in record.get("stages", {}).values():
         if entry.get("status") != run_record.PASSED:
@@ -338,7 +343,7 @@ def recorded(record: Mapping[str, Any]) -> dict[str, dict[str, set[str]]]:
 
 
 def parse_ss(text: str) -> list[Listener]:
-    """The listeners of `ss -H -ltnp`, with the first process `ss` names for each."""
+    """Return the listeners of `ss -H -ltnp`, with the first process `ss` names for each."""
     found = []
     for line in text.splitlines():
         fields = line.split()
@@ -420,7 +425,7 @@ def _ours(
 
 
 def parse_proc(text: str) -> list[Listener]:
-    """The listeners of /proc/net/tcp and /proc/net/tcp6, which name no process."""
+    """Return the listeners of /proc/net/tcp and /proc/net/tcp6, which name no process."""
     found = []
     for line in text.splitlines():
         fields = line.split()
@@ -446,8 +451,10 @@ def _address(text: str) -> tuple[str, int] | None:
 
 
 def _overlaps(ours: str | None, theirs: str) -> bool:
-    """Whether a listener on `theirs` keeps the fleet from listening on `ours`. Two different
-    IP addresses do not overlap; a wildcard or a host name may."""
+    """Return whether a listener on `theirs` keeps the fleet from listening on `ours`.
+
+    Two different IP addresses do not overlap. A wildcard or a host name may.
+    """
     if ours is None or ours.strip("[]") in _WILDCARDS or theirs in _WILDCARDS:
         return True
     try:
@@ -484,8 +491,11 @@ def _holder(
     containers: Sequence[Mapping[str, Any]],
     inspected: Sequence[Mapping[str, Any]],
 ) -> str:
-    """What holds `port`: the process `ss` names, a container that publishes it or whose
-    command or environment names it, else the host-network containers it may be."""
+    """Return what holds `port`.
+
+    That is the process `ss` names, a container that publishes it or whose command or
+    environment names it, else the host-network containers it may be.
+    """
     named = sorted({listener.process for listener in listeners if listener.process})
     if named:
         return ", ".join(named)
@@ -509,7 +519,7 @@ def _holder(
 
 
 def parse_addresses(text: str) -> set[ipaddress.IPv4Address | ipaddress.IPv6Address]:
-    """The addresses a host holds, from `ip -o addr show` or `hostname -I`."""
+    """Return the addresses a host holds, from `ip -o addr show` or `hostname -I`."""
     words = re.findall(r"\binet6? ([0-9A-Fa-f:.]+)", text) or text.split()
     found = set()
     for word in words:
@@ -521,7 +531,7 @@ def parse_addresses(text: str) -> set[ipaddress.IPv4Address | ipaddress.IPv6Addr
 
 
 def _resolved(text: str) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
-    """The addresses `getent ahosts` gave a name."""
+    """Return the addresses `getent ahosts` gave a name."""
     found = []
     for line in text.splitlines():
         try:
@@ -552,8 +562,10 @@ def _unheld(
     held: set[ipaddress.IPv4Address | ipaddress.IPv6Address],
     names: Mapping[str, list[ipaddress.IPv4Address | ipaddress.IPv6Address]],
 ) -> str | None:
-    """Why the host cannot bind the address `port` listens on, or None when it can, or when
-    the host gave no answer to judge by."""
+    """Return why the host cannot bind the address `port` listens on.
+
+    Return None when it can, or when the host gave no answer to judge by.
+    """
     bind = (port.address or "").strip("[]")
     if not port.binds or bind in _WILDCARDS or not held:
         return None
@@ -590,8 +602,10 @@ def _roles(roles: Sequence[str]) -> str:
 
 @dataclass(frozen=True)
 class Checked:
-    """What `plan` found on one host: its problems, and whether its Docker daemon answered,
-    without which no step in the host image can run there."""
+    """What `plan` found on one host: its problems, and whether its Docker daemon answered.
+
+    No step in the host image can run there without the daemon.
+    """
 
     problems: list[str]
     docker: bool
@@ -604,12 +618,14 @@ def inspect_host(
     own: Mapping[str, set[str]],
     asks: Asked | None = None,
 ) -> Checked:
-    """What keeps `host` from running the fleet: its Docker daemon's problems, each port two
-    of the fleet's own processes would share, each port the fleet listens on that another
-    process holds, each address a process binds that the host does not hold, and each
-    checkpoint directory and engine image of `asks` that it lacks. `own` holds the run's
-    recorded containers on the host, by process name: a port one of them holds is free for
-    the run."""
+    """Return what keeps `host` from running the fleet.
+
+    That is its Docker daemon's problems, each port two of the fleet's own processes would share,
+    each port the fleet listens on that another process holds, each address a process binds that
+    the host does not hold, and each checkpoint directory and engine image of `asks` that it
+    lacks. `own` holds the run's recorded containers on the host, by process name. A port that
+    one of them holds is free for the run.
+    """
     asks = asks or Asked()
     files = remote.files(ssh.run(host, "access", OPERATION, script(asks)))
 
@@ -683,7 +699,7 @@ def inspect_host(
 
 
 def recorded_in(directory: Path) -> dict[str, dict[str, set[str]]]:
-    """`recorded` of the run directory's record, or nothing before its first run."""
+    """Return `recorded` of the run directory's record, or nothing before its first run."""
     if not (directory / run_record.RECORD).is_file():
         return {}
     return recorded(run_record.read(directory))

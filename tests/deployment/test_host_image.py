@@ -1,5 +1,7 @@
-"""The narwhal-host entry point refuses a remapped user namespace, and any /dev but a read-only
-bind of the host's."""
+"""The narwhal-host entry point refuses a remapped user namespace and any /dev but a read-only bind.
+
+The bind must be of the host's /dev.
+"""
 
 import contextlib
 import io
@@ -62,7 +64,7 @@ DOCKER_TMPFS_RO = "507 500 0:62 / /dev ro,relatime - tmpfs tmpfs rw,mode=755\n"
 
 class DeviceTests(unittest.TestCase):
     def test_a_container_host_s_dev_passes_by_its_device_number(self) -> None:
-        # The host step passes its /dev's major:minor; a bind keeps it, Docker's tmpfs does not.
+        # The host step passes its /dev's major:minor. A bind keeps it, and Docker's tmpfs does not.
         self.assertTrue(host_image.host_dev(ROOT + CONTAINER_HOST_DEV_RO, "0:61"))
         self.assertFalse(host_image.host_dev(ROOT + CONTAINER_HOST_DEV_RO))
         self.assertFalse(host_image.host_dev(ROOT + DOCKER_TMPFS_RO, "0:61"))
@@ -76,7 +78,7 @@ class DeviceTests(unittest.TestCase):
 
     def test_only_a_read_only_bind_of_the_hosts_dev_passes(self) -> None:
         self.assertTrue(host_image.host_dev(ROOT + HOST_DEV_RO))
-        # Docker's own /dev, with --device alone, holds no ACL; a writable host /dev is unsafe.
+        # Docker's own /dev, with --device alone, holds no ACL. A writable host /dev is unsafe.
         self.assertFalse(host_image.host_dev(ROOT + DEVICE_TMPFS))
         self.assertFalse(host_image.host_dev(ROOT + HOST_DEV_RW))
         self.assertFalse(host_image.host_dev(ROOT))

@@ -74,7 +74,7 @@ def reconcile(
     """Join one point's client rows to its journal rows and counter samples.
 
     Returns the counts on both sides, the counter deltas of each router run, the role timeline
-    and `diagnostics`, one entry for each disagreement; an empty list reconciles.
+    and `diagnostics`, one entry for each disagreement. An empty list means the point reconciles.
     """
     diagnostics: list[dict[str, Any]] = []
     ended = [row for row in journal_rows if "terminal" in row]

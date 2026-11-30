@@ -68,8 +68,8 @@ class _GapBoundStream(httpx.AsyncByteStream):
         await self.stream.aclose()
 
 
-# EngineError detail prefixes for failure shapes the breaker classifies explicitly;
-# the router's controller risk note matches them too.
+# EngineError detail prefixes for failure shapes that the breaker classifies explicitly.
+# The controller risk note of the router matches them too.
 FIRST_OUTPUT_DETAIL = "no first token within"
 STREAM_SILENCE_DETAIL = "engine went silent between tokens"
 STREAM_UNTERMINATED_DETAIL = "stream ended before the [DONE] terminator"
@@ -205,9 +205,9 @@ class EngineClient:
         self.dialect = dialect
         # The served model name used in inference-probe requests.
         self.model = model
-        # Bounds gaps between transport chunks; 0 disables the bound.
+        # Bounds gaps between transport chunks. 0 disables the bound.
         self._read_timeout = read_timeout_s if read_timeout_s > 0 else None
-        # 0 is the unvalidated config's derive marker; a standalone client uses 2.
+        # 0 is the derive marker of the unvalidated config. A standalone client uses 2.
         control_connections = control_connections if control_connections > 0 else 2
         self.control_connections = control_connections
         self._data_timeout = httpx.Timeout(
@@ -530,7 +530,7 @@ class EngineClient:
                 yield batch
             finished = True
         except EngineError as exc:
-            # A decode leg without its prefill only times out; the prefill error is the cause.
+            # A decode leg without its prefill only times out. The prefill error is the cause.
             failure = handoff.failure()
             if failure is not None:
                 raise failure from exc
@@ -590,8 +590,10 @@ class EngineClient:
         rendezvous: dict[str, Any] | None = None,
         trailer: bool = False,
     ) -> AsyncGenerator[list[SseEvent], None]:
-        """Stream a decode leg. With `trailer`, the stream also yields the events the engine
-        sends after its [DONE] terminator, until the engine closes the response.
+        """Stream a decode leg.
+
+        With `trailer`, the stream also yields the events the engine sends after its [DONE]
+        terminator, until the engine closes the response.
         """
         try:
             leg = self.kv.decode_body(
@@ -871,7 +873,8 @@ class EngineClient:
 
 
 def client_options(cfg: FleetConfig) -> dict[str, Any]:
-    # The fleet's serving timeouts, pools, backend and credential; callers add transport and dial.
+    # The serving timeouts, pools, backend and credential of the fleet. Callers add transport
+    # and dial.
     backend = load_backend(cfg.backend)
     return {
         "timeout_s": cfg.request_timeout_s,

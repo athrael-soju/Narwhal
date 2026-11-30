@@ -29,17 +29,16 @@ def server_args(args: list[str], environ: dict[str, str]) -> list[str]:
 def serve(args: list[str]) -> None:
     """Run SGLang's server in this process.
 
-    SGLang reads its key from `--api-key`. A new process would carry it in the argument
-    list the kernel shows every local user in `ps` and `/proc/<pid>/cmdline`, so the server runs
-    here instead: the key enters SGLang's `sys.argv` in memory only, and the process keeps the
-    argument list it started with, which holds no key. The key leaves the environment the
-    server's own processes inherit, and `redact_output` keeps it out of what the server logs.
+    SGLang reads its key from `--api-key`, and a new process would show the key to every local
+    user in `ps` and `/proc/<pid>/cmdline`. The key enters `sys.argv` in memory only and leaves
+    the environment that the server's own processes inherit. `redact_output` keeps it out of the
+    logs.
     """
     environ = dict(os.environ)
     key = environ.pop(API_KEY_ENV, "")
     arguments = server_args(args, environ)
     os.environ.clear()
-    # SGLang spawns its scheduler, which imports the site hook; this process installs it here.
+    # SGLang spawns its scheduler, which imports the site hook. This process installs the hook here.
     os.environ.update(registration_environment(environ))
     keep_mooncake_registrations()
     if key:
@@ -54,12 +53,10 @@ REDACTED = "[REDACTED]"
 def redact_output(key: str) -> None:
     """Replace the engine key with `REDACTED` in everything this process logs or prints.
 
-    SGLang takes its key only as a server argument, from the command line or a `--config` file,
-    and logs every argument at startup, so the key would reach the container's logs.
-    `logging.basicConfig(force=True)` in SGLang replaces the root logger's handlers, and a filter
-    on the root logger misses records from child loggers, so each record is redacted as it is
-    created instead. Handlers SGLang and uvicorn configure later write to `sys.stdout` and
-    `sys.stderr`, which are wrapped as well.
+    SGLang logs every server argument at startup, so each record is redacted as it is created.
+    A filter on the root logger would miss child loggers, and SGLang replaces the root handlers
+    with `logging.basicConfig(force=True)`. The `sys.stdout` and `sys.stderr` streams are wrapped
+    because later handlers write to them.
     """
     secrets = sorted({key, repr(key)[1:-1], json.dumps(key)[1:-1]}, key=len, reverse=True)
     make_record = logging.getLogRecordFactory()
@@ -88,10 +85,10 @@ def redact(text: str, secrets: list[str]) -> str:
 
 
 class RedactingStream:
-    """A text stream that replaces each secret before writing to the stream it wraps.
+    """A text stream that replaces each secret before it writes to the stream it wraps.
 
     A write that ends in what could be the start of a secret holds that tail back until the
-    next write, so a secret split across writes is still replaced.
+    next write. A secret that is split across writes is therefore replaced.
     """
 
     def __init__(self, stream: Any, secrets: list[str]) -> None:
@@ -137,8 +134,8 @@ class RedactingStream:
         return getattr(self._stream, name)
 
 
-# SGLang starts its scheduler in a spawned process, so the fix is installed by a sitecustomize
-# module that every interpreter of the engine imports at startup.
+# SGLang starts its scheduler in a spawned process. A sitecustomize module installs the fix,
+# and every interpreter of the engine imports that module at startup.
 SITE_HOOK = (
     "import launch_engine\n"
     "launch_engine.keep_mooncake_registrations()\n"
@@ -211,16 +208,10 @@ def missing_registration_targets(sglang_root: Path) -> list[str]:
 def keep_mooncake_registrations() -> None:
     """Keep each Mooncake memory registration for the life of the engine process.
 
-    A role switch tears down the KV manager, which deregisters the KV pool and the metadata
-    buffers, and the next role's manager registers them again under new remote keys. Peers keep
-    the keys they read earlier, so their writes fail with remote access errors. Each region is
-    registered once instead, and each metadata buffer shape is allocated once, so every key a
-    peer has read stays valid. The regions are never freed while the process runs; SGLang's
-    memory saver, which frees them, is not a launch option.
-
-    Deregistration also made a write that a prefill peer was still sending into an aborted
-    request's pages fail. Those pages stay held until the peer drains, so a switch is refused
-    while any such hold is pending instead.
+    A role switch deregisters the KV pool and metadata buffers, and the next role registers them
+    under new remote keys. Peers keep the old keys, so their writes fail. This function registers
+    each region and each metadata buffer shape once, so every key a peer has read stays valid.
+    A switch is refused while a pending hold keeps the pages of an aborted request.
     """
     registered: set[tuple[int, int]] = set()
     buffers: dict[str, Any] = {}
@@ -357,7 +348,7 @@ def settings(expected: dict[str, str], args: list[str]) -> dict:
     parser = argparse.ArgumentParser()
     ServerArgs.add_cli_args(parser)
     parsed = parser.parse_args([*args, "--disaggregation-bootstrap-port", "1"])
-    # The launcher checks the model's metadata; a separate tokenizer resolves here.
+    # The launcher checks the model's metadata. A separate tokenizer resolves here.
     tokenizer = parsed.tokenizer_path
     if (
         tokenizer

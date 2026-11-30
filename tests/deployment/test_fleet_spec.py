@@ -1,5 +1,8 @@
-"""The fleet file both targets read: its SSH section, its secrets file, the refusal of an
-`.env`, the converter from one, and the router settings it carries."""
+"""Tests for the fleet file both targets read.
+
+They cover its SSH section, its secrets file, the refusal of an `.env`, the converter from one,
+and the router settings it carries.
+"""
 
 from __future__ import annotations
 
@@ -37,7 +40,7 @@ from tests.deployment.deploy_hosts import environment
 
 
 def resolve(field: str) -> dict:
-    """The schema node of a field the mapping names, such as `spec.engines.nodes[].node`."""
+    """Return the schema node of a field the mapping names, such as `spec.engines.nodes[].node`."""
     node = fleet_resource.SCHEMA
     for name in re.findall(r"[A-Za-z0-9]+|\[\]", field):
         node = node["items"] if name == "[]" else node["properties"][name]
@@ -112,8 +115,10 @@ class Mapping(unittest.TestCase):
 
 
 class Conversion(unittest.TestCase):
-    """A converted `.env` gives the stages the variables it gave, so a migrated fleet reruns
-    no stage."""
+    """A converted `.env` gives the stages the variables it gave.
+
+    A migrated fleet reruns no stage.
+    """
 
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
@@ -290,7 +295,7 @@ class Files(unittest.TestCase):
         self.assertEqual(env, self.env)
 
     def release(self) -> tuple[dict, Path, bytes]:
-        """The fleet without an HAProxy image, pinned to a manifest in a file beside it."""
+        """Return the fleet without an HAProxy image, pinned to a manifest in a file beside it."""
         data = test_release_manifest.encode(test_release_manifest.document())
         manifest = self.root / release_manifest.FILE_NAME
         manifest.write_bytes(data)
@@ -368,7 +373,7 @@ class Files(unittest.TestCase):
         self.assertEqual(env["NARWHAL_HAPROXY_IMAGE"], release_manifest.HAPROXY_IMAGE)
 
     def refused_launch(self, name: str) -> list[str]:
-        """The problems of the fleet with one more launch entry, `name`, set to a value."""
+        """Return the problems of the fleet with one more launch entry, `name`, set to a value."""
         document = copy.deepcopy(self.document)
         document["spec"]["engines"].setdefault("launch", []).append(
             {"name": name, "value": "http://10.0.0.9:9000"}
@@ -397,7 +402,7 @@ class Files(unittest.TestCase):
                 [problem] = self.refused_launch(name)
                 self.assertTrue(problem.startswith(f"spec.engines.launch: {name} is set by "))
         self.assertIn("spec.ssh.lease.witnessHost", self.refused_launch("NARWHAL_WITNESS_URL")[0])
-        # The launch policy itself still loads.
+        # The launch policy itself loads.
         document = copy.deepcopy(self.document)
         document["spec"]["engines"]["launch"] = [{"name": "NARWHAL_NODE_2_GPU_IDS", "value": "1"}]
         env = fleet_spec.load(self.write(document), target="ssh").env
@@ -693,7 +698,7 @@ class Kubernetes(unittest.TestCase):
             kubernetes_cli.prepare(document, env, until="helm")
 
     def test_only_the_api_server_requires_the_cluster_fields(self):
-        # The API server runs the CRD's rules; an SSH fleet file is checked without them.
+        # The API server runs the CRD's rules. An SSH fleet file is checked without them.
         rules = [
             rule["rule"]
             for rule in fleet_resource.SCHEMA["properties"]["spec"]["x-kubernetes-validations"]
@@ -706,8 +711,7 @@ class Kubernetes(unittest.TestCase):
 
 
 class RouterSettings(unittest.TestCase):
-    """spec.controller, spec.serving and spec.recovery carry the router fleet file's sections
-    of the same names."""
+    """spec.controller, spec.serving and spec.recovery carry the fleet file's router sections."""
 
     def fleet_file(self, sections: dict) -> FleetConfig:
         fleet = {
@@ -733,7 +737,7 @@ class RouterSettings(unittest.TestCase):
             for part in setting.path[:-1]:
                 node = node.setdefault(router_settings.camel(part), {})
             node[router_settings.camel(setting.path[-1])] = setting.default
-        # The file's digest differs; every setting it gives is the same.
+        # The file's digest differs. Every setting it gives is the same.
         written = dataclasses.asdict(self.fleet_file(router_settings.sections(spec)))
         default = dataclasses.asdict(self.fleet_file({}))
         self.assertNotEqual(written.pop("source_sha256"), default.pop("source_sha256"))
@@ -764,10 +768,10 @@ class RouterSettings(unittest.TestCase):
         self.assertTrue(problem.startswith("spec.serving.maxAttempts "), problem)
 
     def test_a_whole_wave_fleet_plans_with_the_contract_the_run_attests(self):
-        # The router needs a complete engine contract for whole-wave restarts; the run writes it.
+        # The router needs a complete engine contract for whole-wave restarts. The run writes it.
         env = router_settings.env({"recovery": {"engineRestartPolicy": "whole_wave"}})
         self.assertEqual(router_settings.problems(env), [])
-        # Its other requirements still hold at plan time.
+        # Its other requirements apply at plan time.
         env = router_settings.env(
             {"recovery": {"engineRestartPolicy": "whole_wave", "livenessEvery": 0}}
         )

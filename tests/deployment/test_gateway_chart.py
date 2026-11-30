@@ -1,8 +1,8 @@
-"""The chart behind a Gateway API Gateway: the HTTPRoute forwards exactly what HAProxy forwards,
-and the InferencePool's endpoint picker reads only the router Lease and the router pods.
+"""The chart behind a Gateway API Gateway.
 
-The tests render the chart with helm, as `tests.deployment.test_helm_chart` does, and skip
-without it.
+The HTTPRoute forwards exactly what HAProxy forwards, and the InferencePool's endpoint picker
+reads only the router Lease and the router pods. The tests render the chart with helm, as
+`tests.deployment.test_helm_chart` does, and skip without it.
 """
 
 import copy
@@ -32,7 +32,7 @@ CONTROL_ROUTES = (
 
 
 def haproxy_routes() -> set[tuple[str, str]]:
-    """The (method, path) pairs `balancer.route_rules()` lets through HAProxy."""
+    """Return the (method, path) pairs `balancer.route_rules()` lets through HAProxy."""
     acls: dict[str, list[str]] = {}
     for line in balancer.route_rules().splitlines():
         words = line.split()
@@ -74,8 +74,8 @@ class GatewayChartTests(Rendering, unittest.TestCase):
             route = self.of(documents, "HTTPRoute")
             self.assertEqual(matched(route), set(balancer.SERVING_ROUTES))
             self.assertEqual(route["spec"]["parentRefs"], [chart_fixtures.GATEWAY])
-            # The chart reads the very file the balancer does: a link to it in the checkout,
-            # and a copy in the source distribution, whose archive stores links as files.
+            # The chart reads the same file the balancer does. In the checkout it is a link. In the
+            # source distribution it is a copy, because the archive stores links as files.
             chart_routes = CHART / "files" / balancer.ROUTES
             package_routes = source_tree.ROOT / "src/narwhal/deployment" / balancer.ROUTES
             if not source_tree.SDIST:

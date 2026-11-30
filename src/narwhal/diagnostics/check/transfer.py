@@ -31,13 +31,10 @@ async def gate_hca(
 ) -> dict[str, Mapping[str, Any]]:
     """Read the HCA port of each live engine that sends KV through it, even on its own host.
 
-    The sidecar publishes the port only for a launch with no shared-memory device and no CUDA
-    IPC, so the consume gate can check that KV between engines of one host crossed the HCA.
-    Only such a pair needs the transmit counter. An engine whose counter is unreadable fails
-    when it has a live peer on its host that it can send KV to or take KV from. Two readings
-    that both name their host, as Kubernetes engine pods name their nodes, share it when the
-    names match; otherwise they share it when their boot IDs match. Returns the readings with
-    a counter.
+    The sidecar publishes the port only for a launch with no shared-memory device and no CUDA IPC.
+    An engine whose counter is unreadable fails when a live peer on its host can send it KV or
+    take KV from it. Two readings share a host when both name it and the names match, or else
+    when their boot IDs match. The function returns the readings that have a counter.
     """
     readings: dict[str, Mapping[str, Any]] = {}
     lines: list[tuple[bool, str]] = []
@@ -93,8 +90,11 @@ async def gate_hca(
 
 
 def _one_host(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
-    """Whether two HCA readings come from one host: by host name when both name theirs, since
-    nodes that share a kernel share its boot ID, and by boot ID otherwise."""
+    """Return whether two HCA readings come from one host.
+
+    The test uses the host name when both readings name theirs, because nodes that share a kernel
+    share its boot ID. Otherwise it uses the boot ID.
+    """
     if a.get("host") and b.get("host"):
         return bool(a["host"] == b["host"])
     return bool(a["boot_id"] == b["boot_id"])

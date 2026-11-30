@@ -1,6 +1,8 @@
-"""Fake routers of a pair for `narwhal fleet`: they share the fleet's membership and lifecycle
-state, as the routers of a pair share it through their handoff, and answer fleet-state reads
-and actions only while they hold the lease."""
+"""Fake routers of a pair for `narwhal fleet`.
+
+They share the fleet's membership and lifecycle state, as the routers of a pair share it through
+their handoff. They answer fleet-state reads and actions only while they hold the lease.
+"""
 
 from __future__ import annotations
 
@@ -33,8 +35,10 @@ def entry(iid: str, role: str = "decode") -> dict[str, Any]:
 
 
 class Fleet:
-    """What the routers of a pair share through their handoff: membership, each engine's
-    lifecycle state and the breaker's ejections."""
+    """The state the routers of a pair share through their handoff.
+
+    It holds membership, each engine's lifecycle state and the breaker's ejections.
+    """
 
     def __init__(self, engines: list[dict[str, Any]]) -> None:
         self.members = {e["iid"]: dict(e) for e in engines}
@@ -54,8 +58,11 @@ class Fleet:
 
 
 class Router:
-    """One fake router of the pair: it answers fleet-state reads and actions only while it
-    holds the lease, and refuses an action without the control token."""
+    """One fake router of the pair.
+
+    It answers fleet-state reads and actions only while it holds the lease, and refuses an action
+    without the control token.
+    """
 
     def __init__(self, url: str, fleet: Fleet, *, controls: bool, token: str = TOKEN) -> None:
         self.url = url
@@ -170,8 +177,11 @@ class Router:
 
 
 class Pair:
-    """Both routers at their own addresses. `takeover` hands the lease from the router that
-    holds it to the other once the request it selects has been answered."""
+    """Both routers at their own addresses.
+
+    `takeover` hands the lease from the router that holds it to the other once the request it
+    selects has been answered.
+    """
 
     def __init__(
         self,
@@ -203,8 +213,10 @@ class Pair:
 
 
 class _Handler(http.server.BaseHTTPRequestHandler):
-    """Answers one HTTP request on a Unix socket with a fake router's response, naming the
-    router by the request's Host header, as a forward to its host would reach it."""
+    """The handler of one HTTP request on a Unix socket, answered with a fake router's response.
+
+    The request's Host header names the router, as a forward to its host would reach it.
+    """
 
     protocol_version = "HTTP/1.1"
 
@@ -248,11 +260,13 @@ class Forwarded:
 
 @dataclass
 class ForwardingSSH:
-    """Stands in for `SSH`: each forward is a Unix socket that serves the fake routers of
-    `handle`, so a request reaches a router only through the forward to its host.
+    """A stand-in for `SSH`.
 
-    `refuse` lists the hosts whose forward fails as `ssh` does when it cannot connect, and
-    `ended` the hosts whose forward's `ssh` has exited by the time it is checked.
+    Each forward is a Unix socket that serves the fake routers of `handle`. A request reaches a
+    router only through the forward to its host.
+
+    `refuse` lists the hosts whose forward fails as `ssh` does when it cannot connect, and `ended`
+    the hosts whose forward's `ssh` has exited by the time it is checked.
     """
 
     handle: Callable[[httpx.Request], httpx.Response]

@@ -31,8 +31,10 @@ def _ended(entry: Mapping[str, Any] | None) -> float | None:
 
 
 def _measured(entry: Mapping[str, Any]) -> float | None:
-    """When a passed stage's evidence was measured: for evidence reused from an earlier run,
-    when that run measured it."""
+    """Return when a passed stage's evidence was measured.
+
+    For evidence reused from an earlier run, this is the time that run measured it.
+    """
     reused = entry.get("reused")
     if reused is not None and entry["status"] == PASSED:
         return float(reused["measured_at"])
@@ -40,9 +42,11 @@ def _measured(entry: Mapping[str, Any]) -> float | None:
 
 
 def slo(record: Mapping[str, Any], directory: Path) -> dict[str, Any] | None:
-    """The SLO targets that the passed `fleet-limits` attempt of the run in `directory` wrote
-    into the routers' fleet, with their origin: `configured` from `spec.slo`, or `derived`.
-    None until `fleet-limits` passes, or when its fleet file is unreadable."""
+    """Return the SLO targets that `fleet-limits` wrote for the run in `directory`.
+
+    The targets go into the routers' fleet, with their origin: `configured` (from `spec.slo`) or
+    `derived`. The value is None until `fleet-limits` passes, and when its fleet file is unreadable.
+    """
     entry = next(
         (
             entry
@@ -77,10 +81,11 @@ def build(
     previous: Mapping[str, Any] | None = None,
     engine_nodes: Sequence[Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """The status of the run in `directory`, whose stages run in `order` up to `last_stage`.
+    """Return the status of the run in `directory`, whose stages run in `order` up to `last_stage`.
 
-    `engine_nodes`, on Kubernetes, gives each engine's iid, node and whether that node is
-    Ready; the status then carries them as `engine_nodes`."""
+    On Kubernetes, `engine_nodes` gives each engine's iid, its node and whether that node is
+    Ready. The status carries them as `engine_nodes`.
+    """
     covered = set(order[: order.index(last_stage) + 1])
     entries = [entry for entry in record["stages"].values() if entry["stage"] in covered]
     stages = [
@@ -95,8 +100,8 @@ def build(
             entries, key=lambda entry: (order.index(entry["stage"]), entry["instance"])
         )
     ]
-    # A stage of a capability no engine has has no instance, so the run passed once the last
-    # stage did and every recorded stage up to it passed.
+    # A stage of a capability that no engine has runs no instance. The run passed when the
+    # last stage passed and every recorded stage before it passed.
     ran = {entry["stage"] for entry in entries}
     passed = last_stage in ran and all(entry["status"] == PASSED for entry in entries)
     ends = [_ended(entry) for entry in entries]

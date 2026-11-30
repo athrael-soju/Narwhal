@@ -786,7 +786,7 @@ class ReadinessTests(unittest.TestCase):
         self.assertRegex(password, r"^[0-9a-f]{64}$")
         self.assertNotEqual(password, "admin")
         self.assertEqual(stat.S_IMODE(private.stat().st_mode), 0o600)
-        # The Grafana user reads the copy; the mounts directory keeps other host users out.
+        # The Grafana user reads the copy. The mounts directory keeps other host users out.
         self.assertEqual(mounted.read_text(), password)
         self.assertEqual(stat.S_IMODE(mounted.stat().st_mode), 0o644)
         self.assertEqual(stat.S_IMODE((token.parent / "mounts").stat().st_mode), 0o700)

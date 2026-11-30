@@ -1,7 +1,7 @@
 """Fetch the pinned Gateway API and Inference Extension CRDs, and write their schemas.
 
 `python tools/maintenance/gateway_crds.py <directory>` downloads each bundle below, checks it
-against the SHA-256 pinned here, keeps it in the directory, and writes each served CRD
+against the SHA-256 pinned here, and keeps it in the directory. It writes each served CRD
 version's schema as kubeconform reads it, to `<directory>/<group>/<kind>_<version>.json`, as
 `operator_schemas.py` does for the Prometheus Operator. `make chart-check` validates the
 chart's HTTPRoute and InferencePool against them, and `make chart-e2e` installs the bundles.

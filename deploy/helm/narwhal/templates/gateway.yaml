@@ -1,18 +1,18 @@
 {{- /*
 The fleet behind a Gateway API Gateway the cluster already runs, when gateway.mode is set.
 
-Both modes attach an HTTPRoute whose matches are the routes HAProxy forwards, read from
-files/serving-routes.json, the file narwhal.deployment.balancer renders HAProxy's route filter
-from. Every other path, /narwhal/* among them, matches no rule and gets 404 at the Gateway.
+Both modes attach an HTTPRoute whose matches are the routes HAProxy forwards. It reads them from
+files/serving-routes.json, the file from which narwhal.deployment.balancer renders HAProxy's route
+filter. Every other path, /narwhal/* among them, matches no rule and gets 404 at the Gateway.
 
-- httpRoute: the route's backend is the Service haproxy, which forwards to the router in
-  rotation and holds a request while the routers take over.
-- inferencePool: the route's backend is an InferencePool of the router pods, of the Gateway API
+- httpRoute: the route's backend is the Service haproxy. HAProxy forwards to the router in rotation
+  and holds a request while the routers take over.
+- inferencePool: the route's backend is an InferencePool of the router pods, from the Gateway API
   Inference Extension's inference.networking.k8s.io/v1 API. Its endpoint picker, the Deployment
-  <release>-endpoint-picker, sends each request to the router that holds the router Lease and
-  answers 503 while none may take it. The picker runs as a non-root user on a read-only root
-  filesystem, holds no engine key or control token, and may only get and watch the Lease and
-  the two router pods. Its NetworkPolicy admits only gateway.peers to its gRPC port.
+  <release>-endpoint-picker, sends each request to the router that holds the router Lease. It
+  answers 503 while no router may take the request. The picker runs as a non-root user on a
+  read-only root filesystem and holds no engine key or control token. It may only get and watch the
+  Lease and the two router pods. Its NetworkPolicy admits only gateway.peers to its gRPC port.
 */ -}}
 {{- $gateway := .Values.gateway }}
 {{- if $gateway.mode }}
@@ -264,8 +264,8 @@ spec:
       targetPort: metrics
 {{- if .Values.networkPolicy.enabled }}
 ---
-# The Gateway's pods reach the picker's gRPC port, and monitoring its metrics; nothing else
-# reaches the picker.
+# The Gateway's pods reach the picker's gRPC port, and monitoring reaches its metrics port. Nothing
+# else reaches the picker.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

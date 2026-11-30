@@ -23,8 +23,10 @@ class RunnerTests(unittest.TestCase):
         self.base = self.serve()
 
     def serve(self, *, serving_only: bool = False) -> str:
-        """Serve the fake router, or with `serving_only` the load balancer in front of it,
-        which answers 404 on /narwhal/state and /metrics."""
+        """Serve the fake router, or with `serving_only` the load balancer in front of it.
+
+        The load balancer answers 404 on /narwhal/state and /metrics.
+        """
         outer = self
 
         class Handler(BaseHTTPRequestHandler):

@@ -58,7 +58,7 @@ def kubernetes_env(env: dict[str, str]) -> dict[str, str]:
     env = {**env, **INPUTS}
     # The pod advertises its own address.
     del env["NARWHAL_NODE_1_IP"]
-    # The pod reads the engine API key from its Secret; a Kubernetes launch never holds it.
+    # The pod reads the engine API key from its Secret. A Kubernetes launch never holds it.
     env.pop("NARWHAL_ENGINE_API_KEY", None)
     return env
 
@@ -89,7 +89,7 @@ class EnginePod:
             for container in [*spec["initContainers"], *spec["containers"]]
         }
         data = {item["metadata"]["name"]: item["data"] for item in self.manifests["configMaps"]}
-        # Each ConfigMap volume where a container mounts it; the sidecar alone mounts its
+        # Each ConfigMap volume sits where a container mounts it. The sidecar alone mounts its
         # launch files.
         mounts = {
             item["name"]: item["mountPath"]
@@ -157,13 +157,13 @@ class EnginePod:
         command = [expand(part, environment) for part in self.containers[name]["command"]]
         if name == "checkpoint":
             # The checkpoint step runs as root in the pod and hands the state directory to the
-            # sidecar's user; the test's own user stands in for it here.
+            # sidecar's user. The test's own user stands in for it here.
             self.sidecar_user = int(command[-1])
             command[-1] = str(os.getuid())
         return command
 
     def run(self, name: str, *, probe: list[str] | None = None) -> int:
-        """Run a container's step; `probe` stands in for the runtime probe's arguments."""
+        """Run a container's step. `probe` stands in for the runtime probe's arguments."""
         command = self.command(name)
         assert command[:4] == ["python3", "-I", "-B", "-c"], command[:4]
         arguments = command[6:]
@@ -194,8 +194,8 @@ class EnginePod:
     def execute(self, name: str, *, probe: list[str] | None = None) -> subprocess.CompletedProcess:
         """Run a container's command in a process of its own, with the pod's mounts under root.
 
-        The bootstrap's pins and its path to pod.py move under root; pod.py places the pod's
-        other paths beside its own directory. `probe` stands in for the probe's arguments.
+        The bootstrap's pins and its path to pod.py move under root. pod.py places the pod's other
+        paths beside its own directory. `probe` stands in for the probe's arguments.
         """
         command = self.command(name)
         assert command[:4] == ["python3", "-I", "-B", "-c"], command[:4]
