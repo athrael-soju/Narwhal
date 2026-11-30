@@ -47,6 +47,7 @@ Each variable maps to one field:
 | `NARWHAL_LOAD_BALANCER_URL` | `spec.ssh.loadBalancer.url` |
 | `NARWHAL_LEASE_PATH`, `NARWHAL_ROUTER_LEASE` | Nothing: a router pair elects its primary through narwhal-witness only; name its host in `spec.ssh.lease.witnessHost` |
 | `NARWHAL_WITNESS_SSH` | `spec.ssh.lease.witnessHost` |
+| `NARWHAL_SSH_HOST_NAMES` | `spec.ssh.hosts[].name` |
 | `NARWHAL_WITNESS_URL` | `spec.ssh.lease.witnessHost`, whose address the witness listens on at port 8470 |
 | `NARWHAL_HAPROXY_IMAGE` | `spec.images.haproxy` |
 | `NARWHAL_RELEASE_VERSION` | `spec.release.version` |
