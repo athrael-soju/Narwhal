@@ -566,7 +566,7 @@ With `monitoring.serviceMonitors.enabled`, the PodMonitor `<release>-endpoint-pi
 
 ### Routing by model name across pools
 
-One Gateway can front a Narwhal fleet and other inference pools, and choose by the model a request names. The model is in the JSON body, which `HTTPRoute` matches cannot read, so a body-based router in front of the routes copies it into the `X-Gateway-Model-Name` header; the Inference Extension's body-based router now ships with [llm-d](https://github.com/llm-d). `gateway.headers` adds a header match to every route of the fleet:
+One Gateway can front a Narwhal fleet and other inference pools, and choose by the model a request names. The model is in the JSON body, which `HTTPRoute` matches cannot read, so a body-based router in front of the routes has to copy it into the `X-Gateway-Model-Name` header. `gateway.headers` adds a header match to every route of the fleet:
 
 ```yaml
 gateway:
