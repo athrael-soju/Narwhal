@@ -943,9 +943,10 @@ class ChartTests(Rendering, unittest.TestCase):
         # does not depend on Grafana taking the generated login.
         role = self.find("Role", f"{CONTROLLER}-secrets")
         names = sorted(name for _, _, verb, name in rules(role) if verb == "get")
-        row = "| `secrets` | create; get on " + " and ".join(f"`{n}`" for n in reversed(names))
+        named = " and ".join(f"`{n}`" for n in reversed(names))
         readme = (CHART / "README.md").read_text()
-        self.assertIn(row + " only |", readme)
+        self.assertIn("| `secrets` | create |", readme)
+        self.assertIn(f"| `secrets` named {named} only | get |", readme)
 
     def test_a_pod_the_controller_made_stays_closed_to_ephemeral_containers(self):
         document = self.find("ValidatingAdmissionPolicy", POD_POLICY)
