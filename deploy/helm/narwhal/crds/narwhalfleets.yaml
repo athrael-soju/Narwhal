@@ -7,7 +7,7 @@ metadata:
     "app.kubernetes.io/name": "narwhal"
     "app.kubernetes.io/part-of": "narwhal"
   annotations:
-    "narwhal.example.com/schema-sha256": "72dc904b4a3b9af04f17d5f0926e1ffa7f9e9eaff69790aff2b32e7e326b6540"
+    "narwhal.example.com/schema-sha256": "9181e2047acfefdcb689808778f498f77027aa89c9fbee3c05008c00e31a4631"
 spec:
   group: "narwhal.example.com"
   names:
@@ -208,9 +208,9 @@ spec:
                               maxLength: 16
                               enum:
                                 - "Directory"
+                              default: "Directory"
                           required:
                             - "path"
-                            - "type"
                         nfs:
                           type: "object"
                           description: "An NFS export. The controller refuses it unless the cluster admin lists nfs in the narwhal chart's modelVolumeSources, its server in modelNfsServers and a directory that holds its path in modelNfsPathPrefixes, and refuses one that is, holds or lies in the export behind the state volume."
@@ -297,7 +297,7 @@ spec:
                           pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
                       default: {}
                       x-kubernetes-validations:
-                        - rule: "!has(self.rdma) || self.gpu != self.rdma"
+                        - rule: "!has(self.rdma) || !has(self.gpu) || self.gpu != self.rdma"
                           message: "gpu and rdma must name two resources"
                     fabricInterface:
                       type: "string"

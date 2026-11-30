@@ -389,9 +389,10 @@ _MODEL_VOLUME = _object(
                     "Directory: the kubelet refuses a path that is not an existing directory",
                     16,
                     enum=["Directory"],
+                    default="Directory",
                 ),
             },
-            required=["path", "type"],
+            required=["path"],
         ),
         "nfs": _object(
             "An NFS export. The controller refuses it unless the cluster admin lists nfs in "
@@ -726,7 +727,7 @@ _ENGINES = _object(
             default={},
             rules=[
                 _rule(
-                    "!has(self.rdma) || self.gpu != self.rdma",
+                    "!has(self.rdma) || !has(self.gpu) || self.gpu != self.rdma",
                     "gpu and rdma must name two resources",
                 )
             ],

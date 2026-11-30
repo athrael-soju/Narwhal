@@ -508,6 +508,10 @@ class ChartTests(Rendering, unittest.TestCase):
                 # The release's images for a fleet that names none.
                 "hostImage": values["images"].get("host", ""),
                 "haproxyImage": values["images"].get("haproxy", release_manifest.HAPROXY_IMAGE),
+                # Each backend's tested engine image, which the chart's values pin, for a fleet
+                # that names no engine image.
+                "engineImages": values["images"].get("engines")
+                or release_manifest.tested_engines(),
                 "runAsUser": 10001,
                 "runAsGroup": 10001,
                 "fleet": "fleet",
