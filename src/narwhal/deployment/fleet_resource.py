@@ -1152,10 +1152,14 @@ _SSH = _object(
                     pattern=_PRINTABLE,
                 ),
                 "grafanaBindAddress": _string(
-                    "The address Grafana listens on", 64, pattern=_PRINTABLE
+                    "The address Grafana listens on, without a port: Grafana always listens on "
+                    "port 3000",
+                    64,
+                    pattern=_PRINTABLE,
                 ),
                 "prometheusListenAddress": _string(
-                    "The address Prometheus listens on, which the capacity trial queries",
+                    "The address and port Prometheus listens on, ADDRESS:PORT, which the capacity "
+                    "trial queries",
                     64,
                     pattern=_PRINTABLE,
                 ),

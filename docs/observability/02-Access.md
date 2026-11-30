@@ -22,7 +22,7 @@ The dashboard opens at `http://127.0.0.1:13000/d/narwhal-router/narwhal-orchestr
 
 ## Isolating a second monitoring stack
 
-Grafana listens on `NARWHAL_GRAFANA_BIND_ADDRESS`, default `127.0.0.1`. Prometheus listens on `NARWHAL_PROMETHEUS_LISTEN_ADDRESS`, default `127.0.0.1:9090`.
+Grafana listens on port 3000 at `NARWHAL_GRAFANA_BIND_ADDRESS`, default `127.0.0.1`. The port is fixed, so give the address alone: `make observe` and `narwhal deploy plan` refuse an address with a port, such as `127.0.0.1:13000`. Prometheus listens on `NARWHAL_PROMETHEUS_LISTEN_ADDRESS`, default `127.0.0.1:9090`.
 
 When another monitoring deployment shares the router host, run `make observe` from its own directory with its own fleet name, which names its Compose project, and distinct loopback listeners:
 

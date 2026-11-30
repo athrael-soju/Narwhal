@@ -140,6 +140,20 @@ class ListenerTests(unittest.TestCase):
         with self.assertRaisesRegex(observe_services.StartupError, "requires address:port"):
             observe_services.parse_prometheus_listener("127.0.0.1")
 
+    def test_grafana_bind_address_takes_no_port(self) -> None:
+        for address in ("127.0.0.1:13000", "[::1]:3000"):
+            with (
+                self.subTest(address=address),
+                self.assertRaisesRegex(observe_services.StartupError, "listens on port 3000"),
+            ):
+                observe_services.configured_services({"NARWHAL_GRAFANA_BIND_ADDRESS": address})
+        for address, host in (("192.0.2.10", "192.0.2.10"), ("::", "::"), ("[::1]", "::1")):
+            with self.subTest(address=address):
+                _, grafana = observe_services.configured_services(
+                    {"NARWHAL_GRAFANA_BIND_ADDRESS": address}
+                )
+                self.assertEqual(grafana.listener, observe_services.Listener(host, 3000))
+
     def test_expected_running_project_may_reuse_its_listener(self) -> None:
         service = observe_services.Service(
             "grafana",
