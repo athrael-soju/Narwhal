@@ -56,7 +56,7 @@ narwhal deploy tunnel --forward 19090:9090 --forward 13000:3000
 | --- | --- | --- |
 | `init` | Pulls the release's host image on each SSH host and inspects the host from it, reads the model's `config.json` and checkpoint digest there, or fetches a `hf://` or `s3://` model once, and writes a commented `NarwhalFleet` that `plan` accepts as written, with each value's source, and a new router token, and engine key with `--engine-key`, in the secrets file beside it. Prints each value, and no secret. | [Writing the fleet with init](#writing-the-fleet-with-init) |
 | `plan` | Checks every input and the `--trial` file, then [each host](#what-plan-checks-on-each-host): its Docker daemon, the fleet's ports and listen addresses, the checkpoint directory, the engine image and the GPUs. It then prints each stage instance up to `--until` with whether `run` would run it, and why. Runs no stage and pulls no image. | [Running the stage graph](#running-the-stage-graph) |
-| `run` | Runs every stage up to `--until`, skipping each stage whose recorded result still holds, and stops at the first stage that fails. | [Running the stage graph](#running-the-stage-graph) |
+| `run` | On SSH hosts with no fleet file, writes it from `--hosts`, `--known-hosts` and `--model`, as `init` does. Checks each host as `plan` does, then runs every stage up to `--until`, skipping each stage whose recorded result still holds, and stops at the first stage that fails. | [Running the stage graph](#running-the-stage-graph) |
 | `status` | Prints each stage's state, attempt and evidence directory from the run record, with the recovery section of a failed stage, and the SLO targets in the routers' fleet with their origin, then checks each engine, sidecar, router and fabric route the run recorded. | [Running the stage graph](#running-the-stage-graph) |
 | `down` | Stops the monitoring containers, HAProxy, the routers, the witness, the sidecars and the engine containers the run started, in that order. A recorded monitoring or HAProxy container goes whether it runs or not, so one that exited or restarted is not left behind. `down` then removes what a start left without a record, running or not: on each host, every container named `narwhal-<run-id>-<name>` whose `io.narwhal.run` label holds the run ID, the monitoring containers that Compose started from the run's deployment directory, once the run has reached `monitoring`, and every other engine container that a launch directory of the run started, found by the launch directory's ownership label. So `down` also stops a router, sidecar, load balancer, monitoring stack or engine whose start failed or was interrupted before the run recorded it. A recorded process whose host the fleet file no longer names is looked for on every host of the fleet, which finds it on a renamed host, and is reported as not found when none holds it. | [Running the stage graph](#running-the-stage-graph) |
 | `discover` | Logs in to every host of `spec.ssh.hosts` that an engine, router or load balancer runs on, inspects the GPUs, the engine image and the checkpoint on each engine host, checks each checkpoint against `spec.engines.model.treeSha256`, and writes the host inventory, launch records, fleet and `deployment.env`. | [Running discovery and access checks](../deploy/01-Discover.md#running-discovery-and-access-checks) |
@@ -72,6 +72,24 @@ narwhal deploy tunnel --forward 19090:9090 --forward 13000:3000
 ## Running the stage graph
 
 `run` keeps a [run record](../telemetry/06-Deployment-Runs.md), `run.json`, in the directory `--run` names, and writes each stage attempt to `stages/<stage>/<instance>/attempt-<n>/` beside it. On a host, the attempt works in `runs/deploy/<run-id>/stages/<stage>/<instance>/attempt-<n>/` under the deployment directory, and its files come back to the workstation attempt. The [stage table](../Deploy.md#rerunning-after-a-change) lists what reruns each stage.
+
+### A first run
+
+On SSH hosts with no fleet file yet, `run` takes the options of `init` and does the whole deployment:
+
+```bash
+narwhal deploy run --hosts deploy@<host-a>,deploy@<host-b> --known-hosts ssh.known_hosts --model /srv/models/<model> --engine-key
+```
+
+It writes `narwhal-fleet.yaml` and its secrets file as [`init`](#writing-the-fleet-with-init) does, makes the host checks of `plan`, and runs the stages. In a terminal it names the step under way while it pulls the host image, inspects the hosts and hashes the checkpoint, then prints the fleet in a few lines: its hosts and GPUs, the engines and how they send KV, the model, the engine image, the router's address and where the secrets are. Each value's source is a comment in the file. Outside a terminal it prints every value with its source, as `init` does.
+
+`--gpus-per-engine N` gives each engine `N` GPUs: every host runs as many engines as its GPUs hold, and the fleet names each one in `spec.engines.nodes`. `N` must divide each host's GPUs, since the engines of a host share its GPUs equally.
+
+With a fleet file present, `run` deploys it as written and refuses these options with exit code `2`. A later `narwhal deploy run` with no options resumes or redeploys the fleet.
+
+`init` and `run` warn when the router's address is a public one, which `init` takes from the default route of engine 1's host. Set `spec.ssh.router.url` to an address of another interface to serve there. `plan` and later runs note it too.
+
+Before its first stage, `run` makes [the checks `plan` makes on each host](#what-plan-checks-on-each-host) and the first-token estimate. It stops there with exit code `1` on a problem, so a run that skipped `plan` does not fail minutes in.
 
 `plan` and `run` check every input before they reach a host, and exit with code `2` naming the field of each one that is missing or malformed: the discovery, fabric and release inputs and the [deployment run inputs](../configuration/04-Deployment-Inputs.md#deployment-run-inputs). `plan` then [checks each host](#what-plan-checks-on-each-host), and exits with code `1` naming each host that fails a check and what to change. It estimates from the model's `config.json`, the one `--model` names or else the one on engine 1's host, whether preflight's first-token budget can fit `spec.slo.ttftS`, as [Estimating the budget before the run](../deploy/06-Profile-and-Preflight.md#estimating-the-budget-before-the-run) describes. For a fleet that leaves the engines' GPUs or transport to `discover`, it prices the topology that its inspection of the engine hosts derives. A fleet that names them all is estimated from a `--model` copy before any host is reached. `plan` exits with code `1` and status `failed_gate` when the budget cannot fit, naming the term that does not fit and the longest calibration length that would, and the error's `context` holds the terms. A close estimate prints a warning, and every estimate is in the result's `data.estimate`, with the GPUs and transport it priced in `gpus` and `transport`. It reads the run record without writing it and checks the recorded processes and routes read-only. A stage after one that would rerun shows `runs after <stage>, whose output changed` when that stage's files would change, and `runs after <stage> if <fact> changes` when that stage's new result decides, as a new engine or container identity does. A container that Docker restarted is planned as if its check passes, since that check writes evidence on the host, and `plan` prints a `Note:` line naming the stage that reruns if it fails.
 
@@ -127,6 +145,8 @@ When `router-start` reruns only because an engine restarted, and the router stil
 
 Once `fleet-limits` has passed, `status` prints the SLO targets it wrote into the routers' fleet, such as `slo: ttft 2.871s, tpot 0.0275s, derived`, and gives them as `slo` in its JSON data, with `origin` set to `configured` when `spec.slo` sets them or `derived` when `fleet-limits` [derived them](../deploy/06-Profile-and-Preflight.md#deriving-the-targets). `slo` is `null` before `fleet-limits` passes.
 
+A stage whose container no longer exists, as after `down`, says so once, as `sidecar-start: a container it started is gone`, and runs again. A container that exited is named with its state, and `docker logs` holds its output.
+
 A failed stage prints its cause, its recovery section and its evidence directory:
 
 ```text
@@ -137,7 +157,112 @@ Evidence: .narwhal/runs/first-fleet/stages/engine-check/engine-1/attempt-1
 
 Fix the cause and run `run` again. It resumes at the failed stage. `down` stops a container only when the run recorded it or its name and labels carry the run ID, so it never stops a process another run started.
 
-A stage marked concurrent in the [stage table](../Deploy.md#rerunning-after-a-change), such as `engine-start`, runs its instances at once, up to `--concurrency` (8 by default). `transfer-measure`, `fabric-budget`, `fabric-edge`, `preflight` and `router-start` run one instance at a time, and `--concurrency 1` runs every stage that way. Each instance's progress lines print together, in instance order, as each one finishes. The run record, `plan` and `status` list the instances in the same order.
+### In a terminal
+
+On SSH hosts, when standard output is a terminal, `run` draws the run as one view and redraws it as stages start and pass:
+
+```text
+⠙⢦⣄                               Narwhal  deploy  first-fleet  run 7539debc
+  ⠙⢿⢰⣄                            release 0.14.0  ·  node-1
+    ⠘⢿⡼⣶⡀⡀     ⢀⣀⣀⣀⣀               8 engines   ucx_tcp
+       ⢿⡇⣿⣆⣄ ⣴⣿⠿⠛⠛⠛⠻⢿⣷⣤⡀          served-model · context 8192
+        ⠁⠻⣿⣿⣷⣌⢀⡀     ⠈⠻⣿⣆         router  not started
+          ⠈⠘⣿⣿⣿⣿  ⣿⡷   ⠘⣿⣧⣄⡀
+     ⢀⡀     ⠈⡙⠋⠁        ⢹⣿⣿⣿⣦⡀    ━━━━━━━━━━╸                    7 of 23 stages  3:20
+  ⢀⣀⣀⣿⣿⡆     ⢸⣆         ⢸⣿⣿⣿⣿⣷
+  ⠹⣿⣿⣿⣿⠇     ⣼⡟      ⢠⣷⡀⣸⣿⠇
+    ⠉⠙⣷⣀ ⠠⠤⠴⠟⠋     ⢀⣰⣿⣿⣷⣿⠏
+      ⠈⠻⣷⣤⣀⣀   ⢀⣀⣤⣴⣿⣿⣿⣿⠟⠁
+         ⠉⠛⠿⢿⣿⣿⣿⣿⣿⡿⠿⠟⠋⠁
+
+✓ 1 Discover                 ran 2 stages                                        1:07
+✓ 2 Install                  ran 2 stages                                        0:07
+⠹ 3 Validate engines         3 of 7 stages                                       2:04
+  ✓ engine-inspect   ▇▇▇▇▇▇▇▇ 8/8                                                0:13
+  ✓ engine-prepare   ▇▇▇▇▇▇▇▇ 8/8                                                0:10
+  ✓ engine-check     ▇▇▇▇▇▇▇▇ 8/8                                                0:51
+  ⠹ engine-start     ▇▇▇▇▇▄▄▄ 5/8 engine-6, engine-7, engine-8                   0:48
+  · engine-probe     ▁▁▁▁▁▁▁▁ 0/8
+  · cache-capture    ▁▁▁▁▁▁▁▁ 0/8
+  · cache-groups
+· 4 Qualify fabric
+· 5 Attest
+· 6 Profile and preflight
+· 7 Serve and measure
+images: node-1 holds engine-vllm, grafana, grafana-image-renderer, narwhal-host, prometheus …
+
+▸ node-1: wait for the engine's health endpoint (engine-start)
+```
+
+The heading names the fleet, its release, hosts, engines, model and context, and the router's address once `router-start` has passed. The bar under it covers every stage of the run; a running stage counts by the share of its instances that are settled. The logo needs 38 rows and 96 columns. A shorter or narrower terminal gets a smaller one, and one under 30 rows or 80 columns gets the heading's text alone.
+
+Each of the seven gates takes one line: `holds` while its recorded results hold, or how many of its stages and instances ran and how long they took. The gate that is running lists its stages. A stage that runs once for each engine or host shows a block for each instance: low while it waits, pulsing while it runs, full once it holds or has passed, and red where it stopped. A stage of more than 16 instances shows a bar. The line also counts the settled instances, names those running now, and gives its time so far, with `of ~1:15` when the run record holds earlier attempts to estimate from. A stage that waits to run again gives the reason, such as `sidecar_identity[*] is gone` after `down`, and an instance that runs again after a failed or interrupted attempt shows its attempt, as `engine-4 retry 3`.
+
+What a stage reports, such as the measured router overhead, appears below the table. Lines that differ only in their numbers, as each engine's do, appear once with a count. The last line is the host command that just started. A line a stage prints shows there too until the next one, and stays in the stage's log.
+
+When the run ends, a summary replaces the table and stays in the scrollback: the gates, what the stages reported, and a panel with the router's address, the monitoring addresses, the SLO targets, how many stage instances ran and how many held, and the run directory, then the commands that come next:
+
+```text
+✓ 1 Discover               ran 2 stages                                     0:28
+✓ 2 Install                ran 2 stages                                     0:46
+✓ 3 Validate engines       ran 7 stages, 49 instances                       1:53
+✓ 4 Qualify fabric         ran 1 stage                                      0:02
+✓ 5 Attest                 ran 5 stages, 26 instances                       0:24
+✓ 6 Profile and preflight  ran 4 stages                                     3:52
+✓ 7 Serve and measure      ran 2 stages                                     1:05
+router-start: median router overhead 0.0012s over 5 rounds of 64 requests
+(0.0011s, 0.0011s, 0.0012s, 0.0013s, 0.0012s), within 0.05s
+╭──────────────────────────────────────────────────────────────────────────────────╮
+│                                                                                  │
+│   ⠙⢦⣄                               first-fleet is serving                       │
+│     ⠙⢿⢰⣄                                                                         │
+│       ⠘⢿⡼⣶⡀⡀     ⢀⣀⣀⣀⣀              Router      http://192.0.2.10:8000           │
+│          ⢿⡇⣿⣆⣄ ⣴⣿⠿⠛⠛⠛⠻⢿⣷⣤⡀          Prometheus  http://127.0.0.1:9090            │
+│           ⠁⠻⣿⣿⣷⣌⢀⡀     ⠈⠻⣿⣆         Grafana     http://127.0.0.1:3000            │
+│             ⠈⠘⣿⣿⣿⣿  ⣿⡷   ⠘⣿⣧⣄⡀      SLO         ttft 1.079306s, tpot 0.013965s,  │
+│        ⢀⡀     ⠈⡙⠋⠁        ⢹⣿⣿⣿⣦⡀                derived                          │
+│     ⢀⣀⣀⣿⣿⡆     ⢸⣆         ⢸⣿⣿⣿⣿⣷    Ran         86 stage instances in 8:30;      │
+│     ⠹⣿⣿⣿⣿⠇     ⣼⡟      ⢠⣷⡀⣸⣿⠇                   0 held                           │
+│       ⠉⠙⣷⣀ ⠠⠤⠴⠟⠋     ⢀⣰⣿⣿⣷⣿⠏        Run         /srv/fleet/.narwhal/runs/        │
+│         ⠈⠻⣷⣤⣀⣀   ⢀⣀⣤⣴⣿⣿⣿⣿⠟⠁                     first-fleet                      │
+│            ⠉⠛⠿⢿⣿⣿⣿⣿⣿⡿⠿⠟⠋⠁                                                        │
+│                                                                                  │
+╰──────────────────────────────────────────────────────────────────────────────────╯
+Next  narwhal deploy status
+      narwhal fleet status
+      narwhal deploy tunnel --forward 19090:9090 --forward 13000:3000
+```
+
+A run that stops at a stage opens that stage's gate and puts the cause in a panel, with any other instance that failed. The host log, the evidence directory, the recovery section and the command that resumes follow, each on a line of its own:
+
+```text
+✓ 1 Discover                  holds
+✓ 2 Install                   holds
+✗ 3 Validate engines          3 of 7 stages                                 1:25
+  ✓ engine-inspect        8/8 holds
+  ✓ engine-prepare        8/8                                               0:04
+  ✓ engine-check          8/8                                               0:06
+  ✗ engine-start          7/8 failed: engine-4                              1:15
+· 4 Qualify fabric
+· 5 Attest
+· 6 Profile and preflight
+· 7 Serve and measure
+╭─ engine-start[engine-4] failed ────────────────────────╮
+│ node-1: blocked at remove the earlier engine container │
+╰────────────────────────────────────────────────────────╯
+Log      /srv/fleet/.narwhal/runs/first-fleet/stages/engine-start/engine-4/attempt-2/logs/node-1.log
+Evidence /srv/fleet/.narwhal/runs/first-fleet/stages/engine-start/engine-4/attempt-2
+Recovery https://athrael-soju.github.io/Narwhal/deploy/03-Validate-Engines/#preparing-checking-and-starting-each-engine
+Resume   narwhal deploy run
+```
+
+Ctrl+C ends the table the same way, with the cancelled instances and the command that resumes.
+
+`plan` prints one line for each stage under its gate, with how many of its instances run and why. `status` prints the record the same way at once, since the record is on the workstation, and gives in full only the stage instances that did not pass. It then checks what the run started on the hosts and shows each kind of check as a row of blocks, one for each engine, host or router, that fill as the answers come back, with the host command under way beneath them. It ends with those rows as found, a red block for each check that does not hold, the count, such as `44 of 44 live checks hold`, and each check that needs a look. `down` names each process as it stops it, then prints one line for each host, such as `node-1: stopped monitoring, the router, 8 sidecars and 8 engines`.
+
+Each command prints the plain lines of the sections above when standard output is a pipe or a file, with `--format json`, and with `TERM=dumb`. `narwhal deploy run | cat` gives them in a terminal. `NO_COLOR` keeps the table and drops its colours. The JSON result is the same either way. `--target kubernetes` and `--target local` print plain lines.
+
+A stage marked concurrent in the [stage table](../Deploy.md#rerunning-after-a-change), such as `engine-start`, runs its instances at once, up to `--concurrency` (8 by default). `transfer-measure`, `fabric-budget`, `fabric-edge`, `preflight` and `router-start` run one instance at a time, and `--concurrency 1` runs every stage that way. Outside a terminal, each instance's progress lines print together, in instance order, as each one finishes. The run record, `plan` and `status` list the instances in the same order.
 
 When an instance of a concurrent stage fails, the instances already running finish and keep their evidence, and no other instance of the stage starts. `run` reports the first failed instance in instance order, as above, and adds `Also failed:` with the others; the JSON result lists them in `data.also_failed`. The next `run` reruns only the instances that did not pass. Ctrl+C stops the host commands of every running instance, and the record keeps each one `cancelled`.
 
@@ -346,16 +471,17 @@ With `--format json`, `plan`, `run`, `status`, `down`, `discover`, `access`, `tr
 | `--format` | `text` | Output format, either `text` or `json` for [versioned command results](../Command-Results.md). | |
 | `--fleet` | `narwhal-fleet.yaml`, except for `status` and `down` with `--target kubernetes`, and for `tunnel` where that file does not exist; `fleet.yaml` in the run directory with `--target local` | The fleet file, a NarwhalFleet manifest in YAML, such as `init` writes. On Kubernetes, `status` and `down` read the fleet from the cluster instead. | A file with `apiVersion` and `kind`, not an `.env` |
 | `--config` | `config` | The directory of the files `discover` writes: `hosts.local.json`, `fleet.json`, `engine-launch.local.json` and `deployment.env`. | |
-| `--hosts` | `hosts.local.json` in `--config`, or for `tunnel` the inventory of the run directory's record when it holds one; required for `init --target ssh` | Host inventory. For `init`, comma-separated: each engine host's SSH destination. Repeatable. | For `init`, SSH destinations such as `deploy@host-a` |
-| `--known-hosts` | Required for `init --target ssh` | For `init`, the known-hosts file whose keys the hosts must present, written as `spec.ssh.knownHosts`. | An existing file |
-| `--jump` | None | For `init --target ssh`, the jump host to reach the hosts through, written as `spec.ssh.jump`. | An SSH destination |
-| `--name` | `first-fleet` | For `init --target ssh`, the fleet's name, written as `spec.ssh.monitoring.fleetName`: the fleet label of its series, and the name of its run directory under `.narwhal/runs`. | Lowercase letters, digits, `.`, `_` and `-`, at most 63, starting with a letter or digit |
-| `--router-pair` | Off | For `init --target ssh`, a router pair: the standby router on a host besides the primary's, and HAProxy and the witness that grants the pair's lease on a third, the first host without GPUs where one is listed, so the fleet survives the loss of any one host. Refused with fewer than three hosts; write `spec.ssh.standby`, `spec.ssh.loadBalancer` and `spec.ssh.lease` by hand to place them yourself. | |
-| `--model-token-env` | None | For `init --target ssh` and a private `hf://` or `s3://` source, the workstation variable that holds the source's token. `init` fetches with it and writes it to the secrets file as `modelToken`. | A set variable's name |
-| `--model` | Required for `init --target ssh`; for `plan` on SSH hosts, the `config.json` in `spec.ssh.modelDir` on engine 1's host | For `init --target ssh`, the checkpoint directory every engine host holds, at one absolute path, or its `config.json`, from which `init` reads the context and the tree digest and names the served model; or a `hf://` or `s3://` source, which `init` fetches once into the workstation cache and writes as `spec.engines.model.fetch`. For `plan`, the model directory, or its `config.json`, on the workstation, which `plan` estimates the first-token budget from. | For `init`, an absolute path without `:` or `,`, or a source; for `plan`, a directory with `config.json`, or a JSON file |
-| `--engine-key` | Off | For `init`, also generate an engine API key, `engineKey` in the secrets file. | |
-| `--backend` | The launch policy's own | For `init`, the engine backend, such as `sglang`, which it writes as the launch entry `NARWHAL_ENGINE_BACKEND` and derives the context and calibration lengths for. | A backend name |
-| `--transport` | None written: `discover` derives the transport | For `init`, how the engines send KV, which it writes as the launch entry `NARWHAL_TRANSFER_TRANSPORT`. With `ucx_tcp` it caps the context at 8,192 tokens. | `ucx_tcp` or `ucx_rdma` |
+| `--hosts` | `hosts.local.json` in `--config`, or for `tunnel` the inventory of the run directory's record when it holds one; required for `init --target ssh` and a first `run` | Host inventory. For `init` and a first `run`, comma-separated: each engine host's SSH destination. Repeatable. | For `init`, SSH destinations such as `deploy@host-a` |
+| `--known-hosts` | Required for `init --target ssh` and a first `run` | For `init` and a first `run`, the known-hosts file whose keys the hosts must present, written as `spec.ssh.knownHosts`. | An existing file |
+| `--jump` | None | For `init --target ssh` and a first `run`, the jump host to reach the hosts through, written as `spec.ssh.jump`. | An SSH destination |
+| `--name` | `first-fleet` | For `init --target ssh` and a first `run`, the fleet's name, written as `spec.ssh.monitoring.fleetName`: the fleet label of its series, and the name of its run directory under `.narwhal/runs`. | Lowercase letters, digits, `.`, `_` and `-`, at most 63, starting with a letter or digit |
+| `--router-pair` | Off | For `init --target ssh` and a first `run`, a router pair: the standby router on a host besides the primary's, and HAProxy and the witness that grants the pair's lease on a third, the first host without GPUs where one is listed, so the fleet survives the loss of any one host. Refused with fewer than three hosts; write `spec.ssh.standby`, `spec.ssh.loadBalancer` and `spec.ssh.lease` by hand to place them yourself. | |
+| `--model-token-env` | None | For `init --target ssh` and a first `run` and a private `hf://` or `s3://` source, the workstation variable that holds the source's token. `init` fetches with it and writes it to the secrets file as `modelToken`. | A set variable's name |
+| `--model` | Required for `init --target ssh` and a first `run`; for `plan` on SSH hosts, the `config.json` in `spec.ssh.modelDir` on engine 1's host | For `init --target ssh` and a first `run`, the checkpoint directory every engine host holds, at one absolute path, or its `config.json`, from which `init` reads the context and the tree digest and names the served model; or a `hf://` or `s3://` source, which `init` fetches once into the workstation cache and writes as `spec.engines.model.fetch`. For `plan`, the model directory, or its `config.json`, on the workstation, which `plan` estimates the first-token budget from. | For `init` and a first `run`, an absolute path without `:` or `,`, or a source; for `plan`, a directory with `config.json`, or a JSON file |
+| `--engine-key` | Off | For `init` and a first `run`, also generate an engine API key, `engineKey` in the secrets file. | |
+| `--backend` | The launch policy's own | For `init` and a first `run`, the engine backend, such as `sglang`, which it writes as the launch entry `NARWHAL_ENGINE_BACKEND` and derives the context and calibration lengths for. | A backend name |
+| `--transport` | None written: `discover` derives the transport | For `init` and a first `run`, how the engines send KV, which it writes as the launch entry `NARWHAL_TRANSFER_TRANSPORT`. With `ucx_tcp` it caps the context at 8,192 tokens. | `ucx_tcp` or `ucx_rdma` |
+| `--gpus-per-engine` | `discover` derives the engines: two on one host, one on each of several, each with an equal share of its host's GPUs | For `init --target ssh` and a first `run`, how many GPUs each engine takes. Every host then runs as many engines as its GPUs hold, and the fleet names each one in `spec.engines.nodes`, the first engine of every host before any second one. A value that does not divide a host's GPUs is refused, since the engines of a host share its GPUs equally, as is one that leaves the fleet fewer than two engines. | A whole number of at least 1 |
 | `--namespace` | The namespace the run directory follows | For `status` and `down` with `--target kubernetes` and no `--fleet`, the namespace whose fleet to follow. | A DNS label |
 | `--out` | `narwhal-fleet.yaml` for `init --target ssh`; required for `discover`, `transfer-measure`, `fabric` and `cache-groups` | For `init`, the fleet file to write, with its secrets file beside it. For `discover`, `transfer-measure` and `fabric`, a new directory for the discovery output, the handoff measurements or the fabric evidence, created at mode 0700. For `cache-groups`, the directory for `cache-groups.json`, created at mode 0700 when absent. | For `cache-groups`, a directory without `cache-groups.json`; otherwise a path that does not exist |
 | `--cache-layout` | None | `ROLE=PATH`: the `cache-layout.json` that `narwhal-engine capture-cache` wrote for the role. Repeatable, once for each engine that captures its cache layout. | An `engine-<n>` role of the launch records |

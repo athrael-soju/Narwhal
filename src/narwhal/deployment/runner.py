@@ -343,6 +343,33 @@ def _copied(decision: Decision) -> bool:
     return decision.reuse is not None and decision.reuse.reusable
 
 
+class Observer:
+    """What a pass reports as it goes. Each method does nothing unless a subclass says so.
+
+    `started` and `passed` are called in the thread that runs the attempt's action, right
+    before and after it, so what they print stays with that attempt's output. The pass's own
+    thread calls the others.
+    """
+
+    def begin(self, stages: Sequence[Stage], record: Mapping[str, Any]) -> None:
+        """The pass starts: the stages it runs up to, in order, and the record it found."""
+
+    def stage(self, name: str, instances: Sequence[str]) -> None:
+        """The pass reached a stage, which runs for these instances."""
+
+    def decided(self, decision: Decision) -> None:
+        """One stage instance holds, runs or copies an earlier run's evidence."""
+
+    def started(self, stage: str, instance: str, attempt: int) -> None:
+        """An attempt's action starts."""
+
+    def passed(self, stage: str, instance: str) -> None:
+        """An attempt's action returned."""
+
+    def ended(self, stage: str, instance: str, status: str) -> None:
+        """An attempt ended with a status other than passed, such as failed or cancelled."""
+
+
 @dataclass(frozen=True)
 class RunResult:
     run_id: str
@@ -535,6 +562,7 @@ class Runner:
         fingerprint: reuse.Fingerprint | None = None,
         place: Place | None = None,
         concurrency: int = 1,
+        observer: Observer | None = None,
     ) -> None:
         """`max_age` gives, in seconds, how long an observation of a live fact holds: a pass
         reuses a recorded value observed more recently than that instead of probing again. A
@@ -546,7 +574,8 @@ class Runner:
         somewhere besides the attempt directory.
 
         `concurrency` caps how many instances of a concurrent stage run at once, and how many
-        of their live checks; 1 runs every instance in turn."""
+        of their live checks; 1 runs every instance in turn. `observer` hears the pass as it
+        goes; `plan` and `inspect` tell it nothing."""
         if concurrency < 1:
             raise ValueError("concurrency must be at least 1")
         if target not in TARGETS:
@@ -573,6 +602,7 @@ class Runner:
         self.fingerprint = fingerprint
         self.place = place
         self.concurrency = concurrency
+        self.observer = observer or Observer()
 
     def run(
         self,
@@ -631,8 +661,14 @@ class Runner:
         check_directory(directory)
         return reuse.Source(directory, self.target)
 
-    def inspect(self, *, refresh: bool) -> tuple[dict[str, Any], tuple[LiveCheck, ...]]:
+    def inspect(
+        self, *, refresh: bool, watcher: Any = None
+    ) -> tuple[dict[str, Any], tuple[LiveCheck, ...]]:
         """Check the live facts of every passed stage; return the record and what was found.
+
+        `watcher`, when given, hears the checks as they go: `planned(keys)` with every check's
+        key before the first is made, and `checked(key)` as each one returns, from the thread
+        that made it.
 
         The returned record lists its stage instances, and the checks follow them, in the
         graph's stage order, whatever order the record stored them in: a later run that adds
@@ -666,11 +702,29 @@ class Runner:
                 for fact in spec.produces
                 if self.graph.facts[fact].kind == LIVE
             ]
+            if watcher is not None:
+                watcher.planned([key(fact, entry["instance"]) for _, entry, fact, _ in live])
+
+            def watched(name: str, call: Callable[[], Any]) -> Callable[[], Any]:
+                if watcher is None:
+                    return call
+
+                def made() -> Any:
+                    try:
+                        return call()
+                    finally:
+                        watcher.checked(name)
+
+                return made
+
             observed = self._observe(
                 [
                     (
                         together,
-                        _bound(self.probes[fact], entry["instance"], entry["products"][fact]),
+                        watched(
+                            key(fact, entry["instance"]),
+                            _bound(self.probes[fact], entry["instance"], entry["products"][fact]),
+                        ),
                     )
                     for _, entry, fact, together in live
                 ]
@@ -984,6 +1038,8 @@ class _Run:
         try:
             stale = self._open()
             self._recover(stale)
+            reached = [self.graph.stages[name] for name in self.order]
+            self.runner.observer.begin(reached, self.record)
             spent: set[str] = set()
             while True:
                 try:
@@ -1262,6 +1318,7 @@ class _Run:
 
     def _sweep(self, spec: Stage) -> None:
         instances = self._stage_instances(spec)
+        self.runner.observer.stage(spec.name, instances)
         if self._concurrent(spec, instances):
             self._together(spec, instances, first=True)
             if self._reruns_itself(spec):
@@ -1320,6 +1377,7 @@ class _Run:
         if check is not None and check.reusable and evidence is not None:
             self.decisions.append(Decision(name, False, tuple(reasons), (), check))
             self._reuse(spec, instance, previous, reasons, check, evidence)
+            self.runner.observer.decided(self.decisions[-1])
             return None
         if check is not None and check.mismatches:
             # The record, and so `status` and a fleet's stage condition, say why reuse failed.
@@ -1330,6 +1388,7 @@ class _Run:
             unobserved = () if reasons else tuple(self.unobserved.pop(name, ()))
             decision = Decision(name, bool(reasons), tuple(reasons), unobserved, check)
             self.decisions.append(decision)
+            self.runner.observer.decided(decision)
         if not reasons:
             assert previous is not None
             for fact in spec.produces:
@@ -1819,7 +1878,9 @@ class _Run:
 
         `keep` takes the processes the action started as soon as it returns.
         """
+        self.runner.observer.started(spec.name, context.instance, context.attempt)
         outcome = self._execute(self.runner.actions[spec.name], context, entry) or Outcome()
+        self.runner.observer.passed(spec.name, context.instance)
         keep(json.loads(json.dumps([dict(p) for p in outcome.processes])))
         if set(outcome.products) != set(spec.produces):
             raise ValueError(
@@ -2267,6 +2328,7 @@ class _Run:
                 },
             )
             run_record.write(self.directory, self.record)
+        self.runner.observer.ended(spec.name, entry["instance"], status)
 
 
 def stale_notice(stale: Mapping[str, Any]) -> str:

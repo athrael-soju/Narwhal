@@ -66,7 +66,12 @@ class IdentityMismatch(SupervisionError):
 
 class NotRestarted(SupervisionError):
     """The recorded process neither runs nor restarted: it stopped, or another start holds its
-    container or process group. The message says which."""
+    container or process group. The message says which, and `gone` whether nothing is left of
+    it, as after a stop that removed it."""
+
+    def __init__(self, detail: str, gone: bool = False) -> None:
+        super().__init__(detail)
+        self.gone = gone
 
 
 @dataclass(frozen=True)
@@ -192,13 +197,15 @@ class Observation(Generic[Identity]):
       `identity` is the new invocation. The caller repeats its functional check before
       recording it.
     - `pending`: the container is waiting to restart.
-    - `stopped`: nothing runs under the recorded identity.
+    - `stopped`: nothing runs under the recorded identity. `gone` says that nothing is left
+      of it either, such as a container that was removed.
     - `mismatch`: something else holds the container or process group.
     """
 
     state: State
     detail: str
     identity: Identity | None = None
+    gone: bool = False
 
 
 class Supervisor(ABC, Generic[Identity]):
@@ -230,7 +237,7 @@ class Supervisor(ABC, Generic[Identity]):
         if observation.state == "running":
             return recorded
         if observation.state != "restarted" or observation.identity is None:
-            raise NotRestarted(observation.detail)
+            raise NotRestarted(observation.detail, observation.gone)
         verify(observation.identity)
         again = self.check(observation.identity)
         if again.state != "running":
@@ -473,7 +480,7 @@ class Containers(Supervisor[DockerContainer]):
             raise SupervisionError(f"{name} does not belong to run {self.run_id}")
         state = self._inspect(name)
         if state is None:
-            return Observation("stopped", f"no container {name} exists")
+            return Observation("stopped", f"no container {name} exists", gone=True)
         if state.container_id != recorded.container_id or state.run != self.run_id:
             return Observation(
                 "mismatch",

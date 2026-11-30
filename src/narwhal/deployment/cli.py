@@ -13,9 +13,11 @@ import shlex
 import sys
 import uuid
 from collections.abc import Mapping, Sequence
+from contextlib import nullcontext
 from importlib import metadata
 from pathlib import Path
 from typing import Any, cast
+from urllib.parse import urlsplit
 
 from .. import command_results as results
 from ..cli_errors import failure
@@ -32,6 +34,7 @@ from . import (
     kubernetes_cli,
     kubernetes_target,
     listen_ports,
+    progress,
     release_manifest,
     remote,
     run_record,
@@ -78,7 +81,9 @@ DESCRIPTIONS = {
     "plan": "Check every deployment input and each host's Docker daemon, then print "
     "each stage up to the monitoring stack, or the capacity trial with --trial, and whether run "
     "would run or skip it, and why.",
-    "run": "Run the stages from host access to a ready router pair in the run directory, and "
+    "run": "On SSH hosts with no fleet file yet, write it from --hosts, --known-hosts and "
+    "--model, as init does. Check each host as plan does, then run the stages from host access "
+    "to a ready router pair in the run directory, and "
     "with --trial the capacity trial, skipping each stage whose recorded result still holds, and "
     "stop at the first stage that fails.",
     "status": "Print each stage's state and evidence from the run record, and check whether "
@@ -153,6 +158,17 @@ def _concurrency(value: str) -> int:
         raise argparse.ArgumentTypeError("Use a whole number of instances") from None
     if count < 1:
         raise argparse.ArgumentTypeError("Use at least 1")
+    return count
+
+
+def _gpus_per_engine(value: str) -> int:
+    """How many GPUs each engine takes."""
+    try:
+        count = int(value)
+    except ValueError:
+        count = 0
+    if count < 1:
+        raise argparse.ArgumentTypeError(f"{value!r}: give a whole number of GPUs, 1 or more")
     return count
 
 
@@ -254,6 +270,7 @@ def add_commands(commands: Any) -> None:
                     help="with --target local, start this fleet while another local fleet is "
                     "up; each fleet takes its own memory",
                 )
+                _first_run_options(action)
             if name in ("run", "down"):
                 action.add_argument(
                     "--timeout",
@@ -422,6 +439,92 @@ def add_commands(commands: Any) -> None:
             )
 
 
+# The options of `init` that `run` takes to write the fleet file of a first run.
+FIRST_RUN = (
+    "hosts",
+    "known_hosts",
+    "jump",
+    "model",
+    "engine_key",
+    "backend",
+    "transport",
+    "name",
+    "router_pair",
+    "model_token_env",
+    "gpus_per_engine",
+)
+
+
+def _first_run_options(action: argparse.ArgumentParser) -> None:
+    """The options with which `run` writes the fleet file when there is none, as `init` does."""
+    first = action.add_argument_group(
+        "a first run",
+        f"On SSH hosts with no fleet file yet, run writes {deploy_init.FLEET_FILE} and its "
+        "secrets file from these options, as init does, then checks and deploys it. With a "
+        "fleet file, run deploys it as written and refuses them.",
+    )
+    first.add_argument(
+        "--hosts",
+        action="append",
+        default=[],
+        metavar="HOST[,HOST...]",
+        help="each engine host's SSH destination, such as deploy@host-a; repeatable",
+    )
+    first.add_argument(
+        "--known-hosts",
+        metavar="FILE",
+        help="the known-hosts file that holds each host's key",
+    )
+    first.add_argument(
+        "--jump", metavar="DESTINATION", help="the jump host to reach the hosts through"
+    )
+    first.add_argument(
+        "--model",
+        metavar="PATH",
+        help="the checkpoint directory every engine host holds, at one absolute path, or the "
+        "hf://OWNER/NAME or s3://BUCKET/PREFIX source to fetch",
+    )
+    first.add_argument(
+        "--engine-key",
+        action="store_true",
+        help="also generate an engine API key, in the secrets file",
+    )
+    first.add_argument(
+        "--backend",
+        metavar="NAME",
+        help="the engine backend (default: the launch policy's own)",
+    )
+    first.add_argument(
+        "--transport",
+        choices=(deploy_init.TCP, deploy_init.RDMA),
+        help="how the engines send KV (default: discover derives it from the hosts)",
+    )
+    first.add_argument(
+        "--name",
+        help=f"the fleet's name, which names its run directory (default: {deploy_init.FLEET_NAME})",
+    )
+    first.add_argument(
+        "--router-pair",
+        action="store_true",
+        help="run a standby router on the second host, and HAProxy and the witness on the "
+        "third; needs three hosts or more (default: one router, with no failover)",
+    )
+    first.add_argument(
+        "--model-token-env",
+        metavar="NAME",
+        help="the variable on this workstation that holds a private hf:// or s3:// source's token",
+    )
+    first.add_argument(
+        "--gpus-per-engine",
+        type=_gpus_per_engine,
+        metavar="N",
+        help="how many GPUs each engine takes: every host then runs as many engines as "
+        "its GPUs hold, and the fleet names each one in spec.engines.nodes; N must divide "
+        "each host's GPUs (default: discover derives two engines on one host, and one on each "
+        "of several, each with an equal share of its host's GPUs)",
+    )
+
+
 def _init_options(action: argparse.ArgumentParser) -> None:
     action.add_argument(
         "--target",
@@ -470,6 +573,15 @@ def _init_options(action: argparse.ArgumentParser) -> None:
         help="with --target ssh and a private hf:// or s3:// source, the variable on this "
         "workstation that holds the source's token, which init fetches with and writes to the "
         "secrets file as modelToken",
+    )
+    action.add_argument(
+        "--gpus-per-engine",
+        type=_gpus_per_engine,
+        metavar="N",
+        help="with --target ssh, how many GPUs each engine takes: every host then runs as many "
+        "engines as its GPUs hold, and the fleet names each one in spec.engines.nodes; N must "
+        "divide each host's GPUs (default: discover derives two engines on one host, and one on "
+        "each of several, each with an equal share of its host's GPUs)",
     )
     action.add_argument(
         "--run",
@@ -565,6 +677,24 @@ def _init(args: argparse.Namespace, env: dict[str, str]) -> int:
             [f"--{option.replace('_', '-')} applies to --target local only" for option in local]
         )
         return 2
+    console = progress.terminal(results.json_mode())
+    written = _write_fleet(args, args.out or Path(deploy_init.FLEET_FILE), console)
+    if written is None:
+        return 2
+    results.set_data(written.data())
+    print("Then:")
+    for step in written.next_steps:
+        print(f"  {step}")
+    return 0
+
+
+def _write_fleet(
+    args: argparse.Namespace, out: Path, console: Any = None
+) -> deploy_init.Written | None:
+    """Write the SSH fleet file `out` and its secrets file from the options `init` and a first
+    `run` share, and print what was written; None after naming each option that is missing.
+    In a terminal, `console`, the steps show as they run and the fleet as a short summary;
+    elsewhere every value prints with its source."""
     refused = []
     if not args.hosts:
         refused.append("--hosts: name each engine host's SSH destination")
@@ -577,35 +707,68 @@ def _init(args: argparse.Namespace, env: dict[str, str]) -> int:
         )
     if refused:
         _invalid(refused)
-        return 2
-    written = deploy_init.ssh_init(
-        args.out or Path(deploy_init.FLEET_FILE),
-        args.hosts,
-        args.model,
-        known_hosts=args.known_hosts,
-        jump=args.jump,
-        engine_key=args.engine_key,
-        backend=args.backend or "",
-        transport=args.transport,
-        release=args.release,
-        release_file=args.release_manifest,
-        model_token_env=args.model_token_env,
-        name=args.name,
-        router_pair=args.router_pair,
-    )
+        return None
+    with progress.working(console, "Reading the hosts") as step:
+        written = deploy_init.ssh_init(
+            out,
+            args.hosts,
+            args.model,
+            known_hosts=args.known_hosts,
+            jump=args.jump,
+            engine_key=args.engine_key,
+            backend=args.backend or "",
+            transport=args.transport,
+            release=args.release,
+            release_file=args.release_manifest,
+            model_token_env=args.model_token_env,
+            name=args.name,
+            router_pair=args.router_pair,
+            gpus_per_engine=args.gpus_per_engine,
+            step=step,
+        )
     results.add_artifact("fleet", written.out)
     results.add_artifact("secrets", written.secrets)
-    results.set_data(written.data())
+    if console is not None:
+        notes = [note for note in written.notes if note not in written.covered]
+        progress.print_written(console, str(written.out), written.facts, notes, written.warnings)
+        return written
     for note in written.notes:
         print(note)
     print(f"Wrote {written.out}:")
     for value in written.values:
         print(f"  {value.name}: {json.dumps(value.value)}, from {value.source}")
     print(f"Wrote the secrets {', '.join(written.secret_names)} to {written.secrets}, at mode 0600")
-    print("Then:")
-    for step in written.next_steps:
-        print(f"  {step}")
-    return 0
+    for warning in written.warnings:
+        print(f"narwhal: deploy {args.action}: warning: {warning}", file=sys.stderr)
+    return written
+
+
+def _first_run(args: argparse.Namespace) -> int | None:
+    """Write the fleet file of a `run` that names its hosts and has no fleet file yet, as
+    `init` does, so one command deploys a fleet. None once the run can go on, else the exit
+    code."""
+    given = [option for option in FIRST_RUN if getattr(args, option, None)]
+    if not given:
+        return None
+    names = ", ".join("--" + option.replace("_", "-") for option in given)
+    if args.target != "ssh":
+        _invalid([f"{names}: these write the fleet file of SSH hosts; use them with --target ssh"])
+        return 2
+    out = args.fleet or Path(deploy_init.FLEET_FILE)
+    if out.exists():
+        _invalid(
+            [
+                f"{names}: {out} exists, and run deploys it as written; leave these options "
+                "out, or move the file aside to write a new one"
+            ]
+        )
+        return 2
+    written = _write_fleet(args, out, progress.terminal(results.json_mode()))
+    if written is None:
+        return 2
+    args.fleet = out
+    args.fleet_written = written.data()
+    return None
 
 
 def _hosts(args: argparse.Namespace, env: dict[str, str]) -> list[Host]:
@@ -832,26 +995,35 @@ def _reuse(check: Any) -> tuple[dict[str, Any], str]:
     return row, f"reuses run {check.run_id}'s evidence if {', '.join(check.pending)} match"
 
 
-def _decisions(decisions: Any) -> list[dict[str, Any]]:
+def _decisions(decisions: Any, console: Any = None) -> list[dict[str, Any]]:
+    """The result rows of what `plan` decided. They are printed a line each, or, on the
+    `console` of a terminal, as one table grouped by gate."""
     rows = []
+    shown = []
     for decision in decisions:
         row = {"stage": decision.key, "runs": decision.ran, "reasons": list(decision.reasons)}
         if decision.unobserved:
             row["unobserved"] = list(decision.unobserved)
         rows.append(row)
+        compared = ""
         if decision.reuse is not None:
-            row["reuse"], line = _reuse(decision.reuse)
+            row["reuse"], compared = _reuse(decision.reuse)
             if decision.reuse.reusable:
-                print(f"{decision.key}: {line}; {'; '.join(decision.reasons)}")
+                line = f"{decision.key}: {compared}; {'; '.join(decision.reasons)}"
             else:
-                print(f"{decision.key}: runs; {'; '.join(decision.reasons)}; {line}")
+                line = f"{decision.key}: runs; {'; '.join(decision.reasons)}; {compared}"
         elif decision.ran:
-            print(f"{decision.key}: runs; {'; '.join(decision.reasons)}")
+            line = f"{decision.key}: runs; {'; '.join(decision.reasons)}"
         elif decision.unobserved:
             facts = ", ".join(decision.unobserved)
-            print(f"{decision.key}: skipped unless run finds a change; {facts} not observed")
+            line = f"{decision.key}: skipped unless run finds a change; {facts} not observed"
         else:
-            print(f"{decision.key}: skipped; its recorded result holds")
+            line = f"{decision.key}: skipped; its recorded result holds"
+        shown.append({**row, "line": compared})
+        if console is None:
+            print(line)
+    if console is not None:
+        progress.print_plan(console, list(DEPLOY_GRAPH.stages.values()), shown)
     return rows
 
 
@@ -922,6 +1094,7 @@ def _estimate(
     missing: str,
     name: Any = lambda n: n,
     basis: str = "",
+    action: str = "plan",
 ) -> _Estimated:
     """Estimate the first-token budget from the model's configuration and the checked
     variables `env`; report a budget that cannot fit as a failed gate and a close one as a
@@ -936,12 +1109,12 @@ def _estimate(
         results.record_error("gate_failed", found.message, stage="plan", context=found.data())
         results.set_status("failed_gate")
         results.set_data({"run": str(args.run.resolve()), "estimate": found.data()})
-        print(f"narwhal: deploy plan: {found.message}", file=sys.stderr)
+        print(f"narwhal: deploy {action}: {found.message}", file=sys.stderr)
         for note in basis_notes:
             print(f"Note: {note}")
         return _Estimated(found.data(), basis_notes, 1)
     if found.verdict == "close":
-        print(f"narwhal: deploy plan: warning: {found.message}", file=sys.stderr)
+        print(f"narwhal: deploy {action}: warning: {found.message}", file=sys.stderr)
         return _Estimated(found.data(), [f"warning: {found.message}", *basis_notes])
     return _Estimated(found.data(), [found.message, *basis_notes])
 
@@ -1023,24 +1196,38 @@ def _derived_env(
     return priced, _priced(priced, "discover derives from the engine hosts")
 
 
-def _plan(args: argparse.Namespace, env: dict[str, str]) -> int:
-    _check_trial(args)
-    inputs = _inputs(args, env)
-    if inputs is None:
-        return 2
+@dataclasses.dataclass
+class _Checked:
+    """What `plan` checks before any stage: each host's problems, and the first-token
+    estimate, whose `code` is the exit code when the budget cannot fit."""
+
+    problems: dict[str, list[str]]
+    estimated: _Estimated
+    # What `discover` would refuse of the fleet as a whole.
+    refused: list[str] = dataclasses.field(default_factory=list)
+    # What the checks could not cover, such as the hosts' GPUs before the host image is there.
+    unchecked: str = ""
+
+
+def _host_checks(
+    args: argparse.Namespace, env: dict[str, str], model: str | None, action: str
+) -> _Checked:
+    """Check each host's Docker daemon and ports, and estimate the first-token budget, as
+    `plan` does and `run` repeats before its first stage. `model` is the workstation copy of
+    the model's configuration that `plan --model` names."""
     config: Mapping[str, Any] | None = None
     missing = "no first-token budget estimate: give --model with the model's config.json"
     estimated: _Estimated | None = None
     # On SSH hosts the estimate prices the GPUs and transport discover derives for a fleet that
     # leaves them out, which needs the hosts.
     derives = args.target == "ssh" and not feasibility.named(env)
-    if args.model is not None:
-        config = _workstation_config(args.model)
+    if model is not None:
+        config = _workstation_config(model)
         if not derives:
             # A copy on the workstation is judged before any host is reached.
-            estimated = _estimate(args, env, config, missing, _estimate_field)
+            estimated = _estimate(args, env, config, missing, _estimate_field, action=action)
             if estimated.code is not None:
-                return estimated.code
+                return _Checked({}, estimated)
     problems: dict[str, list[str]] = {}
     # What `discover` would refuse of the fleet as a whole.
     refused: list[str] = []
@@ -1085,13 +1272,41 @@ def _plan(args: argparse.Namespace, env: dict[str, str]) -> int:
                 f"container, or the layout discover derives: {inspected.unchecked}"
             )
     if estimated is None:
-        estimated = _estimate(args, priced, config, missing, _estimate_field, basis)
-        if estimated.code is not None:
-            return estimated.code
+        estimated = _estimate(args, priced, config, missing, _estimate_field, basis, action)
+    return _Checked(problems, estimated, refused, unchecked)
+
+
+def _host_problems(
+    problems: Mapping[str, Sequence[str]], action: str, refused: Sequence[str] = ()
+) -> int:
+    """Report each host's problems, and what `discover` would refuse of the fleet, as a failed
+    gate of `action`, and return its exit code."""
+    for name, found in problems.items():
+        for problem in found:
+            message = f"{name}: {problem}"
+            results.record_error("gate_failed", message, stage=action)
+            print(f"narwhal: deploy {action}: {message}", file=sys.stderr)
+    for message in refused:
+        results.record_error("gate_failed", message, stage=action)
+        print(f"narwhal: deploy {action}: {message}", file=sys.stderr)
+    results.set_status("failed_gate")
+    return 1
+
+
+def _plan(args: argparse.Namespace, env: dict[str, str]) -> int:
+    _check_trial(args)
+    inputs = _inputs(args, env)
+    if inputs is None:
+        return 2
+    checked = _host_checks(args, env, args.model, "plan")
+    problems, estimated = checked.problems, checked.estimated
+    refused, unchecked = checked.refused, checked.unchecked
+    if estimated.code is not None:
+        return estimated.code
     directory = args.run.resolve()
     deployment = _deployment(args, env, dry=True)
     result = deployment.runner().plan(inputs, until=_until(args), reuse_from=_reuse_from(args))
-    rows = _decisions(result.decisions)
+    rows = _decisions(result.decisions, _console(args))
     notes = [*estimated.notes, *_topology_notes(args, env), *result.notes]
     if unchecked:
         notes.append(unchecked)
@@ -1107,16 +1322,7 @@ def _plan(args: argparse.Namespace, env: dict[str, str]) -> int:
         }
     )
     if problems or refused:
-        for name, found in problems.items():
-            for problem in found:
-                message = f"{name}: {problem}"
-                results.record_error("gate_failed", message, stage="plan")
-                print(f"narwhal: deploy plan: {message}", file=sys.stderr)
-        for message in refused:
-            results.record_error("gate_failed", message, stage="plan")
-            print(f"narwhal: deploy plan: {message}", file=sys.stderr)
-        results.set_status("failed_gate")
-        return 1
+        return _host_problems(problems, "plan", refused)
     return 0
 
 
@@ -1139,8 +1345,26 @@ def _stage_failure(error: StageFailed) -> tuple[str, str, int]:
 def _topology_notes(args: argparse.Namespace, env: dict[str, str]) -> list[str]:
     """What the inventory leaves out that an operator should know before a run."""
     if args.target == "ssh":
-        return [stage_run.survival(env)]
+        exposed = [] if getattr(args, "fleet_written", None) else _exposure(env)
+        return [stage_run.survival(env), *exposed]
     return []
+
+
+def _exposure(env: Mapping[str, str]) -> list[str]:
+    """A note when the router's address in the fleet file is a public one. A first run has
+    already warned of it where it wrote the file."""
+    try:
+        address = ipaddress.ip_address(urlsplit(env.get("NARWHAL_ROUTER_URL", "")).hostname or "")
+    except ValueError:
+        return []
+    if not address.is_global:
+        return []
+    return [
+        f"spec.ssh.router.url serves on {address}, a public address: unless a firewall closes "
+        "it, anyone on the internet reaches the router, and the engines and sidecars that "
+        "discover places on the same interface. Set it to an address of another interface to "
+        "serve there"
+    ]
 
 
 def _reuse_from(args: argparse.Namespace) -> Path | None:
@@ -1178,16 +1402,136 @@ def _publish(deployment: Any) -> None:
         print(f"narwhal: deploy run: warning: {warning}", file=sys.stderr)
 
 
+def _console(args: argparse.Namespace) -> Any:
+    """The console that shows an SSH deployment's command in a terminal, or None where its
+    plain lines belong: see `progress.terminal`."""
+    return progress.terminal(results.json_mode()) if args.target == "ssh" else None
+
+
+def _invocation(action: str) -> str:
+    """The command line that runs this command again."""
+    if sys.argv[1:2] == ["deploy"]:
+        return shlex.join(["narwhal", *sys.argv[1:]])
+    return f"narwhal deploy {action}"
+
+
+def _scope(args: argparse.Namespace) -> str:
+    """The options that point another command at this run, where they are not the defaults."""
+    scope = ""
+    if args.fleet is not None and Path(args.fleet) != Path(deploy_init.FLEET_FILE):
+        scope += " --fleet " + shlex.quote(str(args.fleet))
+    try:
+        default = _default_run(args).resolve()
+    except ValueError:
+        default = None
+    if args.run.resolve() != default:
+        scope += " --run " + shlex.quote(str(args.run))
+    return scope
+
+
+_READY = re.compile(r"monitoring: (\w+) ready at (\S+)")
+
+
+def _served(
+    args: argparse.Namespace,
+    env: Mapping[str, str],
+    view: progress.View,
+    directory: Path,
+    ran: Sequence[str],
+    held: int,
+) -> None:
+    """Print the summary of a run that reached its last stage: where the fleet answers, its
+    SLO targets, what ran, and the commands that come next."""
+    name = env.get("NARWHAL_FLEET_NAME") or "The fleet"
+    until = _until(args)
+    last = until in (stage_run.LAST_STAGE, stage_run.TRIAL_STAGE)
+    balancer = env.get("NARWHAL_LOAD_BALANCER_URL", "")
+    facts = [
+        ("Load balancer" if balancer else "Router", balancer or env.get("NARWHAL_ROUTER_URL", ""))
+    ]
+    facts += [(found[1][:1].upper() + found[1][1:], found[2]) for found in view.take(_READY)]
+    targets = deployment_status.slo(run_record.read(directory), directory)
+    if targets is not None:
+        facts.append(
+            ("SLO", f"ttft {targets['ttft_s']}s, tpot {targets['tpot_s']}s, {targets['origin']}")
+        )
+    took = progress.clock(view.now() - view.began)
+    facts.append(("Ran", f"{progress.counted(len(ran), 'stage instance')} in {took}; {held} held"))
+    facts.append(("Run", str(directory)))
+    scope = _scope(args)
+    commands = [f"narwhal deploy status{scope}", f"narwhal fleet status{scope}"]
+    if last:
+        commands.append(f"narwhal deploy tunnel{scope} --forward 19090:9090 --forward 13000:3000")
+    title = f"{name} is serving" if last else f"{name} reached {until}"
+    view.succeeded(title, [fact for fact in facts if fact[1]], commands)
+
+
+def _heading(args: argparse.Namespace, env: Mapping[str, str]) -> progress.Heading:
+    """What heads a run's live view: the fleet, its release, its hosts and engines, the model
+    and where the fleet will answer, as the fleet file gives them."""
+    hosts = discovery.derive_hosts(dict(env))
+    engines = sum(role.startswith("engine-") for host in hosts for role in host.roles)
+    chips = [progress.counted(engines, "engine")]
+    if len(hosts) > 1:
+        chips.append(progress.counted(len(hosts), "host"))
+    if transport := env.get("NARWHAL_TRANSFER_TRANSPORT"):
+        chips.append(transport)
+    model = env.get("NARWHAL_ENGINE_MODEL_NAME", "")
+    context = env.get("NARWHAL_CONTEXT_LENGTH", "")
+    release = getattr(getattr(args, "release_loaded", None), "version", "")
+    return progress.Heading(
+        fleet=env.get("NARWHAL_FLEET_NAME", ""),
+        release=f"release {release}" if release else "",
+        hosts=", ".join(host.id for host in hosts),
+        chips=chips,
+        lines=[
+            " · ".join(part for part in (model, f"context {context}" if context else "") if part)
+        ],
+        address=env.get("NARWHAL_LOAD_BALANCER_URL") or env.get("NARWHAL_ROUTER_URL", ""),
+    )
+
+
 def _run(args: argparse.Namespace, env: dict[str, str]) -> int:
     _check_trial(args)
     inputs = _inputs(args, env)
     if inputs is None:
         return 2
+    # What a first run wrote goes with every result of the run.
+    wrote = getattr(args, "fleet_written", None)
+    first = {"fleet_written": wrote} if wrote else {}
     directory = args.run.resolve()
+    if args.target == "ssh":
+        # The checks of `plan`, so a run that skipped it stops here and not minutes in.
+        shown = _console(args)
+        with progress.working(shown, "Checking each host's Docker daemon and ports"):
+            checked = _host_checks(args, env, None, "run")
+        stops = bool(checked.estimated.code is not None or checked.problems or checked.refused)
+        if shown is not None and not stops:
+            names = [host.id for host in discovery.derive_hosts(env)]
+            notes = [*checked.estimated.notes, *filter(None, [checked.unchecked])]
+            progress.print_checked(shown, names, notes)
+        if stops:
+            results.set_data({"run": str(directory), "hosts": checked.problems, **first})
+            if checked.estimated.code is not None:
+                return checked.estimated.code
+            return _host_problems(checked.problems, "run", checked.refused)
     directory.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     results.add_artifact("run_record", directory / "run.json")
     target = TARGETS[args.target]
     deployment = _deployment(args, env)
+    view = None
+    if (console := _console(args)) is not None:
+        # In a terminal the run is one live table; the stages' lines become its findings.
+        name = env.get("NARWHAL_FLEET_NAME", "")
+        view = progress.View(
+            console,
+            title=f"narwhal deploy run{'  ' + name if name else ''}",
+            concurrency=deployment.concurrency,
+            hidden=(stage_run.GONE,),
+            heading=_heading(args, env),
+        )
+        deployment.reporter = view
+        deployment.announce = view.note
     runner = deployment.runner()
     for note in _topology_notes(args, env):
         print(f"Note: {note}")
@@ -1200,7 +1544,8 @@ def _run(args: argparse.Namespace, env: dict[str, str]) -> int:
         return {"stale_lock": dict(found)}
 
     try:
-        result = runner.run(inputs, until=_until(args), reuse_from=_reuse_from(args))
+        with view.shown() if view is not None else nullcontext():
+            result = runner.run(inputs, until=_until(args), reuse_from=_reuse_from(args))
     except StageFailed as error:
         failure = error.record["failure"]
         recovery = target.recovery_url(failure["recovery"])
@@ -1210,7 +1555,7 @@ def _run(args: argparse.Namespace, env: dict[str, str]) -> int:
             failed["also_failed"] = list(error.others)
         if error.key == stage_run.TRIAL_STAGE and (found := _trial_result(directory)):
             failed["trial"] = found
-        results.set_data({**failed, **stale(error.stale_lock)})
+        results.set_data({**failed, **stale(error.stale_lock), **first})
         results.record_error(
             code,
             failure["message"],
@@ -1218,23 +1563,48 @@ def _run(args: argparse.Namespace, env: dict[str, str]) -> int:
             context={**failure["context"], "recovery": recovery, "status": error.record["status"]},
         )
         results.set_status(status)
-        print(
-            f"narwhal: deploy run: {error.key} {error.record['status']}: {failure['message']}",
-            file=sys.stderr,
-        )
-        print(f"Recovery: {recovery}", file=sys.stderr)
-        print(f"Evidence: {directory / error.record['directory']}", file=sys.stderr)
-        if error.others:
-            print(f"Also failed: {', '.join(error.others)}", file=sys.stderr)
+        evidence = directory / error.record["directory"]
+        if view is not None:
+            cause, _, log = failure["message"].partition("; inspect ")
+            view.failed(
+                progress.Failure(
+                    error.key,
+                    error.record["status"],
+                    cause,
+                    log or str(failure["context"].get("log", "")),
+                    str(evidence),
+                    recovery,
+                    error.others,
+                    _invocation("run"),
+                )
+            )
+        if view is None or not sys.stderr.isatty():
+            # Standard error sent elsewhere keeps the failure, as it does outside a terminal.
+            print(
+                f"narwhal: deploy run: {error.key} {error.record['status']}: {failure['message']}",
+                file=sys.stderr,
+            )
+            print(f"Recovery: {recovery}", file=sys.stderr)
+            print(f"Evidence: {evidence}", file=sys.stderr)
+            if error.others:
+                print(f"Also failed: {', '.join(error.others)}", file=sys.stderr)
         _publish(deployment)
         return exit_code
     except RunCancelled as error:
         results.set_data(
-            {"run": str(directory), "cancelled_stage": error.key, **stale(error.stale_lock)}
+            {
+                "run": str(directory),
+                "cancelled_stage": error.key,
+                **stale(error.stale_lock),
+                **first,
+            }
         )
         results.record_error("stage_cancelled", str(error), stage=error.key)
         results.set_status("interrupted")
-        print(f"narwhal: deploy run: {error}", file=sys.stderr)
+        if view is not None:
+            view.interrupted(f"Interrupted: {error}", _invocation("run"))
+        if view is None or not sys.stderr.isatty():
+            print(f"narwhal: deploy run: {error}", file=sys.stderr)
         # The routers show the cancelled stage; a second interrupt skips the upload.
         try:
             _publish(deployment)
@@ -1252,18 +1622,25 @@ def _run(args: argparse.Namespace, env: dict[str, str]) -> int:
         if decision.reuse is not None:
             row, line = _reuse(decision.reuse)
             data.setdefault("reuse", {})[decision.key] = row
-            print(f"{decision.key}: {line}")
+            if view is None:
+                print(f"{decision.key}: {line}")
+            else:
+                view.note(f"{decision.key}: {line}")
     if _until(args) == stage_run.TRIAL_STAGE and (found := _trial_result(directory)):
         data["trial"] = found
-    results.set_data({**data, **stale(result.stale_lock)})
-    print(f"Run {result.run_id} reached {_until(args)}; {len(ran)} stage instances ran.")
+    results.set_data({**data, **stale(result.stale_lock), **first})
+    if view is None:
+        print(f"Run {result.run_id} reached {_until(args)}; {len(ran)} stage instances ran.")
+    else:
+        _served(args, env, view, directory, ran, len(result.decisions) - len(ran))
     return 0
 
 
 def _stage_rows(
-    record: Mapping[str, Any], directory: Path, target: Any
+    record: Mapping[str, Any], directory: Path, target: Any, quiet: bool = False
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Print each stage of the run record; return every row and those of stopped stages."""
+    """Print each stage of the run record, unless `quiet`; return every row and those of
+    stopped stages."""
     rows = []
     stopped = []
     for name, entry in record["stages"].items():
@@ -1286,7 +1663,8 @@ def _stage_rows(
             line += f"\n  {row['failure']}\n  Recovery: {row['recovery']}"
         if entry["status"] in (run_record.FAILED, run_record.TIMEOUT):
             stopped.append(row)
-        print(line)
+        if not quiet:
+            print(line)
         rows.append(row)
     return rows, stopped
 
@@ -1300,9 +1678,10 @@ def _slo_row(record: Mapping[str, Any], directory: Path) -> dict[str, Any] | Non
     return targets
 
 
-def _live_rows(checks: Any) -> list[dict[str, Any]]:
+def _live_rows(checks: Any, quiet: bool = False) -> list[dict[str, Any]]:
     for check in checks:
-        print(f"{check.key}: {check.state}{': ' + check.detail if check.detail else ''}")
+        if not quiet:
+            print(f"{check.key}: {check.state}{': ' + check.detail if check.detail else ''}")
     return [vars(check) for check in checks]
 
 
@@ -1329,18 +1708,45 @@ def _status(args: argparse.Namespace, env: dict[str, str]) -> int:
     directory = args.run.resolve()
     locked = False
     target = TARGETS[args.target]
+    console = _console(args)
+    # In a terminal, what the live checks say follows the tables.
+    said: list[str] = []
+    deployment = target.Deployment(directory, env)
+    checking = None
+    if console is not None:
+        deployment.announce = said.append
+        checking = progress.Checking(console)
+        if (directory / run_record.RECORD).exists():
+            # The record is on the workstation, so its stages show at once; the checks of
+            # what runs on the hosts follow as each one answers.
+            first, _ = _stage_rows(run_record.read(directory), directory, target, quiet=True)
+            progress.print_status(console, list(DEPLOY_GRAPH.stages.values()), first)
+
+    def inspect(found: Any, refresh: bool) -> Any:
+        if checking is None:
+            return found.runner().inspect(refresh=refresh)
+        with checking.shown():
+            return found.runner().inspect(refresh=refresh, watcher=checking)
+
     try:
-        record, checks = target.Deployment(directory, env).runner().inspect(refresh=True)
+        record, checks = inspect(deployment, True)
     except RunLocked as error:
         # Another runner holds the run: read it, and check each process without its
         # functional check, recording nothing.
         locked = True
         print(f"{error}; reporting without recording restarts", file=sys.stderr)
         deployment = target.Deployment(directory, env, dry=True)
-        record, checks = deployment.runner().inspect(refresh=False)
-    rows, stopped = _stage_rows(record, directory, target)
+        if console is not None:
+            deployment.announce = said.append
+        record, checks = inspect(deployment, False)
+    rows, stopped = _stage_rows(record, directory, target, quiet=console is not None)
+    live = _live_rows(checks, quiet=console is not None)
+    if checking is not None:
+        checking.finish(live, ("holds", "restarted and checked"))
     slo = _slo_row(record, directory)
-    live = _live_rows(checks)
+    if console is not None:
+        for line in said:
+            console.print(line, style="dim", soft_wrap=True, markup=False)
     results.set_data(
         {
             "run": str(directory),
@@ -1363,7 +1769,17 @@ def _status(args: argparse.Namespace, env: dict[str, str]) -> int:
 
 def _down(args: argparse.Namespace, env: dict[str, str]) -> int:
     directory = args.run.resolve()
-    stopped = TARGETS[args.target].Deployment(directory, env).down()
+    deployment = TARGETS[args.target].Deployment(directory, env)
+    if (console := _console(args)) is not None:
+        # In a terminal: a status line while it stops them, then a line for each host.
+        deployment.reporter = stopping = progress.Stopping(console)
+        with stopping.shown():
+            stopped = deployment.down()
+        for line in progress.stopped_lines(stopped) or ["Nothing of this run was running"]:
+            console.print(line, soft_wrap=True, markup=False)
+        results.set_data({"run": str(directory), "processes": stopped})
+        return 0
+    stopped = deployment.down()
     for process in stopped:
         state = "stopped" if process["stopped"] else "not running"
         if process.get("host_left"):
@@ -1418,6 +1834,7 @@ def _local_init(args: argparse.Namespace, directory: Path) -> int:
             "hosts",
             "known_hosts",
             "jump",
+            "gpus_per_engine",
             "engine_key",
             "backend",
             "transport",
@@ -2175,7 +2592,11 @@ def _check_options(args: argparse.Namespace) -> None:
         if not args.fleet.exists():
             where = "on SSH hosts, " if args.target == "ssh" else ""
             write = (
-                "write it with narwhal deploy init"
+                (
+                    "give run --hosts, --known-hosts and --model to write it"
+                    if args.action == "run"
+                    else "write it with narwhal deploy init"
+                )
                 if args.target == "ssh"
                 else "copy deploy/layouts/kubernetes/fleet.yaml there"
             )
@@ -2317,6 +2738,8 @@ def _environment(args: argparse.Namespace, environ: Mapping[str, str]) -> dict[s
 
 
 def _dispatch(args: argparse.Namespace, environ: Mapping[str, str]) -> int:
+    if args.action == "run" and (code := _first_run(args)) is not None:
+        return code
     if args.action in STAGE_COMMANDS:
         try:
             _check_options(args)

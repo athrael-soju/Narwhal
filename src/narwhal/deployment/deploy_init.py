@@ -12,6 +12,7 @@ init: the controller derives its nodes, defaults its images and generates its Se
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import re
@@ -23,6 +24,7 @@ from itertools import pairwise
 from pathlib import Path, PurePosixPath
 from secrets import token_hex
 from typing import Any
+from urllib.parse import urlsplit
 
 import narwhal
 
@@ -93,6 +95,12 @@ class Written:
     values: list[Value]
     notes: list[str]
     next_steps: list[str]
+    # The fleet in a few labelled lines, for a terminal: hosts, engines, model and router.
+    facts: list[tuple[str, str]] = field(default_factory=list)
+    # The notes that `facts` already state.
+    covered: list[str] = field(default_factory=list)
+    # What the operator should act on before deploying, such as a router on a public address.
+    warnings: list[str] = field(default_factory=list)
 
     def data(self) -> dict[str, Any]:
         return {
@@ -100,7 +108,7 @@ class Written:
             "out": str(self.out),
             "secrets": {"file": str(self.secrets), "names": self.secret_names},
             "values": [value.row() for value in self.values],
-            "notes": self.notes,
+            "notes": [*self.notes, *(f"warning: {warning}" for warning in self.warnings)],
             "next": self.next_steps,
         }
 
@@ -258,10 +266,13 @@ def inspect_hosts(
     model_dir: str | None,
     logs: Path,
     release: Release,
+    step: Callable[[str], None] = lambda _: None,
 ) -> dict[str, Inspected]:
     """Pull the release's host image on each host, then inspect the host from it, and hash the
-    checkpoint at `model_dir` where the host holds its config.json. By host ID."""
+    checkpoint at `model_dir` where the host holds its config.json. By host ID. `step` hears
+    what is under way."""
     ssh = SSH(env, logs)
+    names = ", ".join(host.id for host in hosts)
     wanted = {release_manifest.HOST: release.manifest.images[release_manifest.HOST]}
 
     def prepare(host: Host) -> tuple[str, str]:
@@ -275,6 +286,7 @@ def inspect_hosts(
             raise ValueError(f"{host.id}: the host reported no home directory")
         return found[release_manifest.HOST], home
 
+    step(f"Pulling the release's host image on {names}")
     prepared = {host.id: found for host, found in parallel(ssh, prepare, list(hosts), 6)}
     paths = (model_dir,) if model_dir else ()
     shell = remote.ImageShell(
@@ -293,6 +305,7 @@ def inspect_hosts(
         )
         manifest = None
         if model_dir and found.get("model") is not None:
+            step(f"Hashing the checkpoint at {model_dir} on {names}")
             manifest = json.loads(
                 shell.run(
                     host,
@@ -305,6 +318,7 @@ def inspect_hosts(
             )
         return Inspected(found, prepared[host.id][1], manifest)
 
+    step(f"Inspecting {names}: GPUs, interfaces and the checkpoint")
     return {host.id: found for host, found in parallel(shell, probe, list(hosts), 6)}
 
 
@@ -329,6 +343,11 @@ class Derivation:
     homes: list[str] = field(default_factory=list)
     # Why the engines use `transport`: --transport, or the rule discover derives it by.
     transport_source: str = ""
+    # The option that placed the engines, when the fleet names each one in spec.engines.nodes
+    # in place of the engines discover derives.
+    placed: str = ""
+    # The note that says where the engines run and how they send KV.
+    layout_note: str = ""
     release: Release | None = None
     # The checkpoint's tree digest and where it came from, and for a hf:// source the commit.
     tree: str = ""
@@ -366,22 +385,37 @@ def _derive(
     notes: list[str],
     transport: str | None = None,
     lacking: Callable[[Machine], str] = topology.no_hca,
+    gpus_per_engine: int | None = None,
 ) -> Derivation:
     """The layout `discover` derives from `machines`, and the context the transport allows:
     `transport` from --transport, else the one discover derives, as `lacking` says which
-    machine cannot send KV over ucx_rdma."""
-    engines, why = layout(machines, node_loss=False)
+    machine cannot send KV over ucx_rdma. With `gpus_per_engine`, from --gpus-per-engine, the
+    engines are placed so that each takes that many GPUs, and the fleet names each one."""
+    if gpus_per_engine is None:
+        engines, why = layout(machines, node_loss=False)
+    else:
+        try:
+            engines, why = topology.layout_by_gpus(machines, gpus_per_engine)
+        except ValueError as error:
+            raise ValueError(f"--gpus-per-engine {gpus_per_engine}: {error}") from None
     reason = "--transport"
     if transport is None:
         transport, reason = topology.transport({}, machines, engines, lacking=lacking)
     context, source = context_length(config, config_source, transport)
     derived = Derivation(machines, engines, why, transport, context, source, backend, model, notes)
     derived.transport_source = reason
-    derived.notes.append(
-        f"discover derives the engines from the hosts: {why}; "
-        f"they send KV over {transport}: {reason}. Set spec.engines.nodes, or a "
-        "NARWHAL_NODE_<n>_ launch entry, only to override a derived value"
-    )
+    if gpus_per_engine is None:
+        derived.layout_note = (
+            f"discover derives the engines from the hosts: {why}; "
+            f"they send KV over {transport}: {reason}. Set spec.engines.nodes, or a "
+            "NARWHAL_NODE_<n>_ launch entry, only to override a derived value"
+        )
+    else:
+        derived.placed = f"--gpus-per-engine {gpus_per_engine}"
+        derived.layout_note = (
+            f"spec.engines.nodes places {why}; they send KV over {transport}: {reason}"
+        )
+    derived.notes.append(derived.layout_note)
     return derived
 
 
@@ -450,10 +484,13 @@ def derive_ssh(
     transport: str | None = None,
     model_token: str | None = None,
     cache: Path = Path(model_fetch.DEFAULT_CACHE),
+    gpus_per_engine: int | None = None,
+    step: Callable[[str], None] = lambda _: None,
 ) -> Derivation:
     """Derive a fleet from the SSH hosts, reached through the known-hosts file and the optional
     jump host, as the stages reach them, and inspected from the release's host image.
-    `transport`, from --transport, replaces the one discover derives from the hosts' HCAs."""
+    `transport`, from --transport, replaces the one discover derives from the hosts' HCAs, and
+    `gpus_per_engine`, from --gpus-per-engine, the engines discover derives from the hosts."""
     destinations = _split(hosts)
     if not destinations:
         raise ValueError("--hosts: name each engine host's SSH destination, such as deploy@host-a")
@@ -463,7 +500,7 @@ def derive_ssh(
         probe_env["NARWHAL_SSH_JUMP"] = jump
     probe_env.update({f"NARWHAL_NODE_{n}_SSH": d for n, d in enumerate(destinations, start=1)})
     inventory = discovery.derive_hosts(probe_env)
-    found = inspect_hosts(probe_env, inventory, model.directory, logs, release)
+    found = inspect_hosts(probe_env, inventory, model.directory, logs, release, step)
     every = inventory
     # A host with no GPU runs no engine; one whose GPUs the probe failed to read is refused.
     inventory = [host for host in every if not topology.without_gpus(found[host.id].observed)]
@@ -501,6 +538,7 @@ def derive_ssh(
         tree = _same_tree(inventory, found, model.directory)
         tree_source = f"the checkpoint at {model.directory}, the same on every engine host"
     else:
+        step(f"Fetching {model.fetch}")
         tree, revision, config = fetch_model(model, model_token, cache)
         source = f"config.json of the tree fetched from {model.fetch}"
         tree_source = (
@@ -516,6 +554,7 @@ def derive_ssh(
         backend=backend,
         notes=notes,
         transport=transport,
+        gpus_per_engine=gpus_per_engine,
     )
     if derived.transport != RDMA:
         for machine, host in zip(machines, inventory, strict=True):
@@ -676,6 +715,17 @@ def fleet_spec(derived: Derivation) -> _Tree:
                 ("engines", "model", "fetch", "revision"),
                 derived.revision,
                 "the commit main named when init fetched the tree; a branch can move",
+            )
+    if derived.placed:
+        # Each engine by name, in role order, in place of the engines discover derives.
+        for index, engine in enumerate(derived.engines):
+            host = derived.machines[engine.machine]
+            share = len(engine.gpu_ids)
+            tree.put(
+                ("engines", "nodes", index, "node"),
+                host.name,
+                f"{derived.placed}: engine-{engine.n} takes {share} of the "
+                f"{len(host.gpus)} GPUs of {host.label}",
             )
     if derived.backend:
         tree.launch("NARWHAL_ENGINE_BACKEND", derived.backend, "NARWHAL_ENGINE_BACKEND")
@@ -964,10 +1014,13 @@ def ssh_init(
     model_token_env: str | None = None,
     name: str | None = None,
     router_pair: bool = False,
+    gpus_per_engine: int | None = None,
     fetcher: Callable[[str], bytes] = release_manifest.fetch,
+    step: Callable[[str], None] = lambda _: None,
 ) -> Written:
     """Derive a fleet from the SSH hosts and write it at `out`, with `spec.ssh`, and the
-    secrets file beside it, both at mode 0600. The fleet holds every value plan needs."""
+    secrets file beside it, both at mode 0600. The fleet holds every value plan needs. `step`
+    hears what is under way, for a terminal that shows it."""
     secrets_file = secrets_path(out)
     _check_out(out, secrets_file)
     if name is not None and not FLEET_LABEL.fullmatch(name):
@@ -988,6 +1041,7 @@ def ssh_init(
         token = os.environ.get(model_token_env)
         if not token:
             raise ValueError(f"--model-token-env {model_token_env} is unset or empty")
+    step("Reading the release manifest")
     resolved = resolve_release(release, release_file, fetcher=fetcher)
     logs = Path("runs") / f"init-{uuid.uuid4().hex}"
     derived = derive_ssh(
@@ -1000,6 +1054,8 @@ def ssh_init(
         backend=backend,
         transport=transport,
         model_token=token,
+        gpus_per_engine=gpus_per_engine,
+        step=step,
     )
     derived.name = name or ""
     derived.router_pair = router_pair
@@ -1021,4 +1077,60 @@ def ssh_init(
     ]
     write_private(secrets_file, ssh_secrets_text(generated).encode())
     write_private(out, fleet_text(tree, "", header).encode())
-    return Written("ssh", out, secrets_file, sorted(generated), tree.values, derived.notes, [plan])
+    written = Written(
+        "ssh", out, secrets_file, sorted(generated), tree.values, derived.notes, [plan]
+    )
+    written.facts = _facts(derived, written)
+    written.covered = [derived.layout_note]
+    written.warnings = _exposure(derived, written)
+    return written
+
+
+def _valued(written: Written, name: str) -> str:
+    """The value `written` holds for the field `name`, or nothing."""
+    return next((str(value.value) for value in written.values if value.name == name), "")
+
+
+def _facts(derived: Derivation, written: Written) -> list[tuple[str, str]]:
+    """The fleet `written` holds in a few labelled lines: its hosts and their GPUs, the
+    engines and how they send KV, the model, the engine image, the router and the release."""
+    hosts = ", ".join(
+        f"{machine.name} ({len(machine.gpus)} {'GPU' if len(machine.gpus) == 1 else 'GPUs'})"
+        if engines
+        else f"{machine.name} (no GPU, no engine)"
+        for machine, _, engines in derived.hosts
+    )
+    router = derived.machines[derived.engines[0].machine].name
+    release = derived.release
+    facts = [
+        ("Hosts", hosts),
+        ("Engines", f"{derived.layout}; KV over {derived.transport}"),
+        ("Model", f"{derived.model.name}, context {derived.context} tokens"),
+        ("Engine image", _valued(written, "spec.engines.image").partition("@")[0]),
+        ("Router", f"{_valued(written, 'spec.ssh.router.url')} on {router}"),
+        ("Release", release.manifest.version if release is not None else ""),
+        (
+            "Secrets",
+            f"{written.secrets}, mode 0600: {', '.join(written.secret_names)}",
+        ),
+    ]
+    return [(label, value) for label, value in facts if value]
+
+
+def _exposure(derived: Derivation, written: Written) -> list[str]:
+    """A warning when the router's address is a public one, which init takes from the default
+    route of engine 1's host."""
+    url = _valued(written, "spec.ssh.router.url")
+    try:
+        address = ipaddress.ip_address(urlsplit(url).hostname or "")
+    except ValueError:
+        return []
+    if not address.is_global:
+        return []
+    host = derived.machines[derived.engines[0].machine].name
+    return [
+        f"the router will serve on {address}, a public address: it is the default route's on "
+        f"{host}, and discover gives the engines and sidecars the same interface. Unless a "
+        "firewall closes it, anyone on the internet reaches them. To serve on another "
+        "interface, set spec.ssh.router.url to an address of it before you deploy"
+    ]

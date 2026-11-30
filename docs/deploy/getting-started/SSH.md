@@ -21,6 +21,18 @@ ssh-keygen -lf ssh.known_hosts
 
 Compare each fingerprint with one from a source you trust, such as the provider console, before you go on. [Preparing the workstation](../Getting-Started.md#preparing-the-workstation) covers a jump host and a port other than 22.
 
+## Deploying in one command
+
+```bash
+narwhal deploy run --hosts deploy@<host-a>,deploy@<host-b> --known-hosts ssh.known_hosts --model /srv/models/<model> --engine-key
+```
+
+With no fleet file in the directory, `run` writes `narwhal-fleet.yaml` and its secrets file as `init` does below, checks each host as `plan` does, and runs every stage to a serving router with monitoring. A terminal shows the run as it goes, as [In a terminal](../../cli/Deploy.md#in-a-terminal) describes. Run `narwhal deploy run` again, with no options, to resume a run that stopped or to redeploy.
+
+Add `--gpus-per-engine 1` on a host with several GPUs to run one engine on each. Without it, `discover` places two engines on one host and one on each of several, each with an equal share of its host's GPUs.
+
+The sections below take the same steps one at a time, for when you want to read the fleet file or check the hosts before anything runs.
+
 ## Writing the fleet with init
 
 ```bash

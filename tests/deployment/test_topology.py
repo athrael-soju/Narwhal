@@ -58,6 +58,27 @@ def network(address: str, hcas: list[dict] | None = None) -> dict:
 
 
 class LayoutTests(unittest.TestCase):
+    def test_engines_that_take_a_number_of_gpus_fill_each_host(self):
+        engines, why = topology.layout_by_gpus([machine("a", 8)], 1)
+        self.assertEqual(
+            [(e.n, e.machine, e.gpu_ids) for e in engines][:2], [(1, 0, ("0",)), (2, 0, ("1",))]
+        )
+        self.assertEqual(len(engines), 8)
+        self.assertEqual(why, "8 engines, each with 1 GPU: 8 on node a")
+        engines, why = topology.layout_by_gpus([machine("a", 8), machine("b", 4)], 2)
+        # The first engine of every host before any second one.
+        self.assertEqual([e.machine for e in engines], [0, 1, 0, 1, 0, 0])
+        self.assertTrue(all(len(e.gpu_ids) == 2 for e in engines))
+        self.assertEqual(why, "6 engines, each with 2 GPUs: 4 on node a, 2 on node b")
+
+    def test_a_gpu_count_that_does_not_divide_a_hosts_gpus_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "node a has 8 GPUs, which 3 does not divide"):
+            topology.layout_by_gpus([machine("a", 8)], 3)
+        with self.assertRaisesRegex(ValueError, "leaves 1 engine on node a; a fleet needs 2"):
+            topology.layout_by_gpus([machine("a", 8)], 8)
+        with self.assertRaisesRegex(ValueError, "one GPU at least"):
+            topology.layout_by_gpus([machine("a", 8)], 0)
+
     """One rule lays out every inventory: the fewest engines on each machine that give the
     fleet two, and on Kubernetes that keep two through a node loss where the GPUs allow."""
 

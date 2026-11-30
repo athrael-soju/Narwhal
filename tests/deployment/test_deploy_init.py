@@ -14,7 +14,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import Any, ClassVar
-from unittest.mock import patch
+from unittest.mock import PropertyMock, patch
 
 import yaml
 
@@ -401,7 +401,7 @@ class SshInitTests(unittest.TestCase):
         self.homes: dict[str, str] = {}
         self.fetched: list[tuple] = []
 
-        def inspect(env: dict, hosts: list[Host], model: str | None, logs: Path, found) -> dict:
+        def inspect(env: dict, hosts: list[Host], model: str | None, logs: Path, found, *_) -> dict:
             self.probed = (env, model, found)
             return {
                 item.id: deploy_init.Inspected(
@@ -488,6 +488,74 @@ class SshInitTests(unittest.TestCase):
                 self.assertEqual(code, 0, (result, self.stderr.getvalue()))
                 out.unlink()
                 (self.root / "fleet-secrets.yaml").unlink()
+
+    def test_gpus_per_engine_names_each_engine_and_refuses_a_number_that_does_not_divide(self):
+        observed = host("10.0.0.1", "192.0.2.10", model=self.config)
+        observed["gpus"] = [
+            {"id": str(i), "name": "test GPU", "device": f"/dev/nvidia{i}"} for i in range(4)
+        ]
+        out, document, stdout = self.layout({"deploy@h1": observed}, "--gpus-per-engine", "1")
+        self.assertEqual(document["spec"]["engines"]["nodes"], [{"node": "node-1"}] * 4)
+        self.assertIn("spec.engines.nodes places 4 engines, each with 1 GPU: 4 on node-1", stdout)
+        self.assertIn("engine-3 takes 1 of the 4 GPUs of node-1", out.read_text())
+        code, result = self.deploy("plan", "--fleet", str(out))
+        self.assertEqual(code, 0, (result, self.stderr.getvalue()))
+        out.unlink()
+        (self.root / "fleet-secrets.yaml").unlink()
+        code, _, err = self.init(
+            "--hosts", "deploy@h1", "--out", str(out), "--model", "/models/checkpoint",
+            "--gpus-per-engine", "3",
+        )  # fmt: skip
+        self.assertEqual(code, 2)
+        self.assertIn("--gpus-per-engine 3: node-1 has 4 GPUs, which 3 does not divide", err)
+        self.assertFalse(out.exists())
+
+    def test_a_router_on_a_public_address_is_warned_of(self):
+        observations = {"deploy@h1": host("10.0.0.1", "192.0.2.10", model=self.config)}
+        out, _, _ = self.layout(observations)
+        out.unlink()
+        (self.root / "fleet-secrets.yaml").unlink()
+        self.observations = observations
+        # The documentation addresses the tests use are not public ones.
+        public = PropertyMock(return_value=True)
+        with patch.object(deploy_init.ipaddress.IPv4Address, "is_global", public):
+            code, _, err = self.init(
+                "--hosts", "deploy@h1", "--out", str(out), "--model", "/models/checkpoint"
+            )
+        self.assertEqual(code, 0, err)
+        self.assertIn("warning: the router will serve on 192.0.2.10, a public address", err)
+        self.assertIn("set spec.ssh.router.url to an address of it before you deploy", err)
+
+    def first_run(self, *args: str) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = fleet_files.main(["deploy", "run", "--run", str(self.run), *args])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_run_writes_the_fleet_of_a_first_run_and_refuses_its_options_with_one(self):
+        self.observations = {"deploy@h1": host("10.0.0.1", "192.0.2.10", model=self.config)}
+        fleet = self.root / "first" / deploy_init.FLEET_FILE
+        fleet.parent.mkdir()
+        options = ("--fleet", str(fleet), "--hosts", "deploy@h1", "--known-hosts", self.known)
+        # Without the model, nothing is written.
+        code, _, err = self.first_run(*options)
+        self.assertEqual(code, 2)
+        self.assertIn("--model: name the checkpoint directory", err)
+        self.assertFalse(fleet.exists())
+        code, out, err = self.first_run(
+            *options, "--model", "/models/checkpoint", "--until", "access"
+        )
+        self.assertEqual(code, 0, err)
+        self.assertTrue(fleet.is_file())
+        self.assertTrue((fleet.parent / "narwhal-fleet-secrets.yaml").is_file())
+        self.assertIn(f"Wrote {fleet}:", out)
+        self.assertIn("reached access", out)
+        # With the file there, run deploys it and takes none of init's options.
+        code, _, err = self.first_run(*options, "--model", "/models/checkpoint")
+        self.assertEqual(code, 2)
+        self.assertIn(
+            f"--hosts, --known-hosts, --model: {fleet} exists, and run deploys it as written", err
+        )
 
     def test_the_fleet_name_says_whether_it_came_from_name(self):
         observations = {"deploy@h1": host("10.0.0.1", "192.0.2.10", model=self.config)}

@@ -550,6 +550,45 @@ def layout(machines: Sequence[Machine], *, node_loss: bool) -> tuple[list[Engine
     return engines, why
 
 
+def layout_by_gpus(machines: Sequence[Machine], per_engine: int) -> tuple[list[Engine], str]:
+    """The engines on `machines` when each takes `per_engine` GPUs, and why: every machine runs
+    as many engines as its GPUs hold, the first engine of every machine before any second one.
+    Raises `ValueError` when `per_engine` does not divide a machine's GPUs, since the engines
+    of a machine share its GPUs equally, or when the fleet would hold fewer than
+    SERVING_ENGINES engines."""
+    if per_engine < 1:
+        raise ValueError("an engine takes one GPU at least")
+    uneven = [
+        f"{machine.label} has {len(machine.gpus)} {'GPU' if len(machine.gpus) == 1 else 'GPUs'}"
+        for machine in machines
+        if not machine.gpus or len(machine.gpus) % per_engine
+    ]
+    if uneven:
+        raise ValueError(
+            f"{'; '.join(uneven)}, which {per_engine} does not divide: the engines of a host "
+            "share its GPUs equally"
+        )
+    counts = [len(machine.gpus) // per_engine for machine in machines]
+    if sum(counts) < SERVING_ENGINES:
+        raise ValueError(
+            f"{per_engine} GPUs for each engine leaves {sum(counts)} engine on "
+            f"{', '.join(machine.label for machine in machines)}; a fleet needs "
+            f"{SERVING_ENGINES}, one to prefill and one to decode"
+        )
+    places = [
+        index for slot in range(max(counts)) for index, count in enumerate(counts) if slot < count
+    ]
+    engines = assign(machines, places)
+    held = ", ".join(
+        f"{count} on {machine.label}" for machine, count in zip(machines, counts, strict=True)
+    )
+    why = (
+        f"{len(engines)} engines, each with {per_engine} "
+        f"{'GPU' if per_engine == 1 else 'GPUs'}: {held}"
+    )
+    return engines, why
+
+
 def default_ports(n: int) -> dict[str, str]:
     """The ports engine `n` takes where no field sets them, by variable name."""
     low = UCX_BASE + UCX_SPAN * (n - 1)

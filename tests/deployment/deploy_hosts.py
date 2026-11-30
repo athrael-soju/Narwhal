@@ -1205,7 +1205,7 @@ class _Units(Supervisor[DockerContainer]):
     def check(self, recorded: DockerContainer) -> Observation[DockerContainer]:
         unit = self._key(recorded)
         if unit not in self.fleet.units:
-            return Observation("stopped", f"no container {recorded.container} exists")
+            return Observation("stopped", f"no container {recorded.container} exists", gone=True)
         container_id, started_at, _ = self.fleet.units[unit]
         if container_id != recorded.container_id:
             return Observation("mismatch", "another start")
