@@ -12,8 +12,9 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 
-from narwhal.contracts import CONTRACTS, HANDOFF
+from narwhal.contracts import CONTRACTS, HANDOFF, METRICS
 from narwhal.deployment import balancer, remote, role_env
+from narwhal.profiling.probe.sweep import DECODE_REPEATS
 from narwhal.serving import app as serving_app
 from narwhal.serving.control_token import ROUTER_TOKEN_ENV
 from tests import CONTROL_HEADERS
@@ -220,6 +221,15 @@ class DeployRouteDocsTests(unittest.TestCase):
         anchor = "03-Restart-Engines.md#on-a-fleet-that-narwhal-deploy-runs"
         self.assertIn(anchor, page("troubleshoot/01-Engine-Recovery.md"))
         self.assertIn("narwhal deploy run", page("troubleshoot/02-Router-Recovery.md"))
+
+    def test_the_upgrade_page_states_the_contracts_that_change_from_0_13(self):
+        text = page("operate/04-Upgrade-and-Validate.md")
+        upgrade = text.split("## Upgrading from 0.13.0\n", 1)[1].split("\n## ", 1)[0]
+        self.assertIn(f"`narwhal.metrics` 3 to {CONTRACTS[METRICS].current}", upgrade)
+        self.assertIn("`narwhal_slo_seconds` carries an `origin` label", upgrade)
+        self.assertIn(f"`narwhal-profile --decode-repeats` defaults to {DECODE_REPEATS}", upgrade)
+        self.assertIn("answers `/health` with HTTP 503", upgrade)
+        self.assertIn("status_code = 503", inspect.getsource(serving_app))
 
     def test_the_upgrade_page_gives_exit_status_4_to_deploy_host_scripts(self):
         text = page("operate/04-Upgrade-and-Validate.md")
