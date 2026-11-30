@@ -3,9 +3,7 @@
 copies the controller's evidence into the workstation's run directory.
 
 The fleet is the only thing the workstation writes. `prepare` sets the file's `spec.until` and
-keeps the rest as written, `spec.ssh` included, which the controller ignores. `build` turns
-the variables of an `.env` into a spec, the inverse of `fleet_resource.spec_env`, for
-`narwhal deploy convert-env`.
+keeps the rest as written, `spec.ssh` included, which the controller ignores.
 `Session.apply` applies the fleet server-side as the field manager `narwhal-cli`, never
 forcing a conflict. A fleet whose `spec` another manager owns, such as Helm, Argo CD or Flux,
 is followed and never written, so the workstation never takes a field from a GitOps tool.
@@ -57,50 +55,36 @@ from narwhal.runtime.kubernetes_api import (
     LogTooLarge,
 )
 
-from ..serving.control_token import ROUTER_TOKEN_ENV
 from . import (
-    discovery,
-    fabric,
     fleet_resource,
     kubernetes_export,
     kubernetes_fleet,
-    placeholders,
     release_manifest,
     run_record,
 )
 from . import kubernetes_target as target
-from .deploy import CALIBRATION, MARGIN, PROFILE, SLO, InputError
+from .deploy import InputError
 from .fleet_resource import (
     API_VERSION,
     CLI_MANAGER,
-    CONTROL_TOKEN_SECRET_ENV,
     FABRIC_IMAGE_ENV,
-    HAPROXY_ENV,
     HAPROXY_IMAGE_ENV,
     KIND,
-    LAUNCH_REFUSED,
-    MODEL_MOUNT,
     NAME,
     READY,
     REQUESTED_AT,
-    ROUTERS_ENV,
     STAGES,
     STALLED,
     STOPPED,
-    TIMEOUT_ENV,
     VolumePolicy,
     stage_condition,
-    stage_timeout_env,
 )
 from .kubernetes_graph import KUBERNETES_GRAPH
 from .kubernetes_target import FLEET, Cluster, KubectlCluster, KubernetesDeployment
 from .launch_engine.kubernetes import (
-    API_KEY_SECRET_ENV,
     MODEL_VOLUME_SOURCES,
     SIDECAR_IMAGE_ENV,
-    api_key_secret,
 )
-from .launch_engine.plan import API_KEY_ENV
 from .runner import Decision, check_directory
 
 # The workstation's own files in the run directory, which no export writes.
@@ -327,276 +311,8 @@ class Built:
     dropped: tuple[str, ...] = ()
 
 
-def _put(block: dict[str, Any], key: str, value: Any) -> None:
-    if value not in (None, "", [], {}):
-        block[key] = value
-
-
-def _number(env: Mapping[str, str], name: str, problems: list[str]) -> int | None:
-    value = env.get(name, "")
-    if not value:
-        return None
-    if not re.fullmatch(r"[0-9]{1,9}", value):
-        problems.append(f"{name} must be a whole number, not {value!r}")
-        return None
-    return int(value)
-
-
-def _numbers(env: Mapping[str, str], name: str, problems: list[str]) -> list[int] | None:
-    value = env.get(name, "")
-    if not value:
-        return None
-    items = [item.strip() for item in value.split(",")]
-    if not all(re.fullmatch(r"[0-9]{1,9}", item) for item in items):
-        problems.append(f"{name} must be whole numbers separated by commas, not {value!r}")
-        return None
-    return [int(item) for item in items]
-
-
-def _object(env: Mapping[str, str], name: str, problems: list[str]) -> dict | None:
-    value = env.get(name, "")
-    if not value:
-        return None
-    try:
-        found = json.loads(value)
-    except ValueError:
-        found = None
-    if not isinstance(found, dict):
-        problems.append(f"{name} must hold one JSON object")
-        return None
-    return found
-
-
-# The variables `build` reads as fields of the fleet, by exact name, and per engine.
-_FIELDS = (
-    HAPROXY_IMAGE_ENV,
-    FABRIC_IMAGE_ENV,
-    "NARWHAL_ENGINE_IMAGE",
-    "NARWHAL_ENGINE_MODEL_NAME",
-    "NARWHAL_MODEL_TREE_SHA256",
-    "NARWHAL_MODEL_PATH",
-    "NARWHAL_MODEL_SHA256",
-    *fleet_resource.FETCH_VARIABLES,
-    fleet_resource.MODEL_TOKEN_SECRET_ENV,
-    target.MODEL_VOLUME,
-    target.GPU_RESOURCE,
-    target.RDMA_RESOURCE,
-    target.RUNTIME_CLASS,
-    *(f"NARWHAL_{name}" for _, name in fleet_resource.PORT_FIELDS),
-    API_KEY_SECRET_ENV,
-    CONTROL_TOKEN_SECRET_ENV,
-    "NARWHAL_FABRIC_INTERFACE",
-    "NARWHAL_RDMA_GID_INDEX",
-    "NARWHAL_RDMA_ROCE_MODE",
-    *SLO,
-    MARGIN,
-    *PROFILE,
-    *CALIBRATION,
-    *(name for _, name, _ in fabric.WORKLOAD),
-    fabric.TEST_PORT,
-    ROUTERS_ENV,
-    HAPROXY_ENV,
-    TIMEOUT_ENV,
-)
-_PER_ENGINE = re.compile(
-    r"NARWHAL_NODE_[1-9][0-9]*_(KUBERNETES_NODE|FABRIC_INTERFACE|RDMA_GID_INDEX|RDMA_ROCE_MODE"
-    r"|URL|ATTESTATION_URL|ENGINE_PORT|ATTEST_PORT|KV_SIDE_CHANNEL_PORT|UCX_TCP_PORT_RANGE)"
-)
-# How the workstation reaches the cluster and where the export Jobs read: none is a field.
-_WORKSTATION = (target.NAMESPACE, target.CONTEXT, target.KUBECTL, target.STATE_CLAIM)
-# The fields every engine shares; a per-engine value that differs cannot be a fleet's.
-_SHARED = re.compile(
-    r"NARWHAL_NODE_[1-9][0-9]*_(ENGINE_IMAGE|ENGINE_MODEL_NAME|MODEL_TREE_SHA256|MODEL_PATH"
-    r"|MODEL_SHA256)"
-)
-
-
 # A fleet UID, as `metadata.uid` and `status.previousRuns` give it.
 _FLEET_UID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
-
-
-def build(env: Mapping[str, str], *, until: str | None = None) -> Built:
-    """The `NarwhalFleet` an `.env`'s deployment variables describe, the inverse of
-    `fleet_resource.spec_env`, which `narwhal deploy convert-env --target kubernetes` writes.
-
-    Every variable a field of the fleet holds becomes that field. Any other `NARWHAL_`
-    variable the Kubernetes target reads as an input becomes an `engines.launch` entry unless
-    the fleet refuses its name, as it refuses the names of credentials; a refused one is left
-    out and named in `dropped`. Raises `InputError` naming every missing or malformed input,
-    as `kubernetes_target.inputs()` finds them in the fleet the controller would read.
-    """
-    problems: list[str] = []
-    for check in (api_key_secret, target.control_token_secret, target.model_token_secret):
-        try:
-            check(env)
-        except ValueError as error:
-            problems.append(str(error))
-    if not target.DNS_LABEL.fullmatch(env.get(target.NAMESPACE, "")):
-        problems.append(f"set {target.NAMESPACE} to the namespace the fleet runs in")
-    if SIDECAR_IMAGE_ENV in env:
-        problems.append(
-            f"unset {SIDECAR_IMAGE_ENV}; the routers, gate Jobs and sidecars run the "
-            "controller's own image, the narwhal chart's images.narwhal"
-        )
-    if until is not None and until not in STAGES:
-        problems.append(f"--until {until}: the Kubernetes stage graph has no stage {until}")
-
-    images: dict[str, Any] = {}
-    for key, name in (
-        ("haproxy", HAPROXY_IMAGE_ENV),
-        ("host", FABRIC_IMAGE_ENV),
-    ):
-        _put(images, key, env.get(name))
-    model: dict[str, Any] = {}
-    _put(model, "name", env.get("NARWHAL_ENGINE_MODEL_NAME"))
-    _put(model, "treeSha256", env.get("NARWHAL_MODEL_TREE_SHA256"))
-    if path := env.get("NARWHAL_MODEL_PATH"):
-        if path.startswith(MODEL_MOUNT + "/"):
-            model["file"] = path[len(MODEL_MOUNT) + 1 :]
-        else:
-            problems.append(f"NARWHAL_MODEL_PATH must lie in the model volume, {MODEL_MOUNT}")
-    _put(model, "fileSha256", env.get("NARWHAL_MODEL_SHA256"))
-    fetch: dict[str, Any] = {}
-    for name, key in fleet_resource.FETCH_FIELDS.items():
-        _put(fetch, key, env.get(name))
-    if reference := env.get(fleet_resource.MODEL_TOKEN_SECRET_ENV):
-        secret, _, key = reference.partition("/")
-        fetch["tokenSecret"] = {"name": secret, "key": key}
-    _put(model, "fetch", fetch)
-    engines: dict[str, Any] = {}
-    _put(engines, "image", env.get("NARWHAL_ENGINE_IMAGE"))
-    _put(engines, "model", model)
-    _put(engines, "modelVolume", _object(env, target.MODEL_VOLUME, problems))
-    resources: dict[str, Any] = {}
-    _put(resources, "gpu", env.get(target.GPU_RESOURCE))
-    _put(resources, "rdma", env.get(target.RDMA_RESOURCE))
-    _put(resources, "runtimeClassName", env.get(target.RUNTIME_CLASS))
-    _put(engines, "resources", resources)
-
-    def port_fields(prefix: str) -> dict[str, Any]:
-        found: dict[str, Any] = {}
-        for key, name in fleet_resource.PORT_FIELDS:
-            if key == "ucxTcpPortRange":
-                _put(found, key, env.get(prefix + name))
-            else:
-                _put(found, key, _number(env, prefix + name, problems))
-        return found
-
-    ports = port_fields("NARWHAL_")
-    _put(engines, "ports", ports)
-    if reference := env.get(API_KEY_SECRET_ENV):
-        secret, _, key = reference.partition("/")
-        engines["apiKeySecret"] = {"name": secret, "key": key}
-    roles = target.engine_nodes(env)
-    if [target._node(role) for role in roles] != list(range(1, len(roles) + 1)):
-        problems.append("number the engines' NARWHAL_NODE_<n>_KUBERNETES_NODE from 1, with no gap")
-    nodes = []
-    for role, node in roles.items():
-        n = target._node(role)
-        entry: dict[str, Any] = {"node": node}
-        _put(entry, "fabricInterface", discovery.value(env, n, "FABRIC_INTERFACE"))
-        rdma: dict[str, Any] = {}
-        gid = discovery.value(env, n, "RDMA_GID_INDEX")
-        if gid:
-            if re.fullmatch(r"[0-9]{1,3}", gid):
-                rdma["gidIndex"] = int(gid)
-            else:
-                problems.append(f"{role}: the RDMA GID index must be a whole number")
-        _put(rdma, "roceMode", discovery.value(env, n, "RDMA_ROCE_MODE"))
-        _put(entry, "rdma", rdma)
-        # An engine's own ports, as engines that share a node need, where they differ.
-        own = {k: v for k, v in port_fields(f"NARWHAL_NODE_{n}_").items() if ports.get(k) != v}
-        _put(entry, "ports", own)
-        nodes.append(entry)
-    _put(engines, "nodes", nodes)
-
-    spec: dict[str, Any] = {"images": images, "engines": engines}
-    if reference := env.get(CONTROL_TOKEN_SECRET_ENV):
-        secret, _, key = reference.partition("/")
-        spec["controlTokenSecret"] = {"name": secret, "key": key}
-    slo: dict[str, Any] = {}
-    for key, name in zip(("ttftS", "tpotS", "routerOverheadS"), SLO, strict=True):
-        _put(slo, key, env.get(name))
-    _put(spec, "slo", slo)
-    _put(spec, "firstTokenMarginS", env.get(MARGIN))
-    profiling: dict[str, Any] = {}
-    for key, name in zip(
-        ("prefillLens", "decodeInputLens", "decodeConcurrency"), PROFILE[:3], strict=True
-    ):
-        _put(profiling, key, _numbers(env, name, problems))
-    _put(profiling, "warmupRequests", _number(env, PROFILE[3], problems))
-    _put(spec, "profiling", profiling)
-    calibration: dict[str, Any] = {}
-    _put(calibration, "inputTokens", _numbers(env, CALIBRATION[0], problems))
-    _put(calibration, "samples", _number(env, CALIBRATION[1], problems))
-    _put(calibration, "observationTimeoutS", env.get(CALIBRATION[2]))
-    _put(spec, "calibration", calibration)
-    workload: dict[str, Any] = {}
-    for (_, name, kind), key in zip(
-        fabric.WORKLOAD,
-        ("promptTokens", "handoffsPerS", "burst", "transferBudgetS", "headroom"),
-        strict=True,
-    ):
-        _put(workload, key, _number(env, name, problems) if kind is int else env.get(name))
-    fabric_block: dict[str, Any] = {}
-    _put(fabric_block, "workload", workload)
-    _put(fabric_block, "testPort", _number(env, fabric.TEST_PORT, problems))
-    _put(spec, "fabric", fabric_block)
-    _put(spec, "routers", _object(env, ROUTERS_ENV, problems))
-    _put(spec, "haproxy", _object(env, HAPROXY_ENV, problems))
-    timeouts: dict[str, Any] = {}
-    _put(timeouts, "defaultSeconds", _number(env, TIMEOUT_ENV, problems))
-    stages = {
-        stage: seconds
-        for stage in STAGES
-        if (seconds := _number(env, stage_timeout_env(stage), problems)) is not None
-    }
-    _put(timeouts, "stages", stages)
-    _put(spec, "timeouts", timeouts)
-    if until is not None:
-        spec["until"] = until
-    # The controller stops a fleet only while `down` asks it to.
-    spec["stopped"] = False
-
-    launch, dropped = [], []
-    consumed = set(_FIELDS) | set(_WORKSTATION) | {stage_timeout_env(stage) for stage in STAGES}
-    for name, value in sorted(env.items()):
-        if name in target.SSH_ONLY:
-            dropped.append(name)
-            continue
-        if name in consumed or _PER_ENGINE.fullmatch(name) or target.fact_of(name) is None:
-            continue
-        if name in (API_KEY_ENV, ROUTER_TOKEN_ENV):
-            continue
-        if _SHARED.fullmatch(name):
-            shared = name.split("_", 3)[3]
-            if value != env.get(f"NARWHAL_{shared}", value):
-                problems.append(
-                    f"{name}: a NarwhalFleet gives every engine the same NARWHAL_{shared}; "
-                    "unset the per-engine value"
-                )
-            continue
-        if re.fullmatch(LAUNCH_REFUSED, name):
-            dropped.append(name)
-            continue
-        launch.append({"name": name, "value": value})
-    if len(launch) > fleet_resource.MAX_LAUNCH:
-        problems.append(
-            f"engines.launch holds at most {fleet_resource.MAX_LAUNCH} variables, not {len(launch)}"
-        )
-    _put(engines, "launch", launch)
-    fleet = {
-        "apiVersion": API_VERSION,
-        "kind": KIND,
-        "metadata": {"name": NAME, "namespace": env.get(target.NAMESPACE, "")},
-        "spec": spec,
-    }
-    if not problems:
-        problems.extend(_derived_problems(fleet, env))
-    problems = placeholders.refuse(env, problems)
-    if problems:
-        raise InputError(list(dict.fromkeys(problems)))
-    return Built(fleet, tuple(dropped))
 
 
 def _reuse_from(spec: dict[str, Any], uid: str) -> list[str]:

@@ -5,12 +5,11 @@ A fleet file is a `NarwhalFleet` manifest, YAML or JSON, checked against
 it, with the secrets file that `spec.ssh.secretsFile` names, into the deployment variables
 that `deploy.inputs()` checks and digests, as `fleet_resource.spec_env` does for the fleet
 controller. Digests, rerun rules and stages therefore stay keyed on those variables and never on
-the file: a fleet that `convert` made from an `.env` gives the variables the `.env` gave, so
-it reruns no stage.
+the file's layout.
 
 `MAPPING` names the field that replaces each variable the `.env` held. It drives the refusal
-of an `.env`, the messages that name fields instead of variables, the converter and the table
-in the upgrade guide.
+of an `.env`, the messages that name fields instead of variables, and the table in the
+upgrade guide.
 """
 
 from __future__ import annotations
@@ -33,7 +32,6 @@ from . import (
     fabric,
     fleet_resource,
     model_fetch,
-    placeholders,
     release_manifest,
     router_settings,
     topology,
@@ -564,7 +562,7 @@ def read_document(path: Path) -> dict[str, Any]:
         raise EnvFileRefused(
             [
                 f"{path} is an .env file, which narwhal deploy no longer reads; write a "
-                f"{KIND} file, or convert it with narwhal deploy convert-env {path}",
+                f"{KIND} file: narwhal deploy init writes one from the hosts",
                 *problems,
             ]
         )
@@ -1001,13 +999,6 @@ def load(
     it must match the pin; the other subcommands read no manifest and use this build's image
     defaults. Raises `InputError` naming every problem by field."""
     document = read_document(path)
-    marked = [
-        f"{where} still holds {placeholders.PLACEHOLDER}, the placeholder narwhal deploy init "
-        "wrote; set it"
-        for where in placeholders.paths(document)
-    ]
-    if marked:
-        raise InputError(marked)
     problems = check_document(document, target=target)
     if problems:
         raise InputError(problems)

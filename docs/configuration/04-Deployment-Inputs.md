@@ -60,18 +60,18 @@ Discovery reads these, and each engine's role environment carries the engine val
 
 | Field | Value |
 | --- | --- |
-| `spec.engines.image` | The engine image, pinned by image ID or registry digest |
+| `spec.engines.image` | The engine image, pinned by image ID or registry digest. `init` writes the release's tested engine image for the backend |
 | `spec.engines.model.name` | The served model name |
 | `spec.ssh.modelDir` | The checkpoint directory on each engine host, which the engine mounts read-only at `/model` |
 | `spec.engines.model.file`, `spec.engines.model.fileSha256` | For a [GGUF model](../deploy/01-Discover.md#staging-a-gguf-model-on-vllm), the `.gguf` file below the model directory, and an optional SHA-256 that discovery checks it against |
-| `spec.ssh.runDir` | An existing directory on each engine host |
+| `spec.ssh.runDir` | An existing directory on each engine host. `init` creates `~/narwhal/runs` and writes it |
 | `spec.engines.fabricInterface` | Optional. The interface that carries KV, whose global address gives the engine and attestation URLs. Without it, `discover` derives each engine's |
 | `spec.engines.ports.engine`, `spec.engines.ports.attestation` | The engine's HTTP port and its attestation sidecar's port |
 | `spec.engines.ports.sideChannel` | The vLLM NIXL side channel, SGLang bootstrap server or TensorRT-LLM transfer port |
 | `spec.engines.ports.ucxTcpPortRange` | `LOW-HIGH`, the ports UCX TCP listeners take |
 | `spec.ssh.engines[].address`, `url`, `attestationUrl` | Optional overrides of one engine's fabric address and service URLs, as [Writing the fleet file](../deploy/01-Discover.md#writing-the-fleet-file) lists |
 | `spec.engines.launch` | The optional launch policy, one entry each for `NARWHAL_ENGINE_BACKEND`, `NARWHAL_ENGINE_CONNECTOR`, `NARWHAL_DECODE_CUDA_GRAPH_MEMORY_GB`, `NARWHAL_GPU_IDS`, `NARWHAL_TENSOR_PARALLEL_SIZE`, `NARWHAL_MODEL_DTYPE`, `NARWHAL_BLOCK_SIZE`, `NARWHAL_CONTEXT_LENGTH`, `NARWHAL_MAX_SEQUENCES`, `NARWHAL_PREFIX_CACHING`, `NARWHAL_KV_EVENTS`, `NARWHAL_TOKENIZER`, `NARWHAL_LANGUAGE_MODEL_ONLY`, `NARWHAL_ENGINE_ARGS`, `NARWHAL_ENGINE_ENV`, `NARWHAL_TRANSFER_TRANSPORT`, `NARWHAL_TRANSFER_NET_DEVICES`, `NARWHAL_TRANSFER_DEVICES`, `NARWHAL_GGUF_PLUGIN_PYTHON_SHA256` and `NARWHAL_GGUF_PLUGIN_EXTENSION_SHA256`, each also as `NARWHAL_NODE_<n>_<name>` for engine `<n>`, as [Confirming the launch policy](../deploy/01-Discover.md#confirming-the-launch-policy) lists |
-| `spec.slo.ttftS`, `spec.slo.tpotS` | Optional. The fleet's initial latency targets, which `fleet-limits` later sets as the SLO |
+| `spec.slo.ttftS`, `spec.slo.tpotS` | Optional, both or neither. The fleet's latency targets, which `fleet-limits` sets as the SLO. Without them, `fleet-limits` [derives both](../deploy/06-Profile-and-Preflight.md#deriving-the-targets) from the measured fleet |
 
 Engine `n` without ports of its own or shared takes engine port `8000+n`, attestation port `9000+n`, side-channel port `5600+n` and the UCX TCP ports from `20000+100(n-1)`.
 

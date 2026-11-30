@@ -1,34 +1,28 @@
 # The reference layout for one Kubernetes node, which
 # https://athrael-soju.github.io/Narwhal/deploy/getting-started/Kubernetes-One-Node/ deploys.
-# It holds the inputs a fleet needs for a cluster with one GPU node that offers two GPUs, each left
-# as CHANGE-ME under a Set: comment. discover derives the engines from every Ready, schedulable node
-# that offers the GPU resource, the first discover pins the checkpoint's tree digest, and the
-# controller generates the router token and engine key Secrets, which the fleet owns.
-# Copy it to config/helm/fleet.yaml, set each CHANGE-ME, including metadata.namespace, and check it
-# with narwhal deploy plan --target kubernetes --fleet config/helm/fleet.yaml.
+# It holds the inputs a fleet needs for a cluster with one GPU node that offers two GPUs, each under
+# a Set: comment with an example value. discover derives the engines from every Ready, schedulable
+# node that offers the GPU resource, the first discover pins the checkpoint's tree digest,
+# fleet-limits derives the SLO targets, and the controller generates the router token and engine key
+# Secrets, which the fleet owns.
+# Copy it, set each value to your cluster's, and check it with narwhal deploy plan --target
+# kubernetes --fleet FILE.
 # Every field: https://athrael-soju.github.io/Narwhal/deploy/NarwhalFleet/
 
 apiVersion: "narwhal.example.com/v1alpha1"
 kind: "NarwhalFleet"
 metadata:
   name: "fleet"
-  namespace: "CHANGE-ME"
+  namespace: "narwhal"
 spec:
   engines:
-    # Set: the engine image by registry digest
-    image: "CHANGE-ME"
     model:
       # Set: the served model name
-      name: "CHANGE-ME"
+      name: "served-model"
     modelVolume:
       persistentVolumeClaim:
         # Set: the PersistentVolumeClaim that serves the staged checkpoint
-        claimName: "CHANGE-ME"
+        claimName: "models"
     resources:
       # Set: the extended resource the nodes' GPU device plugin offers, the same on every engine node
-      gpu: "CHANGE-ME"
-  slo:
-    # Set: the first-token SLO target, in seconds
-    ttftS: "CHANGE-ME"
-    # Set: the time-per-output-token SLO target, in seconds
-    tpotS: "CHANGE-ME"
+      gpu: "nvidia.com/gpu"

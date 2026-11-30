@@ -88,7 +88,6 @@ from . import (
     kubernetes_gate,
     kubernetes_objects,
     model_fetch,
-    placeholders,
     release_manifest,
     remote,
     reuse,
@@ -97,7 +96,7 @@ from . import (
     topology,
 )
 from .attestation_contract.pod_engine import CONTAINERS
-from .deploy import InputError, settings
+from .deploy import InputError, limits_slo, settings
 from .deploy import recovery_url as recovery_url
 from .deploy_graph import CACHE_CAPTURE, EDGE, ENGINE, GROUP, MODEL_FETCH, TRANSFER_MEASUREMENT
 from .engine_launch import check_hardware, load_launches, profiling_limits
@@ -1789,7 +1788,6 @@ def inputs(env: Mapping[str, str], *, policy: VolumePolicy | None = None) -> dic
             "treeSha256 for every engine"
         )
     problems.extend(router_settings.problems(env))
-    problems = placeholders.refuse(env, problems)
     if problems:
         raise InputError(list(dict.fromkeys(problems)))
     facts: dict[str, dict[str, str]] = {
@@ -4435,13 +4433,9 @@ class KubernetesDeployment:
             raise ValueError("the first-token calibration names no candidate deadline")
         work = self.state_dir(context)
         fleet = _json(calibrated / "fleet.json")
-        fleet["slo"] = {
-            "ttft_s": values.ttft_s,
-            "tpot_s": values.tpot_s,
-            "router_overhead_s": values.router_overhead_s,
-        }
         engine = fleet.setdefault("engine", {})
         engine["first_token_timeout_s"] = round(candidate + values.margin_s, 6)
+        limits_slo(values, fleet, artifact, profiled / "profiles.json", context)
         engine["first_token_calibration_path"] = f"{work}/first-token-calibration.json"
         fleet["profiles"]["path"] = f"{work}/profiles.json"
         # Each router keeps its recovery state on its own volume, an emptyDir unless the

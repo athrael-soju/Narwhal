@@ -43,10 +43,10 @@ from . import (
     deployment_status,
     discovery,
     fabric,
+    feasibility,
     images,
     lease_check,
     model_fetch,
-    placeholders,
     release_manifest,
     remote,
     router_settings,
@@ -225,8 +225,9 @@ def _integer(env: Mapping[str, str], name: str, problems: list[str], minimum: in
 class Settings:
     """The values the profiling, calibration, fleet-limits and router stages use."""
 
-    ttft_s: float
-    tpot_s: float
+    # None for both when the fleet sets neither, and fleet-limits derives them.
+    ttft_s: float | None
+    tpot_s: float | None
     router_overhead_s: float
     margin_s: float
     prefill_lens: str
@@ -242,8 +243,10 @@ class Settings:
 def settings(env: Mapping[str, str]) -> Settings:
     """Read the deployment's settings, naming every missing or malformed variable."""
     problems: list[str] = []
-    ttft = _positive(env, "NARWHAL_TTFT_S", problems)
-    tpot = _positive(env, "NARWHAL_TPOT_S", problems)
+    ttft = _positive(env, "NARWHAL_TTFT_S", problems) if env.get("NARWHAL_TTFT_S") else None
+    tpot = _positive(env, "NARWHAL_TPOT_S", problems) if env.get("NARWHAL_TPOT_S") else None
+    if (ttft is None) != (tpot is None):
+        problems.append("set both NARWHAL_TTFT_S and NARWHAL_TPOT_S, or neither")
     overhead = _number(env, "NARWHAL_ROUTER_OVERHEAD_S", problems, minimum=0)
     margin = _positive(env, MARGIN, problems)
     prefill = _lengths(env, PROFILE[0], problems, required=True)
@@ -277,6 +280,29 @@ def settings(env: Mapping[str, str]) -> Settings:
         observation,
         url.rstrip("/"),
     )
+
+
+def limits_slo(
+    values: Settings,
+    fleet: dict[str, Any],
+    calibration: Mapping[str, Any],
+    profiles: Path,
+    context: StageContext,
+) -> feasibility.Targets:
+    """Set the routers' `fleet` SLO targets, as the fleet gives them or as preflight's figures
+    derive them, once its first-token deadline is set, and keep them in the attempt's
+    `SLO_EVIDENCE`."""
+    targets = feasibility.slo_targets(
+        fleet,
+        ttft_s=values.ttft_s,
+        tpot_s=values.tpot_s,
+        router_overhead_s=values.router_overhead_s,
+        calibration=calibration,
+        profiles=profiles,
+    )
+    fleet["slo"] = targets.fleet()
+    _private(context.directory / feasibility.SLO_EVIDENCE, targets.evidence())
+    return targets
 
 
 # The requests the primary router serves at once, and in each round, while router-start
@@ -542,7 +568,6 @@ def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> di
         except ValueError as error:
             problems.append(str(error))
     problems.extend(router_settings.problems(env))
-    problems = placeholders.refuse(env, problems)
     if problems:
         raise InputError(list(dict.fromkeys(problems)))
     access = {
@@ -1815,7 +1840,10 @@ class Deployment:
         )
 
     def fleet_limits(self, context: StageContext) -> None:
-        """Write the SLO targets, deadline and calibration into every router's fleet file."""
+        """Write the SLO targets, deadline and calibration into every router's fleet file.
+
+        A fleet that sets no SLO targets gets them from preflight's own figures, as
+        `feasibility.slo_targets` derives them, with the figures kept in `SLO_EVIDENCE`."""
         values = settings(self.env)
         env, remote_dir, _ = self.package_of(context)
         routers = Topology(self).instances(ROUTER)
@@ -1827,13 +1855,9 @@ class Deployment:
             raise ValueError("the first-token calibration names no candidate deadline")
         work = self.remote(context)
         fleet = _json(calibrated / "fleet.json")
-        fleet["slo"] = {
-            "ttft_s": values.ttft_s,
-            "tpot_s": values.tpot_s,
-            "router_overhead_s": values.router_overhead_s,
-        }
         engine = fleet.setdefault("engine", {})
         engine["first_token_timeout_s"] = round(candidate + values.margin_s, 6)
+        targets = limits_slo(values, fleet, artifact, profiled / "profiles.json", context)
         engine["first_token_calibration_path"] = f"{work}/first-token-calibration.json"
         fleet["profiles"]["path"] = f"{work}/profiles.json"
         router_settings.merge(fleet, router_settings.read(self.env))
@@ -1859,7 +1883,7 @@ class Deployment:
                 )
         self.announce(
             f"fleet-limits: first-token deadline {engine['first_token_timeout_s']}s from the "
-            f"calibrated candidate {candidate}s"
+            f"calibrated candidate {candidate}s; {targets.text()}"
         )
 
     def _limits(self, context: StageContext) -> str:

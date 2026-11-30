@@ -10,7 +10,6 @@ import io
 import json
 import os
 import re
-import stat
 import tempfile
 import unittest
 from pathlib import Path
@@ -21,7 +20,6 @@ import yaml
 from narwhal.config import FleetConfig
 from narwhal.deployment import (
     deploy,
-    fleet_convert,
     fleet_resource,
     fleet_spec,
     kubernetes_cli,
@@ -29,12 +27,11 @@ from narwhal.deployment import (
     router_settings,
 )
 from narwhal.deployment.deploy import InputError
-from narwhal.deployment.deploy_init import secrets_path
 from narwhal.deployment.hosts import write_private
 from narwhal.dev import cli
 from narwhal.serving.control_token import ROUTER_TOKEN_ENV
 from tests import CONTROL_TOKEN
-from tests.deployment import fleet_files, fleet_fixtures, test_release_manifest
+from tests.deployment import env_fleets, fleet_files, fleet_fixtures, test_release_manifest
 from tests.deployment.deploy_hosts import environment
 
 
@@ -124,7 +121,7 @@ class Conversion(unittest.TestCase):
         self.env["NARWHAL_NODE_1_SSH_PASSWORD"] = "host-password"
 
     def test_a_converted_env_gives_back_its_inputs_and_digests(self):
-        converted = fleet_convert.convert(self.env, secrets_file="fleet-secrets.yaml")
+        converted = env_fleets.convert(self.env, secrets_file="fleet-secrets.yaml")
         self.assertEqual(converted.notes, [])
         given = fleet_spec.ssh_env(converted.fleet, converted.secrets)
         self.assertEqual(given, self.env)
@@ -135,8 +132,8 @@ class Conversion(unittest.TestCase):
         )
 
     def test_the_fleet_file_holds_no_secret(self):
-        converted = fleet_convert.convert(self.env)
-        text = fleet_convert.dump(converted.fleet)
+        converted = env_fleets.convert(self.env)
+        text = env_fleets.dump(converted.fleet)
         for secret in (CONTROL_TOKEN, "engine-key-value", "host-password"):
             self.assertNotIn(secret, text)
         self.assertEqual(
@@ -156,12 +153,12 @@ class Conversion(unittest.TestCase):
             NARWHAL_MODEL_SOURCE_CACHE="/srv/cache",
             HF_TOKEN="hub-token-value",
         )
-        converted = fleet_convert.convert(self.env)
+        converted = env_fleets.convert(self.env)
         model = converted.fleet["spec"]["engines"]["model"]
         self.assertEqual(model["fetch"], {"source": "hf://example/tiny", "revision": "a" * 40})
         self.assertEqual(converted.fleet["spec"]["ssh"]["modelCache"], "/srv/cache")
         self.assertEqual(converted.secrets[fleet_spec.MODEL_TOKEN], "hub-token-value")
-        self.assertNotIn("hub-token-value", fleet_convert.dump(converted.fleet))
+        self.assertNotIn("hub-token-value", env_fleets.dump(converted.fleet))
         self.assertNotIn("hub-token-value", " ".join(converted.notes))
         given = fleet_spec.ssh_env(converted.fleet, converted.secrets)
         # The token reaches the stage outside every NARWHAL_ variable, so no digest holds it.
@@ -177,13 +174,13 @@ class Conversion(unittest.TestCase):
     def test_a_default_the_env_left_out_is_noted(self):
         for name in ("NARWHAL_ENGINE_PORT", "NARWHAL_ATTEST_PORT"):
             self.env.pop(name)
-        notes = fleet_convert.convert(self.env).notes
+        notes = env_fleets.convert(self.env).notes
         self.assertIn("NARWHAL_NODE_2_ENGINE_PORT takes its default, 8002", notes)
         self.assertIn("NARWHAL_NODE_1_ATTEST_PORT takes its default, 9001", notes)
 
     def test_the_release_converts_and_the_wheel_inputs_are_left_out(self):
         self.env.update(NARWHAL_WHEEL="dist/narwhal.whl", NARWHAL_REQUIREMENTS_SHA256="c" * 64)
-        converted = fleet_convert.convert(self.env)
+        converted = env_fleets.convert(self.env)
         self.assertEqual(
             converted.fleet["spec"]["release"],
             {
@@ -196,52 +193,15 @@ class Conversion(unittest.TestCase):
         for name in ("NARWHAL_WHEEL", "NARWHAL_REQUIREMENTS_SHA256"):
             self.assertIn(f"{name} left out: {reason}", converted.notes)
 
-    def test_convert_env_prints_the_fleet_and_writes_the_secrets_privately(self):
-        env_file = self.root / ".env"
-        env_file.write_text("".join(f"{k}='{v}'\n" for k, v in sorted(self.env.items())))
-        secrets = self.root / "fleet-secrets.yaml"
-        out, err = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = cli.main(["deploy", "convert-env", str(env_file), "--secrets", str(secrets)])
-        self.assertEqual(code, 0, err.getvalue())
-        document = yaml.safe_load(out.getvalue())
-        self.assertEqual(document["kind"], fleet_resource.KIND)
-        self.assertEqual(document["spec"]["ssh"]["secretsFile"], str(secrets))
-        self.assertNotIn(CONTROL_TOKEN, out.getvalue())
-        self.assertEqual(stat.S_IMODE(secrets.stat().st_mode), 0o600)
-        self.assertEqual(yaml.safe_load(secrets.read_text())["routerToken"], CONTROL_TOKEN)
-
-    def test_convert_env_without_secrets_names_the_file_init_writes(self):
-        env_file = self.root / ".env"
-        env_file.write_text("".join(f"{k}='{v}'\n" for k, v in sorted(self.env.items())))
-        out, err = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = cli.main(["deploy", "convert-env", str(env_file)])
-        self.assertEqual(code, 0, err.getvalue())
-        named = secrets_path(Path("config/fleet.yaml")).as_posix()
-        self.assertEqual(named, "config/fleet-secrets.yaml")
-        self.assertEqual(yaml.safe_load(out.getvalue())["spec"]["ssh"]["secretsFile"], named)
-        self.assertIn(f"write them to {named} at mode 0600", err.getvalue())
-        self.assertNotIn(CONTROL_TOKEN, out.getvalue() + err.getvalue())
-
     def test_a_kubernetes_env_converts_to_the_fleet_it_described(self):
         from tests.deployment.test_kubernetes_cli import workstation_env
 
         fleet = fleet_fixtures.fleet()
-        converted = fleet_convert.convert(workstation_env(fleet), target="kubernetes")
+        converted = env_fleets.convert(workstation_env(fleet), target="kubernetes")
         self.assertEqual(converted.secrets, {})
         self.assertNotIn("stopped", converted.fleet["spec"])
         self.assertEqual(fleet_spec.check_document(converted.fleet, target="kubernetes"), [])
         self.assertEqual(converted.fleet["spec"]["engines"], fleet["spec"]["engines"])
-
-    def test_convert_env_names_an_unreadable_line(self):
-        env_file = self.root / ".env"
-        env_file.write_text("NARWHAL_TTFT_S='4\n")
-        err = io.StringIO()
-        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
-            code = cli.main(["deploy", "convert-env", str(env_file)])
-        self.assertEqual(code, 2)
-        self.assertIn(".env line 1", err.getvalue())
 
 
 class Files(unittest.TestCase):
@@ -382,7 +342,7 @@ class Files(unittest.TestCase):
         with self.assertRaises(fleet_spec.EnvFileRefused) as caught:
             fleet_spec.read_document(env_file)
         problems = caught.exception.problems
-        self.assertIn("narwhal deploy convert-env", problems[0])
+        self.assertIn("narwhal deploy init writes one", problems[0])
         self.assertEqual(
             list(problems[1:]),
             [

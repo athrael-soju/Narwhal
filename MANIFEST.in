@@ -39,7 +39,7 @@ include deploy/helm/narwhal/templates/secret-access.yaml
 include deploy/helm/narwhal/templates/storage.yaml
 include deploy/layouts/kubernetes-one-node/fleet.yaml
 include deploy/layouts/kubernetes-two-nodes/fleet.yaml
-include deploy/layouts/ssh-one-host/fleet.yaml deploy/layouts/ssh-two-hosts/fleet.yaml
+include deploy/layouts/ssh/fleet.yaml
 include deploy/vllm-gguf/Dockerfile deploy/vllm-gguf/requirements.txt
 include deploy/vllm-gguf/check_packages.py deploy/vllm-gguf/install_plugin_sources.py
 recursive-include tools *.py

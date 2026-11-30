@@ -4,23 +4,23 @@ description: Subcommands, options, host-key checks, time limits and exit codes o
 
 # `narwhal deploy`
 
-`narwhal deploy` [deploys a fleet](../Deploy.md) to SSH hosts. `run` runs every stage from host access to a ready router pair behind HAProxy with the monitoring stack running, and with `--trial` the capacity trial after it, and resumes at the stage that failed. Every subcommand but `cache-groups` and `convert-env` reads the fleet from the [NarwhalFleet](../deploy/NarwhalFleet.md) file that `--fleet` names. Run it from the directory that holds `config/`, since relative paths in the file are relative to it:
+`narwhal deploy` [deploys a fleet](../Deploy.md) to SSH hosts. `run` runs every stage from host access to a ready router pair behind HAProxy with the monitoring stack running, and with `--trial` the capacity trial after it, and resumes at the stage that failed. Every subcommand but `init` and `cache-groups` reads the fleet from the [NarwhalFleet](../deploy/NarwhalFleet.md) file that `--fleet` names, `narwhal-fleet.yaml` by default. `init` writes that file from the SSH hosts, as [Writing the fleet with init](#writing-the-fleet-with-init) describes. Run each subcommand from the directory that holds the file, since relative paths in it are relative to that directory:
 
 ```bash
-narwhal deploy plan --fleet config/fleet.yaml --run runs/deploy/first-deploy
-narwhal deploy run --fleet config/fleet.yaml --run runs/deploy/first-deploy
-narwhal deploy run --fleet config/fleet.yaml --run runs/deploy/first-deploy --trial config/capacity-trial.json
-narwhal deploy run --fleet config/fleet.yaml --run runs/deploy/second-deploy --reuse-from runs/deploy/first-deploy
-narwhal deploy status --fleet config/fleet.yaml --run runs/deploy/first-deploy
-narwhal deploy down --fleet config/fleet.yaml --run runs/deploy/first-deploy
+narwhal deploy init --hosts deploy@<host-a>,deploy@<host-b> --known-hosts ssh.known_hosts \
+  --model /srv/models/<model> --engine-key
+narwhal deploy plan
+narwhal deploy run
+narwhal deploy run --trial capacity-trial.json
+narwhal deploy run --run .narwhal/runs/second --reuse-from .narwhal/runs/first-fleet
+narwhal deploy status
+narwhal deploy down
 ```
 
-`init` writes a first fleet from read-only inspection of the SSH hosts and the model's configuration, as [Writing a first fleet with init](#writing-a-first-fleet-with-init) describes. A Kubernetes fleet needs no `init`: the controller derives the nodes and generates the Secrets, so start from a [reference layout](../deploy/getting-started/Kubernetes-One-Node.md#writing-the-fleet) and check it with `plan`:
+`plan`, `run`, `status` and `down` keep the run in `.narwhal/runs/<fleet name>`, after `spec.ssh.monitoring.fleetName`, unless `--run` names another directory. A Kubernetes fleet needs no `init`: the controller derives the nodes and generates the Secrets, so start from a [reference layout](../deploy/getting-started/Kubernetes-One-Node.md#writing-the-fleet) and check it with `plan`:
 
 ```bash
-narwhal deploy init --target ssh --hosts deploy@<host-a>,deploy@<host-b> --known-hosts config/ssh.known_hosts \
-  --model /srv/models/<model> --engine-key --out config/fleet.yaml
-narwhal deploy plan --target kubernetes --run runs/deploy/first-deploy --fleet config/helm/fleet.yaml
+narwhal deploy plan --target kubernetes --fleet fleet.yaml
 ```
 
 With `--target kubernetes`, `plan`, `run`, `status` and `down` work on the namespace's `NarwhalFleet` instead: the fleet controller in the cluster runs the graph, and the workstation applies the same file, follows its status and copies the evidence back, as [On a Kubernetes cluster](#on-a-kubernetes-cluster) describes and [Applying the fleet](../deploy/Kubernetes.md#applying-the-fleet) walks through. With `--target local`, `init`, `plan`, `run`, `status` and `down` run a development fleet on this workstation from a dev template, with `--run` defaulting to `runs/dev` and `--fleet` to the `fleet.yaml` that `init` writes there, as [`narwhal dev`](Dev.md#running-the-fleet) describes. The other subcommands work on SSH hosts only.
@@ -31,38 +31,30 @@ With `--target kubernetes`, `plan`, `run`, `status` and `down` work on the names
 
 `narwhal deploy` reads no `.env` and no deployment variable from the environment. This is a breaking change from 0.13.0:
 
-- A `--fleet` that holds `NAME=value` lines is refused with exit code `2` and error code `invalid_input`. The first error names `convert-env`, and each further error names one variable and the field that replaces it, such as `NARWHAL_TTFT_S is retired: set spec.slo.ttftS`.
+- A `--fleet` that holds `NAME=value` lines is refused with exit code `2` and error code `invalid_input`. The first error names `init`, which writes a fleet file from the hosts, and each further error names one variable and the field that replaces it, such as `NARWHAL_TTFT_S is retired: set spec.slo.ttftS`.
 - `plan` and `run` refuse, the same way, an environment that still sets a deployment variable. Unset them before you run either.
 - The environment keeps only what the workstation itself uses: `NARWHAL_KUBERNETES_CONTEXT`, `NARWHAL_KUBECTL` and `NARWHAL_KUBERNETES_STATE_CLAIM` for reaching a cluster, `NARWHAL_STAGE_CLEANUP_GRACE_SECONDS` and `NARWHAL_STAGE_KILL_GRACE_SECONDS` for the stage runner, and the `NARWHAL_TRIAL_` variables of the measurement pages.
-
-`convert-env` turns an existing `.env` into a fleet file:
-
-```bash
-narwhal deploy convert-env .env --secrets config/fleet-secrets.yaml > config/fleet.yaml
-```
-
-It prints the fleet file on stdout and a `note:` line on stderr for each input that takes a default it did not set. With `--secrets`, it writes the router token, engine key and SSH passwords to that new file at mode 0600 and names it in `spec.ssh.secretsFile`; without it, the file names `config/fleet-secrets.yaml`, the name `init` gives the secrets of `config/fleet.yaml`, and a note lists the secrets to put there. The YAML never holds a secret. Each variable keeps its value in its field, so the converted fleet gives every stage the inputs it had and `run` reruns no stage for the move. `--target kubernetes` writes the cluster's fleet instead. [Moving from an .env to a fleet file](../operate/04-Upgrade-and-Validate.md#moving-from-an-env-to-a-fleet-file) lists the field of each variable.
 
 The other subcommands run one stage, or one gate's stages, alone: discovery, the access check, SGLang handoff measurement, the cache-equivalence groups and fabric qualification. They also open role shells and port tunnels. `transfer-measure`, `cache-groups`, `fabric` and `shell --run` work from a run directory whose `roles` stage passed, which holds every host's role files:
 
 ```bash
-narwhal deploy discover --fleet config/fleet.yaml --out runs/discovery/first-deploy
-narwhal deploy access --fleet config/fleet.yaml
-narwhal deploy transfer-measure --fleet config/fleet.yaml --run runs/deploy/first-deploy \
-  --out runs/transfer-measure/first-deploy
-narwhal deploy cache-groups --run runs/deploy/first-deploy --out runs/cache-groups/first-deploy \
+narwhal deploy discover --fleet narwhal-fleet.yaml --out runs/discovery/first-fleet
+narwhal deploy access --fleet narwhal-fleet.yaml
+narwhal deploy transfer-measure --fleet narwhal-fleet.yaml --run .narwhal/runs/first-fleet \
+  --out runs/transfer-measure/first-fleet
+narwhal deploy cache-groups --run .narwhal/runs/first-fleet --out runs/cache-groups/first-fleet \
   --cache-layout engine-1=runs/cache-layouts/engine-1.json --cache-layout engine-2=runs/cache-layouts/engine-2.json
-narwhal deploy fabric --fleet config/fleet.yaml --run runs/deploy/first-deploy \
-  --groups runs/cache-groups/first-deploy/cache-groups.json --out runs/fabric/first-deploy
-narwhal deploy shell --fleet config/fleet.yaml --run runs/deploy/first-deploy --role router
-narwhal deploy tunnel --fleet config/fleet.yaml --forward 18000:8000
+narwhal deploy fabric --fleet narwhal-fleet.yaml --run .narwhal/runs/first-fleet \
+  --groups runs/cache-groups/first-fleet/cache-groups.json --out runs/fabric/first-fleet
+narwhal deploy shell --fleet narwhal-fleet.yaml --run .narwhal/runs/first-fleet --role router
+narwhal deploy tunnel --forward 19090:9090 --forward 13000:3000
 ```
 
-These subcommands read the files `discover` writes from the directory `--config` names, `config` by default: `hosts.local.json`, `fleet.json` and `engine-launch.local.json`. `transfer-measure`, `fabric`, `shell` and `tunnel` also read the variables `discover` derived from `deployment.env` there, so you no longer source it.
+`discover`, `access` and `shell` without `--run` read the files `discover` writes from the directory `--config` names, `config` by default: `hosts.local.json`, `fleet.json` and `engine-launch.local.json`, and the variables `discover` derived from `deployment.env` there, so you no longer source it. `tunnel` without `--hosts` reads the hosts from the run directory's record instead, `.narwhal/runs/<fleet name>` by default, when it holds one.
 
 | Subcommand | Operation | Procedure |
 | --- | --- | --- |
-| `init` | Inspects the SSH hosts read-only, and the model's `config.json` with `--model`, and writes a commented `NarwhalFleet` with each value they give and its source, a `CHANGE-ME` placeholder for each value they do not, and a new router token, and engine key with `--engine-key`, in the secrets file beside it that `spec.ssh.secretsFile` names. Prints each value and placeholder, and no secret. | [Writing a first fleet with init](#writing-a-first-fleet-with-init) |
+| `init` | Pulls the release's host image on each SSH host and inspects the host from it, reads the model's `config.json` and checkpoint digest there, or fetches a `hf://` or `s3://` model once, and writes a commented `NarwhalFleet` that `plan` accepts as written, with each value's source, and a new router token, and engine key with `--engine-key`, in the secrets file beside it. Prints each value, and no secret. | [Writing the fleet with init](#writing-the-fleet-with-init) |
 | `plan` | Checks every input and the `--trial` file, that each host's SSH user reaches a rootful Docker daemon, then prints each stage instance up to `--until` with whether `run` would run it, and why. Reaches each host once, and runs no stage. | [Running the stage graph](#running-the-stage-graph) |
 | `run` | Runs every stage up to `--until`, skipping each stage whose recorded result still holds, and stops at the first stage that fails. | [Running the stage graph](#running-the-stage-graph) |
 | `status` | Prints each stage's state, attempt and evidence directory from the run record, with the recovery section of a failed stage, and the SLO targets in the routers' fleet with their origin, then checks each engine, sidecar, router and fabric route the run recorded. | [Running the stage graph](#running-the-stage-graph) |
@@ -73,10 +65,9 @@ These subcommands read the files `discover` writes from the directory `--config`
 | `cache-groups` | Groups the engine roles of the launch records in `engine-launch.local.json` under `--config`, by their discovered image and model configuration, their allocation, runtime and transport, and each engine's captured cache layout or measured KV handoff, and writes `cache-groups.json`. Prints each group's ID, representative and roles. | [Deriving cache-equivalence groups](../deploy/03-Validate-Engines.md#deriving-cache-equivalence-groups) |
 | `fabric` | Sizes each cache group's KV budget, then checks the tools, routes, test port and RDMA GID entries of every directed edge between engine hosts and measures it with `iperf3` or `ib_write_bw`, or reuses a retained sample whose link record is unchanged, against the budget of every source role. | [Qualify the transfer fabric](../deploy/04-Qualify-Fabric.md) |
 | `shell` | Opens an interactive login shell on a role's host. With `--run`, the shell runs in the host image instead, in the run's deployment directory with the role environment loaded. | [Opening a role shell](../deploy/02-Install.md#opening-a-role-shell) |
-| `tunnel` | Forwards workstation loopback ports to a role's host until you press Ctrl+C or send it SIGTERM or SIGHUP, which close its forwards. | [Tunnelling router, Prometheus, and Grafana to the workstation](../deploy/07-Serve-and-Measure.md#tunnelling-router-prometheus-and-grafana-to-the-workstation) |
-| `convert-env` | Prints the fleet file an `.env` describes and writes its secrets to a separate file. Reaches no host. | [The fleet file](#the-fleet-file) |
+| `tunnel` | Forwards workstation loopback ports to a role's host, which the run directory's record names, or `--hosts` or the inventory in `--config` when no run recorded one, until you press Ctrl+C or send it SIGTERM or SIGHUP, which close its forwards. | [Tunnelling router, Prometheus, and Grafana to the workstation](../deploy/07-Serve-and-Measure.md#tunnelling-router-prometheus-and-grafana-to-the-workstation) |
 
-`access`, `shell` and `tunnel` read the inventory that discovery writes, and `transfer-measure`, `fabric` and `shell --run` the inventory of the run directory's `discover`. `plan`, `run`, `status` and `down` derive the hosts from `spec.ssh.hosts` and the hosts the engines and routers name, as `discover` does. [Host inventory and SSH trust](../configuration/04-Deployment-Inputs.md#host-inventory-and-ssh-trust) describes it.
+`access` and `shell` read the inventory that discovery writes, `tunnel` the one `--hosts` names, and `transfer-measure`, `fabric`, `shell --run` and `tunnel` without `--hosts` the inventory of the run directory's `discover`. `plan`, `run`, `status` and `down` derive the hosts from `spec.ssh.hosts` and the hosts the engines and routers name, as `discover` does. [Host inventory and SSH trust](../configuration/04-Deployment-Inputs.md#host-inventory-and-ssh-trust) describes it.
 
 ## Running the stage graph
 
@@ -118,7 +109,7 @@ A failed stage prints its cause, its recovery section and its evidence directory
 ```text
 narwhal: deploy run: engine-check[engine-1] failed: node-1: check the engine-1 launch exited 1: ...
 Recovery: https://athrael-soju.github.io/Narwhal/deploy/03-Validate-Engines/#preparing-checking-and-starting-each-engine
-Evidence: runs/deploy/first-deploy/stages/engine-check/engine-1/attempt-1
+Evidence: .narwhal/runs/first-fleet/stages/engine-check/engine-1/attempt-1
 ```
 
 Fix the cause and run `run` again. It resumes at the failed stage. `down` stops each process only while its recorded identity matches, so it never stops a process another run started.
@@ -127,32 +118,37 @@ Only container engines run on SSH hosts. `down` keeps the monitoring volumes, th
 
 `run --trial` takes the stages to `trial`, and `plan --trial` decides them. Without `--trial`, `run` stops at `monitoring` and leaves a recorded trial as it is. `--trial` needs the default SSH target, and `--until trial` needs `--trial`; both refusals exit with code `2`.
 
-## Writing a first fleet with init
+## Writing the fleet with init
 
-`init --target ssh` logs in to each host `--hosts` names, through `--jump` when given, and accepts only the host keys in `--known-hosts`. Each host must accept a key or the SSH agent, since `init` asks for no password. It runs one read-only command there, which lists the GPUs with `nvidia-smi` or `rocminfo`, the interfaces and default route with `ip`, the HCA ports from `/sys/class/infiniband`, and the model's `config.json` in the `--model` directory when the host holds one. It changes nothing on the hosts.
+`init` logs in to each host `--hosts` names, through `--jump` when given, and accepts only the host keys in `--known-hosts`. Each host must accept a key or the SSH agent, since `init` asks for no password. It first reads the release manifest: that of the installed Narwhal's release, from its GitHub release, or the file `--release-manifest` names. It refuses a manifest of another release, since the workstation and the hosts run one release.
 
-`init` writes no engine topology: `discover` derives the engines, their GPUs, ports, fabric interface, HCA port and transport from the hosts on every run, as [Engine topology](../configuration/04-Deployment-Inputs.md#engine-topology) describes. `init` applies the same derivation to check the hosts, and prints the topology `discover` will derive. It refuses a host with too few GPUs for its engines, and with `--transport ucx_rdma` a host with no ACTIVE HCA port with a verbs device. From what the hosts report it derives:
+On each host, over SSH, it pulls the release's `narwhal-host` image and checks its ID against the manifest, creates `~/narwhal/runs`, and reads the SSH user's home. In a container of that image, with the `--model` directory mounted read-only and the host's GPUs, it lists the GPUs with `nvidia-smi` or `rocminfo`, the interfaces and default route with `ip`, the HCA ports from `/sys/class/infiniband`, and reads `config.json` in the `--model` directory. Then it hashes the checkpoint there. It refuses a host that holds no `config.json` there, or whose checkpoint differs from the first host's, naming the first file that differs.
+
+A `--model` of `hf://<owner>/<name>` or `s3://<bucket>/<prefix>` is fetched instead, once, on the workstation, into the cache the `model` stage reads, `runs/models`: that gives the tree digest and `config.json`. A Hub source is pinned to the commit `main` names. `--model-token-env NAME` names the workstation variable that holds a private source's token.
+
+`init` writes no engine topology: `discover` derives the engines, their GPUs, ports, fabric interface, HCA port and transport from the hosts on every run, as [Engine topology](../configuration/04-Deployment-Inputs.md#engine-topology) describes. `init` applies the same derivation to check the hosts, and prints the topology `discover` will derive. It refuses a host with too few GPUs for its engines, and with `--transport ucx_rdma` a host with no ACTIVE HCA port with a verbs device. It derives:
 
 | Value | From |
 | --- | --- |
+| `spec.release` | The manifest's version and SHA-256 |
+| `engines.image` | The manifest's tested engine image for the backend, `--backend` or vLLM |
+| `engines.model.name` | The `--model` directory's name, or the last segment of its source |
+| `engines.model.treeSha256` | The tree digest every host's checkpoint shares, or that of the fetched tree |
+| `engines.model.fetch` | A `--model` source, with a Hub source's commit in `revision` |
 | `spec.ssh.hosts` | Each `--hosts` destination, named `node-1`, `node-2` and so on as discovery names them |
+| `spec.ssh.router.url` | Port 8000 at the address of the default route's interface on engine 1's host. The fleet runs one router there |
+| `spec.ssh.modelDir`, `spec.ssh.runDir` | The `--model` directory, or `~/narwhal/models/<name>` for a source, and `~/narwhal/runs`, below the SSH user's home. When the homes differ, `spec.ssh.engines` gives each engine its own host's |
+| `spec.ssh.monitoring.fleetName` | `--name`, `first-fleet` by default, which also names the run directory |
 | `NARWHAL_TRANSFER_TRANSPORT` in `engines.launch` | `--transport` only |
-| `spec.ssh.router.url` | Port 8000 at the address of the default route's interface on engine 1's host |
-| `spec.ssh.standby`, `spec.ssh.loadBalancer.url` | On several hosts, a standby router on the second host at port 8000 and HAProxy on the primary router's host at port 8080. The pair keeps serving while HAProxy's host, the witness's host and one router host remain, so it survives the loss of the second host but not of the first. Set `spec.ssh.loadBalancer.host` to the witness's host to survive the loss of either router host |
-| `spec.ssh.lease` | On several hosts, `kind: witness`, with `witnessHost` the third host. With two hosts, `witnessHost` holds `CHANGE-ME`, since a witness on the first host survives only the loss of the second host, and one on the second host survives neither: add a third host, or use `kind: file` with a `path` on shared storage |
-| `spec.ssh.modelDir` | The `--model` directory, when every host holds `config.json` there |
-| `NARWHAL_CONTEXT_LENGTH` in `engines.launch` | The model's `max_position_embeddings`, at most 16,384, the longest context the launch discovers, and at most 8,192 over `ucx_tcp`: the transport `--transport` names, or the one `discover` would derive. Without `--model`, 16,384 or 8,192 |
+| `NARWHAL_CONTEXT_LENGTH` in `engines.launch` | The model's `max_position_embeddings`, at most 16,384, the longest context the launch discovers, and at most 8,192 over `ucx_tcp`: the transport `--transport` names, or the one `discover` would derive |
 | `calibration.inputTokens` | 256, half the context, and the longest input that leaves two output tokens within the live context, which SGLang reports six tokens short |
 | `profiling.prefillLens`, `profiling.decodeInputLens` | The starting lengths of Getting started below the context |
-| `engines.model.name` | The `--model` directory's name, or the last segment of its source |
-| `engines.model.fetch.source` | A `--model` of `hf://<owner>/<name>` or `s3://<bucket>/<prefix>`. A `hf://` source also gets a `revision` placeholder for the commit hash |
 
-`spec.ssh.knownHosts` and `spec.ssh.jump` are the options given. Each value `init` cannot derive holds `CHANGE-ME`: the engine image, the checkpoint digest, `spec.release.manifestSha256`, `spec.ssh.runDir`, `spec.ssh.modelDir` when no host holds the model, the witness host of a router pair on two hosts, and the SLO targets. The engines take the default ports, and HAProxy its default image. The secrets file holds `routerToken`, and `engineKey` with `--engine-key`.
+`spec.ssh.knownHosts` and `spec.ssh.jump` are the options given. `init` writes no SLO targets: `fleet-limits` derives them from the measured fleet, as [Deriving the targets](../deploy/06-Profile-and-Preflight.md#deriving-the-targets) describes. The engines take the default ports. The secrets file holds `routerToken`, `engineKey` with `--engine-key`, and `modelToken` with `--model-token-env`.
 
+`init` writes the fleet at `--out`, `narwhal-fleet.yaml` by default, and the secrets file beside it, named after it with `-secrets` added, such as `narwhal-fleet-secrets.yaml`, both at mode 0600. It refuses with code `2` when either file exists, or when `--out`'s directory does not, and writes neither. It prints each value with its source, and never a secret. With `--format json`, `data.values` lists them, and `data.secrets` names the file.
 
-`init` writes the fleet at `--out` and the secrets file beside it, named after it with `-secrets` added, such as `fleet-secrets.yaml`, both at mode 0600. It refuses with code `2` when either file exists, or when `--out`'s directory does not, and writes neither. It prints each value with its source and each placeholder with what to set, and never a secret. With `--format json`, `data.values` and `data.placeholders` list them, and `data.secrets` names the file.
-
-`plan --target kubernetes --fleet FILE` checks the fleet in `FILE` instead of building one from the environment. It refuses with code `2` naming each field that still holds `CHANGE-ME`, such as `spec.slo.ttftS` or `spec.engines.image`, then each field the controller would refuse. Of the environment it reads only `NARWHAL_KUBERNETES_NAMESPACE`, `NARWHAL_KUBERNETES_CONTEXT`, `NARWHAL_KUBECTL` and `NARWHAL_KUBERNETES_STATE_CLAIM`, and it refuses a fleet whose metadata names another namespace or another name than `fleet`. `plan` and `run` also refuse any deployment variable that still holds `CHANGE-ME`, naming it.
+`plan --target kubernetes --fleet FILE` checks the fleet in `FILE` instead of building one from the environment. It refuses with code `2` naming each field the controller would refuse. Of the environment it reads only `NARWHAL_KUBERNETES_NAMESPACE`, `NARWHAL_KUBERNETES_CONTEXT`, `NARWHAL_KUBECTL` and `NARWHAL_KUBERNETES_STATE_CLAIM`, and it refuses a fleet whose metadata names another namespace or another name than `fleet`.
 
 ## On a Kubernetes cluster
 
@@ -310,34 +306,35 @@ With `--format json`, `plan`, `run`, `status`, `down`, `discover`, `access`, `tr
 
 ## Options
 
-`--format` applies to every subcommand except `shell`, `tunnel` and `convert-env`, `--fleet` to every subcommand except `init`, `cache-groups` and `convert-env`, optional for `status` and `down` with `--target kubernetes`, `--config` to every subcommand except `init`, `plan`, `run`, `status`, `down` and `convert-env`, `--target` to `init`, `plan`, `run`, `status`, `down` and `convert-env`, `--model` to `init` and `plan`, `--engine-key`, `--backend`, `--transport`, `--known-hosts` and `--jump` to `init`, `--namespace` to `status` and `down` with `--target kubernetes`, `--secrets` to `convert-env`, `--timeout` to `run` and `down` with `--target kubernetes`, `--delete` to `down` with `--target kubernetes` or `local`, `--template`, `--engine-count`, `--port-base` and `--accelerator` to `init --target local`, `--alongside` to `run --target local`, and `--hosts` to every subcommand except `plan`, `run`, `status`, `down`, `discover`, `cache-groups` and `convert-env`. `--out` applies to `init`, `discover`, `package`, `transfer-measure`, `cache-groups` and `fabric`, `--run` to `plan`, `run`, `status`, `down`, `init --target local`, `install`, `transfer-measure`, `cache-groups`, `fabric` and `shell`, `--until`, `--trial` and `--reuse-from` to `plan` and `run`, `--cache-layout` and `--transfer-record` to `cache-groups`, `--groups` and `--retained` to `fabric`, `--host` to `install`, `--role` to `install`, `shell` and `tunnel`, and `--forward` and `--remote-address` to `tunnel`.
+`--format` applies to every subcommand except `shell` and `tunnel`, `--fleet` to every subcommand except `init` and `cache-groups`, optional for `status` and `down` with `--target kubernetes`, `--config` to every subcommand except `init`, `plan`, `run`, `status` and `down`, `--target` to `init`, `plan`, `run`, `status` and `down`, `--model` to `init` and `plan`, `--engine-key`, `--backend`, `--transport`, `--known-hosts`, `--jump`, `--name` and `--model-token-env` to `init`, `--release` and `--release-manifest` to `init`, `plan` and `run`, `--namespace` to `status` and `down` with `--target kubernetes`, `--timeout` to `run` and `down` with `--target kubernetes`, `--delete` to `down` with `--target kubernetes` or `local`, `--template`, `--engine-count`, `--port-base` and `--accelerator` to `init --target local`, `--alongside` to `run --target local`, and `--hosts` to every subcommand except `plan`, `run`, `status`, `down`, `discover` and `cache-groups`. `--out` applies to `init`, `discover`, `transfer-measure`, `cache-groups` and `fabric`, `--run` to `plan`, `run`, `status`, `down`, `init --target local`, `transfer-measure`, `cache-groups`, `fabric`, `shell` and `tunnel`, `--until`, `--trial` and `--reuse-from` to `plan` and `run`, `--cache-layout` and `--transfer-record` to `cache-groups`, `--groups` and `--retained` to `fabric`, `--role` to `shell` and `tunnel`, and `--forward` and `--remote-address` to `tunnel`.
 
 | Option | Default | Description | Valid values |
 | --- | --- | --- | --- |
 | `--format` | `text` | Output format, either `text` or `json` for [versioned command results](../Command-Results.md). | |
-| `--fleet` | Required, except for `status` and `down` with `--target kubernetes`; `fleet.yaml` in the run directory with `--target local` | The fleet file, a NarwhalFleet manifest in YAML, such as `init` or `convert-env` writes. On Kubernetes, `status` and `down` read the fleet from the cluster instead. | A file with `apiVersion` and `kind`, not an `.env` |
+| `--fleet` | `narwhal-fleet.yaml` for `plan`, `run`, `status`, `down` and `tunnel`, except for `status` and `down` with `--target kubernetes`; required for the other subcommands that take it; `fleet.yaml` in the run directory with `--target local` | The fleet file, a NarwhalFleet manifest in YAML, such as `init` writes. On Kubernetes, `status` and `down` read the fleet from the cluster instead. | A file with `apiVersion` and `kind`, not an `.env` |
 | `--config` | `config` | The directory of the files `discover` writes: `hosts.local.json`, `fleet.json`, `engine-launch.local.json` and `deployment.env`. | |
-| `--secrets` | None | For `convert-env`, a new file to write the `.env`'s secrets to, at mode 0600. The fleet file names it in `spec.ssh.secretsFile`. | A path that does not exist |
-| `--hosts` | `hosts.local.json` in `--config`; required for `init --target ssh` | Host inventory. For `init`, comma-separated: each engine host's SSH destination. Repeatable. | For `init`, SSH destinations such as `deploy@host-a` |
+| `--hosts` | `hosts.local.json` in `--config`, or for `tunnel` the inventory of the run directory's record when it holds one; required for `init --target ssh` | Host inventory. For `init`, comma-separated: each engine host's SSH destination. Repeatable. | For `init`, SSH destinations such as `deploy@host-a` |
 | `--known-hosts` | Required for `init --target ssh` | For `init`, the known-hosts file whose keys the hosts must present, written as `spec.ssh.knownHosts`. | An existing file |
 | `--jump` | None | For `init --target ssh`, the jump host to reach the hosts through, written as `spec.ssh.jump`. | An SSH destination |
-| `--model` | None | The model directory, or its `config.json`, on the workstation, or for `init --target ssh` on the engine hosts. `init` reads the context from it and names the served model after the directory. For `init`, also a `hf://` or `s3://` source, which it writes as `spec.engines.model.fetch.source` and checks as the `model` stage does, reading no configuration from it. `plan` estimates the first-token budget from it; without it, `plan` makes no estimate and says so. | A directory with `config.json`, or a JSON file |
+| `--name` | `first-fleet` | For `init --target ssh`, the fleet's name, written as `spec.ssh.monitoring.fleetName`: the fleet label of its series, and the name of its run directory under `.narwhal/runs`. | Lowercase letters, digits, `.`, `_` and `-`, at most 63, starting with a letter or digit |
+| `--model-token-env` | None | For `init --target ssh` and a private `hf://` or `s3://` source, the workstation variable that holds the source's token. `init` fetches with it and writes it to the secrets file as `modelToken`. | A set variable's name |
+| `--model` | Required for `init --target ssh`; for `plan` on SSH hosts, the `config.json` in `spec.ssh.modelDir` on engine 1's host | For `init --target ssh`, the checkpoint directory every engine host holds, at one absolute path, or its `config.json`, from which `init` reads the context and the tree digest and names the served model; or a `hf://` or `s3://` source, which `init` fetches once into the workstation cache and writes as `spec.engines.model.fetch`. For `plan`, the model directory, or its `config.json`, on the workstation, which `plan` estimates the first-token budget from. | For `init`, an absolute path without `:` or `,`, or a source; for `plan`, a directory with `config.json`, or a JSON file |
 | `--engine-key` | Off | For `init`, also generate an engine API key, `engineKey` in the secrets file. | |
 | `--backend` | The launch policy's own | For `init`, the engine backend, such as `sglang`, which it writes as the launch entry `NARWHAL_ENGINE_BACKEND` and derives the context and calibration lengths for. | A backend name |
 | `--transport` | None written: `discover` derives the transport | For `init`, how the engines send KV, which it writes as the launch entry `NARWHAL_TRANSFER_TRANSPORT`. With `ucx_tcp` it caps the context at 8,192 tokens. | `ucx_tcp` or `ucx_rdma` |
 | `--namespace` | The namespace the run directory follows | For `status` and `down` with `--target kubernetes` and no `--fleet`, the namespace whose fleet to follow. | A DNS label |
-| `--out` | Required, except for `init --target local` | For `init`, the fleet file to write, with its secrets file beside it. For `discover`, `transfer-measure` and `fabric`, a new directory for the discovery output, the handoff measurements or the fabric evidence, created at mode 0700. For `cache-groups`, the directory for `cache-groups.json`, created at mode 0700 when absent. | For `cache-groups`, a directory without `cache-groups.json`; otherwise a path that does not exist |
+| `--out` | `narwhal-fleet.yaml` for `init --target ssh`; required for `discover`, `transfer-measure`, `fabric` and `cache-groups` | For `init`, the fleet file to write, with its secrets file beside it. For `discover`, `transfer-measure` and `fabric`, a new directory for the discovery output, the handoff measurements or the fabric evidence, created at mode 0700. For `cache-groups`, the directory for `cache-groups.json`, created at mode 0700 when absent. | For `cache-groups`, a directory without `cache-groups.json`; otherwise a path that does not exist |
 | `--cache-layout` | None | `ROLE=PATH`: the `cache-layout.json` that `narwhal-engine capture-cache` wrote for the role. Repeatable, once for each engine that captures its cache layout. | An `engine-<n>` role of the launch records |
 | `--transfer-record` | None | `ROLE=PATH`: the `transfer.json` that `transfer-measure` wrote for the role, with `before.prom` and `after.prom` beside it. Repeatable, once for each engine whose handoffs are measured. | An `engine-<n>` role of the launch records |
-| `--run` | Required for every subcommand that takes it except `shell`, none for `shell`; `runs/dev` with `--target local` | For `plan`, `run`, `status` and `down`, the run directory that holds the run record; `run` creates it at mode 0700, and `run`, `status` and `down` refuse one another user owns or may enter. For the others, a run directory whose `roles` stage passed. `transfer-measure`, `cache-groups` and `fabric` read the engines' launch records from the role files that stage wrote, and `transfer-measure`, `fabric` and `shell` the host inventory and the deployment directory from its record. `shell` with `--run` opens the shell in the host image. With `--target local`, also for `init`: the run directory that `init` writes `fleet.yaml` and the downloads into. | |
-| `--target` | `ssh`; required for `init` | For `init`, `ssh`, the hosts it inspects or `local`, this workstation. Where `plan`, `run`, `status` and `down` run the fleet: on SSH hosts, on a Kubernetes cluster, whose `NarwhalFleet` they apply and follow, or on this workstation. A run directory keeps the target it started with. For `convert-env`, the target whose fleet to write. | `ssh`, `kubernetes` or `local`; `convert-env` takes `ssh` or `kubernetes` |
+| `--run` | For `plan`, `run`, `status`, `down` and `tunnel`, `.narwhal/runs/` and the fleet's `spec.ssh.monitoring.fleetName` on SSH hosts or its `metadata.namespace` on Kubernetes; required for the other subcommands that take it except `shell`, none for `shell`; `runs/dev` with `--target local` | For `plan`, `run`, `status` and `down`, the run directory that holds the run record; `run` creates it at mode 0700, and `run`, `status` and `down` refuse one another user owns or may enter. For the others, a run directory whose `roles` stage passed. `transfer-measure`, `cache-groups` and `fabric` read the engines' launch records from the role files that stage wrote, and `transfer-measure`, `fabric`, `shell` and `tunnel` the host inventory and the deployment directory from its record. `shell` with `--run` opens the shell in the host image. With `--target local`, also for `init`: the run directory that `init` writes `fleet.yaml` and the downloads into. | |
+| `--target` | `ssh` | For `init`, `ssh`, the hosts it inspects, or `local`, this workstation. Where `plan`, `run`, `status` and `down` run the fleet: on SSH hosts, on a Kubernetes cluster, whose `NarwhalFleet` they apply and follow, or on this workstation. A run directory keeps the target it started with. | `ssh`, `kubernetes` or `local`; `init` takes `ssh` or `local` |
 | `--timeout` | `86400` for `run`, `900` for `down` | Seconds `run` follows the fleet until it is ready or stalled, or `down` waits for it to stop. The controller keeps working once it passes. | A positive number |
 | `--delete` | Off | `down` deletes the `NarwhalFleet` once it has stopped, or with `--target local` the run directory with its downloads and logs. With `--target local`, `down` refuses a directory whose `fleet.yaml` sets no `spec.local` or names another target's fields, and one that no run has prepared and that holds anything besides the `fleet.yaml` and `assets` that `init` wrote and the `lifecycle.lock` a failed first run leaves. It deletes nothing then and names what it found. | |
 | `--until` | `monitoring`, `trial` with `--trial`, or `router-start` with `--target kubernetes` | The last stage `plan` decides or `run` runs. | A stage of the [stage table](../Deploy.md#rerunning-after-a-change) up to `trial`, which needs `--trial` |
 | `--trial` | None | A `narwhal.capacity-trial` file with the [capacity trial](../deploy/07-Serve-and-Measure.md#running-the-initial-capacity-trial)'s workload, rates and thresholds. Its SHA-256 is the run's `trial` input. | A readable file, on the `ssh` target |
 | `--reuse-from` | None | The earlier run whose `profile` and `calibrate` evidence to copy while every input they depend on matches. It is only read. With `--target kubernetes`, it sets the fleet's [`spec.reuseFrom`](../deploy/Kubernetes.md#reusing-an-earlier-fleets-evidence). | A run directory this user owns at mode 0700 other than `--run`, or with `--target kubernetes` a fleet UID from `status.previousRuns` |
-| `--release` | `spec.release.version` | For `plan` and `run`, the release whose [release manifest](../deploy/Kubernetes.md#the-release-manifest) to read from its GitHub release over HTTPS. It must equal `spec.release.version`. Excludes `--release-manifest`. | `MAJOR.MINOR.PATCH` |
-| `--release-manifest` | None: the GitHub release's | For `plan` and `run`, a copy of `narwhal-release-manifest.json` to read instead, for an air-gapped or pre-release deploy. Its SHA-256 must equal `spec.release.manifestSha256`. | A readable file |
+| `--release` | This Narwhal's version for `init`, `spec.release.version` for `plan` and `run` | The release whose [release manifest](../deploy/Kubernetes.md#the-release-manifest) to read from its GitHub release over HTTPS. For `init` it must be this Narwhal's release, and for `plan` and `run` equal `spec.release.version`. Excludes `--release-manifest`. | `MAJOR.MINOR.PATCH` |
+| `--release-manifest` | None: the GitHub release's | For `init`, `plan` and `run`, a copy of `narwhal-release-manifest.json` to read instead, for an air-gapped or pre-release deploy. For `init` it must be this Narwhal's release, and for `plan` and `run` its SHA-256 must equal `spec.release.manifestSha256`. | A readable file |
 | `--template` | `direct-ernie45-03b-v1.json` | For `init --target local`, the dev template: an installed template's file name, or a template file's path. `init` writes it as `spec.local.template` with its SHA-256. | An installed template, or a `narwhal.dev-template` file |
 | `--engine-count` | The template's | For `init --target local`, engines, written as `spec.local.engineCount`. | 2 to 8 |
 | `--port-base` | The template's | For `init --target local`, the router's port, written as `spec.local.portBase`. | As the [field](Dev.md#ports) |

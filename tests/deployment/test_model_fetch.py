@@ -150,6 +150,9 @@ class _Hub(_Handler):
         api = f"/api/models/{REPO}/revision/"
         if path.startswith(api):
             revision = path[len(api) :]
+            if revision == "main":
+                # A branch answers with the commit it names now.
+                revision = REVISION
             if revision not in self.state.revisions:
                 return self.send(404, b"no such revision")
             siblings = []
@@ -415,6 +418,26 @@ class FetchTests(unittest.TestCase):
         self.assertEqual(ranges, [f"bytes={size}-"])
         self.assertEqual(manifest["model_tree_sha256"], EXPECTED)
         self.assertFalse(list(tree.rglob("*.narwhal-part")))
+
+    def test_a_fetch_without_a_digest_keeps_the_tree_it_found_and_names_it(self):
+        with servers() as (_, hub, _):
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                tree, manifest = model_fetch.fetch(hub_source(hub), None, self.cache, None)
+            self.assertEqual(manifest["model_tree_sha256"], EXPECTED)
+            self.assertEqual((tree / "model.safetensors").read_bytes(), FILES["model.safetensors"])
+            # The tree it found then passes as that digest's.
+            again, _ = model_fetch.fetch(hub_source(hub), None, self.cache, EXPECTED)
+            self.assertEqual(again, tree)
+
+    def test_init_pins_the_commit_main_names_now(self):
+        with servers() as (state, hub, _):
+            state.token = TOKEN
+            self.assertEqual(model_fetch.hub_head(REPO, TOKEN, hub), REVISION)
+            state.token = "the-right-token-value"
+            with self.assertRaises(FetchError) as caught:
+                model_fetch.hub_head(REPO, TOKEN, hub)
+        self.assertNotIn(TOKEN, str(caught.exception))
 
     def test_a_revision_the_hub_lacks_fails(self):
         with servers() as (state, hub, _):

@@ -91,18 +91,15 @@ For an empty directory with a Hugging Face source:
     ```
 
 4. Record the repository ID and commit SHA in the private record.
-5. Compute the checkpoint's tree digest on one engine host. The digest module uses only the Python standard library, so the host's `python3` runs a copy of it from the workstation's Narwhal. With `KNOWN_HOSTS` set to the path of `spec.ssh.knownHosts`, and `<port>` the host's SSH port:
+5. Compute the checkpoint's tree digest on one engine host. `narwhal deploy init` computes it on every host and writes it, as [SSH hosts](getting-started/SSH.md#writing-the-fleet-with-init) describes. To compute it yourself, run the digest module on the host in the release's `narwhal-host` image, with `HOST_IMAGE` its reference from the [release manifest](Kubernetes.md#the-release-manifest):
 
     ```bash
-    K=(-o UserKnownHostsFile="$KNOWN_HOSTS" -o StrictHostKeyChecking=yes)
-    CHECKPOINT=$(python -c 'import narwhal.deployment.launch_engine.checkpoint as m; print(m.__file__)')
-    scp "${K[@]}" -P <port> "$CHECKPOINT" deploy@<host-a>:/tmp/narwhal-checkpoint.py
-    ssh "${K[@]}" -p <port> deploy@<host-a> "echo '{\"model_dir\": \"$MODEL_DIR\"}' |
-      python3 -I /tmp/narwhal-checkpoint.py"
-    ssh "${K[@]}" -p <port> deploy@<host-a> rm /tmp/narwhal-checkpoint.py
+    echo "{\"model_dir\": \"$MODEL_DIR\"}" | docker run --rm -i --userns host \
+      -v /dev:/dev:ro -v "$MODEL_DIR:$MODEL_DIR:ro" "$HOST_IMAGE" \
+      python3 -I -m narwhal.deployment.launch_engine.checkpoint
     ```
 
-    The options check the host's key against the known-hosts file that `narwhal deploy` uses, and refuse a host that is not in it. Leave out `-P` and `-p` for port 22, or when the destination is an SSH config alias that sets `Port`.
+    The image refuses to run without the host's user namespace and its `/dev` mounted read-only, as every host step runs.
 
 6. Set `spec.engines.model.treeSha256` to the output's `model_tree_sha256`.
 

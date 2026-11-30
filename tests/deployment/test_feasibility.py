@@ -23,8 +23,8 @@ from narwhal.profiling.calibration import CalibrationCheck
 from narwhal.profiling.fitting import MAX_PREFILL_FIT_MAPE
 from narwhal.profiling.store import ProfileStore
 from tests import fixtures
-from tests.deployment import layouts, test_deploy, test_deploy_init
-from tests.deployment.test_deploy_init import fill, model_dir
+from tests.deployment import layouts, test_deploy, test_kubernetes_cli
+from tests.deployment.test_deploy_init import model_dir
 
 # A small dense model: 48 KiB of KV per token over every layer, about a billion active weights.
 CONFIG = {
@@ -287,14 +287,26 @@ class SshPlanTests(unittest.TestCase):
         self.assertTrue(any("give --model" in n for n in result["data"]["notes"]))
 
 
-class KubernetesPlanTests(test_deploy_init.PlanRig):
+class PlanRig(test_kubernetes_cli.WorkstationTest):
+    """`plan --target kubernetes` on a fleet file, against the stub API server."""
+
+    def setUp(self):
+        super().setUp()
+        self.work = self.root / "workstation"
+        self.work.mkdir(exist_ok=True)
+        cwd = os.getcwd()
+        os.chdir(self.work)
+        self.addCleanup(os.chdir, cwd)
+        self.model = model_dir(self.work)
+
+
+class KubernetesPlanTests(PlanRig):
     """`plan --target kubernetes --model` on the one-node reference layout."""
 
     def one_node(self, *, ttft: str, context: int, lengths: list[int]) -> Path:
         layout = layouts.BY_NAME["kubernetes-one-node"]
-        filled = fill(
-            layouts.document(layout), {**layouts.synthetic(layout), "spec.slo.ttftS": ttft}
-        )
+        filled = layouts.replace(layouts.document(layout), layouts.synthetic(layout))
+        filled["spec"]["slo"] = {"ttftS": ttft, "tpotS": "0.1"}
         engines = filled["spec"]["engines"]
         engines["launch"] = [{"name": "NARWHAL_CONTEXT_LENGTH", "value": str(context)}]
         filled["spec"]["calibration"] = {"inputTokens": lengths}

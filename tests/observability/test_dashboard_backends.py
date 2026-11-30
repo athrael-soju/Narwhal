@@ -14,7 +14,7 @@ from narwhal.observability.stack import artifacts, make_targets
 from narwhal.observability.stack.start.readiness import _expressions
 
 SHIPPED = json.loads((artifacts.BASE / "grafana-narwhal.json").read_text())
-RENDERED_SHA256 = "e4a2a2cf9d25fa27b662d0c7295cdbc7dbff5ac8972cf779af78b6fa78c2f427"
+RENDERED_SHA256 = "5bd3fd7ba6af1c061eb71160587bd6fbe74d99e7b1ecc2fb4ea6a1079c4550a6"
 
 
 def charted() -> set[str]:

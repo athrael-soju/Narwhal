@@ -1,39 +1,46 @@
-"""`narwhal deploy init`: write a commented NarwhalFleet file for a first fleet on SSH hosts.
+"""`narwhal deploy init`: write a complete, commented NarwhalFleet file for SSH hosts.
 
-It derives every value it can from read-only discovery of the SSH hosts and from the model's
-`config.json`, writes each documented starting value, and leaves a marked placeholder,
-`placeholders.PLACEHOLDER`, for every value it cannot derive, such as the SLO targets, paths on
-the hosts and digests. `plan` refuses each placeholder by name. It generates the credentials
-into the secrets file `spec.ssh.secretsFile` names, beside the fleet. A Kubernetes fleet needs
-no init: the controller derives its nodes, defaults its images and generates its Secrets.
+It reads the release manifest of the installed Narwhal, pulls the release's `narwhal-host`
+image on each host and inspects the host from it: the GPUs, interfaces and HCAs, the model's
+`config.json` and the checkpoint's tree digest, which every host must share. A model to fetch
+is fetched once into the workstation cache the `model` stage reads, which gives its digest.
+Every other value is a documented starting value, and the SLO targets are left to
+`fleet-limits`, which derives them from the measured fleet. It generates the credentials into
+the secrets file `spec.ssh.secretsFile` names, beside the fleet. A Kubernetes fleet needs no
+init: the controller derives its nodes, defaults its images and generates its Secrets.
 """
 
 from __future__ import annotations
 
 import json
+import os
+import re
 import shlex
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from itertools import pairwise
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from secrets import token_hex
 from typing import Any
 
 import narwhal
 
+from ..backends import DEFAULT_BACKEND
 from ..profiling.calibration import MIN_OUTPUT_TOKENS
 from . import (
     discovery,
     fleet_resource,
+    images,
     model_fetch,
     release_manifest,
+    remote,
     topology,
 )
 from .hosts import SSH, Host, parallel, write_private
+from .launch_engine import checkpoint
 from .launch_engine.backend import engine_backend
 from .launch_engine.plan import MAX_DISCOVERED_CONTEXT, model_context_length
-from .placeholders import PLACEHOLDER
 from .topology import PROBE, RDMA, TCP, Engine, Machine, host_machine, layout
 
 DOCS = "https://athrael-soju.github.io/Narwhal/"
@@ -47,22 +54,25 @@ SHORT_CALIBRATION = 256
 # Over ucx_tcp the KV of each prompt crosses TCP before its first token, so the first-token
 # deadline grows with the longest calibration length; a fleet over ucx_tcp starts here.
 TCP_CONTEXT = 8192
-ROUTER_PORT, BALANCER_PORT = 8000, 8080
+ROUTER_PORT = 8000
 FLEET_NAME = "first-fleet"
+# A fleet name: the fleet label of its series, and its run directory's name.
+FLEET_LABEL = re.compile(r"[a-z0-9][a-z0-9_.-]{0,62}")
+# The fleet file init writes, and plan and run read, by default.
+FLEET_FILE = "narwhal-fleet.yaml"
+# Below each host's home: the engines' run directory, which init creates, and the parent of a
+# fetched model's directory, which the model stage creates.
+HOST_ROOT = "narwhal"
+RUNS, MODELS = "runs", "models"
 
 
 @dataclass(frozen=True)
 class Value:
-    """One input init writes: a variable or a fleet field, its value, and where the value came
-    from or, for a placeholder, what to set it to."""
+    """One field init writes, its value, and where the value came from."""
 
     name: str
     value: Any
     source: str
-
-    @property
-    def placeholder(self) -> bool:
-        return self.value == PLACEHOLDER
 
     def row(self) -> dict[str, Any]:
         return {"name": self.name, "value": self.value, "source": self.source}
@@ -85,12 +95,7 @@ class Written:
             "target": self.target,
             "out": str(self.out),
             "secrets": {"file": str(self.secrets), "names": self.secret_names},
-            "values": [value.row() for value in self.values if not value.placeholder],
-            "placeholders": [
-                {"name": value.name, "set": value.source}
-                for value in self.values
-                if value.placeholder
-            ],
+            "values": [value.row() for value in self.values],
             "notes": self.notes,
             "next": self.next_steps,
         }
@@ -101,20 +106,21 @@ class Written:
 
 @dataclass(frozen=True)
 class Model:
-    """The `--model` argument: the model directory it names, and its configuration when the
-    workstation can read it, or the `hf://` or `s3://` source the model stage fetches."""
+    """The `--model` argument: the checkpoint directory every engine host holds, at one
+    absolute path, or the `hf://` or `s3://` source the model stage fetches."""
 
     directory: str | None
-    config: dict[str, Any] | None
-    source: str
     fetch: str | None = None
 
     @classmethod
     def read(cls, argument: str | None) -> Model:
         if not argument:
-            return cls(None, None, "")
+            raise ValueError(
+                "--model: name the checkpoint directory every engine host holds, or the hf:// "
+                "or s3:// source to fetch"
+            )
         if argument.startswith(FETCHED):
-            # The revision is the operator's to pin, so a stand-in checks only the source.
+            # init pins the revision itself, so a stand-in checks only the source.
             env = {model_fetch.SOURCE_ENV: argument}
             if argument.startswith("hf://"):
                 env[model_fetch.REVISION_ENV] = "0" * 40
@@ -122,30 +128,23 @@ class Model:
                 model_fetch.source(env)
             except ValueError as error:
                 raise ValueError(f"--model {argument}: {error}") from None
-            return cls(None, None, "", fetch=argument)
-        path = Path(argument)
-        directory = str(path.parent) if path.suffix == ".json" else str(path)
-        config_path = path if path.suffix == ".json" else path / "config.json"
-        if not config_path.is_file():
-            return cls(directory, None, "")
-        try:
-            config = json.loads(config_path.read_text())
-        except (OSError, ValueError) as error:
-            raise ValueError(f"--model {argument}: {config_path} is not JSON: {error}") from None
-        if not isinstance(config, dict):
-            raise ValueError(f"--model {argument}: {config_path} holds no model configuration")
-        return cls(directory, config, str(config_path))
+            return cls(None, fetch=argument)
+        path = PurePosixPath(argument)
+        directory = path.parent if path.suffix == ".json" else path
+        if not directory.is_absolute() or ":" in argument or "," in argument:
+            raise ValueError(
+                f"--model {argument}: give the checkpoint directory's absolute path on the "
+                "engine hosts, without ':' or ','"
+            )
+        return cls(str(directory))
 
     @property
-    def name(self) -> str | None:
+    def name(self) -> str:
         """The served model name: the model directory's own name, or the last segment of the
         source to fetch."""
         if self.fetch is not None:
-            return self.fetch.split("://", 1)[1].rstrip("/").rsplit("/", 1)[-1] or None
-        if self.directory is None:
-            return None
-        name = Path(self.directory).name
-        return name or None
+            return self.fetch.split("://", 1)[1].rstrip("/").rsplit("/", 1)[-1]
+        return PurePosixPath(str(self.directory)).name
 
 
 def context_length(
@@ -183,24 +182,126 @@ def fitting(lengths: Sequence[int], context: int) -> list[int]:
     return [length for length in lengths if length < context]
 
 
-# Discovery.
+# The release.
+
+
+@dataclass(frozen=True)
+class Release:
+    """The release manifest init pins: the installed Narwhal's, and its SHA-256."""
+
+    manifest: release_manifest.Manifest
+    sha256: str
+    source: str
+
+
+def resolve_release(
+    version: str | None,
+    path: Path | None,
+    *,
+    fetcher: Callable[[str], bytes] = release_manifest.fetch,
+) -> Release:
+    """The manifest of release `version`, the installed Narwhal's by default, from its GitHub
+    release, or from `path`, refused unless it is the installed Narwhal's release: the
+    workstation and the hosts run one release."""
+    installed = narwhal.__version__
+    if path is not None:
+        data, source = path.read_bytes(), f"--release-manifest {path}"
+    else:
+        wanted = version or installed
+        data = fetcher(wanted)
+        source = f"the manifest of release {wanted} on its GitHub release"
+    manifest = release_manifest.parse(data)
+    if manifest.version != installed:
+        raise ValueError(
+            f"the release manifest is for {manifest.version}, but this Narwhal is {installed}; "
+            f"install Narwhal {manifest.version} on this workstation, or deploy release "
+            f"{installed}"
+        )
+    return Release(manifest, release_manifest.sha256(data), source)
+
+
+# The hosts.
+
+
+@dataclass(frozen=True)
+class Inspected:
+    """What init found on one host: the probe's observations, the SSH user's home, and the
+    checkpoint manifest of `--model`'s directory when the host holds its config.json."""
+
+    observed: dict[str, Any]
+    home: str
+    checkpoint: dict[str, Any] | None
+
+
+# Each host's home, after its run directory exists.
+_HOME = "narwhal-home "
+
+
+def prepare_script(release: Release) -> str:
+    """The host script that pulls the release's host image and checks its ID, creates the
+    engines' run directory, and prints the SSH user's home."""
+    wanted = {release_manifest.HOST: release.manifest.images[release_manifest.HOST]}
+    runs = shlex.quote(f"{HOST_ROOT}/{RUNS}")
+    return (
+        images.pull_script(wanted)
+        + f"cd\n(umask 077 && mkdir -p {runs})\nprintf '{_HOME}%s\\n' \"$(pwd)\"\n"
+    )
 
 
 def inspect_hosts(
-    env: Mapping[str, str], hosts: Sequence[Host], model_dir: str | None, logs: Path
-) -> dict[str, dict[str, Any]]:
-    """Run the read-only probe on each host and return what it found, by host ID."""
+    env: Mapping[str, str],
+    hosts: Sequence[Host],
+    model_dir: str | None,
+    logs: Path,
+    release: Release,
+) -> dict[str, Inspected]:
+    """Pull the release's host image on each host, then inspect the host from it, and hash the
+    checkpoint at `model_dir` where the host holds its config.json. By host ID."""
     ssh = SSH(env, logs)
-    argument = shlex.quote(json.dumps({"model_dir": model_dir or ""}))
-    script = "python3 -c " + shlex.quote(PROBE) + " " + argument
+    wanted = {release_manifest.HOST: release.manifest.images[release_manifest.HOST]}
 
-    def probe(host: Host) -> dict[str, Any]:
-        found: dict[str, Any] = json.loads(
-            ssh.run(host, "discover", "inspect GPUs, interfaces and HCAs for init", script)
+    def prepare(host: Host) -> tuple[str, str]:
+        output = ssh.run(host, "discover", "pull the release's host image", prepare_script(release))
+        platform, found = images.found_images(output)
+        images.check(host, platform, found, wanted)
+        home = next(
+            (line[len(_HOME) :] for line in output.splitlines() if line.startswith(_HOME)), ""
         )
-        return found
+        if not home.startswith("/"):
+            raise ValueError(f"{host.id}: the host reported no home directory")
+        return found[release_manifest.HOST], home
 
-    return {host.id: found for host, found in parallel(ssh, probe, list(hosts), 6)}
+    prepared = {host.id: found for host, found in parallel(ssh, prepare, list(hosts), 6)}
+    paths = (model_dir,) if model_dir else ()
+    shell = remote.ImageShell(
+        ssh,
+        lambda host: remote.Container(prepared[host.id][0], images.DEPLOY_ROOT, paths, gpus="auto"),
+    )
+    argument = shlex.quote(json.dumps({"model_dir": model_dir or ""}))
+    probe_script = "python3 -c " + shlex.quote(PROBE) + " " + argument
+    checkpoint_script = "python3 -c " + shlex.quote(Path(checkpoint.__file__).read_text())
+    payload = logs / "checkpoint-inputs.json"
+    write_private(payload, json.dumps({"model_dir": model_dir or ""}).encode())
+
+    def probe(host: Host) -> Inspected:
+        found: dict[str, Any] = json.loads(
+            shell.run(host, "discover", "inspect GPUs, interfaces and HCAs for init", probe_script)
+        )
+        manifest = None
+        if model_dir and found.get("model") is not None:
+            manifest = json.loads(
+                shell.run(
+                    host,
+                    "discover",
+                    "hash the checkpoint files",
+                    checkpoint_script,
+                    payload=payload,
+                    reason=checkpoint.FAILURE,
+                )
+            )
+        return Inspected(found, prepared[host.id][1], manifest)
+
+    return {host.id: found for host, found in parallel(shell, probe, list(hosts), 6)}
 
 
 # The derivation: what the machines and the model give, apart from any file format.
@@ -219,12 +320,20 @@ class Derivation:
     backend: str
     model: Model
     notes: list[str] = field(default_factory=list)
-    # On SSH hosts: each machine's SSH destination, and the model directory when every host
-    # holds the model's config.json there.
+    # Each machine's SSH destination and its SSH user's home.
     destinations: list[str] = field(default_factory=list)
-    model_dir: str | None = None
+    homes: list[str] = field(default_factory=list)
     # Why the engines use `transport`: --transport, or the rule discover derives it by.
     transport_source: str = ""
+    release: Release | None = None
+    # The checkpoint's tree digest and where it came from, and for a hf:// source the commit.
+    tree: str = ""
+    tree_source: str = ""
+    revision: str | None = None
+    # The secrets init writes besides the credentials it generates, such as the model token.
+    secrets: dict[str, str] = field(default_factory=dict)
+    # The fleet's name: its series' fleet label and its run directory's name.
+    name: str = ""
 
     @property
     def calibration(self) -> list[int]:
@@ -267,19 +376,75 @@ def _derive(
     return derived
 
 
+def _same_tree(inventory: Sequence[Host], found: Mapping[str, Inspected], directory: str) -> str:
+    """The tree digest every host's checkpoint at `directory` shares, or the first file that
+    differs from the first host's."""
+    first = inventory[0]
+    baseline = found[first.id].checkpoint
+    assert baseline is not None
+    files = {row["path"]: row for row in baseline["files"]}
+    for host in inventory[1:]:
+        manifest = found[host.id].checkpoint
+        assert manifest is not None
+        if manifest["model_tree_sha256"] == baseline["model_tree_sha256"]:
+            continue
+        theirs = {row["path"]: row for row in manifest["files"]}
+        differing = next(
+            (p for p in sorted(files.keys() | theirs.keys()) if files.get(p) != theirs.get(p)),
+            "<manifest digest>",
+        )
+        raise ValueError(
+            f"--model {directory}: the checkpoint on {host.id} differs from {first.id}'s at "
+            f"{differing}; copy one checkpoint to every engine host"
+        )
+    return str(baseline["model_tree_sha256"])
+
+
+def fetch_model(
+    model: Model,
+    token: str | None,
+    cache: Path,
+    *,
+    revision: str | None = None,
+    announce: Callable[[str], None] = print,
+) -> tuple[str, str | None, dict[str, Any] | None]:
+    """Fetch `model`'s source into the workstation cache the model stage reads, and return the
+    tree digest, the commit of a hf:// source, `main`'s unless `revision` names one, and the
+    tree's config.json when it holds one."""
+    assert model.fetch is not None
+    location = model.fetch.split("://", 1)[1].rstrip("/")
+    env = {model_fetch.SOURCE_ENV: model.fetch}
+    if model.fetch.startswith("hf://"):
+        revision = revision or model_fetch.hub_head(location, token)
+        env[model_fetch.REVISION_ENV] = revision
+    found = model_fetch.source(env)
+    assert found is not None
+    tree, manifest = model_fetch.fetch(found, token, cache.resolve(), None, announce=announce)
+    config_path = tree / "config.json"
+    config = json.loads(config_path.read_text()) if config_path.is_file() else None
+    return (
+        str(manifest["model_tree_sha256"]),
+        revision,
+        config if isinstance(config, dict) else None,
+    )
+
+
 def derive_ssh(
     hosts: Sequence[str],
     model_argument: str | None,
     logs: Path,
     *,
     known_hosts: str,
+    release: Release,
     jump: str | None = None,
     backend: str = "",
     transport: str | None = None,
+    model_token: str | None = None,
+    cache: Path = Path(model_fetch.DEFAULT_CACHE),
 ) -> Derivation:
-    """Derive a fleet from read-only inspection of the SSH hosts, reached through the
-    known-hosts file and the optional jump host, as the stages reach them. `transport`, from
-    --transport, replaces the one discover derives from the hosts' HCAs."""
+    """Derive a fleet from the SSH hosts, reached through the known-hosts file and the optional
+    jump host, as the stages reach them, and inspected from the release's host image.
+    `transport`, from --transport, replaces the one discover derives from the hosts' HCAs."""
     destinations = _split(hosts)
     if not destinations:
         raise ValueError("--hosts: name each engine host's SSH destination, such as deploy@host-a")
@@ -289,8 +454,8 @@ def derive_ssh(
         probe_env["NARWHAL_SSH_JUMP"] = jump
     probe_env.update({f"NARWHAL_NODE_{n}_SSH": d for n, d in enumerate(destinations, start=1)})
     inventory = discovery.derive_hosts(probe_env)
-    observations = inspect_hosts(probe_env, inventory, model.directory, logs)
-    machines = [host_machine(host.id, observations[host.id], True) for host in inventory]
+    found = inspect_hosts(probe_env, inventory, model.directory, logs, release)
+    machines = [host_machine(host.id, found[host.id].observed, True) for host in inventory]
     products = {machine.product for machine in machines}
     if len(products) > 1:
         raise ValueError(
@@ -304,12 +469,27 @@ def derive_ssh(
             f"--transport {RDMA}: {', '.join(missing)} has no ACTIVE HCA port with a verbs "
             "device, which ucx_rdma needs"
         )
-    config, source = model.config, model.source
-    found = [observations[host.id].get("model") for host in inventory]
-    held = model.directory is not None and all(item is not None for item in found)
-    if config is None and held:
-        config = found[0]
+    revision = None
+    if model.directory is not None:
+        lacking = [host.id for host in inventory if found[host.id].observed.get("model") is None]
+        if lacking:
+            raise ValueError(
+                f"--model {model.directory}: {', '.join(lacking)} holds no config.json there; "
+                "copy the checkpoint to every engine host, or give the hf:// or s3:// source "
+                "the model stage fetches"
+            )
+        config = found[inventory[0].id].observed["model"]
         source = f"{model.directory}/config.json on {inventory[0].id}"
+        tree = _same_tree(inventory, found, model.directory)
+        tree_source = f"the checkpoint at {model.directory}, the same on every engine host"
+    else:
+        tree, revision, config = fetch_model(model, model_token, cache)
+        source = f"config.json of the tree fetched from {model.fetch}"
+        tree_source = (
+            f"the tree fetched from {model.fetch} into {cache}, which the model stage reads"
+        )
+        if config is None:
+            source = ""
     derived = _derive(
         machines,
         model=model,
@@ -321,16 +501,13 @@ def derive_ssh(
     )
     if derived.transport != RDMA:
         for machine, host in zip(machines, inventory, strict=True):
-            topology.network(machine, observations[host.id], False)
+            topology.network(machine, found[host.id].observed, False)
     derived.destinations = [probe_env[host.ssh_env] for host in inventory]
-    derived.model_dir = model.directory if held else None
-    if model.fetch:
-        derived.notes.append(
-            f"The model stage fetches {model.fetch} on the workstation and copies it to "
-            "spec.ssh.modelDir on each engine host; a private or gated source also needs "
-            "modelToken in the secrets file. init reads no config.json from a source, so the "
-            "context is not the model's own"
-        )
+    derived.homes = [found[host.id].home for host in inventory]
+    derived.release = release
+    derived.tree, derived.tree_source, derived.revision = tree, tree_source, revision
+    if model_token:
+        derived.secrets[MODEL_TOKEN_KEY] = model_token
     return derived
 
 
@@ -373,19 +550,15 @@ class _Tree:
 
     def put(self, path: tuple[Any, ...], value: Any, source: str) -> None:
         self._place(path, value)
-        label = "Set" if value == PLACEHOLDER else "From"
-        self.note(path, f"{label}: {source}")
+        self.note(path, f"From: {source}")
         self.values.append(Value(_dotted((*self.prefix, *path)), value, source))
 
-    def todo(self, path: tuple[Any, ...], what: str) -> None:
-        self.put(path, PLACEHOLDER, what)
-
     def launch(self, name: str, value: Any, source: str) -> None:
-        """An `engines.launch` entry; its comment and placeholder are its value's."""
+        """An `engines.launch` entry, with its value's comment."""
         entries = self.root.setdefault("engines", {}).setdefault("launch", [])
         path = ("engines", "launch", len(entries))
         self._place(path, {"name": name, "value": str(value)})
-        self.note(path, f"{'Set' if value == PLACEHOLDER else 'From'}: {source}")
+        self.note(path, f"From: {source}")
         dotted = _dotted((*self.prefix, "engines", "launch"))
         self.values.append(Value(f"{dotted} entry {name}", value, source))
 
@@ -439,42 +612,42 @@ STARTING = "documented starting value"
 
 
 def fleet_spec(derived: Derivation) -> _Tree:
-    """The fleet spec of `derived`: every derived value with its source, each starting value
-    Getting started gives, and a placeholder for each value init cannot derive. HAProxy takes
-    the release's image, the engines take the default ports, and the `ssh` section, which
-    `ssh_section` writes, holds the hosts and credentials."""
+    """The fleet spec of `derived`: every derived value with its source and each starting
+    value Getting started gives. The engines take the default ports, and the `ssh` section,
+    which `ssh_section` writes, holds the hosts and credentials."""
     tree = _Tree(("spec",))
-    tree.todo(
+    release = derived.release
+    assert release is not None
+    backend = derived.backend or DEFAULT_BACKEND
+    tested = release.manifest.engines.get(backend)
+    if tested is None:
+        raise ValueError(
+            f"release {release.manifest.version} pins no engine image for backend {backend}; "
+            f"give --backend one of {', '.join(sorted(release.manifest.engines)) or 'none'}"
+        )
+    tree.put(
         ("engines", "image"),
-        "the engine image's ID, the same on every engine host, or its registry digest",
+        tested.reference,
+        f"the release manifest's tested {backend} engine image",
     )
     model = derived.model
-    if model.name:
-        named = "the last segment of the --model source" if model.fetch else None
-        tree.put(("engines", "model", "name"), model.name, named or "the --model directory's name")
-    else:
-        tree.todo(("engines", "model", "name"), "the served model name")
+    named = (
+        "the last segment of the --model source" if model.fetch else "the --model directory's name"
+    )
+    tree.put(("engines", "model", "name"), model.name, named)
+    tree.put(("engines", "model", "treeSha256"), derived.tree, derived.tree_source)
     if model.fetch:
-        tree.todo(
-            ("engines", "model", "treeSha256"),
-            "the model_tree_sha256 of the tree to fetch, which the model stage checks the "
-            "fetched tree against and init cannot compute",
-        )
         tree.put(
             ("engines", "model", "fetch", "source"),
             model.fetch,
-            "--model; the model stage fetches it into the model volume before discover",
+            "--model; the model stage copies the fetched tree to each engine host",
         )
-        if model.fetch.startswith("hf://"):
-            tree.todo(
+        if derived.revision:
+            tree.put(
                 ("engines", "model", "fetch", "revision"),
-                "the full 40-character commit hash to fetch; a branch or tag can move",
+                derived.revision,
+                "the commit main named when init fetched the tree; a branch can move",
             )
-    else:
-        tree.todo(
-            ("engines", "model", "treeSha256"),
-            "the checkpoint's model_tree_sha256, which init cannot compute",
-        )
     if derived.backend:
         tree.launch("NARWHAL_ENGINE_BACKEND", derived.backend, "NARWHAL_ENGINE_BACKEND")
     if derived.transport_source == "--transport":
@@ -492,99 +665,74 @@ def ssh_section(
     jump: str | None,
     secrets_file: Path,
 ) -> None:
-    """`spec.ssh`: the hosts and their destinations, the routers and their witness in the
-    layout that survives the loss of one host, the release and the host paths, which init
-    cannot derive."""
+    """`spec.ssh`: the hosts and their destinations, the router on engine 1's host, the
+    release and the directories on the hosts."""
     machines = derived.machines
     here = ("ssh",)
-    tree.put(
-        (*here, "knownHosts"), known_hosts, "--known-hosts, which discovery checked keys against"
-    )
+    tree.put((*here, "knownHosts"), known_hosts, "--known-hosts, which init checked keys against")
     if jump:
-        tree.put((*here, "jump"), jump, "--jump, which discovery connected through")
+        tree.put((*here, "jump"), jump, "--jump, which init connected through")
     tree.put((*here, "secretsFile"), str(secrets_file), "the secrets file init wrote, mode 0600")
     for index, (machine, destination) in enumerate(
         zip(machines, derived.destinations, strict=True)
     ):
         tree.put((*here, "hosts", index, "name"), machine.name, "discovery's host ID")
         tree.put((*here, "hosts", index, "destination"), destination, "--hosts")
-
-    def url(machine: Machine, port: int, path: tuple[str, ...], role: str) -> None:
-        if machine.route_address:
-            tree.put(
-                path,
-                f"http://{_url_host(machine.route_address)}:{port}",
-                f"discovery: the default route's address on {machine.label}, port {port}",
-            )
-        else:
-            tree.todo(path, f"the {role}'s URL on {machine.label}, such as http://<address>:{port}")
-
     router = machines[0]
     tree.note(
         (*here, "router"), f"From discovery: the router runs on {router.label}, engine 1's host."
     )
-    url(router, ROUTER_PORT, (*here, "router", "url"), "router")
-    if len(machines) > 1:
-        # A router pair on two hosts, so the loss of either leaves a router.
-        standby = machines[1]
-        tree.put(
-            (*here, "standby", "host"),
-            standby.name,
-            "the second host, so the loss of either host leaves a router",
+    if not router.route_address:
+        raise ValueError(
+            f"{router.label} has no default route, so init cannot name the router's address; "
+            "give the host a default route"
         )
-        url(standby, ROUTER_PORT, (*here, "standby", "url"), "standby router")
-        tree.note((*here, "loadBalancer"), f"HAProxy runs on the router's host, {router.label}.")
-        url(router, BALANCER_PORT, (*here, "loadBalancer", "url"), "load balancer")
-        # The routers elect their primary through narwhal-witness, which survives the loss of
-        # either router host only on a third host.
-        tree.put(
-            (*here, "lease", "kind"),
-            "witness",
-            "the default lease: narwhal-witness elects the primary router",
-        )
-        if len(machines) > 2:
-            witness = machines[2]
-            tree.put(
-                (*here, "lease", "witnessHost"),
-                witness.name,
-                f"{witness.label}, the third host, so the pair survives the loss of either "
-                "router host",
-            )
-        else:
-            tree.todo(
-                (*here, "lease", "witnessHost"),
-                "a third host for narwhal-witness, on port 8470, added to spec.ssh.hosts, where "
-                "discover places engines too unless spec.engines.nodes lists the engines; a "
-                "witness on either router host survives the loss of neither. Without a third "
-                "host, set kind to file and give path, a lease file on NFS both router hosts "
-                "mount, and remove witnessHost",
-            )
-    # The hosts run every step from the release's images, which its manifest pins.
-    installed = narwhal.__version__
-    if release_manifest.VERSION.fullmatch(installed):
-        tree.put(("release", "version"), installed, "the installed Narwhal's version")
-    else:
-        tree.todo(("release", "version"), "the Narwhal release to deploy, MAJOR.MINOR.PATCH")
-    tree.todo(
-        ("release", "manifestSha256"),
-        f"the SHA-256 of that release's {release_manifest.FILE_NAME}, as sha256sum prints it",
+    tree.put(
+        (*here, "router", "url"),
+        f"http://{_url_host(router.route_address)}:{ROUTER_PORT}",
+        f"discovery: the default route's address on {router.label}, port {ROUTER_PORT}",
     )
-    if derived.model_dir:
-        tree.put(
-            (*here, "modelDir"),
-            derived.model_dir,
-            "--model: every engine host holds the model's config.json there",
-        )
-    elif derived.model.fetch:
-        tree.todo(
-            (*here, "modelDir"),
-            "the directory the model stage copies the checkpoint to on each engine host, whose "
-            "parent the SSH user can write",
-        )
-    else:
-        tree.todo((*here, "modelDir"), "the checkpoint's directory on each engine host")
-    tree.todo((*here, "runDir"), "an existing directory on each engine host for the engines' runs")
-    tree.put((*here, "monitoring", "fleetName"), FLEET_NAME, STARTING)
+    release = derived.release
+    assert release is not None
+    tree.put(("release", "version"), release.manifest.version, "the installed Narwhal's release")
+    tree.put(("release", "manifestSha256"), release.sha256, f"the SHA-256 of {release.source}")
+    _host_directories(tree, derived)
+    tree.put(
+        (*here, "monitoring", "fleetName"),
+        derived.name or FLEET_NAME,
+        "--name: the fleet label of every series, and the name of the fleet's run directory",
+    )
+
+
+def _host_directories(tree: _Tree, derived: Derivation) -> None:
+    """The model and run directories: one path for every host when the SSH users share a home,
+    else one for each engine, below its host's home."""
+    model = derived.model
+
+    def paths(home: str) -> dict[str, str]:
+        found = {"runDir": f"{home}/{HOST_ROOT}/{RUNS}"}
+        found["modelDir"] = model.directory or f"{home}/{HOST_ROOT}/{MODELS}/{model.name}"
+        return found
+
+    runs = f"the run directory init created below the SSH user's home, ~/{HOST_ROOT}/{RUNS}"
+    sources = {
+        "runDir": runs,
+        "modelDir": (
+            "--model: every engine host holds the checkpoint there"
+            if model.directory
+            else f"~/{HOST_ROOT}/{MODELS}/{model.name}, whose parent the model stage creates"
+        ),
+    }
+    if len(set(derived.homes)) == 1:
+        for key, value in paths(derived.homes[0]).items():
+            tree.put(("ssh", key), value, sources[key])
+        return
+    for index, engine in enumerate(derived.engines):
+        tree.put(("ssh", "engines", index, "engine"), engine.n, "discover's layout")
+        for key, value in paths(derived.homes[engine.machine]).items():
+            tree.put(
+                ("ssh", "engines", index, key), value, sources[key] + "; the hosts' homes differ"
+            )
 
 
 def _url_host(address: str) -> str:
@@ -592,10 +740,14 @@ def _url_host(address: str) -> str:
 
 
 def _run_settings(tree: _Tree, derived: Derivation) -> None:
-    """The SLO, profiling, calibration and fabric settings."""
+    """The SLO, profiling, calibration and fabric settings. The SLO targets are left out, so
+    fleet-limits derives them from preflight's own figures."""
     context = derived.context
-    tree.todo(("slo", "ttftS"), "the first-token SLO target, in seconds")
-    tree.todo(("slo", "tpotS"), "the time-per-output-token SLO target, in seconds")
+    tree.note(
+        ("slo",),
+        "fleet-limits derives slo.ttftS and slo.tpotS from the measured fleet; set both to fix "
+        "them instead.",
+    )
     tree.put(("slo", "routerOverheadS"), "0.05", STARTING + "; router-start measures it")
     tree.put(("firstTokenMarginS",), "0.1", STARTING)
     lengths = f"the documented starting lengths below the context of {context} tokens"
@@ -660,7 +812,7 @@ def _check_out(*paths: Path) -> None:
 
 
 # The SSH target's secrets file: the keys `fleet_spec.SECRET_KEYS` reads.
-ROUTER_TOKEN_KEY, ENGINE_KEY_KEY = "routerToken", "engineKey"
+ROUTER_TOKEN_KEY, ENGINE_KEY_KEY, MODEL_TOKEN_KEY = "routerToken", "engineKey", "modelToken"
 
 
 def ssh_secrets_text(secrets: Mapping[str, str]) -> str:
@@ -668,9 +820,9 @@ def ssh_secrets_text(secrets: Mapping[str, str]) -> str:
     lines = [
         "# The secrets of the fleet narwhal deploy init wrote. Keep this file at mode 0600.",
         "# routerToken is the routers' control token; engineKey, when present, the engine API",
-        "# key. Add sshPasswords, a map from a host's name to its SSH password, for a host",
-        "# that logs in with neither a key nor the SSH agent, and modelToken for a private",
-        "# model source.",
+        "# key, and modelToken the private model source's token. Add sshPasswords, a map from",
+        "# a host's name to its SSH password, for a host that logs in with neither a key nor",
+        "# the SSH agent.",
         *yaml_lines(dict(secrets), {}),
     ]
     return "\n".join(lines) + "\n"
@@ -686,23 +838,48 @@ def ssh_init(
     engine_key: bool = False,
     backend: str = "",
     transport: str | None = None,
+    release: str | None = None,
+    release_file: Path | None = None,
+    model_token_env: str | None = None,
+    name: str = FLEET_NAME,
+    fetcher: Callable[[str], bytes] = release_manifest.fetch,
 ) -> Written:
-    """Derive a fleet from read-only discovery of the SSH hosts and write it at `out`, with
-    `spec.ssh`, and the secrets file beside it, both at mode 0600."""
+    """Derive a fleet from the SSH hosts and write it at `out`, with `spec.ssh`, and the
+    secrets file beside it, both at mode 0600. The fleet holds every value plan needs."""
     secrets_file = secrets_path(out)
     _check_out(out, secrets_file)
+    if not FLEET_LABEL.fullmatch(name):
+        raise ValueError(
+            f"--name {name}: give lowercase letters, digits, '.', '_' or '-', at most 63, "
+            "starting with a letter or digit"
+        )
     if not Path(known_hosts).is_file():
         raise ValueError(
             f"--known-hosts {known_hosts}: write the hosts' keys to this file first; init "
             "accepts only the host keys it holds"
         )
+    token = None
+    if model_token_env:
+        token = os.environ.get(model_token_env)
+        if not token:
+            raise ValueError(f"--model-token-env {model_token_env} is unset or empty")
+    resolved = resolve_release(release, release_file, fetcher=fetcher)
     logs = Path("runs") / f"init-{uuid.uuid4().hex}"
     derived = derive_ssh(
-        hosts, model, logs, known_hosts=known_hosts, jump=jump, backend=backend, transport=transport
+        hosts,
+        model,
+        logs,
+        known_hosts=known_hosts,
+        release=resolved,
+        jump=jump,
+        backend=backend,
+        transport=transport,
+        model_token=token,
     )
+    derived.name = name
     tree = fleet_spec(derived)
     ssh_section(tree, derived, known_hosts=known_hosts, jump=jump, secrets_file=secrets_file)
-    generated = {ROUTER_TOKEN_KEY: token_hex(32)}
+    generated = {ROUTER_TOKEN_KEY: token_hex(32), **derived.secrets}
     if engine_key:
         generated[ENGINE_KEY_KEY] = token_hex(32)
     else:
@@ -710,25 +887,12 @@ def ssh_init(
             "The engines run without an API key; give --engine-key to generate one in the "
             "secrets file"
         )
-    if len(derived.machines) == 1:
-        derived.notes.append(
-            "One host runs one router with no standby, lease or load balancer: the fleet has "
-            "no router failover"
-        )
+    plan = f"narwhal deploy plan --fleet {out}"
     header = [
-        "narwhal deploy init wrote this NarwhalFleet from read-only discovery of the SSH hosts.",
-        f"Set each {PLACEHOLDER}, then check it with narwhal deploy plan --fleet {out} "
-        "--run runs/deploy/first-deploy.",
+        "narwhal deploy init wrote this NarwhalFleet from the SSH hosts, inspected from the",
+        f"release's host image. Check it with {plan}.",
         f"Its secrets are in {secrets_file}. Every field: {FLEET_PAGE}",
     ]
     write_private(secrets_file, ssh_secrets_text(generated).encode())
     write_private(out, fleet_text(tree, "", header).encode())
-    return Written(
-        "ssh",
-        out,
-        secrets_file,
-        sorted(generated),
-        tree.values,
-        derived.notes,
-        [f"narwhal deploy plan --fleet {out} --run runs/deploy/first-deploy"],
-    )
+    return Written("ssh", out, secrets_file, sorted(generated), tree.values, derived.notes, [plan])

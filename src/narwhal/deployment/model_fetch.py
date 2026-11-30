@@ -506,6 +506,21 @@ def _holds(
 # The Hub.
 
 
+def hub_head(location: str, token: str | None, endpoint: str | None = None) -> str:
+    """The full commit hash `main` of the Hub repository `location` names now, which
+    `narwhal deploy init` pins, since a branch can move."""
+    client = _Client(_hub_signer(token) if token else None, threading.Event())
+    repo = quote(location, safe="/")
+    try:
+        info = client.json(f"{endpoint or HUB_ENDPOINT}/api/models/{repo}/revision/main")
+    except FetchError as error:
+        raise FetchError(redact(str(error), token)) from None
+    sha = info.get("sha") if isinstance(info, dict) else None
+    if not isinstance(sha, str) or not _COMMIT.fullmatch(sha):
+        raise FetchError(f"hf://{location} names no commit for main")
+    return sha
+
+
 def _hub(source: Source, client: _Client) -> list[_Remote]:
     endpoint = source.endpoint or HUB_ENDPOINT
     assert source.revision is not None
@@ -679,10 +694,13 @@ def _inspect(root: Path) -> dict[str, Any]:
         raise FetchError(f"the tree at {root} is no checkpoint: {error}") from None
 
 
-def _verify(root: Path, expected: str, manifest: Mapping[str, Any] | None = None) -> dict[str, Any]:
-    """The manifest of the tree at `root`, refused unless its digest is `expected`."""
+def _verify(
+    root: Path, expected: str | None, manifest: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
+    """The manifest of the tree at `root`, refused unless its digest is `expected`, when
+    given."""
     manifest = dict(manifest) if manifest is not None else _inspect(root)
-    if manifest["model_tree_sha256"] != expected:
+    if expected is not None and manifest["model_tree_sha256"] != expected:
         raise FetchError(
             f"the tree's digest {manifest['model_tree_sha256']} differs from "
             f"NARWHAL_MODEL_TREE_SHA256 {expected}; check the source and revision, and set "
@@ -691,12 +709,13 @@ def _verify(root: Path, expected: str, manifest: Mapping[str, Any] | None = None
     return manifest
 
 
-def _fetched(directory: Path, expected: str) -> dict[str, Any] | None:
-    """The manifest of a cached tree whose digest matched `expected` and whose files kept the
-    status they had then, which shows no file changed without reading one."""
+def _fetched(directory: Path, expected: str | None) -> dict[str, Any] | None:
+    """The manifest of a cached tree whose digest matched `expected`, or any digest when
+    `expected` is None, and whose files kept the status they had then, which shows no file
+    changed without reading one."""
     try:
         manifest = json.loads((directory / _FETCHED).read_text())
-        if manifest["model_tree_sha256"] == expected and manifest[
+        if expected in (None, manifest["model_tree_sha256"]) and manifest[
             "status_sha256"
         ] == checkpoint.checkpoint_status(directory / "tree"):
             return dict(manifest)
@@ -735,7 +754,7 @@ def fetch(
     source: Source,
     token: str | None,
     cache: Path,
-    expected: str,
+    expected: str | None,
     *,
     announce: Callable[[str], None] = lambda line: None,
     stop: threading.Event | None = None,
@@ -743,7 +762,9 @@ def fetch(
     """Fetch the tree of `source` and return its directory and manifest.
 
     A hub or object storage tree lands in `cache/<source key>/tree`; a workstation path is used
-    where it is. Either way the tree's digest must equal `expected`.
+    where it is. Either way the tree's digest must equal `expected`. With `expected` None, as
+    `narwhal deploy init` fetches a tree to learn its digest, any digest is kept and returned in
+    the manifest.
     """
     stop = stop or threading.Event()
     try:
@@ -777,7 +798,7 @@ def fetch(
             _download_all(client, files, tree, records, stop)
             _prune(tree, {remote.path for remote in files})
             manifest = _inspect(tree)
-            if manifest["model_tree_sha256"] != expected:
+            if expected is not None and manifest["model_tree_sha256"] != expected:
                 again = _suspect(files, manifest, records)
                 if again:
                     announce(
@@ -794,7 +815,10 @@ def fetch(
             temporary = record.with_name(f".{record.name}-{uuid.uuid4().hex}")
             temporary.write_text(json.dumps(manifest) + "\n")
             temporary.replace(record)
-            announce(f"model: fetched {manifest['bytes_verified']} bytes, tree digest matches")
+            announce(
+                f"model: fetched {manifest['bytes_verified']} bytes, tree digest "
+                + ("matches" if expected is not None else manifest["model_tree_sha256"])
+            )
         return tree, manifest
     except FetchError as error:
         raise FetchError(redact(str(error), token)) from None

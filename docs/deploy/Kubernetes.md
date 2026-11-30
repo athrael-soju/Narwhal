@@ -177,7 +177,7 @@ A fleet needs no Secret of its own. For a fleet that names no `controlTokenSecre
 
 Give the controller the fleet in one of these ways. Each holds the same `spec`.
 
-- **With `kubectl apply`.** Apply a `NarwhalFleet` named `fleet`, such as a [reference layout](getting-started/Kubernetes-One-Node.md#writing-the-fleet) with its placeholders set. The API server checks it against the CRD's schema and CEL rules:
+- **With `kubectl apply`.** Apply a `NarwhalFleet` named `fleet`, such as a [reference layout](getting-started/Kubernetes-One-Node.md#writing-the-fleet) with its values set to the cluster's. The API server checks it against the CRD's schema and CEL rules:
 
   ```yaml
   apiVersion: narwhal.example.com/v1alpha1

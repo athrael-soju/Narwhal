@@ -39,7 +39,7 @@ from narwhal.deployment.fleet_resource import CLI_MANAGER, VolumePolicy
 from narwhal.deployment.kubernetes_target import FLEET, ApiCluster
 from narwhal.dev import cli
 from narwhal.runtime.kubernetes_api import ApiClient, Connection, Kind, Listing
-from tests.deployment import chart_fixtures, fleet_files, fleet_fixtures
+from tests.deployment import chart_fixtures, env_fleets, fleet_files, fleet_fixtures
 from tests.deployment.kubernetes_cluster import (
     JOB,
     NAMESPACE,
@@ -89,7 +89,7 @@ class BuildTests(unittest.TestCase):
     def test_build_inverts_spec_env(self):
         fleet = fleet_fixtures.fleet()
         env = workstation_env(fleet)
-        built = kubernetes_cli.build(env)
+        built = env_fleets.build(env)
         expected = {k: v for k, v in fleet["spec"].items() if k != "retainRuns"}
         self.assertEqual(built.fleet["spec"], expected)
         self.assertEqual(built.fleet["metadata"], {"name": "fleet", "namespace": NAMESPACE})
@@ -111,7 +111,7 @@ class BuildTests(unittest.TestCase):
         fleet["spec"]["engines"]["nodes"][1]["ports"] = own
         env = workstation_env(fleet)
         self.assertEqual(env["NARWHAL_NODE_2_KV_SIDE_CHANNEL_PORT"], "5601")
-        built = kubernetes_cli.build(env)
+        built = env_fleets.build(env)
         self.assertEqual(built.dropped, ())
         engines = built.fleet["spec"]["engines"]
         self.assertEqual(engines["ports"], fleet["spec"]["engines"]["ports"])
@@ -120,7 +120,7 @@ class BuildTests(unittest.TestCase):
         # Only the ports that differ from engines.ports are the engine's own.
         env["NARWHAL_NODE_2_ENGINE_PORT"] = env["NARWHAL_ENGINE_PORT"]
         env["NARWHAL_NODE_2_URL"] = env["NARWHAL_NODE_2_URL"].replace(":8101", ":8100")
-        partial = kubernetes_cli.build(env).fleet["spec"]["engines"]["nodes"][1]["ports"]
+        partial = env_fleets.build(env).fleet["spec"]["engines"]["nodes"][1]["ports"]
         self.assertEqual(partial, {k: v for k, v in own.items() if k != "engine"})
 
     def test_a_variable_without_a_field_is_a_launch_input_unless_the_fleet_refuses_it(self):
@@ -131,7 +131,7 @@ class BuildTests(unittest.TestCase):
             NARWHAL_SSH_USER="operator",
             NARWHAL_HOSTS="config/hosts.json",
         )
-        built = kubernetes_cli.build(env)
+        built = env_fleets.build(env)
         launch = {item["name"]: item["value"] for item in built.fleet["spec"]["engines"]["launch"]}
         self.assertEqual(launch["NARWHAL_TRANSFER_NET_DEVICES"], "mlx5_0")
         self.assertEqual(built.dropped, ("NARWHAL_HF_TOKEN", "NARWHAL_SSH_USER"))
@@ -155,8 +155,8 @@ class BuildTests(unittest.TestCase):
             "NARWHAL_PROMETHEUS_LISTEN_ADDRESS": "127.0.0.1:9090",
             "NARWHAL_TARGETS_URL": "http://192.0.2.2:8000/narwhal/targets",
         }
-        built = kubernetes_cli.build({**env, **ssh_only})
-        self.assertEqual(built.fleet, kubernetes_cli.build(env).fleet)
+        built = env_fleets.build({**env, **ssh_only})
+        self.assertEqual(built.fleet, env_fleets.build(env).fleet)
         self.assertEqual(built.dropped, tuple(sorted(ssh_only)))
         for value in ssh_only.values():
             self.assertNotIn(value, json.dumps(built.fleet))
@@ -189,7 +189,7 @@ class BuildTests(unittest.TestCase):
         env["NARWHAL_NODE_1_URL"] = "http://elsewhere:8100"
         env["NARWHAL_PROFILE_PREFILL_LENS"] = "256,many"
         with self.assertRaises(InputError) as caught:
-            kubernetes_cli.build(env, until="monitoring")
+            env_fleets.build(env, until="monitoring")
         problems = "\n".join(caught.exception.problems)
         self.assertIn("NARWHAL_NODE_2_ENGINE_IMAGE", problems)
         self.assertIn("NARWHAL_PROFILE_PREFILL_LENS must be whole numbers", problems)
@@ -200,7 +200,7 @@ class BuildTests(unittest.TestCase):
         env["NARWHAL_ENGINE_API_KEY"] = "key-value"
         env["NARWHAL_ROUTER_TOKEN"] = "token-value"
         with self.assertRaises(InputError) as caught:
-            kubernetes_cli.build(env)
+            env_fleets.build(env)
         problems = "\n".join(caught.exception.problems)
         self.assertIn("NARWHAL_ENGINE_API_KEY", problems)
         self.assertIn("NARWHAL_ROUTER_TOKEN holds the router control token", problems)
@@ -208,13 +208,13 @@ class BuildTests(unittest.TestCase):
         env.pop("NARWHAL_ROUTER_TOKEN")
         control = env.pop(fleet_resource.CONTROL_TOKEN_SECRET_ENV)
         with self.assertRaises(InputError) as caught:
-            kubernetes_cli.build(env)
+            env_fleets.build(env)
         self.assertIn(
             f"set {fleet_resource.CONTROL_TOKEN_SECRET_ENV}", "\n".join(caught.exception.problems)
         )
         env[fleet_resource.CONTROL_TOKEN_SECRET_ENV] = control
         with self.assertRaises(InputError) as caught:
-            kubernetes_cli.build(env)
+            env_fleets.build(env)
         problems = "\n".join(caught.exception.problems)
         # The HAProxy image has a default, so only the engine address is refused.
         self.assertNotIn(fleet_resource.HAPROXY_IMAGE_ENV, problems)

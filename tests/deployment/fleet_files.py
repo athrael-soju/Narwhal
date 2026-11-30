@@ -2,9 +2,8 @@
 
 The deployment tests describe each fleet as the variables an `.env` held. `main` converts the
 `NARWHAL_` variables of the environment into a fleet file and a secrets file with
-`fleet_convert`, the converter `narwhal deploy convert-env` runs, and runs the command with
-`--fleet` and an environment without them, as an operator who migrated would. Every test that
-runs through it also checks that a converted fleet gives the stages the variables it gave.
+`env_fleets`, and runs the command with `--fleet` and an environment without them. Every test
+that runs through it also checks that a converted fleet gives the stages the variables it gave.
 """
 
 from __future__ import annotations
@@ -16,30 +15,31 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from unittest.mock import patch
 
-from narwhal.deployment import fleet_convert, fleet_spec
+from narwhal.deployment import fleet_spec
 from narwhal.deployment.hosts import write_private
 from narwhal.dev import cli
+from tests.deployment import env_fleets
 
 # The subcommands that read no fleet file.
-_NO_FILE = ("init", "cache-groups", "convert-env")
+_NO_FILE = ("init", "cache-groups")
 
 
 def write(
     env: Mapping[str, str], directory: Path, *, target: str = "ssh"
-) -> tuple[Path, fleet_convert.Converted]:
+) -> tuple[Path, env_fleets.Converted]:
     """Write the fleet file, and on SSH hosts its secrets file, that `env` describes."""
     directory.mkdir(parents=True, exist_ok=True)
     secrets = directory / "fleet-secrets.yaml"
     secrets.unlink(missing_ok=True)
-    converted = fleet_convert.convert(
+    converted = env_fleets.convert(
         {name: value for name, value in env.items() if name.startswith("NARWHAL_")},
         target=target,
         secrets_file=str(secrets),
     )
     if target == "ssh":
-        write_private(secrets, fleet_convert.dump(converted.secrets).encode())
+        write_private(secrets, env_fleets.dump(converted.secrets).encode())
     path = directory / "fleet.yaml"
-    path.write_text(fleet_convert.dump(converted.fleet))
+    path.write_text(env_fleets.dump(converted.fleet))
     return path, converted
 
 
