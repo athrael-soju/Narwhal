@@ -673,6 +673,8 @@ class DeployTests(unittest.TestCase):
         with patch.object(deploy, "load_hosts", hosts.load_hosts):
             self.deploy("run")
             os.environ["NARWHAL_NODE_2_SSH"] = os.environ["NARWHAL_NODE_1_SSH"]
+            # On one host, engine 2 takes ports of its own.
+            os.environ.update(SECOND_ENGINE_PORTS)
             code, result = self.deploy("run")
         self.assertEqual((code, result["status"]), (0, "success"), result)
         self.assertLessEqual({"images[node-1]", "discover", "roles[node-1]"}, self.ran(result))
@@ -813,7 +815,7 @@ class DeployTests(unittest.TestCase):
     def test_a_changed_router_pair_setting_restarts_each_router_on_it(self):
         changes = (
             ("NARWHAL_WITNESS_SSH", "deploy@h2", "--lease-url"),
-            ("NARWHAL_STANDBY_ROUTER_URL", "http://10.0.0.2:8001", "--port"),
+            ("NARWHAL_STANDBY_ROUTER_URL", "http://10.0.0.2:8002", "--port"),
         )
         self.deploy("run")
         for name, value, option in changes:
@@ -828,7 +830,7 @@ class DeployTests(unittest.TestCase):
                 # Both routers start again, the primary first, each draining the old one.
                 self.assertEqual(self.fleet.calls["start router"], starts + 2)
                 argv = {host: self.fleet.argv[f"{host}:router"] for host in ROUTERS}
-                expected = "http://10.0.0.2:8470" if option == "--lease-url" else "8001"
+                expected = "http://10.0.0.2:8470" if option == "--lease-url" else "8002"
                 restarted = ROUTERS if option == "--lease-url" else ("node-2",)
                 for host in restarted:
                     self.assertEqual(argv[host][argv[host].index(option) + 1], expected)
@@ -849,7 +851,7 @@ class DeployTests(unittest.TestCase):
     def test_a_changed_lease_stops_the_standby_before_the_primary_starts(self):
         changes = (
             ("NARWHAL_WITNESS_SSH", "deploy@h2"),
-            ("NARWHAL_STANDBY_ROUTER_URL", "http://10.0.0.2:8001"),
+            ("NARWHAL_STANDBY_ROUTER_URL", "http://10.0.0.2:8002"),
         )
         self.deploy("run")
         for name, value in changes:
@@ -2261,10 +2263,18 @@ PAIR_INPUTS = (
 )
 
 
+# Engine 2's own ports where it shares a host with engine 1, which holds the fleet's.
+SECOND_ENGINE_PORTS = {
+    "NARWHAL_NODE_2_ENGINE_PORT": "8002",
+    "NARWHAL_NODE_2_ATTEST_PORT": "9002",
+    "NARWHAL_NODE_2_KV_SIDE_CHANNEL_PORT": "5602",
+}
+
+
 def one_host(env: dict[str, str]) -> dict[str, str]:
     """`env` with both engines and the only router on node 1's host, and no standby."""
     single = {name: value for name, value in env.items() if name not in PAIR_INPUTS}
-    return {**single, "NARWHAL_NODE_2_SSH": single["NARWHAL_NODE_1_SSH"]}
+    return {**single, **SECOND_ENGINE_PORTS, "NARWHAL_NODE_2_SSH": single["NARWHAL_NODE_1_SSH"]}
 
 
 class SingleRouterTests(unittest.TestCase):
