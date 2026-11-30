@@ -16,7 +16,7 @@ import unittest
 import uuid
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 import yaml
 
@@ -71,6 +71,8 @@ def assert_stack_accepts(test: unittest.TestCase, command: str) -> None:
 
 
 HOSTS = ("node-1", "node-2")
+# The topology probe `discover` runs on each engine host, and `plan` before it.
+PROBE = "inspect GPUs, interfaces and HCAs"
 
 
 def every_stage() -> set[str]:
@@ -1202,6 +1204,160 @@ class DeployTests(unittest.TestCase):
             messages,
         )
         self.assertFalse(self.run.exists())
+
+    def test_plan_names_an_address_a_host_does_not_hold(self):
+        # A router at an address of another host once passed plan and failed in router-start,
+        # after profiling and calibration.
+        self.fleet.host_files["node-1"] = {
+            "addresses": b"1: lo    inet 127.0.0.1/8 scope host lo\n"
+            b"2: eth0    inet 192.0.2.1/24 scope global eth0\n"
+        }
+        code, result = self.deploy("plan")
+        self.assertEqual((code, result["status"]), (1, "failed_gate"), result)
+        self.assertEqual(
+            [error["message"] for error in result["errors"]],
+            [
+                "node-1: the router will listen on 10.0.0.1, an address this host does not "
+                "hold; it holds 127.0.0.1, 192.0.2.1, so set spec.ssh.router.url to one of them",
+                "node-1: the load balancer will listen on 10.0.0.1, an address this host does "
+                "not hold; it holds 127.0.0.1, 192.0.2.1, so set spec.ssh.loadBalancer.url to "
+                "one of them",
+            ],
+        )
+        self.assertEqual(result["data"]["hosts"], {"node-1": [ANY, ANY]})
+        self.assertFalse(self.run.exists())
+
+    def test_plan_names_a_listen_name_a_host_cannot_resolve(self):
+        os.environ["NARWHAL_GRAFANA_BIND_ADDRESS"] = "grafana.example"
+        self.fleet.host_files["node-1"] = {
+            "addresses": b"2: eth0    inet 10.0.0.1/24 scope global eth0\n",
+            "name.0": b"",
+            "name.0.status": b"2\n",
+        }
+        code, result = self.deploy("plan")
+        self.assertEqual((code, result["status"]), (1, "failed_gate"), result)
+        self.assertIn("getent ahosts grafana.example", self.fleet.host_scripts["node-1"])
+        self.assertEqual(
+            [error["message"] for error in result["errors"]],
+            [
+                "node-1: Grafana will listen on grafana.example, a name this host cannot "
+                "resolve; it holds 10.0.0.1, so set spec.ssh.monitoring.grafanaBindAddress to "
+                "one of them, or to 0.0.0.0 for every address, or add the name to the host's "
+                "/etc/hosts"
+            ],
+        )
+
+    def test_plan_names_what_holds_the_fabric_test_port(self):
+        # fabric-edge found the port held only after every engine had started.
+        self.fleet.listening["node-2"] = (
+            'LISTEN 0 128 0.0.0.0:5201 0.0.0.0:* users:(("iperf3",pid=41,fd=3))\n'
+        )
+        code, result = self.deploy("plan")
+        self.assertEqual((code, result["status"]), (1, "failed_gate"), result)
+        self.assertEqual(
+            [error["message"] for error in result["errors"]],
+            [
+                "node-2: port 5201, where fabric qualification's test listener will listen, is "
+                "held by process iperf3 (PID 41); stop it, or give fabric qualification's test "
+                "listener another port, with spec.fabric.testPort"
+            ],
+        )
+
+    def test_plan_names_a_checkpoint_and_an_engine_image_a_host_lacks(self):
+        # discover refused both, minutes into a run, after access and images.
+        self.fleet.host_files["node-2"] = {"directory.0": b"absent\n", "image.0": b"1\n"}
+        self.fleet.host_files["node-1"] = {"directory.0": b"present\n", "image.0": b"0\n"}
+        code, result = self.deploy("plan")
+        self.assertEqual((code, result["status"]), (1, "failed_gate"), result)
+        image = self.env["NARWHAL_ENGINE_IMAGE"]
+        self.assertIn("[ ! -d /models/checkpoint ]", self.fleet.host_scripts["node-2"])
+        self.assertIn(f"docker image inspect {image}", self.fleet.host_scripts["node-2"])
+        self.assertEqual(
+            [error["message"] for error in result["errors"]],
+            [
+                "node-2: the model directory /models/checkpoint, which engine-2 serves, does "
+                "not exist on this host, and the fleet names no model source to stage it "
+                "from; stage the checkpoint there, or set spec.engines.model.fetch.source",
+                f"node-2: the engine image {image}, which engine-2 runs, is not on this host, "
+                "and the release does not pull it; pull or load it there, or set "
+                "spec.engines.image to an image the host holds",
+            ],
+        )
+
+    def test_plan_leaves_a_checkpoint_the_model_stage_brings(self):
+        os.environ["NARWHAL_MODEL_SOURCE"] = "host:/srv/checkpoint"
+        self.fleet.host_files["node-2"] = {"directory.0": b"absent\n", "image.0": b"0\n"}
+        code, result = self.deploy("plan")
+        self.assertEqual(code, 0, result)
+        self.assertNotIn("/models/checkpoint", self.fleet.host_scripts["node-2"])
+
+    def held_host_image(self) -> None:
+        """Each host holds the release's host image, as after `init` or an `images` stage."""
+        release = self.fleet.release
+        name = deploy.release_manifest.HOST
+        for host in HOSTS:
+            self.fleet.present[host] = {release.reference(name): release.images[name].digest}
+
+    def test_plan_inspects_the_engine_hosts_as_discover_will(self):
+        # Without the host image, plan says what it left unchecked.
+        code, result = self.deploy("plan")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(self.fleet.calls[PROBE], 0)
+        self.assertIn(
+            "plan did not check that Docker passes each engine host's GPUs to a container, or "
+            "the layout discover derives: node-1 does not hold the release's host image yet, "
+            "which init and the images stage pull",
+            result["data"]["notes"],
+        )
+        # With it, each engine host is inspected in the image, and nothing is pulled.
+        self.held_host_image()
+        code, result = self.deploy("plan")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(self.fleet.calls[PROBE], 2)
+        self.assertFalse(any("did not check" in note for note in result["data"]["notes"]))
+        self.assertEqual(self.fleet.pulled, [])
+        self.assertFalse(self.run.exists())
+
+    def test_plan_names_a_host_whose_inspection_fails(self):
+        # A host whose Docker passed no GPU to a container failed discover, after access and
+        # images.
+        self.held_host_image()
+        self.fleet.uninspectable = {"node-2"}
+        code, result = self.deploy("plan")
+        self.assertEqual((code, result["status"]), (1, "failed_gate"), result)
+        [message] = [error["message"] for error in result["errors"]]
+        self.assertTrue(
+            message.startswith(
+                "node-2: plan could not inspect this host in the release's host image, as "
+                "discover does: blocked at inspect GPUs, interfaces and HCAs: could not select "
+                "device driver with capabilities: [[gpu]]; inspect "
+            ),
+            message,
+        )
+        self.assertTrue(
+            message.endswith(
+                "; when Docker cannot pass the host's GPUs to a container, install or "
+                "configure the NVIDIA Container Toolkit"
+            ),
+            message,
+        )
+
+    def test_plan_names_what_discover_would_refuse(self):
+        self.held_host_image()
+        self.fleet.inspected["node-1"] = deploy_hosts.inspection(0, "198.51.100.1", "fabric0")
+        code, result = self.deploy("plan")
+        self.assertEqual((code, result["status"]), (1, "failed_gate"), result)
+        self.assertEqual(
+            [error["message"] for error in result["errors"]],
+            ["discover would refuse this fleet: node-1: GPU inspection found no GPU: no GPU"],
+        )
+
+    def test_plan_leaves_the_inspection_of_a_host_whose_docker_gives_no_answer(self):
+        self.held_host_image()
+        with patch.object(deploy.supervision, "check_docker_host", lambda runner: ["no docker"]):
+            code, result = self.deploy("plan")
+        self.assertEqual((code, result["status"]), (1, "failed_gate"))
+        self.assertEqual(self.fleet.calls[PROBE], 0)
 
     def test_plan_accepts_ports_the_run_s_own_containers_hold(self):
         self.deploy("run")

@@ -1,4 +1,4 @@
-"""The ports a fleet on SSH hosts listens on, and `plan`'s check of what holds them.
+"""The ports a fleet on SSH hosts listens on, and `plan`'s check of each host.
 
 `plan` reads each host once over SSH: its Docker daemon, which `supervision.check_docker_host`
 judges, its TCP listeners, and its running containers. Each port the fleet will listen on must
@@ -6,6 +6,11 @@ be free, or held by a container the run recorded for the process that listens th
 second run of a fleet that already serves. For any other holder, the problem names the
 process, or the container when Docker publishes the port or a host-network container's
 command or environment names it.
+
+The same round trip reads what else a stage would need of the host and fail without: the
+addresses the host holds and the names it resolves, for each address a router, the load
+balancer, Prometheus or Grafana binds; each engine's checkpoint directory, when no model
+source stages it; and each engine image the release does not pull.
 """
 
 from __future__ import annotations
@@ -13,9 +18,10 @@ from __future__ import annotations
 import ipaddress
 import json
 import re
+import shlex
 import subprocess
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -34,10 +40,12 @@ from ..observability.stack.start.services import (
 from ..observability.stack.start.stack import RENDERER_PORT
 from . import remote, run_record, supervision
 from .discovery import value
+from .fabric import TEST_PORT
 from .hosts import SSH, Host
+from .model_fetch import SOURCE_ENV
 from .topology import default_ports
 
-OPERATION = "check Docker and the fleet's ports"
+OPERATION = "check Docker, the fleet's ports and what its stages need"
 # The engine's ports, with what listens there and the process the run records for it.
 _ENGINE_PORTS = (
     ("ENGINE_PORT", "{role}'s HTTP server", "{role}"),
@@ -45,12 +53,18 @@ _ENGINE_PORTS = (
     ("ATTEST_PORT", "engine {n}'s attestation sidecar", "sidecar-{n}"),
 )
 _WILDCARDS = {"", "*", "0.0.0.0", "::"}
+# An engine image pinned by ID or registry digest, as `deploy.inputs` requires it.
+_IMAGE = re.compile(r"(?:sha256:|[^\s]+@sha256:)[0-9a-f]{64}")
+# The addresses of a host a problem lists, at most.
+_LISTED = 6
 # The host-network containers an unnamed holder may be, at most.
 _CANDIDATES = 3
 
 # One round trip: the Docker daemon's security options, the TCP listeners from `ss`, or from
-# /proc where the host has no `ss`, and the running containers. Each comes back as a file.
-SCRIPT = r"""set -u
+# /proc where the host has no `ss`, the running containers, and the addresses the host holds,
+# from `ip` or `hostname -I`. Each comes back as a file. `script` adds what a host is asked
+# besides, before the files are printed.
+_READ = r"""set -u
 d=$(mktemp -d) || exit 4
 trap 'rm -rf "$d"' EXIT
 docker info --format '{{json .SecurityOptions}}' > "$d/info" 2> "$d/info.err" < /dev/null
@@ -65,10 +79,17 @@ if [ "$(cat "$d/info.status")" = 0 ]; then
   ids=$(docker ps --quiet --no-trunc --filter network=host 2> /dev/null < /dev/null)
   if [ -n "$ids" ]; then docker inspect $ids > "$d/inspect" 2> /dev/null < /dev/null; fi
 fi
-for f in "$d"/*; do
+if command -v ip > /dev/null 2>&1; then
+  ip -o addr show > "$d/addresses" 2> /dev/null
+else
+  hostname -I > "$d/addresses" 2> /dev/null
+fi
+"""
+_PRINT = r"""for f in "$d"/*; do
   printf 'narwhal-file %s %s\n' "${f##*/}" "$(base64 -w 0 < "$f")"
 done
 """
+SCRIPT = _READ + _PRINT
 
 
 @dataclass(frozen=True)
@@ -82,6 +103,9 @@ class Port:
     address: str | None = None
     # What the operator moves instead of stopping the holder.
     move: str = "another port or address"
+    # The variable that sets the address the process binds, which its host must hold; None
+    # where the process listens on every address, or on one that follows another's.
+    binds: str | None = None
 
 
 @dataclass(frozen=True)
@@ -108,8 +132,21 @@ def wanted(env: Mapping[str, str], hosts: Sequence[Host]) -> dict[str, list[Port
     """The ports each host's roles listen on, by host ID. A variable `plan` already refused
     adds no port."""
     found: dict[str, list[Port]] = {}
+    engine_hosts = [host for host in hosts if any(r.startswith("engine-") for r in host.roles)]
+    # Fabric qualification samples every directed edge between engine hosts, with a listener
+    # on the test port of each. A fleet on one engine host has no edge.
+    test_port = env.get(TEST_PORT, "") if len(engine_hosts) > 1 else ""
     for host in hosts:
         ports = found.setdefault(host.id, [])
+        if host in engine_hosts and test_port.isdecimal():
+            ports.append(
+                Port(
+                    int(test_port),
+                    "fabric qualification's test listener",
+                    "",
+                    move=f"another port, with {TEST_PORT}",
+                )
+            )
         for role in host.roles:
             if role.startswith("engine-"):
                 n = int(role.split("-")[1])
@@ -136,7 +173,15 @@ def wanted(env: Mapping[str, str], hosts: Sequence[Host]) -> dict[str, list[Port
                 process = "router" if role.endswith("router") else role
                 # The witness listens on every address at its port.
                 address = None if role == "witness" else origin[0]
-                ports.append(Port(origin[1], f"the {role.replace('-', ' ')}", process, address))
+                ports.append(
+                    Port(
+                        origin[1],
+                        f"the {role.replace('-', ' ')}",
+                        process,
+                        address,
+                        binds=None if role == "witness" else url,
+                    )
+                )
             if role == "router":
                 ports.extend(_monitoring(env))
     return found
@@ -158,10 +203,114 @@ def _monitoring(env: Mapping[str, str]) -> list[Port]:
     renderer = StackListener(grafana, RENDERER_PORT).authority.rpartition(":")[0].strip("[]")
     fixed = f"another address; Grafana's port is {GRAFANA_PORT} and the renderer's {RENDERER_PORT}"
     return [
-        Port(prometheus.port, "Prometheus", "monitoring", prometheus.host),
-        Port(GRAFANA_PORT, "Grafana", "monitoring", grafana, fixed),
+        Port(
+            prometheus.port,
+            "Prometheus",
+            "monitoring",
+            prometheus.host,
+            binds="NARWHAL_PROMETHEUS_LISTEN_ADDRESS",
+        ),
+        Port(
+            GRAFANA_PORT,
+            "Grafana",
+            "monitoring",
+            grafana,
+            fixed,
+            binds="NARWHAL_GRAFANA_BIND_ADDRESS",
+        ),
         Port(RENDERER_PORT, "Grafana's image renderer", "monitoring", renderer, fixed),
     ]
+
+
+@dataclass(frozen=True)
+class Asked:
+    """What `plan` asks one host besides its Docker daemon, listeners and addresses.
+
+    `names` are the host names its processes bind, which the host must resolve.
+    `directories` are the checkpoint directories no model source stages, each with the engines
+    that serve it, and `images` the engine images the release does not pull, each with the
+    engines that run it.
+    """
+
+    names: tuple[str, ...] = ()
+    directories: tuple[tuple[str, tuple[str, ...]], ...] = field(default=())
+    images: tuple[tuple[str, tuple[str, ...]], ...] = field(default=())
+
+
+def _is_address(text: str) -> bool:
+    try:
+        ipaddress.ip_address(text.strip("[]"))
+    except ValueError:
+        return False
+    return True
+
+
+def asked(
+    env: Mapping[str, str],
+    host: Host,
+    ports: Sequence[Port],
+    pulled: Sequence[str] | None = (),
+) -> Asked:
+    """What `plan` asks `host`, from the ports of its roles and its engines' settings.
+
+    A checkpoint directory is asked about unless a model source stages it. `pulled` holds the
+    engine images the `images` stage pulls on the host, which may be absent until then; None
+    says that nothing tells which those are, and asks about no image.
+    """
+    staged = bool(env.get(SOURCE_ENV))
+    names = [
+        port.address
+        for port in ports
+        if port.binds and port.address and port.address not in _WILDCARDS
+        if not _is_address(port.address)
+    ]
+    directories: dict[str, list[str]] = {}
+    images: dict[str, list[str]] = {}
+    for role in host.roles:
+        if not role.startswith("engine-"):
+            continue
+        node = int(role.split("-")[1])
+        directory = value(env, node, "MODEL_DIR")
+        if directory.startswith("/") and not staged:
+            directories.setdefault(directory, []).append(role)
+        image = value(env, node, "ENGINE_IMAGE")
+        if pulled is not None and _IMAGE.fullmatch(image) and image not in pulled:
+            images.setdefault(image, []).append(role)
+    return Asked(
+        tuple(dict.fromkeys(names)),
+        tuple((path, tuple(roles)) for path, roles in directories.items()),
+        tuple((image, tuple(roles)) for image, roles in images.items()),
+    )
+
+
+def script(asks: Asked) -> str:
+    """The round trip's script for a host that is asked `asks`.
+
+    Each name's answer is `getent ahosts` and its status, each directory's is `absent`,
+    `empty` or `present`, and each image's the status of `docker image inspect`.
+    """
+    lines = []
+    for index, name in enumerate(asks.names):
+        lines.append(
+            f'getent ahosts {shlex.quote(name)} > "$d/name.{index}" 2> /dev/null\n'
+            f'echo "$?" > "$d/name.{index}.status"'
+        )
+    for index, (path, _) in enumerate(asks.directories):
+        quoted = shlex.quote(path)
+        lines.append(
+            f"if [ ! -d {quoted} ]; then echo absent\n"
+            f'elif [ -z "$(ls -A {quoted} 2> /dev/null | head -n 1)" ]; then echo empty\n'
+            f'else echo present; fi > "$d/directory.{index}"'
+        )
+    if asks.images:
+        lines.append('if [ "$(cat "$d/info.status")" = 0 ]; then')
+        for index, (image, _) in enumerate(asks.images):
+            lines.append(
+                f"  docker image inspect {shlex.quote(image)} > /dev/null 2>&1 < /dev/null\n"
+                f'  echo "$?" > "$d/image.{index}"'
+            )
+        lines.append("fi")
+    return _READ + "".join(line + "\n" for line in lines) + _PRINT
 
 
 def recorded(record: Mapping[str, Any]) -> dict[str, dict[str, set[str]]]:
@@ -283,13 +432,108 @@ def _holder(
     return "a process the SSH user cannot name; run ss -ltnp as root on the host to find it"
 
 
-def check_host(
-    ssh: SSH, host: Host, ports: Sequence[Port], own: Mapping[str, set[str]]
-) -> list[str]:
-    """What keeps `host` from running the fleet: its Docker daemon's problems, then each port
-    the fleet listens on that another process holds. `own` holds the run's recorded
-    containers on the host, by process name."""
-    files = remote.files(ssh.run(host, "access", OPERATION, SCRIPT))
+def parse_addresses(text: str) -> set[ipaddress.IPv4Address | ipaddress.IPv6Address]:
+    """The addresses a host holds, from `ip -o addr show` or `hostname -I`."""
+    words = re.findall(r"\binet6? ([0-9A-Fa-f:.]+)", text) or text.split()
+    found = set()
+    for word in words:
+        try:
+            found.add(ipaddress.ip_address(word.split("%", 1)[0]))
+        except ValueError:
+            continue
+    return found
+
+
+def _resolved(text: str) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
+    """The addresses `getent ahosts` gave a name."""
+    found = []
+    for line in text.splitlines():
+        try:
+            address = ipaddress.ip_address(line.split()[0].split("%", 1)[0])
+        except (IndexError, ValueError):
+            continue
+        if address not in found:
+            found.append(address)
+    return found
+
+
+def _held(
+    address: ipaddress.IPv4Address | ipaddress.IPv6Address,
+    held: set[ipaddress.IPv4Address | ipaddress.IPv6Address],
+) -> bool:
+    # Linux answers every address of 127.0.0.0/8 on the loopback interface.
+    return address in held or (address.version == 4 and address.is_loopback)
+
+
+def _listed(held: set[ipaddress.IPv4Address | ipaddress.IPv6Address]) -> str:
+    shown = sorted((a for a in held if not a.is_link_local), key=lambda a: (a.version, a))
+    more = len(shown) - _LISTED
+    return ", ".join(map(str, shown[:_LISTED])) + (f" and {more} more" if more > 0 else "")
+
+
+def _unheld(
+    port: Port,
+    held: set[ipaddress.IPv4Address | ipaddress.IPv6Address],
+    names: Mapping[str, list[ipaddress.IPv4Address | ipaddress.IPv6Address]],
+) -> str | None:
+    """Why the host cannot bind the address `port` listens on, or None when it can, or when
+    the host gave no answer to judge by."""
+    bind = (port.address or "").strip("[]")
+    if not port.binds or bind in _WILDCARDS or not held:
+        return None
+    fix = f"set {port.binds} to one of them"
+    if port.process == "monitoring":
+        fix += ", or to 0.0.0.0 for every address"
+    if _is_address(bind):
+        if _held(ipaddress.ip_address(bind), held):
+            return None
+        return (
+            f"{port.what} will listen on {bind}, an address this host does not hold; it holds "
+            f"{_listed(held)}, so {fix}"
+        )
+    resolved = names.get(bind)
+    if resolved is None:
+        return None
+    if not resolved:
+        return (
+            f"{port.what} will listen on {bind}, a name this host cannot resolve; it holds "
+            f"{_listed(held)}, so {fix}, or add the name to the host's /etc/hosts"
+        )
+    if any(_held(address, held) for address in resolved):
+        return None
+    return (
+        f"{port.what} will listen on {bind}, which this host resolves to "
+        f"{', '.join(map(str, resolved[:_LISTED]))}, no address it holds; it holds "
+        f"{_listed(held)}, so {fix}"
+    )
+
+
+def _roles(roles: Sequence[str]) -> str:
+    return roles[0] if len(roles) == 1 else ", ".join(roles[:-1]) + f" and {roles[-1]}"
+
+
+@dataclass(frozen=True)
+class Checked:
+    """What `plan` found on one host: its problems, and whether its Docker daemon answered,
+    without which no step in the host image can run there."""
+
+    problems: list[str]
+    docker: bool
+
+
+def inspect_host(
+    ssh: SSH,
+    host: Host,
+    ports: Sequence[Port],
+    own: Mapping[str, set[str]],
+    asks: Asked | None = None,
+) -> Checked:
+    """What keeps `host` from running the fleet: its Docker daemon's problems, each port the
+    fleet listens on that another process holds, each address a process binds that the host
+    does not hold, and each checkpoint directory and engine image of `asks` that it lacks.
+    `own` holds the run's recorded containers on the host, by process name."""
+    asks = asks or Asked()
+    files = remote.files(ssh.run(host, "access", OPERATION, script(asks)))
 
     def text(name: str) -> str:
         return files.get(name, b"").decode(errors="replace")
@@ -303,6 +547,7 @@ def check_host(
         return info
 
     problems = supervision.check_docker_host(answered)
+    docker = not problems
     listeners = parse_ss(text("listeners")) if "listeners" in files else parse_proc(text("proc"))
     containers = [json.loads(line) for line in text("containers").splitlines() if line.strip()]
     running = {str(c.get("ID", "")) for c in containers}
@@ -328,7 +573,46 @@ def check_host(
             f"port {port.number}, where {port.what} will listen, is held by {holder}; stop it, "
             f"or give {port.what} {port.move}"
         )
-    return problems
+    addresses = parse_addresses(text("addresses"))
+    # A name the host was not asked, or has no `getent` to answer, is left unjudged.
+    names = {
+        name: _resolved(text(f"name.{index}"))
+        for index, name in enumerate(asks.names)
+        if text(f"name.{index}.status").strip() in {"0", "2"}
+    }
+    for port in ports:
+        if problem := _unheld(port, addresses, names):
+            problems.append(problem)
+    for index, (path, roles) in enumerate(asks.directories):
+        state = text(f"directory.{index}").strip()
+        if state in {"absent", "empty"}:
+            lacks = "does not exist" if state == "absent" else "holds no file"
+            serve = "serves" if len(roles) == 1 else "serve"
+            problems.append(
+                f"the model directory {path}, which {_roles(roles)} {serve}, {lacks} on this "
+                f"host, and the fleet names no model source to stage it from; stage the "
+                f"checkpoint there, or set {SOURCE_ENV}"
+            )
+    for index, (image, roles) in enumerate(asks.images):
+        if text(f"image.{index}").strip() not in {"", "0"}:
+            run = "runs" if len(roles) == 1 else "run"
+            problems.append(
+                f"the engine image {image}, which {_roles(roles)} {run}, is not on this host, "
+                "and the release does not pull it; pull or load it there, or set "
+                "NARWHAL_ENGINE_IMAGE to an image the host holds"
+            )
+    return Checked(problems, docker)
+
+
+def check_host(
+    ssh: SSH,
+    host: Host,
+    ports: Sequence[Port],
+    own: Mapping[str, set[str]],
+    asks: Asked | None = None,
+) -> list[str]:
+    """The problems `inspect_host` finds on `host`."""
+    return inspect_host(ssh, host, ports, own, asks).problems
 
 
 def recorded_in(directory: Path) -> dict[str, dict[str, set[str]]]:

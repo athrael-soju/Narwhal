@@ -28,6 +28,7 @@ from narwhal.profiling.fitting import MAX_PREFILL_FIT_MAPE
 from narwhal.profiling.store import ProfileStore
 from tests import fixtures
 from tests.deployment import deploy_hosts, layouts, test_deploy, test_kubernetes_cli
+from tests.deployment.deploy_hosts import inspection
 from tests.deployment.test_deploy_init import model_dir
 
 # A small dense model: 48 KiB of KV per token over every layer, about a billion active weights.
@@ -166,35 +167,6 @@ def qualified(root: Path) -> Path:
     directory.mkdir()
     (directory / "config.json").write_text(json.dumps(QUALIFIED))
     return directory
-
-
-def inspection(gpus: int, fabric: str) -> dict:
-    """What the topology probe reports for a host with `gpus` GPUs and one ACTIVE InfiniBand
-    HCA port on an interface at `fabric`."""
-    return {
-        "hostname": "synthetic",
-        "runtime": "cuda",
-        "gpus": [{"id": str(i), "name": "GPU", "device": f"/dev/gpu{i}"} for i in range(gpus)],
-        "gpu_error": None,
-        "gpu_devices": True,
-        "interfaces": [
-            {"ifname": "eth0", "addr_info": [{"local": "192.0.2.10", "scope": "global"}]},
-            {"ifname": "ib0", "addr_info": [{"local": fabric, "scope": "global"}]},
-        ],
-        "routes": [{"dst": "default", "dev": "eth0"}],
-        "hcas": [
-            {
-                "device": "hca0",
-                "port": 1,
-                "state": "4: ACTIVE",
-                "link_layer": "InfiniBand",
-                "verbs": "/dev/infiniband/uverbs0",
-                "netdevs": ["ib0"],
-                "gids": [],
-            }
-        ],
-        "model": None,
-    }
 
 
 class MeasuredBandTests(unittest.TestCase):
