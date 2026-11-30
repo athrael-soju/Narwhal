@@ -14,6 +14,7 @@ venv_install = if $(VENV_PYTHON) -m pip --version >/dev/null 2>&1; then \
 	fi
 
 TEST_ARGS ?=
+UNIT_JOBS ?=
 DOCS_PORT ?= 8000
 
 .PHONY: setup sync test unit lint format types links publication versions boundary check docs-build observe
@@ -38,7 +39,7 @@ help:
 	  '  setup        Create the default development environment when missing' \
 	  '  sync         Refresh constrained development dependencies' \
 	  '  test         Run unit tests, with optional TEST_ARGS' \
-	  '  unit         Run the full unit suite, ignoring TEST_ARGS' \
+	  '  unit         Run the full unit suite in parallel processes, ignoring TEST_ARGS' \
 	  '  check        Run all local CI gates, including the full unit suite' \
 	  '  lint         Check Python lint rules' \
 	  '  format       Check Python formatting' \
@@ -64,6 +65,7 @@ help:
 	  '  PYTHON         Interpreter for environment creation and metadata checks (python3)' \
 	  '  VENV_PYTHON    Existing Python for package targets (.venv/bin/python)' \
 	  '  TEST_ARGS      unittest discovery options for test only (empty)' \
+	  '  UNIT_JOBS      Processes for unit; 1 runs one process (the CPU count, at most 4)' \
 	  '  DOCS_PORT      Loopback preview port for docs-serve (8000)' \
 	  '  COVERAGE_ARGS  Arguments for the coverage runner (empty)' \
 	  '  HELM           helm for chart-check (local/bin/helm)' \
@@ -77,7 +79,7 @@ coverage: $(BOOTSTRAP)
 	$(VENV_PYTHON) tools/maintenance/run_coverage.py $(COVERAGE_ARGS)
 
 unit: $(BOOTSTRAP)
-	$(VENV_PYTHON) -m unittest discover -s tests -t .
+	$(VENV_PYTHON) tools/maintenance/run_unit.py $(if $(UNIT_JOBS),--jobs $(UNIT_JOBS))
 
 SOURCES := src tools tests
 
