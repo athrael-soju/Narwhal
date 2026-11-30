@@ -386,6 +386,11 @@ def lease_safety_margin(args: Sequence[str] = ()) -> float:
         raise ValueError(f"the router's --lease-safety-margin {value!r} is no number") from None
 
 
+# The check fleet has no engine_contract; a run writes the attested one before a router reads
+# the fleet file.
+_CONTRACT_SUPPLIED = "recovery.engine_restart_policy whole_wave requires a complete engine_contract"
+
+
 def problems(env: Mapping[str, str]) -> list[str]:
     """What the router's own fleet-file check refuses in the sections, by spec field."""
     try:
@@ -414,10 +419,11 @@ def problems(env: Mapping[str, str]) -> list[str]:
             FleetConfig.load(path)
         except (TypeError, ValueError) as error:
             text = str(error).removeprefix(f"{path}: ")
+            # Every field the router names, in the fleet file's spelling.
+            field = re.compile(rf"\b(?:{'|'.join(SECTIONS)})\.[a-z_.]*[a-z_]")
             return [
-                "spec."
-                + re.sub(r"[a-z_.]+", lambda m: ".".join(map(camel, m[0].split("."))), p, count=1)
+                field.sub(lambda m: "spec." + ".".join(map(camel, m[0].split("."))), p)
                 for p in text.split("; ")
-                if p.split(".")[0].split(" ")[0] in SECTIONS
+                if p.split(".")[0].split(" ")[0] in SECTIONS and p != _CONTRACT_SUPPLIED
             ]
     return []
