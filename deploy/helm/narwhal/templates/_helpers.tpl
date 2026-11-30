@@ -55,21 +55,25 @@ as, and its Role. */}}
 {{ .Release.Namespace }}-{{ .Release.Name }}-narwhal
 {{- end -}}
 
-{{- /* A list of strings as indented JSON array items, as json.dump(indent=2) writes them. */}}
-{{- define "narwhal.jsonLines" -}}
-{{- $lines := list -}}
-{{- range . }}{{ $lines = append $lines (printf "      %s" (quote .)) }}{{ end -}}
-{{- join ",\n" $lines -}}
-{{- end }}
-
-{{/* The rendered dashboard that Grafana serves, refused while it is not a rendered dashboard. */}}
-{{- define "narwhal.dashboard" -}}
-{{- $dashboard := .Values.monitoring.grafana.dashboard -}}
-{{- if contains "<<" $dashboard -}}
-{{- fail "monitoring.grafana.dashboard holds unrendered placeholders; write it with python -m narwhal.observability.stack.chart_dashboard" -}}
+{{/* The Grafana admin login the chart's Grafana reads, as JSON: monitoring.grafana.admin, or
+the Secret the controller generates without it, with "generated" set. Empty while the chart
+runs no Grafana. */}}
+{{- define "narwhal.grafanaAdmin" -}}
+{{- $monitoring := .Values.monitoring -}}
+{{- if and $monitoring.enabled (not ($monitoring.dashboardConfigMap).enabled) -}}
+{{- with $monitoring.grafana.admin -}}
+{{- toJson . -}}
+{{- else -}}
+{{- toJson (dict "secretName" "grafana-admin" "userKey" "user" "passwordKey" "password" "generated" true) -}}
 {{- end -}}
-{{- if hasKey (fromJson $dashboard) "Error" -}}
-{{- fail "monitoring.grafana.dashboard is not JSON; write it with python -m narwhal.observability.stack.chart_dashboard" -}}
+{{- end -}}
+{{- end -}}
+
+{{/* The dashboard Grafana serves, which the chart holds rendered. */}}
+{{- define "narwhal.dashboard" -}}
+{{- $dashboard := .Files.Get "files/observability/grafana-narwhal.json" -}}
+{{- if or (not $dashboard) (contains "<<" $dashboard) (hasKey (fromJson $dashboard) "Error") -}}
+{{- fail "the chart holds no rendered dashboard at files/observability/grafana-narwhal.json; run tools/maintenance/crd_schema.py" -}}
 {{- end -}}
 {{- $dashboard -}}
 {{- end -}}

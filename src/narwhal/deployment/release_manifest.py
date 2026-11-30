@@ -16,9 +16,8 @@ attaches it with a keyless cosign bundle to its GitHub release:
       },
       "engines": {},
       "charts": {
-        "narwhal-crds": {"reference": "oci://ghcr.io/athrael-soju/charts/narwhal-crds:0.14.0",
-                         "digest": "sha256:<chart manifest>"},
-        "narwhal": {...}
+        "narwhal": {"reference": "oci://ghcr.io/athrael-soju/charts/narwhal:0.14.0",
+                    "digest": "sha256:<chart manifest>"}
       }
     }
 
@@ -78,7 +77,7 @@ UPSTREAM: dict[str, str] = {
 # The images the release builds from its commit, then every image a manifest must name.
 BUILT = (NARWHAL, HOST)
 IMAGES = (*BUILT, *UPSTREAM)
-CHARTS = ("narwhal-crds", "narwhal")
+CHARTS = ("narwhal",)
 
 VERSION = re.compile(r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")

@@ -2,8 +2,8 @@
 
 A field the schema drops lingers in an example until someone applies it, and the API server
 then refuses it. This reads each YAML block of the documentation that holds a NarwhalFleet, a
-narwhal chart values file or a fragment of `spec.engines`, and checks it against the schema the
-chart and the API server check: every key declared, every required field present, every value
+narwhal chart values file or a fragment of `spec.engines`, and checks it against the schema
+helm or the API server checks: every key declared, every required field present, every value
 of its type. A value that holds a `<placeholder>` is the reader's to fill, so only its key is
 checked.
 """
@@ -22,14 +22,12 @@ import yaml
 
 from narwhal.deployment import fleet_resource
 from tests.deployment import chart_schema
-from tools.maintenance import crd_schema, release_artifacts
+from tools.maintenance import release_artifacts
 
 ROOT = Path(__file__).resolve().parents[2]
 BLOCK = re.compile(r"^(?P<indent>[ \t]*)```ya?ml[ \t]*\n(?P<body>.*?)^(?P=indent)```", re.M | re.S)
 PLACEHOLDER = re.compile(r"<[^<>\n]+>")
 MANIFEST_KEYS = {"apiVersion", "kind", "metadata", "spec"}
-# What the documented install commands add to a values file with --set-file.
-SET_FILE = {"monitoring": {"grafana": {"dashboard": "{}"}}}
 
 
 def pages() -> list[Path]:
@@ -96,15 +94,15 @@ class DocFleetExampleTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.spec = crd_schema.values_schema()
+        cls.spec = chart_schema.spec_schema()
         # A fleet file for SSH hosts, which holds spec.ssh, needs none of the fields the API
         # server requires on Kubernetes.
         cls.ssh_spec = dict(
-            crd_schema._json_schema(copy.deepcopy(fleet_resource.SCHEMA["properties"]["spec"]))
+            chart_schema.json_schema(copy.deepcopy(fleet_resource.SCHEMA["properties"]["spec"]))
         )
         # A fleet file for this workstation holds spec.local, which the CRD does not hold.
-        cls.local_spec = dict(crd_schema._json_schema(copy.deepcopy(fleet_resource.LOCAL_SPEC)))
-        cls.values = json.loads(crd_schema.chart_values_schema())
+        cls.local_spec = dict(chart_schema.json_schema(copy.deepcopy(fleet_resource.LOCAL_SPEC)))
+        cls.values = json.loads((ROOT / "deploy/helm/narwhal/values.schema.json").read_text())
         # The pages install the released chart, whose image defaults the release stamps.
         released = release_artifacts.stamp_values(
             (ROOT / "deploy/helm/narwhal/values.yaml").read_text(),
@@ -130,10 +128,10 @@ class DocFleetExampleTests(unittest.TestCase):
                     local = isinstance(spec, dict) and "local" in spec
                     schema = cls.local_spec if local else cls.ssh_spec if ssh else cls.spec
                     cls.found.append((name, "manifest", document, schema))
-                elif "fleet" in document and set(document) <= set(cls.values["properties"]):
-                    cls.found.append((name, "values", document, cls.values))
                 elif document and set(document) <= set(engines["properties"]):
                     cls.found.append((name, "engines", document, cls.engines))
+                elif document and set(document) <= set(cls.values["properties"]):
+                    cls.found.append((name, "values", document, cls.values))
 
     def test_the_documentation_shows_a_fleet_manifest_and_a_values_file(self):
         kinds = {kind for _, kind, _, _ in self.found}
@@ -150,9 +148,7 @@ class DocFleetExampleTests(unittest.TestCase):
                     )
                     self.assertEqual(problems(document.get("spec"), schema), [])
                 elif kind == "values":
-                    self.assertEqual(
-                        problems(merged(merged(self.defaults, document), SET_FILE), schema), []
-                    )
+                    self.assertEqual(problems(merged(self.defaults, document), schema), [])
                 else:
                     self.assertEqual(problems(document, schema), [])
 

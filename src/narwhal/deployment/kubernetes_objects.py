@@ -834,6 +834,20 @@ def deployment_status(fleet: Fleet, document: Mapping[str, Any]) -> dict[str, An
     )
 
 
+def sidecar_targets(fleet: Fleet, addresses: Sequence[str]) -> dict[str, Any]:
+    """The ConfigMap that lists each engine's attestation sidecar, `host:port`, for the chart's
+    Prometheus, in the file_sd form `make observe` stages."""
+    targets = [{"targets": list(addresses)}] if addresses else []
+    return _finished(
+        {
+            "apiVersion": "v1",
+            "kind": "ConfigMap",
+            "metadata": metadata(fleet.owner, SIDECAR_TARGETS, ENGINE),
+            "data": {SIDECAR_TARGETS_KEY: json.dumps(targets, indent=2) + "\n"},
+        }
+    )
+
+
 # HAProxy.
 
 
@@ -989,6 +1003,10 @@ TMP_LIMIT = "64Mi"
 DEPLOYMENT_STATUS = "deployment-status"
 DEPLOYMENT_STATUS_KEY = "deployment-status.json"
 DEPLOYMENT_STATUS_MOUNT = "/narwhal-deployment"
+# The engines' attestation sidecars, which the controller lists in this ConfigMap from the
+# engines discover derived. The chart's Prometheus mounts it as its sidecar discovery file.
+SIDECAR_TARGETS = "sidecar-targets"
+SIDECAR_TARGETS_KEY = "sidecars.json"
 # The fleet file, profiles and calibration fleet-limits wrote, which the routers read from
 # ConfigMaps of this prefix, the content's digest and an index, never from the state volume.
 # Each file travels gzip-compressed, split into parts of at most ROUTER_PART_BYTES, as

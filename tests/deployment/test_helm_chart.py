@@ -34,6 +34,7 @@ from narwhal.observability.stack.chart_dashboard import chart_dashboard
 from narwhal.observability.stack.make_targets import load_contract
 from tests.deployment import chart_fixtures, chart_live
 from tests.deployment.pod_fixtures import NODE, POD_IP, POD_UID, SECRET_VALUE, expand
+from tools.maintenance import release_artifacts
 
 ROOT = Path(__file__).resolve().parents[2]
 CHART = ROOT / "deploy" / "helm" / "narwhal"
@@ -52,6 +53,8 @@ SERVICES = f"{chart_fixtures.NAMESPACE}.svc.cluster.local"
 ROUTERS = [f"router-{n}.routers.{SERVICES}:8000" for n in (0, 1)]
 LOAD_BALANCER = f"haproxy.{SERVICES}:8000"
 SIDECAR = "attestation"
+# The engines' sidecars, as the controller lists them for the chart's Prometheus.
+SIDECARS = [f"engine-{n}.engines.{chart_fixtures.NAMESPACE}.svc:{9000 + n}" for n in (1, 2)]
 # The release the tests install, and the accounts the chart names after it.
 CONTROLLER = "fleet-controller"
 ENGINE_ACCOUNT = "fleet-engine"
@@ -677,52 +680,11 @@ class ChartTests(Rendering, unittest.TestCase):
         self.assertEqual(claim["spec"]["accessModes"], ["ReadWriteMany"])
         self.assertEqual(claim["spec"]["resources"]["requests"]["storage"], "10Gi")
 
-    def test_argo_cd_applies_the_fleet_after_the_crd_is_established(self):
-        # In one Application with the CRD chart, a fleet in the CRD's wave is applied before
-        # the API server serves its kind, and that sync fails.
-        assert HELM is not None
-        crd = subprocess.run(
-            [HELM, "template", "narwhal-crds", str(ROOT / "deploy" / "helm" / "narwhal-crds")],
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout
-        documents = [*self.documents, *(d for d in yaml.safe_load_all(crd) if d)]
-
-        def wave(document: dict) -> int:
-            annotations = document["metadata"].get("annotations") or {}
-            return int(annotations.get("argocd.argoproj.io/sync-wave", "0"))
-
-        fleet = self.find(fleet_resource.KIND, fleet_resource.NAME)
-        others = [d for d in documents if d["kind"] != fleet_resource.KIND]
-        self.assertIn("CustomResourceDefinition", {d["kind"] for d in others})
-        self.assertGreater(wave(fleet), max(wave(d) for d in others))
-
-    def test_the_values_install_the_fleet(self):
-        fleet = self.find(fleet_resource.KIND, fleet_resource.NAME)
-        self.assertEqual(fleet["apiVersion"], fleet_resource.API_VERSION)
-        self.assertEqual(fleet["spec"], self.values["fleet"])
-        self.assertEqual(
-            fleet["metadata"]["annotations"],
-            {
-                "argocd.argoproj.io/sync-options": "SkipDryRunOnMissingResource=true",
-                "argocd.argoproj.io/sync-wave": "1",
-            },
-        )
-        without = {k: v for k, v in self.values.items() if k != "fleet"}
-        self.assertNotIn(fleet_resource.KIND, {d["kind"] for d in self.render(without)})
-        cases = {
-            "/fleet/engines/image": lambda s: s["engines"].update(image="engine:latest"),
-            "serviceAccount": lambda s: s["engines"].update(serviceAccount="x"),
-            "/fleet/engines/nodes": lambda s: s["engines"]["nodes"].pop(),
-        }
-        for message, change in cases.items():
-            with self.subTest(message):
-                values = copy.deepcopy(self.values)
-                change(values["fleet"])
-                result = self.helm(values)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn(message, result.stderr)
+    def test_the_chart_renders_no_fleet(self):
+        self.assertNotIn(fleet_resource.KIND, {d["kind"] for d in self.documents})
+        self.assertFalse((CHART / "templates" / "fleet.yaml").exists())
+        result = self.helm({**self.values, "fleet": {}})
+        self.assertIn("additional properties 'fleet' not allowed", result.stderr)
 
     def test_the_admission_policy_checks_the_namespaces_pods_and_workloads(self):
         name = f"{chart_fixtures.NAMESPACE}-narwhal"
@@ -1001,8 +963,11 @@ class ChartTests(Rendering, unittest.TestCase):
 
         cases = {
             "narwhal": without("images.narwhal"),
-            "size": without("state.size"),
-            "modelVolume": without("fleet.engines.modelVolume"),
+            "/state/size": {**self.values, "state": {"claimName": "narwhal-state", "size": ""}},
+            "/state/storageClassName": {
+                **self.values,
+                "state": {"claimName": "narwhal-state", "storageClassName": "", "size": "1Gi"},
+            },
         }
         cases["/images/narwhal"] = {**self.values, "images": {"narwhal": "narwhal:0.13.0"}}
         for message, values in cases.items():
@@ -1010,31 +975,31 @@ class ChartTests(Rendering, unittest.TestCase):
                 result = self.helm(values)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(message, result.stderr)
+        # The checkout's chart names no Narwhal image, which only the release stamps.
         defaults = yaml.safe_load((CHART / "values.yaml").read_text())
-        self.assertNotEqual(self.helm(defaults).returncode, 0)
+        self.assertIn("/images/narwhal", self.helm(defaults).stderr)
 
-    def sidecars(self) -> list[str]:
-        """Each engine's attestation sidecar, at the address `spec_env` gives the engine."""
-        env = fleet_resource.spec_env(
-            {
-                "metadata": {"name": "fleet", "namespace": chart_fixtures.NAMESPACE},
-                "spec": self.values["fleet"],
-            },
-            state_claim="narwhal-state",
-            policy=VolumePolicy(),
-        )
-        return [
-            env[f"NARWHAL_NODE_{n}_ATTESTATION_URL"].split("/")[2]
-            for n in range(1, len(self.values["fleet"]["engines"]["nodes"]) + 1)
-        ]
+    def sources(self, deployment: str, volume: str) -> list[dict]:
+        """The ConfigMaps a Deployment's ConfigMap or projected volume holds."""
+        spec = self.find("Deployment", deployment)["spec"]["template"]["spec"]
+        [found] = [v for v in spec["volumes"] if v["name"] == volume]
+        if "projected" in found:
+            return [source["configMap"] for source in found["projected"]["sources"]]
+        return [found["configMap"]]
 
     def mounted(self, deployment: str, volume: str) -> dict[str, str]:
-        """The files a Deployment's ConfigMap volume holds, by their path in the volume."""
-        spec = self.find("Deployment", deployment)["spec"]["template"]["spec"]
-        [source] = [v["configMap"] for v in spec["volumes"] if v["name"] == volume]
-        data = self.find("ConfigMap", source["name"])["data"]
-        items = source.get("items") or [{"key": key, "path": key} for key in data]
-        return {item["path"]: data[item["key"]] for item in items}
+        """The files the chart's own ConfigMaps give a Deployment's volume, by their path in
+        the volume. A ConfigMap the chart does not render must be optional."""
+        files = {}
+        names = {d["metadata"]["name"] for d in self.documents if d["kind"] == "ConfigMap"}
+        for source in self.sources(deployment, volume):
+            if source["name"] not in names:
+                self.assertIs(source.get("optional"), True, source["name"])
+                continue
+            data = self.find("ConfigMap", source["name"])["data"]
+            items = source.get("items") or [{"key": key, "path": key} for key in data]
+            files.update({item["path"]: data[item["key"]] for item in items})
+        return files
 
     def test_monitoring_reads_the_files_make_observe_stages(self):
         self.maxDiff = None
@@ -1042,7 +1007,7 @@ class ChartTests(Rendering, unittest.TestCase):
         contract = load_contract(
             [f"http://{router}" for router in ROUTERS],
             f"http://{LOAD_BALANCER}",
-            sidecars=[f"http://{sidecar}" for sidecar in self.sidecars()],
+            sidecars=[f"http://{sidecar}" for sidecar in SIDECARS],
             # The chart labels the series with the release name unless monitoring.fleet is set.
             fleet="fleet",
         )
@@ -1053,7 +1018,27 @@ class ChartTests(Rendering, unittest.TestCase):
             for path in prometheus.rglob("*")
             if path.is_file()
         }
+        # The sidecars' file comes from the ConfigMap the controller writes.
+        from tests.deployment.test_kubernetes_objects import fleet
+
+        sidecars = objects.sidecar_targets(fleet(), SIDECARS)
+        self.assertEqual(
+            expected.pop("targets/sidecars.json"), sidecars["data"][objects.SIDECAR_TARGETS_KEY]
+        )
         self.assertEqual(self.mounted("prometheus", "config"), expected)
+        [source] = [
+            source
+            for source in self.sources("prometheus", "config")
+            if source["name"] == objects.SIDECAR_TARGETS
+        ]
+        self.assertEqual(
+            source,
+            {
+                "name": objects.SIDECAR_TARGETS,
+                "optional": True,
+                "items": [{"key": objects.SIDECAR_TARGETS_KEY, "path": "targets/sidecars.json"}],
+            },
+        )
         provisioning = staged / "grafana-provisioning"
         expected = {
             str(path.relative_to(provisioning)): path.read_text()
@@ -1065,7 +1050,7 @@ class ChartTests(Rendering, unittest.TestCase):
         dashboard = json.loads((staged / "grafana-dashboards" / "narwhal.json").read_text())
         self.assertEqual(json.loads(chart_dashboard()), dashboard)
         [served] = self.mounted("grafana", "dashboards").values()
-        self.assertEqual(served, self.values["monitoring"]["grafana"]["dashboard"])
+        self.assertEqual(served, chart_dashboard())
 
     def test_prometheus_scrapes_both_routers_and_each_engine_once(self):
         files = self.mounted("prometheus", "config")
@@ -1084,28 +1069,19 @@ class ChartTests(Rendering, unittest.TestCase):
         alerts = (OBSERVABILITY / "prometheus-alerts.yml").read_text()
         self.assertEqual(files[rules.removeprefix("/etc/prometheus/")], alerts)
 
-    def test_prometheus_labels_the_fleet_scrapes_each_sidecar_and_sends_alerts(self):
+    def test_prometheus_labels_the_fleet_and_sends_alerts(self):
         files = self.mounted("prometheus", "config")
         config = yaml.safe_load(files["prometheus.yml"])
         for job in config["scrape_configs"]:
             self.assertEqual(
                 job["relabel_configs"], [{"target_label": "fleet", "replacement": "fleet"}]
             )
+        # The sidecars' file is the controller's, which lists none before discover passes.
         jobs = {job["job_name"]: job for job in config["scrape_configs"]}
         [sidecars] = jobs["sidecars"]["file_sd_configs"]
         [path] = sidecars["files"]
-        self.assertEqual(
-            json.loads(files[path.removeprefix("/etc/prometheus/")]),
-            [{"targets": self.sidecars()}],
-        )
-        # A release without a fleet names no sidecar.
-        without = {k: v for k, v in self.values.items() if k != "fleet"}
-        [configs] = [
-            d
-            for d in self.render(without)
-            if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "prometheus"
-        ]
-        self.assertEqual(configs["data"]["sidecars.json"], "[]\n")
+        self.assertEqual(path, "/etc/prometheus/targets/sidecars.json")
+        self.assertNotIn(path.removeprefix("/etc/prometheus/"), files)
         # No Alertmanager by default: alerts show on the Prometheus alerts page only.
         [manager] = config["alerting"]["alertmanagers"]
         self.assertEqual(manager["static_configs"], [{"targets": []}])
@@ -1227,13 +1203,10 @@ class ChartTests(Rendering, unittest.TestCase):
         }
         self.assertIn("prometheus", claims)
         self.assertNotIn("grafana", claims)
-        source = (OBSERVABILITY / "grafana-narwhal.json").read_text()
         cases = {
             "image": ("prometheus", "image", ""),
-            "dashboard": ("grafana", "dashboard", None),
-            "admin": ("grafana", "admin", None),
-            "unrendered placeholders": ("grafana", "dashboard", source),
-            "is not JSON": ("grafana", "dashboard", "{"),
+            "passwordKey": ("grafana", "admin", {"secretName": "site-grafana", "userKey": "u"}),
+            "additional properties 'dashboard' not allowed": ("grafana", "dashboard", "{}"),
             "@sha256": ("grafana", "image", "grafana/grafana:13.3.2"),
         }
         for message, (part, field, value) in cases.items():
@@ -1246,6 +1219,174 @@ class ChartTests(Rendering, unittest.TestCase):
                 result = self.helm(values)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(message, result.stderr)
+
+
+@unittest.skipUnless(HELM, "helm is not installed")
+class DefaultsTests(Rendering, unittest.TestCase):
+    """The released chart with no values file: only the release's stamps of the Narwhal and
+    narwhal-host images on the chart's defaults."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.values = chart_fixtures.defaults()
+        cls.documents = cls.render(cls.values)
+
+    def settings(self, documents: list[dict] | None = None) -> dict:
+        [config] = [
+            d
+            for d in documents or self.documents
+            if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "fleet-controller"
+        ]
+        return json.loads(config["data"]["controller.json"])
+
+    def secret_rules(self, documents: list[dict] | None = None) -> set:
+        [role] = [
+            d
+            for d in documents or self.documents
+            if d["kind"] == "Role" and d["metadata"]["name"] == CONTROLLER
+        ]
+        return {grant for grant in rules(role) if grant[1] == "secrets"}
+
+    def test_the_chart_lints_with_no_values_beyond_the_release_stamps(self):
+        assert HELM is not None
+        with tempfile.TemporaryDirectory() as folder:
+            chart = Path(folder) / "narwhal"
+            shutil.copytree(CHART, chart)
+            values = chart / "values.yaml"
+            values.write_text(
+                release_artifacts.stamp_values(
+                    values.read_text(),
+                    {("images", k): v for k, v in self.values["images"].items()},
+                )
+            )
+            result = subprocess.run(
+                [HELM, "lint", "--strict", str(chart), "--namespace", "example"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            rendered = subprocess.run(
+                [HELM, "template", "fleet", str(chart), "--namespace", chart_fixtures.NAMESPACE],
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout
+        self.assertEqual([d for d in yaml.safe_load_all(rendered) if d], self.documents)
+
+    def test_the_state_claim_takes_the_default_storage_class_at_its_stated_size(self):
+        claim = self.find("PersistentVolumeClaim", "narwhal-state")
+        self.assertNotIn("storageClassName", claim["spec"])
+        self.assertEqual(claim["spec"]["accessModes"], ["ReadWriteMany"])
+        self.assertEqual(claim["spec"]["resources"]["requests"]["storage"], "200Gi")
+        values = copy.deepcopy(self.values)
+        values["state"] = {"storageClassName": "shared"}
+        [claim] = [
+            d
+            for d in self.render(values)
+            if d["kind"] == "PersistentVolumeClaim" and d["metadata"]["name"] == "narwhal-state"
+        ]
+        self.assertEqual(claim["spec"]["storageClassName"], "shared")
+
+    def test_monitoring_runs_with_the_releases_images(self):
+        defaults = yaml.safe_load((CHART / "values.yaml").read_text())["monitoring"]
+        self.assertIs(defaults["enabled"], True)
+        images = {
+            name: self.find("Deployment", name)["spec"]["template"]["spec"]["containers"][0][
+                "image"
+            ]
+            for name in ("prometheus", "grafana")
+        }
+        self.assertEqual(
+            images,
+            {name: release_manifest.UPSTREAM[name] for name in ("prometheus", "grafana")},
+        )
+
+    def test_grafana_serves_the_dashboard_the_chart_holds(self):
+        self.assertEqual(
+            self.find("ConfigMap", "grafana-dashboards")["data"],
+            {"narwhal.json": chart_dashboard()},
+        )
+
+    def test_a_chart_without_its_rendered_dashboard_is_refused(self):
+        assert HELM is not None
+        source = (OBSERVABILITY / "grafana-narwhal.json").read_text()
+        for message, text in (("unrendered", source), ("missing", None), ("not JSON", "{")):
+            with self.subTest(message), tempfile.TemporaryDirectory() as folder:
+                chart = Path(folder) / "narwhal"
+                shutil.copytree(CHART, chart)
+                dashboard = chart / "files" / "observability" / "grafana-narwhal.json"
+                if text is None:
+                    dashboard.unlink()
+                else:
+                    dashboard.write_text(text)
+                result = subprocess.run(
+                    [HELM, "template", "fleet", str(chart), "-f", "-"],
+                    input=json.dumps(self.values),
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("run tools/maintenance/crd_schema.py", result.stderr)
+
+    def test_the_controller_generates_grafanas_admin_login(self):
+        env = {
+            item["name"]: item["valueFrom"]["secretKeyRef"]
+            for item in self.find("Deployment", "grafana")["spec"]["template"]["spec"][
+                "containers"
+            ][0]["env"]
+            if "valueFrom" in item
+        }
+        self.assertEqual(
+            env,
+            {
+                "GF_SECURITY_ADMIN_USER": {"name": "grafana-admin", "key": "user"},
+                "GF_SECURITY_ADMIN_PASSWORD": {"name": "grafana-admin", "key": "password"},
+            },
+        )
+        admin = {
+            "secretName": "grafana-admin",
+            "userKey": "user",
+            "passwordKey": "password",
+            "owner": "grafana",
+        }
+        self.assertEqual(self.settings()["grafanaAdmin"], admin)
+        self.assertEqual(Settings.of(self.settings()).grafana_admin, admin)
+        # Create alone, which names no object and reads none.
+        self.assertEqual(self.secret_rules(), {("", "secrets", "create", "")})
+
+    def test_a_given_login_or_the_clusters_grafana_takes_no_secret_verb(self):
+        given = copy.deepcopy(self.values)
+        given["monitoring"] = {
+            "grafana": {"admin": {"secretName": "site", "userKey": "u", "passwordKey": "p"}}
+        }
+        cluster = copy.deepcopy(self.values)
+        cluster["monitoring"] = {
+            "serviceMonitors": {"enabled": True},
+            "dashboardConfigMap": {"enabled": True},
+        }
+        disabled = {**copy.deepcopy(self.values), "monitoring": {"enabled": False}}
+        for name, values in (("given", given), ("cluster", cluster), ("disabled", disabled)):
+            with self.subTest(name):
+                documents = self.render(values)
+                self.assertNotIn("grafanaAdmin", self.settings(documents))
+                self.assertEqual(self.secret_rules(documents), set())
+        [grafana] = [
+            d
+            for d in self.render(given)
+            if d["kind"] == "Deployment" and d["metadata"]["name"] == "grafana"
+        ]
+        refs = [
+            item["valueFrom"]["secretKeyRef"]
+            for item in grafana["spec"]["template"]["spec"]["containers"][0]["env"]
+            if "valueFrom" in item
+        ]
+        self.assertEqual(refs, [{"name": "site", "key": "u"}, {"name": "site", "key": "p"}])
+
+    def test_the_release_renders_no_fleet_and_no_crd(self):
+        kinds = {d["kind"] for d in self.documents}
+        self.assertFalse(kinds & {fleet_resource.KIND, "CustomResourceDefinition"})
 
 
 # The kinds the chart renders for the cluster's Prometheus Operator.
@@ -1385,17 +1526,6 @@ class ClusterMonitoringTests(Rendering, unittest.TestCase):
         ]
         self.assertEqual(labelled["metadata"]["labels"]["dashboards"], "narwhal")
         self.assertNotIn("grafana_dashboard", labelled["metadata"]["labels"])
-        # The dashboard is refused here as the bundled Grafana refuses it.
-        for message, dashboard_value in (
-            ("unrendered placeholders", (OBSERVABILITY / "grafana-narwhal.json").read_text()),
-            ("is not JSON", "{"),
-        ):
-            with self.subTest(message):
-                values = copy.deepcopy(self.values)
-                values["monitoring"]["grafana"]["dashboard"] = dashboard_value
-                result = self.helm(values)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn(message, result.stderr)
 
     def test_the_monitors_select_what_the_controller_builds(self):
         from tests.deployment.test_kubernetes_objects import everything
@@ -1422,17 +1552,21 @@ class ClusterMonitoringTests(Rendering, unittest.TestCase):
         self.assertLessEqual(
             pods["selector"]["matchLabels"].items(), template["metadata"]["labels"].items()
         )
-        [keep] = [
+        [container, _] = [
             step
             for step in pods["podMetricsEndpoints"][0]["relabelings"]
             if step.get("action") == "keep"
         ]
-        self.assertIn(keep["regex"], [c["name"] for c in template["spec"]["containers"]])
-        self.assertEqual(keep["regex"], SIDECAR)
+        self.assertIn(container["regex"], [c["name"] for c in template["spec"]["containers"]])
+        self.assertEqual(container["regex"], SIDECAR)
         # No other monitored Service or pod carries the labels a monitor selects.
-        for selector, kinds in (
-            (monitor["selector"]["matchLabels"], ("Service",)),
-            (pods["selector"]["matchLabels"], ("StatefulSet", "Deployment", "Job")),
+        for selector, kinds, expected in (
+            (monitor["selector"]["matchLabels"], ("Service",), [objects.ROUTER_SERVICE]),
+            (
+                pods["selector"]["matchLabels"],
+                ("StatefulSet", "Deployment", "Job"),
+                [engine_set.STATEFULSET],
+            ),
         ):
             matched = [
                 d["metadata"]["name"]
@@ -1445,10 +1579,7 @@ class ClusterMonitoringTests(Rendering, unittest.TestCase):
                     else d["spec"]["template"]["metadata"]["labels"]
                 ).items()
             ]
-            self.assertEqual(
-                matched,
-                [objects.ROUTER_SERVICE] if kinds == ("Service",) else [engine_set.STATEFULSET],
-            )
+            self.assertEqual(matched, expected)
         [haproxy] = [
             d for d in built if d["kind"] == "Service" and d["metadata"]["name"] == objects.HAPROXY
         ]
@@ -1481,39 +1612,37 @@ class ClusterMonitoringTests(Rendering, unittest.TestCase):
                     "namespace": chart_fixtures.NAMESPACE,
                 },
             )
+        # Each sidecar at the port the controller annotated its pod with, at the address its
+        # engine's attestation URL names; the other containers, and a pod not yet pinned, give
+        # no target.
         sidecar_endpoint = self.of("PodMonitor")["spec"]["podMetricsEndpoints"][0]
+        annotation = "__meta_kubernetes_pod_annotation_" + re.sub(
+            "[^a-zA-Z0-9_]", "_", fleet_resource.ATTESTATION_PORT
+        )
         found = []
-        for n in range(1, len(self.values["fleet"]["engines"]["nodes"]) + 1):
+        for n, port in ((1, "9001"), (2, "9102"), (3, "")):
             for container in ("checkpoint", "engine", SIDECAR):
-                target = relabel(
-                    {
-                        "__address__": "10.0.1.1",
-                        "__meta_kubernetes_pod_name": f"engine-{n}",
-                        "__meta_kubernetes_pod_container_name": container,
-                        "job": "podMonitor/example/fleet-sidecars/0",
-                        **dict.fromkeys(OPERATOR_LABELS, container),
-                        "namespace": chart_fixtures.NAMESPACE,
-                    },
-                    sidecar_endpoint["relabelings"],
-                )
-                if target is not None:
+                discovered = {
+                    "__address__": "10.0.1.1",
+                    "__meta_kubernetes_pod_name": f"engine-{n}",
+                    "__meta_kubernetes_pod_container_name": container,
+                    "job": "podMonitor/example/fleet-sidecars/0",
+                    **dict.fromkeys(OPERATOR_LABELS, container),
+                    "namespace": chart_fixtures.NAMESPACE,
+                    **({annotation: port} if port else {}),
+                }
+                if target := relabel(discovered, sidecar_endpoint["relabelings"]):
                     found.append(target)
-        [bundled] = [
-            d
-            for d in self.bundled
-            if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "prometheus"
-        ]
-        [listed] = json.loads(bundled["data"]["sidecars.json"])
         self.assertEqual(
             found,
             [
                 {
                     "job": "sidecars",
-                    "instance": address,
+                    "instance": f"engine-{n}.engines.{chart_fixtures.NAMESPACE}.svc:{port}",
                     "fleet": "fleet",
                     "namespace": chart_fixtures.NAMESPACE,
                 }
-                for address in listed["targets"]
+                for n, port in ((1, "9001"), (2, "9102"))
             ],
         )
         scrape = self.of("ScrapeConfig")["spec"]
@@ -1545,7 +1674,10 @@ class ClusterMonitoringTests(Rendering, unittest.TestCase):
         values = copy.deepcopy(self.values)
         values["monitoring"]["fleet"] = "fleet-b"
         other = self.render(values, namespace="other")
-        for kind in ("ServiceMonitor", "PodMonitor"):
+        for kind, endpoints in (
+            ("ServiceMonitor", "endpoints"),
+            ("PodMonitor", "podMetricsEndpoints"),
+        ):
             for documents, namespace, fleet in (
                 (self.documents, chart_fixtures.NAMESPACE, "fleet"),
                 (other, "other", "fleet-b"),
@@ -1553,7 +1685,7 @@ class ClusterMonitoringTests(Rendering, unittest.TestCase):
                 spec = self.of(kind, documents)["spec"]
                 # Without a namespace selector, a monitor selects only its own namespace.
                 self.assertNotIn("namespaceSelector", spec)
-                [endpoint] = spec.get("endpoints") or spec["podMetricsEndpoints"]
+                [endpoint] = spec[endpoints]
                 [step] = [s for s in endpoint["relabelings"] if s.get("targetLabel") == "fleet"]
                 self.assertEqual(step["replacement"], fleet)
                 self.assertIn(f".{namespace}.svc", json.dumps(endpoint["relabelings"]))
@@ -1609,9 +1741,8 @@ class ClusterMonitoringTests(Rendering, unittest.TestCase):
         self.assertFalse({kind for kind, _ in kinds} & set(OPERATOR_KINDS))
         values["monitoring"]["prometheus"]["image"] = ""
         self.assertNotEqual(self.helm(values).returncode, 0)
-        # The dashboard is required in either mode, and labels are Kubernetes labels.
+        # Labels are Kubernetes labels.
         cases = {
-            "dashboard": lambda v: v["monitoring"]["grafana"].pop("dashboard"),
             "'bad key!'": lambda v: v["monitoring"]["serviceMonitors"]["labels"].update(
                 {"bad key!": "x"}
             ),
@@ -1632,11 +1763,6 @@ class ClusterMonitoringTests(Rendering, unittest.TestCase):
                 result = self.helm(values)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(message, result.stderr)
-        # Without the fleet the chart knows no attestation port, as the bundled Prometheus
-        # then lists no sidecar.
-        values = {k: v for k, v in self.values.items() if k != "fleet"}
-        kinds = {kind for kind, _ in self.kinds(self.render(values))}
-        self.assertEqual(kinds & set(OPERATOR_KINDS), set(OPERATOR_KINDS) - {"PodMonitor"})
 
 
 # The long-running pods that keep a ReadWriteMany claim, and why: the controller holds every

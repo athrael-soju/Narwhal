@@ -27,6 +27,12 @@ all but the newest `spec.retainRuns` directories of the namespace, and `status.p
 names the others kept. The directory also holds `controller-stall.json` while the fleet is
 stalled on a failed stage.
 
+When controller.json names `grafanaAdmin`, as the chart writes it for its own Grafana without
+`monitoring.grafana.admin`, the Lease holder creates that Secret once, before its first pass:
+the user `admin` and a random password, owned by the Deployment the settings name, so the
+garbage collector deletes it with Grafana. A Secret of that name that exists stays as it is,
+and the controller never reads one.
+
 The controller writes only the fleet's `status`, by a JSON patch that names the fleet's uid,
 and only when it changes. `Ready`, `Reconciling` and `Stalled` follow kstatus, so exactly one
 of them is true unless the fleet is stopped. A fleet whose stages all passed while an engine
@@ -93,6 +99,7 @@ import logging
 import math
 import os
 import re
+import secrets
 import shutil
 import signal
 import stat
@@ -110,6 +117,7 @@ import httpx2
 from narwhal.runtime import kubernetes_api, kubernetes_lease
 from narwhal.runtime.kubernetes_api import (
     CUSTOM_RESOURCE_DEFINITION,
+    DEPLOYMENT,
     NODE,
     POD,
     STATEFUL_SET,
@@ -209,6 +217,18 @@ WORK_WAIT_SECONDS = 1.0
 # How often the log says how many passes found the fleet as the last line said.
 HEARTBEAT_SECONDS = 600.0
 
+SECRET = Kind("", "v1", "Secret", "secrets")
+# The user of the Grafana admin login the controller generates, and the bytes of its password.
+GRAFANA_ADMIN_USER = "admin"
+GRAFANA_PASSWORD_BYTES = 24
+_SECRET_KEY = re.compile(r"[-._a-zA-Z0-9]{1,253}")
+# The labels the Secret takes from the Deployment that owns it.
+_GRAFANA_LABELS = (
+    "app.kubernetes.io/name",
+    "app.kubernetes.io/instance",
+    "app.kubernetes.io/component",
+)
+
 VALIDATING_ADMISSION_POLICY = Kind(
     "admissionregistration.k8s.io",
     "v1",
@@ -273,8 +293,9 @@ class Settings:
     """controller.json, as the narwhal chart writes it: the state claim, the engines'
     ServiceAccount, the sidecars' user, the cluster admin's model volume and RuntimeClass
     allow-lists, the admission policy that bounds the fleet's pods, the narwhal-host and
-    HAProxy images a fleet that names none runs, and the `fleet` label its monitoring gives
-    every series, which the deployment status names."""
+    HAProxy images a fleet that names none runs, the `fleet` label its monitoring gives
+    every series, which the deployment status names, and the Grafana admin Secret to
+    generate, if any."""
 
     values: Mapping[str, Any]
     policy: VolumePolicy
@@ -287,6 +308,9 @@ class Settings:
     user: int = 0
     group: int = 0
     fleet: str = ""
+    # {"secretName", "userKey", "passwordKey", "owner"}: the Secret to create, and the
+    # Deployment that owns it.
+    grafana_admin: Mapping[str, str] | None = None
 
     @classmethod
     def of(cls, values: Mapping[str, Any]) -> Settings:
@@ -334,6 +358,12 @@ class Settings:
         fleet = values.get("fleet", "")
         if not isinstance(fleet, str):
             problems.append("fleet must be a string")
+        grafana_admin = values.get("grafanaAdmin")
+        if grafana_admin is not None and not _grafana_admin(grafana_admin):
+            problems.append(
+                "grafanaAdmin must give secretName and owner as object names, and userKey and "
+                "passwordKey as two Secret keys"
+            )
         if problems:
             raise ValueError("controller settings: " + "; ".join(problems))
         return cls(
@@ -346,6 +376,7 @@ class Settings:
             int(ids[0]),
             int(ids[1]),
             str(fleet),
+            dict(grafana_admin) if grafana_admin is not None else None,
         )
 
     @classmethod
@@ -363,6 +394,22 @@ class Settings:
         may reach."""
         values = {**self.values, STATE_EXPORTS: [list(export) for export in exports]}
         return dataclasses.replace(self, values=values, policy=VolumePolicy.from_values(values))
+
+
+def _grafana_admin(value: object) -> bool:
+    if not isinstance(value, dict) or set(value) != {
+        "secretName",
+        "userKey",
+        "passwordKey",
+        "owner",
+    }:
+        return False
+    names, keys = (value["secretName"], value["owner"]), (value["userKey"], value["passwordKey"])
+    return (
+        all(isinstance(n, str) and kubernetes_target.DNS_NAME.fullmatch(n) for n in names)
+        and all(isinstance(k, str) and _SECRET_KEY.fullmatch(k) for k in keys)
+        and keys[0] != keys[1]
+    )
 
 
 def read_state_exports(state: Path, mountinfo: Path = MOUNTINFO) -> tuple[tuple[str, str], ...]:
@@ -965,6 +1012,10 @@ class Controller:
         self._fleet_answers: dict[str, list[dict[str, Any]]] = {}
         # One status write at a time: a pass's, an export's or a fleet request's.
         self._status_lock = threading.RLock()
+        # Whether the Grafana admin Secret the settings name exists, and the last reason it
+        # could not be made.
+        self._grafana_admin = settings.grafana_admin is None
+        self._grafana_admin_said = ""
 
     # Leadership.
 
@@ -1116,6 +1167,8 @@ class Controller:
         that does not hold a valid Lease does nothing."""
         if not self.lease.valid():
             return False
+        if not self._grafana_admin:
+            self._grafana_admin = self.make_grafana_admin()
         object_key = self.queue.get(timeout_s)
         if object_key is None:
             return False
@@ -1127,6 +1180,64 @@ class Controller:
         finally:
             self.queue.done(object_key)
         return True
+
+    def make_grafana_admin(self) -> bool:
+        """Create the Grafana admin Secret the settings name, owned by its Deployment, unless
+        a Secret of that name exists; return whether it exists now."""
+        admin = self.settings.grafana_admin
+        if admin is None:
+            return True
+        try:
+            owner = self.client.get(DEPLOYMENT, admin["owner"])
+            if owner is None:
+                return self._grafana_admin_waits(f"no Deployment {admin['owner']} owns it yet")
+            self.writer.create(
+                SECRET,
+                {
+                    "apiVersion": "v1",
+                    "kind": "Secret",
+                    "metadata": {
+                        "name": admin["secretName"],
+                        "namespace": self.namespace,
+                        "labels": {
+                            **{
+                                name: value
+                                for name, value in (
+                                    (owner.get("metadata") or {}).get("labels") or {}
+                                ).items()
+                                if name in _GRAFANA_LABELS
+                            },
+                            kubernetes_objects.MANAGED_BY_LABEL: kubernetes_objects.MANAGER,
+                        },
+                        "ownerReferences": [
+                            {
+                                "apiVersion": DEPLOYMENT.api_version,
+                                "kind": DEPLOYMENT.kind,
+                                "name": admin["owner"],
+                                "uid": owner["metadata"]["uid"],
+                            }
+                        ],
+                    },
+                    "type": "Opaque",
+                    "stringData": {
+                        admin["userKey"]: GRAFANA_ADMIN_USER,
+                        admin["passwordKey"]: secrets.token_urlsafe(GRAFANA_PASSWORD_BYTES),
+                    },
+                },
+            )
+        except Conflict:
+            log.info("the Grafana admin Secret %s exists; leaving it as it is", admin["secretName"])
+            return True
+        except KubernetesError as exc:
+            return self._grafana_admin_waits(str(exc))
+        log.info("created the Grafana admin Secret %s", admin["secretName"])
+        return True
+
+    def _grafana_admin_waits(self, reason: str) -> bool:
+        if reason != self._grafana_admin_said:
+            log.warning("cannot create the Grafana admin Secret yet: %s", reason)
+            self._grafana_admin_said = reason
+        return False
 
     def export_once(self) -> int:
         """Answer every queued export request; return how many were taken. A controller that
@@ -1648,8 +1759,8 @@ class Controller:
         if crd is None or not fleet_resource.crd_current(crd):
             return SCHEMA_STALE, (
                 f"the installed CRD {fleet_resource.CRD_NAME} does not hold this controller's "
-                f"schema ({fleet_resource.schema_digest()[:12]}); upgrade the narwhal-crds chart "
-                "to the narwhal chart's version"
+                f"schema ({fleet_resource.schema_digest()[:12]}); apply the CRD of this release's "
+                "narwhal chart with kubectl apply --server-side"
             )
         name = self.settings.admission_policy
         policy = self.client.get(VALIDATING_ADMISSION_POLICY, name)
@@ -1854,12 +1965,17 @@ class Controller:
         return _Outcome()
 
     def _deployment_status(self, deployment: KubernetesDeployment) -> None:
-        """Give the routers the pass's deployment status, passed or not. Best effort, as on SSH
-        hosts: a failed write keeps the status before, and the next pass writes it again."""
+        """Give the routers the pass's deployment status, passed or not, and the chart's
+        Prometheus the engines' sidecars. Best effort, as on SSH hosts: a failed write keeps
+        what was there, and the next pass writes it again."""
         try:
             deployment.publish_deployment_status(self.settings.fleet)
         except (KubernetesError, OSError, ValueError, LookupError, TypeError) as exc:
             log.warning("the deployment status was not written: %s", exc)
+        try:
+            deployment.publish_sidecar_targets()
+        except (KubernetesError, OSError, ValueError, LookupError, TypeError) as exc:
+            log.warning("the sidecar targets were not written: %s", exc)
 
     # Status.
 
@@ -1894,7 +2010,10 @@ class Controller:
         if directory is None and uid:
             directory = run_directory(self.state, self.namespace, uid)
         record = _read_record(directory) if directory is not None else None
-        engines = len(spec.get("engines", {}).get("nodes") or [])
+        # The engines discover derived, or the ones the fleet names until their nodes are read.
+        nodes = self._nodes.get(uid)
+        named = spec.get("engines", {}).get("nodes") or []
+        engines = len(nodes.nodes) if nodes is not None else len(named)
         stopped = bool(spec.get("stopped"))
         found = progress(
             record, until=spec.get("until"), engines=engines, stopped=stopped or outcome.stopped
@@ -1912,7 +2031,6 @@ class Controller:
         )
         # Every stage passed, but the engines of a lost node serve nothing: the fleet runs
         # with less than it was built for until the node returns.
-        nodes = self._nodes.get(uid)
         degraded = ready and nodes is not None and bool(nodes.lost)
         # The engines the routers keep out of placement on Ready nodes, such as one whose
         # recovery failed after its node returned: the fleet serves without them.

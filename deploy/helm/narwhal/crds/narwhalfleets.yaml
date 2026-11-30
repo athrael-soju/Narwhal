@@ -1,16 +1,12 @@
-{{- /* Generated from src/narwhal/deployment/fleet_resource.py by tools/maintenance/crd_schema.py. Edit the schema, then run the tool. */}}
+# Generated from src/narwhal/deployment/fleet_resource.py by tools/maintenance/crd_schema.py. Edit the schema, then run the tool.
 apiVersion: "apiextensions.k8s.io/v1"
 kind: "CustomResourceDefinition"
 metadata:
   name: "narwhalfleets.narwhal.example.com"
   labels:
-    app.kubernetes.io/name: {{ .Chart.Name }}
-    app.kubernetes.io/part-of: narwhal
-    app.kubernetes.io/managed-by: {{ .Release.Service }}
-    app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
-    helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
+    "app.kubernetes.io/name": "narwhal"
+    "app.kubernetes.io/part-of": "narwhal"
   annotations:
-    "helm.sh/resource-policy": "keep"
     "narwhal.example.com/schema-sha256": "dd1ab06689812fcbbf1d5bffa6bae1f90e9b00e154b10a24c73dad7c353e14b9"
 spec:
   group: "narwhal.example.com"

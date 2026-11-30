@@ -4,8 +4,8 @@ for its getting-started layout, apart from the values that name the site, and ea
 
 from __future__ import annotations
 
-import json
 import os
+import re
 import secrets
 import shutil
 import unittest
@@ -14,10 +14,8 @@ from typing import Any
 import yaml
 
 from narwhal.deployment import placeholders
-from tests.deployment import chart_schema, layouts, test_deploy
+from tests.deployment import layouts, test_deploy
 from tests.deployment.test_deploy_init import InitRig
-from tests.deployment.test_doc_fleet_examples import BLOCK, SET_FILE, merged
-from tools.maintenance import crd_schema, release_artifacts
 
 ROOT = layouts.ROOT
 PLACEHOLDER = layouts.PLACEHOLDER
@@ -72,7 +70,7 @@ class LayoutFileTests(unittest.TestCase):
             for path in layouts.DIRECTORY.rglob("*")
             if path.is_file()
         }
-        expected = {f"{layout.name}/{name}" for layout in layouts.LAYOUTS for name in layout.files}
+        expected = {f"{layout.name}/{layouts.FLEET}" for layout in layouts.LAYOUTS}
         self.assertEqual(shipped, expected)
 
     def test_a_layout_differs_from_init_only_in_the_values_that_name_the_site(self):
@@ -110,10 +108,9 @@ class LayoutFileTests(unittest.TestCase):
 
     def test_a_layout_names_no_machine_of_the_faked_discovery(self):
         for layout in layouts.LAYOUTS:
-            for name in layout.files:
-                text = (layouts.DIRECTORY / layout.name / name).read_text()
-                with self.subTest(layout=layout.name, file=name):
-                    self.assertEqual([fake for fake in layouts.FAKES if fake in text], [])
+            text = (layouts.DIRECTORY / layout.name / layouts.FLEET).read_text()
+            with self.subTest(layout=layout.name):
+                self.assertEqual([fake for fake in layouts.FAKES if fake in text], [])
 
     def test_discover_places_the_engines_as_each_layout_says(self):
         for layout in layouts.LAYOUTS:
@@ -168,20 +165,18 @@ class GettingStartedTests(unittest.TestCase):
                 self.assertGreater(link, text.index("## Writing the fleet with init"))
                 self.assertLess(text.index("narwhal deploy init"), link)
 
-    def test_the_chart_values_are_the_ones_the_page_writes(self):
-        def generic(item: Any) -> Any:
-            if isinstance(item, dict):
-                return {k: generic(v) for k, v in item.items() if k != "runtimeClassNames"}
-            if isinstance(item, str) and "<" in item:
-                return PLACEHOLDER
-            return item
-
+    def test_each_kubernetes_page_installs_the_chart_with_no_values_file(self):
         for layout in layouts.KUBERNETES:
             with self.subTest(layout=layout.name):
+                self.assertEqual(
+                    sorted(path.name for path in (layouts.DIRECTORY / layout.name).iterdir()),
+                    [layouts.FLEET],
+                )
                 text = self.page(layout)
-                after = text[text.index("config/helm/controller.yaml") :]
-                block = yaml.safe_load(BLOCK.search(after)["body"])
-                self.assertEqual(generic(block), layouts.document(layout, layouts.VALUES))
+                [install] = re.findall(r"^helm install .*?(?<!\\)$", text, re.M | re.S)
+                self.assertIn("oci://ghcr.io/athrael-soju/charts/narwhal ", install)
+                self.assertNotIn("--values", install)
+                self.assertNotIn("--set", install)
 
 
 class KubernetesLayoutTests(InitRig):
@@ -211,28 +206,6 @@ class KubernetesLayoutTests(InitRig):
         self.assertIn(
             "spec.engines.resources.rdma still holds CHANGE-ME", result["errors"][0]["message"]
         )
-
-    def test_each_layouts_chart_values_with_its_fleet_meet_the_chart_schema(self):
-        schema = json.loads(crd_schema.chart_values_schema())
-        released = release_artifacts.stamp_values(
-            (ROOT / "deploy/helm/narwhal/values.yaml").read_text(),
-            {
-                ("images", "narwhal"): "ghcr.io/athrael-soju/narwhal@sha256:" + "0" * 64,
-                ("images", "host"): "ghcr.io/athrael-soju/narwhal-host@sha256:" + "0" * 64,
-            },
-        )
-        defaults = yaml.safe_load(released)
-        for layout in layouts.KUBERNETES:
-            with self.subTest(layout=layout.name):
-                values = layouts.filled_values(layout, layouts.synthetic(layout))
-                self.assertEqual(chart_schema.errors(merged(defaults, values), schema), [])
-                unfilled = merged(
-                    merged(defaults, layouts.document(layout, layouts.VALUES)), SET_FILE
-                )
-                self.assertEqual(
-                    sorted(placeholders.paths(unfilled)),
-                    ["state.storageClassName"],
-                )
 
 
 class SshLayoutTests(unittest.TestCase):

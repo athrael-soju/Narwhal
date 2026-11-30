@@ -6,23 +6,23 @@ description: Run a Narwhal fleet on Kubernetes from a NarwhalFleet resource and 
 
 On Kubernetes, a `NarwhalFleet` resource in a namespace holds the fleet's deployment inputs, and the fleet controller that the narwhal chart installs in that namespace runs the stage graph for it. Each check runs as a gate Job, the same checks `narwhal deploy` runs on SSH hosts, with the same rerun rules and evidence. The controller builds the engine StatefulSet, the router pair and HAProxy, owns each object it makes through an owner reference to the fleet, and writes what it observed to the fleet's status.
 
-The fleet is the only thing you write. Put it in the chart's values, apply it with `kubectl apply` or a GitOps tool, or let `narwhal deploy --target kubernetes --fleet` apply it from a workstation. It is the same file format `narwhal deploy` reads on SSH hosts, and the controller ignores the `spec.ssh` section those need. [NarwhalFleet reference](NarwhalFleet.md) lists every field and the target that reads it.
+The fleet is the only thing you write. Apply it with `kubectl apply` or a GitOps tool, or let `narwhal deploy --target kubernetes --fleet` apply it from a workstation. It is the same file format `narwhal deploy` reads on SSH hosts, and the controller ignores the `spec.ssh` section those need. [NarwhalFleet reference](NarwhalFleet.md) lists every field and the target that reads it.
 
 ## Cluster requirements
 
 The cluster admin provides:
 
-- Kubernetes 1.35 or later. Both charts require it.
+- Kubernetes 1.35 or later. The chart requires it.
 - A GPU device plugin on every engine node, and an RDMA device plugin for engines that send KV over `ucx_rdma`, which engines on several nodes do unless `NARWHAL_TRANSFER_TRANSPORT` is `ucx_tcp`. Each engine pod requests its GPUs, and for `ucx_rdma` one HCA, under the extended resource names in `spec.engines.resources`, and `access` fails on an engine node that offers no GPU, or no HCA when `spec.engines.resources.rdma` names one. Engines on one node send KV over `ucx_tcp` unless the fleet sets `ucx_rdma`, and then request no HCA.
 - An RDMA resource, `spec.engines.resources.rdma`, that holds only one HCA on each engine node, the one `NARWHAL_TRANSFER_NET_DEVICES` or the node's `NARWHAL_NODE_<n>_TRANSFER_NET_DEVICES` names, and that several pods may hold at once. The engine pod and the fabric Jobs of `fabric-edge` both request it, so the fabric stages measure the HCA the engine sends KV through. A shared RDMA device plugin does this with a resource whose per-node selector picks that HCA, and room on it for the node's engine pods plus one fabric server and one fabric client Job, as [An RDMA resource from the generic device plugin](#an-rdma-resource-from-the-generic-device-plugin) shows. A pool that hands each pod any one of several HCAs does not work: the engine pod's runtime check and each fabric Job compare the HCA they hold with the one the fleet names, and fail with a message that names both. Engines that share a node also share its HCA, because the one engine StatefulSet requests one set of resources.
 - For `ucx_rdma` engines that share a node, HCA port counters on that node: `cat /sys/class/infiniband/<hca>/ports/<port>/counters/port_xmit_data` must print a number there. Preflight's `hca` gate reads the counter to check that KV between those engines crossed the HCA, and `discover` refuses the fleet when a node cannot read it, before any engine starts. A node in a network namespace other than its kernel's initial one, such as a node that runs as a container, shows its RDMA devices without counters; send KV over `ucx_tcp` there. Engine pods run on the node's host network, so the sidecar reads the node's own counters and needs no extra mount. Preflight tells hosts apart by the node each sidecar reports, so engines on different nodes need no counters, even where nodes share a kernel and its boot ID, as kind nodes do.
-- A ReadWriteMany storage class for the state volume, which the controller and its gate Jobs mount on every node. On NFS, mount it `soft`, as [Storage on a lost node](#storage-on-a-lost-node) explains. The storage must keep the numeric user and group each client gives a file. No engine, router or HAProxy pod mounts it: the engine pods keep their records in an emptyDir that their attestation sidecar serves to the gate Jobs, and the routers keep their journal and handoff state on their own node unless `spec.routers.storageClassName` names a storage class for a ReadWriteOnce claim each, as [Router volumes](#router-volumes) describes.
+- A default StorageClass that offers ReadWriteMany for the state volume, or one that `state.storageClassName` names. The controller and its gate Jobs mount the volume on every node. On NFS, mount it `soft`, as [Storage on a lost node](#storage-on-a-lost-node) explains. The storage must keep the numeric user and group each client gives a file. No engine, router or HAProxy pod mounts it: the engine pods keep their records in an emptyDir that their attestation sidecar serves to the gate Jobs, and the routers keep their journal and handoff state on their own node unless `spec.routers.storageClassName` names a storage class for a ReadWriteOnce claim each, as [Router volumes](#router-volumes) describes.
 - A volume that serves the checkpoint, a PersistentVolumeClaim in the namespace by default. When `spec.engines.model.fetch` names a source, the controller's user, `controller.runAsUser`, must be able to write the volume, and a volume shared by several engine nodes must be ReadWriteMany. Engine pods mount it for as long as they run, so on NFS mount it `soft` too.
 - A network plugin that enforces NetworkPolicy. The chart's policy is what keeps the routers' control routes away from everything but HAProxy, the gate Jobs, the other router and monitoring.
 - Images in a registry the nodes pull from, each pinned by digest: the engine image, and the images the release names. The released narwhal chart sets every other image by digest from its [release manifest](#the-release-manifest): the Narwhal image and the narwhal-host image on `ghcr.io`, HAProxy 3.4 (`haproxy:3.4-alpine`), Prometheus v3.16.0 and Grafana 13.3.2, the versions `make observe` pins. The fabric Jobs run perftest's `ib_write_bw`, `iperf3` and iproute2's `ip` from the narwhal-host image, and the fabric probe Jobs of `discover` run `ip` from it too. A fleet's `spec.images.host` and `spec.images.haproxy` replace the chart's. A cluster that cannot pull from `ghcr.io` runs images [built from the repository's `Dockerfile`](#building-the-image-yourself).
 - A namespace for each fleet, labelled `pod-security.kubernetes.io/enforce=privileged` when the cluster enforces the Pod Security `baseline` level by default. The engine pods need the host network and `IPC_LOCK`, which `baseline` refuses, and the chart's admission policy applies the baseline's other rules instead.
 
-The workstation needs `helm` and `kubectl`, and cosign v3 to check the release's signatures. It installs the charts from `ghcr.io` and needs no checkout of the repository.
+The workstation needs `helm` and `kubectl`, and cosign v3 to check the release's signatures. It installs the chart from `ghcr.io` and needs no checkout of the repository.
 
 ### An RDMA resource from the generic device plugin
 
@@ -41,7 +41,7 @@ args:
           - path: /dev/infiniband/rdma_cm
 ```
 
-The fleet then names the resource `rdma/hca`, in `spec.engines.resources.rdma`, which is `fleet.engines.resources.rdma` in the chart's values and in a fleet file that `narwhal deploy --target kubernetes` applies. `count: 4` leaves room for two engine pods, one fabric server and one fabric client Job on the node. Put one verbs device in each group: a pod that holds two fails its runtime check. [Fabric qualification inputs](../configuration/04-Deployment-Inputs.md#fabric-qualification-inputs) shows how to find the verbs device of an HCA port.
+The fleet then names the resource `rdma/hca`, in `spec.engines.resources.rdma`, which is `engines.resources.rdma` in a fleet file that `narwhal deploy --target kubernetes` applies. `count: 4` leaves room for two engine pods, one fabric server and one fabric client Job on the node. Put one verbs device in each group: a pod that holds two fails its runtime check. [Fabric qualification inputs](../configuration/04-Deployment-Inputs.md#fabric-qualification-inputs) shows how to find the verbs device of an HCA port.
 
 When the engine nodes send KV through HCAs with different verbs devices, such as `uverbs0` on one node and `uverbs1` on another, add a group for each device. That works only while each node has just its own group's device. A node that has both advertises both groups, which is a pool of two HCAs. In that case, run one plugin DaemonSet for each set of nodes, each with a `nodeSelector` and the group of its nodes' device under the same resource name. Each engine on a node with another device also needs its own `NARWHAL_NODE_<n>_TRANSFER_NET_DEVICES` and `NARWHAL_NODE_<n>_TRANSFER_DEVICES` in `spec.engines.launch`.
 
@@ -51,24 +51,49 @@ Before you apply the fleet, check that every engine node offers the resource:
 kubectl get node <node> -o jsonpath='{.status.allocatable}'
 ```
 
-## Installing the charts
+## Installing the chart
 
-Each release publishes both charts as OCI artifacts at `oci://ghcr.io/athrael-soju/charts`, at the release's version, the Narwhal and narwhal-host images at `ghcr.io/athrael-soju/narwhal` and `ghcr.io/athrael-soju/narwhal-host`, and [the release manifest](#the-release-manifest), which names every image and chart by digest. The narwhal chart's image defaults are the manifest's images. The release workflow signs both images, both charts and the manifest keylessly, and [Verifying a release](#verifying-a-release) checks them. Install the CRD chart once for the cluster, then the narwhal chart in the fleet's namespace:
+Each release publishes the narwhal chart as an OCI artifact at `oci://ghcr.io/athrael-soju/charts/narwhal`, at the release's version, the Narwhal and narwhal-host images at `ghcr.io/athrael-soju/narwhal` and `ghcr.io/athrael-soju/narwhal-host`, and [the release manifest](#the-release-manifest), which names every image and the chart by digest. The chart's image defaults are the manifest's images. The release workflow signs both images, the chart and the manifest keylessly, and [Verifying a release](#verifying-a-release) checks them. Install the chart in the fleet's namespace, with no values file:
 
 ```bash
-helm install narwhal-crds oci://ghcr.io/athrael-soju/charts/narwhal-crds --version <version> \
-  --namespace <admin namespace> --create-namespace
 helm install narwhal oci://ghcr.io/athrael-soju/charts/narwhal --version <version> \
-  --namespace <namespace> --values config/helm/<fleet>.yaml
+  --namespace <namespace> --create-namespace
 ```
 
-The CRD is cluster-wide, but Helm keeps each release's record in the namespace `--namespace` names. Give the CRD chart a namespace of its own, so its record outlives every fleet's namespace. The CRD chart keeps the CRD on `helm uninstall`, and `helm upgrade` updates it. Upgrade it to the narwhal chart's version first: a controller whose schema differs from the installed CRD's stalls with reason `SchemaStale` and starts nothing. The [narwhal chart's README](https://github.com/athrael-soju/Narwhal/blob/main/deploy/helm/narwhal/README.md) lists its values, and [One Kubernetes node](getting-started/Kubernetes-One-Node.md#installing-the-charts) gives a values file for a fleet you apply yourself.
+Helm installs the `NarwhalFleet` CRD from the chart's `crds/` directory first, then the controller, its RBAC, the namespace's admission policy, the engines' ServiceAccount, the routers' ServiceAccount, Lease and Lease Role, the routers' NetworkPolicy, the state claim, the monitoring, and the Gateway API objects of [Serving through a Gateway](#serving-through-a-gateway) when `gateway.mode` is set. It renders no fleet, engine, Job, router or HAProxy object.
 
-The chart creates the controller, its RBAC, the namespace's admission policy, the engines' ServiceAccount, the routers' ServiceAccount, Lease and Lease Role, the routers' NetworkPolicy, the state claim and the monitoring, the fleet when `fleet` is set, and the Gateway API objects of [Serving through a Gateway](#serving-through-a-gateway) when `gateway.mode` is set. It renders no engine, Job, router or HAProxy object.
+With the chart's defaults:
+
+- the state claim takes 200Gi from the cluster's default StorageClass, which must offer ReadWriteMany; `state.storageClassName` and `state.size` change them;
+- Prometheus and Grafana run from the images the release pins, and Grafana serves the dashboard the chart holds, rendered when the chart was packaged;
+- the controller creates Grafana's admin login once, in the Secret `grafana-admin`, unless `monitoring.grafana.admin` names a Secret you made. Read the password with `kubectl get secret grafana-admin --namespace <namespace> -o jsonpath='{.data.password}' | base64 -d`.
+
+The cluster admin's allow-lists stay off until you set them: the RuntimeClasses a pod may name, and the model volume sources other than a PersistentVolumeClaim. For engine nodes whose default runtime exposes no GPUs and a checkpoint in a directory on each node, pass a values file such as:
+
+```yaml
+runtimeClassNames: ["<GPU RuntimeClass>"]
+modelVolumeSources: [persistentVolumeClaim, hostPath]
+modelHostPathPrefixes: ["<directory that holds the checkpoint>"]
+```
+
+The [narwhal chart's README](https://github.com/athrael-soju/Narwhal/blob/main/deploy/helm/narwhal/README.md) lists every value.
+
+### Upgrading the chart and its CRD
+
+Helm never upgrades or deletes a CRD from `crds/`, so apply the new release's CRD server-side, then upgrade the release:
+
+```bash
+helm show crds oci://ghcr.io/athrael-soju/charts/narwhal --version <version> \
+  | kubectl apply --server-side --force-conflicts -f -
+helm upgrade narwhal oci://ghcr.io/athrael-soju/charts/narwhal --version <version> \
+  --namespace <namespace>
+```
+
+Helm applied the CRD at install under its own field manager, so a changed field conflicts unless `--force-conflicts` takes it over. A controller whose schema differs from the installed CRD's stalls the fleet with reason `SchemaStale` and starts nothing, so apply the CRD first. The CRD is cluster-wide: upgrade every namespace's release to the version whose CRD you applied. `helm uninstall` leaves the CRD and the fleets in place.
 
 ### Verifying a release
 
-Check that Narwhal's release workflow signed the images and both charts before you install them. Read the images' digests from the chart:
+Check that Narwhal's release workflow signed the images and the chart before you install them. Read the images' digests from the chart:
 
 ```bash
 helm show values oci://ghcr.io/athrael-soju/charts/narwhal --version <version> | grep -A9 '^images:'
@@ -78,7 +103,7 @@ Then verify the signatures with cosign v3:
 
 ```bash
 cosign verify ghcr.io/athrael-soju/narwhal@sha256:<digest> ghcr.io/athrael-soju/narwhal-host@sha256:<host digest> \
-  ghcr.io/athrael-soju/charts/narwhal:<version> ghcr.io/athrael-soju/charts/narwhal-crds:<version> \
+  ghcr.io/athrael-soju/charts/narwhal:<version> \
   --certificate-identity-regexp '^https://github\.com/athrael-soju/Narwhal/\.github/workflows/release\.yml@refs/heads/main$' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
@@ -87,7 +112,7 @@ cosign fails unless each signature's certificate names the release workflow runn
 
 ### The release manifest
 
-Each GitHub release carries `narwhal-release-manifest.json`, a `narwhal.release-manifest` document that names every image and chart of the release by digest, and its keyless cosign bundle. Download both from the release and verify the bundle with the same identity:
+Each GitHub release carries `narwhal-release-manifest.json`, a `narwhal.release-manifest` document that names every image and the chart of the release by digest, and its keyless cosign bundle. Download both from the release and verify the bundle with the same identity:
 
 ```bash
 gh release download v<version> --repo athrael-soju/Narwhal \
@@ -99,7 +124,7 @@ cosign verify-blob narwhal-release-manifest.json \
 sha256sum narwhal-release-manifest.json
 ```
 
-The manifest holds the version, and under `images` the entries `narwhal`, `narwhal-host`, `haproxy`, `prometheus`, `grafana` and `grafana-image-renderer`. Each entry has the `reference` that nodes and hosts pull, `<repository>@sha256:<digest>`, the `digest` itself, and for each platform the platform `manifest` digest and the `image_id`, the image's config digest. `charts` holds each chart's `oci://` reference and manifest digest. `engines`, empty until a release names one, holds a tested engine image for a backend in the same shape.
+The manifest holds the version, and under `images` the entries `narwhal`, `narwhal-host`, `haproxy`, `prometheus`, `grafana` and `grafana-image-renderer`. Each entry has the `reference` that nodes and hosts pull, `<repository>@sha256:<digest>`, the `digest` itself, and for each platform the platform `manifest` digest and the `image_id`, the image's config digest. `charts` holds the narwhal chart's `oci://` reference and manifest digest. `engines`, empty until a release names one, holds a tested engine image for a backend in the same shape.
 
 A pulled image is the manifest's when its ID is the `digest`, as Docker's containerd image store and `RepoDigests` show it, or the host platform's `image_id`, as the classic image store and the kubelet's `imageID` show it. Any other ID is another image.
 
@@ -127,17 +152,17 @@ docker push <registry>/narwhal:<version>
 docker push <registry>/narwhal-host:<version>
 ```
 
-Install both charts from the checkout, with the images by digest. The namespaces and the values file are those of the getting-started pages, [One Kubernetes node](getting-started/Kubernetes-One-Node.md#installing-the-charts) and [Two or more Kubernetes nodes](getting-started/Kubernetes-Two-Nodes.md#installing-the-charts):
+Package the chart from the checkout as the release does. `tools/maintenance/release_artifacts.py` writes a manifest of your images and the upstream images the release pins, reading each from its registry with `docker buildx imagetools inspect`, then packages the chart with every image default set to the manifest's image, and the CRD and the rendered dashboard in it:
 
 ```bash
-helm install narwhal-crds deploy/helm/narwhal-crds --namespace narwhal-system --create-namespace
-helm install narwhal deploy/helm/narwhal --namespace narwhal --values config/helm/controller.yaml \
-  --set images.narwhal=<registry>/narwhal@sha256:<digest> \
-  --set images.host=<registry>/narwhal-host@sha256:<host digest> \
-  --set-file monitoring.grafana.dashboard=config/helm/dashboard.json
+python3 tools/maintenance/release_artifacts.py manifest --version <version> \
+  --image narwhal=<registry>/narwhal@sha256:<digest> \
+  --image narwhal-host=<registry>/narwhal-host@sha256:<host digest> --out images.json
+python3 tools/maintenance/release_artifacts.py package --manifest images.json --out charts
+helm install narwhal charts/narwhal-<version>.tgz --namespace <namespace> --create-namespace
 ```
 
-The chart in the checkout has no default Narwhal or narwhal-host image, so the install fails without `images.narwhal`, and the fabric Jobs fail without `images.host` unless the fleet sets `spec.images.host`. It names the HAProxy, Prometheus and Grafana images the release pins; set `images.haproxy`, `monitoring.prometheus.image` and `monitoring.grafana.image` to copies in your registry if the nodes cannot pull from Docker Hub. You can instead copy the published images and charts into your registry, with a tool such as `crane copy` and `helm pull`, once they verify as above. The copy keeps each image's digest, so set each value to `<registry>/<image>@sha256:<digest>` with the published digest.
+The chart in the checkout has no default Narwhal or narwhal-host image, so `helm install` of `deploy/helm/narwhal` itself fails without `images.narwhal`. The package names the HAProxy, Prometheus and Grafana images the release pins; set `images.haproxy`, `monitoring.prometheus.image` and `monitoring.grafana.image` to copies in your registry if the nodes cannot pull from Docker Hub. You can instead copy the published images and chart into your registry, with a tool such as `crane copy` and `helm pull`, once they verify as above. The copy keeps each image's digest, so set each value to `<registry>/<image>@sha256:<digest>` with the published digest.
 
 ## Applying the fleet
 
@@ -152,24 +177,15 @@ kubectl create secret generic engine-key-v1 --namespace <namespace> \
 
 Then give the controller the fleet in one of these ways. Each holds the same `spec`.
 
-- **In the chart's values.** Set `fleet` to the spec, such as the `spec` of the fleet `narwhal deploy init` writes. The chart names the fleet `fleet` and checks the spec against the CRD's schema before it renders. `helm upgrade` with changed values is an edit.
+- **With `kubectl apply`.** Apply a `NarwhalFleet` named `fleet`, such as the one `narwhal deploy init` writes from the cluster's nodes, as [Getting started](getting-started/Kubernetes-One-Node.md#writing-the-fleet-with-init) shows. The API server checks it against the CRD's schema and CEL rules:
 
   ```yaml
-  runtimeClassNames: ["<GPU RuntimeClass>"]
-
-  state:
-    storageClassName: <ReadWriteMany storage class>
-    size: 200Gi
-
-  monitoring:
-    enabled: true
-    grafana:
-      admin:
-        secretName: grafana-admin
-        userKey: user
-        passwordKey: password
-
-  fleet:
+  apiVersion: narwhal.example.com/v1alpha1
+  kind: NarwhalFleet
+  metadata:
+    name: fleet
+    namespace: <namespace>
+  spec:
     engines:
       image: <registry>/engine@sha256:<digest>
       model:
@@ -211,13 +227,11 @@ Then give the controller the fleet in one of these ways. Each holds the same `sp
       key: token
   ```
 
-- **Through GitOps.** One Argo CD Application can hold both charts as two of its sources, with the fleet in the narwhal chart's values. The chart's fleet carries `argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true`, so the sync's dry run passes before the CRD exists, and `argocd.argoproj.io/sync-wave: "1"`, so Argo CD applies the fleet only once the CRD and the rest of the chart are healthy. The first sync then succeeds without a retry. The controller changes nothing the chart rendered and writes only the fleet's status, and a workstation adds only the `requested-at`, `export-request` and `fleet-request` annotations, so the Application stays `Synced` and `argocd app diff` shows nothing.
-- **With `kubectl apply`.** Leave `fleet` out of the values and apply a `NarwhalFleet` named `fleet` yourself, such as the one `narwhal deploy init` writes from the cluster's nodes, as [Getting started](getting-started/Kubernetes-One-Node.md#writing-the-fleet-with-init) shows:
-
   ```bash
-  kubectl apply --server-side --namespace <namespace> -f config/helm/narwhalfleet.yaml
+  kubectl apply --server-side --namespace <namespace> -f config/helm/fleet.yaml
   ```
 
+- **Through GitOps.** Keep the fleet file in the repository a tool such as Argo CD or Flux syncs, beside the chart's release. Helm installs the CRD before the chart's templates, so give the fleet its own sync step after the chart, or an Argo CD `argocd.argoproj.io/sync-wave` later than the chart's. The controller changes nothing the chart rendered and writes only the fleet's status, and a workstation adds only the `requested-at`, `export-request` and `fleet-request` annotations, so the sync stays clean.
 - **From a workstation.** `narwhal deploy run --target kubernetes --fleet FLEET --run DIR` applies the fleet file `FLEET`, the same file `kubectl apply` would take, server-side as the field manager `narwhal-cli`, follows its status and copies the evidence into `DIR`. It follows a fleet whose spec another field manager owns, such as Helm, Argo CD or Flux, and never writes that spec: it writes only the `narwhal.example.com/export-request` annotation that asks for the evidence. [`narwhal deploy`](../cli/Deploy.md) describes the subcommands.
 
 A namespace holds one fleet, and the API server refuses a fleet with another name. The controller refuses it too, with reason `NameRefused`.
@@ -255,7 +269,7 @@ The controller writes the status only when a condition or count changes. `status
 | --- | --- | --- |
 | `StageFailed` | A stage failed or exceeded its time limit. The message names the stage instance and its failure. For a gate Job whose shell stopped at a tool's error, such as `cp: cannot stat ...`, that is the tool's last error line from the Job log, up to 300 characters with credentials redacted, followed by `(sh exited with status <n>)`. The message ends `engines stopped for discovery; the fleet is not serving` when `discover` failed after it stopped the engines | An edit of the spec, or a new `requested-at` value |
 | `InputRefused` | An input is missing or malformed, or outside the cluster admin's allow-lists for model volumes and RuntimeClasses. The message names each problem | An edit that fixes it |
-| `SchemaStale` | The installed CRD holds another schema than the one the controller was built with | Upgrading `narwhal-crds` to the narwhal chart's version |
+| `SchemaStale` | The installed CRD holds another schema than the one the controller was built with | Applying the release's CRD server-side, as [Upgrading the chart and its CRD](#upgrading-the-chart-and-its-crd) shows |
 | `AdmissionPolicyMissing` | The namespace's admission policy or its binding is missing, or the binding does not deny | Installing or upgrading the narwhal chart |
 | `RouterStorageImmutable` | `spec.routers` asks for a storage class or size that the router StatefulSet's volume claim template does not hold, or moves the routers between claims and emptyDir volumes. The message names the StatefulSet and claims | Putting `spec.routers` back, or deleting the StatefulSet `router` and the claims `router-state-router-0` and `router-state-router-1`, which loses the routers' journals and handoff state |
 | `NameRefused` | The fleet is not named `fleet` | Applying it as `fleet` |
@@ -306,13 +320,13 @@ If `discover` fails after it stopped the engines, they stay stopped: the fleet i
 
 `spec.stopped: true` stops the fleet. The controller cancels a running stage, deletes the routers, HAProxy, the engines and then the Jobs, in that order, waits for their pods to go, and sets `Stopped`. `STAGE` then reads `stopped`, and the `Stopped` condition's message names the stage the last pass reached. The state volume, the router claims of a fleet that sets `spec.routers.storageClassName`, and the run directory stay. Setting `spec.stopped` back to `false` starts a pass from the run record: it applies the engines and the routers again and reruns the stages whose live checks no longer hold.
 
-The fleet has no finalizer. Deleting it, directly or with `helm uninstall` of a release that holds it, leaves the removal of everything it owns to the garbage collector, which deletes in no order, so nothing waits on the controller and no fleet is stuck terminating. These objects have no owner and stay:
+The fleet has no finalizer. Deleting it leaves the removal of everything it owns to the garbage collector, which deletes in no order, so nothing waits on the controller and no fleet is stuck terminating. These objects have no owner and stay:
 
 - the state claim, which the chart keeps, with every run directory
 - with `spec.routers.storageClassName`, the router claims `router-state-router-0` and `router-state-router-1`, with the routers' journals and handoff state
 - the routers' Lease `narwhal-router`, which the chart keeps, and the controller's Lease `controller.narwhal.example.com`
 - the admission policy `<namespace>-narwhal` and its binding, which `helm uninstall` keeps
-- the CRD, which the CRD chart keeps
+- the CRD, which Helm never deletes
 
 A fleet made again under the name starts a new run directory, finds the routers' handoff state on any router claims, and finds the old router Lease, which expires because nobody renews it. To start the pair cold, delete the router claims and the Lease by hand, then run `helm upgrade` on the release, which makes the Lease again. The routers may only get and update their Lease, not create it, so neither router can hold it until the upgrade does.
 
@@ -415,8 +429,8 @@ The gate Jobs mount the state volume too, and `model-fetch` writes the model vol
 
 The chart's monitoring runs in one of two modes. [Monitoring](https://github.com/athrael-soju/Narwhal/blob/main/deploy/helm/narwhal/README.md#monitoring) in the chart's README lists every value.
 
-- **The chart's own Prometheus and Grafana.** With `monitoring.enabled: true`, the chart runs both from the files `make observe` uses. Prometheus scrapes both routers, the engines that `/narwhal/targets` lists through HAProxy and, when the fleet is in the chart's `fleet` value, each engine pod's attestation sidecar, with the alert rules of `make observe`. With the fleet applied outside the chart, no sidecar is scraped, the **Supervisor restarts** panel stays empty and `NarwhalHostDown` never fires.
-- **The cluster's Prometheus Operator and Grafana**, such as kube-prometheus-stack. With `monitoring.serviceMonitors.enabled` and `monitoring.dashboardConfigMap.enabled`, the chart runs neither. It renders `ServiceMonitor`, `PodMonitor` and `ScrapeConfig` objects that scrape the same targets with the same labels and interval, the alert rules as a `PrometheusRule`, and the dashboard as a ConfigMap for the Grafana dashboard sidecar. Put the labels the cluster's Prometheus selects by in `monitoring.serviceMonitors.labels`, and admit its namespace to the routers in `networkPolicy.monitoring`. The chart renders the `PodMonitor` for the attestation sidecars only when `fleet` is in its values, since the fleet names their port. With the fleet applied outside the chart, the cluster's Prometheus scrapes no sidecar and `NarwhalHostDown` never fires.
+- **The chart's own Prometheus and Grafana**, the default. The chart runs both from the files `make observe` uses. Prometheus scrapes both routers, the engines that `/narwhal/targets` lists through HAProxy and each engine pod's attestation sidecar, with the alert rules of `make observe`. The controller lists the sidecars once `discover` has derived the engines, in the ConfigMap `sidecar-targets` that Prometheus mounts.
+- **The cluster's Prometheus Operator and Grafana**, such as kube-prometheus-stack. With `monitoring.serviceMonitors.enabled` and `monitoring.dashboardConfigMap.enabled`, the chart runs neither. It renders `ServiceMonitor`, `PodMonitor` and `ScrapeConfig` objects that scrape the same targets with the same labels and interval, the alert rules as a `PrometheusRule`, and the dashboard as a ConfigMap for the Grafana dashboard sidecar. Put the labels the cluster's Prometheus selects by in `monitoring.serviceMonitors.labels`, and admit its namespace to the routers in `networkPolicy.monitoring`. The `PodMonitor` scrapes each sidecar at the port the controller sets in its engine pod's `narwhal.example.com/attestation-port` annotation as it pins the pod to its node.
 
 Tested with kube-prometheus-stack 94.2.0 (Prometheus Operator v0.95.2, Grafana 13.3.2), installed with:
 
@@ -430,14 +444,7 @@ Its defaults select monitors labelled `release: kps` in every namespace, and its
 
 Expect kube-prometheus-stack's own `PrometheusSDRefreshFailure` warning for the `<release>-engines` ScrapeConfig while no router serves. That ScrapeConfig discovers the engines from `/narwhal/targets` through HAProxy, which `router-start` creates and `spec.stopped` deletes, so until then each refresh fails with `no such host`. The rule fires once `prometheus_sd_refresh_failures_total` has grown within a 10-minute window for 20 minutes, which a bring-up that takes longer than that reaches, as does a stopped fleet. It clears about 10 minutes after HAProxy answers.
 
-Both modes need the dashboard rendered for the installed engine backends:
-
-```bash
-python -m narwhal.observability.stack.chart_dashboard config/helm/dashboard.json
-helm upgrade narwhal oci://ghcr.io/athrael-soju/charts/narwhal --version <version> \
-  --namespace <namespace> --values config/helm/<fleet>.yaml \
-  --set-file monitoring.grafana.dashboard=config/helm/dashboard.json
-```
+Both modes serve the dashboard the chart holds, rendered for every engine backend when the chart was packaged.
 
 Reach the chart's Grafana and Prometheus, and the fleet through HAProxy, with `kubectl port-forward`, each in its own terminal. The workstation identity of `narwhal deploy` cannot port-forward; [`narwhal deploy`](../cli/Deploy.md#on-a-kubernetes-cluster) gives a Role that can.
 
@@ -449,11 +456,11 @@ kubectl port-forward --address 127.0.0.1 --namespace <namespace> svc/haproxy 180
 
 Without `--address 127.0.0.1`, `kubectl port-forward` on a local port another process holds may bind only `[::1]` and print only that line, and `http://127.0.0.1:<port>` then reaches the other process. With it, the forward fails instead.
 
-Then open `http://127.0.0.1:13000/d/narwhal-router/narwhal-orchestrator` and sign in with the login in the Secret `monitoring.grafana.admin` names, unless `monitoring.grafana.anonymous` is set. Prometheus is at `http://127.0.0.1:19090`, and clients reach the serving routes at `http://127.0.0.1:18000`. HAProxy forwards only `POST /v1/completions`, `POST /v1/chat/completions`, `GET /v1/models`, `GET /health`, `GET /ready` and `GET /narwhal/targets`. Every series carries the `fleet` label, the release name unless `monitoring.fleet` sets another.
+Then open `http://127.0.0.1:13000/d/narwhal-router/narwhal-orchestrator` and sign in with the login in the Secret `grafana-admin`, or the one `monitoring.grafana.admin` names, unless `monitoring.grafana.anonymous` is set. Prometheus is at `http://127.0.0.1:19090`, and clients reach the serving routes at `http://127.0.0.1:18000`. HAProxy forwards only `POST /v1/completions`, `POST /v1/chat/completions`, `GET /v1/models`, `GET /health`, `GET /ready` and `GET /narwhal/targets`. Every series carries the `fleet` label, the release name unless `monitoring.fleet` sets another.
 
 The dashboard's **Supervisor restarts** panel shows the kubelet restart counts of each engine pod's containers, which the sidecars export. After each pass, passed or not, the controller writes the run's [deployment status](../telemetry/06-Deployment-Runs.md#deployment-status) to the ConfigMap `deployment-status`, which both routers mount and export, so the [Deployment row](../observability/05-Dashboard.md#deployment) shows each stage, the fabric margins and the attestation generations of the last pass. The kubelet brings a new status into the router pods within about a minute, without restarting them. Until `router-start` first passes there is no router to export the status, so the row stays empty; read `kubectl describe narwhalfleet fleet` instead.
 
-Cluster health stays with the cluster's own monitoring. Narwhal's Prometheus scrapes only the routers, the engines and the sidecars, so it holds no node GPU health, no PersistentVolumeClaim usage and no Job outcomes. Watch those through the cluster's GPU exporter, the kubelet's volume statistics and kube-state-metrics, and alert on them there. Narwhal ships neither kube-state-metrics nor an Alertmanager. With the chart's own Prometheus, set `monitoring.alertmanagerUrl` to deliver the fleet's alerts to yours. With the cluster's Prometheus, the cluster's Prometheus sends the `PrometheusRule`'s alerts to the Alertmanager its own configuration names, and the chart refuses `monitoring.alertmanagerUrl`.
+Cluster health stays with the cluster's own monitoring. Narwhal's Prometheus scrapes only the routers and the engines, so it holds no node GPU health, no PersistentVolumeClaim usage and no Job outcomes. Watch those through the cluster's GPU exporter, the kubelet's volume statistics and kube-state-metrics, and alert on them there. Narwhal ships neither kube-state-metrics nor an Alertmanager. With the chart's own Prometheus, set `monitoring.alertmanagerUrl` to deliver the fleet's alerts to yours. With the cluster's Prometheus, the cluster's Prometheus sends the `PrometheusRule`'s alerts to the Alertmanager its own configuration names, and the chart refuses `monitoring.alertmanagerUrl`.
 
 The chart's Prometheus avoids the routers' nodes where another node can take it, so the node that holds the active router does not take the alerts about its loss down with it. `monitoring.prometheus.nodeSelector`, `tolerations` and `affinity` place it elsewhere; an `affinity` replaces that default. Without `monitoring.prometheus.storage`, a Prometheus that moves to another node starts with no samples.
 
@@ -559,7 +566,7 @@ With `monitoring.serviceMonitors.enabled`, the PodMonitor `<release>-endpoint-pi
 
 ### Routing by model name across pools
 
-One Gateway can front a Narwhal fleet and other inference pools, and choose by the model a request names. The model is in the JSON body, which `HTTPRoute` matches cannot read, so a body-based router in front of the routes copies it into the `X-Gateway-Model-Name` header; the Inference Extension's body-based router now ships with [llm-d](https://github.com/llm-d). `gateway.headers` adds a header match to every route of the fleet:
+One Gateway can front a Narwhal fleet and other inference pools, and choose by the model a request names. The model is in the JSON body, which `HTTPRoute` matches cannot read, so a body-based router in front of the routes has to copy it into the `X-Gateway-Model-Name` header. `gateway.headers` adds a header match to every route of the fleet:
 
 ```yaml
 gateway:
@@ -615,7 +622,7 @@ Each identity holds only what it uses.
 | `configmaps`, `services`, `statefulsets`, `deployments` | get, list, watch, create, patch, delete |
 | `leases` | create; get and update on `controller.narwhal.example.com` only; get on the routers' `narwhal-router` only |
 
-Its ClusterRole `<namespace>-<release>-narwhal-nodes` grants get and list on nodes, for discovery, and get by name on the CRD `narwhalfleets.narwhal.example.com` and on the namespace's admission policy and its binding. It has no verb on Secrets, RBAC objects or `pods/exec`. The pod mounts no ServiceAccount token; the controller container alone mounts a projected token that lasts an hour. It runs as a non-root user, 10001 by default, on a read-only root filesystem, with no capabilities and the `RuntimeDefault` seccomp profile.
+With the chart's Grafana and no `monitoring.grafana.admin`, the Role also grants create on `secrets`, which RBAC cannot limit to one name, so the controller can create Grafana's admin login; it reads no Secret. Its ClusterRole `<namespace>-<release>-narwhal-nodes` grants get and list on nodes, for discovery, and get by name on the CRD `narwhalfleets.narwhal.example.com` and on the namespace's admission policy and its binding. It has no verb on RBAC objects or `pods/exec`. The pod mounts no ServiceAccount token; the controller container alone mounts a projected token that lasts an hour. It runs as a non-root user, 10001 by default, on a read-only root filesystem, with no capabilities and the `RuntimeDefault` seccomp profile.
 
 **Whoever writes the fleet** needs the Role `<release>-fleet-editor`, which the chart creates without binding it: get, list, watch, create, update, patch and delete on `narwhalfleets`, and get on `narwhalfleets/status`. Kubernetes' `edit` and `admin` roles do not include it. Bind it to each person or tool that writes the fleet:
 
@@ -764,7 +771,7 @@ Engine pods run on the host network and take every GPU the fleet gives them, so 
 
 ### Starting the engine pods
 
-Each new engine pod waits at the `narwhal.example.com/placement` scheduling gate. `engine-start` adds node affinity for the node discovery measured the engine on, removes the gate, and waits for the engine container to be ready. The removal tests that the gate is still at the index it read, so a gate another controller added stays. A pin that an earlier attempt half applied, with the affinity already naming this node, only has its gate removed; affinity for another node fails the stage, and deleting the pod lets the StatefulSet make a new one. It replaces a pod that runs on another node, and a pod of an older template that runs another plan. It reads the template's revision only once the StatefulSet's controller has seen the template `install` applied, since until then `updateRevision` still names the template before. It fails when the engine container cannot start; `pod.json` holds the pod's status.
+Each new engine pod waits at the `narwhal.example.com/placement` scheduling gate. `engine-start` adds node affinity for the node discovery measured the engine on, removes the gate, and waits for the engine container to be ready. The patch that removes the gate also sets the pod's `narwhal.example.com/attestation-port` annotation to its sidecar's port, which the `PodMonitor` scrapes. The removal tests that the gate is still at the index it read, so a gate another controller added stays. A pin that an earlier attempt half applied, with the affinity already naming this node, only has its gate removed; affinity for another node fails the stage, and deleting the pod lets the StatefulSet make a new one. It replaces a pod that runs on another node, and a pod of an older template that runs another plan. It reads the template's revision only once the StatefulSet's controller has seen the template `install` applied, since until then `updateRevision` still names the template before. It fails when the engine container cannot start; `pod.json` holds the pod's status.
 
 ### Checking the engine pods
 

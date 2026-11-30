@@ -1,14 +1,16 @@
 """Rehearse the release's image, chart and manifest publishing against a loopback registry.
 
 `make release-dry-run` runs this. It builds the narwhal and narwhal-host images from the
-working tree, writes the release manifest and packages both charts with `release_artifacts.py`
-as the release workflow does, and pushes the images and charts to a `registry:3` container that
-listens on a loopback port. It generates a cosign key pair in a temporary directory, writes each
-image's SBOM with syft, signs both images and both charts, attaches each SBOM as a signed
+working tree, writes the release manifest and packages the narwhal chart with
+`release_artifacts.py` as the release workflow does, and pushes the images and the chart to a
+`registry:3` container that listens on a loopback port. It generates a cosign key pair in a
+temporary directory, writes each image's SBOM with syft, signs both images and the chart,
+attaches each SBOM as a signed
 attestation, signs the manifest into a bundle, and checks that cosign accepts each signature
 with the throwaway key and refuses it with another, and refuses the bundle for changed bytes.
-It then pulls the narwhal chart back and checks that every image default names the manifest's
-image, and checks that each built image's local ID is one the manifest accepts.
+It then pulls the narwhal chart back, checks that every image default names the manifest's
+image and that it renders with no values file, its CRD first, and checks that each built
+image's local ID is one the manifest accepts.
 
 `--registry localhost:<port>` pushes to a registry that already listens on a loopback port,
 such as a forward to a rig host's registry, instead of starting one, and `--keep DIR` copies the
@@ -30,6 +32,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -294,6 +297,16 @@ def dry_run(
             )  # fmt: skip
         release_artifacts.verify(pulled, manifest)
         report("stamp", chart="narwhal", version=version, images=sorted(release_artifacts.STAMPS))
+        # The released chart installs with no values file: its defaults and stamps render it.
+        rendered = run(
+            [helm, "template", "narwhal", str(pulled / f"narwhal-{version}.tgz"),
+             "--namespace", "narwhal", "--include-crds"],
+            env,
+        ).stdout  # fmt: skip
+        kinds = re.findall(r'(?m)^kind: "?([A-Za-z]+)"?$', rendered)
+        if not kinds or kinds[0] != "CustomResourceDefinition":
+            raise SystemExit("the pulled chart does not render its CRD first with no values")
+        report("defaults", chart="narwhal", version=version, objects=len(kinds))
 
         platform = host_platform(docker)
         for image, tag in zip(built, tags, strict=True):

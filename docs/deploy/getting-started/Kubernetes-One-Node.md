@@ -6,7 +6,7 @@ description: Deploy a first Narwhal fleet on one Kubernetes GPU node, starting f
 
 This page deploys two engine pods on one GPU node, each with its own GPUs and ports, sending KV to each other over TCP, and a router pair on the same node behind HAProxy. [Deploying on Kubernetes](../Kubernetes.md) covers each stage, and the [NarwhalFleet reference](../NarwhalFleet.md) lists every field.
 
-The cluster admin provides the node, with a GPU device plugin that offers at least two GPUs, a ReadWriteMany storage class, a PersistentVolumeClaim for the checkpoint, a network plugin that enforces NetworkPolicy and the images, each pinned by digest. [Cluster requirements](../Kubernetes.md#cluster-requirements) gives the details. One node needs no RDMA device plugin. The workstation needs `kubectl`, `helm`, cosign v3 and the `narwhal-inference` package:
+The cluster admin provides the node, with a GPU device plugin that offers at least two GPUs, a default StorageClass that offers ReadWriteMany, a PersistentVolumeClaim for the checkpoint, a network plugin that enforces NetworkPolicy and the images, each pinned by digest. [Cluster requirements](../Kubernetes.md#cluster-requirements) gives the details. One node needs no RDMA device plugin. The workstation needs `kubectl`, `helm`, cosign v3 and the `narwhal-inference` package:
 
 ```bash
 python3 -m venv .venv && . .venv/bin/activate
@@ -37,7 +37,7 @@ With two GPUs for each engine, on a node with four, the same model fits: `plan` 
 
 `init` also writes `config/helm/fleet-secrets.yaml` at mode 0600: a Secret `router-token-v1` with a new control token and, with `--engine-key`, a Secret `engine-key-v1` with a new engine API key, which the fleet names. It prints neither. Without `--engine-key` the engines run without an API key.
 
-To read the whole file before you run `init`, or to write it by hand, start from the reference layout [`deploy/layouts/kubernetes-one-node`](https://github.com/athrael-soju/Narwhal/tree/main/deploy/layouts/kubernetes-one-node). Its `fleet.yaml` is the file `init --engine-key` writes for a node with two GPUs, with each value that names your site, such as the node's name, its GPU resource and the namespace, left as `CHANGE-ME`, and its `values.yaml` holds the chart values of [Installing the charts](#installing-the-charts). Copy the fleet to `config/helm/fleet.yaml`, and create the Secrets it names yourself: `router-token-v1` with key `token` and `engine-key-v1` with key `key`, each holding 32 random bytes in hex.
+To read the whole file before you run `init`, or to write it by hand, start from the reference layout [`deploy/layouts/kubernetes-one-node`](https://github.com/athrael-soju/Narwhal/tree/main/deploy/layouts/kubernetes-one-node). Its `fleet.yaml` is the file `init --engine-key` writes for a node with two GPUs, with each value that names your site, such as the node's name, its GPU resource and the namespace, left as `CHANGE-ME`. Copy the fleet to `config/helm/fleet.yaml`, and create the Secrets it names yourself: `router-token-v1` with key `token` and `engine-key-v1` with key `key`, each holding 32 random bytes in hex.
 
 ## Setting the placeholders
 
@@ -51,41 +51,25 @@ Each value `init` could not derive holds `CHANGE-ME`, with a `Set:` comment abov
 
 On a node whose default container runtime exposes no GPUs, also set `engines.resources.runtimeClassName` to the GPU RuntimeClass.
 
-## Installing the charts
+## Installing the chart
 
-Write the narwhal chart's values to `config/helm/controller.yaml`, without a `fleet`, so the controller waits for the fleet you apply:
-
-```yaml
-runtimeClassNames: ["<GPU RuntimeClass>"]
-state:
-  storageClassName: <ReadWriteMany storage class>
-  size: 200Gi
-monitoring:
-  enabled: true
-  grafana:
-    admin:
-      secretName: grafana-admin
-      userKey: user
-      passwordKey: password
-```
-
-The released chart names every image by digest from its [release manifest](../Kubernetes.md#the-release-manifest): the Narwhal image, which the controller, the routers, the gate Jobs and the sidecars run, the narwhal-host image, HAProxy, Prometheus and Grafana. Check the images' and both charts' signatures first, as [Verifying a release](../Kubernetes.md#verifying-a-release) shows. A cluster that cannot reach `ghcr.io` runs [images you build yourself](../Kubernetes.md#building-the-image-yourself). Leave out `runtimeClassNames` where the default runtime exposes the GPUs. Then create the namespace, the Secrets and the dashboard, and install both charts:
+The released chart installs with no values file. It names every image by digest from its [release manifest](../Kubernetes.md#the-release-manifest): the Narwhal image, which the controller, the routers, the gate Jobs and the sidecars run, the narwhal-host image, HAProxy, Prometheus and Grafana. It takes the state volume from the cluster's default StorageClass, runs Prometheus and Grafana, and has the controller generate Grafana's admin login. Check the images' and the chart's signatures first, as [Verifying a release](../Kubernetes.md#verifying-a-release) shows. A cluster that cannot reach `ghcr.io` runs [images you build yourself](../Kubernetes.md#building-the-image-yourself). Create the namespace and the Secrets, then install the chart:
 
 ```bash
 kubectl create namespace narwhal
 kubectl label namespace narwhal pod-security.kubernetes.io/enforce=privileged
 kubectl apply --namespace narwhal -f config/helm/fleet-secrets.yaml
-kubectl create secret generic grafana-admin --namespace narwhal --from-literal=user=admin \
-  --from-literal=password="$(python -c 'import secrets; print(secrets.token_urlsafe(24))')"
-python -m narwhal.observability.stack.chart_dashboard config/helm/dashboard.json
-helm install narwhal-crds oci://ghcr.io/athrael-soju/charts/narwhal-crds --version <version> \
-  --namespace narwhal-system --create-namespace
 helm install narwhal oci://ghcr.io/athrael-soju/charts/narwhal --version <version> \
-  --namespace narwhal --values config/helm/controller.yaml \
-  --set-file monitoring.grafana.dashboard=config/helm/dashboard.json
+  --namespace narwhal
 ```
 
-The namespace label is needed only where the cluster enforces the Pod Security `baseline` level by default. The CRD chart's release record goes in a namespace of its own, `narwhal-system` here, so it outlives the fleet's.
+The namespace label is needed only where the cluster enforces the Pod Security `baseline` level by default. Helm installs the `NarwhalFleet` CRD with the chart, or leaves it as it is when another namespace's release installed it; [Upgrading the chart and its CRD](../Kubernetes.md#upgrading-the-chart-and-its-crd) applies a newer one.
+
+Add a setting only where the site differs from the defaults:
+
+- where the node's default container runtime exposes no GPUs, `--set 'runtimeClassNames={<GPU RuntimeClass>}'`;
+- where the default StorageClass offers no ReadWriteMany, or the cluster has none, `--set state.storageClassName=<ReadWriteMany storage class>`;
+- for a checkpoint in a directory on the node, `--set 'modelVolumeSources={persistentVolumeClaim,hostPath}' --set 'modelHostPathPrefixes={<directory>}'`.
 
 ## Checking the fleet with plan
 
@@ -113,7 +97,7 @@ kubectl port-forward --address 127.0.0.1 --namespace narwhal svc/prometheus 1909
 kubectl port-forward --address 127.0.0.1 --namespace narwhal svc/haproxy 18000:8000
 ```
 
-Without `--address 127.0.0.1`, a forward whose local port is taken may bind only `[::1]`, and `http://127.0.0.1:<port>` then reaches another service. Open `http://127.0.0.1:13000/d/narwhal-router/narwhal-orchestrator`, sign in with the login in `grafana-admin`, and send completions to `http://127.0.0.1:18000/v1/completions`. With the fleet applied outside the chart, Prometheus scrapes no attestation sidecar, so the **Supervisor restarts** panel stays empty.
+Without `--address 127.0.0.1`, a forward whose local port is taken may bind only `[::1]`, and `http://127.0.0.1:<port>` then reaches another service. Open `http://127.0.0.1:13000/d/narwhal-router/narwhal-orchestrator`, sign in as `admin` with the password the controller generated, which `kubectl get secret grafana-admin --namespace narwhal -o jsonpath='{.data.password}' | base64 -d` prints, and send completions to `http://127.0.0.1:18000/v1/completions`.
 
 ## Stopping and deleting the fleet
 

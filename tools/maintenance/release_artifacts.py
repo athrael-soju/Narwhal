@@ -1,4 +1,4 @@
-"""Write the release manifest, and package, stamp, check and push the release's Helm charts.
+"""Write the release manifest, and package, stamp, check and push the release's Helm chart.
 
 The release workflow and `make release-dry-run` both run these commands, so the dry run checks
 the same manifest, packaging and stamping that a release publishes:
@@ -12,10 +12,11 @@ the same manifest, packaging and stamping that a release publishes:
   --image narwhal-host=<repository>@sha256:<hex> [--chart <name>=oci://<path>:<V>@sha256:<hex>]
   --out FILE` writes the `narwhal.release-manifest`: both built images and the upstream images
   `release_manifest.UPSTREAM` pins, each with its platforms' manifest and config digests from
-  the registry, and the charts once they are pushed.
-- `package --manifest FILE --out DIR` packages both charts at the manifest's version, with
-  every image default of the narwhal chart set to the manifest's image.
-- `verify --manifest FILE DIR` checks those packages.
+  the registry, and the chart once it is pushed.
+- `package --manifest FILE --out DIR` packages the narwhal chart at the manifest's version,
+  with every image default set to the manifest's image. The package holds the chart's CRD and
+  rendered dashboard, so it installs with no values file.
+- `verify --manifest FILE DIR` checks that package.
 - `push-chart <package> oci://<registry>/<path>` pushes one package and prints its digest.
 
 Every command uses only the standard library, docker (with buildx) and helm.
@@ -46,6 +47,9 @@ VERSION = release_manifest.VERSION
 IMAGE = re.compile(r"[^\s@\"]+@sha256:[0-9a-f]{64}")
 DIGEST = release_manifest.DIGEST
 CHART_FIELD = r'(?m)^{}: ["\']?([^"\'\s]+)["\']?$'
+# The chart files a package must hold as the checkout does: the CRD, which Helm installs from
+# crds/, and the dashboard Grafana serves.
+EMBEDDED = ("crds/narwhalfleets.yaml", "files/observability/grafana-narwhal.json")
 # Each image default of the narwhal chart's values.yaml, and the manifest image it takes.
 STAMPS: dict[tuple[str, ...], str] = {
     ("images", "narwhal"): release_manifest.NARWHAL,
@@ -124,8 +128,8 @@ def stamps(manifest: Manifest) -> dict[tuple[str, ...], str]:
 
 
 def package(manifest: Manifest, out: Path, helm: str = "helm") -> dict[str, Path]:
-    """Package both charts at the manifest's version, every image default of the narwhal
-    chart naming the manifest's image."""
+    """Package each chart at the manifest's version, every image default of the narwhal chart
+    naming the manifest's image."""
     version = checked_version(manifest.version)
     out.mkdir(parents=True, exist_ok=True)
     packages = {}
@@ -173,7 +177,8 @@ def chart_field(text: str, field: str) -> str:
 
 
 def verify(directory: Path, manifest: Manifest) -> None:
-    """Check both packages in `directory`: their versions, and the narwhal chart's images."""
+    """Check each package in `directory`: its version, and the narwhal chart's images, CRD
+    and dashboard."""
     version = checked_version(manifest.version)
     for name in CHARTS:
         archive = directory / f"{name}-{version}.tgz"
@@ -185,6 +190,12 @@ def verify(directory: Path, manifest: Manifest) -> None:
             if chart_field(chart, field) != expected:
                 raise ValueError(f"{archive.name} has {field} {chart_field(chart, field)}")
         if name == "narwhal":
+            for path in EMBEDDED:
+                if (
+                    member(archive, f"narwhal/{path}")
+                    != (ROOT / "deploy/helm/narwhal" / path).read_text()
+                ):
+                    raise ValueError(f"{archive.name} holds another {path} than the chart's")
             values = member(archive, "narwhal/values.yaml")
             for path, image in stamps(manifest).items():
                 found = stamped_image(values, path)
@@ -373,7 +384,7 @@ def main() -> None:
     write.add_argument("--docker", default="docker")
     write.add_argument("--out", type=Path, required=True)
     for name in ("package", "verify"):
-        command = commands.add_parser(name, help=f"{name} both chart packages")
+        command = commands.add_parser(name, help=f"{name} the chart package")
         command.add_argument("--manifest", type=Path, required=True)
         command.add_argument("--helm", default="helm")
         if name == "package":
@@ -406,7 +417,7 @@ def main() -> None:
         elif args.command == "verify":
             manifest = read_manifest(args.manifest)
             verify(args.directory, manifest)
-            print(f"both charts are at {manifest.version} and name the manifest's images")
+            print(f"the chart is at {manifest.version} and names the manifest's images")
         else:
             print(push_chart(args.archive, args.remote, args.helm, args.plain_http))
     except (ValueError, OSError, subprocess.CalledProcessError) as error:

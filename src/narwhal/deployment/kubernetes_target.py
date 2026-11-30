@@ -51,6 +51,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol, cast
+from urllib.parse import urlsplit
 
 from narwhal import provenance
 from narwhal.contracts import canonical_digest
@@ -239,6 +240,7 @@ SIDECAR_CONTAINER = "attestation"
 GATE_CONTAINER = kubernetes_objects.GATE
 # The scheduling gate each engine pod waits at until engine-start pins it to its node.
 PLACEMENT_GATE = fleet_resource.PLACEMENT_GATE
+ATTESTATION_PORT = fleet_resource.ATTESTATION_PORT
 # The label the Job controller gives each pod of a Job.
 JOB_NAME_LABEL = "batch.kubernetes.io/job-name"
 # The label the Job controller gives each pod of a Job: the Job's uid, which no client chooses.
@@ -1185,6 +1187,25 @@ def node_loss_note(nodes: Mapping[str, str], roles: Mapping[str, str] | None = N
     return "; ".join(notes)
 
 
+def _pointer(key: str) -> str:
+    """`key` as one JSON Pointer reference token."""
+    return key.replace("~", "~0").replace("/", "~1")
+
+
+def recorded_engine_nodes(directory: Path) -> dict[str, str]:
+    """Each engine role and its node, as the last passed `discover` of the run directory
+    derived them, or none before one passed."""
+    try:
+        entry = run_record.read(directory)["stages"].get(key("discover", ""))
+        if entry is None or entry["status"] != PASSED:
+            return {}
+        return engine_nodes(
+            read_environment(directory / entry["directory"] / "config" / TOPOLOGY_ENV)
+        )
+    except (OSError, ValueError, KeyError):
+        return {}
+
+
 @dataclass(frozen=True)
 class EngineNodes:
     """Each engine role's node, and why each of those nodes that is not Ready is not.
@@ -2023,6 +2044,9 @@ class KubernetesDeployment:
 
     def node(self, role: str) -> str:
         return engine_nodes(self.topology_env())[role]
+
+    def attestation_url(self, role: str) -> str:
+        return discovery.value(self.topology_env(), _node(role), "ATTESTATION_URL")
 
     def recorded(self, stage: str, instance: str = "") -> Path:
         """The attempt directory of a stage's last passed attempt, from the run record."""
@@ -3658,6 +3682,22 @@ class KubernetesDeployment:
             )
         index = gates.index(PLACEMENT_GATE)
         path = f"/spec/schedulingGates/{index}"
+        # The sidecar's port goes on with the gate's removal, so a scheduled pod carries it.
+        port = urlsplit(self.attestation_url(role)).port
+        if port is None:
+            raise ValueError(f"discover derived no attestation URL for {role}")
+        annotations = pod["metadata"].get("annotations")
+        annotate: dict[str, Any] = {
+            "op": "add",
+            "path": "/metadata/annotations/" + _pointer(ATTESTATION_PORT),
+            "value": str(port),
+        }
+        if annotations is None:
+            annotate = {
+                "op": "add",
+                "path": "/metadata/annotations",
+                "value": {ATTESTATION_PORT: str(port)},
+            }
         cluster.patch(
             POD,
             role,
@@ -3665,6 +3705,7 @@ class KubernetesDeployment:
                 same,
                 # The gate at this index must still be this one when the API applies the patch.
                 {"op": "test", "path": f"{path}/name", "value": PLACEMENT_GATE},
+                annotate,
                 {"op": "remove", "path": path},
             ],
         )
@@ -3751,9 +3792,7 @@ class KubernetesDeployment:
     def _give_check(self, cluster: Cluster, role: str, uid: str, text: str) -> None:
         """Set the CHECKED_ANNOTATION of pod `role`, only while it is the pod `uid`. A patch
         whose outcome is unknown is followed by a read of the pod."""
-        pointer = "/metadata/annotations/" + CHECKED_ANNOTATION.replace("~", "~0").replace(
-            "/", "~1"
-        )
+        pointer = "/metadata/annotations/" + _pointer(CHECKED_ANNOTATION)
         for attempt in range(WRITE_TRIES):
             pod = cluster.get(POD, role) or {}
             metadata = pod.get("metadata") or {}
@@ -4428,6 +4467,23 @@ class KubernetesDeployment:
         if live is None or live.get("data") != desired["data"]:
             self.apply(cluster, desired)
         return status
+
+    def publish_sidecar_targets(self) -> list[str] | None:
+        """List each engine's attestation sidecar, `host:port`, in the ConfigMap the chart's
+        Prometheus mounts as its sidecar discovery file, and return them. The list comes from
+        the fleet rather than the routers, so a sidecar whose node is down stays a target and
+        its scrape fails. Before any engine is known it writes nothing, and a list the
+        ConfigMap already holds is not written again."""
+        urls = [self.attestation_url(role) for role in self.engines()]
+        if not urls or not all(urls):
+            return None
+        addresses = [urlsplit(url).netloc for url in urls]
+        desired = kubernetes_objects.sidecar_targets(self.fleet(), addresses)
+        cluster = self.cluster()
+        live = cluster.get(CONFIG_MAP, kubernetes_objects.SIDECAR_TARGETS)
+        if live is None or live.get("data") != desired["data"]:
+            self.apply(cluster, desired)
+        return addresses
 
     def router_urls(self) -> list[str]:
         """Each router pod's own address. HAProxy forwards only the serving routes, so the

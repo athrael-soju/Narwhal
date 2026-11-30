@@ -5,13 +5,11 @@ machines, from faked discovery, with each value that names the site, such as a h
 destination or an address, set back to the placeholder `plan` refuses. init writes no engine
 topology, which `discover` derives; `engines` records the layout it derives from the faked
 machines. The two-host SSH layout also adds the witness host, and the engines that keep it for
-the witness alone, as its page tells the operator to. A Kubernetes layout's
-`values.yaml` holds the narwhal chart's values its page installs the controller with.
+the witness alone, as its page tells the operator to. A Kubernetes layout needs no chart
+values: its page installs the narwhal chart with its defaults.
 
 `python -m tests.deployment.layouts` writes the layouts, and `test_reference_layouts` fails
-while a file differs from what init writes now. `python -m tests.deployment.layouts --filled DIR`
-writes each Kubernetes layout's chart values with its fleet, every placeholder set to a
-synthetic value, for `make chart-check` to render.
+while a file differs from what init writes now.
 """
 
 from __future__ import annotations
@@ -20,7 +18,6 @@ import argparse
 import contextlib
 import copy
 import io
-import json
 import os
 import re
 import tempfile
@@ -35,13 +32,12 @@ import yaml
 
 from narwhal.deployment import deploy_init, placeholders, topology
 from narwhal.dev import cli
-from narwhal.observability.stack.chart_dashboard import chart_dashboard
 
 ROOT = Path(__file__).resolve().parents[2]
 DIRECTORY = ROOT / "deploy" / "layouts"
 PAGES = deploy_init.DOCS + "deploy/getting-started/"
 PLACEHOLDER = placeholders.PLACEHOLDER
-FLEET, VALUES = "fleet.yaml", "values.yaml"
+FLEET = "fleet.yaml"
 # The faked discovery's device plugin resources, which the layouts leave to the operator.
 GPU_RESOURCE = "gpu.example.com/gpu"
 RDMA_RESOURCE = "rdma.example.com/hca"
@@ -90,10 +86,6 @@ class Layout:
     @property
     def kubernetes(self) -> bool:
         return self.target == "kubernetes"
-
-    @property
-    def files(self) -> tuple[str, ...]:
-        return (FLEET, VALUES) if self.kubernetes else (FLEET,)
 
     @property
     def out(self) -> str:
@@ -412,46 +404,9 @@ def fleet_text(layout: Layout) -> str:
     return deploy_init.fleet_text(tree, written.namespace, header(layout))
 
 
-# The narwhal chart's values of a Kubernetes layout, as its page writes controller.yaml.
-
-CHART_VALUES: dict[str, Any] = {
-    "state": {"storageClassName": PLACEHOLDER, "size": "200Gi"},
-    "monitoring": {
-        "enabled": True,
-        "grafana": {
-            "admin": {"secretName": "grafana-admin", "userKey": "user", "passwordKey": "password"},
-        },
-    },
-}
-CHART_COMMENTS = {
-    ("state",): ["The volume of the controller's run directories, profiles and calibration."],
-    ("state", "storageClassName"): ["Set: a ReadWriteMany storage class"],
-    ("monitoring", "grafana", "admin"): [
-        "The Secret of Grafana's admin login, which the page creates."
-    ],
-}
-
-
-def values_text(layout: Layout) -> str:
-    paragraphs = [
-        f"The narwhal chart's values for {layout.title}, which {layout.url} installs the "
-        "controller with. They hold no fleet, so the controller waits for the fleet in "
-        "fleet.yaml.",
-        f"Copy them to config/helm/controller.yaml and set each {PLACEHOLDER}. Where the nodes' "
-        "default container runtime exposes no GPUs, also add runtimeClassNames with the GPU "
-        "RuntimeClass, and set it in the fleet's spec.engines.resources.runtimeClassName.",
-        "Every value: deploy/helm/narwhal/values.yaml.",
-    ]
-    lines = [f"# {line}" for text in paragraphs for line in _wrap(text)]
-    return "\n".join([*lines, "", *deploy_init.yaml_lines(CHART_VALUES, CHART_COMMENTS)]) + "\n"
-
-
 def texts(layout: Layout) -> dict[str, str]:
     """Each file of the layout, by its name, as init and the page write it now."""
-    found = {FLEET: fleet_text(layout)}
-    if layout.kubernetes:
-        found[VALUES] = values_text(layout)
-    return found
+    return {FLEET: fleet_text(layout)}
 
 
 def document(layout: Layout, name: str = FLEET) -> dict[str, Any]:
@@ -490,27 +445,6 @@ def machine_settings(layout: Layout, machines: Sequence[str]) -> dict[str, str]:
     }
 
 
-def filled_values(layout: Layout, settings: Mapping[str, Any]) -> dict[str, Any]:
-    """The layout's chart values with its fleet, as one release, every placeholder set: the
-    chart's own synthetic images and storage, and the fleet filled from `settings`."""
-    from tests.deployment import kubernetes_cluster
-
-    values = fill(
-        document(layout, VALUES),
-        {"state.storageClassName": "shared"},
-    )
-    fleet = fill(document(layout), settings)
-    # The release stamps images.narwhal and images.host, and the page gives the dashboard with
-    # --set-file.
-    values["images"] = {
-        "narwhal": kubernetes_cluster.NARWHAL_IMAGE,
-        "host": kubernetes_cluster.FABRIC_IMAGE,
-    }
-    values["monitoring"]["grafana"]["dashboard"] = chart_dashboard()
-    values["fleet"] = fleet["spec"]
-    return values
-
-
 def synthetic(layout: Layout) -> dict[str, Any]:
     """The settings of a Kubernetes layout for the tests' stub cluster."""
     from tests.deployment import kubernetes_cluster as stub
@@ -542,21 +476,8 @@ def write(directory: Path = DIRECTORY) -> None:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--filled",
-        type=Path,
-        metavar="DIR",
-        help="write each Kubernetes layout's filled chart values to DIR/layout-<name>.json",
-    )
-    args = parser.parse_args(argv)
-    if args.filled is None:
-        write()
-        return 0
-    for layout in KUBERNETES:
-        values = filled_values(layout, synthetic(layout))
-        path = args.filled / f"layout-{layout.name}.json"
-        path.write_text(json.dumps(values, indent=2) + "\n")
+    argparse.ArgumentParser(description=__doc__).parse_args(argv)
+    write()
     return 0
 
 

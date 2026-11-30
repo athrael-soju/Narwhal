@@ -22,26 +22,14 @@ for a router pair, so Prometheus scrapes each engine once. */}}
 {{- $config = replace "<<alertmanager_scheme>>" $alertmanager.scheme $config }}
 {{- $config = replace "<<alertmanager_path>>" ($alertmanager.path | trimSuffix "/" | default "/") $config }}
 {{- $config = replace "<<alertmanagers>>" (ternary (quote $alertmanager.host) "" (ne .alertmanagerUrl "")) $config }}
-{{- /* Each engine pod's attestation sidecar, at the address the fleet's engine URLs give it. */}}
-{{- $sidecars := list }}
-{{- with ($.Values.fleet).engines }}
-{{- $ports := .ports }}
-{{- range $n, $node := .nodes }}
-{{- $port := (($node.ports).attestation) | default $ports.attestation }}
-{{- $sidecars = append $sidecars (printf "engine-%d.engines.%s.svc:%d" (add1 $n) $.Release.Namespace (int $port)) }}
-{{- end }}
-{{- end }}
-{{- $sidecarTargets := "[]\n" }}
-{{- if $sidecars }}
-{{- $sidecarTargets = printf "[\n  {\n    \"targets\": [\n%s\n    ]\n  }\n]\n" (include "narwhal.jsonLines" $sidecars) }}
-{{- end }}
-{{- /* The discovery files, byte for byte as src/narwhal/observability/stack/artifacts.py stages them. */}}
+{{- /* The discovery files, byte for byte as src/narwhal/observability/stack/artifacts.py stages them.
+The sidecars' file comes from the ConfigMap the controller writes from the engines discover
+derived, so it is missing, and Prometheus scrapes no sidecar, until discover has passed. */}}
 {{- $routerTargets := printf "[\n  {\n    \"targets\": [\n      \"%s\",\n      \"%s\"\n    ]\n  }\n]\n" (index $routers 0) (index $routers 1) }}
 {{- $prometheus := dict
   "prometheus.yml" $config
   "prometheus-alerts.yml" ($.Files.Get "files/observability/prometheus-alerts.yml")
   "router.json" $routerTargets
-  "sidecars.json" $sidecarTargets
   "witness.json" "[]\n"
   "tools.json" "[]\n"
 }}
@@ -139,15 +127,22 @@ spec:
               mountPath: /prometheus
       volumes:
         - name: config
-          configMap:
-            name: prometheus
-            items:
-              - {key: prometheus.yml, path: prometheus.yml}
-              - {key: prometheus-alerts.yml, path: prometheus-alerts.yml}
-              - {key: router.json, path: targets/router.json}
-              - {key: sidecars.json, path: targets/sidecars.json}
-              - {key: witness.json, path: targets/witness.json}
-              - {key: tools.json, path: targets/tools.json}
+          projected:
+            sources:
+              - configMap:
+                  name: prometheus
+                  items:
+                    - {key: prometheus.yml, path: prometheus.yml}
+                    - {key: prometheus-alerts.yml, path: prometheus-alerts.yml}
+                    - {key: router.json, path: targets/router.json}
+                    - {key: witness.json, path: targets/witness.json}
+                    - {key: tools.json, path: targets/tools.json}
+              - configMap:
+                  name: {{ include "narwhal.fleet.sidecarTargets" $root }}
+                  optional: true
+                  items:
+                    - key: {{ include "narwhal.fleet.sidecarTargetsKey" $root }}
+                      path: targets/sidecars.json
         - name: data
           {{- if .prometheus.storage }}
           persistentVolumeClaim:
@@ -186,6 +181,7 @@ spec:
       targetPort: http
 {{- end }}
 {{- if not (.dashboardConfigMap).enabled }}
+{{- $admin := include "narwhal.grafanaAdmin" $ | fromJson }}
 {{- $provisioning := dict
   "dashboards.yml" ($.Files.Get "files/observability/grafana-dashboards.yml")
   "datasources.yml" ($.Files.Get "files/observability/grafana-datasources.yml")
@@ -259,13 +255,13 @@ spec:
             - name: GF_SECURITY_ADMIN_USER
               valueFrom:
                 secretKeyRef:
-                  name: {{ .grafana.admin.secretName | quote }}
-                  key: {{ .grafana.admin.userKey | quote }}
+                  name: {{ $admin.secretName | quote }}
+                  key: {{ $admin.userKey | quote }}
             - name: GF_SECURITY_ADMIN_PASSWORD
               valueFrom:
                 secretKeyRef:
-                  name: {{ .grafana.admin.secretName | quote }}
-                  key: {{ .grafana.admin.passwordKey | quote }}
+                  name: {{ $admin.secretName | quote }}
+                  key: {{ $admin.passwordKey | quote }}
           ports:
             - name: http
               containerPort: 3000

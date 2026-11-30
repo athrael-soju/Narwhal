@@ -1,8 +1,9 @@
-"""Run both charts and the fleet controller on a local kind cluster with no GPUs.
+"""Run the narwhal chart and the fleet controller on a local kind cluster with no GPUs.
 
 `make chart-e2e` runs this. It creates a kind cluster with a control plane and two workers,
-installs the CRD chart and then the narwhal chart (the controller, its RBAC, the admission
-policy, the NetworkPolicy and monitoring for the cluster's Prometheus Operator), and applies a
+installs the narwhal chart (the CRD from its crds/ directory, the controller, its RBAC, the
+admission policy, the NetworkPolicy and monitoring for the cluster's Prometheus Operator), and
+applies a
 `NarwhalFleet` with `kubectl apply --server-side` only, as a GitOps tool would. It prints one
 JSON line per check and fails on the first check that does not hold.
 
@@ -50,7 +51,8 @@ token renews the router Lease, both before and after it refuses taking the pod's
 label off, and the routers, holding the Lease the chart made, may create no Lease.
 
 The gateway checks then install the pinned Gateway API and Inference Extension CRDs, Istio with
-the Inference Extension on, and one Gateway, and upgrade the release into each `gateway.mode`.
+the Inference Extension on, and one Gateway, and upgrade the release into each `gateway.mode`,
+each upgrade applying the chart's CRD server-side first, as an upgrade to a new release does.
 Through the HTTPRoute to HAProxy and through the InferencePool, completions are served, the
 serving routes answer and `/narwhal/state`, `/narwhal/handoff`, `POST /narwhal/engines`,
 `POST /narwhal/lifecycle/drain`, `/metrics` and `POST /health` get 404; a pod of the fleet's
@@ -95,15 +97,14 @@ import gateway_crds
 import operator_schemas
 
 from narwhal.config.loading import load as load_fleet
-from narwhal.deployment import fleet_resource, kubernetes_cli
+from narwhal.deployment import fleet_resource, kubernetes_cli, kubernetes_target
 from narwhal.deployment import kubernetes_objects as objects
 from narwhal.deployment.direct_engine_set import direct_values, fleet_engines
-from narwhal.observability.stack.chart_dashboard import chart_dashboard
+from narwhal.deployment.role_env import read_environment
 from narwhal.serving.control_token import ROUTER_TOKEN_ENV
 from tests.deployment import chart_live, fleet_fixtures
 from tests.deployment import layouts as reference_layouts
 
-CRD_CHART = ROOT / "deploy" / "helm" / "narwhal-crds"
 CHART = ROOT / "deploy" / "helm" / "narwhal"
 RELEASE = "narwhal"
 NAMESPACE = "narwhal-e2e"
@@ -565,7 +566,9 @@ def values(narwhal_image: str, model: dict, runtime: dict) -> dict:
         namespace=NAMESPACE,
     )
     return {
-        "images": {"narwhal": narwhal_image},
+        # The fabric Jobs only run Python here, so the Narwhal image stands in for narwhal-host,
+        # as the release manifest's would for a fleet that names no spec.images.
+        "images": {"narwhal": narwhal_image, "host": narwhal_image},
         "directEngines": engines,
         "state": {"storageClassName": STORAGE_CLASS, "size": SHARED_VOLUMES["narwhal-state"]},
         # The cluster's Prometheus Operator and Grafana watch the fleet.
@@ -573,14 +576,12 @@ def values(narwhal_image: str, model: dict, runtime: dict) -> dict:
             "enabled": True,
             "serviceMonitors": {"enabled": True},
             "dashboardConfigMap": {"enabled": True},
-            "grafana": {"dashboard": chart_dashboard()},
         },
     }
 
 
 def install(cluster: Cluster, document: dict, summary: Summary) -> None:
-    """The CRD chart, the Prometheus Operator's CRDs, then the narwhal chart."""
-    cluster.helm("install", "narwhal-crds", str(CRD_CHART))
+    """The Prometheus Operator's CRDs, then the narwhal chart, whose CRD Helm installs first."""
     bundle = cluster.work / operator_schemas.BUNDLE
     bundle.write_bytes(operator_schemas.bundle(SCHEMAS))
     run(
@@ -757,6 +758,18 @@ class Fleet:
 
     def stage(self, name: str) -> dict:
         return self.record().get("stages", {}).get(name) or {}
+
+    def engine_nodes(self) -> dict[str, str]:
+        """Each engine role and its node, as the last passed discover derived them."""
+        entry = self.stage("discover")
+        if entry.get("status") != "passed":
+            raise Failure(f"discover has not passed: {entry}")
+        name = kubernetes_target.TOPOLOGY_ENV
+        path = f"runs/{NAMESPACE}/{self.uid}/{entry['directory']}/config/{name}"
+        with tempfile.TemporaryDirectory() as folder:
+            env = Path(folder) / name
+            env.write_text(self.cluster.read_state(path))
+            return kubernetes_target.engine_nodes(read_environment(env))
 
     def access_mark(self) -> tuple[Any, Any]:
         """What changes when access runs again: its attempt and its last passed time."""
@@ -1374,8 +1387,7 @@ def layout_document(layout: reference_layouts.Layout, image: str, cluster: Clust
     template = json.loads(TEMPLATE.read_text())
     settings = {
         "metadata.namespace": NAMESPACE,
-        "spec.images.haproxy": HAPROXY_IMAGE,
-        "spec.images.host": image,
+        # The layouts name no spec.images: the fleet takes the chart's.
         "spec.engines.image": image,
         "spec.engines.model.name": template["model"]["served_name"],
         "spec.engines.model.treeSha256": hashlib.sha256(layout.name.encode()).hexdigest(),
@@ -1418,7 +1430,9 @@ def layouts(cluster: Cluster, image: str, summary: Summary) -> None:
         )
         if spec["controlTokenSecret"] != CONTROL_SECRET:
             raise Failure(f"{layout.name} names a control token Secret prepare did not make")
-        engine_nodes = [entry["node"] for entry in spec["engines"]["nodes"]]
+        # The layout names no nodes: discover derives each engine's node from what the
+        # workers offer, as it does from the layout's own machines.
+        engine_nodes = [cluster.workers[m] for m in reference_layouts.engine_machines(layout)]
         offer(cluster, engine_nodes)
         path = cluster.work / f"{layout.name}.json"
         path.write_text(json.dumps(document))
@@ -1720,7 +1734,10 @@ def serving_objects(cluster: Cluster, fleet: Fleet) -> list[dict]:
         model_volume=fleet_resource.model_volume(spec["engines"]),
         cluster_domain=spec["haproxy"]["clusterDomain"],
         haproxy_replicas=spec["haproxy"].get("replicas")
-        or objects.haproxy_replicas(node["node"] for node in spec["engines"]["nodes"]),
+        or objects.haproxy_replicas(
+            [entry["node"] for entry in spec["engines"].get("nodes") or []]
+            or fleet.engine_nodes().values()
+        ),
     )
     settings = objects.Routers.of(spec["routers"], FLEET_FILE, fleet.router_files)
     return [*objects.routers(built, settings), *objects.haproxy(built)]
@@ -2240,6 +2257,19 @@ def install_gateway(cluster: Cluster, summary: Summary) -> None:
 
 
 def upgrade(cluster: Cluster, document: dict) -> None:
+    """Apply the chart's CRD server-side, taking its fields from Helm's install, then upgrade
+    the release, as Kubernetes.md upgrades it."""
+    run(
+        [
+            *cluster.kubectl_argv()[:3],
+            "apply",
+            "--server-side",
+            "--force-conflicts",
+            "-f",
+            str(CHART / "crds"),
+        ],
+        capture=True,
+    )
     path = cluster.work / "values.json"
     path.write_text(json.dumps(document))
     cluster.helm("upgrade", RELEASE, str(CHART), "--namespace", NAMESPACE, "-f", str(path))

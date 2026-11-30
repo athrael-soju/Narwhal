@@ -27,8 +27,9 @@ from narwhal.deployment.fleet_resource import (
     spec_env,
 )
 from narwhal.deployment.launch_engine.kubernetes import MODEL_VOLUME_SOURCES
+from narwhal.observability.stack.chart_dashboard import chart_dashboard
 from narwhal.runtime import kubernetes_lease
-from tests.deployment import chart_schema, fleet_fixtures, kubernetes_cluster
+from tests.deployment import fleet_fixtures, kubernetes_cluster
 from tools.maintenance import crd_schema
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -515,46 +516,6 @@ class Rules(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "control character reaches NARWHAL_ENGINE_ENV"):
             spec_env(document, state_claim=CLAIM, policy=POLICY)
-
-
-class Values(unittest.TestCase):
-    """The schema without its CEL rules, as Helm checks a chart's `fleet` value."""
-
-    schema = crd_schema.values_schema()
-
-    def errors(self, document):
-        return chart_schema.errors(json.loads(json.dumps(document["spec"])), self.schema)
-
-    def test_the_fixture_fleet_is_valid(self):
-        self.assertEqual(self.errors(fleet_fixtures.fleet()), [])
-
-    def test_the_schema_refuses_malformed_and_unbounded_fields(self):
-        cases = {
-            "nodes": lambda d: d["spec"]["engines"].update(
-                nodes=[{"node": f"n{i}", "fabricInterface": "f"} for i in range(65)]
-            ),
-            "one node": lambda d: d["spec"]["engines"]["nodes"].pop(),
-            "image": lambda d: d["spec"]["engines"].update(image="registry.example/engine:latest"),
-            "name": lambda d: d["spec"]["engines"]["model"].update(name="m" * 257),
-            "launch name": lambda d: d["spec"]["engines"]["launch"].append(
-                {"name": "PATH", "value": "/"}
-            ),
-            "unknown": lambda d: d["spec"]["engines"].update(serviceAccount="x"),
-            "decimal": lambda d: d["spec"]["slo"].update(tpotS="1e-1"),
-            "until": lambda d: d["spec"].update(until="helm-upgrade"),
-            "retain": lambda d: d["spec"].update(retainRuns=17),
-            "port": lambda d: d["spec"]["fabric"].update(testPort=70000),
-        }
-        for case, change in cases.items():
-            with self.subTest(case):
-                self.assertNotEqual(self.errors(fleet_fixtures.changed(change)), [])
-
-    def test_the_values_schema_has_no_kubernetes_extensions(self):
-        text = json.dumps(self.schema)
-        self.assertNotIn("x-kubernetes", text)
-        for path, node in nodes(self.schema):
-            if "properties" in node:
-                self.assertIs(node["additionalProperties"], False, path)
 
 
 class Variables(unittest.TestCase):
@@ -1258,9 +1219,9 @@ class Definition(unittest.TestCase):
             ["Serving", "Ready", "Stage", "Engines", "Age"],
         )
 
-    def test_the_crd_is_kept_and_carries_its_schema_digest(self):
+    def test_the_crd_carries_its_schema_digest(self):
         annotations = fleet_resource.crd()["metadata"]["annotations"]
-        self.assertEqual(annotations["helm.sh/resource-policy"], "keep")
+        self.assertEqual(set(annotations), {f"{GROUP}/schema-sha256"})
         self.assertEqual(
             annotations[f"{GROUP}/schema-sha256"],
             hashlib.sha256(
@@ -1322,23 +1283,22 @@ class StoredDefinition(unittest.TestCase):
 
 
 class Generated(unittest.TestCase):
-    def test_the_crd_chart_is_current(self):
+    def test_the_charts_generated_files_are_current(self):
         self.assertEqual(
             crd_schema.stale(),
             [],
-            "run tools/maintenance/crd_schema.py after changing fleet_resource.py",
+            "run tools/maintenance/crd_schema.py after changing fleet_resource.py or the dashboard",
         )
 
-    def test_the_template_holds_the_crd_and_the_chart_labels(self):
+    def test_the_crd_file_is_plain_yaml_of_the_crd(self):
         text = crd_schema.crd_template()
-        body = [
-            line
-            for line in text.splitlines()
-            if "{{" not in line and line != "  labels:" and line.strip() not in crd_schema.LABELS
-        ]
-        self.assertEqual(yaml.safe_load("\n".join(body)), fleet_resource.crd())
-        templated = [line for line in text.splitlines() if "{{" in line]
-        self.assertEqual(len(templated), 1 + sum("{{" in label for label in crd_schema.LABELS))
+        self.assertNotIn("{{", text)
+        self.assertTrue(text.startswith("# Generated from "))
+        self.assertEqual(yaml.safe_load(text), fleet_resource.crd())
+
+    def test_the_chart_holds_the_dashboard_make_observe_renders(self):
+        path = crd_schema.CHART / "files" / "observability" / "grafana-narwhal.json"
+        self.assertEqual(path.read_text(), chart_dashboard())
 
     def test_the_yaml_form_round_trips(self):
         document = {

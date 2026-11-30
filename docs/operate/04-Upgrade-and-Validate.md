@@ -25,7 +25,7 @@ Other things this changes:
 - The stage time limits are `spec.timeouts`. `NARWHAL_STAGE_CLEANUP_GRACE_SECONDS`, `NARWHAL_STAGE_KILL_GRACE_SECONDS`, `NARWHAL_KUBERNETES_CONTEXT`, `NARWHAL_KUBECTL`, `NARWHAL_KUBERNETES_STATE_CLAIM` and the `NARWHAL_TRIAL_` variables stay in the environment.
 - One fleet serves one engine image and model, so `NARWHAL_NODE_<n>_ENGINE_IMAGE`, `_ENGINE_MODEL_NAME`, `_MODEL_TREE_SHA256`, `_MODEL_PATH` and `_MODEL_SHA256` have no field. `convert-env` refuses an `.env` whose engines differ in them.
 - The router fleet file's `controller`, `serving` and `recovery` sections, which fleet control overlays used to set on a `narwhal deploy` fleet, are now `spec.controller`, `spec.serving` and `spec.recovery`.
-- The CRD gains `spec.ssh`, the router settings, `engines.fabricInterface` and `engines.rdma`, and defaults for the fields that have a safe one. Upgrade the CRD chart with the controller.
+- The CRD gains `spec.ssh`, the router settings, `engines.fabricInterface` and `engines.rdma`, and defaults for the fields that have a safe one. Apply the release's CRD before you upgrade the chart, as [Upgrading the chart and its CRD](../deploy/Kubernetes.md#upgrading-the-chart-and-its-crd) shows.
 
 Each variable maps to one field:
 
