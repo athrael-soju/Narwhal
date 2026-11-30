@@ -161,7 +161,7 @@ def context_length(
         context = min(declared, MAX_DISCOVERED_CONTEXT)
         where = f"{source}: max_position_embeddings {declared}"
         if context < declared:
-            where += f", at most {MAX_DISCOVERED_CONTEXT}, the longest the launch discovers"
+            where += f", capped at {MAX_DISCOVERED_CONTEXT}, the longest context init writes"
     else:
         context = MAX_DISCOVERED_CONTEXT
         where = "the longest context the launch discovers; give --model to read the model's own"

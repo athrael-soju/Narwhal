@@ -243,7 +243,7 @@ def estimate(
     target = settings.ttft_s
     if target is None:
         message = (
-            f"{ttft} is not set, so fleet-limits derives slo.ttft_s as the measured first-token "
+            f"{ttft} is not set, so fleet-limits derives it as the measured first-token "
             f"budget times {HEADROOM:g}: about {found.total_s * HEADROOM:.3f}s from the "
             f"estimate {found.text()}"
         )
