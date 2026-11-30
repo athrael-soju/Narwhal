@@ -47,7 +47,6 @@ HELM = (
 )
 # What the engine image's own environment holds before the pod's variables.
 IMAGE_ENV = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/root"}
-STEPS = ("checkpoint", "runtime-check", "engine")
 OBSERVABILITY = ROOT / "src" / "narwhal" / "observability" / "stack"
 SERVICES = f"{chart_fixtures.NAMESPACE}.svc.cluster.local"
 ROUTERS = [f"router-{n}.routers.{SERVICES}:8000" for n in (0, 1)]

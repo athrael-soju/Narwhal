@@ -604,17 +604,6 @@ def inspect_host(
     return Checked(problems, docker)
 
 
-def check_host(
-    ssh: SSH,
-    host: Host,
-    ports: Sequence[Port],
-    own: Mapping[str, set[str]],
-    asks: Asked | None = None,
-) -> list[str]:
-    """The problems `inspect_host` finds on `host`."""
-    return inspect_host(ssh, host, ports, own, asks).problems
-
-
 def recorded_in(directory: Path) -> dict[str, dict[str, set[str]]]:
     """`recorded` of the run directory's record, or nothing before its first run."""
     if not (directory / run_record.RECORD).is_file():
