@@ -91,8 +91,10 @@ print(
 # on a node's host network, in the narwhal-host image or the fleet's spec.images.host, which
 # needs only `ip`, not Python. Each HCA port
 # prints one `narwhal-hca-port` line, one `narwhal-hca-gid` line for each of its GID entries,
-# and its transmit counter as a `narwhal-hca` line. A pod lists the HCA's verbs device by name
-# only: the RDMA resource gives the engine pods the device.
+# and its transmit counter as a `narwhal-hca` line. It names an HCA's verbs device only where
+# the device node exists, as the SSH inspection does: in a pod, the device the RDMA resource
+# gave it, which the engine pods get the same way. A node that runs as a container lists every
+# HCA of its machine in sysfs and holds the device nodes of some.
 NODE_PROBE = r"""addresses=$(ip -json address show)
 addresses=$(printf '%s' "$addresses" | tr -d '\n')
 printf 'narwhal-interfaces %s\n' "$addresses"
@@ -104,7 +106,7 @@ for hca in /sys/class/infiniband/*; do
   device=${hca##*/}
   verbs=-
   for entry in "$hca"/device/infiniband_verbs/uverbs*; do
-    [ -e "$entry" ] && verbs=/dev/infiniband/${entry##*/}
+    [ -e "$entry" ] && [ -e "/dev/infiniband/${entry##*/}" ] && verbs=/dev/infiniband/${entry##*/}
     break
   done
   netdevs=

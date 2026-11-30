@@ -373,6 +373,13 @@ class GoldenTests(unittest.TestCase):
                         container["env"] = [
                             e for e in container["env"] if e["name"] != KEY_VARIABLE
                         ]
+                if key[0] == "Job" and key[1].startswith("probe-"):
+                    # The builders give the interface probe the fleet's RDMA resource, so it
+                    # lists only the HCA the node gives the engine pods, which the chart's
+                    # template did not.
+                    [container] = template(ours)["containers"]
+                    resources = container.pop("resources")
+                    self.assertEqual(resources, {"limits": {fleet().rdma_resource: "1"}})
                 if key == ("Deployment", objects.HAPROXY):
                     # The builders spread HAProxy across nodes and move it off a lost node
                     # sooner, which the chart's template did not.
@@ -731,11 +738,18 @@ class GateTests(unittest.TestCase):
         self.assertEqual(prepare["nodeName"], "node-a")
         probe = jobs["probe-node-a"]
         self.assertTrue(probe["hostNetwork"])
-        self.assertNotIn("resources", probe["containers"][0])
+        # The probe holds the fleet's RDMA resource, as the engine pods do, so the verbs device
+        # it finds is theirs; it registers no memory, so it keeps no capability.
+        self.assertEqual(
+            probe["containers"][0]["resources"], {"limits": {fleet().rdma_resource: "1"}}
+        )
         self.assertEqual(
             probe["containers"][0]["securityContext"],
             {"allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}},
         )
+        # Without an RDMA resource the engines send KV over TCP, and the probe holds nothing.
+        tcp = template(objects.job(fleet(rdma_resource=None), gate(entry("probe-node-a"))))
+        self.assertNotIn("resources", tcp["containers"][0])
         verify = jobs["verify-engine-1"]
         self.assertEqual(verify["serviceAccountName"], "narwhal-attestation")
         self.assertTrue(verify["automountServiceAccountToken"])
