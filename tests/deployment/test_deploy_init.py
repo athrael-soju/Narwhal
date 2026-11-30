@@ -848,3 +848,16 @@ class TunnelRecordTests(unittest.TestCase):
                     # one has no router.
                     self.assertEqual(code, 2)
                     read.assert_not_called()
+
+
+class NextPlanTests(unittest.TestCase):
+    def test_init_names_the_plan_that_reads_what_it_wrote(self) -> None:
+        self.assertEqual(deploy_init.next_plan(Path("narwhal-fleet.yaml")), "narwhal deploy plan")
+        self.assertEqual(
+            deploy_init.next_plan(Path("fleets/a b.yaml")),
+            "narwhal deploy plan --fleet 'fleets/a b.yaml'",
+        )
+        self.assertEqual(
+            deploy_init.next_plan(Path("narwhal-fleet.yaml"), Path("rel/manifest.json")),
+            "narwhal deploy plan --release-manifest rel/manifest.json",
+        )

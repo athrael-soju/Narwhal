@@ -898,6 +898,17 @@ def fleet_text(tree: _Tree, namespace: str, header: Sequence[str]) -> str:
 # The secrets.
 
 
+def next_plan(out: Path, release_file: Path | None = None) -> str:
+    """The plan command that checks the file init wrote: `plan` alone reads the default fleet
+    file, and a release that is not on GitHub needs its manifest again."""
+    command = "narwhal deploy plan"
+    if out != Path(FLEET_FILE):
+        command += f" --fleet {shlex.quote(str(out))}"
+    if release_file is not None:
+        command += f" --release-manifest {shlex.quote(str(release_file))}"
+    return command
+
+
 def secrets_path(out: Path) -> Path:
     """Where init writes the Secrets of the fleet at `out`."""
     return out.with_name(f"{out.stem}-secrets{out.suffix or '.yaml'}")
@@ -992,7 +1003,7 @@ def ssh_init(
             "The engines run without an API key; give --engine-key to generate one in the "
             "secrets file"
         )
-    plan = f"narwhal deploy plan --fleet {out}"
+    plan = next_plan(out, release_file)
     header = [
         "narwhal deploy init wrote this NarwhalFleet from the SSH hosts, inspected from the",
         f"release's host image. Check it with {plan}.",
