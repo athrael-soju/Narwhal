@@ -760,6 +760,27 @@ class EngineLauncherTests(unittest.TestCase):
         ):
             launch_start.wait_ready(Path("/unused"), plan, "cid", 5)
 
+    def test_an_exited_engine_names_its_own_exception_last(self):
+        # vLLM's worker error, then the API server's wrapper and a shutdown warning.
+        logs = "\n".join(
+            [
+                "(Worker pid=7) narwhal: GPU 0 has 19.9 GiB free of 160.5 GiB requested; waiting",
+                "(Worker pid=7) ERROR 11-30 14:52:20 [multiproc_executor.py:944] ValueError: Free "
+                "memory on device cuda:0 (18.66/178.35 GiB) on startup is less than desired",
+                "(APIServer pid=6) RuntimeError: Engine core initialization failed. See root cause "
+                "above. Failed core proc(s): {}",
+                "/usr/lib/python3.12/multiprocessing/resource_tracker.py:254: UserWarning: "
+                "resource_tracker: There appear to be 1 leaked shared_memory objects",
+                "  warnings.warn('resource_tracker: There appear to be %d '",
+            ]
+        )
+        self.assertEqual(
+            launch_start.exit_cause(logs),
+            "ValueError: Free memory on device cuda:0 (18.66/178.35 GiB) on startup is less "
+            "than desired",
+        )
+        self.assertEqual(launch_start.exit_cause("engine stopped\n"), "")
+
     def test_start_accepts_health_only_from_the_containers_own_process(self):
         running = {"Running": True, "StartedAt": "2026-01-01T00:10:00Z"}
         # 2026-01-01T00:10:00Z, the container's start.
