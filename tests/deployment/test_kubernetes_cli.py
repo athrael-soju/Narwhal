@@ -800,6 +800,27 @@ class ExportTests(WorkstationTest):
         carried = set().union(*(self.exported(i) for i in range(before, len(self.exports))))
         self.assertLessEqual(carried, {"run.json", *parts, f"{attempt}/access.json"})
 
+    def test_a_file_that_fits_no_log_beside_the_run_record_is_named_too_large(self):
+        def cost(name: str, data: bytes) -> int:
+            packed = gzip.compress(data, compresslevel=6, mtime=0)
+            return 2 * len(name) + 4 * ((len(packed) + 2) // 3) + 160
+
+        attempt = "stages/access/attempt-1"
+        name = f"{attempt}/edge.bin"
+        data = os.urandom(48 * 1024)
+        (self.directory() / name).write_bytes(data)
+        record = cost("run.json", (self.directory() / "run.json").read_bytes())
+        # The file fits a log on its own, but not after the run record that each log starts with.
+        budget = kubernetes_export.EXPORT_RESERVE + cost(name, data) + record // 2
+        self.forget(attempt)
+        with patch.object(kubernetes_export, "EXPORT_LOG_BYTES", budget):
+            done = self.session().export()
+        self.assertEqual(done.large, [name])
+        self.assertTrue(done.data()["complete"])
+        self.assertLessEqual(done.rounds, 2)
+        self.assertFalse((self.run_dir / name).exists())
+        self.assertTrue((self.run_dir / attempt / "access.json").exists())
+
     def test_an_export_job_mounts_at_most_its_attempts_and_the_next_carries_on(self):
         controller = {n: d for n, d in self.controller_files().items() if n.startswith("stages/")}
         shutil.rmtree(self.run_dir / "stages")
