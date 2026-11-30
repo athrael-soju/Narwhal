@@ -570,8 +570,18 @@ class SshInitTests(unittest.TestCase):
         )
         spec = document["spec"]
         launch = {entry["name"]: entry["value"] for entry in spec["engines"]["launch"]}
-        self.assertEqual(sorted(launch), ["NARWHAL_CONTEXT_LENGTH", "NARWHAL_ENGINE_BACKEND"])
+        self.assertEqual(
+            sorted(launch),
+            [
+                "NARWHAL_CONTEXT_LENGTH",
+                "NARWHAL_DECODE_CUDA_GRAPH_MEMORY_GB",
+                "NARWHAL_ENGINE_BACKEND",
+            ],
+        )
         self.assertEqual(launch["NARWHAL_CONTEXT_LENGTH"], "8192")
+        # SGLang's discovery refuses a fleet without it, and no host gives it.
+        self.assertEqual(launch["NARWHAL_DECODE_CUDA_GRAPH_MEMORY_GB"], "2")
+        self.assertIn("documented starting value for the sglang backend", out_text(self.root))
         self.assertIn("/models/checkpoint/config.json on node-1", out_text(self.root))
         self.assertIn("2 engines on each of 1 host", stdout)
 

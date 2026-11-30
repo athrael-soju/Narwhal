@@ -45,6 +45,9 @@ class EngineBackend:
     # The engine image the backend's release qualification ran, by tag and registry digest,
     # which a release pins in its manifest; "" for a backend a release pins none for.
     tested_image: str = ""
+    # Launch entries the backend's discovery requires and nothing on a host gives, each a
+    # (name, value) that `narwhal deploy init` writes as a documented starting value.
+    launch_defaults: tuple[tuple[str, str], ...] = ()
 
     def role_switcher(self, connector: str) -> RoleSwitcher:
         from ..runtime.role_switch import FixedRoles
