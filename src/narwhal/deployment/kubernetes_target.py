@@ -3779,6 +3779,8 @@ class KubernetesDeployment:
         role_env = read_environment(package / host / f".env.{role}")
         # The launch names the engines' Secret and reads none: preparing calls no engine.
         pod_inputs = {name: self.env[name] for name in POD_INPUTS if self.env.get(name)}
+        # The pods request the fleet's GPU resource, or the one access found the nodes offer.
+        pod_inputs[GPU_RESOURCE] = self.gpu_resource()
         files = {
             ".env": self.job_env(role_env, credential=False, extra=pod_inputs),
             f"config/engine-launch.{role}.json": (

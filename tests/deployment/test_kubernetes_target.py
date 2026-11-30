@@ -2778,6 +2778,15 @@ class DerivedTopologyTests(KubernetesTest):
         derived = self.record_file("discover", f"config/{kubernetes_target.TOPOLOGY_ENV}")
         self.assertIn(f"{kubernetes_target.GPU_RESOURCE}={GPU}", derived)
 
+    def test_the_engines_request_the_gpu_resource_access_found(self):
+        self.without_gpu_resource()
+        code, result = self.deploy("run", "--until", "install")
+        self.assertEqual(code, 0, result)
+        # The prepare Job writes the pods' GPU request from the resource access found.
+        for entry in self.entries("prepare"):
+            role = unpack(self.rig.inputs[entry["name"]])[".env"]
+            self.assertIn(f"export {kubernetes_target.GPU_RESOURCE}={GPU}\n".encode(), role)
+
     def test_nodes_that_offer_two_gpu_resources_need_the_fleet_to_name_one(self):
         found = copy.deepcopy(self.rig.store.get(cluster_kinds.NODE, None, "gpu-c"))
         allocatable = found["status"]["allocatable"]
