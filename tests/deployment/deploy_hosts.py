@@ -30,7 +30,7 @@ from typing import Any
 from unittest.mock import patch
 
 from narwhal.deployment import cli as deploy_cli
-from narwhal.deployment import deploy, lease_check, remote, supervision
+from narwhal.deployment import deploy, lease_check, release_manifest, remote, supervision
 from narwhal.deployment.hosts import Host, RemoteError, stage_limit, write_private
 from narwhal.deployment.role_env import write_environment
 from narwhal.deployment.supervision import Observation, Supervisor, SystemdUnit
@@ -38,17 +38,36 @@ from narwhal.runtime.lease import WITNESS_NAME, FileLease
 from narwhal.serving.control_token import ROUTER_TOKEN_ENV
 from tests import CONTROL_TOKEN
 
-REMOTE_DIR = "Narwhal-deploy/" + "b" * 32
 SHA = "c" * 64
+HAPROXY = "haproxy@sha256:" + "a" * 64
+# The platform each stubbed host's Docker daemon reports.
+PLATFORM = "linux/amd64"
+
+
+def manifest() -> release_manifest.Manifest:
+    """The release the tests deploy: each image's digest is its ID under the containerd image
+    store, and the platform's config digest its ID under the classic one."""
+    references = {
+        release_manifest.NARWHAL: "ghcr.io/example/narwhal@sha256:" + "1" * 64,
+        release_manifest.HOST: "ghcr.io/example/narwhal-host@sha256:" + "2" * 64,
+        "haproxy": HAPROXY,
+        **{name: release_manifest.UPSTREAM[name] for name in deploy.images.MONITORING},
+    }
+    images = {}
+    for name, reference in references.items():
+        digest = reference.rsplit("@", 1)[1]
+        config = "sha256:" + hashlib.sha256(digest.encode()).hexdigest()
+        platform = release_manifest.Platform("sha256:" + "9" * 64, config)
+        images[name] = release_manifest.Image(reference, digest, {PLATFORM: platform})
+    return release_manifest.Manifest("1.2.3", images)
+
+
+MANIFEST_SHA256 = release_manifest.sha256(manifest().encode())
 
 
 def environment(root: Path) -> dict[str, str]:
     """Every input `narwhal deploy run` needs, for two engine hosts with the primary router and
     the load balancer on node-1 and the standby router on node-2."""
-    wheel = root / "narwhal_inference-1.2.3-py3-none-any.whl"
-    wheel.write_bytes(b"wheel")
-    lock = root / "requirements.txt"
-    lock.write_text(f"httpx==0.28.1 --hash=sha256:{SHA}\n")
     known = root / "known_hosts"
     known.write_text("h1 ssh-ed25519 AAAA\n")
     return {
@@ -56,10 +75,8 @@ def environment(root: Path) -> dict[str, str]:
         "NARWHAL_NODE_2_SSH": "deploy@h2",
         "NARWHAL_SSH_KNOWN_HOSTS": str(known),
         ROUTER_TOKEN_ENV: CONTROL_TOKEN,
-        "NARWHAL_WHEEL": str(wheel),
-        "NARWHAL_WHEEL_SHA256": hashlib.sha256(b"wheel").hexdigest(),
-        "NARWHAL_REQUIREMENTS": str(lock),
-        "NARWHAL_REQUIREMENTS_SHA256": hashlib.sha256(lock.read_bytes()).hexdigest(),
+        "NARWHAL_RELEASE_VERSION": "1.2.3",
+        "NARWHAL_RELEASE_MANIFEST_SHA256": MANIFEST_SHA256,
         "NARWHAL_ENGINE_IMAGE": "sha256:" + "e" * 64,
         "NARWHAL_ENGINE_MODEL_NAME": "served-model",
         "NARWHAL_MODEL_DIR": "/models/checkpoint",
@@ -91,7 +108,7 @@ def environment(root: Path) -> dict[str, str]:
         "NARWHAL_STANDBY_ROUTER_URL": "http://10.0.0.2:8000",
         "NARWHAL_LOAD_BALANCER_URL": "http://10.0.0.1:8080",
         "NARWHAL_LEASE_PATH": "/srv/shared/narwhal-lease.json",
-        "NARWHAL_HAPROXY_IMAGE": "haproxy@sha256:" + "a" * 64,
+        "NARWHAL_HAPROXY_IMAGE": HAPROXY,
         "NARWHAL_FLEET_NAME": "fleet-a",
     }
 
@@ -183,7 +200,18 @@ class Fleet:
         self.fail_verify = False
         # A host operation during which the operator presses Ctrl+C.
         self.interrupt_at: str | None = None
+        # Every host's role files, as the last images attempt wrote them.
         self.package_dir: Path | None = None
+        # The release the fleet pins, each host's images by reference with their IDs, the
+        # images each pull fetched, and an image whose ID a host reports in place of the
+        # manifest's, by reference.
+        self.release = manifest()
+        self.present: dict[str, dict[str, str]] = {}
+        self.pulled: list[tuple[str, str]] = []
+        self.foreign: dict[str, str] = {}
+        # The container options of each wrapped host script and supervised process, in order.
+        self.containers_run: list[remote.Container] = []
+        self.unit_containers: dict[str, remote.Container] = {}
         self.run_directory = root / "run"
         # Each engine role's launch directory its running container started from.
         self.started_from: dict[str, str] = {}
@@ -222,8 +250,6 @@ class Fleet:
         self.monitoring_command = ""
         # The script that listed the monitoring stack's containers.
         self.monitoring_listing = ""
-        # What `docker compose version` reports missing on every host, or None.
-        self.compose_problem: str | None = None
         self.overhead_problem: str | None = None
         # The router that controls the fleet, by host ID.
         self.active_router = "node-1"
@@ -290,8 +316,10 @@ class Fleet:
 
     # Library functions of the standalone commands.
 
-    def discover(self, env: dict[str, str], out: Path) -> Path:
+    def discover(self, env: dict[str, str], out: Path, shell: Any = None) -> Path:
         self.calls["discover"] += 1
+        # Discovery's inspections run in the host image, which the `images` stage pulled first.
+        self.discover_shell = shell
         out.mkdir(mode=0o700, parents=True)
         hosts = deploy.discovery.derive_hosts(env)
         # The discovery records the host fingerprints read.
@@ -340,8 +368,8 @@ class Fleet:
         )
         return derived
 
-    def package(self, hosts: list[Host], env: dict[str, str], output: Path) -> None:
-        self.calls["package"] += 1
+    def write_roles(self, hosts: list[Host], env: dict[str, str], output: Path, revision: str):
+        assert revision == MANIFEST_SHA256, revision
         output.mkdir(mode=0o700, parents=True)
         for host in hosts:
             directory = output / host.id
@@ -370,19 +398,50 @@ class Fleet:
                         }
                     )
                 write_environment(directory / f".env.{role}", values)
+                if role.startswith("engine-"):
+                    launch = {"gpu_visibility_env": "CUDA_VISIBLE_DEVICES"}
+                    write_private(
+                        directory / f"engine-launch.{role}.json", json.dumps(launch).encode()
+                    )
             if {"router", "standby-router"} & set(host.roles):
                 write_private(
                     directory / "fleet.local.json", Path(env["NARWHAL_FLEET"]).read_bytes()
                 )
-        write_private(output / "manifest.json", json.dumps({"remote_dir": REMOTE_DIR}).encode())
         self.package_dir = output
 
-    def load_run(self, run: Path, hosts: list[Host], env: dict[str, str]) -> dict:
-        return json.loads((run / "manifest.json").read_text())
+    def copy(self, ssh: Any, host: Host, directory: Path, remote_dir: str, helpers: Any) -> None:
+        assert directory == self.package_dir / host.id, directory  # type: ignore[operator]
+        self.calls[f"images[{host.id}]"] += 1
 
-    def install(self, hosts: list[Host], manifest: dict, run: Path, ssh: Any) -> None:
-        for host in hosts:
-            self.calls[f"install[{host.id}]"] += 1
+    def pull(self, host: Host, script: str) -> str:
+        """The images stage's pull on `host`: each image it lacks arrives by its reference."""
+        present = self.present.setdefault(host.id, {})
+        lines = [f"narwhal-platform {PLATFORM}"]
+        for name, reference in re.findall(r"^find (\S+) (\S+)$", script, re.M):
+            if reference not in present:
+                self.pulled.append((host.id, name))
+                digest = reference.rsplit("@", 1)[1]
+                present[reference] = self.foreign.get(reference, digest)
+            lines.append(f"narwhal-image {name} {present[reference]}")
+        return "\n".join(lines)
+
+    def listed(self, host: Host, script: str) -> str:
+        """The live check of a host's images: each recorded ID, or `missing`."""
+        held = set(self.present.get(host.id, {}).values())
+        ids = shlex.split(script.split("for id in ", 1)[1].split("; do", 1)[0])
+        return "\n".join(image if image in held else "missing" for image in ids)
+
+    def in_image(self, container: remote.Container, script: str) -> str:
+        """The host image's wrapper, which the stubbed hosts see through: the script alone."""
+        self.containers_run.append(container)
+        return script
+
+    def unit_argv(
+        self, container: remote.Container, name: str, argv: Any, home: str
+    ) -> tuple[str, ...]:
+        """A supervised process's command, as the stubbed systemd sees it: `argv` alone."""
+        self.unit_containers[name] = container
+        return tuple(argv)
 
     def derive(self, launch_config, layouts, transfers, package, out) -> dict:
         self.calls["cache-groups"] += 1
@@ -721,9 +780,12 @@ class Fleet:
         with contextlib.ExitStack() as stack:
             targets = (
                 (deploy.discovery, "discover", self.discover),
-                (deploy.install, "package", self.package),
-                (deploy.install, "load_run", self.load_run),
-                (deploy.install, "install", self.install),
+                (deploy.images, "write_roles", self.write_roles),
+                (deploy.images, "copy", self.copy),
+                (deploy.images, "helper_names", lambda env: []),
+                (deploy.release_manifest, "resolve", lambda document, **_: self.release),
+                (deploy.remote, "in_image", self.in_image),
+                (deploy.remote, "unit_argv", self.unit_argv),
                 (deploy.cache_groups, "derive", self.derive),
                 (deploy.fabric, "load", self.load_fabric),
                 (deploy.fabric, "group_budget", self.group_budget),
@@ -737,7 +799,6 @@ class Fleet:
                 (deploy, "load_hosts", lambda path, env: deploy.discovery.derive_hosts(env)),
                 (deploy.Deployment, "supervisor", lambda _, *args: self.supervisor(*args)),
                 (deploy.supervision, "check_systemd_host", lambda runner: []),
-                (deploy_cli, "compose_problem", lambda runner: self.compose_problem),
                 (deploy.AttestationDocument, "load", _document),
                 (deploy, "_load_client", self.load_client),
                 (deploy.capacity, "sample_router", self.router_sample),
@@ -809,6 +870,10 @@ class _SSH:
             raise KeyboardInterrupt
         if operation == "management access":
             return host.id
+        if operation == "pull the release images":
+            return fleet.pull(host, script)
+        if operation == "read the release images":
+            return fleet.listed(host, script)
         if operation == "read the installed fleet":
             assert fleet.package_dir is not None
             data = (fleet.package_dir / host.id / "fleet.local.json").read_bytes()
@@ -1046,11 +1111,17 @@ class ProbeLease:
         remote = re.match(r"cd (\S+) && ", script)
         assert remote is not None, script
         (home / remote[1]).mkdir(parents=True, exist_ok=True)
-        probe = shlex.split(script.split(" hold ", 1)[1])[0]
+        found = re.search(r"lease_check hold (\S+) 4 ", script)
+        assert found is not None, script
+        probe = found[1]
         # The stand-in holds the lock for a fraction of the host's 4 seconds.
         held = f"{shlex.quote(probe)} 4 "
         assert held in script, script
-        script = script.replace(".venv/bin/python", shlex.quote(sys.executable)).replace(
+        # The hold runs in a container of the host image, which starts in the home directory;
+        # here it runs in the deployment directory the host script changed to.
+        inner = f"cd {remote[1]} && python -m"
+        assert inner in script, script
+        script = script.replace(inner, f"{shlex.quote(sys.executable)} -m").replace(
             held, f"{shlex.quote(self.local(probe))} 0.2 "
         )
         environment = {**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)}

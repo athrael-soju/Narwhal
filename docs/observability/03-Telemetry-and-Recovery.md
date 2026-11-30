@@ -20,13 +20,7 @@ Rules select the router by `job="narwhal-router"`, each engine by `job="engines"
 
 The monitoring stack scrapes the router, the engines, the attestation sidecars and the Narwhal tools. To chart GPU sensor metrics, run a GPU exporter that Prometheus can reach, add a scrape job for it to the stack's `prometheus.yml`, start the stack again, and build the GPU dashboard in Grafana.
 
-In a repository checkout, the file is `src/narwhal/observability/stack/prometheus.yml`, and `make observe` starts the stack again. On a router host that `narwhal deploy` installed, the stack runs from the installed wheel, so the file is under the wheel's package directory, which this prints from the deployment directory:
-
-```bash
-.venv/bin/python -c 'import narwhal.observability.stack as s; print(s.__path__[0])'
-```
-
-Every install of the wheel replaces that file, so repeat the edit after each `install`, and then start the stack by hand as [Starting the monitoring stack](../deploy/07-Serve-and-Measure.md#starting-the-monitoring-stack) shows.
+In a repository checkout, the file is `src/narwhal/observability/stack/prometheus.yml`, and `make observe` starts the stack again. On a router host that `narwhal deploy` runs, the stack starts from the release's `narwhal-host` image, and each start stages the image's `prometheus.yml` again into the stack's `mounts/prometheus/` directory. An edit there lasts only until the next start, so a scrape job a site adds on such a host does not survive `narwhal deploy run`.
 
 ## Troubleshooting
 

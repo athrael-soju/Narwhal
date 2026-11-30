@@ -15,7 +15,7 @@ narwhal deploy status --fleet config/fleet.yaml --run runs/deploy/first-deploy
 narwhal deploy down --fleet config/fleet.yaml --run runs/deploy/first-deploy
 ```
 
-`plan` checks every input before it touches a host, then checks each host's systemd user manager and lingering, and Docker Compose on the primary router's host. It prints each stage with whether `run` would run it and why. `run` runs every stage of the [stage table](#rerunning-after-a-change) in order, records each attempt in the run directory, and stops at the first stage that fails, printing its cause, its recovery section and its evidence directory. Fix the cause and run `run` again: it resumes at that stage and skips every stage whose inputs, outputs and live processes still verify. `status` reports each stage and checks every process the run started, and `down` stops only those processes. [`narwhal deploy`](cli/Deploy.md) lists every option and exit code.
+`plan` checks every input before it touches a host, then checks each host's systemd user manager and lingering. It prints each stage with whether `run` would run it and why. `run` runs every stage of the [stage table](#rerunning-after-a-change) in order, records each attempt in the run directory, and stops at the first stage that fails, printing its cause, its recovery section and its evidence directory. Fix the cause and run `run` again: it resumes at that stage and skips every stage whose inputs, outputs and live processes still verify. `status` reports each stage and checks every process the run started, and `down` stops only those processes. [`narwhal deploy`](cli/Deploy.md) lists every option and exit code.
 
 With `--trial`, `run` continues past the monitoring stack with the [capacity trial](deploy/07-Serve-and-Measure.md#running-the-initial-capacity-trial) of the workload and thresholds in the trial file:
 
@@ -31,9 +31,9 @@ Deploy one model per fleet. Its engines need a compatible KV layout, KV transfer
 
 | Host | What `narwhal deploy` runs there | What the host needs |
 | --- | --- | --- |
-| Management workstation | `narwhal deploy` itself, the run directory, and the capacity trial's load client | Python 3.11 or later with Narwhal installed, OpenSSH 8.5 or later, and `uv` to compile the dependency lock. The fleet file, its secrets file, the known-hosts file, the release wheel and its lock |
-| Router host | The router as a systemd user unit. On the primary router's host, Prometheus and Grafana, and HAProxy unless the load balancer has a host of its own | Python 3.11 or later with `venv` and access to a Python package index, coreutils, systemd 240 or later with a user manager and lingering for the SSH user, and Docker Engine with Compose v2 on the primary router's host. For a router pair, Docker on the load balancer's host and the lease directory mounted on both router hosts |
-| Engine host | The engine containers, and their attestation sidecars as systemd user units | Python 3.11 or later with `venv` and access to a Python package index, coreutils, systemd 240 or later with a user manager and lingering for the SSH user, Docker usable by the SSH user, the accelerator driver and container runtime, `ip`, `rocminfo` or `nvidia-smi`, `iperf3` or `perftest`, `util-linux`, and the transfer devices. The pinned engine image and the staged checkpoint |
+| Management workstation | `narwhal deploy` itself, the run directory, and the capacity trial's load client | Python 3.11 or later with Narwhal installed and OpenSSH 8.5 or later. The fleet file, its secrets file and the known-hosts file |
+| Router host | The router as a systemd user unit that runs the `narwhal-host` image. On the primary router's host, Prometheus and Grafana, and HAProxy unless the load balancer has a host of its own | coreutils, systemd 240 or later with a user manager and lingering for the SSH user, and rootful Docker Engine whose socket the SSH user can reach. For a router pair, Docker on the load balancer's host and the lease directory mounted on both router hosts |
+| Engine host | The engine containers, and their attestation sidecars as systemd user units that run the `narwhal-host` image | coreutils, systemd 240 or later with a user manager and lingering for the SSH user, rootful Docker Engine whose socket the SSH user can reach, the accelerator driver and container runtime, `ip`, `rocminfo` or `nvidia-smi`, and the transfer devices. The pinned engine image and the staged checkpoint |
 
 One host can hold every role. Preparing a host needs root, which `narwhal deploy` never uses; [Preparing SSH hosts](deploy/Getting-Started.md#preparing-ssh-hosts) lists what to prepare.
 
@@ -53,11 +53,11 @@ The stages fall into seven gates. Each gate page lists its stages with what they
 
     `access` and `discover`: log in to every host and inspect the engine hosts.
 
--   [Install Narwhal on the hosts](deploy/02-Install.md)
+-   [Pull the release images](deploy/02-Install.md)
 
     ---
 
-    `package` and `install`: check the release wheel and install it on every host.
+    `images`: pull and check the release's images on every host and copy its role files.
 
 -   [Validate and start engines](deploy/03-Validate-Engines.md)
 
@@ -97,7 +97,7 @@ Turn it on with `spec.controller.advisory: true` in the fleet file and run `narw
 
 ### Running one stage alone
 
-`run --until <stage>` stops after that stage. Stages whose result holds are skipped, so on a run that passed up to there, it runs only the stages that changed. Each gate page also gives the command a stage runs, which you can run alone, usually in the [role shell](deploy/02-Install.md#opening-installed-role-shells) of the stage's host. A command run alone writes where you point it and changes nothing in the run record.
+`run --until <stage>` stops after that stage. Stages whose result holds are skipped, so on a run that passed up to there, it runs only the stages that changed. Each gate page also gives the command a stage runs, which you can run alone, usually in the [role shell](deploy/02-Install.md#opening-a-role-shell) of the stage's host. A command run alone writes where you point it and changes nothing in the run record.
 
 ### Rerunning after a change
 
@@ -112,11 +112,11 @@ An engine whose container stopped or restarted also spends its launch directory,
 | Stage | Runs | After | Reusable | Gate section |
 | --- | --- | --- | --- | --- |
 | `access` | Once for each host in the inventory |  | No | [Running discovery and access checks](deploy/01-Discover.md#running-discovery-and-access-checks) |
-| `model` | Once per run, on the management workstation, on runs with a model source | `access` | No | [Fetching the checkpoint](deploy/01-Discover.md#fetching-the-checkpoint) |
-| `discover` | Once per run, on the management workstation | `access`, `model` | No | [Running discovery and access checks](deploy/01-Discover.md#running-discovery-and-access-checks) |
-| `package` | Once per run, on the management workstation | `discover` | No | [Building the deployment package](deploy/02-Install.md#building-the-deployment-package) |
-| `install` | Once for each host in the inventory | `package` | No | [Installing Narwhal on each host](deploy/02-Install.md#installing-narwhal-on-each-host) |
-| `engine-inspect` | Once for each engine role, on its engine host | `install` | No | [Inspecting every engine host](deploy/03-Validate-Engines.md#inspecting-every-engine-host) |
+| `images` | Once for each host in the inventory | `access` | No | [Pulling the release images](deploy/02-Install.md#pulling-the-release-images) |
+| `model` | Once per run, on the management workstation, on runs with a model source | `images` | No | [Fetching the checkpoint](deploy/01-Discover.md#fetching-the-checkpoint) |
+| `discover` | Once per run, on the management workstation | `images`, `model` | No | [Running discovery and access checks](deploy/01-Discover.md#running-discovery-and-access-checks) |
+| `roles` | Once for each host in the inventory | `discover` | No | [Copying the role files](deploy/02-Install.md#copying-the-role-files) |
+| `engine-inspect` | Once for each engine role, on its engine host | `roles` | No | [Inspecting every engine host](deploy/03-Validate-Engines.md#inspecting-every-engine-host) |
 | `engine-prepare` | Once for each engine role, on its engine host | `engine-inspect` | No | [Preparing, checking, and starting each engine](deploy/03-Validate-Engines.md#preparing-checking-and-starting-each-engine) |
 | `engine-check` | Once for each engine role, on its engine host | `engine-prepare` | No | [Preparing, checking, and starting each engine](deploy/03-Validate-Engines.md#preparing-checking-and-starting-each-engine) |
 | `engine-start` | Once for each engine role, on its engine host | `engine-check` | No | [Preparing, checking, and starting each engine](deploy/03-Validate-Engines.md#preparing-checking-and-starting-each-engine) |
@@ -126,7 +126,7 @@ An engine whose container stopped or restarted also spends its launch directory,
 | `cache-groups` | Once per run, on the management workstation | `discover`, `cache-capture`, `transfer-measure` | No | [Deriving cache-equivalence groups](deploy/03-Validate-Engines.md#deriving-cache-equivalence-groups) |
 | `fabric-budget` | Once for each cache-equivalence group | `cache-groups` | No | [Building the source budget](deploy/04-Qualify-Fabric.md#building-the-source-budget) |
 | `fabric-edge` | Once for each directed edge between engine hosts | `fabric-budget` | No | [Binding each sample to a directed route](deploy/04-Qualify-Fabric.md#binding-each-sample-to-a-directed-route) |
-| `fleet-inventory` | Once for each router host | `install` | No | [Checking the router inventory](deploy/05-Attest.md#checking-the-router-inventory) |
+| `fleet-inventory` | Once for each router host | `roles` | No | [Checking the router inventory](deploy/05-Attest.md#checking-the-router-inventory) |
 | `attest-capture` | Once for each engine role, on its engine host | `fabric-edge`, `fleet-inventory` | No | [Capturing the attestation](deploy/05-Attest.md#capturing-the-attestation) |
 | `sidecar-start` | Once for each engine role, on its engine host | `attest-capture` | No | [Starting the sidecar](deploy/05-Attest.md#starting-the-sidecar) |
 | `sidecar-verify` | Once for each engine role, on its engine host | `sidecar-start` | No | [Verifying the sidecar](deploy/05-Attest.md#verifying-the-sidecar) |
@@ -135,8 +135,8 @@ An engine whose container stopped or restarted also spends its launch directory,
 | `calibrate` | Once per run, on the management workstation | `profile` | Yes | [Calibrating the first-token deadline](deploy/06-Profile-and-Preflight.md#calibrating-the-first-token-deadline) |
 | `fleet-limits` | Once per run, on the management workstation | `calibrate` | No | [Reusing or repeating the calibration](deploy/06-Profile-and-Preflight.md#reusing-or-repeating-the-calibration) |
 | `preflight` | Once for each router host | `fleet-limits` | No | [Running preflight](deploy/06-Profile-and-Preflight.md#running-preflight) |
-| `lease-check` | Once per run, on the management workstation, on router pairs on a lease file | `install` | No | [Checking the shared lease path](deploy/07-Serve-and-Measure.md#checking-the-shared-lease-path) |
-| `witness-start` | Once per run, on the management workstation, on router pairs that elect through a witness | `install` | No | [Starting the lease witness](deploy/07-Serve-and-Measure.md#starting-the-lease-witness) |
+| `lease-check` | Once per run, on the management workstation, on router pairs on a lease file | `roles` | No | [Checking the shared lease path](deploy/07-Serve-and-Measure.md#checking-the-shared-lease-path) |
+| `witness-start` | Once per run, on the management workstation, on router pairs that elect through a witness | `roles` | No | [Starting the lease witness](deploy/07-Serve-and-Measure.md#starting-the-lease-witness) |
 | `router-start` | Once for each router host | `preflight`, `lease-check`, `witness-start` | No | [Starting the router pair](deploy/07-Serve-and-Measure.md#starting-the-router-pair) |
 | `load-balancer` | Once per run, on the management workstation, on fleets with a standby router | `router-start` | No | [Starting the load balancer](deploy/07-Serve-and-Measure.md#starting-the-load-balancer) |
 | `monitoring` | Once per run, on the management workstation | `load-balancer` | No | [Starting the monitoring stack](deploy/07-Serve-and-Measure.md#starting-the-monitoring-stack) |
@@ -145,12 +145,13 @@ An engine whose container stopped or restarted also spends its launch directory,
 | Change | Recorded as | Reruns |
 | --- | --- | --- |
 | SSH credentials, jump host or expected host keys | The hosts that have a password, `spec.ssh.jump` and the SHA-256 of the `spec.ssh.knownHosts` file | `access` |
-| SSH destination or roles of a host | Every host's SSH destination and roles | `access`, `model` on runs with a model source, `discover` and every stage after it |
+| SSH destination or roles of a host | Every host's SSH destination and roles | `access`, `images`, `model` on runs with a model source, `discover` and every stage after it |
 | Hardware, model, image, checkpoint, launch policy, route or transport | The engine, model, port, fabric interface and launch fields of the fleet file, the live image ID and the checkpoint tree digest | `discover` and every stage after it |
 | Model source, revision or endpoint, or the checkpoint's digest or directory | `spec.engines.model.fetch` without its token, `spec.engines.model.treeSha256`, and each engine's model directory | `model` on runs with a model source |
 | Staged checkpoint changed or removed on an engine host | The file status fingerprint of each engine host's model directory, checked live on every run | `model` on runs with a model source, `discover` and every stage after it |
-| Topology discover derived | Each engine's host, GPU IDs, ports, fabric interface, transport, HCA port, GID index and RoCE mode, and the source of each derived value | `package` and every stage after it |
-| Approved release | `spec.ssh.package.wheelSha256`, which each role environment records as `NARWHAL_DEPLOYMENT_REVISION`, and the SHA-256 of the lock, `spec.ssh.package.requirementsSha256` | `package` and every stage after it |
+| Topology discover derived | Each engine's host, GPU IDs, ports, fabric interface, transport, HCA port, GID index and RoCE mode, and the source of each derived value | `roles` and every stage after it |
+| Release | `spec.release.version` and `spec.release.manifestSha256`, whose SHA-256 each role environment records as `NARWHAL_DEPLOYMENT_REVISION` | `images` and every stage after it |
+| Release image removed from a host | The image ID of each release image the host runs, checked live on every run | `images` for that host |
 | SLO targets, router overhead, or the router's controller, serving and recovery settings | `slo.ttft_s`, `slo.tpot_s`, `slo.router_overhead_s`, and the `controller`, `serving` and `recovery` sections the fleet file sets | `fleet-limits`, `preflight`, `router-start`, `trial` |
 | First-token deadline margin | The margin above the calibrated first-token candidate | `fleet-limits`, `preflight`, `router-start`, `trial` |
 | Profiling sweep or warmup | The prefill and decode sweep lengths, the decode concurrency and the warmup requests | `profile`, `fleet-limits`, `preflight`, `router-start`, `trial` |
@@ -209,7 +210,7 @@ Each attempt writes its evidence to `stages/<stage>/<instance>/attempt-<n>/` in 
 A failed stage prints the link to its section, whose recovery applies:
 
 - Discovery and access: [Access failure handling](deploy/01-Discover.md#access-failure-handling).
-- Package and install: [Recovering a failed installation](deploy/02-Install.md#recovering-a-failed-installation).
+- Release images: [Pulling the release images](deploy/02-Install.md#pulling-the-release-images).
 - Engines: the section of the failed stage in [Validate and start engines](deploy/03-Validate-Engines.md).
 - Fabric: [Troubleshooting an edge below its budget](deploy/04-Qualify-Fabric.md#troubleshooting-an-edge-below-its-budget).
 - Attestation: when `capture` fails, fix the cause it names, as in [Capturing the attestation](deploy/05-Attest.md#capturing-the-attestation). When `verify` or `finalize-fleet` fails, fix the failing engine. Then run again.
@@ -226,7 +227,7 @@ While an engine host is down, `NarwhalHostDown` fires, and while the standby rou
 
 ## Deploying a new release
 
-`narwhal deploy` has no rolling upgrade. A new release is a new `spec.ssh.package`: the wheel, its lock and their SHA-256 values, and the next `run` repeats `package` and every stage after it: it installs the new wheel on every host, then inspects, prepares, starts and attests every engine again, profiles, calibrates and restarts the routers. `engine-inspect` stops the running engines and sidecars first, so the fleet serves nothing until `router-start` passes. [Upgrade and rollback](operate/04-Upgrade-and-Validate.md) covers the router pair.
+`narwhal deploy` has no rolling upgrade. A new release is a new `spec.release`, its version and the SHA-256 of its manifest, and the next `run` repeats `images` and every stage after it: it pulls the new images on every host, then inspects, prepares, starts and attests every engine again, profiles, calibrates and restarts the routers. `engine-inspect` stops the running engines and sidecars first, so the fleet serves nothing until `router-start` passes. [Upgrade and rollback](operate/04-Upgrade-and-Validate.md) covers the router pair.
 
 To move a fleet that 0.13.0 deployed by hand onto `narwhal deploy`, follow [Upgrading from 0.13.0](operate/04-Upgrade-and-Validate.md#upgrading-from-0130).
 

@@ -204,7 +204,7 @@ class SshTests(unittest.TestCase):
         ssh = SSH(self.env, self.root / "logs")
         with self.popen():
             for host in self.hosts:
-                ssh.run(host, "install", "test", "cat", payload=payload)
+                ssh.run(host, "images", "test", "cat", payload=payload)
         password, key = self.started
         for process in self.started:
             args = process.args
@@ -385,12 +385,12 @@ class SshTests(unittest.TestCase):
     def test_each_stage_bounds_its_remote_commands(self):
         self.assertEqual(stage_limit({}, "access"), 60)
         self.assertEqual(stage_limit({}, "discover"), 3600)
-        self.assertEqual(stage_limit({"NARWHAL_STAGE_TIMEOUT_SECONDS": "90"}, "install"), 90)
+        self.assertEqual(stage_limit({"NARWHAL_STAGE_TIMEOUT_SECONDS": "90"}, "images"), 90)
         both = {
             "NARWHAL_STAGE_TIMEOUT_SECONDS": "90",
-            "NARWHAL_STAGE_INSTALL_TIMEOUT_SECONDS": "2.5",
+            "NARWHAL_STAGE_IMAGES_TIMEOUT_SECONDS": "2.5",
         }
-        self.assertEqual(stage_limit(both, "install"), 2.5)
+        self.assertEqual(stage_limit(both, "images"), 2.5)
         # A limit that `timeout` would see as 0.000s would remove the host-side limit.
         for value in ("0", "-1", "inf", "nan", "soon", "0.0001", "0.0009"):
             with (

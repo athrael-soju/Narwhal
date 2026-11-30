@@ -104,15 +104,6 @@ spec:
       kind: "witness"
       # From: the witness host, so the router pair survives the loss of either router host
       witnessHost: "witness"
-    package:
-      # Set: the release's wheel on the workstation, such as dist/narwhal_inference-<version>-py3-none-any.whl
-      wheel: "CHANGE-ME"
-      # Set: the wheel's SHA-256
-      wheelSha256: "CHANGE-ME"
-      # Set: its compiled dependency lock on the workstation
-      requirements: "CHANGE-ME"
-      # Set: the lock's SHA-256
-      requirementsSha256: "CHANGE-ME"
     # Set: the checkpoint's directory on each engine host
     modelDir: "CHANGE-ME"
     # Set: an existing directory on each engine host for the engines' runs
@@ -120,3 +111,8 @@ spec:
     monitoring:
       # From: documented starting value
       fleetName: "first-fleet"
+  release:
+    # Set: the version of the Narwhal release to deploy
+    version: "CHANGE-ME"
+    # Set: the SHA-256 of that release's narwhal-release-manifest.json, as sha256sum prints it
+    manifestSha256: "CHANGE-ME"

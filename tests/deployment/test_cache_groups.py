@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from narwhal.deployment import deploy
 from narwhal.deployment.cache_groups import EVIDENCE, derive, signature, static_inputs
 from narwhal.dev.cli import main
 from tests.deployment.fixtures import launch_document, runtime
@@ -269,9 +270,14 @@ class CacheGroupTests(unittest.TestCase):
         config.mkdir()
         (config / "engine-launch.local.json").write_bytes(launches.read_bytes())
         arguments = ["deploy", "cache-groups", "--out", str(self.root / "groups")]
-        arguments += ["--run", str(self.package), "--config", str(config)]
+        run = self.root / "run"
+        arguments += ["--run", str(run), "--config", str(config)]
         for role, path in layouts.items():
             arguments += ["--cache-layout", f"{role}={path}"]
+        # The run directory's passed images attempt holds every host's role files.
+        roles = patch.object(deploy, "recorded_roles", return_value=self.package)
+        roles.start()
+        self.addCleanup(roles.stop)
         with (
             patch.dict("os.environ", {}),
             contextlib.redirect_stdout(io.StringIO()) as stdout,
@@ -302,6 +308,7 @@ class CacheGroupTests(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()) as stderr, self.assertRaises(SystemExit):
             main([*arguments[:4], "--cache-layout", "router=x"])
         self.assertIn("Use ROLE=PATH with an engine-<n> role", stderr.getvalue())
+        deploy.recorded_roles.assert_called_with(run.resolve())
 
 
 if __name__ == "__main__":

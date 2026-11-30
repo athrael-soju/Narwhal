@@ -30,13 +30,12 @@ from narwhal.deployment.discovery import (
 )
 from narwhal.deployment.engine_launch import load_launches
 from narwhal.deployment.hosts import load_hosts
-from narwhal.deployment.install import package
+from narwhal.deployment.images import write_roles
 from narwhal.deployment.launch_engine.accelerators import hca_counter_errors
 from narwhal.deployment.launch_engine.plan import build, conv_state_layers
 from narwhal.deployment.role_env import select_values
 from narwhal.serving.control_token import ROUTER_TOKEN_ENV
 from tests import CONTROL_TOKEN
-from tests.deployment.fixtures import package_inputs
 
 KNOWN_HOSTS = "host1.invalid ssh-ed25519 synthetic-public-key\n"
 
@@ -589,9 +588,8 @@ class DiscoveryTests(unittest.TestCase):
             self.assertTrue((out / "engine-1-checkpoint.json").is_file())
             self.assertNotIn("engine_contract", fleet)
             self.assertFalse((root / "runs/profiles.json").exists())
-            env.update(package_inputs(root))
-            run = root / "packaged"
-            package(hosts, env, run)
+            run = root / "roles"
+            write_roles(hosts, env, run, "d" * 64)
             for node in (1, 2):
                 role = f"engine-{node}"
                 role_env = environment_file(run / f"node-{node}/.env.{role}")
@@ -649,17 +647,14 @@ class DiscoveryTests(unittest.TestCase):
             self.assertEqual(serving["extra_args"], [])
             self.assertEqual(serving["context_length"], 16384)
             hosts = load_hosts(Path(env["NARWHAL_HOSTS"]), env)
-            env.update(package_inputs(root))
-            run = root / "packaged"
-            package(hosts, env, run)
+            run = root / "roles"
+            write_roles(hosts, env, run, "d" * 64)
             limits = json.loads((run / "node-1/profiling-limits.json").read_text())
             self.assertEqual(limits["engines"], {"n1": 256, "n2": 256})
             # SGLang has no cache capture, so its engines receive the transfer measurement tool
             # and no capture hook.
             self.assertFalse((run / "node-1/cache_capture_hook.py").exists())
-            manifest = json.loads((run / "manifest.json").read_text())
-            self.assertNotIn("node-1/cache_capture_hook.py", manifest["hashes"])
-            self.assertIn("node-1/transfer_measure.py", manifest["hashes"])
+            self.assertTrue((run / "node-1/transfer_measure.py").is_file())
             for node in (1, 2):
                 role = f"engine-{node}"
                 role_env = environment_file(run / f"node-{node}/.env.{role}")

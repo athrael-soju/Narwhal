@@ -9,10 +9,11 @@ import json
 import posixpath
 import re
 import shlex
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict
 from functools import partial
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
 from ..types import RoleModel
@@ -555,8 +556,11 @@ def derive_topology(env: Mapping[str, str], hosts: Sequence[Host], ssh: SSH) -> 
     return topology.derive(env, machines, engines)
 
 
-def discover(env: Mapping[str, str], out: Path) -> Path:
-    """Inspect every host and write the generated configuration; return deployment.env."""
+def discover(env: Mapping[str, str], out: Path, shell: Callable[[SSH], Any] | None = None) -> Path:
+    """Inspect every host and write the generated configuration; return deployment.env.
+
+    `shell` wraps the SSH session discovery opens, so its inspections run in the release's
+    host image on each host; without it they run on the host itself."""
     hosts = derive_hosts(env)
     engine = engine_backend(env.get("NARWHAL_ENGINE_BACKEND")).engine_launcher()
     paths = {
@@ -589,10 +593,11 @@ def discover(env: Mapping[str, str], out: Path) -> Path:
     }
     env = {**env, **{name: str(path) for name, path in paths.items()}}
     out.mkdir(mode=0o700, parents=True)
-    ssh = SSH(env, out / "logs")
+    login = SSH(env, out / "logs")
     for host in hosts:
-        ssh.run(host, "access", "management access", "hostname")
+        login.run(host, "access", "management access", "hostname")
         print(f"{host.id}: host key matched the known-hosts file; SSH login verified", flush=True)
+    ssh = shell(login) if shell is not None else login
     found = derive_topology(env, hosts, ssh)
     write_private(out / "topology.json", (json.dumps(found.record(), indent=2) + "\n").encode())
     env = {**env, **found.values}

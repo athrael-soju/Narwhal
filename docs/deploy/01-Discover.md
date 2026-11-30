@@ -91,14 +91,15 @@ For an empty directory with a Hugging Face source:
     ```
 
 4. Record the repository ID and commit SHA in the private record.
-5. Compute the checkpoint's tree digest on one engine host. The digest module uses only the Python standard library, so the host runs it from the release wheel before anything is installed. With `KNOWN_HOSTS` and `WHEEL` set to the paths of `spec.ssh.knownHosts` and `spec.ssh.package.wheel`, and `<port>` the host's SSH port:
+5. Compute the checkpoint's tree digest on one engine host. The digest module uses only the Python standard library, so the host's `python3` runs a copy of it from the workstation's Narwhal. With `KNOWN_HOSTS` set to the path of `spec.ssh.knownHosts`, and `<port>` the host's SSH port:
 
     ```bash
     K=(-o UserKnownHostsFile="$KNOWN_HOSTS" -o StrictHostKeyChecking=yes)
-    scp "${K[@]}" -P <port> "$WHEEL" deploy@<host-a>:/tmp/narwhal.whl
+    CHECKPOINT=$(python -c 'import narwhal.deployment.launch_engine.checkpoint as m; print(m.__file__)')
+    scp "${K[@]}" -P <port> "$CHECKPOINT" deploy@<host-a>:/tmp/narwhal-checkpoint.py
     ssh "${K[@]}" -p <port> deploy@<host-a> "echo '{\"model_dir\": \"$MODEL_DIR\"}' |
-      PYTHONPATH=/tmp/narwhal.whl python3 -m narwhal.deployment.launch_engine.checkpoint"
-    ssh "${K[@]}" -p <port> deploy@<host-a> rm /tmp/narwhal.whl
+      python3 -I /tmp/narwhal-checkpoint.py"
+    ssh "${K[@]}" -p <port> deploy@<host-a> rm /tmp/narwhal-checkpoint.py
     ```
 
     The options check the host's key against the known-hosts file that `narwhal deploy` uses, and refuse a host that is not in it. Leave out `-P` and `-p` for port 22, or when the destination is an SSH config alias that sets `Port`.
@@ -310,4 +311,4 @@ If authentication or the connection fails, check the username, credential, route
 
 Then run `narwhal deploy run` again. It repeats `access` for the hosts whose inputs changed, and resumes at the stage that failed.
 
-[Install Narwhal on the hosts](02-Install.md)
+[Pull the release images](02-Install.md)

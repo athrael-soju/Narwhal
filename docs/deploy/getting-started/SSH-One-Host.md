@@ -41,7 +41,7 @@ Each value `init` could not derive holds `CHANGE-ME`, with a `Set:` comment abov
 
 - `engines.image`: the engine image's ID, which `docker image inspect --format '{{.Id}}' <image>` prints on the host.
 - `engines.model.treeSha256`: the checkpoint's digest, as [Staging and identifying the checkpoint](../01-Discover.md#staging-and-identifying-the-checkpoint) shows.
-- `ssh.package`: the release's wheel and its dependency lock on the workstation, and the SHA-256 of each, as [Building the deployment package](../02-Install.md#building-the-deployment-package) describes.
+- `release.version` and `release.manifestSha256`: the Narwhal release whose images the hosts run, and the SHA-256 of its `narwhal-release-manifest.json`, as [The release manifest](../Kubernetes.md#the-release-manifest) describes.
 - `ssh.runDir`: an existing directory on the host for the engines' runs.
 - `slo.ttftS` and `slo.tpotS`: the SLO targets, as [Setting production SLOs](../../measure/02-Targets-and-Freeze.md#setting-production-slos) describes.
 

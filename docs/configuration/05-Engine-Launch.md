@@ -38,7 +38,7 @@ A fleet you write by hand can hold a single engine, with both [role floors](02-S
 
 Keep per-site fleet files private, as [Configuration provenance and publication](06-Fabric-and-Operations.md#configuration-provenance-and-publication) describes.
 
-Run the profiling, preflight and serving commands by hand in the [installed router-role shell](../deploy/02-Install.md#opening-installed-role-shells), whose role environment sets `NARWHAL_FLEET`, and pass `--fleet "$NARWHAL_FLEET"`.
+Run the profiling, preflight and serving commands by hand in the [router-role shell](../deploy/02-Install.md#opening-a-role-shell), whose role environment sets `NARWHAL_FLEET`, and pass `--fleet "$NARWHAL_FLEET"`.
 
 ## Engine launch records
 
@@ -67,9 +67,9 @@ Each launch record holds these allocation and transport fields:
 | `shared_device`        | Optional allocation that shares one GPU with other engines, with the fields of the fleet's [`shared_device`](01-Fleet-Schema.md#shared-device-allocation). It requires one CUDA GPU and TP size 1. |
 | `sources`              | Allocation, device, transfer and runtime definitions that produced the record. Discovery names the inspection file by its output folder and file name, such as `discovery/engine-1.json` in a `discover` attempt, so an unchanged fleet gets the same record in every run. `engine-launch.sources.json` gives the full path. |
 
-`narwhal deploy package` adds the record's `environment`, which sets the visible GPUs and `UCX_NET_DEVICES`. `narwhal deploy install` copies each engine's record into the host's deployment directory as `config/engine-launch.engine-<n>.json`.
+The `roles` stage adds the record's `environment`, which sets the visible GPUs and `UCX_NET_DEVICES`, and copies each engine's record into the host's deployment directory as `config/engine-launch.engine-<n>.json`.
 
-On a host with several engines whose `transfer.gpu_tls` is `cuda`, `package` lists each dedicated-GPU engine's own `gpu_ids` first in `CUDA_VISIBLE_DEVICES`, followed by the GPUs of the host's other such engines. The engine still runs on its `gpu_ids`; the extra GPUs let UCX move KV between colocated engines over CUDA IPC. A `shared_device` engine sees only its own GPU and is left out of the other engines' lists. An engine with `cuda_copy` sees only its own GPUs. Under the container backend, an engine with `cuda` that can see another engine's GPUs, or that sets `shared_device`, runs in the host PID namespace, because UCX CUDA IPC reaches a peer only from the same PID namespace.
+On a host with several engines whose `transfer.gpu_tls` is `cuda`, `images` lists each dedicated-GPU engine's own `gpu_ids` first in `CUDA_VISIBLE_DEVICES`, followed by the GPUs of the host's other such engines. The engine still runs on its `gpu_ids`; the extra GPUs let UCX move KV between colocated engines over CUDA IPC. A `shared_device` engine sees only its own GPU and is left out of the other engines' lists. An engine with `cuda_copy` sees only its own GPUs. Under the container backend, an engine with `cuda` that can see another engine's GPUs, or that sets `shared_device`, runs in the host PID namespace, because UCX CUDA IPC reaches a peer only from the same PID namespace.
 
 With `ucx_rdma`, the launcher sets `UCX_SHM_DEVICES=none` and the GPU transport is `cuda_copy` or `rocm_copy`, which leaves GPU IPC out of `UCX_TLS`. Engines on one host then send KV to each other over their HCAs.
 

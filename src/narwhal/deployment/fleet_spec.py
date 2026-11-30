@@ -177,13 +177,17 @@ MAPPING: tuple[Row, ...] = (
         "ssh",
     ),
     Row("NARWHAL_HAPROXY_IMAGE", "NARWHAL_HAPROXY_IMAGE", "spec.images.haproxy"),
-    Row("NARWHAL_WHEEL", "NARWHAL_WHEEL", "spec.ssh.package.wheel", "ssh"),
-    Row("NARWHAL_WHEEL_SHA256", "NARWHAL_WHEEL_SHA256", "spec.ssh.package.wheelSha256", "ssh"),
-    Row("NARWHAL_REQUIREMENTS", "NARWHAL_REQUIREMENTS", "spec.ssh.package.requirements", "ssh"),
+    Row("NARWHAL_RELEASE_VERSION", "NARWHAL_RELEASE_VERSION", "spec.release.version", "ssh"),
     Row(
-        "NARWHAL_REQUIREMENTS_SHA256",
-        "NARWHAL_REQUIREMENTS_SHA256",
-        "spec.ssh.package.requirementsSha256",
+        "NARWHAL_(WHEEL|REQUIREMENTS)(_SHA256)?",
+        "NARWHAL_WHEEL, NARWHAL_WHEEL_SHA256, NARWHAL_REQUIREMENTS, NARWHAL_REQUIREMENTS_SHA256",
+        "none: the hosts run the release's images, which spec.release pins",
+        "ssh",
+    ),
+    Row(
+        "NARWHAL_RELEASE_MANIFEST_SHA256",
+        "NARWHAL_RELEASE_MANIFEST_SHA256",
+        "spec.release.manifestSha256",
         "ssh",
     ),
     Row("NARWHAL_MODEL_DIR", "NARWHAL_MODEL_DIR", "spec.ssh.modelDir", "ssh"),
@@ -438,7 +442,7 @@ MAPPING: tuple[Row, ...] = (
     Row(
         "NARWHAL_DEPLOYMENT_REVISION",
         "NARWHAL_DEPLOYMENT_REVISION",
-        "none: package writes spec.ssh.package.wheelSha256 into each role environment",
+        "none: images writes spec.release.manifestSha256 into each role environment",
         "ssh",
     ),
     Row(
@@ -588,7 +592,12 @@ def check_document(document: Mapping[str, Any], *, target: str) -> list[str]:
     if isinstance(slo, dict) and ("ttftS" in slo) != ("tpotS" in slo):
         problems.append("set both spec.slo.ttftS and spec.slo.tpotS, or neither")
     if target == "ssh" and isinstance(spec, dict) and "ssh" not in spec:
-        problems.append("set spec.ssh: the hosts, the router and the release they install")
+        problems.append("set spec.ssh: the hosts and the router")
+    if target == "ssh" and isinstance(spec, dict) and "release" not in spec:
+        problems.append(
+            "set spec.release to the release whose manifest pins the images: SSH hosts run "
+            "every step from its narwhal-host image"
+        )
     if target == "ssh" and isinstance(spec, dict) and "reuseFrom" in spec:
         # A fleet UID names a controller's run directory; SSH hosts have none to name.
         problems.append(
@@ -793,14 +802,9 @@ def ssh_env(
         )
     _put(env, "NARWHAL_SSH_KNOWN_HOSTS", ssh, "knownHosts")
     _put(env, "NARWHAL_SSH_JUMP", ssh, "jump")
-    package = _block(ssh, "package")
-    for key, name in (
-        ("wheel", "NARWHAL_WHEEL"),
-        ("wheelSha256", "NARWHAL_WHEEL_SHA256"),
-        ("requirements", "NARWHAL_REQUIREMENTS"),
-        ("requirementsSha256", "NARWHAL_REQUIREMENTS_SHA256"),
-    ):
-        _put(env, name, package, key)
+    pinned = _block(raw_spec, "release")
+    _put(env, "NARWHAL_RELEASE_VERSION", pinned, "version")
+    _put(env, "NARWHAL_RELEASE_MANIFEST_SHA256", pinned, "manifestSha256")
     monitoring = _block(ssh, "monitoring")
     for key, name in (
         ("fleetName", "NARWHAL_FLEET_NAME"),
@@ -814,6 +818,13 @@ def ssh_env(
     if "haproxy" in _block(raw_spec, "images") or "standby" in ssh:
         images = {**release_manifest.image_defaults(release), **_block(spec, "images")}
         _put(env, "NARWHAL_HAPROXY_IMAGE", images, "haproxy")
+        # The images stage pulls every image a host runs from the release manifest.
+        if release is not None and images["haproxy"] != release.reference("haproxy"):
+            problems.append(
+                f"spec.images.haproxy is {images['haproxy']}, but release {release.version} "
+                f"pins HAProxy {release.reference('haproxy')}; SSH hosts run the release's "
+                "HAProxy, so remove spec.images.haproxy or pin the release that names it"
+            )
 
     # The engines' host paths and addresses.
     _put(env, "NARWHAL_MODEL_DIR", ssh, "modelDir")

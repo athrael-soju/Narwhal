@@ -7,7 +7,7 @@ metadata:
     "app.kubernetes.io/name": "narwhal"
     "app.kubernetes.io/part-of": "narwhal"
   annotations:
-    "narwhal.example.com/schema-sha256": "6d2ad24c6d4cb5dff2a8c3d8ae824c22b7c77fd8415582171a0d1b3fef2443ea"
+    "narwhal.example.com/schema-sha256": "634ef08b70ff508cb3fc1bff425f54cfa37879d37f6eeb6960bc365801589ffd"
 spec:
   group: "narwhal.example.com"
   names:
@@ -64,7 +64,7 @@ spec:
                   properties:
                     haproxy:
                       type: "string"
-                      description: "The HAProxy image of a router pair, by registry digest, or on SSH hosts by image ID. On Kubernetes the narwhal chart's images.haproxy by default; on SSH hosts the release manifest's, or this build's own pin without spec.release"
+                      description: "The HAProxy image of a router pair, by registry digest. On Kubernetes the narwhal chart's images.haproxy by default; SSH hosts run the release manifest's, which this field may only repeat"
                       maxLength: 512
                       pattern: "^(sha256:[0-9a-f]{64}|[^\\s@\\x00-\\x1f\\x7f-\\x9f]+@sha256:[0-9a-f]{64})$"
                     host:
@@ -1173,6 +1173,11 @@ spec:
                           description: "The fleet-inventory stage's limit"
                           minimum: 1
                           maximum: 604800
+                        images:
+                          type: "integer"
+                          description: "The images stage's limit"
+                          minimum: 1
+                          maximum: 604800
                         lease-check:
                           type: "integer"
                           description: "The lease-check stage's limit"
@@ -1188,9 +1193,9 @@ spec:
                           description: "The monitoring stage's limit"
                           minimum: 1
                           maximum: 604800
-                        package:
+                        roles:
                           type: "integer"
-                          description: "The package stage's limit"
+                          description: "The roles stage's limit"
                           minimum: 1
                           maximum: 604800
                         trial:
@@ -1326,37 +1331,6 @@ spec:
                           message: "a witness lease takes no path"
                         - rule: "!has(self.witnessHost) || (has(self.kind) ? self.kind == 'witness' : !has(self.path))"
                           message: "witnessHost needs a witness lease"
-                    package:
-                      type: "object"
-                      description: "The Narwhal release every host installs"
-                      properties:
-                        wheel:
-                          type: "string"
-                          description: "The release wheel"
-                          maxLength: 4096
-                          minLength: 1
-                          pattern: "^[^\\x00-\\x1f\\x7f-\\x9f]+$"
-                        wheelSha256:
-                          type: "string"
-                          description: "The wheel's SHA-256"
-                          maxLength: 64
-                          pattern: "^[0-9a-f]{64}$"
-                        requirements:
-                          type: "string"
-                          description: "The hash-checking lock of the wheel's dependencies"
-                          maxLength: 4096
-                          minLength: 1
-                          pattern: "^[^\\x00-\\x1f\\x7f-\\x9f]+$"
-                        requirementsSha256:
-                          type: "string"
-                          description: "The lock's SHA-256"
-                          maxLength: 64
-                          pattern: "^[0-9a-f]{64}$"
-                      required:
-                        - "wheel"
-                        - "wheelSha256"
-                        - "requirements"
-                        - "requirementsSha256"
                     modelDir:
                       type: "string"
                       description: "The checkpoint directory on each engine host, which the engine mounts read-only. Required unless every engine sets its own in spec.ssh.engines"
@@ -1456,7 +1430,6 @@ spec:
                     - "secretsFile"
                     - "hosts"
                     - "router"
-                    - "package"
                   x-kubernetes-validations:
                     - rule: "!has(self.standby) || has(self.loadBalancer)"
                       message: "a router pair needs spec.ssh.loadBalancer"

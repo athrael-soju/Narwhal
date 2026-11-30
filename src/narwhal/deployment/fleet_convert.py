@@ -154,15 +154,6 @@ def _ssh(env: Mapping[str, str]) -> Converted:
         ssh["lease"] = {"path": lease}
     if witness is not None:
         ssh.setdefault("lease", {})["witnessHost"] = witness
-    package: dict[str, Any] = {}
-    for key, name in (
-        ("wheel", "NARWHAL_WHEEL"),
-        ("wheelSha256", "NARWHAL_WHEEL_SHA256"),
-        ("requirements", "NARWHAL_REQUIREMENTS"),
-        ("requirementsSha256", "NARWHAL_REQUIREMENTS_SHA256"),
-    ):
-        _put(package, key, take(name))
-    _put(ssh, "package", package)
     for key, name in (("modelDir", "NARWHAL_MODEL_DIR"), ("runDir", "NARWHAL_RUN_DIR")):
         _put(ssh, key, take(name))
     engines_own = []
@@ -239,6 +230,10 @@ def _ssh(env: Mapping[str, str]) -> Converted:
     }
 
     spec: dict[str, Any] = {}
+    release: dict[str, Any] = {}
+    _put(release, "version", take("NARWHAL_RELEASE_VERSION"))
+    _put(release, "manifestSha256", take("NARWHAL_RELEASE_MANIFEST_SHA256"))
+    _put(spec, "release", release)
     if (image := take("NARWHAL_HAPROXY_IMAGE")) is not None:
         spec["images"] = {"haproxy": image}
     spec["engines"] = engines

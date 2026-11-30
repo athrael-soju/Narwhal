@@ -13,7 +13,7 @@ description: Start Prometheus and Grafana for a Narwhal router and verify every 
 - `curl`
 - network reachability from the router host to every engine metrics endpoint
 
-On a deployed fleet, `narwhal deploy run` starts the stack in its `monitoring` stage. To start it by hand, run `python -m narwhal.observability.stack.start.cli` in the [installed router-role shell](../deploy/02-Install.md#opening-installed-role-shells), from the deployment directory with `runs/deployment/.env.router` loaded and `.venv` active. In a repository checkout, `make observe` runs the same command. The pages below write `make observe` for either.
+On a deployed fleet, `narwhal deploy run` starts the stack in its `monitoring` stage. To start it by hand, run `python -m narwhal.observability.stack.start.cli` in the [router-role shell](../deploy/02-Install.md#opening-a-role-shell), which runs in the host image in the deployment directory with `runs/deployment/.env.router` loaded. In a repository checkout, `make observe` runs the same command. The pages below write `make observe` for either.
 
 ## Configuring the monitored deployment
 

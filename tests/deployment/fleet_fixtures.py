@@ -160,12 +160,6 @@ def ssh_section(*, full: bool = False) -> dict:
         "standby": {"host": "node-2", "url": "http://10.0.0.2:8000"},
         "loadBalancer": {"url": "http://10.0.0.1:8080"},
         "lease": {"path": "/srv/shared/narwhal-lease.json"},
-        "package": {
-            "wheel": "dist/narwhal_inference-1.2.3-py3-none-any.whl",
-            "wheelSha256": "b" * 64,
-            "requirements": "requirements.lock",
-            "requirementsSha256": "c" * 64,
-        },
         "modelDir": "/models/checkpoint",
         "runDir": "/srv/runs",
         "modelCache": "runs/models",

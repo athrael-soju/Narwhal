@@ -197,6 +197,10 @@ The run directory holds `fleet.yaml`, the downloads in `assets`, the instance fi
 
 Each stage attempt writes its command lines, logs and outputs to its own directory: `launch/stages/<stage>/attempt-<n>`, or `launch/stages/<stage>/engine-<n>/attempt-<n>` for a stage that runs once for each engine. Engine `n`'s launch directory is `engine-<n>` in its `engine-prepare` attempt directory, and on vLLM it also holds the engine's `cache-layout.json`. The profiles are in the `profile` attempt directory. When the engines share a GPU and the template's `profile` sets neighbour traffic, as the vLLM templates do, `profile` measures every role split from 1 prefill engine to one less than the engine count with [`--colocated`](Profile.md#shared-gpu-neighbour-traffic), and merges the splits when there are several. Otherwise, as with the SGLang template or engines on their own GPUs, it measures only the opening split. On SGLang, the [SGLang pair sweep](Profile.md#sglang-pairs) measures both roles of each engine.
 
+### Writing the run's files
+
+`package` is the first stage. It writes the router's `fleet.json` from the instance's, with the router state kept in the run, and for launched engines each engine's launch record, `engine-<n>.selected.json`, from `engine-launch.json`. A change to any instance file runs it again, and every stage after it.
+
 ### Verifying the fleet
 
 `verify` is the last stage. For launched engines, it records [KV evidence](Check.md#recording-and-verifying-kv-evidence) for every directed pair in `kv.json`, sends a routed `2 + 3` request that must return `5` and keeps the response in `completion.json`, saves the router and engine metrics, and checks the router's `/ready`. For llama.cpp engines, it checks `/ready` and sends one routed completion that must return text, kept in `routed.json`. The evidence stays in the stage's attempt directory. Its live check holds while the router it verified still runs and answers `/ready`, so a later `run` skips it; a restarted router runs it again. A failed `verify` is a failed gate: `run` exits 1 and the engines and router keep running.
@@ -219,7 +223,7 @@ A change reruns the stages its row lists, and a changed output file reruns its s
 
 | Stage | Runs | After | Gate section |
 | --- | --- | --- | --- |
-| `package` | Once per run |  | [Building the deployment package](../deploy/02-Install.md#building-the-deployment-package) |
+| `package` | Once per run |  | [Writing the run's files](../cli/Dev.md#writing-the-runs-files) |
 | `engine-prepare` | Once for each engine | `package` | [Preparing, checking, and starting each engine](../deploy/03-Validate-Engines.md#preparing-checking-and-starting-each-engine) |
 | `engine-check` | Once for each engine | `engine-prepare` | [Preparing, checking, and starting each engine](../deploy/03-Validate-Engines.md#preparing-checking-and-starting-each-engine) |
 | `engine-start` | Once per run | `engine-check` | [Preparing, checking, and starting each engine](../deploy/03-Validate-Engines.md#preparing-checking-and-starting-each-engine) |
@@ -251,7 +255,7 @@ For llama.cpp engines:
 
 | Stage | Runs | After | Gate section |
 | --- | --- | --- | --- |
-| `package` | Once per run |  | [Building the deployment package](../deploy/02-Install.md#building-the-deployment-package) |
+| `package` | Once per run |  | [Writing the run's files](../cli/Dev.md#writing-the-runs-files) |
 | `engine-start` | Once per run | `package` | [Preparing, checking, and starting each engine](../deploy/03-Validate-Engines.md#preparing-checking-and-starting-each-engine) |
 | `profile` | Once per run | `engine-start` | [Profiling idle engines](../deploy/06-Profile-and-Preflight.md#profiling-idle-engines) |
 | `router-start` | Once per run | `profile` | [Starting the router pair](../deploy/07-Serve-and-Measure.md#starting-the-router-pair) |

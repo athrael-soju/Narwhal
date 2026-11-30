@@ -2,10 +2,11 @@
 
 `run` runs the stages from host access to a ready router pair, and with `--trial` the capacity
 trial, each as the standalone command for its gate runs it, with the outputs in the stage's
-attempt directory under `--run`. Host steps run in the deployment directory that `install`
-made, under `runs/deploy/<run ID>/` with the same attempt path, and their evidence comes back
-to the attempt directory. Sidecars and the router run as transient systemd user units; engines
-run as the containers `narwhal-engine start` creates.
+attempt directory under `--run`. Host steps run from the release's `narwhal-host` image, which
+the `images` stage pulls and checks, in the deployment directory it fills, under
+`runs/deploy/<run ID>/` with the same attempt path, and their evidence comes back to the
+attempt directory. Sidecars, routers and the witness run in containers of that image under
+transient systemd user units; engines run as the containers `narwhal-engine start` creates.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ import contextlib
 import hashlib
 import json
 import math
+import posixpath
 import re
 import shlex
 import sys
@@ -21,12 +23,13 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urlsplit
 
 from narwhal import provenance
 from narwhal.engines.attestation import AttestationDocument, launch_digest
 
+from ..observability.restarts import UNIT_ENV
 from ..observability.stack.make_targets import FLEET_NAME, alertmanager_origin
 from ..observability.stack.start.services import parse_prometheus_listener
 from ..profiling.calibration import MIN_SAMPLES_PER_GROUP
@@ -40,10 +43,11 @@ from . import (
     deployment_status,
     discovery,
     fabric,
-    install,
+    images,
     lease_check,
     model_fetch,
     placeholders,
+    release_manifest,
     remote,
     router_settings,
     stages,
@@ -83,6 +87,7 @@ from .launch_engine.evidence import CheckFailed
 from .launch_engine.plan import API_KEY_ENV as ENGINE_KEY_ENV
 from .launch_engine.start import USED_RECORDS
 from .reconcile import reconcile
+from .remote import Container, ImageShell
 from .reuse import Read, host_fingerprint
 from .role_env import read_environment
 from .run_record import PASSED, key
@@ -126,12 +131,8 @@ CALIBRATION = (
     "NARWHAL_CALIBRATION_SAMPLES",
     "NARWHAL_CALIBRATION_OBSERVATION_TIMEOUT_S",
 )
-REVISION = (
-    "NARWHAL_WHEEL",
-    "NARWHAL_WHEEL_SHA256",
-    "NARWHAL_REQUIREMENTS",
-    "NARWHAL_REQUIREMENTS_SHA256",
-)
+# The release spec.release pins, whose manifest names every image the hosts run.
+RELEASE = ("NARWHAL_RELEASE_VERSION", "NARWHAL_RELEASE_MANIFEST_SHA256")
 ROUTER_INPUTS = (
     "NARWHAL_ROUTER_URL",
     "NARWHAL_STANDBY_ROUTER_URL",
@@ -495,11 +496,10 @@ def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> di
     known = Path(env.get("NARWHAL_SSH_KNOWN_HOSTS", ""))
     if not env.get("NARWHAL_SSH_KNOWN_HOSTS") or not known.is_file():
         problems.append("set NARWHAL_SSH_KNOWN_HOSTS to the known-hosts file with every host key")
-    for check in (install.wheel, install.requirements, fabric.inputs):
-        try:
-            check(env)
-        except ValueError as error:
-            problems.append(str(error))
+    try:
+        fabric.inputs(env)
+    except ValueError as error:
+        problems.append(str(error))
     for host in hosts:
         for role in host.roles:
             if not role.startswith("engine-"):
@@ -550,7 +550,7 @@ def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> di
         "jump": env.get("NARWHAL_SSH_JUMP", ""),
         "known_hosts_sha256": hashlib.sha256(known.read_bytes()).hexdigest(),
     }
-    # A role that moves between hosts changes the package.
+    # A role that moves between hosts changes the role files each host holds.
     destinations = {h.id: {"ssh": env[h.ssh_env], "roles": list(h.roles)} for h in hosts}
     discovered = {
         name: value
@@ -563,7 +563,7 @@ def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> di
         "destinations": Input.value(destinations, "the SSH destination variables"),
         "discovery": Input.value(discovered, source),
         "model": Input.value(model, source if model else "no NARWHAL_MODEL_SOURCE"),
-        "revision": Input.value(_values(env, REVISION), "the wheel and lock"),
+        "release": Input.value(_values(env, RELEASE), "spec.release"),
         # The router settings fleet-limits writes beside the targets; a fleet that sets none
         # adds nothing, so its digest stays the one the targets alone give.
         "slo": Input.value(_values(env, (*SLO, router_settings.ENV)), source),
@@ -593,7 +593,7 @@ def _claimed() -> dict[str, str]:
         ("deadline_margin", (MARGIN,)),
         ("profiling", PROFILE),
         ("calibration", CALIBRATION),
-        ("revision", REVISION),
+        ("release", RELEASE),
         ("router", ROUTER_INPUTS),
         ("monitoring", MONITORING),
         ("model", model_fetch.INPUTS),
@@ -692,9 +692,13 @@ class Deployment:
         *,
         dry: bool = False,
         trial: capacity.Snapshot | None = None,
+        release: release_manifest.Manifest | None = None,
     ) -> None:
         self.directory = directory
         self.env = dict(env)
+        # The release manifest spec.release pins, which the images stage pulls and checks the
+        # images of. Only `run` reads it; the other subcommands start no stage.
+        self.release = release
         # The snapshot of the `--trial` definition the trial stage runs.
         self.trial_snapshot = trial
         # A dry deployment's probes change nothing on a host: `plan`, and `status` while
@@ -710,8 +714,8 @@ class Deployment:
             "access": self.access,
             "model": self.model,
             "discover": self.discover,
-            "package": self.package,
-            "install": self.install,
+            "images": self.images,
+            "roles": self.roles,
             "engine-inspect": self.engine_inspect,
             "engine-prepare": self.engine_prepare,
             "engine-check": self.engine_check,
@@ -747,6 +751,7 @@ class Deployment:
             topology=Topology(self),
             probes={
                 "staged_model": self.model_staged,
+                "host_images": self._hosted(self.host_images_now),
                 "launch": self._hosted(self.launch_usable),
                 "engine_identity": self._hosted(self.engine_running),
                 "link": self.link_now,
@@ -832,31 +837,107 @@ class Deployment:
         }
         return topology.overlay(env, read_environment(config / "deployment.env"))
 
-    def _package(self, discovered: Path, packaged: Path) -> tuple[dict[str, str], dict, Path]:
-        env = self.stage_env(discovered)
-        package = packaged / "package"
-        hosts = load_hosts(Path(env["NARWHAL_HOSTS"]), env)
-        return env, install.load_run(package, hosts, env), package
+    def layout(
+        self, discovered: Path, rolled: Path, run_id: str
+    ) -> tuple[dict[str, str], str, Path]:
+        """The stage environment, the deployment directory on every host and the directory of
+        every host's role files, from passed `discover` and `roles` attempts."""
+        return self.stage_env(discovered), images.remote_dir(run_id), rolled / images.ROLES
 
-    def package_of(self, context: StageContext) -> tuple[dict[str, str], dict, Path]:
-        return self._package(context.outputs("discover"), context.outputs("package"))
+    def package_of(self, context: StageContext) -> tuple[dict[str, str], str, Path]:
+        """`layout` for a stage after `roles`. Every host's `roles` attempt writes every host's
+        role files from the same inputs, so the first host's stand for all."""
+        first = Topology(self).instances(HOST)[0]
+        return self.layout(
+            context.outputs("discover"), context.outputs("roles", first), context.run_id
+        )
 
-    def recorded_package(self) -> tuple[dict[str, str], dict, Path]:
-        return self._package(self.recorded("discover"), self.recorded("package"))
+    def recorded_package(self) -> tuple[dict[str, str], str, Path]:
+        first = Topology(self).instances(HOST)[0]
+        return self.layout(self.recorded("discover"), self.recorded("roles", first), self.run_id())
+
+    def _host_image(self, imaged: Path, host: Host) -> str:
+        found = _json(imaged / images.EVIDENCE)
+        return str(found["images"][release_manifest.HOST])
+
+    def container(
+        self,
+        imaged: Path,
+        remote_dir: str,
+        host: Host,
+        *,
+        gpus: str | None = None,
+        rdma: bool = False,
+        pid_host: bool = False,
+        writable: Sequence[str] = (),
+        passed: Sequence[str] = (),
+        staging: bool = False,
+    ) -> Container:
+        """How `host` runs a step in the host image its `images` attempt `imaged` found: with
+        the model and run directory of each of its engines at their paths, and the KV event
+        root on an engine host.
+
+        With `staging`, each model directory's parent is writable instead of the directory
+        read-only, so the `model` stage can rename a staged tree into place."""
+        paths: list[str] = []
+        extra = list(writable)
+        engines = [role for role in host.roles if role.startswith("engine-")]
+        for role in engines:
+            for field in ("MODEL_DIR", "RUN_DIR"):
+                path = discovery.value(self.env, _node(role), field)
+                if staging and field == "MODEL_DIR" and path:
+                    parent = posixpath.dirname(path.rstrip("/")) or "/"
+                    if parent not in extra:
+                        extra.append(parent)
+                elif path and path not in paths:
+                    paths.append(path)
+        return remote.Container(
+            self._host_image(imaged, host),
+            remote_dir,
+            tuple(paths),
+            tuple(extra),
+            events=bool(engines),
+            gpus=gpus,
+            rdma=rdma,
+            pid_host=pid_host,
+            passed=tuple(passed),
+        )
+
+    def container_of(self, context: StageContext, host: Host, **options: Any) -> Container:
+        """`container` for a stage after `images`."""
+        imaged = context.outputs("images", host.id)
+        return self.container(imaged, images.remote_dir(context.run_id), host, **options)
+
+    def live_container(self, host: Host, **options: Any) -> Container:
+        """`container` for a live check, from the recorded `images` attempt."""
+        imaged = self.recorded("images", host.id)
+        return self.container(imaged, images.remote_dir(self.run_id()), host, **options)
+
+    def image_ssh(
+        self, context: StageContext, env: Mapping[str, str] | None = None, **options: Any
+    ) -> ImageShell:
+        """An SSH runner of this stage whose scripts run in each host's host image."""
+        return remote.ImageShell(
+            self.ssh(context, env), lambda host: self.container_of(context, host, **options)
+        )
+
+    def live_image_ssh(self, **options: Any) -> ImageShell:
+        return remote.ImageShell(self.live_ssh(), lambda host: self.live_container(host, **options))
 
     def fabric_plan(
-        self, env: Mapping[str, str], manifest: dict, package: Path, groups: Path
+        self, env: Mapping[str, str], remote_dir: str, roles: Path, groups: Path
     ) -> fabric.Fabric:
-        cache = (str(package), _digest(groups))
+        cache = (str(roles), _digest(groups))
         if self._fabric is None or self._fabric[0] != cache:
             hosts = load_hosts(Path(env["NARWHAL_HOSTS"]), env)
-            self._fabric = (cache, fabric.load(hosts, manifest, package, env, groups))
+            found = fabric.load(hosts, {"remote_dir": remote_dir}, roles, env, groups)
+            self._fabric = (cache, found)
         return self._fabric[1]
 
     def recorded_fabric(self) -> fabric.Fabric:
-        env, manifest, package = self.recorded_package()
+        env, remote_dir, roles = self.recorded_package()
         groups = self.recorded("cache-groups") / cache_groups.EVIDENCE
-        return self.fabric_plan(env, manifest, package, groups)
+        return self.fabric_plan(env, remote_dir, roles, groups)
 
     @staticmethod
     def remote(context: StageContext) -> str:
@@ -894,26 +975,30 @@ class Deployment:
         workdir: bool = True,
         on_failure: str = "",
         env: Mapping[str, str] | None = None,
+        gpus: str | None = None,
+        pid_host: bool = False,
     ) -> str:
-        """Run one host step of this stage in a fresh host directory for its attempt."""
-        _, manifest, _ = self.package_of(context)
+        """Run one host step of this stage in the host image, in a fresh host directory for its
+        attempt."""
+        remote_dir = images.remote_dir(context.run_id)
         return remote.run(
             self.ssh(context, env),
             remote.Step(
                 host,
                 context.stage,
                 operation,
-                manifest["remote_dir"],
+                remote_dir,
                 role,
                 command,
                 self.remote(context) if workdir else None,
                 returns,
                 on_failure,
+                self.container_of(context, host, gpus=gpus, pid_host=pid_host),
             ),
             context.directory,
         )
 
-    # Stages up to the installed package.
+    # Stages up to the pulled images.
 
     def access(self, context: StageContext) -> None:
         host = self.host(context.instance)
@@ -949,7 +1034,22 @@ class Deployment:
             tree, manifest = model_fetch.fetch(
                 found, token, cache.resolve(), expected, announce=self.announce
             )
-        ssh = self.ssh(context)
+        login = self.ssh(context)
+        sources = [found.location] if found.kind == model_fetch.HOST else []
+        ssh = remote.ImageShell(
+            login,
+            lambda host: self.container_of(context, host, staging=True, writable=sources),
+        )
+        for host, directory in self.model_targets():
+            # The parent must exist before the container binds it, or a staged tree would land
+            # in the container and vanish with it.
+            parent = posixpath.dirname(directory.rstrip("/")) or "/"
+            login.run(
+                host,
+                context.stage,
+                "create the model directory's parent",
+                f"mkdir -p -- {shlex.quote(parent)}",
+            )
 
         def stage(target: tuple[Host, str]) -> str:
             host, directory = target
@@ -998,19 +1098,60 @@ class Deployment:
             "NARWHAL_LAUNCH_CONFIG": str(config / "engine-launch.local.json"),
         }
         out = (context.directory / "discovery").resolve()
-        discovery.discover(env, out)
+        discovery.discover(
+            env,
+            out,
+            lambda login: remote.ImageShell(
+                login, lambda host: self.container_of(context, host, gpus="auto")
+            ),
+        )
         return Outcome({"topology": topology.product(_json(out / "topology.json"))})
 
-    def package(self, context: StageContext) -> None:
+    def images(self, context: StageContext) -> Outcome:
+        """Pull and check the release images this host runs. Every later host step runs in
+        its host image, discovery's inspections included."""
+        if self.release is None:
+            raise ValueError(
+                "the images stage needs the release manifest spec.release pins; run with "
+                "--release-manifest FILE for a pre-release or air-gapped deploy"
+            )
+        host = self.host(context.instance)
+        ssh = self.ssh(context)
+        wanted = images.wanted(host, self.env, self.release)
+        output = ssh.run(host, context.stage, "pull the release images", images.pull_script(wanted))
+        platform, found = images.found_images(output)
+        images.check(host, platform, found, wanted)
+        pulled = {name: found[name] for name in sorted(wanted)}
+        _private(
+            context.directory / images.EVIDENCE,
+            {
+                "host": host.id,
+                "release": self.release.version,
+                "platform": platform,
+                "references": {name: wanted[name].reference for name in sorted(wanted)},
+                "images": pulled,
+            },
+        )
+        self.announce(
+            f"images: {host.id} holds {', '.join(pulled)} of release {self.release.version}"
+        )
+        return Outcome({"host_images": {"host": host.id, "images": pulled}})
+
+    def roles(self, context: StageContext) -> None:
+        """Write every host's role files from discovery's configuration, then copy this host's
+        into its deployment directory."""
         env = self.stage_env(context.outputs("discover"))
         hosts = load_hosts(Path(env["NARWHAL_HOSTS"]), env)
-        install.package(hosts, env, (context.directory / "package").resolve())
-
-    def install(self, context: StageContext) -> None:
-        env, manifest, package = self.package_of(context)
-        hosts = load_hosts(Path(env["NARWHAL_HOSTS"]), env)
         host = next(h for h in hosts if h.id == context.instance)
-        install.install([host], manifest, package, self.ssh(context, env))
+        roles = context.directory / images.ROLES
+        images.write_roles(hosts, env, roles, env[RELEASE[1]])
+        images.copy(
+            self.ssh(context, env),
+            host,
+            roles / host.id,
+            images.remote_dir(context.run_id),
+            images.helper_names(env),
+        )
 
     # Engine stages.
 
@@ -1025,7 +1166,15 @@ class Deployment:
             "inspect the engine host",
             f"narwhal-engine inspect-host --out {shlex.quote(work + '/inspection')}",
             returns={"inspection/": f"{work}/inspection"},
+            gpus=self._accelerators(context, role),
         )
+
+    def _accelerators(self, context: StageContext, role: str) -> str:
+        """The accelerators `role`'s inspection sees: `rocm` for an engine that selects GPUs
+        through ROCR_VISIBLE_DEVICES, else `cuda`."""
+        _, _, roles = self.package_of(context)
+        launch = _json(roles / self.owner(role).id / f"engine-launch.{role}.json")
+        return "rocm" if launch.get("gpu_visibility_env") == "ROCR_VISIBLE_DEVICES" else "cuda"
 
     def _release_role(self, context: StageContext, role: str) -> None:
         """Stop this run's sidecar and engine of `role`, which hold the ports inspection checks.
@@ -1142,7 +1291,7 @@ class Deployment:
             host,
             context.stage,
             "read the launch directory's container",
-            f"cd {shlex.quote(self.package_of(context)[1]['remote_dir'])} && "
+            f"cd {shlex.quote(images.remote_dir(context.run_id))} && "
             f'printf "container %s\\n" "$(cat {launch}/container.id 2> /dev/null)" && '
             f"for name in {names}; do test -e {launch}/$name && echo used $name; done; true",
         )
@@ -1237,15 +1386,16 @@ class Deployment:
         return Outcome({"cache_geometry": cache_groups.geometry_digest(layout)})
 
     def transfer_measure(self, context: StageContext) -> Outcome:
-        env, manifest, package = self.package_of(context)
+        env, remote_dir, package = self.package_of(context)
         hosts = load_hosts(Path(env["NARWHAL_HOSTS"]), env)
-        engines, peers, prompt = fabric.measure_handoffs(hosts, manifest, package, env)
+        location = {"remote_dir": remote_dir}
+        engines, peers, prompt = fabric.measure_handoffs(hosts, location, package, env)
         role = context.instance
         digest = fabric.measure_transfer(
             engines[role],
             engines[peers[role]],
-            self.ssh(context, env),
-            manifest["remote_dir"],
+            cast(SSH, self.image_ssh(context, env)),
+            remote_dir,
             prompt,
             context.directory / "transfer",
         )
@@ -1267,14 +1417,15 @@ class Deployment:
         )
 
     def _fabric_of(self, context: StageContext) -> tuple[fabric.Fabric, dict[str, str]]:
-        env, manifest, package = self.package_of(context)
+        env, remote_dir, package = self.package_of(context)
         groups = context.outputs("cache-groups") / cache_groups.EVIDENCE
-        return self.fabric_plan(env, manifest, package, groups), env
+        return self.fabric_plan(env, remote_dir, package, groups), env
 
     def fabric_budget(self, context: StageContext) -> None:
         plan, env = self._fabric_of(context)
         group = next(group for group in plan.groups if group.name == context.instance)
-        fabric.group_budget(plan, self.ssh(context, env), group, context.directory / "budget")
+        shell = self.image_ssh(context, env)
+        fabric.group_budget(plan, cast(SSH, shell), group, context.directory / "budget")
 
     def fabric_edge(self, context: StageContext) -> Outcome:
         plan, env = self._fabric_of(context)
@@ -1287,8 +1438,10 @@ class Deployment:
         if context.previous is not None:
             earlier = self.directory / context.previous["directory"] / "edge"
             retained = earlier if earlier.is_dir() else None
+        # The samples run their tools in the host image, with the hosts' verbs devices.
+        shell = self.image_ssh(context, env, rdma=True)
         results = fabric.qualify_edge(
-            plan, self.ssh(context, env), edge, budgets, context.directory / "edge", retained
+            plan, cast(SSH, shell), edge, budgets, context.directory / "edge", retained
         )
         # The routers export each edge's measured bandwidth against its budget from these.
         _private(context.directory / deployment_status.EDGE_RESULTS, results)
@@ -1298,7 +1451,7 @@ class Deployment:
 
     def fleet_inventory(self, context: StageContext) -> None:
         """Check that the router's fleet names every engine and resolves each of its URLs."""
-        env, manifest, package = self.package_of(context)
+        env, remote_dir, package = self.package_of(context)
         host = self.host(context.instance)
         fleet_path = package / host.id / "fleet.local.json"
         fleet = _json(fleet_path)
@@ -1324,14 +1477,14 @@ class Deployment:
                 host,
                 context.stage,
                 "read the installed fleet",
-                f"cd {shlex.quote(manifest['remote_dir'])} && sha256sum runs/deployment/fleet.json",
+                f"cd {shlex.quote(remote_dir)} && sha256sum runs/deployment/fleet.json",
             )
             .split()[0]
         )
         if installed != _digest(fleet_path):
             problems.append(
-                "runs/deployment/fleet.json on the router host differs from the package's; "
-                "restore it or package a new run"
+                "runs/deployment/fleet.json on the router host differs from the one the images "
+                "stage copied; restore it, or run images again"
             )
         if problems:
             raise ValueError("; ".join(problems))
@@ -1430,18 +1583,28 @@ class Deployment:
         its replacement starts: for the witness, well inside a lease holder's deadline.
         `stop_timeout_s` is the unit's stop timeout.
         """
-        env, manifest, _ = self.package_of(context)
+        env, remote_dir, _ = self.package_of(context)
         ssh = self.ssh(context, env)
         units = self.supervisor(ssh, host, context.stage, context.run_id)
         self._systemd_ready(units, host)
-        root = f"{self.home(ssh, host, context.stage)}/{manifest['remote_dir']}"
+        home = self.home(ssh, host, context.stage)
+        root = f"{home}/{remote_dir}"
         work = f"{root}/{self.remote(context)}"
         ssh.run(
             host, context.stage, "create the attempt directory", f"mkdir -p {shlex.quote(work)}"
         )
+        # The unit runs `argv` in a container of the host image, which takes the unit's
+        # environment by name; the container's name is the unit's.
+        container = self.container_of(context, host, passed=(*sorted(environment), UNIT_ENV))
+        command = remote.unit_argv(
+            container,
+            units.unit(name).removesuffix(".service"),
+            tuple(part.replace("{root}", root) for part in argv),
+            home,
+        )
         spec = supervision.ProcessSpec(
             name,
-            tuple(part.replace("{root}", root) for part in argv),
+            command,
             Path(root),
             Path(f"{work}/{name}.log"),
             dict(environment),
@@ -1463,8 +1626,9 @@ class Deployment:
                 with contextlib.suppress(supervision.SupervisionError):
                     units.release(identity)
         try:
+            shell = self.image_ssh(context, env)
             for url, seconds in checks:
-                self._wait(ssh, host, context.stage, url, seconds, manifest["remote_dir"])
+                self._wait(shell, host, context.stage, url, seconds, remote_dir)
         except BaseException as error:
             with contextlib.suppress(supervision.SupervisionError, OSError, ValueError):
                 units.stop(unit)
@@ -1491,9 +1655,11 @@ class Deployment:
         return str(lease.get("holder") or "").split(":", 1)[0] == host.id
 
     @staticmethod
-    def _wait(ssh: SSH, host: Host, stage: str, url: str, seconds: int, remote_dir: str) -> None:
+    def _wait(
+        shell: ImageShell, host: Host, stage: str, url: str, seconds: int, remote_dir: str
+    ) -> None:
         """Wait on `host` for `url` to answer HTTP 200."""
-        ssh.run(host, stage, f"wait for {url}", _host_http(remote_dir, "wait", url, str(seconds)))
+        shell.run(host, stage, f"wait for {url}", _host_http(remote_dir, "wait", url, str(seconds)))
 
     def sidecar_start(self, context: StageContext) -> Outcome:
         role = context.instance
@@ -1509,7 +1675,7 @@ class Deployment:
             host,
             f"sidecar-{_node(role)}",
             (
-                "{root}/.venv/bin/python",
+                "python",
                 "-m",
                 "narwhal.deployment.attestation_contract.cli",
                 "serve",
@@ -1553,7 +1719,7 @@ class Deployment:
         upload: Mapping[str, Path] | None = None,
         host_id: str | None = None,
     ) -> None:
-        env, manifest, _ = self.package_of(context)
+        env, remote_dir, _ = self.package_of(context)
         host = self.host(host_id or context.instance)
         work = self.remote(context)
         ssh = self.ssh(context, env)
@@ -1561,12 +1727,10 @@ class Deployment:
             host,
             context.stage,
             "create the attempt directory",
-            f"cd {shlex.quote(manifest['remote_dir'])} && mkdir -p {shlex.quote(work)}",
+            f"cd {shlex.quote(remote_dir)} && mkdir -p {shlex.quote(work)}",
         )
         for name, source in (upload or {}).items():
-            remote.upload(
-                ssh, host, context.stage, source, f"{manifest['remote_dir']}/{work}/{name}"
-            )
+            remote.upload(ssh, host, context.stage, source, f"{remote_dir}/{work}/{name}")
         self.step(
             context,
             host,
@@ -1657,7 +1821,7 @@ class Deployment:
     def fleet_limits(self, context: StageContext) -> None:
         """Write the SLO targets, deadline and calibration into every router's fleet file."""
         values = settings(self.env)
-        env, manifest, _ = self.package_of(context)
+        env, remote_dir, _ = self.package_of(context)
         routers = Topology(self).instances(ROUTER)
         profiled = context.outputs("profile") / "host"
         calibrated = context.outputs("calibrate") / "host"
@@ -1695,7 +1859,7 @@ class Deployment:
                     host,
                     context.stage,
                     context.directory / name,
-                    f"{manifest['remote_dir']}/{work}/{name}",
+                    f"{remote_dir}/{work}/{name}",
                 )
         self.announce(
             f"fleet-limits: first-token deadline {engine['first_token_timeout_s']}s from the "
@@ -1733,22 +1897,24 @@ class Deployment:
         """
         lease = pair(self.env).lease_path
         directory = lease.rsplit("/", 1)[0] or "/"
-        env, manifest, _ = self.package_of(context)
-        ssh = self.ssh(context, env)
+        env, remote_dir, _ = self.package_of(context)
+        # The lease code runs in the host image, with the lease directory at its path.
+        ssh = self.image_ssh(context, env, writable=(directory,))
         primary = self.host(self.primary())
         standby = self.owner("standby-router")
         probe = f"{directory}/.narwhal-lease-check-{context.run_id}-{context.attempt}.json"
         quoted = shlex.quote(probe)
-        cli = ".venv/bin/python -m narwhal.deployment.lease_check"
+        cli = LEASE_CHECK
         work = self.remote(context)
         evidence: dict[str, Any] = {"lease_path": lease, "probe": probe, "steps": []}
 
-        def run(host: Host, operation: str, command: str) -> str:
-            output = ssh.run(
+        def run(host: Host, operation: str, command: str, *, on_host: bool = False) -> str:
+            runner = ssh.ssh if on_host else ssh
+            output = runner.run(
                 host,
                 context.stage,
                 operation,
-                f"cd {shlex.quote(manifest['remote_dir'])} && {command}",
+                f"cd {shlex.quote(remote_dir)} && {command}",
             )
             evidence["steps"].append({"host": host.id, "operation": operation, "output": output})
             return output
@@ -1794,13 +1960,19 @@ class Deployment:
                 "the standby's host claimed a lease the primary's host holds",
             )
             marker = shlex.quote(f"{work}/lock-held")
+            # The hold runs in a container of its own, which outlives this session, and the
+            # host waits in the deployment directory for the marker it writes there.
+            hold = remote.in_image(
+                ssh.containers(primary),
+                f"cd {shlex.quote(remote_dir)} && {cli} hold {quoted} 4 {marker}",
+            )
             run(
                 primary,
                 "hold the lease lock",
-                # Only the hold runs in the background; the wait runs in the remote directory.
-                f"mkdir -p {shlex.quote(work)} && {{ nohup {cli} hold {quoted} 4 {marker} "
+                f"mkdir -p {shlex.quote(work)} && {{ nohup sh -c {shlex.quote(hold)} "
                 f"> /dev/null 2>&1 < /dev/null & }} && for _ in $(seq 100); do "
                 f"test -e {marker} && break; sleep 0.1; done && test -e {marker}",
+                on_host=True,
             )
             expect(
                 standby,
@@ -1849,10 +2021,15 @@ class Deployment:
                     "storage there on both hosts, as in "
                     + recovery_url("deploy/07-Serve-and-Measure.md#checking-the-shared-lease-path")
                 )
-            self._check_skew(context, ssh, manifest["remote_dir"], (primary, standby), evidence)
+            self._check_skew(context, ssh, remote_dir, (primary, standby), evidence)
         finally:
             with contextlib.suppress(RemoteError, RemoteTimeout, OSError):
-                run(primary, "remove the probe lease", f"rm -f {quoted} {quoted}.lock")
+                run(
+                    primary,
+                    "remove the probe lease",
+                    f"rm -f {quoted} {quoted}.lock",
+                    on_host=True,
+                )
         _private(context.directory / "lease-check.json", evidence)
 
     def witness_start(self, context: StageContext) -> Outcome:
@@ -1860,11 +2037,11 @@ class Deployment:
         hosts read the lease through it with the control token."""
         routers = pair(self.env)
         host = self.owner("witness")
-        env, manifest, package = self.package_of(context)
-        ssh = self.ssh(context, env)
+        env, remote_dir, package = self.package_of(context)
+        ssh = self.image_ssh(context, env)
         address = urlsplit(routers.witness_url)
         argv = [
-            "{root}/.venv/bin/narwhal-witness",
+            "narwhal-witness",
             "--state",
             "{root}/" + WITNESS_STATE,
             "--host",
@@ -1883,7 +2060,7 @@ class Deployment:
         evidence: dict[str, Any] = {"witness_url": routers.witness_url, "reads": {}}
         for role in ROUTER_ROLES:
             reader = self.owner(role)
-            script = _host_http(manifest["remote_dir"], "witness", routers.witness_url, role=role)
+            script = _host_http(remote_dir, "witness", routers.witness_url, role=role)
             try:
                 read = ssh.run(reader, context.stage, "read the witness lease", script)
             except RemoteError as error:
@@ -1907,7 +2084,7 @@ class Deployment:
     def _check_skew(
         self,
         context: StageContext,
-        ssh: SSH,
+        ssh: ImageShell,
         remote_dir: str,
         hosts: Sequence[Host],
         evidence: dict[str, Any],
@@ -1917,8 +2094,7 @@ class Deployment:
         A lease's expiry is a wall-clock time that the other host compares with its own clock,
         so skew beyond the routers' --lease-safety-margin lets the standby claim a live lease.
         """
-        cli = ".venv/bin/python -m narwhal.deployment.lease_check"
-        script = f"cd {shlex.quote(remote_dir)} && {cli} clock"
+        script = f"cd {shlex.quote(remote_dir)} && {LEASE_CHECK} clock"
         readings = [
             ssh.clock_offset(host, context.stage, "read the host clock", script, CLOCK_SAMPLES)
             for host in hosts
@@ -1956,7 +2132,7 @@ class Deployment:
         host = self.host(context.instance)
         primary = self.router_role(host.id) == "router"
         url = self.router_url(host.id)
-        env, manifest, package = self.package_of(context)
+        env, remote_dir, package = self.package_of(context)
         ssh = self.ssh(context, env)
         units = self.supervisor(ssh, host, context.stage, context.run_id)
         if not paired(self.env):
@@ -1966,7 +2142,7 @@ class Deployment:
         if routers.lease == discovery.WITNESS_LEASE:
             lease_options = ["--lease-url", routers.witness_url]
         else:
-            witness = self._check_mount(context, ssh, host, manifest["remote_dir"], routers)
+            witness = self._check_mount(context, ssh, host, remote_dir, routers)
             lease_options = ["--lease-path", routers.lease_path, "--lease-witness", witness]
         fleet = context.outputs("fleet-limits") / "fleet.json"
         engines = {role: context.product("engine_identity", role) for role in self.engines()}
@@ -1979,9 +2155,9 @@ class Deployment:
         if previous is not None and previous["status"] == PASSED:
             kept = self._readmit(context, host, units, previous, state, url)
             if kept is not None:
-                self._measure(context, host, env, manifest["remote_dir"], (url, peer), values)
+                self._measure(context, host, env, remote_dir, (url, peer), values)
                 return kept
-        lease = self._lease_state(context, ssh, host, manifest["remote_dir"], routers)
+        lease = self._lease_state(context, ssh, host, remote_dir, routers)
         # The live holder may be this host's router from an earlier attempt, such as one that
         # claimed the lease and then failed its overhead check. Its replacement would shadow
         # it and take its place, so no router would hold the lease. Stop it first; its lease
@@ -1994,7 +2170,7 @@ class Deployment:
                 "stopped it so its lease can age out"
             )
             stopped_own = True
-            lease = self._lease_state(context, ssh, host, manifest["remote_dir"], routers)
+            lease = self._lease_state(context, ssh, host, remote_dir, routers)
         if primary and (hold := float(lease.get("hold_s") or 0)) > 0:
             # A witness that started without its state grants no lease yet, so a primary
             # started now would start as the standby.
@@ -2003,7 +2179,7 @@ class Deployment:
                 f"without its state; {host.id}'s router starts then"
             )
             _pause(hold)
-            lease = self._lease_state(context, ssh, host, manifest["remote_dir"], routers)
+            lease = self._lease_state(context, ssh, host, remote_dir, routers)
         for _ in range(3):
             if not primary or lease.get("holder") is None:
                 break
@@ -2021,10 +2197,10 @@ class Deployment:
                 f"take it over; {host.id}'s router starts in {wait:.0f}s"
             )
             _pause(wait)
-            lease = self._lease_state(context, ssh, host, manifest["remote_dir"], routers)
+            lease = self._lease_state(context, ssh, host, remote_dir, routers)
         address = urlsplit(url)
         argv = [
-            "{root}/.venv/bin/narwhal-serve",
+            "narwhal-serve",
             "--fleet",
             "{root}/" + self._limits(context),
             "--host",
@@ -2057,7 +2233,7 @@ class Deployment:
             context.directory / "router.json",
             {**state, "url": url, "lease": lease, "journal": journal},
         )
-        self._measure(context, host, env, manifest["remote_dir"], (url, peer), values)
+        self._measure(context, host, env, remote_dir, (url, peer), values)
         identity = {"host": host.id, **unit.record()}
         return Outcome({"router_identity": identity}, ({"name": "router", **identity},))
 
@@ -2110,7 +2286,7 @@ class Deployment:
         url: str,
     ) -> Outcome:
         """Start a fleet's only router, with no lease and no standby, and measure it."""
-        env, manifest, package = self.package_of(context)
+        env, remote_dir, package = self.package_of(context)
         fleet = context.outputs("fleet-limits") / "fleet.json"
         engines = {role: context.product("engine_identity", role) for role in self.engines()}
         state = {"fleet_sha256": _digest(fleet), "engines": engines, "settings": {"url": url}}
@@ -2118,11 +2294,11 @@ class Deployment:
         if previous is not None and previous["status"] == PASSED:
             kept = self._readmit(context, host, units, previous, state, url)
             if kept is not None:
-                self._measure(context, host, env, manifest["remote_dir"], (url,), values)
+                self._measure(context, host, env, remote_dir, (url,), values)
                 return kept
         address = urlsplit(url)
         argv = [
-            "{root}/.venv/bin/narwhal-serve",
+            "narwhal-serve",
             "--fleet",
             "{root}/" + self._limits(context),
             "--host",
@@ -2150,7 +2326,7 @@ class Deployment:
             context.directory / "router.json",
             {**state, "url": url, "lease": None, "journal": journal},
         )
-        self._measure(context, host, env, manifest["remote_dir"], (url,), values)
+        self._measure(context, host, env, remote_dir, (url,), values)
         identity = {"host": host.id, **unit.record()}
         return Outcome({"router_identity": identity}, ({"name": "router", **identity},))
 
@@ -2166,9 +2342,12 @@ class Deployment:
         directory = routers.lease_path.rsplit("/", 1)[0]
         witness = f"{directory}/{WITNESS_NAME}"
         checked = _json(context.outputs("lease-check") / "lease-check.json")
-        cli = ".venv/bin/python -m narwhal.deployment.lease_check"
+        cli = LEASE_CHECK
         quoted = shlex.quote(directory)
-        present, _, mounted = ssh.run(
+        shell = remote.ImageShell(
+            ssh, lambda host: self.container_of(context, host, writable=(directory,))
+        )
+        present, _, mounted = shell.run(
             host,
             context.stage,
             "check the lease mount",
@@ -2203,16 +2382,21 @@ class Deployment:
         self, context: StageContext, ssh: SSH, host: Host, remote_dir: str, routers: Pair
     ) -> dict[str, Any]:
         """The lease's holder and expiry as this host reads them, recorded before a start."""
+        writable: tuple[str, ...] = ()
         if routers.lease == discovery.WITNESS_LEASE:
             script = _host_http(
                 remote_dir, "witness", routers.witness_url, role=self.router_role(host.id)
             )
         else:
-            cli = ".venv/bin/python -m narwhal.deployment.lease_check"
+            writable = (routers.lease_path.rsplit("/", 1)[0] or "/",)
             script = (
-                f"cd {shlex.quote(remote_dir)} && {cli} state {shlex.quote(routers.lease_path)}"
+                f"cd {shlex.quote(remote_dir)} && {LEASE_CHECK} state "
+                f"{shlex.quote(routers.lease_path)}"
             )
-        state = json.loads(ssh.run(host, context.stage, "read the pair's lease", script))
+        shell = remote.ImageShell(
+            ssh, lambda host: self.container_of(context, host, writable=writable)
+        )
+        state = json.loads(shell.run(host, context.stage, "read the pair's lease", script))
         live = state.get("holder") is not None and state["expires_at"] > state["now"]
         holder = state.get("holder") or "no router"
         self.announce(
@@ -2232,7 +2416,7 @@ class Deployment:
     ) -> None:
         """Wait for a router of the pair to control the fleet, then check it and measure its
         overhead."""
-        ssh = self.ssh(context, env)
+        ssh = self.image_ssh(context, env)
         deadline = time.monotonic() + READY_SECONDS
         controlling = None
         while controlling is None:
@@ -2287,7 +2471,7 @@ class Deployment:
             str(OVERHEAD_WARMUP),
         )
         # A failure names the measured overhead; the log holds the measurement.
-        ssh = SSH(env, context.directory / "logs")
+        ssh = self.image_ssh(context, env)
         output = ssh.run(host, context.stage, "measure the router overhead", script)
         remote.write(context.directory, remote.files(output))
         measured = _json(context.directory / "overhead.json")
@@ -2340,13 +2524,13 @@ class Deployment:
             for role, engine in state["engines"].items()
             if before["engines"].get(role) != engine
         )
-        env, manifest, _ = self.package_of(context)
-        ssh = self.ssh(context, env)
+        env, remote_dir, _ = self.package_of(context)
+        ssh = self.image_ssh(context, env)
         controls = ssh.run(
             host,
             context.stage,
             "ask whether the router controls the fleet",
-            _host_http(manifest["remote_dir"], "status", url + "/narwhal/targets"),
+            _host_http(remote_dir, "status", url + "/narwhal/targets"),
         )
         if controls == "200":
             iids = [f"n{_node(role)}" for role in restarted]
@@ -2361,7 +2545,7 @@ class Deployment:
                 context.stage,
                 "readmit restarted engines",
                 _host_http(
-                    manifest["remote_dir"],
+                    remote_dir,
                     "readmit",
                     url,
                     str(READMIT_SECONDS),
@@ -2398,16 +2582,14 @@ class Deployment:
         args = ["responses", url] + (["--completion", body] if completion else [])
         args += ["--serving"] if serving else []
         script = _host_http(remote_dir, *args)
-        output = SSH(env, context.directory / "logs").run(
-            host, context.stage, "check the router", script
-        )
+        output = self.image_ssh(context, env).run(host, context.stage, "check the router", script)
         remote.write(context.directory / "router", remote.files(output))
 
     def load_balancer(self, context: StageContext) -> Outcome:
         """Start HAProxy from `deploy/ha/haproxy.cfg` in front of the pair, and wait for it."""
         routers = pair(self.env)
         host = self.owner("load-balancer")
-        env, manifest, _ = self.package_of(context)
+        env, remote_dir, _ = self.package_of(context)
         ssh = self.ssh(context, env)
         config = balancer.render(
             balancer.shipped(),
@@ -2419,7 +2601,7 @@ class Deployment:
         )
         write_private(context.directory / "haproxy.cfg", config.encode())
         work = self.remote(context)
-        root = manifest["remote_dir"]
+        root = remote_dir
         ssh.run(
             host,
             context.stage,
@@ -2429,9 +2611,10 @@ class Deployment:
         source = context.directory / "haproxy.cfg"
         remote.upload(ssh, host, context.stage, source, f"{root}/{work}/haproxy.cfg")
         name = f"narwhal-{context.run_id}-load-balancer"
-        image = shlex.quote(routers.haproxy_image)
+        # The HAProxy the images stage checked against the release manifest, by its ID.
+        image = shlex.quote(images.recorded(context.outputs("images", host.id), "haproxy"))
         mount = f'"$PWD"/{shlex.quote(work)}/haproxy.cfg:{balancer.CONTAINER_CONFIG}:ro'
-        options = f'--user "$(id -u):$(id -g)" --network host -v {mount}'
+        options = f'--pull never --user "$(id -u):$(id -g)" --network host -v {mount}'
         # The container's name carries the run ID, so a container of that name is this run's
         # earlier load balancer, which the new one replaces.
         output = self.step(
@@ -2462,7 +2645,9 @@ class Deployment:
         identity = {"host": host.id, "container_id": container, "started_at": started}
         try:
             ready = routers.balancer_url + "/ready"
-            self._wait(ssh, host, context.stage, ready, READY_SECONDS, root)
+            self._wait(
+                self.image_ssh(context, env), host, context.stage, ready, READY_SECONDS, root
+            )
         except RemoteError:
             ssh.run(host, context.stage, "remove HAProxy", f"docker rm --force {name} > /dev/null")
             raise
@@ -2472,13 +2657,13 @@ class Deployment:
         )
 
     def monitoring(self, context: StageContext) -> Outcome:
-        """Start Prometheus and Grafana on the primary router's host, from the installed wheel."""
+        """Start Prometheus and Grafana on the primary router's host, from the host image."""
         from ..observability.stack.start.stack import PROJECT_LABEL, project_name
 
         values = settings(self.env)
         host = self.host(self.primary())
         args = [
-            ".venv/bin/python",
+            "python",
             "-m",
             "narwhal.observability.stack.start.cli",
             "--router-url",
@@ -2509,6 +2694,9 @@ class Deployment:
             "start the monitoring stack",
             (f"env {listeners} " if listeners else "") + shlex.join(args),
             workdir=False,
+            # The listener checks name the process that holds a port, which needs the host's
+            # process IDs.
+            pid_host=True,
         )
         for line in output.splitlines():
             self.announce(f"monitoring: {line}")
@@ -2834,7 +3022,7 @@ class Deployment:
 
     def _journal(self, context: StageContext, run_id: str) -> list[dict[str, Any]]:
         """The journal rows of every router whose client request ID carries `run_id`."""
-        env, manifest, _ = self.package_of(context)
+        env, remote_dir, _ = self.package_of(context)
         ssh = self.ssh(context, env)
         rows = []
         for router in Topology(self).instances(ROUTER):
@@ -2848,7 +3036,7 @@ class Deployment:
                 self.host(router),
                 context.stage,
                 "read the router journal",
-                f"cd {shlex.quote(manifest['remote_dir'])} && "
+                f"cd {shlex.quote(remote_dir)} && "
                 f"{{ grep -F -- {shlex.quote(run_id)} {shlex.quote(journal)} || test $? -eq 1; }}",
             )
             rows += [json.loads(line) for line in output.splitlines() if line.strip()]
@@ -2881,6 +3069,19 @@ class Deployment:
                     return None
         return recorded
 
+    def host_images_now(self, instance: str, recorded: Any) -> Any:
+        """A host's release images hold while the host still has each recorded image ID."""
+        ids = " ".join(shlex.quote(image) for image in recorded["images"].values())
+        output = self.live_ssh().run(
+            self.host(recorded["host"]),
+            "images",
+            "read the release images",
+            f"for id in {ids}; do docker image inspect --format '{{{{.Id}}}}' \"$id\" "
+            "2> /dev/null || echo missing; done",
+        )
+        found = output.split()
+        return recorded if found == list(recorded["images"].values()) else None
+
     def launch_usable(self, instance: str, recorded: Any) -> Any:
         """A launch directory holds until the recorded engine it started stops or starts
         again. A start that the run never recorded leaves it usable: `engine-start` takes that
@@ -2888,8 +3089,8 @@ class Deployment:
         from . import run_record
 
         launch = shlex.quote(recorded["directory"])
-        _, manifest, _ = self.recorded_package()
-        script = f"""cd {shlex.quote(manifest["remote_dir"])}
+        _, remote_dir, _ = self.recorded_package()
+        script = f"""cd {shlex.quote(remote_dir)}
 test -f {launch}/launch.json || {{ echo missing; exit 0; }}
 sha256sum {launch}/launch.json | cut -d' ' -f1
 test -e {launch}/container.id || {{ echo unstarted; exit 0; }}
@@ -2934,7 +3135,7 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
         edge = next(edge for edge in plan.edges() if edge.name == instance)
         return {
             observation.sample.name: observation.fingerprint
-            for observation in fabric.observe(plan, self.live_ssh(), edge)
+            for observation in fabric.observe(plan, cast(SSH, self.live_image_ssh(rdma=True)), edge)
         }
 
     def _confirmed(
@@ -2968,16 +3169,17 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
 
     def sidecar_running(self, instance: str, recorded: Any) -> Any:
         """The sidecar's unit, after `verify` passes again for a unit systemd restarted."""
-        _, manifest, _ = self.recorded_package()
+        _, remote_dir, _ = self.recorded_package()
         entry = self._recorded_entry("engine-prepare", instance)
         launch = shlex.quote(entry["products"]["launch"]["directory"])
 
         def verify(ssh: SSH, host: Host) -> None:
-            ssh.run(
+            shell = remote.ImageShell(ssh, self.live_container)
+            shell.run(
                 host,
                 "sidecar-verify",
                 f"verify the restarted {instance} sidecar",
-                remote.prelude(manifest["remote_dir"], instance)
+                remote.prelude(remote_dir, instance)
                 + f"python -m narwhal.deployment.attestation_contract.cli verify --run {launch}",
             )
 
@@ -2986,29 +3188,34 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
     def router_running(self, instance: str, recorded: Any) -> Any:
         """The router's unit, after `/health` answers again for a unit systemd restarted."""
         url = self.router_url(instance)
-        _, manifest, _ = self.recorded_package()
+        _, remote_dir, _ = self.recorded_package()
         return self._confirmed(
             recorded,
             "router-start",
             lambda ssh, host: self._wait(
-                ssh,
+                remote.ImageShell(ssh, self.live_container),
                 host,
                 "router-start",
                 url + "/health",
                 HEALTH_SECONDS,
-                manifest["remote_dir"],
+                remote_dir,
             ),
         )
 
     def witness_running(self, instance: str, recorded: Any) -> Any:
         """The witness's unit, after `/health` answers again for a unit systemd restarted."""
         url = pair(self.env).witness_url
-        _, manifest, _ = self.recorded_package()
+        _, remote_dir, _ = self.recorded_package()
         return self._confirmed(
             recorded,
             "witness-start",
             lambda ssh, host: self._wait(
-                ssh, host, "witness-start", url + "/health", HEALTH_SECONDS, manifest["remote_dir"]
+                remote.ImageShell(ssh, self.live_container),
+                host,
+                "witness-start",
+                url + "/health",
+                HEALTH_SECONDS,
+                remote_dir,
             ),
         )
 
@@ -3044,7 +3251,8 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
         """Write the run's status beside its record and upload it to every router host.
 
         Best effort: returns a warning for each host that the upload missed, which keeps the
-        status of the run before. A run that has not installed the package uploads nothing.
+        status of the run before. A run whose roles stage, which creates the deployment directory,
+        has not passed on every host uploads nothing.
         """
         from . import run_record
 
@@ -3073,14 +3281,14 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
         _private(staged, status)
         staged.replace(local)
         try:
-            _, manifest, _ = self.recorded_package()
-            install_passed = all(
-                record["stages"].get(key("install", host.id), {}).get("status") == PASSED
+            remote_dir = images.remote_dir(record["run_id"])
+            rolled = all(
+                record["stages"].get(key("roles", host.id), {}).get("status") == PASSED
                 for host in self.hosts()
             )
         except (OSError, ValueError, KeyError):
             return []
-        if not install_passed:
+        if not rolled:
             return []
         warnings = []
         ssh = self.live_ssh()
@@ -3092,7 +3300,7 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
                     host,
                     "deployment-status",
                     local,
-                    f"{manifest['remote_dir']}/{deployment_status.HOST_PATH}",
+                    f"{remote_dir}/{deployment_status.HOST_PATH}",
                 )
             except (RemoteError, RemoteTimeout, OSError, ValueError) as error:
                 warnings.append(f"{host.id}: the deployment status was not uploaded: {error}")
@@ -3184,10 +3392,10 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
                         "stopped": state == "running",
                     }
             prepared = any(entry["stage"] == "engine-prepare" for entry in entries.values())
-            _, manifest, _ = self.recorded_package() if prepared else ({}, {}, Path())
+            remote_dir = images.remote_dir(record["run_id"])
             for role in self.engines() if prepared else ():
                 host = self.owner(role)
-                left = self._remove_launched(ssh, host, manifest["remote_dir"], record, role)
+                left = self._remove_launched(ssh, host, remote_dir, record, role)
                 if left:
                     process = engines.setdefault(
                         role, {"name": role, "host": host.id, "stopped": False}
@@ -3238,6 +3446,8 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
         ]
 
 
+# The lease code the lease check runs in the host image.
+LEASE_CHECK = "python -m narwhal.deployment.lease_check"
 # The load client, from the installed wheel on the workstation.
 _LOAD_CLIENT = (sys.executable, "-m", "narwhal.deployment.load_trial")
 # The fields of a rate's `summary.json` that the trial result keeps.
@@ -3250,6 +3460,16 @@ _SUMMARY = (
     "ttft_s",
     "tpot_s",
 )
+
+
+def recorded_roles(directory: Path) -> Path:
+    """The role files of every host that a passed `roles` attempt of the run wrote."""
+    from . import run_record
+
+    for entry in run_record.read(directory)["stages"].values():
+        if entry["stage"] == "roles" and entry["status"] == PASSED:
+            return directory / entry["directory"] / images.ROLES
+    raise ValueError(f"{directory}: no roles stage passed there; run narwhal deploy run first")
 
 
 def _sends(data: bytes) -> Callable[[Any], None]:
@@ -3275,14 +3495,15 @@ def _reachable(address: str | None) -> str:
 
 
 def _host_http(remote_dir: str, *args: str, role: str | None = None) -> str:
-    """A host script that runs one `host_http` command from the installed wheel.
+    """A script that runs one `host_http` command in the host image, through an
+    `ImageShell`.
 
     With `role`, the command runs in that role's environment, so a readmission holds the
     router's control token from the role file rather than from its command line.
     """
     environment = f"set +x && . ./runs/deployment/.env.{role} && " if role else ""
     return f"cd {shlex.quote(remote_dir)} && {environment}" + shlex.join(
-        [".venv/bin/python", "-m", "narwhal.deployment.host_http", *args]
+        ["python", "-m", "narwhal.deployment.host_http", *args]
     )
 
 
@@ -3302,7 +3523,7 @@ class Topology:
     def instances(self, scope: str) -> Sequence[str]:
         hosts = self.deployment.hosts()
         if scope == HOST:
-            # The engine 1 host installs first, and a failure there stops the other installs.
+            # The engine 1 host pulls first, and a failure there stops the other hosts' pulls.
             return [host.id for host in sorted(hosts, key=lambda h: "engine-1" not in h.roles)]
         if scope == ENGINE:
             return self.deployment.engines()

@@ -3831,7 +3831,8 @@ class GraphTests(unittest.TestCase):
     def test_every_stage_is_named_as_its_ssh_counterpart(self):
         from narwhal.deployment.deploy_graph import DEPLOY_GRAPH
 
-        self.assertLessEqual(set(KUBERNETES_GRAPH.stages), set(DEPLOY_GRAPH.stages))
+        # Applying the engines' objects has no SSH counterpart.
+        self.assertEqual(set(KUBERNETES_GRAPH.stages) - set(DEPLOY_GRAPH.stages), {"install"})
 
     def test_a_replaced_engine_pod_reruns_its_check_but_not_the_fabric(self):
         reruns = [rerun.stage for rerun in KUBERNETES_GRAPH.reruns("engine_identity")]

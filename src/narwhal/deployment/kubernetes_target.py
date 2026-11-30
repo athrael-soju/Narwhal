@@ -84,7 +84,6 @@ from . import (
     discovery,
     fabric,
     fleet_resource,
-    install,
     kubernetes_gate,
     kubernetes_objects,
     model_fetch,
@@ -100,7 +99,7 @@ from .attestation_contract.pod_engine import CONTAINERS
 from .deploy import InputError, settings
 from .deploy import recovery_url as recovery_url
 from .deploy_graph import CACHE_CAPTURE, EDGE, ENGINE, GROUP, MODEL_FETCH, TRANSFER_MEASUREMENT
-from .engine_launch import load_launches
+from .engine_launch import check_hardware, load_launches, profiling_limits
 from .fleet_resource import (
     CONTROL_TOKEN_SECRET_ENV,
     FABRIC_IMAGE_ENV,
@@ -3425,7 +3424,7 @@ class KubernetesDeployment:
                 )
         _private(config / "engine-launch.json", launches)
         records = load_launches(config / "engine-launch.json", list(selected), selected)
-        install.check_hardware(fleet, records)
+        check_hardware(fleet, records)
         snapshots = {helper.name: helper.source.read_bytes() for helper in helpers(engine)}
         for helper in helpers(engine):
             for role in selected:
@@ -3442,7 +3441,7 @@ class KubernetesDeployment:
                 _private(folder / f"engine-launch.{role}.json", records[role])
             for name, content in snapshots.items():
                 write_private(folder / name, content)
-        _private(package / "profiling-limits.json", install.profiling_limits(records, fleet))
+        _private(package / "profiling-limits.json", profiling_limits(records, fleet))
         # The cluster's fleet names each engine's URL itself: no router file resolves them.
         resolved = copy.deepcopy(fleet)
         for entry in resolved["engines"]:

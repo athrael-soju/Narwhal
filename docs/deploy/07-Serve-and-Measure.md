@@ -8,8 +8,8 @@ The last gate starts the routers, the load balancer and the monitoring stack, an
 
 | Stage | Runs | Evidence in its attempt |
 | --- | --- | --- |
-| `witness-start` | Once per run, after `install`, on router pairs that elect through a witness | `witness.json`; the witness's log stays on its host |
-| `lease-check` | Once per run on the workstation, after `install`, on router pairs on a lease file | `lease-check.json` |
+| `witness-start` | Once per run, after `images`, on router pairs that elect through a witness | `witness.json`; the witness's log stays on its host |
+| `lease-check` | Once per run on the workstation, after `images`, on router pairs on a lease file | `lease-check.json` |
 | `router-start` | Once for each router host, the primary first, after `preflight` and `witness-start` or `lease-check` | `router.json`, `overhead.json` and `router/`; the router's log and journal stay on its host |
 | `load-balancer` | Once per run, after `router-start`, on fleets with a standby router | `haproxy.cfg` and `router/` |
 | `monitoring` | Once per run, after `load-balancer` | The monitoring containers' identities in the run record |
@@ -26,7 +26,7 @@ A fleet without `spec.ssh.standby` runs one router instead, with no router failo
 `witness-start` starts [`narwhal-witness`](../cli/Witness.md) on `spec.ssh.lease.witnessHost`, or on the load balancer's host when that is unset, as the systemd user unit `narwhal-<run-id>-witness.service`, which restarts it on failure. It runs from the deployment directory with the witness's role environment, which holds only `NARWHAL_ROUTER_TOKEN`:
 
 ```bash
-.venv/bin/narwhal-witness --state <deployment directory>/witness/lease.json \
+narwhal-witness --state <deployment directory>/witness/lease.json \
   --host <witness address> --port 8470
 ```
 
@@ -93,7 +93,7 @@ When the running standby watches another lease than the run's, after a change of
 The stage never removes the lease. It reads the lease's holder and expiry on the router's host before the start and keeps them in `router.json`. The unit `narwhal-<run-id>-router.service` runs, from the deployment directory with the router's role environment:
 
 ```bash
-.venv/bin/narwhal-serve --fleet <fleet-limits attempt>/fleet.json --host <host> --port <port> \
+narwhal-serve --fleet <fleet-limits attempt>/fleet.json --host <host> --port <port> \
   --journal <attempt>/journal.jsonl --lease-path <spec.ssh.lease.path> \
   --lease-witness <lease directory>/.narwhal-lease-witness --router-id <host-id> \
   --standby-of <other router's URL> --deployment-status runs/deployment/deployment-status.json
@@ -119,16 +119,16 @@ A router whose unit runs with other router pair settings than the fleet file's, 
 
 ## Starting the load balancer
 
-The `load-balancer` stage renders [`deploy/ha/haproxy.cfg`](https://github.com/athrael-soju/Narwhal/blob/main/deploy/ha/haproxy.cfg), which the wheel carries, with `bind` set to the `spec.ssh.loadBalancer.url` address and the two `server` lines set to the routers' origins. On the load balancer's host, it checks the file with `haproxy -c`, then starts `spec.images.haproxy` as the container `narwhal-<run-id>-load-balancer`, with host networking and Docker's `on-failure` restart policy. HAProxy reads the file from the attempt directory as the deployment user.
+The `load-balancer` stage renders [`deploy/ha/haproxy.cfg`](https://github.com/athrael-soju/Narwhal/blob/main/deploy/ha/haproxy.cfg), which the wheel carries, with `bind` set to the `spec.ssh.loadBalancer.url` address and the two `server` lines set to the routers' origins. On the load balancer's host, it checks the file with `haproxy -c`, then starts the release's HAProxy, by the image ID the `images` stage checked and with `--pull never`, as the container `narwhal-<run-id>-load-balancer`, with host networking and Docker's `on-failure` restart policy. HAProxy reads the file from the attempt directory as the deployment user.
 
 The stage passes when `/ready` answers HTTP 200 through HAProxy within 180 seconds. It keeps `haproxy.cfg` and the health, readiness and completion responses through HAProxy under `router/`, the routes HAProxy forwards. A container that fails to start keeps its last 200 log lines in `haproxy.log` in the attempt directory on its host, and a running container's logs are in `docker logs narwhal-<run-id>-load-balancer`. A container that starts but does not answer `/ready` within 180 seconds is removed without keeping its logs. Clients and the capacity trial use `spec.ssh.loadBalancer.url`.
 
 ## Starting the monitoring stack
 
-The `monitoring` stage starts the [monitoring stack](../observability/01-Start-and-Verify.md) on the primary router's host from the installed wheel, in the deployment directory. The same command, run in the router's role shell, starts it alone:
+The `monitoring` stage starts the [monitoring stack](../observability/01-Start-and-Verify.md) on the primary router's host from the `narwhal-host` image, in the deployment directory. The same command, run in the router's [role shell](02-Install.md#opening-a-role-shell), starts it alone:
 
 ```bash
-.venv/bin/python -m narwhal.observability.stack.start.cli \
+python -m narwhal.observability.stack.start.cli \
   --router-url "$NARWHAL_ROUTER_URL" --router-url <spec.ssh.standby.url> \
   --targets-url <spec.ssh.loadBalancer.url> \
   --sidecar-url http://<engine-1 sidecar host>:<port> --sidecar-url http://<engine-2 sidecar host>:<port>
@@ -149,7 +149,7 @@ narwhal deploy tunnel --fleet config/fleet.yaml --hosts "$H" --remote-address <r
   --forward 18000:8000 --forward 18080:8080
 ```
 
-`--hosts` names the inventory of the run's last passed `discover`, as in [Opening installed role shells](02-Install.md#opening-installed-role-shells). `narwhal deploy status` prints its attempt and directory in the line `discover: passed, attempt <n>, <directory>`. Replace the remote ports with the router's, the load balancer's and the monitoring stack's listen ports, and leave out `18080:8080` on a fleet with one router. Ctrl+C, SIGTERM or SIGHUP closes a tunnel and its forwards. From another workstation shell:
+`--hosts` names `config/hosts.local.json` in the attempt directory of the run's last passed `discover`. `narwhal deploy status` prints that attempt and directory in the line `discover: passed, attempt <n>, <directory>`. Replace the remote ports with the router's, the load balancer's and the monitoring stack's listen ports, and leave out `18080:8080` on a fleet with one router. Ctrl+C, SIGTERM or SIGHUP closes a tunnel and its forwards. From another workstation shell:
 
 ```bash
 curl -fsS http://127.0.0.1:18000/health
@@ -204,7 +204,7 @@ narwhal deploy run --fleet config/fleet.yaml --run runs/deploy/first-deploy --tr
 
 `plan` and `run` read the file once and name every problem in it before they reach a host. The run's `trial` input is the SHA-256 of those bytes, which the run record keeps keyed under `run.salt`, and the stage runs the trial they hold, so an edit to the file after `run` starts changes neither. They also refuse `--trial` while an engine's inputs leave prefix caching on: set `NARWHAL_PREFIX_CACHING=false` before discovery, as in [Preparing, checking, and starting each engine](03-Validate-Engines.md#preparing-checking-and-starting-each-engine), and unset any `NARWHAL_NODE_<n>_PREFIX_CACHING` that turns it on again.
 
-The load client runs on the workstation from the installed wheel. For the length of the stage, SSH forwards reach the load balancer, or the router of a fleet with one router, each router, and Prometheus on the primary router's host. Each forward listens on a Unix socket in a directory that only your user can open, which the stage removes when it ends. The stage fails when a forward's `ssh` exits. The stage then:
+The load client runs on the workstation, from its own Narwhal. For the length of the stage, SSH forwards reach the load balancer, or the router of a fleet with one router, each router, and Prometheus on the primary router's host. Each forward listens on a Unix socket in a directory that only your user can open, which the stage removes when it ends. The stage fails when a forward's `ssh` exits. The stage then:
 
 1. Refuses to run when an engine's `checked.json` shows `prefix_caching` other than `false`, and when the workload leaves an engine's profiled domain: a prompt outside the profile's `prefill_min_tokens` to `prefill_max_tokens`, an output outside `decode_min_output_tokens` to `decode_max_output_tokens`, or one request's tokens above `decode_max_kv_tokens`.
 2. Prepares the workload from the router's served model with `load_trial prepare`.

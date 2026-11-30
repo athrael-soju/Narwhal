@@ -19,6 +19,7 @@ from unittest.mock import patch
 
 import yaml
 
+import narwhal
 from narwhal.deployment import deploy, deploy_init, kubernetes_cli, placeholders, topology
 from narwhal.deployment.deploy import InputError
 from narwhal.deployment.deploy_init import Model
@@ -534,10 +535,8 @@ class SshInitTests(unittest.TestCase):
         return {
             "spec.engines.image": self.env["NARWHAL_ENGINE_IMAGE"],
             "spec.engines.model.treeSha256": self.env["NARWHAL_MODEL_TREE_SHA256"],
-            "spec.ssh.package.wheel": self.env["NARWHAL_WHEEL"],
-            "spec.ssh.package.wheelSha256": self.env["NARWHAL_WHEEL_SHA256"],
-            "spec.ssh.package.requirements": self.env["NARWHAL_REQUIREMENTS"],
-            "spec.ssh.package.requirementsSha256": self.env["NARWHAL_REQUIREMENTS_SHA256"],
+            "spec.release.version": self.env["NARWHAL_RELEASE_VERSION"],
+            "spec.release.manifestSha256": self.env["NARWHAL_RELEASE_MANIFEST_SHA256"],
             "spec.ssh.modelDir": self.env["NARWHAL_MODEL_DIR"],
             "spec.ssh.runDir": self.env["NARWHAL_RUN_DIR"],
             "spec.ssh.lease.witnessHost": "witness",
@@ -567,6 +566,10 @@ class SshInitTests(unittest.TestCase):
             self.assertNotIn(field, spec["engines"])
         self.assertNotIn("images", spec)
         self.assertNotIn("controlTokenSecret", spec)
+        # The fleet deploys the installed Narwhal's release, whose manifest the operator pins.
+        self.assertEqual(
+            spec["release"], {"version": narwhal.__version__, "manifestSha256": "CHANGE-ME"}
+        )
         launch = {entry["name"]: entry["value"] for entry in spec["engines"]["launch"]}
         self.assertEqual(sorted(launch), ["NARWHAL_CONTEXT_LENGTH"])
         self.assertEqual(launch["NARWHAL_CONTEXT_LENGTH"], "8192")
@@ -584,7 +587,7 @@ class SshInitTests(unittest.TestCase):
         code, result = self.deploy("plan", "--fleet", str(out))
         self.assertEqual(code, 2, result)
         messages = [error["message"] for error in result["errors"]]
-        self.assertTrue(any("spec.ssh.package.wheelSha256 still holds" in m for m in messages))
+        self.assertTrue(any("spec.release.manifestSha256 still holds" in m for m in messages))
         code, result = self.plan(document)
         self.assertEqual(code, 0, (result, self.stderr.getvalue()))
 

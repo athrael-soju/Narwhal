@@ -19,7 +19,6 @@ from narwhal.deployment import run_record, runner
 from narwhal.deployment.deploy_graph import DEPLOY_GRAPH
 from narwhal.deployment.graph import INPUT, LIVE, PRODUCT
 from narwhal.deployment.hosts import RemoteTimeout
-from narwhal.deployment.launch_engine.runtime import regular_file_digest
 from narwhal.deployment.run_record import key
 from narwhal.deployment.runner import (
     Command,
@@ -60,10 +59,10 @@ TOPOLOGY = StaticTopology(
 
 ORDER = (
     "access",
+    "images",
     "model",
     "discover",
-    "package",
-    "install",
+    "roles",
     "engine-inspect",
     "engine-prepare",
     "engine-check",
@@ -98,11 +97,12 @@ SERVING = ("preflight", "router-start", "trial")
 ROWS = {
     "access": {"all": ("access",)},
     "destinations": {"all": ORDER},
-    "discovery": {"all": ORDER[2:]},
+    "discovery": {"all": ORDER[3:]},
     "model": {"all": ("model",)},
-    "staged_model": {"all": ("model", *ORDER[2:])},
-    "revision": {"all": ORDER[3:]},
-    "topology": {"all": ORDER[3:]},
+    "staged_model": {"all": ("model", *ORDER[3:])},
+    "release": {"all": ORDER[1:]},
+    "host_images": {"same": ("images",)},
+    "topology": {"all": ORDER[4:]},
     "slo": {"all": ("fleet-limits", *SERVING)},
     "deadline_margin": {"all": ("fleet-limits", *SERVING)},
     "profiling": {"all": ("profile", "fleet-limits", *SERVING)},
@@ -764,12 +764,12 @@ class RunnerTests(unittest.TestCase):
         self.assertNotIn("engine-prepare[engine-1]", record["stages"])
 
     def test_until_stops_after_the_named_stage(self):
-        result = self.fleet.run(self.directory, until="install")
+        result = self.fleet.run(self.directory, until="roles")
         self.assertEqual(
             {decision.key.split("[")[0] for decision in result.decisions},
-            {"access", "model", "discover", "package", "install"},
+            {"access", "images", "model", "discover", "roles"},
         )
-        self.assertEqual(self.record()["until"], "install")
+        self.assertEqual(self.record()["until"], "roles")
 
     def test_inputs_and_actions_must_match_the_graph(self):
         stub = self.fleet.runner(self.directory)
@@ -1117,18 +1117,22 @@ class RunRecordTests(unittest.TestCase):
     def test_the_record_carries_its_contract_and_is_listed_in_the_manifest(self):
         document = json.loads((self.directory / "run.json").read_text())
         self.assertEqual(
-            (document["schema"], document["schema_version"]), ("narwhal.deployment-run", 6)
+            (document["schema"], document["schema_version"]), ("narwhal.deployment-run", 7)
         )
         listed = manifest()["contracts"]["deployment_run"]
         self.assertEqual(
             (listed["schema"], listed["write"], listed["read"]),
-            ("narwhal.deployment-run", 6, [2, 3, 4, 5, 6]),
+            ("narwhal.deployment-run", 7, [7]),
         )
 
     def test_a_record_of_another_version_or_shape_is_refused(self):
         path = self.directory / "run.json"
         document = json.loads(path.read_text())
-        for version, relation in ((1, "not readable by"), (7, "newer than")):
+        for version, relation in (
+            (1, "is a version 1 run record, which this build no longer reads"),
+            (6, "predate the images stage of version 7; start a new run directory"),
+            (8, "newer than"),
+        ):
             path.write_text(json.dumps({**document, "schema_version": version}))
             with (
                 self.subTest(version=version),
@@ -1147,44 +1151,13 @@ class RunRecordTests(unittest.TestCase):
         with self.assertRaisesRegex(ContractVersionError, "outputs"):
             run_record.read(self.directory)
 
-    def test_a_version_5_record_round_trips(self):
+    def test_a_record_round_trips(self):
         path = self.directory / "run.json"
         before = json.loads(path.read_text())
         record = run_record.read(self.directory)
         run_record.write(self.directory, record)
         self.assertEqual(json.loads(path.read_text()), before)
         self.assertEqual(run_record.read(self.directory), record)
-
-    def test_a_version_3_record_reads_as_run_stages_and_reruns_nothing(self):
-        path = self.directory / "run.json"
-        document = json.loads(path.read_text())
-        for entry in document["stages"].values():
-            del entry["reused"], entry["job_uids"]
-        path.write_text(json.dumps({**document, "schema_version": 3}))
-        with self.assertRaisesRegex(ContractVersionError, "fields"):
-            run_record.validate(
-                {k: v for k, v in document.items() if k not in ("schema", "schema_version")},
-                path,
-            )
-        record = run_record.read(self.directory)
-        self.assertEqual({entry["reused"] for entry in record["stages"].values()}, {None})
-        result = runner_harness.runner(self.directory).run(runner_harness.INPUTS)
-        self.assertEqual([decision.key for decision in result.decisions if decision.ran], [])
-        self.assertEqual(json.loads(path.read_text())["schema_version"], 6)
-
-    def test_a_version_4_record_reads_with_no_job_uids_and_reruns_nothing(self):
-        path = self.directory / "run.json"
-        document = json.loads(path.read_text())
-        for entry in document["stages"].values():
-            del entry["job_uids"]
-        path.write_text(json.dumps({**document, "schema_version": 4}))
-        record = run_record.read(self.directory)
-        self.assertEqual(
-            [entry["job_uids"] for entry in record["stages"].values()], [{}] * len(record["stages"])
-        )
-        result = runner_harness.runner(self.directory).run(runner_harness.INPUTS)
-        self.assertEqual([decision.key for decision in result.decisions if decision.ran], [])
-        self.assertEqual(json.loads(path.read_text())["schema_version"], 6)
 
     def test_job_uids_name_only_jobs_the_attempt_names(self):
         path = self.directory / "run.json"
@@ -1196,61 +1169,6 @@ class RunRecordTests(unittest.TestCase):
             path.write_text(json.dumps(changed))
             with self.subTest(uids=uids), self.assertRaisesRegex(ContractVersionError, "job_uids"):
                 run_record.read(self.directory)
-
-    def test_a_version_2_record_reads_and_is_keyed_when_written(self):
-        path = self.directory / "run.json"
-        record = run_record.read(self.directory)
-        old = json.loads(json.dumps(record))
-        for value in old["inputs"].values():
-            value["digest"] = "sha256:" + "1" * 64
-        for entry in old["stages"].values():
-            del entry["reused"], entry["job_uids"]
-            for name in set(entry["input_digests"]) & set(old["inputs"]):
-                entry["input_digests"][name] = "sha256:" + "1" * 64
-            entry["outputs"] = [
-                {
-                    "path": output["path"],
-                    "sha256": regular_file_digest(self.directory / output["path"]),
-                    "size": output["size"],
-                    "mode": output["mode"],
-                }
-                for output in entry["outputs"]
-            ]
-        path.write_text(
-            json.dumps({"schema": "narwhal.deployment-run", "schema_version": 2, **old})
-        )
-        # A version 3 reader refuses unkeyed digests, and a version 2 reader keyed ones.
-        with self.assertRaisesRegex(ContractVersionError, "needs a digest"):
-            run_record.validate(old, path)
-        with self.assertRaisesRegex(ContractVersionError, "needs a digest"):
-            run_record.validate(record, path, version=2)
-        read = run_record.read(self.directory)
-        self.assertEqual({entry.pop("reused") for entry in read["stages"].values()}, {None})
-        self.assertEqual(
-            [entry.pop("job_uids") for entry in read["stages"].values()], [{}] * len(read["stages"])
-        )
-        self.assertEqual(read, old)
-        (self.directory / run_record.SALT).unlink()
-        run_record.write(self.directory, run_record.read(self.directory))
-        written = json.loads(path.read_text())
-        self.assertEqual(written["schema_version"], 6)
-        secret = run_record.find_salt(self.directory)
-        self.assertEqual(
-            {value["digest"] for value in written["inputs"].values()},
-            {run_record.keyed(secret, "sha256:" + "1" * 64)},
-        )
-        for entry in written["stages"].values():
-            for output in entry["outputs"]:
-                unkeyed = "sha256:" + regular_file_digest(self.directory / output["path"])
-                self.assertEqual(output["hmac_sha256"], run_record.keyed(secret, unkeyed))
-        self.assertEqual(
-            run_record.read(self.directory),
-            {
-                name: value
-                for name, value in written.items()
-                if name not in ("schema", "schema_version")
-            },
-        )
 
     def test_the_record_reaches_the_disk_before_the_rename_and_the_rename_after_it(self):
         record = run_record.read(self.directory)

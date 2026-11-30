@@ -35,6 +35,11 @@ spec:
   slo:
     ttftS: "2.0"
     tpotS: "0.1"
+  # The release whose images the hosts run, and the SHA-256 of its
+  # narwhal-release-manifest.json.
+  release:
+    version: "0.0.0"
+    manifestSha256: "0000000000000000000000000000000000000000000000000000000000000000"
   # The router settings take the router's defaults; set a key to change one, such as:
   # serving:
   #   queueCapacity: 64
@@ -62,11 +67,6 @@ spec:
     lease:
       # On storage both router hosts mount at this path.
       path: /srv/shared/narwhal/router.lease
-    package:
-      wheel: dist/narwhal_inference-0.0.0-py3-none-any.whl
-      wheelSha256: "0000000000000000000000000000000000000000000000000000000000000000"
-      requirements: requirements.lock
-      requirementsSha256: "0000000000000000000000000000000000000000000000000000000000000000"
     # The checkpoint directory and an existing run directory on each engine host.
     modelDir: /srv/models/served-model
     runDir: /srv/narwhal/runs

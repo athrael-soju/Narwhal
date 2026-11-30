@@ -7,7 +7,7 @@ description: Restart Narwhal engines one at a time or in waves and detect proces
 Prerequisites:
 
 - a management host with `curl`, Python 3, and access to the router's private control endpoints
-- the router's [control token](../HTTP-API.md#control-token) in `NARWHAL_ROUTER_TOKEN`, which every drain and readmission below sends. The router's [role shell](../deploy/02-Install.md#opening-installed-role-shells) exports it
+- the router's [control token](../HTTP-API.md#control-token) in `NARWHAL_ROUTER_TOKEN`, which every drain and readmission below sends. The router's [role shell](../deploy/02-Install.md#opening-a-role-shell) exports it
 - a complete [`engine_contract`](../configuration/01-Fleet-Schema.md#engine-shape-and-compatibility-contract) in the fleet configuration
 - external admission closed during replacement and profile activation
 

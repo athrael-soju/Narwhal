@@ -224,7 +224,7 @@ def layout(model: bytes, launch: bytes, tp: int) -> dict:
 
 
 class Fleet:
-    """A package directory and the engine hosts it was installed on.
+    """The role files an `images` attempt wrote and the engine hosts it copied them to.
 
     `assignment` lists each host's engine roles. The router shares the first host. With
     `rdma`, every engine sends KV through its own HCA, named `mlx5_<n>`, port 1, GID index 3.

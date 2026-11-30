@@ -181,6 +181,21 @@ class Conversion(unittest.TestCase):
         self.assertIn("NARWHAL_NODE_2_ENGINE_PORT takes its default, 8002", notes)
         self.assertIn("NARWHAL_NODE_1_ATTEST_PORT takes its default, 9001", notes)
 
+    def test_the_release_converts_and_the_wheel_inputs_are_left_out(self):
+        self.env.update(NARWHAL_WHEEL="dist/narwhal.whl", NARWHAL_REQUIREMENTS_SHA256="c" * 64)
+        converted = fleet_convert.convert(self.env)
+        self.assertEqual(
+            converted.fleet["spec"]["release"],
+            {
+                "version": self.env["NARWHAL_RELEASE_VERSION"],
+                "manifestSha256": self.env["NARWHAL_RELEASE_MANIFEST_SHA256"],
+            },
+        )
+        self.assertNotIn("package", converted.fleet["spec"]["ssh"])
+        reason = "the hosts run the release's images, which spec.release pins"
+        for name in ("NARWHAL_WHEEL", "NARWHAL_REQUIREMENTS_SHA256"):
+            self.assertIn(f"{name} left out: {reason}", converted.notes)
+
     def test_convert_env_prints_the_fleet_and_writes_the_secrets_privately(self):
         env_file = self.root / ".env"
         env_file.write_text("".join(f"{k}='{v}'\n" for k, v in sorted(self.env.items())))
@@ -280,12 +295,23 @@ class Files(unittest.TestCase):
         loaded = fleet_spec.load(self.write(document), target="ssh", fetcher=fetch)
         self.assertEqual(fetched, ["1.2.3"])
         self.assertIsNone(loaded.release)
-        # The fleet's own image wins over the manifest's.
+        # SSH hosts run the release's HAProxy: a fleet's own pin bypasses the manifest.
         document["spec"]["images"] = {"haproxy": "haproxy@sha256:" + "e" * 64}
+        with self.assertRaises(InputError) as caught:
+            fleet_spec.load(
+                self.write(document), target="ssh", manifest=True, release_file=manifest
+            )
+        self.assertIn(
+            "spec.images.haproxy is haproxy@sha256:" + "e" * 64 + ", but release 1.2.3 pins "
+            f"HAProxy {release_manifest.HAPROXY_IMAGE}; SSH hosts run the release's HAProxy, so "
+            "remove spec.images.haproxy or pin the release that names it",
+            caught.exception.problems,
+        )
+        document["spec"]["images"] = {"haproxy": release_manifest.HAPROXY_IMAGE}
         loaded = fleet_spec.load(
             self.write(document), target="ssh", manifest=True, release_file=manifest
         )
-        self.assertEqual(loaded.env["NARWHAL_HAPROXY_IMAGE"], "haproxy@sha256:" + "e" * 64)
+        self.assertEqual(loaded.env["NARWHAL_HAPROXY_IMAGE"], release_manifest.HAPROXY_IMAGE)
 
     def test_a_manifest_that_differs_from_the_pin_is_refused_by_field(self):
         document, manifest, data = self.release()
@@ -301,7 +327,11 @@ class Files(unittest.TestCase):
             fleet_spec.load(
                 self.write(document), target="ssh", manifest=True, release_file=manifest
             )
-        self.assertIn("spec.release is unset", caught.exception.problems[0])
+        self.assertIn(
+            "set spec.release to the release whose manifest pins the images: SSH hosts run "
+            "every step from its narwhal-host image",
+            caught.exception.problems,
+        )
 
     def test_without_a_release_the_build_s_own_haproxy_pin_applies(self):
         document = copy.deepcopy(self.document)
@@ -370,7 +400,7 @@ class Files(unittest.TestCase):
         self.assertTrue(any("spec.engines.colour" in p for p in problems), problems)
         del document["spec"]["ssh"]
         self.assertIn(
-            "set spec.ssh: the hosts, the router and the release they install",
+            "set spec.ssh: the hosts and the router",
             fleet_spec.check_document(document, target="ssh"),
         )
 
@@ -504,6 +534,7 @@ class Files(unittest.TestCase):
                     "fabricInterface": "fabric0",
                 },
                 "slo": {"ttftS": "4", "tpotS": "0.1"},
+                "release": spec["release"],
                 "ssh": {
                     name: spec["ssh"][name]
                     for name in (
@@ -511,7 +542,6 @@ class Files(unittest.TestCase):
                         "secretsFile",
                         "hosts",
                         "router",
-                        "package",
                         "modelDir",
                         "runDir",
                     )

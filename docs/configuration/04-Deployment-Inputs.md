@@ -16,11 +16,7 @@ The trust inputs pin what the deployment accepts. The commands that read them re
 | --- | --- | --- |
 | `spec.ssh.knownHosts` | Every `narwhal deploy` subcommand that reaches a host | Known-hosts file with the verified key of every SSH destination, as in [Known-hosts handling](#known-hosts-handling) |
 | `spec.engines.model.treeSha256` | The `model` stage, `narwhal deploy discover`, and `narwhal-engine prepare` through each engine's role environment | The checkpoint's `model_tree_sha256`, computed as in [Staging and identifying the checkpoint](../deploy/01-Discover.md#staging-and-identifying-the-checkpoint) or reported by the [`model` stage](../deploy/01-Discover.md#fetching-the-checkpoint). Every engine serves the same checkpoint |
-| `spec.ssh.package.wheel` | `narwhal deploy package` | Path of the release wheel, `narwhal_inference-<major>.<minor>.<patch>-py3-none-any.whl`, that every host installs |
-| `spec.ssh.package.wheelSha256` | `narwhal deploy package`, then `narwhal deploy install` on each host | SHA-256 of that wheel, 64 lowercase hex digits |
-| `spec.ssh.package.requirements` | `narwhal deploy package`, then `pip` on each host | Hash-checking lock of the wheel's dependencies, as in [Dependency lock](#dependency-lock) |
-| `spec.ssh.package.requirementsSha256` | `narwhal deploy package`, then `narwhal deploy install` on each host | SHA-256 of that lock |
-| `spec.release.version`, `spec.release.manifestSha256` | `narwhal deploy plan` and `run` | Optional. The release whose [release manifest](../deploy/Kubernetes.md#the-release-manifest) the fleet deploys, and the SHA-256 of its `narwhal-release-manifest.json`. With them set, `plan` and `run` read the manifest from the release over HTTPS, or from `--release-manifest FILE`, refuse it unless both match, and default `spec.images.haproxy` to the manifest's HAProxy image. Without them, `plan` and `run` refuse `--release` and `--release-manifest` and print the two values to set |
+| `spec.release.version`, `spec.release.manifestSha256` | `narwhal deploy plan` and `run`, and the `images` stage on each host | Required on SSH hosts, optional on Kubernetes. The release whose [release manifest](../deploy/Kubernetes.md#the-release-manifest) the fleet deploys, and the SHA-256 of its `narwhal-release-manifest.json`. With them set, `plan` and `run` read the manifest from the release over HTTPS, or from `--release-manifest FILE`, refuse it unless both match, pull and check the manifest's images on each SSH host, and default `spec.images.haproxy` to the manifest's HAProxy image. On Kubernetes without them, `plan` and `run` refuse `--release` and `--release-manifest` and print the two values to set |
 
 Relative paths in the file are relative to the directory `narwhal deploy` runs in.
 
@@ -96,7 +92,7 @@ Engine `n` without ports of its own or shared takes engine port `8000+n`, attest
 
 `discover` writes the topology, with the source of each derived value, to `topology.json` in its attempt directory, and records it without the sources as its `topology` product in the [run record](../telemetry/06-Deployment-Runs.md). A changed topology reruns every stage after `discover`; a change to a source alone, such as an unused HCA port going down, changes no product. Without `spec.engines.nodes`, every host of `spec.ssh.hosts` runs engines, so a host that should run only the lease witness needs the engines listed in `spec.engines.nodes`.
 
-Discovery writes each engine's `NARWHAL_NODE_<n>_IP`, `NARWHAL_NODE_<n>_URL` and `NARWHAL_NODE_<n>_ATTESTATION_URL`, its observed image ID as `NARWHAL_NODE_<n>_ENGINE_IMAGE`, and its model digests as `NARWHAL_NODE_<n>_MODEL_CONFIG_SHA256` and `NARWHAL_NODE_<n>_MODEL_SHA256` to `deployment.env`, which `package` reads.
+Discovery writes each engine's `NARWHAL_NODE_<n>_IP`, `NARWHAL_NODE_<n>_URL` and `NARWHAL_NODE_<n>_ATTESTATION_URL`, its observed image ID as `NARWHAL_NODE_<n>_ENGINE_IMAGE`, and its model digests as `NARWHAL_NODE_<n>_MODEL_CONFIG_SHA256` and `NARWHAL_NODE_<n>_MODEL_SHA256` to `deployment.env`, which `images` reads.
 
 Discovery writes one private set of files per fleet at mode 0600. The subcommands run alone find them in the directory `--config` names, `config` by default; `run` keeps each stage's in its attempt:
 
@@ -111,11 +107,10 @@ Discovery writes one private set of files per fleet at mode 0600. The subcommand
 | Directory                    | Host                 | Contents                                                                                     |
 | ---------------------------- | -------------------- | -------------------------------------------------------------------------------------------- |
 | `runs/discovery/<run>/`      | Workstation          | Per-engine checkpoint file hashes, the checked tree digest, observations, and command logs   |
-| `runs/deployment-env/<run>/` | Workstation          | The packaged wheel, role files by host ID, manifest, and command logs                        |
-| `~/Narwhal-deploy/<id>/`     | Each host            | The deployment directory, with `package/`, `.venv` and the role files at their working paths |
+| `~/Narwhal-deploy/<run ID>/` | Each host            | The run's deployment directory, with the role files at their working paths                   |
 | `runs/deployment/`           | Deployment directory | Role environments, the effective fleet, and `profiling-limits.json`                          |
 
-`package`, `install`, `transfer-measure`, `fabric`, `shell` and `tunnel` read `deployment.env` from `--config` themselves when you reuse saved discovery output.
+`transfer-measure`, `fabric`, `shell` and `tunnel` read `deployment.env` from `--config` themselves when you reuse saved discovery output. `transfer-measure`, `fabric` and `shell --run` take the role files from the run directory that `--run` names.
 
 ### Model fetch inputs
 
@@ -132,37 +127,9 @@ Discovery writes one private set of files per fleet at mode 0600. The subcommand
 
 The source, revision, endpoint and region are the `model` input, with each engine's tree digest and model directory. The token and the cache are not inputs, so rotating the token or moving the cache reruns nothing.
 
-### Narwhal wheel and deployment package
+### Release images
 
-Build the package for [host installation](../deploy/02-Install.md):
-
-```bash
-narwhal deploy package --fleet config/fleet.yaml --out <directory>
-```
-
-| Command                  | Output                                                                                                         |
-| ------------------------ | -------------------------------------------------------------------------------------------------------------- |
-| `narwhal deploy package` | A copy of the wheel checked against `spec.ssh.package.wheelSha256`, and role files under `<directory>/<host-id>/` |
-| `narwhal deploy install` | The package, and a virtual environment with the wheel installed, in each selected host's deployment directory |
-
-Each role environment sets `NARWHAL_DEPLOYMENT_REVISION` to `spec.ssh.package.wheelSha256`, and launch plans record it as `revision`.
-
-### Dependency lock
-
-Every host installs the same dependency files: `pip` runs in hash-checking mode with `--require-hashes --only-binary :all:`, from the lock that `spec.ssh.package.requirements` names, and installs the wheel itself with `--no-deps --no-index`. `pip check` then confirms that the lock satisfies every dependency of the wheel. The hosts still download the locked files from their Python package index.
-
-Compile the lock from the wheel with `uv`, for every platform and Python version that the wheel supports, and record its SHA-256 with the wheel's. `WHEEL` is the wheel's path:
-
-```bash
-echo "narwhal-inference @ file://$(realpath "$WHEEL")" > requirements.in
-uv pip compile requirements.in --universal --python-version 3.11 --generate-hashes \
-  --no-emit-package narwhal-inference -o requirements.lock
-sha256sum requirements.lock
-```
-
-Keep `requirements.lock` with the wheel, and set `spec.ssh.package.requirements` to its path and `requirementsSha256` to its SHA-256. Compile it again only to take new dependency releases, and package a new run when you do.
-
-`package` refuses a lock with a line that does not pin one exact version with its `--hash=sha256` values, a lock with pip options such as `--index-url`, and a lock that names `narwhal-inference`.
+The hosts run the images of the release that `spec.release` pins. The [`images` stage](../deploy/02-Install.md#pulling-the-release-images) pulls them on each host and checks each image ID against the release manifest, and the [`roles` stage](../deploy/02-Install.md#copying-the-role-files) copies the host's role files. Each role environment sets `NARWHAL_DEPLOYMENT_REVISION` to `spec.release.manifestSha256`, and launch plans record it as `revision`.
 
 ### Generated host-side files
 
@@ -170,12 +137,12 @@ Paths are relative to the deployment directory. The sources name the variables e
 
 | Remote file                                   | Contents                                                                                                                                                                       | Source                                                                                                                                                                                                   |
 | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `runs/deployment/.env.router`                 | Revision, `NARWHAL_FLEET=runs/deployment/fleet.json`, the router control token, referenced engine and attestation URLs, configured engine credential, and optional router and monitoring stack settings. | `NARWHAL_WHEEL_SHA256`, `NARWHAL_ROUTER_TOKEN`, variables referenced by fleet endpoint fields and `engine.engine_api_key_env`, `NARWHAL_ROUTER_URL`, `NARWHAL_TARGETS_URL`, `NARWHAL_FLEET_NAME`, `NARWHAL_ALERTMANAGER_URL`, `NARWHAL_GRAFANA_BIND_ADDRESS`, `NARWHAL_PROMETHEUS_LISTEN_ADDRESS`. |
+| `runs/deployment/.env.router`                 | Revision, `NARWHAL_FLEET=runs/deployment/fleet.json`, the router control token, referenced engine and attestation URLs, configured engine credential, and optional router and monitoring stack settings. | `NARWHAL_RELEASE_MANIFEST_SHA256`, `NARWHAL_ROUTER_TOKEN`, variables referenced by fleet endpoint fields and `engine.engine_api_key_env`, `NARWHAL_ROUTER_URL`, `NARWHAL_TARGETS_URL`, `NARWHAL_FLEET_NAME`, `NARWHAL_ALERTMANAGER_URL`, `NARWHAL_GRAFANA_BIND_ADDRESS`, `NARWHAL_PROMETHEUS_LISTEN_ADDRESS`. |
 | `runs/deployment/.env.standby-router`         | The same values as `.env.router`, on the standby router's host of a router pair. | The same as `.env.router`. |
-| `runs/deployment/.env.engine-<n>`             | Revision, launch and artifact fields, helper snapshot paths and SHA-256 values, selected node URLs, fabric peer addresses, and configured engine credential.                  | `NARWHAL_WHEEL_SHA256`, shared engine fields, optional `NARWHAL_NODE_<n>_<field>` overrides, derived service URLs and fabric addresses, the packaged helper snapshots, and configured engine credential. |
+| `runs/deployment/.env.engine-<n>`             | Revision, launch and artifact fields, helper snapshot paths and SHA-256 values, selected node URLs, fabric peer addresses, and configured engine credential.                  | `NARWHAL_RELEASE_MANIFEST_SHA256`, shared engine fields, optional `NARWHAL_NODE_<n>_<field>` overrides, derived service URLs and fabric addresses, the helper snapshots, and configured engine credential. |
 | `config/engine-launch.engine-<n>.json`        | GPU allocation, TP size, device mappings, resolved UCX selection, and generated launch arguments.                                                                              | The engine role in the `engine-launch.local.json` that discovery writes.                                                                                                                                                  |
-| `runs/deployment-tools/cache_capture_hook.py` | Copy of the cache-capture hook for a vLLM or TensorRT-LLM fleet, with its path and SHA-256 in `.env.engine-<n>`.                                                               | `narwhal/backends/<backend>/cache_capture_hook.py` in the wheel that `NARWHAL_WHEEL` names, for `vllm` or `trtllm`.                                                                                    |
-| `runs/deployment-tools/transfer_measure.py`   | Standalone KV handoff measurement tool for an SGLang fleet, with its path and SHA-256 in `.env.engine-<n>`.                                                                    | `narwhal/backends/sglang/transfer_measure.py` in the wheel that `NARWHAL_WHEEL` names.                                                                                                                |
+| `runs/deployment-tools/cache_capture_hook.py` | Copy of the cache-capture hook for a vLLM or TensorRT-LLM fleet, with its path and SHA-256 in `.env.engine-<n>`.                                                               | `narwhal/backends/<backend>/cache_capture_hook.py` of the Narwhal that runs `narwhal deploy`, for `vllm` or `trtllm`.                                                                                    |
+| `runs/deployment-tools/transfer_measure.py`   | Standalone KV handoff measurement tool for an SGLang fleet, with its path and SHA-256 in `.env.engine-<n>`.                                                                    | `narwhal/backends/sglang/transfer_measure.py` of the Narwhal that runs `narwhal deploy`.                                                                                                                |
 | `runs/deployment/fleet.json`                  | Effective generated fleet copied before deployment edits.                                                                                                                      | Workstation file selected by `NARWHAL_FLEET`.                                                                                                                                                            |
 | `runs/deployment/profiling-limits.json`       | Each engine's `runtime.max_sequences` by engine ID, or the backend default when unset (`256` on SGLang, `64` on TensorRT-LLM), on the router host.                                                               | Each engine's generated launch record.                                                                                                                                                                   |
 
@@ -274,7 +241,7 @@ Choose another HCA when the node is missing. The engines need no `/dev/infiniban
 
 ### Deployment run inputs
 
-[`narwhal deploy plan` and `run`](../cli/Deploy.md#running-the-stage-graph) read these fields besides the discovery, package and fabric inputs above. Both name every one that is invalid, before they reach a host.
+[`narwhal deploy plan` and `run`](../cli/Deploy.md#running-the-stage-graph) read these fields besides the discovery, release and fabric inputs above. Both name every one that is invalid, before they reach a host.
 
 | Field | Read by | Default | Value |
 | --- | --- | --- | --- |
@@ -329,7 +296,7 @@ Without it, the fleet runs one router at `spec.ssh.router.url` with no standby, 
 | `spec.ssh.lease.kind` | Optional `witness` or `file`. It defaults to `file` when `path` is set, and to `witness` otherwise |
 | `spec.ssh.lease.witnessHost` | Optional host of the witness, which listens on port 8470. It defaults to the load balancer's host. The witness listens at the address of a router or the load balancer on its host, as their URLs give it, else at the host part of its SSH destination, which both router hosts must reach |
 | `spec.ssh.lease.path` | With `kind: file`, the absolute path of the pair's lease file, in a directory below the root that both router hosts mount at that path with the [mount options the lease needs](../deploy/07-Serve-and-Measure.md#mount-options-for-the-lease), as the [`lease-check` stage](../deploy/07-Serve-and-Measure.md#checking-the-shared-lease-path) checks. Each path segment holds only letters, digits, `.`, `_` and `-`, and starts with a letter, digit or `_` |
-| `spec.images.haproxy` | Optional HAProxy image pinned by image ID or registry digest. It defaults to the release manifest's HAProxy image when `spec.release` pins one, and otherwise to the same image this build pins, which `tools/measurement/takeover_check.py` checks the shipped `haproxy.cfg` with |
+| `spec.images.haproxy` | Optional HAProxy image pinned by image ID or registry digest. On SSH hosts it must be the release manifest's HAProxy image, which it defaults to, and the `images` stage refuses another. The release's HAProxy is the image `tools/measurement/takeover_check.py` checks the shipped `haproxy.cfg` with |
 
 Each router binds its own port, so a router and HAProxy on one host need different ports.
 
@@ -345,12 +312,12 @@ None of these is a run input, so changing one reruns no stage.
 
 ### Variables that are not inputs
 
-Narwhal sets these itself, in the role environments, the units and containers it starts, or the processes it runs. No field sets them, and `spec.engines.launch` refuses them. `package` sets `NARWHAL_DEPLOYMENT_REVISION` to `spec.ssh.package.wheelSha256` in each role environment.
+Narwhal sets these itself, in the role environments, the units and containers it starts, or the processes it runs. No field sets them, and `spec.engines.launch` refuses them. `images` sets `NARWHAL_DEPLOYMENT_REVISION` to `spec.release.manifestSha256` in each role environment.
 
 | Variables | Set by and for |
 | --- | --- |
 | `NARWHAL_HOSTS`, `NARWHAL_LAUNCH_CONFIG`, `NARWHAL_FLEET` | `run` points them at each stage's generated files. The subcommands run alone find those files under `--config`, as in [Deployment inputs and generated artifacts](#deployment-inputs-and-generated-artifacts) |
-| `NARWHAL_DEPLOYMENT_REVISION`, `NARWHAL_ENGINE_LAUNCH_CONFIG`, `NARWHAL_ENGINE_API_KEY`, `NARWHAL_CACHE_CAPTURE_HOOK`, `NARWHAL_CACHE_CAPTURE_HOOK_SHA256`, `NARWHAL_TRANSFER_MEASURE_TOOL`, `NARWHAL_TRANSFER_MEASURE_SHA256` | `package`, in each role environment, as [Generated host-side files](#generated-host-side-files) lists |
+| `NARWHAL_DEPLOYMENT_REVISION`, `NARWHAL_ENGINE_LAUNCH_CONFIG`, `NARWHAL_ENGINE_API_KEY`, `NARWHAL_CACHE_CAPTURE_HOOK`, `NARWHAL_CACHE_CAPTURE_HOOK_SHA256`, `NARWHAL_TRANSFER_MEASURE_TOOL`, `NARWHAL_TRANSFER_MEASURE_SHA256` | `images`, in each role environment, as [Generated host-side files](#generated-host-side-files) lists |
 | `NARWHAL_DEPLOY` | Every SSH connection, set to `1` on the host |
 | `NARWHAL_SUPERVISOR_UNIT` | Each systemd unit, naming the unit whose restart count its process exports |
 | `NARWHAL_SGLANG_API_KEY`, `NARWHAL_SGLANG_BOOTSTRAP_HOST`, `NARWHAL_SGLANG_BOOTSTRAP_PORT`, `NARWHAL_TRTLLM_API_KEY`, `NARWHAL_TRTLLM_TRANSFER_HOST`, `NARWHAL_TRTLLM_TRANSFER_PORT`, `NARWHAL_CACHE_PLAN`, `NARWHAL_CACHE_OUTPUT`, `NARWHAL_CAPTURE_CACHE` | The launcher, in the engine container, as [Engine endpoints and launch](05-Engine-Launch.md) describes |
@@ -366,15 +333,15 @@ Other commands read their own variables: `NARWHAL_TARGETS_URL` and `NARWHAL_SIDE
 Profile with the generated limits from the router shell:
 
 ```bash
-.venv/bin/narwhal-profile --fleet runs/deployment/fleet.json --limits runs/deployment/profiling-limits.json
+narwhal-profile --fleet runs/deployment/fleet.json --limits runs/deployment/profiling-limits.json
 ```
 
 ### Role shells
 
-Open a shell for a role on its host. With `--run`, the shell starts in the deployment directory with the role environment loaded and the deployment's virtual environment active, as [Opening installed role shells](../deploy/02-Install.md#opening-installed-role-shells) shows:
+Open a shell for a role on its host. With `--run`, the shell starts in the host image, in the run's deployment directory, with the role environment loaded, as [Opening a role shell](../deploy/02-Install.md#opening-a-role-shell) shows:
 
 ```bash
-narwhal deploy shell --fleet config/fleet.yaml --run <directory> --role <role>
+narwhal deploy shell --fleet config/fleet.yaml --run <run directory> --role <role>
 ```
 
 A host with both roles holds both role files in one deployment directory.
@@ -382,7 +349,7 @@ A host with both roles holds both role files in one deployment directory.
 
 ## Host inventory and SSH trust
 
-`narwhal deploy access`, `package`, `install`, `shell` and `tunnel` read the physical-host inventory from `--hosts PATH`, else from `hosts.local.json` in the `--config` directory, as in `narwhal deploy access --fleet config/fleet.yaml --hosts <path>`.
+`narwhal deploy access`, `shell` and `tunnel` read the physical-host inventory from `--hosts PATH`, else from `hosts.local.json` in the `--config` directory, as in `narwhal deploy access --fleet config/fleet.yaml --hosts <path>`.
 
 Roles that name the same host of `spec.ssh.hosts` share one physical-host record.
 
@@ -442,28 +409,6 @@ To replace the key of a changed server:
 1. Verify the replacement through the private access source.
 2. Replace its entry in the `spec.ssh.knownHosts` file.
 
-### Packages and deployment directories
+### Deployment directories
 
-`narwhal deploy package --fleet config/fleet.yaml --out <directory>` writes the wheel, role files grouped by host ID and a private manifest, as [Building the deployment package](../deploy/02-Install.md#building-the-deployment-package) lists. Use a new directory for each deployment.
-
-`narwhal deploy install --fleet config/fleet.yaml --run <directory>` installs the package once on each selected host.
-
-| `install` option | Selected hosts                                      |
-| ---------------- | --------------------------------------------------- |
-| `--role <role>`  | The host that runs `<role>` and its colocated roles |
-| `--host <id>`    | One physical host by inventory ID                   |
-| Default          | Every inventory host                                |
-
-Each deployment directory at `~/Narwhal-deploy/<run-id>/` holds:
-
-- `package/`, the transferred wheel and role files
-- `.venv`, with the wheel installed
-- the role files at their working paths under `runs/deployment/`, `runs/deployment-tools/` and `config/`
-- the installation lock `.install-lock`, while `install` runs, with an `owner` file that names the installer's process, host and start time
-- the `installed` completion marker, which holds the wheel's SHA-256
-
-`<run-id>` is a random 32-hex ID that `package` records in the manifest.
-
-A repeated `install` on a host reuses files that match their manifest SHA-256. With an `installed` marker for the packaged wheel, it reuses the virtual environment. A changed file, or a marker for another wheel, stops the install at that host.
-
-The package's private `logs/` directory holds one log per host with executed scripts, exit status, and host output.
+Each host holds one deployment directory per run, `~/Narwhal-deploy/<run ID>/`, where `<run ID>` is the run record's `run_id`. The [`roles` stage](../deploy/02-Install.md#copying-the-role-files) creates it and copies the role files to their working paths under `runs/deployment/`, `runs/deployment-tools/` and `config/`. Each later stage works in `runs/deploy/<run ID>/` below it, and `narwhal deploy down` finds it from the run record alone.

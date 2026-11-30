@@ -1,4 +1,4 @@
-"""HTTP checks that `narwhal deploy run` runs on a host, from the installed wheel.
+"""HTTP checks that `narwhal deploy run` runs on a host, from the host image.
 
 `wait` waits for a route to answer HTTP 200, and `status` prints the HTTP status a route
 answers. `control` waits until exactly one router of a pair controls the fleet, and prints its
