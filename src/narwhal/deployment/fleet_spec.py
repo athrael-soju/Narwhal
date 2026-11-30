@@ -28,6 +28,7 @@ from urllib.parse import urlsplit
 
 import yaml
 
+from ..backends import RETIRED_SIDE_CHANNEL_PORTS
 from ..serving.control_token import ROUTER_TOKEN_ENV
 from . import (
     fabric,
@@ -294,6 +295,17 @@ MAPPING: tuple[Row, ...] = (
             node=True,
         )
         for key, name in PORT_FIELDS
+    ),
+    Row(
+        f"NARWHAL_({'|'.join(RETIRED_SIDE_CHANNEL_PORTS)})",
+        ", ".join(f"NARWHAL_{name}" for name in RETIRED_SIDE_CHANNEL_PORTS),
+        "spec.engines.ports.sideChannel",
+    ),
+    Row(
+        _node(f"({'|'.join(RETIRED_SIDE_CHANNEL_PORTS)})"),
+        ", ".join(f"NARWHAL_NODE_<n>_{name}" for name in RETIRED_SIDE_CHANNEL_PORTS),
+        "spec.engines.nodes[<n-1>].ports.sideChannel",
+        node=True,
     ),
     Row("NARWHAL_FABRIC_INTERFACE", "NARWHAL_FABRIC_INTERFACE", "spec.engines.fabricInterface"),
     Row(

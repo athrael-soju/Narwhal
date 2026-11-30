@@ -19,6 +19,8 @@ if TYPE_CHECKING:
 
 GROUP = "narwhal.backends"
 DEFAULT_BACKEND = "vllm"
+# Retired names of the KV side-channel port variable, without the NARWHAL_ prefix.
+RETIRED_SIDE_CHANNEL_PORTS = ("NIXL_SIDE_CHANNEL_PORT", "SGLANG_BOOTSTRAP_PORT")
 
 
 @dataclass(frozen=True)

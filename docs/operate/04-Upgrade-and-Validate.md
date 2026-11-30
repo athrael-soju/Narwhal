@@ -87,6 +87,8 @@ Each variable maps to one field:
 | `NARWHAL_NODE_<n>_ATTEST_PORT` | `spec.engines.nodes[<n-1>].ports.attestation` |
 | `NARWHAL_NODE_<n>_KV_SIDE_CHANNEL_PORT` | `spec.engines.nodes[<n-1>].ports.sideChannel` |
 | `NARWHAL_NODE_<n>_UCX_TCP_PORT_RANGE` | `spec.engines.nodes[<n-1>].ports.ucxTcpPortRange` |
+| `NARWHAL_NIXL_SIDE_CHANNEL_PORT`, `NARWHAL_SGLANG_BOOTSTRAP_PORT` | `spec.engines.ports.sideChannel` |
+| `NARWHAL_NODE_<n>_NIXL_SIDE_CHANNEL_PORT`, `NARWHAL_NODE_<n>_SGLANG_BOOTSTRAP_PORT` | `spec.engines.nodes[<n-1>].ports.sideChannel` |
 | `NARWHAL_FABRIC_INTERFACE` | `spec.engines.fabricInterface` |
 | `NARWHAL_NODE_<n>_FABRIC_INTERFACE` | `spec.engines.nodes[<n-1>].fabricInterface` |
 | `NARWHAL_RDMA_GID_INDEX` | `spec.engines.rdma.gidIndex` |

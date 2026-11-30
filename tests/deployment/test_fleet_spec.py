@@ -118,7 +118,7 @@ class Conversion(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
         self.env = environment(self.root)
-        self.env["NARWHAL_ENGINE_KEY"] = "engine-key-value"
+        self.env["NARWHAL_ENGINE_KEY"] = ENGINE_KEY
         self.env["NARWHAL_NODE_1_SSH_PASSWORD"] = "host-password"
 
     def test_a_converted_env_gives_back_its_inputs_and_digests(self):
@@ -138,15 +138,35 @@ class Conversion(unittest.TestCase):
     def test_the_fleet_file_holds_no_secret(self):
         converted = env_fleets.convert(self.env)
         text = env_fleets.dump(converted.fleet)
-        for secret in (CONTROL_TOKEN, "engine-key-value", "host-password"):
+        for secret in (CONTROL_TOKEN, ENGINE_KEY, "host-password"):
             self.assertNotIn(secret, text)
         self.assertEqual(
             converted.secrets,
             {
                 "routerToken": CONTROL_TOKEN,
-                "engineKey": "engine-key-value",
+                "engineKey": ENGINE_KEY,
                 "sshPasswords": {"node-1": "host-password"},
             },
+        )
+
+    def test_the_earlier_side_channel_variables_are_refused_by_name(self):
+        self.assertEqual(
+            fleet_spec.retired(
+                {
+                    "NARWHAL_NIXL_SIDE_CHANNEL_PORT": "5600",
+                    "NARWHAL_NODE_2_NIXL_SIDE_CHANNEL_PORT": "5601",
+                    "NARWHAL_SGLANG_BOOTSTRAP_PORT": "5600",
+                    "NARWHAL_NODE_1_SGLANG_BOOTSTRAP_PORT": "5602",
+                }
+            ),
+            [
+                "NARWHAL_NIXL_SIDE_CHANNEL_PORT is retired: set spec.engines.ports.sideChannel",
+                "NARWHAL_NODE_1_SGLANG_BOOTSTRAP_PORT is retired: set "
+                "spec.engines.nodes[0].ports.sideChannel",
+                "NARWHAL_NODE_2_NIXL_SIDE_CHANNEL_PORT is retired: set "
+                "spec.engines.nodes[1].ports.sideChannel",
+                "NARWHAL_SGLANG_BOOTSTRAP_PORT is retired: set spec.engines.ports.sideChannel",
+            ],
         )
 
     def test_a_model_source_converts_and_its_token_moves_to_the_secrets(self):
@@ -208,6 +228,8 @@ class Conversion(unittest.TestCase):
         self.assertEqual(converted.fleet["spec"]["engines"], fleet["spec"]["engines"])
 
 
+# An engine API key of the strength the inputs ask for.
+ENGINE_KEY = "0123456789abcdef" * 4
 # A secret no message may hold, in a secrets file that is wrong in each of these ways.
 HIDDEN = "Hunter2-s3cret"
 MALFORMED = {
