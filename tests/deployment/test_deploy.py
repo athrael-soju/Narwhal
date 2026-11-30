@@ -147,6 +147,8 @@ class DeployTests(unittest.TestCase):
         self.assertEqual(listeners["NARWHAL_PROMETHEUS_LISTEN_ADDRESS"], "127.0.0.1:9090")
         self.assertEqual(listeners["NARWHAL_ALERTMANAGER_URL"], "")
         self.assertIn("NARWHAL_FLEET_NAME", listeners)
+        # `make observe`'s targets origin, in the role file, does not reach the stage.
+        self.assertEqual(listeners["NARWHAL_TARGETS_URL"], "")
         assert_stack_accepts(self, self.fleet.monitoring_command)
 
     def test_every_image_a_host_runs_is_the_release_manifest_s(self):

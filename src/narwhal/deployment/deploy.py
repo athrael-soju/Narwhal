@@ -2510,6 +2510,9 @@ class Deployment:
             f"{name}={shlex.quote(self.env.get(name) or MONITORING_DEFAULTS.get(name, ''))}"
             for name in MONITORING
         )
+        # The targets origin is `make observe`'s setting. A pair passes its load balancer above,
+        # and the only router serves its own targets, so the role file's value is cleared.
+        listeners += " NARWHAL_TARGETS_URL="
         env, _, _ = self.package_of(context)
         output = self.step(
             context,
