@@ -35,7 +35,7 @@ jobs:
           ref: main
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
       - id: candidate
@@ -55,7 +55,7 @@ jobs:
           ref: ${{ needs.inspect.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
       - run: pip install -e '.[dev]' -c constraints-dev.txt
@@ -63,7 +63,7 @@ jobs:
       - run: python tools/maintenance/release.py check --release
       - run: python -m build
       - run: twine check dist/*
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-distributions
           path: dist/*
@@ -77,10 +77,10 @@ jobs:
       matrix:
         python: ['3.11', '3.12', '3.13', '3.14', '3.15']
     steps:
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-distributions
           path: dist
@@ -120,10 +120,10 @@ jobs:
           ref: ${{ needs.inspect.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-distributions
           path: dist
@@ -146,18 +146,19 @@ jobs:
     permissions:
       id-token: write
     steps:
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-distributions
           path: dist
       - name: Publish the verified distributions to PyPI
         if: needs.publish.outputs.pypi_status != 'matching'
-        uses: pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33 # v1.14.2
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           skip-existing: ${{ needs.publish.outputs.pypi_status == 'partial' }}
 
   # Both images, built from the release commit and pushed to GHCR by tag: narwhal, the
-  # default target, and narwhal-host. The digests they report are what the manifest names.
+  # default target, and narwhal-host. The digests they report are what the manifest names. A
+  # retry keeps an image an earlier attempt pushed from the same commit, so no tag moves.
   image:
     needs: [inspect, publish]
     if: needs.inspect.outputs.release == 'true'
@@ -179,35 +180,37 @@ jobs:
         with:
           ref: ${{ needs.inspect.outputs.sha }}
           persist-credentials: false
-      - name: Build both images from the release commit
-        run: |
-          set -euo pipefail
-          for target in narwhal host; do
-            image=$IMAGE
-            if [ "$target" = host ]; then image=$HOST_IMAGE; fi
-            docker build --target "$target" \
-              --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
-              --label "org.opencontainers.image.revision=$SHA" \
-              --label "org.opencontainers.image.version=$VERSION" \
-              --tag "$image:$VERSION" .
-          done
-      - name: Push both images to GHCR
+      - name: Build and push each image GHCR does not hold at the release version
         id: push
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          docker push "$IMAGE:$VERSION"
-          docker push "$HOST_IMAGE:$VERSION"
-          digest=$(python3 tools/maintenance/release_artifacts.py image-digest "$IMAGE:$VERSION")
-          host=$(python3 tools/maintenance/release_artifacts.py image-digest "$HOST_IMAGE:$VERSION")
-          echo "digest=$digest" >> "$GITHUB_OUTPUT"
-          echo "host-digest=$host" >> "$GITHUB_OUTPUT"
-          echo "Pushed $IMAGE@$digest and $HOST_IMAGE@$host"
+          for target in narwhal host; do
+            image=$IMAGE
+            output=digest
+            if [ "$target" = host ]; then image=$HOST_IMAGE; output=host-digest; fi
+            digest=$(python3 tools/maintenance/release_artifacts.py published \
+              "$image:$VERSION" --revision "$SHA")
+            if [ -n "$digest" ]; then
+              echo "Kept $image@$digest, which an earlier attempt pushed"
+            else
+              docker build --target "$target" \
+                --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+                --label "org.opencontainers.image.revision=$SHA" \
+                --label "org.opencontainers.image.version=$VERSION" \
+                --tag "$image:$VERSION" .
+              docker push "$image:$VERSION"
+              digest=$(python3 tools/maintenance/release_artifacts.py image-digest "$image:$VERSION")
+              echo "Pushed $image@$digest"
+            fi
+            echo "$output=$digest" >> "$GITHUB_OUTPUT"
+          done
 
   # Both charts at the release version, every image default of the narwhal chart naming the
-  # release manifest's image by digest, pushed to GHCR as OCI artifacts.
+  # release manifest's image by digest, pushed to GHCR as OCI artifacts. A retry keeps a chart
+  # an earlier attempt pushed once it checks against the same images.
   charts:
     needs: [inspect, image]
     if: needs.inspect.outputs.release == 'true'
@@ -253,15 +256,37 @@ jobs:
             --manifest "$RUNNER_TEMP/images.json" --out "$RUNNER_TEMP/charts"
           python3 tools/maintenance/release_artifacts.py verify \
             --manifest "$RUNNER_TEMP/images.json" "$RUNNER_TEMP/charts"
-      - name: Push both charts to GHCR
+      - name: Check each chart an earlier attempt pushed
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/kept"
+          for chart in narwhal narwhal-crds; do
+            digest=$(python3 tools/maintenance/release_artifacts.py published \
+              "${CHARTS#oci://}/$chart:$VERSION")
+            if [ -n "$digest" ]; then
+              helm pull "$CHARTS/$chart" --version "$VERSION" --destination "$RUNNER_TEMP/kept"
+              echo "$chart=$digest" >> "$RUNNER_TEMP/kept/digests"
+            else
+              cp "$RUNNER_TEMP/charts/$chart-$VERSION.tgz" "$RUNNER_TEMP/kept/"
+            fi
+          done
+          python3 tools/maintenance/release_artifacts.py verify \
+            --manifest "$RUNNER_TEMP/images.json" "$RUNNER_TEMP/kept"
+      - name: Push each chart GHCR does not hold at the release version
         id: push
         run: |
           set -euo pipefail
+          touch "$RUNNER_TEMP/kept/digests"
           for chart in narwhal narwhal-crds; do
-            digest=$(python3 tools/maintenance/release_artifacts.py push-chart \
-              "$RUNNER_TEMP/charts/$chart-$VERSION.tgz" "$CHARTS")
+            digest=$(sed -n "s/^$chart=//p" "$RUNNER_TEMP/kept/digests")
+            if [ -n "$digest" ]; then
+              echo "Kept ${CHARTS#oci://}/$chart@$digest, which an earlier attempt pushed"
+            else
+              digest=$(python3 tools/maintenance/release_artifacts.py push-chart \
+                "$RUNNER_TEMP/charts/$chart-$VERSION.tgz" "$CHARTS")
+              echo "Pushed ${CHARTS#oci://}/$chart@$digest"
+            fi
             echo "$chart=$digest" >> "$GITHUB_OUTPUT"
-            echo "Pushed ${CHARTS#oci://}/$chart@$digest"
           done
 
   # The release manifest: both images, the upstream images and both charts, by digest.
@@ -299,7 +324,7 @@ jobs:
             --chart "narwhal-crds=$CHARTS/narwhal-crds:$VERSION@$CRDS_CHART_DIGEST" \
             --chart "narwhal=$CHARTS/narwhal:$VERSION@$NARWHAL_CHART_DIGEST" \
             --out "$RUNNER_TEMP/manifest/narwhal-release-manifest.json"
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-manifest
           path: ${{ runner.temp }}/manifest/narwhal-release-manifest.json
@@ -333,7 +358,7 @@ jobs:
         with:
           ref: ${{ needs.inspect.outputs.sha }}
           persist-credentials: false
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-manifest
           path: ${{ runner.temp }}/manifest
@@ -396,13 +421,14 @@ jobs:
             --bundle "$RUNNER_TEMP/manifest/narwhal-release-manifest.json.sigstore.json" \
             --certificate-identity-regexp "$CERTIFICATE_IDENTITY_REGEXP" \
             --certificate-oidc-issuer "$CERTIFICATE_OIDC_ISSUER"
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-manifest-bundle
           path: ${{ runner.temp }}/manifest/narwhal-release-manifest.json.sigstore.json
           if-no-files-found: error
 
-  # The signed manifest and its bundle, attached to the GitHub release that publish made.
+  # The signed manifest and its bundle, attached to the GitHub release that publish made. A
+  # retry uploads only what is missing, and fails if the release holds another manifest.
   attach:
     needs: [inspect, manifest, sign]
     if: needs.inspect.outputs.release == 'true'
@@ -413,11 +439,11 @@ jobs:
     env:
       VERSION: ${{ needs.inspect.outputs.version }}
     steps:
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-manifest
           path: manifest
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-manifest-bundle
           path: manifest
@@ -425,9 +451,28 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload "v$VERSION" --repo "$GITHUB_REPOSITORY" \
-            manifest/narwhal-release-manifest.json \
-            manifest/narwhal-release-manifest.json.sigstore.json
+          set -euo pipefail
+          attached=$(gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" \
+            --json assets --jq '.assets[].name')
+          upload=()
+          for file in narwhal-release-manifest.json narwhal-release-manifest.json.sigstore.json; do
+            if ! grep -qxF "$file" <<< "$attached"; then
+              upload+=("manifest/$file")
+              continue
+            fi
+            if [ "$file" = narwhal-release-manifest.json ]; then
+              gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" \
+                --pattern "$file" --dir attached
+              if ! cmp -s "attached/$file" "manifest/$file"; then
+                echo "v$VERSION already holds another $file; a release never replaces it" >&2
+                exit 1
+              fi
+            fi
+            echo "v$VERSION already holds $file"
+          done
+          if [ "${#upload[@]}" -gt 0 ]; then
+            gh release upload "v$VERSION" --repo "$GITHUB_REPOSITORY" "${upload[@]}"
+          fi
 
   release-pr:
     needs: [inspect, publish, pypi]
@@ -448,7 +493,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
       # The first release comes from release/v0.1.0; release-please handles later versions.

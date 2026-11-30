@@ -48,6 +48,7 @@ from . import (
     router_settings,
     stages,
     supervision,
+    topology,
 )
 from . import trial as capacity
 from .attestation_contract.capture import PUBLISHED
@@ -829,8 +830,7 @@ class Deployment:
             "NARWHAL_FLEET": str(config / "fleet.json"),
             "NARWHAL_LAUNCH_CONFIG": str(config / "engine-launch.local.json"),
         }
-        env.update(read_environment(config / "deployment.env"))
-        return env
+        return topology.overlay(env, read_environment(config / "deployment.env"))
 
     def _package(self, discovered: Path, packaged: Path) -> tuple[dict[str, str], dict, Path]:
         env = self.stage_env(discovered)
@@ -999,7 +999,7 @@ class Deployment:
         }
         out = (context.directory / "discovery").resolve()
         discovery.discover(env, out)
-        return Outcome({"topology": _json(out / "topology.json")})
+        return Outcome({"topology": topology.product(_json(out / "topology.json"))})
 
     def package(self, context: StageContext) -> None:
         env = self.stage_env(context.outputs("discover"))

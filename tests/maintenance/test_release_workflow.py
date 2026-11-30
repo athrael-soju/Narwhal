@@ -22,6 +22,21 @@ PUBLISHING_RUN = re.compile(
     r"|\bgh release upload\b"
 )
 PUBLISHING_ACTIONS = ("pypa/gh-action-pypi-publish@", "actions/attest-build-provenance@")
+# Each action's release on its release page when the pins were last checked.
+CHECKED_ACTIONS = {
+    "actions/attest-build-provenance": (4, 2, 2),
+    "actions/checkout": (7, 0, 1),
+    "actions/configure-pages": (6, 0, 0),
+    "actions/deploy-pages": (5, 0, 1),
+    "actions/download-artifact": (8, 0, 2),
+    "actions/setup-python": (7, 1, 0),
+    "actions/upload-artifact": (7, 0, 2),
+    "actions/upload-pages-artifact": (5, 0, 0),
+    "amannn/action-semantic-pull-request": (6, 1, 4),
+    "github/codeql-action": (4, 39, 5),
+    "googleapis/release-please-action": (5, 0, 0),
+    "pypa/gh-action-pypi-publish": (1, 14, 3),
+}
 STATUS_FUNCTIONS = re.compile(r"\b(?:always|failure|cancelled)\(\)")
 PINNED = re.compile(r"^[\w.-]+/[\w.-]+(?:/[\w./-]+)?@[0-9a-f]{40}$")
 
@@ -162,6 +177,33 @@ class ReleaseTriggerTests(unittest.TestCase):
         self.assertIn('docker build --target "$target"', build)
         self.assertEqual(set(self.jobs["image"]["outputs"]), {"digest", "host-digest"})
 
+    def test_a_retry_moves_no_tag_and_replaces_no_asset(self) -> None:
+        def script(job: str) -> str:
+            text = "\n".join(step.get("run", "") for step in self.jobs[job]["steps"])
+            return " ".join(text.replace("\\\n", " ").split())
+
+        # Each image is built and pushed only when GHCR holds no image at the version, and an
+        # image it holds must come from the release commit.
+        image = script("image")
+        self.assertIn('published "$image:$VERSION" --revision "$SHA")', image)
+        held, built = image.split(" else ", 1)
+        self.assertNotIn("docker push", held)
+        self.assertIn('docker push "$image:$VERSION"', built)
+        self.assertEqual(image.count("docker push"), 1)
+        # A chart GHCR holds is pulled and checked against the images, never pushed again.
+        charts = script("charts")
+        self.assertIn('published "${CHARTS#oci://}/$chart:$VERSION")', charts)
+        self.assertIn('verify --manifest "$RUNNER_TEMP/images.json" "$RUNNER_TEMP/kept"', charts)
+        kept, pushed = charts.split("Kept ${CHARTS#oci://}", 1)
+        self.assertNotIn("push-chart", kept)
+        self.assertIn("push-chart", pushed.split(" else ", 1)[1])
+        # The release keeps the manifest it holds, and uploads only the missing assets.
+        attached = script("attach")
+        self.assertIn('cmp -s "attached/$file" "manifest/$file"', attached)
+        self.assertIn(
+            'gh release upload "v$VERSION" --repo "$GITHUB_REPOSITORY" "${upload[@]}"', attached
+        )
+
     def test_the_manifest_names_both_charts_and_the_sign_job_bundles_it(self) -> None:
         written = "\n".join(step.get("run", "") for step in self.jobs["manifest"]["steps"])
         for chart in ("narwhal", "narwhal-crds"):
@@ -237,6 +279,22 @@ class ActionPinTests(unittest.TestCase):
             for line in path.read_text().splitlines():
                 if re.match(r"^\s*(?:- )?uses: ", line):
                     self.assertRegex(line, r"@[0-9a-f]{40} # v\d", f"{path.name}: {line}")
+
+    def test_each_action_pins_one_release_at_least_the_one_last_checked(self) -> None:
+        found: dict[str, set[tuple[str, str]]] = {}
+        for path in sorted(WORKFLOWS.glob("*.yml")):
+            for line in path.read_text().splitlines():
+                pin = re.match(r"^\s*(?:- )?uses: ([^@\s]+)@([0-9a-f]{40}) # v(\S+)$", line)
+                if pin:
+                    action = "/".join(pin[1].split("/")[:2])
+                    found.setdefault(action, set()).add((pin[2], pin[3]))
+        self.assertEqual(set(found), set(CHECKED_ACTIONS))
+        for action, pins in found.items():
+            self.assertEqual(len(pins), 1, f"{action} is pinned at {sorted(pins)}")
+            [(_, version)] = pins
+            self.assertRegex(version, r"^\d+\.\d+\.\d+$", action)
+            release = tuple(int(part) for part in version.split("."))
+            self.assertGreaterEqual(release, CHECKED_ACTIONS[action], action)
 
     def test_the_pin_check_refuses_a_tag_or_branch(self) -> None:
         for action in ("actions/checkout@v7", "actions/checkout@main", "actions/checkout@3d3c42e"):

@@ -2016,7 +2016,7 @@ class KubernetesDeployment:
                 self._topology = read_environment(path)
             except (OSError, ValueError, KeyError):
                 return self.env
-        return {**self.env, **self._topology}
+        return topology.overlay(self.env, self._topology)
 
     def engines(self) -> list[str]:
         return list(engine_nodes(self.topology_env()))
@@ -2049,7 +2049,7 @@ class KubernetesDeployment:
     def stage_env(self) -> dict[str, str]:
         """The environment with the variables discovery derived."""
         config = self.recorded("discover") / "config"
-        return {**self.env, **read_environment(config / "deployment.env")}
+        return topology.overlay(self.env, read_environment(config / "deployment.env"))
 
     def package(self) -> Path:
         return self.recorded("discover") / "package"
@@ -3269,7 +3269,7 @@ class KubernetesDeployment:
             _private(context.directory / "inspection" / f"{role}-checkpoint.json", checkpoint)
         self._write_records(context, observations)
         write_environment(context.directory / "config" / TOPOLOGY_ENV, derived.values)
-        return Outcome({"topology": derived.record()})
+        return Outcome({"topology": derived.product()})
 
     def _discovery_jobs(
         self,

@@ -12,8 +12,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from narwhal.deployment import discovery, topology
-from narwhal.deployment.role_env import read_environment
+from narwhal.deployment import deploy, discovery, fabric, kubernetes_target, topology
+from narwhal.deployment.role_env import read_environment, write_environment
 from narwhal.deployment.topology import Machine, layout, per_machine, placement
 from tests.deployment import test_discovery
 
@@ -25,17 +25,19 @@ def machine(name: str, gpus: int, *, hca: bool = False) -> Machine:
     return found
 
 
-def hca_port(interface: str = "fabric0", link: str = "Ethernet") -> dict:
+def hca_port(
+    interface: str = "fabric0", link: str = "Ethernet", device: str = "mlx5_0", gid: int = 3
+) -> dict:
     return {
-        "device": "mlx5_0",
+        "device": device,
         "port": 1,
         "state": "4: ACTIVE",
         "link_layer": link,
-        "verbs": "/dev/infiniband/uverbs0",
+        "verbs": f"/dev/infiniband/uverbs{device[-1]}",
         "netdevs": [interface],
         "gids": [
             {"index": 1, "type": "IB/RoCE v1", "ndev": interface},
-            {"index": 3, "type": "RoCE v2", "ndev": interface},
+            {"index": gid, "type": "RoCE v2", "ndev": interface},
         ],
     }
 
@@ -45,6 +47,10 @@ def network(address: str, hcas: list[dict] | None = None) -> dict:
         "interfaces": [
             {"ifname": "eth0", "addr_info": [{"local": "192.0.2.10", "scope": "global"}]},
             {"ifname": "fabric0", "addr_info": [{"local": address, "scope": "global"}]},
+            {
+                "ifname": "fabric1",
+                "addr_info": [{"local": "10.1." + address[5:], "scope": "global"}],
+            },
         ],
         "routes": [{"dst": "default", "dev": "eth0"}],
         "hcas": hcas or [],
@@ -187,6 +193,47 @@ class DerivationTests(unittest.TestCase):
         self.assertEqual(record[0]["fabric_interface"], "eth9")
         self.assertEqual(record[0]["engine_port"], "8100")
 
+    def test_a_named_hca_port_gives_the_engine_its_device_interface_and_gid(self):
+        # Two HCAs on each host: discovery chooses mlx5_0 on fabric0; the fleet names mlx5_1.
+        machines = []
+        for index, address in enumerate(("10.0.0.1", "10.0.0.2")):
+            hcas = [hca_port(), hca_port("fabric1", device="mlx5_1", gid=5)]
+            observed = {**network(address, hcas), "gpus": [{"id": "0", "name": "G"}]}
+            machines.append(topology.host_machine(f"node-{index + 1}", observed, True))
+        env = {"NARWHAL_NODE_1_TRANSFER_NET_DEVICES": "mlx5_1:1"}
+        found = topology.derive(env, machines, topology.assign(machines, [0, 1])).values
+        self.assertNotIn("NARWHAL_NODE_1_TRANSFER_NET_DEVICES", found)
+        self.assertEqual(found["NARWHAL_NODE_1_TRANSFER_DEVICES"], '["/dev/infiniband/uverbs1"]')
+        self.assertEqual(found["NARWHAL_NODE_1_FABRIC_INTERFACE"], "fabric1")
+        self.assertEqual(found["NARWHAL_NODE_1_RDMA_GID_INDEX"], "5")
+        # Engine 2 keeps the HCA discovery chose.
+        self.assertEqual(found["NARWHAL_NODE_2_TRANSFER_NET_DEVICES"], "mlx5_0:1")
+        self.assertEqual(found["NARWHAL_NODE_2_FABRIC_INTERFACE"], "fabric0")
+        self.assertEqual(found["NARWHAL_NODE_2_RDMA_GID_INDEX"], "3")
+        # A port the inspection does not list gives no HCA value at all.
+        env = {"NARWHAL_TRANSFER_NET_DEVICES": "mlx5_7:1"}
+        found = topology.derive(env, machines, topology.assign(machines, [0, 1])).values
+        for name in ("TRANSFER_DEVICES", "FABRIC_INTERFACE", "RDMA_GID_INDEX", "RDMA_ROCE_MODE"):
+            self.assertNotIn(f"NARWHAL_NODE_1_{name}", found)
+
+    def test_the_product_digest_ignores_the_sources(self):
+        def product(state: str) -> tuple[dict, dict]:
+            hcas = [hca_port(), {**hca_port(device="mlx5_2"), "state": state, "port": 2}]
+            machines = []
+            for index, address in enumerate(("10.0.0.1", "10.0.0.2")):
+                observed = {**network(address, hcas), "gpus": [{"id": "0", "name": "G"}]}
+                machines.append(topology.host_machine(f"node-{index + 1}", observed, True))
+            found = topology.derive({}, machines, topology.assign(machines, [0, 1]))
+            return found.product(), found.record()
+
+        # An unused port that goes down changes a source's prose, not a value.
+        (up, up_record), (down, down_record) = product("4: ACTIVE"), product("1: DOWN")
+        self.assertNotEqual(up_record["sources"], down_record["sources"])
+        self.assertEqual(up, down)
+        self.assertNotIn("sources", up)
+        self.assertEqual(up["derived"]["NARWHAL_NODE_1_RDMA_GID_INDEX"], "3")
+        self.assertEqual(topology.product(up_record), up)
+
     def test_an_engine_that_names_its_own_transport_keeps_the_fleet_transport_unset(self):
         machines = self.machines()
         env = {"NARWHAL_NODE_1_TRANSFER_TRANSPORT": topology.TCP}
@@ -222,15 +269,25 @@ class NodeProbeTests(unittest.TestCase):
         first, second = found["hcas"]
         self.assertEqual(first["state"], "4: ACTIVE")
         self.assertEqual(first["netdevs"], ["fabric0", "fabric1"])
+        # Sorted by index, as the SSH inspection lists them.
         self.assertEqual(
             first["gids"],
             [
-                {"index": 3, "type": "RoCE v2", "ndev": "fabric0"},
                 {"index": 0, "type": "IB/RoCE v1", "ndev": ""},
+                {"index": 3, "type": "RoCE v2", "ndev": "fabric0"},
             ],
         )
         self.assertEqual((second["verbs"], second["netdevs"], second["state"]), (None, [], ""))
         self.assertEqual(topology.choose_hca(found)[0]["device"], "mlx5_0")
+
+    def test_the_first_roce_v2_gid_is_the_lowest_index_on_both_targets(self):
+        # The shell's glob lists 10 before 2.
+        lines = ["narwhal-hca-port mlx5_0 1 /dev/infiniband/uverbs0 fabric0 Ethernet 4: ACTIVE"]
+        lines += [f"narwhal-hca-gid mlx5_0 1 {i} fabric0 RoCE v2" for i in (0, 1, 10, 11, 2, 3)]
+        found = topology.node_observation("\n".join([*lines, topology.NODE_PROBE_DONE]))
+        [port] = found["hcas"]
+        self.assertEqual([gid["index"] for gid in port["gids"]], [0, 1, 2, 3, 10, 11])
+        self.assertEqual(topology.roce(port, "fabric0"), ("v2", 0))
 
     def test_a_probe_that_ends_early_is_refused(self):
         with self.assertRaisesRegex(ValueError, "ended before"):
@@ -291,6 +348,58 @@ class DiscoveryFixtureTests(unittest.TestCase):
         derived, _ = self.discover(env)
         self.assertEqual(derived["NARWHAL_NODE_1_GPU_IDS"], "0,1,2,3")
         self.assertEqual(derived["NARWHAL_NODE_2_GPU_IDS"], "4,5,6,7")
+
+
+# What a passed `discover` wrote to deployment.env for engine 1.
+DERIVED = {
+    "NARWHAL_NODE_1_RDMA_GID_INDEX": "1",
+    "NARWHAL_NODE_1_RDMA_ROCE_MODE": "v2",
+    "NARWHAL_NODE_1_FABRIC_INTERFACE": "fabric0",
+}
+
+
+class OverrideTests(unittest.TestCase):
+    """A GID index or RoCE mode the fleet sets after a `discover` outranks the one it derived:
+    the change reruns `fabric-edge` alone, which measures the fleet's value."""
+
+    def test_the_fleets_value_outranks_the_derived_one(self):
+        for fleet, index, mode in (
+            ({}, 1, "v2"),
+            ({"NARWHAL_NODE_1_RDMA_GID_INDEX": "3"}, 3, "v2"),
+            # The fleet-wide value, which the derived per-engine name would shadow.
+            ({"NARWHAL_RDMA_GID_INDEX": "3", "NARWHAL_RDMA_ROCE_MODE": "v1"}, 3, "v1"),
+        ):
+            with self.subTest(fleet=fleet):
+                env = topology.overlay(fleet, DERIVED)
+                rdma = fabric.rdma_input(env, "engine-1", "mlx5_0:1")
+                self.assertEqual((rdma.gid_index, rdma.mode), (index, mode))
+                self.assertEqual(env["NARWHAL_NODE_1_FABRIC_INTERFACE"], "fabric0")
+        # Every other derived value stays over the fleet's, as discover wrote it.
+        env = topology.overlay({"NARWHAL_NODE_1_FABRIC_INTERFACE": "eth9"}, DERIVED)
+        self.assertEqual(env["NARWHAL_NODE_1_FABRIC_INTERFACE"], "fabric0")
+
+    def test_an_ssh_rerun_of_fabric_edge_reads_the_fleets_value(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        (root / "config").mkdir()
+        write_environment(root / "config" / "deployment.env", DERIVED)
+        fleet = {"NARWHAL_NODE_1_RDMA_GID_INDEX": "3", "NARWHAL_RDMA_ROCE_MODE": "v1"}
+        env = deploy.Deployment(root / "run", fleet).stage_env(root)
+        rdma = fabric.rdma_input(env, "engine-1", "mlx5_0:1")
+        self.assertEqual((rdma.gid_index, rdma.mode), (3, "v1"))
+
+    def test_a_kubernetes_rerun_of_fabric_edge_reads_the_fleets_value(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        (root / "config").mkdir()
+        for name in ("deployment.env", kubernetes_target.TOPOLOGY_ENV):
+            write_environment(root / "config" / name, DERIVED)
+        fleet = {"NARWHAL_RDMA_GID_INDEX": "3"}
+        deployment = kubernetes_target.KubernetesDeployment(root / "run", fleet)
+        with patch.object(deployment, "recorded", return_value=root):
+            for env in (deployment.stage_env(), deployment.topology_env()):
+                rdma = fabric.rdma_input(env, "engine-1", "mlx5_0:1")
+                self.assertEqual(rdma.gid_index, 3)
 
 
 if __name__ == "__main__":

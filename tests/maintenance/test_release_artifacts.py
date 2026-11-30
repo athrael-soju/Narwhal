@@ -301,6 +301,33 @@ class RegistryOutputTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "no single registry digest"):
                 self.inspected(digests)
 
+    def held(self, *results: subprocess.CompletedProcess, revision: str | None = None) -> str:
+        with patch.object(release_artifacts.subprocess, "run", side_effect=results):
+            return release_artifacts.published("ghcr.io/o/narwhal:1.2.3", revision)
+
+    def test_a_tag_the_registry_holds_gives_its_digest(self) -> None:
+        digest = "sha256:" + "a" * 64
+        manifest = subprocess.CompletedProcess([], 0, stdout=json.dumps({"digest": digest}))
+        self.assertEqual(self.held(manifest), digest)
+        labels = {"config": {"Labels": {release_artifacts.REVISION: "abc"}}}
+        for image in (labels, {"linux/amd64": labels, "linux/arm64": labels}):
+            config = subprocess.CompletedProcess([], 0, stdout=json.dumps(image))
+            self.assertEqual(self.held(manifest, config, revision="abc"), digest)
+            # A tag an earlier attempt pushed from another commit is never moved.
+            with self.assertRaisesRegex(ValueError, "built from abc, not def"):
+                self.held(manifest, config, revision="def")
+
+    def test_only_a_missing_tag_reads_as_absent(self) -> None:
+        for stderr in (
+            "ERROR: ghcr.io/o/narwhal:1.2.3: not found",
+            "MANIFEST_UNKNOWN: manifest unknown",
+        ):
+            missing = subprocess.CompletedProcess([], 1, stdout="", stderr=stderr)
+            self.assertEqual(self.held(missing), "")
+        denied = subprocess.CompletedProcess([], 1, stdout="", stderr="ERROR: denied")
+        with self.assertRaisesRegex(ValueError, "cannot read ghcr.io/o/narwhal:1.2.3"):
+            self.held(denied)
+
     def test_helm_push_output_gives_the_chart_digest(self) -> None:
         digest = "sha256:" + "e" * 64
         output = f"Pushed: localhost:5000/charts/narwhal:1.2.3\nDigest: {digest}\n"
