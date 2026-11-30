@@ -135,6 +135,19 @@ class DeployTests(unittest.TestCase):
         self.assertNotIn("NARWHAL_CONTROL_METRICS_URL", command)
         assert_stack_accepts(self, command)
 
+    def test_the_monitoring_stage_sets_every_setting_over_the_role_file(self):
+        # The router role file holds the settings of the run's `roles` stage, and a later change
+        # to them reruns only `monitoring`, so the stage sets each one, its default when unset.
+        code, result = self.deploy("run")
+        self.assertEqual((code, result["status"]), (0, "success"), result)
+        words = shlex.split(self.fleet.monitoring_command)
+        listeners = dict(word.split("=", 1) for word in words[1 : words.index("python")])
+        self.assertEqual(listeners["NARWHAL_GRAFANA_BIND_ADDRESS"], "127.0.0.1")
+        self.assertEqual(listeners["NARWHAL_PROMETHEUS_LISTEN_ADDRESS"], "127.0.0.1:9090")
+        self.assertEqual(listeners["NARWHAL_ALERTMANAGER_URL"], "")
+        self.assertIn("NARWHAL_FLEET_NAME", listeners)
+        assert_stack_accepts(self, self.fleet.monitoring_command)
+
     def test_every_image_a_host_runs_is_the_release_manifest_s(self):
         code, result = self.deploy("run")
         self.assertEqual((code, result["status"]), (0, "success"), result)

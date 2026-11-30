@@ -31,7 +31,11 @@ from narwhal import provenance
 from narwhal.engines.attestation import AttestationDocument, launch_digest
 
 from ..observability.stack.make_targets import FLEET_NAME, alertmanager_origin
-from ..observability.stack.start.services import parse_prometheus_listener
+from ..observability.stack.start.services import (
+    DEFAULT_GRAFANA_BIND_ADDRESS,
+    DEFAULT_PROMETHEUS_LISTEN_ADDRESS,
+    parse_prometheus_listener,
+)
 from ..profiling.calibration import MIN_SAMPLES_PER_GROUP
 from ..runtime.lease import DEFAULT_SAFETY_MARGIN_S
 from ..runtime.standby import MAX_HANDOFF_AGE_S
@@ -142,6 +146,10 @@ MONITORING = (
     "NARWHAL_GRAFANA_BIND_ADDRESS",
     "NARWHAL_PROMETHEUS_LISTEN_ADDRESS",
 )
+MONITORING_DEFAULTS = {
+    "NARWHAL_GRAFANA_BIND_ADDRESS": DEFAULT_GRAFANA_BIND_ADDRESS,
+    "NARWHAL_PROMETHEUS_LISTEN_ADDRESS": DEFAULT_PROMETHEUS_LISTEN_ADDRESS,
+}
 # Written by `run` for each stage, about how the workstation reaches hosts, or read only by
 # `make observe`, not inputs.
 _NOT_INPUTS = re.compile(
@@ -2464,8 +2472,12 @@ class Deployment:
             if sidecar:
                 address = urlsplit(sidecar)
                 args += ["--sidecar-url", f"{address.scheme}://{address.netloc}"]
+        # Every setting goes on the command line, its default when the fleet sets none: the
+        # router role file the step sources holds the values of the run's `roles` stage, which a
+        # later change to these settings does not rerun.
         listeners = " ".join(
-            f"{name}={shlex.quote(self.env[name])}" for name in MONITORING if self.env.get(name)
+            f"{name}={shlex.quote(self.env.get(name) or MONITORING_DEFAULTS.get(name, ''))}"
+            for name in MONITORING
         )
         env, _, _ = self.package_of(context)
         output = self.step(
@@ -2473,7 +2485,7 @@ class Deployment:
             host,
             "router",
             "start the monitoring stack",
-            (f"env {listeners} " if listeners else "") + shlex.join(args),
+            f"env {listeners} " + shlex.join(args),
             workdir=False,
             # The listener checks name the process that holds a port, which needs the host's
             # process IDs.
@@ -2562,7 +2574,7 @@ class Deployment:
                 int(balancer.port or 80),
             )
         listener = parse_prometheus_listener(
-            self.env.get("NARWHAL_PROMETHEUS_LISTEN_ADDRESS", "127.0.0.1:9090")
+            self.env.get("NARWHAL_PROMETHEUS_LISTEN_ADDRESS", DEFAULT_PROMETHEUS_LISTEN_ADDRESS)
         )
         forwards.setdefault(self.primary(), {})["prometheus"] = (
             _reachable(listener.host),

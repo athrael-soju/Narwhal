@@ -102,12 +102,17 @@ def parse_prometheus_listener(value: str) -> Listener:
     return Listener(host, port)
 
 
+# The listeners the stack takes when the fleet sets none.
+DEFAULT_PROMETHEUS_LISTEN_ADDRESS = "127.0.0.1:9090"
+DEFAULT_GRAFANA_BIND_ADDRESS = "127.0.0.1"
+
+
 def configured_services(env: Mapping[str, str]) -> tuple[Service, Service]:
     """Build the pinned service contracts from operator-selected listeners."""
     prometheus = parse_prometheus_listener(
-        env.get("NARWHAL_PROMETHEUS_LISTEN_ADDRESS", "127.0.0.1:9090")
+        env.get("NARWHAL_PROMETHEUS_LISTEN_ADDRESS", DEFAULT_PROMETHEUS_LISTEN_ADDRESS)
     )
-    grafana_host = env.get("NARWHAL_GRAFANA_BIND_ADDRESS", "127.0.0.1").strip()
+    grafana_host = env.get("NARWHAL_GRAFANA_BIND_ADDRESS", DEFAULT_GRAFANA_BIND_ADDRESS).strip()
     if not grafana_host:
         raise StartupError("NARWHAL_GRAFANA_BIND_ADDRESS requires an address")
     if grafana_host.startswith("[") and grafana_host.endswith("]"):
