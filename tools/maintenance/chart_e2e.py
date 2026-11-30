@@ -1420,8 +1420,8 @@ def redeploy_reusing(cluster: Cluster, fleet: Fleet, summary: Summary) -> None:
 
 
 def layout_document(layout: reference_layouts.Layout, image: str, cluster: Cluster) -> dict:
-    """The layout's fleet with every placeholder set to what the kind cluster offers, run until
-    discover, the last stage kind can start."""
+    """The layout's fleet with each example value set to what the kind cluster offers, run
+    until discover, the last stage kind can start."""
     template = json.loads(TEMPLATE.read_text())
     settings = {
         "metadata.namespace": NAMESPACE,
@@ -1429,12 +1429,12 @@ def layout_document(layout: reference_layouts.Layout, image: str, cluster: Clust
         "spec.engines.model.name": template["model"]["served_name"],
         "spec.engines.modelVolume.persistentVolumeClaim.claimName": FLEET_MODEL_CLAIM,
         "spec.engines.resources.gpu": GPU,
-        "spec.engines.resources.rdma": RDMA,
-        "spec.slo.ttftS": "4",
-        "spec.slo.tpotS": "0.1",
     }
-    document: dict = reference_layouts.fill(reference_layouts.document(layout), settings)
+    if any(example.path == ("engines", "resources", "rdma") for example in layout.examples):
+        settings["spec.engines.resources.rdma"] = RDMA
+    document: dict = reference_layouts.replace(reference_layouts.document(layout), settings)
     spec = document["spec"]
+    spec["slo"] = {**spec.get("slo", {}), "ttftS": "4", "tpotS": "0.1"}
     spec["images"] = {"haproxy": HAPROXY_IMAGE, "host": image}
     # The kind nodes' fake HCAs, which discover's probes cannot read.
     spec["engines"]["launch"] = [

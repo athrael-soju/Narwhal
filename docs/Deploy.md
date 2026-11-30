@@ -135,9 +135,8 @@ An engine whose container stopped or restarted also spends its launch directory,
 | `calibrate` | Once per run, on the management workstation | `profile` | Yes | [Calibrating the first-token deadline](deploy/06-Profile-and-Preflight.md#calibrating-the-first-token-deadline) |
 | `fleet-limits` | Once per run, on the management workstation | `calibrate` | No | [Reusing or repeating the calibration](deploy/06-Profile-and-Preflight.md#reusing-or-repeating-the-calibration) |
 | `preflight` | Once for each router host | `fleet-limits` | No | [Running preflight](deploy/06-Profile-and-Preflight.md#running-preflight) |
-| `lease-check` | Once per run, on the management workstation, on router pairs on a lease file | `roles` | No | [Checking the shared lease path](deploy/07-Serve-and-Measure.md#checking-the-shared-lease-path) |
-| `witness-start` | Once per run, on the management workstation, on router pairs that elect through a witness | `roles` | No | [Starting the lease witness](deploy/07-Serve-and-Measure.md#starting-the-lease-witness) |
-| `router-start` | Once for each router host | `preflight`, `lease-check`, `witness-start` | No | [Starting the router pair](deploy/07-Serve-and-Measure.md#starting-the-router-pair) |
+| `witness-start` | Once per run, on the management workstation, on fleets with a standby router | `roles` | No | [Starting the lease witness](deploy/07-Serve-and-Measure.md#starting-the-lease-witness) |
+| `router-start` | Once for each router host | `preflight`, `witness-start` | No | [Starting the router pair](deploy/07-Serve-and-Measure.md#starting-the-router-pair) |
 | `load-balancer` | Once per run, on the management workstation, on fleets with a standby router | `router-start` | No | [Starting the load balancer](deploy/07-Serve-and-Measure.md#starting-the-load-balancer) |
 | `monitoring` | Once per run, on the management workstation | `load-balancer` | No | [Starting the monitoring stack](deploy/07-Serve-and-Measure.md#starting-the-monitoring-stack) |
 | `trial` | Once per run, on the management workstation | `monitoring` | No | [Running the initial capacity trial](deploy/07-Serve-and-Measure.md#running-the-initial-capacity-trial) |
@@ -158,7 +157,7 @@ An engine whose container stopped or restarted also spends its launch directory,
 | First-token calibration inputs | The input tokens, samples and observation timeout | `calibrate`, `fleet-limits`, `preflight`, `router-start`, `trial` |
 | Fabric budget workload | The prompt tokens, handoffs per second, burst, transfer budget and headroom | `transfer-measure` on SGLang when the prompt tokens change, `fabric-budget`, `fabric-edge` |
 | Fabric test settings | The test port, and each engine's RDMA GID index and RoCE mode | `fabric-edge` |
-| Router pair settings | Both routers' origins, the load balancer's origin, the lease kind, the lease path or the witness's origin, and the HAProxy image | `lease-check` on router pairs on a lease file, `witness-start` on router pairs that elect through a witness, `router-start`, `load-balancer` on fleets with a standby router, `monitoring`, `trial` |
+| Router pair settings | Both routers' origins, the load balancer's origin, the witness's origin, and the HAProxy image | `witness-start` on fleets with a standby router, `router-start`, `load-balancer` on fleets with a standby router, `monitoring`, `trial` |
 | Monitoring settings | The Prometheus and Grafana listen addresses, the fleet name and the Alertmanager URL | `monitoring` |
 | Trial workload, rates, request count or thresholds | The SHA-256 of the `--trial` file | `trial` from a drained router |
 | Launch directory whose recorded engine has stopped | The launch directory and the SHA-256 of its `launch.json`, checked live on every run | `engine-check`, `engine-start` for that engine |
@@ -170,7 +169,7 @@ An engine whose container stopped or restarted also spends its launch directory,
 | Engine contract fields of an engine | The `EngineContract` fields of its attestation | `attest-capture` for every engine; `finalize-fleet`, `profile`, `calibrate`, `fleet-limits`, `preflight`, `router-start`, `trial` |
 | Attestation sidecar restarted | The sidecar's recorded process identity, checked live on every run | `sidecar-start`, `sidecar-verify` for that engine; `finalize-fleet` |
 | Router restarted | The router's recorded process identity, checked live on every run | `router-start` for that router host |
-| Lease witness restarted | The witness's recorded process identity, checked live on every run | `witness-start` on router pairs that elect through a witness |
+| Lease witness restarted | The witness's recorded process identity, checked live on every run | `witness-start` on fleets with a standby router |
 | Load balancer restarted | The HAProxy container ID and start time, checked live on every run | `load-balancer` on fleets with a standby router |
 | Monitoring container stopped or replaced | The container ID of each monitoring service, checked live on every run | `monitoring` |
 
@@ -216,7 +215,7 @@ A failed stage prints the link to its section, whose recovery applies:
 - Attestation: when `capture` fails, fix the cause it names, as in [Capturing the attestation](deploy/05-Attest.md#capturing-the-attestation). When `verify` or `finalize-fleet` fails, fix the failing engine. Then run again.
 - Profiling: [Reusing or repeating profiles](deploy/06-Profile-and-Preflight.md#reusing-or-repeating-profiles).
 - Preflight: follow the reported engine, transfer leg or budget into [Troubleshooting a fleet](Troubleshoot.md).
-- Routers: [Checking the shared lease path](deploy/07-Serve-and-Measure.md#checking-the-shared-lease-path) and [Starting the router pair](deploy/07-Serve-and-Measure.md#starting-the-router-pair).
+- Routers: [Starting the lease witness](deploy/07-Serve-and-Measure.md#starting-the-lease-witness) and [Starting the router pair](deploy/07-Serve-and-Measure.md#starting-the-router-pair).
 - Capacity trial: [Running the initial capacity trial](deploy/07-Serve-and-Measure.md#running-the-initial-capacity-trial).
 
 ## After a host reboot

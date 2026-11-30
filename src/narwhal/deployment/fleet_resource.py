@@ -1103,15 +1103,9 @@ _SSH = _object(
             url="http://HOST:PORT HAProxy binds, the origin clients use",
         ),
         "lease": _object(
-            "How the router pair elects its primary: through narwhal-witness on a third host, "
-            "or through a lease file on storage both router hosts mount",
+            "How the router pair elects its primary: through narwhal-witness, which grants the "
+            "lease",
             {
-                "kind": _string(
-                    "witness or file. It defaults to file when path is set, and to witness "
-                    "otherwise",
-                    7,
-                    enum=["witness", "file"],
-                ),
                 "witnessHost": _string(
                     "The host, from spec.ssh.hosts, that runs the witness on port 8470. It "
                     "defaults to the load balancer's host. Give a host other than both router "
@@ -1119,28 +1113,7 @@ _SSH = _object(
                     63,
                     pattern=_HOST_NAME,
                 ),
-                "path": _string(
-                    "Absolute path of the lease file, in a directory that both router hosts "
-                    "mount at that path from shared storage. Required with kind file",
-                    4096,
-                    pattern=r"^(/[A-Za-z0-9_][A-Za-z0-9._-]*){2,}$",
-                ),
             },
-            rules=[
-                _rule(
-                    "!has(self.kind) || self.kind != 'file' || has(self.path)",
-                    "a lease of kind file needs a path",
-                ),
-                _rule(
-                    "!has(self.path) || !has(self.kind) || self.kind == 'file'",
-                    "a witness lease takes no path",
-                ),
-                _rule(
-                    "!has(self.witnessHost) || (has(self.kind) ? self.kind == 'witness' : "
-                    "!has(self.path))",
-                    "witnessHost needs a witness lease",
-                ),
-            ],
         ),
         "modelDir": _path(
             "The checkpoint directory on each engine host, which the engine mounts read-only. "

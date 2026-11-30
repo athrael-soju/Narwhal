@@ -506,12 +506,6 @@ class ImageShell:
             host, stage, operation, wrapped, payload=payload, reason=reason, feed=feed
         )
 
-    def clock_offset(
-        self, host: Host, stage: str, operation: str, script: str, samples: int = 8
-    ) -> tuple[float, float]:
-        wrapped = in_image(self.containers(host), script)
-        return self.ssh.clock_offset(host, stage, operation, wrapped, samples)
-
     def sample(self, plan: Any, where: str, sample: Any) -> bytes:
         """Run one fabric sample: the server on the destination, the client on the source."""
         from . import fabric

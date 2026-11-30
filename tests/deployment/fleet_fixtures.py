@@ -159,7 +159,7 @@ def ssh_section(*, full: bool = False) -> dict:
         "router": {"url": "http://10.0.0.1:8000"},
         "standby": {"host": "node-2", "url": "http://10.0.0.2:8000"},
         "loadBalancer": {"url": "http://10.0.0.1:8080"},
-        "lease": {"path": "/srv/shared/narwhal-lease.json"},
+        "lease": {"witnessHost": "node-1"},
         "modelDir": "/models/checkpoint",
         "runDir": "/srv/runs",
         "modelCache": "runs/models",

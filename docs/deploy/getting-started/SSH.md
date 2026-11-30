@@ -4,7 +4,7 @@ description: Deploy a Narwhal fleet on the SSH GPU hosts you list, from narwhal 
 
 # SSH hosts
 
-This page deploys a fleet on every SSH host you list, with the same commands for one host or several. `discover` places the engines on the hosts, two on a host with two GPUs or more and one on each host of several, and one router runs on engine 1's host. One router has no failover. [Deploying a fleet](../../Deploy.md) covers each stage, and the [NarwhalFleet reference](../NarwhalFleet.md) lists every field.
+This page deploys a fleet on every SSH host you list, with the same commands for one host or several. `discover` places the engines on the hosts, two on a host with two GPUs or more and one on each host of several, and one router runs on engine 1's host. One router has no failover; on three hosts or more, `init --router-pair` adds a standby, as [Adding a router pair](#adding-a-router-pair) shows. [Deploying a fleet](../../Deploy.md) covers each stage, and the [NarwhalFleet reference](../NarwhalFleet.md) lists every field.
 
 Prepare each host as [Preparing SSH hosts](../Getting-Started.md#preparing-ssh-hosts) lists: Docker, the GPU driver and container runtime, and the checkpoint at one path on every engine host, unless the `model` stage fetches it. Each host must accept a key or the SSH agent, since `init` asks for no password.
 
@@ -45,6 +45,17 @@ It writes no engine topology and no SLO targets. `discover` derives the engines 
 To have the `model` stage fetch the checkpoint instead, give `--model hf://<owner>/<name>` or `s3://<bucket>/<prefix>`. `init` fetches it once into the workstation cache, `runs/models`, which the `model` stage reads, pins a Hub source to the commit `main` names, and writes the tree digest it found. The stage copies the tree to `~/narwhal/models/<name>` on each engine host. For a private source, `--model-token-env NAME` names the workstation variable that holds its token, which `init` writes to the secrets file as `modelToken`.
 
 For a release that is not on GitHub, such as a pre-release or an air-gapped one, copy its `narwhal-release-manifest.json` and pass `--release-manifest FILE` to `init`, `plan` and `run`.
+
+## Adding a router pair
+
+On three hosts or more, add `--router-pair` to `init`:
+
+```bash
+narwhal deploy init --hosts deploy@<host-a>,deploy@<host-b>,deploy@<host-c> \
+  --known-hosts ssh.known_hosts --model /srv/models/<model> --engine-key --router-pair
+```
+
+The standby router runs on the second host, and HAProxy and [`narwhal-witness`](../../cli/Witness.md), which grants the pair's lease, on the third. Clients send requests to HAProxy at `spec.ssh.loadBalancer.url`, port 8080 on the third host, and the fleet keeps serving through the loss of any one host. Open port 8470 on the third host to both router hosts. [Starting the router pair](../07-Serve-and-Measure.md#starting-the-router-pair) covers the stages it adds.
 
 ## Checking, running and following the fleet
 

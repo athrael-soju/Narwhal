@@ -91,9 +91,9 @@ CONTROLLED = "/narwhal/targets"
 
 
 def witness(base: str) -> int:
-    """Print the witness's lease as `lease_check state` prints a lease file's: the holder, or
-    null for a lease never held, its epoch, and its expiry and `now` on this host's clock, with
-    the seconds the witness still grants nothing after starting without its state."""
+    """Print the witness's lease: the holder, or null for a lease never held, its epoch, and
+    its expiry and `now` on this host's clock, with the seconds the witness still grants
+    nothing after starting without its state."""
     token = read_token()
     sent = signed_headers(token, "GET", "/lease", b"")
     request = urllib.request.Request(base + "/lease", headers=sent)

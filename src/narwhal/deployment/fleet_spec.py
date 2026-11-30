@@ -166,7 +166,13 @@ MAPPING: tuple[Row, ...] = (
         "spec.ssh.loadBalancer.url",
         "ssh",
     ),
-    Row("NARWHAL_LEASE_PATH", "NARWHAL_LEASE_PATH", "spec.ssh.lease.path", "ssh"),
+    Row(
+        r"NARWHAL_(LEASE_PATH|ROUTER_LEASE)",
+        "NARWHAL_LEASE_PATH, NARWHAL_ROUTER_LEASE",
+        "none: a router pair elects its primary through narwhal-witness only; name its host in "
+        "spec.ssh.lease.witnessHost",
+        "ssh",
+    ),
     Row("NARWHAL_WITNESS_SSH", "NARWHAL_WITNESS_SSH", "spec.ssh.lease.witnessHost", "ssh"),
     Row(
         "NARWHAL_WITNESS_URL",
@@ -791,11 +797,8 @@ def ssh_env(
             hosts.role(env, host_name, str(block["host"]), problems)
         _put(env, url_name, block, "url")
     lease = _block(ssh, "lease")
-    _put(env, "NARWHAL_LEASE_PATH", lease, "path")
-    _put(env, "NARWHAL_ROUTER_LEASE", lease, "kind")
-    kind = str(lease.get("kind") or ("file" if lease.get("path") else "witness"))
-    if "standby" in ssh and kind == "witness":
-        named = str(lease.get("witnessHost") or "")
+    named = str(lease.get("witnessHost") or "")
+    if "standby" in ssh:
         if named and named not in hosts.destinations:
             problems.append(
                 f"spec.ssh.lease.witnessHost names {named}, which spec.ssh.hosts does not hold"
@@ -804,8 +807,8 @@ def ssh_env(
             hosts.role(env, "NARWHAL_WITNESS_SSH", named, problems)
         if address := witness_address(ssh, nodes, hosts.destinations):
             env["NARWHAL_WITNESS_URL"] = f"http://{address}:{WITNESS_PORT}"
-    elif lease.get("witnessHost"):
-        problems.append("spec.ssh.lease.witnessHost needs spec.ssh.lease.kind witness")
+    elif named:
+        problems.append("spec.ssh.lease.witnessHost needs a router pair, spec.ssh.standby")
     unused = sorted(set(hosts.destinations) - set(hosts.variables))
     if unused:
         problems.append(

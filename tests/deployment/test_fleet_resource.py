@@ -475,7 +475,7 @@ class Rules(unittest.TestCase):
             for fetch in fleet_fixtures.FETCHES
         ]
         witness = fleet_fixtures.full_fleet()
-        witness["spec"]["ssh"]["lease"] = {"kind": "witness", "witnessHost": "node-2"}
+        witness["spec"]["ssh"]["lease"] = {"witnessHost": "node-2"}
         documents.append(witness)
         released = fleet_fixtures.full_fleet()
         released["spec"]["release"] = {"version": "1.2.3", "manifestSha256": "a" * 64}
