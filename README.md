@@ -26,8 +26,6 @@ Narwhal is a disaggregated inference framework that automatically hot-swaps pref
   <img src="https://raw.githubusercontent.com/athrael-soju/Narwhal/main/docs/assets/demo/narwhal-dev.gif" alt="A terminal running narwhal dev up with eight engines, narwhal dev ask answering that the capital of France is Paris, then narwhal dev demo: the engines change roles in the live view, prefill engines moving to decode under long replies and back to prefill under long prompts, shown on a role history per engine" width="100%">
 </p>
 
-Eight llama.cpp engines on a machine with no GPU: start the fleet, ask one question, then run the demo load. Under long replies the router moves prefill engines to decode. When long prompts arrive, it moves them back to prefill. None of the demo's 757 requests failed or was turned away.
-
 ## Try it out
 
 <p align="center">
@@ -36,13 +34,13 @@ Eight llama.cpp engines on a machine with no GPU: start the fleet, ask one quest
 
 The button opens a codespace with Narwhal installed from this repository. Run the commands below in its terminal; the fleet runs on the CPU. On your own machine, [install Narwhal](#installing) first.
 
-A development fleet runs four llama.cpp engines and a router on one Linux or WSL2 machine, on an NVIDIA GPU or on the CPU alone. One command sets it up, starts it and puts it under load:
+A development fleet runs two to eight llama.cpp engines and a router on one Linux or WSL2 machine, on an NVIDIA GPU or on the CPU alone. One command sets it up, starts it and puts it under load:
 
 ```bash
 narwhal dev demo
 ```
 
-`demo` writes the fleet file `runs/dev/fleet.yaml`, downloads the engine and a model under one billion parameters (0.3 GB with the CPU build of the engine, 1.0 GB with the CUDA 12 build), and starts the fleet with four engines; the recording above sets `--engine-count 8`. Then it sends long replies and then long prompts for 30 seconds each while the live view shows the engines change roles.
+`demo` writes the fleet file `runs/dev/fleet.yaml`, downloads the engine and a model under one billion parameters (0.3 GB with the CPU build of the engine, 1.0 GB with the CUDA 12 build), and starts the fleet, four engines unless `--engine-count` sets another number. Then it sends long replies and then long prompts for 30 seconds each while the live view shows the engines change roles.
 
 The fleet runs through the same commands as a deployed fleet, with `--target local`:
 
