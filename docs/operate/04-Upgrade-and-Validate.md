@@ -206,6 +206,10 @@ For a workstation's fleet, follow [Moving a dev instance to the local target](#m
 
 A wheel built from a source checkout before its release carries the version of the last release, so `pip install --upgrade` over that release keeps the old code. Test such a wheel with `pip install --force-reinstall --no-deps <wheel>`.
 
+## Renaming `spec.images.fabric`
+
+A cluster fleet written for a pre-release build of this release names the fabric Jobs' image in `spec.images.fabric`. Rename it to `spec.images.host` before you upgrade the charts, or delete it to run the narwhal chart's `images.host`, which the field now defaults to. The upgraded CRD has no `spec.images.fabric`: the API server drops it from a fleet it already stores, so that fleet's fabric Jobs run the chart's image, and refuses a fleet file that still sets it under strict field validation, which `kubectl apply` uses by default.
+
 ## Rolling upgrade with compatible handoff versions
 
 ### Upgrading the standby

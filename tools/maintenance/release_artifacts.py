@@ -4,6 +4,10 @@ The release workflow and `make release-dry-run` both run these commands, so the 
 the same manifest, packaging and stamping that a release publishes:
 
 - `image-digest <repository>:<tag>` prints the registry digest of an image docker pushed.
+- `published <repository>:<tag> [--revision SHA]` prints the registry digest the tag already
+  names, or nothing when the registry holds no such tag, so a retried release keeps what an
+  earlier attempt pushed and never moves a tag. With `--revision` it refuses an image whose
+  `org.opencontainers.image.revision` label names another commit.
 - `manifest --version V --image narwhal=<repository>@sha256:<hex>
   --image narwhal-host=<repository>@sha256:<hex> [--chart <name>=oci://<path>:<V>@sha256:<hex>]
   --out FILE` writes the `narwhal.release-manifest`: both built images and the upstream images
@@ -50,6 +54,9 @@ STAMPS: dict[tuple[str, ...], str] = {
     ("monitoring", "prometheus", "image"): "prometheus",
     ("monitoring", "grafana", "image"): "grafana",
 }
+# The registry's answer for a tag it does not hold; any other failure is no answer.
+ABSENT = re.compile(r"\b(?:not found|manifest unknown|name unknown)\b", re.IGNORECASE)
+REVISION = "org.opencontainers.image.revision"
 _KEY = re.compile(r"^( *)([A-Za-z][A-Za-z0-9]*):(.*)$")
 _INDEX_TYPES = (
     "application/vnd.oci.image.index.v1+json",
@@ -213,6 +220,40 @@ def image_digest(reference: str, docker: str = "docker") -> str:
     return digests.pop()
 
 
+def published(reference: str, revision: str | None = None, docker: str = "docker") -> str:
+    """The registry digest the tag `reference`, `<repository>:<tag>`, names, or "" when the
+    registry holds no such tag. With `revision`, refuses an image whose revision label names
+    another commit, since a retry keeps only what the release's own commit built."""
+    repository(reference)
+    command = [docker, "buildx", "imagetools", "inspect", reference, "--format"]
+    found = subprocess.run([*command, "{{json .Manifest}}"], capture_output=True, text=True)
+    if found.returncode:
+        if ABSENT.search(found.stderr):
+            return ""
+        raise ValueError(f"cannot read {reference} from its registry: {found.stderr.strip()}")
+    digest = json.loads(found.stdout).get("digest", "")
+    if not DIGEST.fullmatch(digest):
+        raise ValueError(f"the registry gives {reference} no digest")
+    if revision is not None:
+        image = json.loads(
+            subprocess.run(
+                [*command, "{{json .Image}}"], check=True, capture_output=True, text=True
+            ).stdout
+        )
+        # One image's config, or an index's, by platform.
+        configs = [image] if "config" in image else [v for v in image.values() if v]
+        labels = {
+            ((config.get("config") or {}).get("Labels") or {}).get(REVISION) for config in configs
+        }
+        if labels != {revision}:
+            named = ", ".join(sorted(str(label) for label in labels))
+            raise ValueError(
+                f"{reference} already names {digest}, built from {named}, not {revision}; "
+                "a release never moves a tag, so delete that version by hand first"
+            )
+    return digest
+
+
 def registry_fetch(docker: str = "docker") -> Callable[[str, bool], dict]:
     """A reader of a registry's documents through `docker buildx imagetools inspect`: the raw
     manifest or index of a reference, or with `config` true the image config docker shows."""
@@ -322,6 +363,9 @@ def main() -> None:
     commands = parser.add_subparsers(dest="command", required=True)
     digest = commands.add_parser("image-digest", help="print a pushed image's digest")
     digest.add_argument("reference")
+    held = commands.add_parser("published", help="print the digest a tag already names")
+    held.add_argument("reference")
+    held.add_argument("--revision")
     write = commands.add_parser("manifest", help="write the release manifest")
     write.add_argument("--version", required=True)
     write.add_argument("--image", action="append", default=[], metavar="NAME=REFERENCE")
@@ -345,6 +389,8 @@ def main() -> None:
     try:
         if args.command == "image-digest":
             print(image_digest(args.reference))
+        elif args.command == "published":
+            print(published(args.reference, args.revision))
         elif args.command == "manifest":
             manifest = write_manifest(
                 args.version,
