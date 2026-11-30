@@ -55,12 +55,19 @@ class CLIIdentityTests(unittest.TestCase):
             for available in (True, False):
                 with self.subTest(command=command, metadata_available=available):
                     stdout, stderr = io.StringIO(), io.StringIO()
+                    version = mock.Mock(
+                        return_value="7.8.9+operator",
+                        side_effect=None if available else metadata.PackageNotFoundError,
+                    )
+                    # Only the CLI's own reads: a library the parser imports for the first time
+                    # in this process reads its own version as it loads.
+                    reader = mock.Mock(
+                        wraps=metadata,
+                        version=version,
+                        PackageNotFoundError=metadata.PackageNotFoundError,
+                    )
                     with (
-                        mock.patch(
-                            "narwhal.cli_support.metadata.version",
-                            return_value="7.8.9+operator",
-                            side_effect=None if available else metadata.PackageNotFoundError,
-                        ) as version,
+                        mock.patch.object(cli_support, "metadata", reader),
                         mock.patch(
                             "narwhal.config.FleetConfig.load",
                             side_effect=AssertionError("version read a fleet"),

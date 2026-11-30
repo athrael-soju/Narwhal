@@ -336,7 +336,9 @@ class EvidenceTests(unittest.TestCase):
                 pass
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.worker = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.worker = threading.Thread(
+            target=self.server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+        )
         self.worker.start()
         self.addCleanup(self.worker.join)
         self.addCleanup(self.server.server_close)

@@ -58,7 +58,9 @@ jobs:
   package:
     if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.body, '- [x] Run CI') && (github.event.action != 'edited' || (github.event.changes.body != null && !contains(github.event.changes.body.from, '- [x] Run CI'))))) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # The 3.12 job installs the dev and docs extras without a pip cache, builds the docs and
+    # runs the unit suite from the sdist.
+    timeout-minutes: 8
     strategy:
       matrix:
         python: ['3.11', '3.12', '3.13', '3.14', '3.15']
@@ -93,7 +95,7 @@ jobs:
           git -c user.name='Narwhal CI' -c user.email='ci@narwhal.invalid' commit -qm 'test: stage source archive for deployment bundle checks'
           python -m pip install '.[dev,docs]' -c constraints-dev.txt
           make docs-build VENV_PYTHON=python
-          make test VENV_PYTHON=python
+          make unit VENV_PYTHON=python
 
   gates:
     if: ${{ always() && (github.event_name != 'pull_request' || (contains(github.event.pull_request.body, '- [x] Run CI') && (github.event.action != 'edited' || (github.event.changes.body != null && !contains(github.event.changes.body.from, '- [x] Run CI'))))) }}

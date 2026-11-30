@@ -80,7 +80,7 @@ Pass unittest discovery options through `TEST_ARGS`:
 make test TEST_ARGS='-k failover -v'
 ```
 
-`make unit` and `make check` always run the full unit suite and ignore `TEST_ARGS`, including any value set in the environment.
+`make unit` and `make check` always run the full unit suite and ignore `TEST_ARGS`, including any value set in the environment. They run it with `tools/maintenance/run_unit.py`, which splits the test modules into one process per CPU, at most 4, balanced by the seconds `tools/maintenance/unit_weights.py` records for each module. It fails when a process fails or runs fewer tests than unittest discovery finds. `make unit UNIT_JOBS=1` runs the suite in one process. After adding a slow test module, run `python tools/maintenance/run_unit.py --weigh --jobs 1` to record its weight.
 
 To run the remote CI on a pull request, tick **Run CI** in its description. The suite starts when you tick the box and runs again on each push while the box stays ticked. You can also start it from GitHub Actions or with `gh workflow run ci.yml --ref <branch>`, replacing `<branch>` with the branch name. Release automation dispatches the same suite for release PRs.
 

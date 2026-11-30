@@ -346,7 +346,9 @@ def local_router(unix_socket: Path | None = None, *, serving_only: bool = False)
     else:
         server = socketserver.ThreadingUnixStreamServer(str(unix_socket), Handler)
         base = "http://localhost"
-    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker = threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+    )
     worker.start()
     try:
         yield base, prompts

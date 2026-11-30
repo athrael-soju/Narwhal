@@ -223,7 +223,9 @@ def unix_server(routes: dict[str, tuple[str, str]]) -> Iterator[tuple[Path, list
 
     folder = Path(tempfile.mkdtemp(dir="/tmp"))
     server = socketserver.ThreadingUnixStreamServer(str(folder / "s.sock"), Handler)
-    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker = threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+    )
     worker.start()
     try:
         yield folder / "s.sock", seen
