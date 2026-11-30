@@ -104,8 +104,11 @@ jobs:
           print(f"Passed --help for {len(entries)} installed commands")
           PY
 
+  # Creates the tag and the GitHub release, and hands PyPI its status. It runs only once the
+  # images, the chart and the manifest are built, checked and signed, because neither PyPI nor a
+  # published release takes a version twice.
   publish:
-    needs: [inspect, build, smoke]
+    needs: [inspect, build, smoke, image, charts, manifest, sign]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -158,9 +161,10 @@ jobs:
 
   # Builds both images from the release commit and pushes them to GHCR by tag: narwhal, the default
   # target, and narwhal-host. The manifest names the digests they report. A retry keeps an image
-  # that an earlier attempt pushed from the same commit, so no tag moves.
+  # that an earlier attempt pushed from the same commit, so no tag moves. It runs before publish, so
+  # a build that fails leaves no PyPI version and no GitHub release.
   image:
-    needs: [inspect, publish]
+    needs: [inspect, build, smoke]
     if: needs.inspect.outputs.release == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -440,7 +444,7 @@ jobs:
   # Attaches the signed manifest and its bundle to the GitHub release that publish made. A retry
   # uploads only what is missing. It fails if the release holds another manifest.
   attach:
-    needs: [inspect, manifest, sign]
+    needs: [inspect, publish, manifest, sign]
     if: needs.inspect.outputs.release == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5

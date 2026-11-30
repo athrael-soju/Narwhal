@@ -64,6 +64,14 @@ def needs(job: dict) -> list[str]:
     return [value] if isinstance(value, str) else list(value)
 
 
+def upstream(jobs: dict, name: str) -> set[str]:
+    """Return every job that job `name` waits for, directly or through its needs."""
+    found: set[str] = set()
+    for need in needs(jobs[name]):
+        found |= {need} | upstream(jobs, need)
+    return found
+
+
 def publishes(job: dict) -> bool:
     return any(
         PUBLISHING_RUN.search(step.get("run", ""))
@@ -143,11 +151,22 @@ class ReleaseTriggerTests(unittest.TestCase):
         for name in ("image", "charts", "manifest", "sign", "attach"):
             self.assertEqual(self.jobs[name]["if"], RELEASE_GATE, name)
             self.assertIn("inspect", needs(self.jobs[name]), name)
-        self.assertIn("publish", needs(self.jobs["image"]))
+        self.assertEqual(set(needs(self.jobs["image"])), {"inspect", "build", "smoke"})
         self.assertEqual(set(needs(self.jobs["manifest"])), {"inspect", "image", "charts"})
         self.assertEqual(set(needs(self.jobs["sign"])), {"inspect", "image", "charts", "manifest"})
         # The release gets the manifest only once its bundle is signed.
-        self.assertEqual(set(needs(self.jobs["attach"])), {"inspect", "manifest", "sign"})
+        self.assertEqual(
+            set(needs(self.jobs["attach"])), {"inspect", "publish", "manifest", "sign"}
+        )
+
+    def test_pypi_and_the_github_release_wait_for_the_signed_images_and_manifest(self) -> None:
+        # PyPI and a published GitHub release never take a version twice. Every job that writes
+        # to either runs after the images, the chart and the manifest are built and signed.
+        artifacts = {"image", "charts", "manifest", "sign"}
+        for name in ("publish", "pypi", "attach", "release-pr"):
+            self.assertLessEqual(artifacts, upstream(self.jobs, name), name)
+        for name in artifacts:
+            self.assertFalse(upstream(self.jobs, name) & {"publish", "pypi", "attach"}, name)
 
     def test_the_gate_check_catches_an_ungated_publisher(self) -> None:
         for name, change in (
@@ -256,6 +275,30 @@ class ReleaseTriggerTests(unittest.TestCase):
         attached = "\n".join(step.get("run", "") for step in self.jobs["attach"]["steps"])
         self.assertIn('gh release upload "v$VERSION"', attached)
         self.assertNotIn("--clobber", attached)
+
+
+class CiImageTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.ci = load(WORKFLOWS / "ci.yml")["jobs"]
+
+    def test_ci_builds_every_target_the_release_pushes_and_pushes_none(self) -> None:
+        build = "\n".join(step.get("run", "") for step in self.ci["image"]["steps"])
+        released = "\n".join(
+            step.get("run", "") for step in load(RELEASE)["jobs"]["image"]["steps"]
+        )
+        loop = "for target in narwhal host; do"
+        self.assertIn(loop, released)
+        self.assertIn(loop, build)
+        self.assertIn('docker build --target "$target"', build)
+        self.assertNotRegex(build, r"docker (?:push|login)")
+        self.assertNotIn("permissions", self.ci["image"])
+
+    def test_the_ci_gate_requires_the_image_build(self) -> None:
+        gates = self.ci["gates"]
+        self.assertIn("image", needs(gates))
+        self.assertIn('test "$IMAGE_RESULT" = success', gates["steps"][-1]["run"])
+        self.assertEqual(gates["steps"][-1]["env"]["IMAGE_RESULT"], "${{ needs.image.result }}")
+        self.assertEqual(self.ci["image"]["if"], self.ci["checks"]["if"])
 
 
 class ReleasePermissionTests(unittest.TestCase):
