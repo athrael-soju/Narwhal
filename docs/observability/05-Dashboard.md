@@ -171,7 +171,7 @@ A grey marker on every chart marks the start of an engine drain, when the active
 
 A light green marker on every chart marks a router takeover: a router whose `narwhal_router_lease_epoch` is above `0` and differs from its value at the point before. A standby that claims the lease is marked, and so is a single router that restarts and claims a new epoch between two points. A router without a sample at the point before is not marked. Hover over a marker for the router that claimed the lease.
 
-**Engine joins and leaves**, below **Fleet events**, counts the joins and removals in the displayed interval, in a **Join** row and a **Leave** row. **Completed** counts engines that joined or left. **Refused** counts refused requests and turns yellow from 1. **Cancelled** counts leaves that a readmission or a whole-wave hold ended before the engine left.
+**Engine joins and leaves**, below **Fleet events**, counts the joins and removals in the displayed interval, in a **Join** row and a **Leave** row. **Completed** counts engines that joined or left. **Refused** counts refused requests and turns yellow from 1. **Cancelled** counts leaves that a readmission or a whole-wave hold ended before the engine left. A join cannot be cancelled, so the **Join** row shows `N/A` there.
 
 ## Pool assignments
 

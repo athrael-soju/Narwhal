@@ -605,6 +605,10 @@ class Runner:
     def inspect(self, *, refresh: bool) -> tuple[dict[str, Any], tuple[LiveCheck, ...]]:
         """Check the live facts of every passed stage; return the record and what was found.
 
+        The returned record lists its stage instances, and the checks follow them, in the
+        graph's stage order, whatever order the record stored them in: a later run that adds
+        hosts records their instances after every earlier one.
+
         With `refresh`, a restarted process that passed its check again replaces its recorded
         identity in the record, under the run's lock.
         """
@@ -616,7 +620,15 @@ class Runner:
             record = run_record.read(self.directory)
             checks = []
             changed = False
-            for name, entry in record["stages"].items():
+            rank = {name: index for index, name in enumerate(self.graph.order())}
+            # A stable sort, so each stage's instances keep the order the record holds them in.
+            ordered = dict(
+                sorted(
+                    record["stages"].items(),
+                    key=lambda item: rank.get(item[1]["stage"], len(rank)),
+                )
+            )
+            for name, entry in ordered.items():
                 spec = self.graph.stages.get(entry["stage"])
                 if spec is None or entry["status"] != PASSED:
                     continue
@@ -648,7 +660,7 @@ class Runner:
                 record["updated_at"] = time.time()
                 with _held():
                     run_record.write(self.directory, record)
-        return record, tuple(checks)
+        return {**record, "stages": ordered}, tuple(checks)
 
     def _order(self, until: str | None) -> tuple[str, ...]:
         order = self.graph.order()

@@ -355,6 +355,27 @@ class RunnerTests(unittest.TestCase):
         self.fleet.live[("sidecar_identity", "engine-1")] = restarted
         self.assertEqual(ran(self.fleet.run(self.directory)), set())
 
+    def test_inspect_lists_the_stage_instances_in_the_graph_s_order(self):
+        self.baseline()
+        # A later run that adds a host records its instances after every earlier one.
+        record = self.record()
+        added = ("access[node-2]", "router-start[router-host]", "witness-start")
+        record["stages"] = {
+            **{name: entry for name, entry in record["stages"].items() if name not in added},
+            **{name: record["stages"][name] for name in added},
+        }
+        run_record.write(self.directory, record)
+        self.assertEqual(list(self.record()["stages"])[-3:], list(added))
+        found, checks = self.fleet.runner(self.directory).inspect(refresh=False)
+        stages = [entry["stage"] for entry in found["stages"].values()]
+        self.assertEqual(stages, sorted(stages, key=ORDER.index))
+        # Each stage keeps its instances in the order the run recorded them.
+        access = [name for name in found["stages"] if name.startswith("access[")]
+        self.assertEqual(access[-1], "access[node-2]")
+        self.assertLess(access.index("access[node-1]"), access.index("access[node-2]"))
+        live = [found["stages"][check.stage]["stage"] for check in checks]
+        self.assertEqual(live, sorted(live, key=ORDER.index))
+
     def test_inspect_reports_each_live_fact_and_records_a_checked_restart(self):
         self.baseline()
         self.fleet.live[("router_identity", "router-host")] = None

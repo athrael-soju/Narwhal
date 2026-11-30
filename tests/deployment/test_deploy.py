@@ -1450,12 +1450,24 @@ class WitnessPairTests(unittest.TestCase):
         self.assertEqual(self.fleet.calls["start router"], 0)
 
     def test_the_primary_waits_out_a_witness_that_started_without_its_state(self):
-        self.fleet.witness_hold = 30.0
+        # The witness reads half its 30 s hold left; each stage says that is the remainder.
+        self.fleet.witness_hold = 15.0
         waits = []
         with patch.object(deploy, "_pause", waits.append):
             code, result = self.deploy("run")
         self.assertEqual(code, 0, result)
-        self.assertEqual(waits, [30.0])
+        self.assertEqual(waits, [15.0])
+        said = self.stderr.getvalue()
+        self.assertIn(
+            "the lease is at epoch 0, and the witness, started without its state file, grants "
+            "no lease for another 15s of its 30s hold",
+            said,
+        )
+        self.assertIn(
+            "router-start: the witness, started without its state file, grants no lease for "
+            "another 15s of its 30s hold; node-1's router starts then",
+            said,
+        )
 
     def test_a_restarted_witness_reruns_only_its_own_stage(self):
         self.deploy("run")

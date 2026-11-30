@@ -19,7 +19,7 @@ spec:
       # From: the checkpoint at /srv/models/served-model, the same on every engine host
       treeSha256: "c251dfa0c2383c3191f6b32887a4b6265b9470ce54166cea76aedc0cd05ba910"
     launch:
-      # From: /srv/models/served-model/config.json on node-1: max_position_embeddings 32768, at most 16384, the longest the launch discovers
+      # From: /srv/models/served-model/config.json on node-1: max_position_embeddings 32768, capped at 16384, the longest context init writes
       - name: "NARWHAL_CONTEXT_LENGTH"
         value: "16384"
   # fleet-limits derives slo.ttftS and slo.tpotS from the measured fleet; set both to fix them instead.
@@ -79,7 +79,7 @@ spec:
     # From: --model: every engine host holds the checkpoint there
     modelDir: "/srv/models/served-model"
     monitoring:
-      # From: --name: the fleet label of every series, and the name of the fleet's run directory
+      # From: init's default without --name, first-fleet: the fleet label of every series, and the name of the fleet's run directory
       fleetName: "first-fleet"
   release:
     # From: the installed Narwhal's release
