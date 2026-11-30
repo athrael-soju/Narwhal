@@ -6,7 +6,7 @@ description: Collect a private bundle of Narwhal router state and local artifact
 
 `narwhal diagnostics collect` writes a router's `/health`, `/ready`, `/narwhal/state`, `/narwhal/lifecycle`, and `/metrics` GET responses and selected local artifacts to a fresh private directory.
 
-The collector sends the header `X-Narwhal-Diagnostic: true`, which only `/narwhal/state` and `/narwhal/lifecycle` honour. A standby or fenced router then returns its own documents from those two routes, which hold the failover block and lease state, in place of the HTTP 503 [fleet-state refusal](http-api/04-Inspection.md#fleet-state-reads-on-a-router-without-the-lease).
+The collector sends the header `X-Narwhal-Diagnostic: true`, which only `/narwhal/state` and `/narwhal/lifecycle` honour. A standby or fenced router then returns its own documents from those two routes. They hold the failover block and lease state. The router does not return the HTTP 503 [fleet-state refusal](http-api/04-Inspection.md#fleet-state-reads-on-a-router-without-the-lease).
 
 1. Create the parent directory.
 2. Run the collector with a fresh `--out` path per router.
@@ -44,11 +44,11 @@ Each source adds these files to the bundle:
 | Source | Selected by | Included files |
 | --- | --- | --- |
 | Local fleet | `--instance` | The run directory's `instance.json`, `lifecycle.json`, and `fleet.json`, plus the run named in its lifecycle state, inside that directory |
-| Run directory | `--run` | `fleet.json`, `profiles.json`, `teardown.json`, `router-state.json`, command and stage records, process logs, stage stdout/stderr files, the JSON, log, and stage output files directly under `engine-*` and `verify-*` directories, and the stage runner's `launch/run.json` with the JSON, log, and stage output files of every attempt under `launch/stages` |
+| Run directory | `--run` | `fleet.json`, `profiles.json`, `teardown.json`, `router-state.json`, command and stage records, process logs and stage stdout/stderr files. The JSON, log and stage output files directly under `engine-*` and `verify-*` directories. The stage runner's `launch/run.json`, and the JSON, log and stage output files of every attempt under `launch/stages` |
 | Request content | `--include-request-content` | `journal.jsonl` and the completion artifacts |
 | Files kept elsewhere | `--artifact` | Regular files on symlink-free paths, such as supervisor status, ingress logs, or deployment evidence |
 
-A source that exceeds `--max-source-bytes` is marked `truncated` and keeps its first `--max-source-bytes` bytes.
+When a source exceeds `--max-source-bytes`, the collector marks it `truncated` and keeps its first `--max-source-bytes` bytes.
 
 When an endpoint stalls after its headers or first bytes, its row records the HTTP status and the body received before the deadline. For a local file, the source deadline applies between reads.
 
@@ -60,7 +60,7 @@ Each source row records the source path or URL, collection timestamp, outcome, a
 
 Generated filenames are a four-digit source index plus a fixed label, such as `0003-artifact.json` or `0007-metrics.txt`.
 
-The manifest `status` is `success` when the collector collects every selected source. It is `partial` when a source fails, times out, exceeds its byte limit, or is excluded by policy.
+The manifest `status` is `success` when the collector collects every selected source. It is `partial` when a source fails, times out, exceeds its byte limit, or policy excludes it.
 
 When an artifact file write fails, its source row records `write_error`, and collection continues with the remaining sources and the manifest. A manifest file write failure exits with status `4`.
 

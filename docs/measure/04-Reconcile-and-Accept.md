@@ -8,7 +8,13 @@ description: Reconcile client offers with the Narwhal router journal and record 
 
 `requests.jsonl` holds one terminal record per scheduled offer, identified by request sequence and `client_rid`.
 
-A scheduling miss records `sent: false` and outcome `client_schedule_miss`. A sent offer records its scheduled and actual starts, HTTP status, output count, input count, time to first token (TTFT), time per output token (TPOT), and any error detail at termination.
+A scheduling miss records `sent: false` and outcome `client_schedule_miss`. A sent offer records these at termination:
+
+- its scheduled and actual starts
+- the HTTP status
+- the output count and input count
+- time to first token (TTFT) and time per output token (TPOT)
+- any error detail
 
 A response is complete when:
 
@@ -28,7 +34,7 @@ The join key is `client_rid`. The client sends it as the offer's `x-request-id` 
 Deployment attainment is `within_candidate_limits / offered` from the client `summary.json`. The numerator counts completed responses within the TTFT limit and, for outputs over one token, the TPOT limit. The denominator counts every scheduled scored offer, including unsent scheduling misses.
 
 - A timeout or disconnect after partial output counts as a miss.
-- The warmup in `warmup.json` is excluded from scoring.
+- Scoring excludes the warmup in `warmup.json`.
 
 ## Checking throughput denominators and client limits
 

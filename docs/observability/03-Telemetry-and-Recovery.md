@@ -6,7 +6,9 @@ description: Inspect Narwhal alerts, troubleshoot the monitoring stack, add a GP
 
 ## Alert evaluation
 
-Prometheus evaluates the rules in `src/narwhal/observability/stack/prometheus-alerts.yml` and publishes their state in the `ALERTS` series. Each rule carries `severity="page"` or `severity="warn"`, apart from `NarwhalWatchdog`, which carries `severity="watchdog"` and always fires for a dead man's switch, as [Monitor](../operate/02-Monitor.md) describes. Every alert carries the `fleet` label of its series. Prometheus sends firing alerts to the Alertmanager that `--alertmanager-url` names, where you route them by those labels. Without one, the Prometheus alerts page at `/alerts` is the only place alerts show, and nobody is paged.
+Prometheus evaluates the rules in `src/narwhal/observability/stack/prometheus-alerts.yml` and publishes their state in the `ALERTS` series. Each rule carries `severity="page"` or `severity="warn"`. `NarwhalWatchdog` carries `severity="watchdog"` and always fires, as a dead man's switch. [Monitor](../operate/02-Monitor.md) describes it.
+
+Every alert carries the `fleet` label of its series. Prometheus sends firing alerts to the Alertmanager that `--alertmanager-url` names. Route them there by those labels. Without an Alertmanager, alerts show only on the Prometheus alerts page at `/alerts`. Nobody gets a page.
 
 List the loaded rules on the router host:
 
@@ -18,9 +20,16 @@ Rules select the router by `job="narwhal-router"`, each engine by `job="engines"
 
 ## GPU metrics
 
-The monitoring stack scrapes the router, the engines, the attestation sidecars and the Narwhal tools. To chart GPU sensor metrics, run a GPU exporter that Prometheus can reach, add a scrape job for it to the stack's `prometheus.yml`, start the stack again, and build the GPU dashboard in Grafana.
+The monitoring stack scrapes the router, the engines, the attestation sidecars and the Narwhal tools. To chart GPU sensor metrics:
 
-In a repository checkout, the file is `src/narwhal/observability/stack/prometheus.yml`, and `make observe` starts the stack again. On a router host that `narwhal deploy` runs, the stack starts from the release's `narwhal-host` image, and each start stages the image's `prometheus.yml` again into the stack's `mounts/prometheus/` directory. An edit there lasts only until the next start, so a scrape job a site adds on such a host does not survive `narwhal deploy run`.
+1. Run a GPU exporter that Prometheus can reach.
+2. Add a scrape job for it to the stack's `prometheus.yml`.
+3. Start the stack again.
+4. Build the GPU dashboard in Grafana.
+
+In a repository checkout, the file is `src/narwhal/observability/stack/prometheus.yml`, and `make observe` starts the stack again.
+
+On a router host that `narwhal deploy` runs, the stack starts from the release's `narwhal-host` image. Each start stages the image's `prometheus.yml` into the stack's `mounts/prometheus/` directory. An edit there lasts only until the next start. A scrape job that a site adds on such a host does not survive `narwhal deploy run`.
 
 ## Troubleshooting
 

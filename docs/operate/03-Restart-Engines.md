@@ -17,7 +17,7 @@ Before draining, record:
 - their process or container identities
 - the immutable build
 
-Set `ROUTER_URL` to the router that holds the lease, at its own address and not the load balancer's. The load balancer answers the lifecycle and state routes with HTTP 404, and the standby answers them with HTTP 503, so the loop below keeps the router whose `GET /narwhal/lifecycle` succeeds. On a `narwhal deploy` fleet the routers are at `spec.ssh.router.url` and `spec.ssh.standby.url`; a fleet with one router has only the first. After a takeover, set it again. Replace `e0` with the engine ID. Create a private run directory:
+Set `ROUTER_URL` to the router that holds the lease, at its own address and not the load balancer's. The load balancer answers the lifecycle and state routes with HTTP 404. The standby answers them with HTTP 503. The the loop below keeps the router whose `GET /narwhal/lifecycle` succeeds. On a `narwhal deploy` fleet the routers are at `spec.ssh.router.url` and `spec.ssh.standby.url`. A fleet with one router has only the first. After a takeover, set it again. Replace `e0` with the engine ID. Create a private run directory:
 
 ```bash
 for url in http://router-a:8000 http://router-b:8000; do
@@ -31,7 +31,7 @@ mkdir -p "$RUN_DIR"
 
 ## On a fleet that `narwhal deploy` runs
 
-No process manager restarts an engine that `narwhal deploy` started. Its container has no restart policy, and its launch directory starts one recorded engine. An engine container started again by hand has a new start time, so its sidecar answers HTTP 503 `engine process changed`, `narwhal deploy status` reports `engine-start` as not holding, and the next run replaces the engine again. Restart it through `narwhal deploy run` instead. The engine IDs are `n1`, `n2` and so on, for the roles `engine-1`, `engine-2`.
+No process manager restarts an engine that `narwhal deploy` started. Its container has no restart policy, and its launch directory starts one recorded engine. If you start an engine container again by hand, it has a new start time. Its sidecar then answers HTTP 503 `engine process changed`, `narwhal deploy status` reports `engine-start` as not holding, and the next run replaces the engine again. Restart the engine through `narwhal deploy run` instead. The engine IDs are `n1`, `n2` and so on, for the roles `engine-1`, `engine-2`.
 
 1. Drain the engine as in [Drain the engine](#drain-the-engine), and wait for `ready to stop`.
 2. On the engine's host, in the deployment directory, stop its container. The container ID is in `container.id` in the engine's newest launch directory, `runs/deploy/<run-id>/stages/engine-prepare/engine-<n>/attempt-<k>/launch/`:
@@ -40,16 +40,16 @@ No process manager restarts an engine that `narwhal deploy` started. Its contain
     docker stop "$(cat runs/deploy/<run-id>/stages/engine-prepare/engine-<n>/attempt-<k>/launch/container.id)"
     ```
 
-3. On the workstation, run `narwhal deploy run --run <run>`. It prepares a fresh launch directory, starts and attests the engine, restarts its sidecar, runs preflight, and `router-start` readmits the engine to the router that controls the fleet, as the rows for a stopped engine and a restarted engine process in [Rerunning after a change](../Deploy.md#rerunning-after-a-change) list. It profiles and calibrates again only when the engine's attested binding digest changed.
+3. On the workstation, run `narwhal deploy run --run <run>`. It prepares a fresh launch directory, starts and attests the engine, restarts its sidecar and runs preflight. `router-start` readmits the engine to the router that controls the fleet. The rows for a stopped engine and a restarted engine process in [Rerunning after a change](../Deploy.md#rerunning-after-a-change) list this. The run profiles and calibrates again only when the engine's attested binding digest changed.
 4. Check that `narwhal deploy status --run <run>` reports every stage as holding, and that `GET $ROUTER_URL/narwhal/lifecycle` reports the engine's `state` as `active`.
 
-On vLLM, a stopped engine's GPU memory stays allocated while another engine on its host maps it for KV over CUDA IPC, unless every such engine [releases peer memory](../concepts/03-Failure-and-State.md#peer-memory-release). Their attestations report it in `launch.peer_release`. When one of them reports `false`, as with the default `UCX_CUDA_IPC_CACHE`, the restarted engine waits 180 seconds for the memory and then fails `engine-start` with free GPU memory below its budget. Stop every engine on that host instead: drain the one engine, stop its container and then the containers of the host's other engines, and run `narwhal deploy run --run <run>`, which starts them all and readmits them.
+On vLLM, a stopped engine's GPU memory stays allocated while another engine on its host maps it for KV over CUDA IPC. This does not happen when every such engine [releases peer memory](../concepts/03-Failure-and-State.md#peer-memory-release). Their attestations report it in `launch.peer_release`. When one of them reports `false`, as with the default `UCX_CUDA_IPC_CACHE`, the restarted engine waits 180 seconds for the memory. It then fails `engine-start` with free GPU memory below its budget. In that case, stop every engine on that host. Drain the one engine, stop its container and then the containers of the host's other engines, and run `narwhal deploy run --run <run>`. It starts them all and readmits them.
 
 Under `recovery.engine_restart_policy: whole_wave`, restart the engines as one wave. [Drain the wave](#drain-the-wave), wait for `wave.ready_to_stop`, stop every engine container as in step 2, and run `narwhal deploy run --run <run>`. The fleet serves nothing from the drain until `router-start` readmits the held wave as one set, which it does once every member runs a new process. A wave with a member that the run did not restart stays held, and `router-start` names that member.
 
 To change the checkpoint or the release, change its inputs and run, as [Deploying a new release](../Deploy.md#deploying-a-new-release) describes. The run stops every engine, starts and attests the new wave, and restarts the routers with every engine in placement, with no step by hand. The fleet refuses requests from the moment `engine-inspect` stops the engines until `router-start` passes.
 
-A router of a `narwhal deploy` fleet reads the fleet file and profile store that its `fleet-limits` stage wrote, `runs/deploy/<run-id>/stages/fleet-limits/attempt-<n>/fleet.json` and the files beside it, not `runs/deployment/fleet.json`. A file you edit there is a changed stage output, so the next run reruns `fleet-limits` and every stage after it and writes the file again. [Activating replacement profiles](#activating-replacement-profiles) restarts the router by hand outside its unit, so `narwhal deploy status` then reports the router as gone, and the next run starts it again from the `fleet-limits` fleet.
+A router of a `narwhal deploy` fleet reads the fleet file and profile store that its `fleet-limits` stage wrote: `runs/deploy/<run-id>/stages/fleet-limits/attempt-<n>/fleet.json` and the files beside it. It does not read `runs/deployment/fleet.json`. A file you edit there is a changed stage output, so the next run reruns `fleet-limits` and every stage after it, and writes the file again. [Activating replacement profiles](#activating-replacement-profiles) restarts the router by hand outside its unit. `narwhal deploy status` then reports the router as gone, and the next run starts it again from the `fleet-limits` fleet.
 
 On Kubernetes, the kubelet restarts a failed engine container and the controller checks the new identity, as [Engine restarts](../deploy/Kubernetes.md#engine-restarts) describes.
 
@@ -57,7 +57,7 @@ The rest of this page is for a fleet whose engines, sidecars and routers you run
 
 ## Restart one engine
 
-This procedure applies when `recovery.engine_restart_policy` is `individual`. On an SGLang fleet, a replacement that changes the engine's [process generation](../Core-Concepts.md#terms) also needs a spare engine outside the fleet for its profiles, as [Refresh profiles](#refresh-profiles) describes. Without one, or when the recorded measurement recipe uses `--colocated`, use [Restart an engine wave](#restart-an-engine-wave).
+This procedure applies when `recovery.engine_restart_policy` is `individual`. On an SGLang fleet, a replacement that changes the engine's [process generation](../Core-Concepts.md#terms) also needs a spare engine outside the fleet for its profiles. [Refresh profiles](#refresh-profiles) describes this. Without a spare, or when the recorded measurement recipe uses `--colocated`, use [Restart an engine wave](#restart-an-engine-wave).
 
 ### Drain the engine
 
@@ -97,7 +97,7 @@ Restart the engine from the checkpoint the other members serve, because readmiss
 
 1. Restart the engine and its attestation sidecar through their configured process manager.
 2. Check that the engine's `/health` returns HTTP 200.
-3. Check that `/v1/models` lists the configured model and that the engine identity describes the replacement process: `/version` and `process_start_time_seconds` in `/metrics` on vLLM, `/server_info` and the attestation sidecar's `/v1/process` on SGLang, or `/version` and the attestation sidecar's `/v1/process` on TensorRT-LLM.
+3. Check that `/v1/models` lists the configured model. Check that the engine identity describes the replacement process. On vLLM, check `/version` and `process_start_time_seconds` in `/metrics`. On SGLang, check `/server_info` and the attestation sidecar's `/v1/process`. On TensorRT-LLM, check `/version` and the attestation sidecar's `/v1/process`.
 4. Check that the restarted attestation sidecar serves attestation bound to that process.
 5. Retain process manager output and new engine and sidecar identities.
 6. If the engine's [process generation](../Core-Concepts.md#terms) changed, [activate replacement profiles](#activating-replacement-profiles) while the engine stays excluded.
@@ -159,14 +159,14 @@ If the engine stays ejected with lifecycle state `active` while its attestation 
 1. Start the attestation sidecar through its process manager.
 2. Wait for the next recovery probe.
 
-In a Kubernetes engine pod, the kubelet restarts a failed engine container. The pod's attestation sidecar stops once the engine process it serves ends, and when the kubelet restarts it, it [captures the new engine container's attestation](../deploy/05-Attest.md#attesting-an-engine-pod) before it serves. Recovery then validates the engine as above.
+In a Kubernetes engine pod, the kubelet restarts a failed engine container. The pod's attestation sidecar stops when the engine process it serves ends. The kubelet restarts the sidecar, which [captures the new engine container's attestation](../deploy/05-Attest.md#attesting-an-engine-pod) before it serves. Recovery then validates the engine as above.
 
 If a restarted engine on a host shared with other KV-transfer engines logs `waiting for KV peers to release it`:
 
 1. Wait up to 180 seconds for [peer memory release](../concepts/03-Failure-and-State.md#peer-memory-release).
 2. Read the engine's release rounds in [`peer_release.<id>`](../http-api/05-Live-State.md#peer_release) from `GET /narwhal/state`.
 
-If a restarted engine on a host shared with other KV-transfer engines fails at startup with free GPU memory below its budget, [restart the engine wave](#restart-an-engine-wave).
+If a restarted engine on a host shared with other KV-transfer engines fails at startup, read its error. When the error reports free GPU memory below its budget, [restart the engine wave](#restart-an-engine-wave).
 
 If the engine's process generation changed:
 
@@ -365,7 +365,7 @@ For a warm standby router:
 
 [Re-profile the replaced engines and merge their rows into the current store](../deploy/06-Profile-and-Preflight.md#reusing-or-repeating-profiles) with the recorded measurement recipe.
 
-On an SGLang fleet, the sweep also switches a peer of each replaced engine, chosen as [SGLang pairs](../cli/Profile.md#sglang-pairs) describes, and the router must hold both engines or have neither in its fleet, as [Router drain check](../cli/Profile.md#router-drain-check) describes. After [Restart an engine wave](#restart-an-engine-wave), the router holds every engine, so profile with `--router-url "$ROUTER_URL"` and the fleet file. After [Restart one engine](#restart-one-engine), the router holds only the replaced engine and refuses to drain a second one, so pair the replaced engine with a spare engine outside the fleet. A recipe recorded with `--colocated` takes the peers from the replaced engine's own `shared_device` group, where no spare can stand in, so it needs the whole-wave route. Otherwise:
+On an SGLang fleet, the sweep also switches a peer of each replaced engine, chosen as [SGLang pairs](../cli/Profile.md#sglang-pairs) describes. The router must hold both engines or have neither in its fleet, as [Router drain check](../cli/Profile.md#router-drain-check) describes. After [Restart an engine wave](#restart-an-engine-wave), the router holds every engine, so profile with `--router-url "$ROUTER_URL"` and the fleet file. After [Restart one engine](#restart-one-engine), the router holds only the replaced engine and refuses to drain a second one. Pair the replaced engine with a spare engine outside the fleet. A recipe recorded with `--colocated` takes the peers from the replaced engine's own `shared_device` group. No spare can stand in there, so the recipe needs the whole-wave route. Otherwise:
 
 1. Start a spare engine and its attestation sidecar under the fleet's engine contract, as in [Start the engine](08-Joining-and-Removing-Engines.md#start-the-engine). The spare must reach `e0` over the KV fabric, as a member does.
 2. Write the spare's entry, with the spare's URLs:
@@ -447,7 +447,7 @@ with (run / "fleet-activation.json").open("x") as output:
 PY
 ```
 
-The activation fleet file keeps `engines` unchanged and sets `profiles.path` to `FRESH_PROFILES` and `recovery.state_path` to `$RUN_DIR/resume-state.json`. Resume reads a state handoff with `schema_version` 2, the version this release writes; it refuses the version 1 handoff of a 0.13.0 router.
+The activation fleet file keeps `engines` unchanged and sets `profiles.path` to `FRESH_PROFILES` and `recovery.state_path` to `$RUN_DIR/resume-state.json`. Resume reads a state handoff with `schema_version` 2, the version this release writes. It refuses the version 1 handoff of a 0.13.0 router.
 
 ### Run full preflight
 
@@ -567,7 +567,7 @@ Complete the activation:
 
 When `recovery.liveness_every` is above `0`, a liveness sweep runs every `recovery.liveness_every * controller.monitor_interval_s` seconds. `recovery.liveness_every` defaults to `10` and must be above `0` under `whole_wave`.
 
-The sweep probes `/health` on each engine that is not ejected or draining. An engine whose `/health` stays silent is ejected after `recovery.liveness_misses` consecutive sweeps (default `2`). In a fleet with an `engine_contract`, one refused connection takes the engine out of placement at once, since the process behind the address may have changed. It counts as one miss, not an ejection, so it does not start a restart wave. The next sweep that gets a 200 attests the engine again before it gets the engine key or any request.
+The sweep probes `/health` on each engine that is not ejected or draining. The router ejects an engine whose `/health` stays silent after `recovery.liveness_misses` consecutive sweeps (default `2`). In a fleet with an `engine_contract`, one refused connection takes the engine out of placement at once. The process behind the address may have changed. It counts as one miss, not an ejection, so it does not start a restart wave. The next sweep that gets a 200 attests the engine again. The engine gets the engine key or any request only after that.
 
 In a fleet with an [`engine_contract`](../configuration/01-Fleet-Schema.md#engine-shape-and-compatibility-contract), the sweep also checks each engine that answered. The router ejects the engine with cause `process_identity` when one of these checks fails:
 

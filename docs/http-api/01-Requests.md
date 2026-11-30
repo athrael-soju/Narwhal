@@ -104,4 +104,4 @@ Narwhal tracks three kinds of request ID:
 3. Strip the internal IDs the client sent.
 4. Set the trusted identity values.
 
-With [`engine.engine_api_key_env`](../configuration/03-Recovery-and-Validation.md#engine-authentication-and-protocol-adapters) set, Narwhal sends that credential on serving and control requests to the engine. On a fleet with an `engine_contract`, it sends it only to an engine whose attestation verified for the process it runs, and health checks carry none, as [Engine authentication and protocol adapters](../configuration/03-Recovery-and-Validation.md#engine-authentication-and-protocol-adapters) describes.
+With [`engine.engine_api_key_env`](../configuration/03-Recovery-and-Validation.md#engine-authentication-and-protocol-adapters) set, Narwhal sends that credential on serving and control requests to the engine. On a fleet with an `engine_contract`, Narwhal sends it only to an engine whose attestation verified for the process it runs. Health checks carry no credential. [Engine authentication and protocol adapters](../configuration/03-Recovery-and-Validation.md#engine-authentication-and-protocol-adapters) describes both.

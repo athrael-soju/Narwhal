@@ -158,7 +158,12 @@ The attestation generator derives each field from the deployed engine. Fields th
 
 On SGLang and TensorRT-LLM, `head_size` falls back to `hidden_size` divided by `num_attention_heads`, and `kv_heads` falls back to `num_attention_heads`. Both read the model's `text_config` when it has one.
 
-[Capturing the attestation](../deploy/05-Attest.md#capturing-the-attestation) reads every contract value from the deployed engine. On vLLM, the model dimensions come from the live engine, `connector_version` and the `enforce_handshake_compat` default from the installed connector, `cross_layers_blocks` from the live cache layout, and `transfer_mode` from the connector class the factory resolved and the startup log confirms.
+[Capturing the attestation](../deploy/05-Attest.md#capturing-the-attestation) reads every contract value from the deployed engine. On vLLM, the sources are:
+
+- the live engine, for the model dimensions
+- the installed connector, for `connector_version` and the `enforce_handshake_compat` default
+- the live cache layout, for `cross_layers_blocks`
+- the connector class that the factory resolved and the startup log confirms, for `transfer_mode`
 
 ### Attestation
 
@@ -185,22 +190,18 @@ For each contracted engine:
 At startup, the sidecar reads two identity values:
 
 - the engine version, from `/version` on vLLM and TensorRT-LLM or `/server_info` on SGLang
-- the engine process start time, from the `process_start_time_seconds` metric on vLLM, or on SGLang and TensorRT-LLM from the host start time of the process that `--engine-container` or `--engine-pid` names
+- the engine process start time. On vLLM it comes from the `process_start_time_seconds` metric. On SGLang and TensorRT-LLM it comes from the host start time of the process that `--engine-container` or `--engine-pid` names
 
 An SGLang or TensorRT-LLM sidecar also serves the process start time at `/v1/process`.
 
 When the engine version at startup differs from `engine_version` in the attestation document, the sidecar exits with an error. When either identity value is unreadable or differs from its startup value, every sidecar route except `/v1/process` returns HTTP 503.
 
-Each sidecar response carries:
-
-- the contract
-- its sources
-An attestation document with launch evidence adds two fields to each sidecar response:
+Each sidecar response carries the contract and its sources. An attestation document with launch evidence adds two fields to each response:
 
 - `launch`, the launch evidence
 - `launch_digest`, a digest over the contract and the launch evidence
 
-An engine restarted from an identical launch keeps its `launch_digest`. Each change to the engine's launch record, including `runtime.environment`, gives the engine a new `launch_digest`. Changing the code of Narwhal's engine launcher also gives a new `launch_digest`, and so does changing Narwhal's cache capture hook on vLLM and TensorRT-LLM. Edits to their comments, docstrings or formatting keep the `launch_digest`. Preparing a launch from changed model files gives it a new `model_tree_sha256` and `launch_digest`.
+An engine restarted from an identical launch keeps its `launch_digest`. Each change to the engine's launch record, including `runtime.environment`, gives the engine a new `launch_digest`. A change to the code of Narwhal's engine launcher gives a new `launch_digest`. So does a change to Narwhal's cache capture hook on vLLM and TensorRT-LLM. Edits to their comments, docstrings or formatting keep the `launch_digest`. Preparing a launch from changed model files gives it a new `model_tree_sha256` and `launch_digest`.
 
 The process generation is the identity that saved profiles and first-token calibrations bind to:
 
@@ -210,7 +211,7 @@ The process generation is the identity that saved profiles and first-token calib
 | `engine_contract` set, sidecar reports an attestation digest only | `attestation_digest` |
 | `engine_contract` unset | Engine version and process start time |
 
-A restarted engine keeps its first-token calibration only when its sidecar reports launch evidence and its launch is unchanged.
+A restarted engine keeps its first-token calibration only when its sidecar reports launch evidence and its launch has not changed.
 
 Treat an HTTP 503 as a changed engine process:
 

@@ -4,7 +4,9 @@ description: How Narwhal runs llama.cpp engines in a development fleet, with the
 
 # llama.cpp engines
 
-The `llamacpp` backend routes requests over `llama-server` processes. `narwhal deploy run --target local` starts them directly from a template with `"start": "direct"`, [the quick start](Quick-Start.md) covers the commands, and the [`narwhal dev` reference](../cli/Dev.md) lists their options and fleet file fields. The backend serves development fleets on one host. A [deployed fleet](../Deploy.md) uses vLLM, SGLang or TensorRT-LLM.
+The `llamacpp` backend routes requests over `llama-server` processes. `narwhal deploy run --target local` starts them directly from a template with `"start": "direct"`. [The quick start](Quick-Start.md) covers the commands. The [`narwhal dev` reference](../cli/Dev.md) lists their options and fleet file fields.
+
+The backend serves development fleets on one host. A [deployed fleet](../Deploy.md) uses vLLM, SGLang or TensorRT-LLM.
 
 ## Templates
 
@@ -21,7 +23,7 @@ Narwhal installs two templates that start llama.cpp engines:
 | --- | --- |
 | `schema`, `schema_version` | `narwhal.dev-template` and `1`. |
 | `start` | `direct` for engines that start as plain processes. |
-| `setup_default` | `true` on the template `init` uses when `--template` is omitted, and `demo` when `--model-name` is. |
+| `setup_default` | `true` on the template that `init` uses when you omit `--template`, and that `demo` uses when you omit `--model-name`. |
 | `model.repository`, `model.revision`, `model.filename`, `model.sha256` | The model file `init` downloads and the checksum `init` and `run` require. |
 | `model.served_name` | The model name the router and the engines serve. |
 | `engine.url`, `engine.binary` | The download URL pattern of an engine archive, with `{name}` for the archive's name, and the server's file name inside it. |
@@ -46,7 +48,7 @@ Narwhal installs two templates that start llama.cpp engines:
 | `--host`, `--port` | `127.0.0.1` and the engine's port |
 | `--parallel` | `runtime.slots` |
 | `--ctx-size` | `runtime.context_tokens` times `runtime.slots`, which the server divides among its slots |
-| `--threads` | The CPUs the process may use less one, divided among the engines and rounded down, from 1 to 8. A container's CPU quota (cgroup v1 or v2) caps the CPUs, rounded up, so engines in a `docker run --cpus` container or a Kubernetes pod with a CPU limit do not oversubscribe it |
+| `--threads` | The CPUs the process may use less one, divided among the engines and rounded down, from 1 to 8. A container's CPU quota (cgroup v1 or v2) caps the CPUs, rounded up. Engines in a `docker run --cpus` container or a Kubernetes pod with a CPU limit then do not oversubscribe it |
 | `--n-gpu-layers` | `all`, or `0` with the CPU build or `spec.local.accelerator: none` |
 | `--cache-ram` | `0`, which turns off the server's host prompt cache |
 | `--slot-save-path` | The `slot-files` directory in the run's `engine-start` attempt directory, shared by every engine |
@@ -56,15 +58,19 @@ The server's shared libraries load from the directory of the engine binary.
 
 ## KV handoff
 
-A request's prefill and decode legs each take one server slot through `id_slot` and wait while every slot is taken. After the prefill reply, the router saves the producer's slot to a file with `POST /slots/<id>?action=save`. Before the decode stream opens, it restores that file into the consumer's slot with `action=restore`, and the consumer computes any prompt tokens the restored state lacks and generates the reply.
+The prefill and decode legs of a request each take one server slot through `id_slot`. A leg waits while every slot is in use.
 
-A producer keeps as many slot files as it has had handoffs in flight at once and reuses their names. `down` leaves them in the run directory.
+After the prefill reply, the router saves the producer's slot to a file with `POST /slots/<id>?action=save`. Before the decode stream opens, it restores that file into the consumer's slot with `action=restore`. The consumer computes any prompt tokens the restored state lacks and generates the reply.
+
+A producer keeps one slot file for each handoff that was in flight at the same time, and it reuses the file names. `down` leaves them in the run directory.
 
 One `llama-server` process serves both roles, so a role switch changes the router's placement and sends the engine nothing.
 
 ## Profiles
 
-`run` writes each engine a [nominal profile](../telemetry/02-Profiles.md#nominal-profiles). It sends every engine `runtime.slots` requests of about a hundred prompt tokens and sixteen output tokens concurrently, so each engine is measured while its neighbours on the shared device serve. An engine's profile holds the mean prefill time per token and the mean token interval of its replies, the context of all its slots as KV capacity, and `runtime.slots` as the request limit.
+`run` writes each engine a [nominal profile](../telemetry/02-Profiles.md#nominal-profiles). It sends every engine `runtime.slots` requests at the same time, each of about a hundred prompt tokens and sixteen output tokens. Each engine is then measured while its neighbours on the shared device serve.
+
+An engine's profile holds the mean prefill time per token and the mean token interval of its replies. It holds the context of all the engine's slots as KV capacity, and `runtime.slots` as the request limit.
 
 ## Token counts and metrics
 

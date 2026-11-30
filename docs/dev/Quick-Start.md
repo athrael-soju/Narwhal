@@ -1,10 +1,12 @@
 ---
-description: Take a clean Linux or WSL2 machine to a routed reply from four llama.cpp engines with narwhal deploy --target local, on a GPU or on the CPU alone.
+description: Start four llama.cpp engines with narwhal deploy --target local on a clean Linux or WSL2 machine. They run on a GPU or the CPU and return a routed reply.
 ---
 
 # Quick start on one workstation
 
-`narwhal deploy init --target local` downloads a llama.cpp engine build and a small model, and `narwhal deploy run --target local` starts four engines and a router on one machine. The engines run on an NVIDIA GPU, or on the CPU when the machine has none. The fleet hands each request's KV cache from a prefill engine to a decode engine and moves engines between the two roles as the load changes.
+`narwhal deploy init --target local` downloads a llama.cpp engine build and a small model. `narwhal deploy run --target local` starts four engines and a router on one machine. The engines run on an NVIDIA GPU, or on the CPU when the machine has none.
+
+The fleet hands each request's KV cache from a prefill engine to a decode engine. It moves engines between the two roles as the load changes.
 
 ## Requirements
 
@@ -18,7 +20,9 @@ description: Take a clean Linux or WSL2 machine to a routed reply from four llam
 | First `run` after `init` | 2 s | 24 s | 3 s | 62 s |
 | Later `run`, after `down` | 2 s | 4 s | 3 s | 5 s |
 
-ERNIE-4.5-0.3B is the default model. Every figure was measured on Linux hosts, the GPU columns on an NVIDIA GPU with the CUDA 12 build of the engine. The steps on this page also ran end to end under WSL2, on the CPU and on an NVIDIA GPU. Both model files are 4-bit GGUF quantizations. While the fleet serves, each run keeps handed-over KV state in files under the run directory, a few megabytes for ERNIE-4.5-0.3B and up to 0.5 GB for Qwen3.5-0.8B.
+ERNIE-4.5-0.3B is the default model. Every figure comes from Linux hosts. The GPU columns used an NVIDIA GPU with the CUDA 12 build of the engine. The steps on this page also ran end to end under WSL2, on the CPU and on an NVIDIA GPU.
+
+Both model files are 4-bit GGUF quantizations. While the fleet serves, each run keeps handed-over KV state in files under the run directory. They hold a few megabytes for ERNIE-4.5-0.3B and up to 0.5 GB for Qwen3.5-0.8B.
 
 The host needs:
 
@@ -40,7 +44,9 @@ python -m pip install narwhal-inference
 
 Run every later command from this directory with the virtual environment active. The run directory `runs/dev` is relative to it.
 
-To skip installing, [open a codespace](https://codespaces.new/athrael-soju/Narwhal?quickstart=1) on the repository. It installs Narwhal from the checkout into `.venv` and puts it on the terminal's `PATH`, so the commands on this page run as written from the repository root. A codespace has no GPU, so the engines run on the CPU. In the dev container on two CPU cores, four engines served 100 requests at a concurrency of 8 with no failures and a 95th-percentile time to first token of 3.4 s.
+To skip installing, [open a codespace](https://codespaces.new/athrael-soju/Narwhal?quickstart=1) on the repository. It installs Narwhal from the checkout into `.venv` and puts it on the terminal's `PATH`. The commands on this page then run as written from the repository root.
+
+A codespace has no GPU, so the engines run on the CPU. In the dev container on two CPU cores, four engines served 100 requests at a concurrency of 8. None failed, and the 95th-percentile time to first token was 3.4 s.
 
 ## Starting and removing
 
@@ -49,7 +55,7 @@ narwhal deploy init --target local
 narwhal deploy run --target local
 ```
 
-`init` writes the fleet file `runs/dev/fleet.yaml` and downloads the engine build and the model, and `run` starts the fleet. `narwhal dev demo`, in the next section, does both in one command. The [`narwhal dev` reference](../cli/Dev.md) lists every command, option and fleet file field.
+`init` writes the fleet file `runs/dev/fleet.yaml` and downloads the engine build and the model. `run` starts the fleet. `narwhal dev demo`, in the next section, does both in one command. The [`narwhal dev` reference](../cli/Dev.md) lists every command, option and fleet file field.
 
 ```bash
 narwhal deploy down --target local --delete
@@ -63,7 +69,7 @@ narwhal deploy down --target local --delete
 narwhal dev demo
 ```
 
-`demo` writes the fleet file when `runs/dev` holds none, and starts the fleet when it is not up. It then sends long replies for 30 seconds and long prompts for 30 seconds, eight requests at a time, while the live view shows the engines move to decode and back to prefill. When the load ends, it prints what each phase sent and the roles it left. This run used eight engines on a CPU-only machine:
+`demo` writes the fleet file when `runs/dev` holds none, and starts the fleet when it is not up. It then sends long replies for 30 seconds and long prompts for 30 seconds, eight requests at a time. The live view shows the engines move to decode and back to prefill. When the load ends, `demo` prints what each phase sent and the roles it left. This run used eight engines on a CPU-only machine:
 
 ```json
 {
@@ -105,13 +111,13 @@ Then: narwhal deploy plan --target local
 | The model | `--template direct-qwen35-08b-v1.json` | `template`, with its `templateSha256` |
 | The engine build | `--accelerator none` for the CPU, or `--accelerator cuda` for the CUDA 13.5 build, for a driver with CUDA 13.5 support | `accelerator` |
 | The number of engines, two to eight | `--engine-count 2` | `engineCount` |
-| The ports, when 18000 or 18101 to 18104 are taken | `--port-base 19000` | `portBase` |
+| The ports, when another process uses 18000 or 18101 to 18104 | `--port-base 19000` | `portBase` |
 
 A second `init` on the same directory with the same settings keeps the fleet file and downloads nothing. With other settings, it refuses and names each field that differs.
 
 ## Changing a setting
 
-To change the number of engines, the model, the engine build or the ports, stop the fleet, set the field from the table above in `runs/dev/fleet.yaml`, and run it again. `run` keeps the files already downloaded and downloads a file only when the new setting needs one. While the fleet is up, `run` refuses a changed fleet file.
+To change the number of engines, the model, the engine build or the ports, stop the fleet. Set the field from the table above in `runs/dev/fleet.yaml`, then run the fleet again. `run` keeps the files already downloaded. It downloads a file only when the new setting needs one. While the fleet is up, `run` refuses a changed fleet file.
 
 ```bash
 narwhal deploy down --target local
@@ -121,7 +127,7 @@ narwhal deploy run --target local
 
 For another model, set `template` and then `templateSha256` to the SHA-256 that `run` names when it refuses the old one.
 
-One fleet runs at a time. `run` on a second run directory while a fleet is up reports `a fleet is already up in …` and starts nothing, because a second fleet takes its own share of memory beside the first. `narwhal deploy run --target local --alongside` starts it anyway.
+One fleet runs at a time. `run` on a second run directory while a fleet is up reports `a fleet is already up in …` and starts nothing. A second fleet takes its own share of memory beside the first. `narwhal deploy run --target local --alongside` starts it anyway.
 
 ## Starting the fleet
 
@@ -129,7 +135,15 @@ One fleet runs at a time. `run` on a second run directory while a fleet is up re
 narwhal deploy run --target local
 ```
 
-`run` checks the host, starts the engines, sends each one short request to measure its speed, starts the router at `http://127.0.0.1:18000`, and sends one routed completion to verify the fleet. Half of the engines, rounded down, start in the prefill role and the rest in the decode role.
+`run` does these steps:
+
+1. It checks the host.
+2. It starts the engines.
+3. It sends each engine one short request to measure its speed.
+4. It starts the router at `http://127.0.0.1:18000`.
+5. It sends one routed completion to verify the fleet.
+
+Half of the engines, rounded down, start in the prefill role. The rest start in the decode role.
 
 ```text
 The fleet is ready at http://127.0.0.1:18000; run /home/you/runs/dev/run-03020490194f.
@@ -157,7 +171,9 @@ narwhal dev ask "What is the capital of France?"
 }
 ```
 
-`engines` names the engine that computed the prompt and the engine that generated the reply from the handed-over KV cache. This reply came from four engines on the CPU. `ask` decodes a single prompt greedily, with temperature 0, so the same prompt gets the same reply. Both models have fewer than one billion parameters. Their replies are fluent, and their answers to simple factual questions are sometimes wrong.
+`engines` names the engine that computed the prompt and the engine that generated the reply from the handed-over KV cache. This reply came from four engines on the CPU. `ask` decodes a single prompt greedily, with temperature 0, so the same prompt gets the same reply.
+
+Both models have fewer than one billion parameters. Their replies read well, but their answers to simple factual questions are sometimes wrong.
 
 The router serves the OpenAI completion and chat routes, so most OpenAI clients that use those routes work against it:
 
@@ -216,16 +232,16 @@ This output is from the measured CPU host, where the run took 91 seconds. On the
 narwhal deploy down --target local
 ```
 
-`down` stops the engines and the router. The run directory keeps the downloaded files and the last run's `run-…` directory with the request journal and, under `launch/stages`, each stage's logs, such as `engine-N.log` and `router.log`, and the slot files. The next `run` removes the runs before it. `narwhal deploy run --target local` starts the fleet again. `narwhal deploy down --target local --delete` also deletes `runs/dev`.
+`down` stops the engines and the router. The run directory keeps the downloaded files and the last run's `run-…` directory. That directory holds the request journal, the slot files, and each stage's logs under `launch/stages`, such as `engine-N.log` and `router.log`. The next `run` removes the runs before it. `narwhal deploy run --target local` starts the fleet again. `narwhal deploy down --target local --delete` also deletes `runs/dev`.
 
 ## Troubleshooting
 
 | Message | Action |
 | --- | --- |
-| `port 18000 is unavailable on 127.0.0.1` from `run` | Set `spec.local.portBase` in `runs/dev/fleet.yaml` to a free port that has four free ports after it, and repeat `run`. The downloaded files are kept. |
+| `port 18000 is unavailable on 127.0.0.1` from `run` | Set `spec.local.portBase` in `runs/dev/fleet.yaml` to a free port that has four free ports after it, and repeat `run`. `run` keeps the downloaded files. |
 | `host memory check failed` | Set `spec.local.engineCount` to `2` and repeat `run`. For a `Qwen3.5-0.8B` fleet, the default model in a new run directory needs less: `narwhal deploy init --target local --run runs/dev-ernie`, then `narwhal deploy run --target local --run runs/dev-ernie`. |
 | `SHA-256 … differs from the pinned` | Repeat the command. It removed the file and downloads it once more. |
-| `process exited before http://127.0.0.1:18101/health became healthy` during `run` | Read `launch/stages/engine-start/attempt-<n>/engine-N.log`, with the highest attempt number, in the `run-…` directory in `runs/dev`. N is the port in the message less 18100, so 18101 is `engine-1.log`. When the log reports `CUDA error`, as the `cuda` build does on a driver without CUDA 13.5 support, run `narwhal deploy down --target local`, set `spec.local.accelerator` to `cuda12` or `none` in `runs/dev/fleet.yaml`, and repeat `run`. |
+| `process exited before http://127.0.0.1:18101/health became healthy` during `run` | Read `launch/stages/engine-start/attempt-<n>/engine-N.log` with the highest attempt number, in the `run-…` directory in `runs/dev`. N is the port in the message less 18100, so 18101 is `engine-1.log`. The `cuda` build reports `CUDA error` on a driver without CUDA 13.5 support. In that case, run `narwhal deploy down --target local`, set `spec.local.accelerator` to `cuda12` or `none` in `runs/dev/fleet.yaml`, and repeat `run`. |
 | `a fleet is already up in …` during `run` | Stop that fleet with the `narwhal deploy down --target local --run …` command the message names, then repeat `run`. |
 | `the fleet file's settings differ from the … fleet's` | Run `narwhal deploy down --target local`, then repeat `run`. |
 | `… does not exist; write it with narwhal deploy init --target local` | Run `narwhal deploy init --target local`, or change to the directory where you ran it. |
@@ -234,6 +250,6 @@ narwhal deploy down --target local
 
 ## Differences from a deployed fleet
 
-The quick-start fleet gives each engine a profile from a few short requests. Its admission is `open`: the router queues a request that a deployed fleet's predictive admission would refuse with HTTP 429 because its predicted latency exceeds the targets.
+The quick-start fleet gives each engine a profile from a few short requests. Its admission is `open`. The router queues a request even when its predicted latency exceeds the targets. A deployed fleet's predictive admission refuses that request with HTTP 429.
 
 The [deployment stages](../Deploy.md) add engine attestation, a profiling sweep and KV transfer evidence. [llama.cpp engines](Llama-Cpp-Engines.md) describes the engine settings, the KV handoff and the metrics.

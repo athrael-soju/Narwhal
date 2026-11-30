@@ -76,9 +76,13 @@ Each run manifest records:
 
 The client limits concurrent requests with `--max-inflight` (default 64) and scheduling lag with `--max-lag` (default 0.05 s).
 
-`--unix-socket <path>` sends every request through a Unix socket, such as an SSH forward's. `--base` then sets only the scheme, the `Host` header and the path, for example `--base http://localhost`. `--state-socket <path>` sends the drain reads of `/narwhal/state` through another socket, such as the forward of the router that controls the fleet, when `--unix-socket` reaches a load balancer that forwards only the serving routes.
+`--unix-socket <path>` sends every request through a Unix socket, such as an SSH forward's. `--base` then sets only the scheme, the `Host` header and the path, for example `--base http://localhost`.
 
-`run` reads `/narwhal/state` before and after each rate, and only the router that holds the lease answers it: a standby answers 503 and the load balancer of a router pair 404, and the run stops with `Router drain state error`. When `--base` is the load balancer, or a router that may lose the lease during the trial, pass `--state-base` with the lease holder's own address, the router whose `/narwhal/lifecycle` reports `router.controls_fleet: true`, such as `--base http://127.0.0.1:18080 --state-base http://127.0.0.1:18000` through the [router tunnel](../deploy/07-Serve-and-Measure.md#tunnelling-router-prometheus-and-grafana-to-the-workstation). Pass `--state-base` or `--state-socket`, not both.
+`--state-socket <path>` sends the drain reads of `/narwhal/state` through another socket. Use it when `--unix-socket` reaches a load balancer that forwards only the serving routes. The other socket can be the forward of the router that controls the fleet.
+
+`run` reads `/narwhal/state` before and after each rate. Only the router that holds the lease answers. A standby answers 503, and the load balancer of a router pair answers 404. The run then stops with `Router drain state error`.
+
+When `--base` is the load balancer, or a router that may lose the lease during the trial, pass `--state-base` with the lease holder's own address. The lease holder is the router whose `/narwhal/lifecycle` reports `router.controls_fleet: true`. Through the [router tunnel](../deploy/07-Serve-and-Measure.md#tunnelling-router-prometheus-and-grafana-to-the-workstation), an example is `--base http://127.0.0.1:18080 --state-base http://127.0.0.1:18000`. Pass `--state-base` or `--state-socket`, not both.
 
 An offer over either limit becomes a terminal `client_schedule_miss` record with `client_schedule_valid: false` in the summary.
 
@@ -114,12 +118,12 @@ After exit code `2`, a `client_schedule_valid` value of `true` means the rate mi
 A `client_schedule_valid` value of `false` means client scheduling missed:
 
 1. Inspect `requests.jsonl`.
-2. Repair client scheduling.
+2. Correct client scheduling.
 3. Repeat the rate.
 
 ## Measuring 1 request/s
 
-The router has drained when `/narwhal/state` reports zero for:
+The drain is complete when `/narwhal/state` reports zero for:
 
 - the `inflight`, `queued`, `waiting_prefill`, and `waiting_decode` admission counts
 - `serving.http_retained`
