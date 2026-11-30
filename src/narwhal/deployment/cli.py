@@ -433,10 +433,9 @@ def _init_options(action: argparse.ArgumentParser) -> None:
     )
     action.add_argument(
         "--name",
-        default=deploy_init.FLEET_NAME,
         help="with --target ssh, the fleet's name, written as spec.ssh.monitoring.fleetName: "
         "the fleet label of its series and the name of its run directory (default: "
-        "%(default)s)",
+        f"{deploy_init.FLEET_NAME})",
     )
     action.add_argument(
         "--router-pair",

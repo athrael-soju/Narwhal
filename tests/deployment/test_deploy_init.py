@@ -489,6 +489,18 @@ class SshInitTests(unittest.TestCase):
                 out.unlink()
                 (self.root / "fleet-secrets.yaml").unlink()
 
+    def test_the_fleet_name_says_whether_it_came_from_name(self):
+        observations = {"deploy@h1": host("10.0.0.1", "192.0.2.10", model=self.config)}
+        out, document, stdout = self.layout(observations)
+        self.assertEqual(document["spec"]["ssh"]["monitoring"]["fleetName"], "first-fleet")
+        self.assertIn("from init's default without --name, first-fleet:", stdout)
+        self.assertNotIn("from --name", stdout)
+        out.unlink()
+        (self.root / "fleet-secrets.yaml").unlink()
+        out, document, stdout = self.layout(observations, "--name", "fleet-b")
+        self.assertEqual(document["spec"]["ssh"]["monitoring"]["fleetName"], "fleet-b")
+        self.assertIn('fleetName: "fleet-b", from --name:', stdout)
+
     def test_a_router_pair_puts_the_witness_and_haproxy_on_the_third_host(self):
         observations = {
             f"deploy@h{n}": host(f"10.0.0.{n}", f"192.0.2.{9 + n}", model=self.config)
