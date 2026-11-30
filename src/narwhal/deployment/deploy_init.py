@@ -748,7 +748,8 @@ def ssh_section(
     tree.put(
         (*here, "monitoring", "fleetName"),
         derived.name or FLEET_NAME,
-        "--name: the fleet label of every series, and the name of the fleet's run directory",
+        ("--name" if derived.name else f"init's default without --name, {FLEET_NAME}")
+        + ": the fleet label of every series, and the name of the fleet's run directory",
     )
 
 
@@ -961,7 +962,7 @@ def ssh_init(
     release: str | None = None,
     release_file: Path | None = None,
     model_token_env: str | None = None,
-    name: str = FLEET_NAME,
+    name: str | None = None,
     router_pair: bool = False,
     fetcher: Callable[[str], bytes] = release_manifest.fetch,
 ) -> Written:
@@ -969,7 +970,7 @@ def ssh_init(
     secrets file beside it, both at mode 0600. The fleet holds every value plan needs."""
     secrets_file = secrets_path(out)
     _check_out(out, secrets_file)
-    if not FLEET_LABEL.fullmatch(name):
+    if name is not None and not FLEET_LABEL.fullmatch(name):
         raise ValueError(
             f"--name {name}: give lowercase letters, digits, '.', '_' or '-', at most 63, "
             "starting with a letter or digit"
@@ -1000,7 +1001,7 @@ def ssh_init(
         transport=transport,
         model_token=token,
     )
-    derived.name = name
+    derived.name = name or ""
     derived.router_pair = router_pair
     tree = fleet_spec(derived)
     ssh_section(tree, derived, known_hosts=known_hosts, jump=jump, secrets_file=secrets_file)
