@@ -32,7 +32,7 @@ from narwhal.deployment.launch_engine.kubernetes import MANIFESTS
 from narwhal.observability.stack.artifacts import stage_artifacts
 from narwhal.observability.stack.chart_dashboard import chart_dashboard
 from narwhal.observability.stack.make_targets import load_contract
-from tests.deployment import chart_fixtures, chart_live
+from tests.deployment import chart_fixtures, chart_live, test_release_manifest
 from tests.deployment.pod_fixtures import NODE, POD_IP, POD_UID, SECRET_VALUE, expand
 from tools.maintenance import release_artifacts
 
@@ -58,6 +58,8 @@ SIDECARS = [f"engine-{n}.engines.{chart_fixtures.NAMESPACE}.svc:{9000 + n}" for 
 # The release the tests install, and the accounts the chart names after it.
 CONTROLLER = "fleet-controller"
 ENGINE_ACCOUNT = "fleet-engine"
+# The namespace's admission policy for pods and workloads; the Secret policy is apart.
+POD_POLICY = f"{chart_fixtures.NAMESPACE}-narwhal"
 
 
 def field(path: str, role: str) -> str:
@@ -307,6 +309,11 @@ class Rendering:
         ]
         return document
 
+    @staticmethod
+    def find_in(documents: list[dict], kind: str, name: str) -> dict:
+        [document] = [d for d in documents if d["kind"] == kind and d["metadata"]["name"] == name]
+        return document
+
 
 def rules(role: dict) -> set[tuple[str, str, str, str]]:
     """A Role's grants, one (API group, resource, verb, resource name or "") each."""
@@ -453,6 +460,22 @@ class ChartTests(Rendering, unittest.TestCase):
         spec = self.find("Deployment", CONTROLLER)["spec"]["template"]["spec"]
         self.assertEqual(spec["serviceAccountName"], CONTROLLER)
 
+    def test_the_controller_reads_the_release_manifest_the_chart_carries(self):
+        data = test_release_manifest.encode(test_release_manifest.document())
+        values = {**chart_fixtures.values(), "releaseManifest": data.decode()}
+        config = self.find_in(self.render(values), "ConfigMap", CONTROLLER)
+        settings = json.loads(config["data"]["controller.json"])
+        # Byte for byte, so its SHA-256 is the one spec.release pins.
+        self.assertEqual(settings["releaseManifest"].encode(), data)
+        Settings.of(settings)
+        # With the cluster's Prometheus and Grafana, the chart runs neither image.
+        config = self.find_in(
+            self.render(chart_fixtures.cluster_monitoring()), "ConfigMap", CONTROLLER
+        )
+        settings = json.loads(config["data"]["controller.json"])
+        self.assertNotIn("prometheusImage", settings)
+        self.assertNotIn("grafanaImage", settings)
+
     def test_the_controller_reads_the_charts_settings(self):
         values = copy.deepcopy(self.values)
         policy = {
@@ -488,6 +511,11 @@ class ChartTests(Rendering, unittest.TestCase):
                 "runAsUser": 10001,
                 "runAsGroup": 10001,
                 "fleet": "fleet",
+                # The manifest a fleet's spec.release pins, and the chart's own monitoring
+                # images, which that manifest must name.
+                "releaseManifest": "",
+                "prometheusImage": values["monitoring"]["prometheus"]["image"],
+                "grafanaImage": values["monitoring"]["grafana"]["image"],
             },
         )
         self.assertEqual(Settings.of(settings).key_check_period, 900)
@@ -598,6 +626,62 @@ class ChartTests(Rendering, unittest.TestCase):
             binding["subjects"],
             [{"kind": "ServiceAccount", "name": CONTROLLER, "namespace": chart_fixtures.NAMESPACE}],
         )
+
+    def test_the_controller_creates_secrets_and_reads_only_those_it_generates(self):
+        role = self.find("Role", f"{CONTROLLER}-secrets")
+        generated = [secret["name"] for secret in fleet_resource.GENERATED_SECRETS]
+        self.assertEqual(
+            rules(role),
+            {("", "secrets", "create", "")} | {("", "secrets", "get", name) for name in generated},
+        )
+        self.assertEqual(rules(role), chart_live.SECRET_RULES)
+        binding = self.find("RoleBinding", f"{CONTROLLER}-secrets")
+        self.assertEqual(binding["roleRef"]["name"], f"{CONTROLLER}-secrets")
+        self.assertEqual(
+            binding["subjects"],
+            [{"kind": "ServiceAccount", "name": CONTROLLER, "namespace": chart_fixtures.NAMESPACE}],
+        )
+        # The policy the controller checks before it generates a Secret, bound to the
+        # namespace and denying, as the controller's Settings name it.
+        name = f"{chart_fixtures.NAMESPACE}-narwhal-secrets"
+        [config] = [
+            d
+            for d in self.documents
+            if d["kind"] == "ConfigMap" and d["metadata"]["name"] == CONTROLLER
+        ]
+        settings = Settings.of(json.loads(config["data"]["controller.json"]))
+        self.assertEqual(settings.secret_policy, name)
+        policy = self.find("ValidatingAdmissionPolicy", name)
+        bound = self.find("ValidatingAdmissionPolicyBinding", name)["spec"]
+        self.assertEqual((bound["policyName"], bound["validationActions"]), (name, ["Deny"]))
+        self.assertEqual(
+            bound["matchResources"]["namespaceSelector"]["matchLabels"],
+            {"kubernetes.io/metadata.name": chart_fixtures.NAMESPACE},
+        )
+        reader = f"{chart_fixtures.NAMESPACE}-fleet-narwhal-secret-policy"
+        self.assertEqual(
+            rules(self.find("ClusterRole", reader)),
+            chart_live.secret_policy_rules(chart_fixtures.NAMESPACE),
+        )
+        self.assertEqual(
+            self.find("ClusterRoleBinding", reader)["subjects"],
+            [{"kind": "ServiceAccount", "name": CONTROLLER, "namespace": chart_fixtures.NAMESPACE}],
+        )
+        spec = policy["spec"]
+        self.assertEqual(spec["failurePolicy"], "Fail")
+        account = f"system:serviceaccount:{chart_fixtures.NAMESPACE}:{CONTROLLER}"
+        self.assertEqual(
+            [c["expression"] for c in spec["matchConditions"]],
+            [f"request.userInfo.username == '{account}'"],
+        )
+        checks = " ".join(v["expression"] for v in spec["validations"])
+        for wanted in (
+            json.dumps(generated, separators=(",", ":")),
+            "object.type == 'Opaque'",
+            "object.immutable",
+            f"r.kind == '{fleet_resource.KIND}'",
+        ):
+            self.assertIn(wanted, checks)
 
     def test_the_cluster_role_reads_nodes_and_the_fleet_crd_only(self):
         name = f"{chart_fixtures.NAMESPACE}-fleet-narwhal-nodes"
@@ -727,7 +811,9 @@ class ChartTests(Rendering, unittest.TestCase):
     def test_the_admission_policy_takes_the_controllers_rules(self):
         def policy(values: dict) -> tuple[dict, str]:
             [document] = [
-                d for d in self.render(values) if d["kind"] == "ValidatingAdmissionPolicy"
+                d
+                for d in self.render(values)
+                if d["kind"] == "ValidatingAdmissionPolicy" and d["metadata"]["name"] == POD_POLICY
             ]
             variables = {v["name"]: v["expression"] for v in document["spec"]["variables"]}
             return variables, "\n".join(v["expression"] for v in document["spec"]["validations"])
@@ -783,7 +869,7 @@ class ChartTests(Rendering, unittest.TestCase):
             self.assertEqual(len(cases), len(chart_live.MODEL_VOLUMES))
 
     def test_the_policy_trusts_a_label_only_from_the_controller_or_the_pods_maker(self):
-        [document] = [d for d in self.documents if d["kind"] == "ValidatingAdmissionPolicy"]
+        document = self.find("ValidatingAdmissionPolicy", POD_POLICY)
         variables = {v["name"]: v["expression"] for v in document["spec"]["variables"]}
         # A workload is the controller's when its ServiceAccount sends it.
         self.assertIn(
@@ -816,7 +902,7 @@ class ChartTests(Rendering, unittest.TestCase):
             self.assertIn(f"'{component}':", kinds)
 
     def test_a_pod_the_controller_made_stays_closed_to_ephemeral_containers(self):
-        [document] = [d for d in self.documents if d["kind"] == "ValidatingAdmissionPolicy"]
+        document = self.find("ValidatingAdmissionPolicy", POD_POLICY)
         validations = [v["expression"] for v in document["spec"]["validations"]]
         # Taking a pod's component label off, or changing it, would otherwise leave the
         # ephemeral rule nothing to recognise the pod by.
@@ -838,7 +924,7 @@ class ChartTests(Rendering, unittest.TestCase):
     def test_helm_applies_no_workload_whose_label_the_policy_reserves(self):
         # Helm applies the chart's workloads as the installing user, whom the policy does not
         # trust, so a chart workload with a reserved label would fail every install and upgrade.
-        [document] = [d for d in self.documents if d["kind"] == "ValidatingAdmissionPolicy"]
+        document = self.find("ValidatingAdmissionPolicy", POD_POLICY)
         variables = {v["name"]: v["expression"] for v in document["spec"]["variables"]}
         reserved = set(re.findall(r"'([a-z-]+)': \[", variables["kinds"]))
         self.assertEqual(reserved, {"engine", "router", "gate", "haproxy"})
@@ -858,7 +944,7 @@ class ChartTests(Rendering, unittest.TestCase):
             self.assertNotIn(("PersistentVolumeClaim", "narwhal-lease"), kinds)
 
     def test_only_an_engine_pods_checkpoint_step_adds_chown_and_fowner(self):
-        [document] = [d for d in self.documents if d["kind"] == "ValidatingAdmissionPolicy"]
+        document = self.find("ValidatingAdmissionPolicy", POD_POLICY)
         variables = {v["name"]: v["expression"] for v in document["spec"]["variables"]}
         self.assertIn("variables.engine &&", variables["checkpoint"])
         self.assertIn("initContainers.exists(c, c.name == 'checkpoint')", variables["checkpoint"])
@@ -873,7 +959,7 @@ class ChartTests(Rendering, unittest.TestCase):
         self.assertIn("(a == 'IPC_LOCK' && variables.hostNetworkAllowed)", rule)
 
     def test_only_an_amd_gpu_engine_pod_runs_without_a_seccomp_filter(self):
-        [document] = [d for d in self.documents if d["kind"] == "ValidatingAdmissionPolicy"]
+        document = self.find("ValidatingAdmissionPolicy", POD_POLICY)
         variables = {v["name"]: v["expression"] for v in document["spec"]["variables"]}
         self.assertIn("variables.engine &&", variables["rocmEngine"])
         self.assertIn(
@@ -1353,8 +1439,26 @@ class DefaultsTests(Rendering, unittest.TestCase):
         }
         self.assertEqual(self.settings()["grafanaAdmin"], admin)
         self.assertEqual(Settings.of(self.settings()).grafana_admin, admin)
-        # Create alone, which names no object and reads none.
-        self.assertEqual(self.secret_rules(), {("", "secrets", "create", "")})
+        # The controller's own Role holds no Secret verb; the Secret admission policy lets its
+        # create make Grafana's login, Opaque, immutable and owned by the Deployment grafana.
+        self.assertEqual(self.secret_rules(), set())
+        names, owner = self.secret_policy()
+        self.assertIn('"grafana-admin"', names)
+        self.assertIn("r.kind == 'Deployment'", owner)
+        self.assertIn("r.name == 'grafana'", owner)
+
+    def secret_policy(self, documents: list[dict] | None = None) -> tuple[str, str]:
+        """The Secret admission policy's name rule and owner rule."""
+        [policy] = [
+            d
+            for d in documents or self.documents
+            if d["kind"] == "ValidatingAdmissionPolicy"
+            and d["metadata"]["name"].endswith("-narwhal-secrets")
+        ]
+        expressions = [v["expression"] for v in policy["spec"]["validations"]]
+        names = next(e for e in expressions if e.startswith("object.metadata.name in"))
+        owner = next(e for e in expressions if "ownerReferences" in e)
+        return names, owner
 
     def test_a_given_login_or_the_clusters_grafana_takes_no_secret_verb(self):
         given = copy.deepcopy(self.values)
@@ -1372,6 +1476,7 @@ class DefaultsTests(Rendering, unittest.TestCase):
                 documents = self.render(values)
                 self.assertNotIn("grafanaAdmin", self.settings(documents))
                 self.assertEqual(self.secret_rules(documents), set())
+                self.assertNotIn("grafana-admin", self.secret_policy(documents)[0])
         [grafana] = [
             d
             for d in self.render(given)

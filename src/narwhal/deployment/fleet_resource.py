@@ -120,6 +120,17 @@ FABRIC_IMAGE_ENV = "NARWHAL_KUBERNETES_FABRIC_IMAGE"
 ROUTERS_ENV = "NARWHAL_KUBERNETES_ROUTERS"
 # The Secret and key of the routers' control token, as <secret name>/<key>.
 CONTROL_TOKEN_SECRET_ENV = "NARWHAL_KUBERNETES_CONTROL_TOKEN_SECRET"
+# The Secrets the controller generates, each owned by the fleet, for a fleet that names no
+# controlTokenSecret or engines.apiKeySecret. The narwhal chart's Role lets the controller get
+# these names alone.
+ROUTER_TOKEN_SECRET = {"name": "narwhal-router-token", "key": "token"}
+ENGINE_KEY_SECRET = {"name": "narwhal-engine-key", "key": "key"}
+GENERATED_SECRETS = (ROUTER_TOKEN_SECRET, ENGINE_KEY_SECRET)
+# How many of the matching nodes the engines run on, and the labels those nodes carry, as a
+# JSON object.
+NODE_COUNT_ENV = "NARWHAL_KUBERNETES_NODE_COUNT"
+NODE_SELECTOR_ENV = "NARWHAL_KUBERNETES_NODE_SELECTOR"
+MAX_NODE_LABELS = 16
 # The Secret and key that hold the model fetch's token, as `<name>/<key>`.
 MODEL_TOKEN_SECRET_ENV = "NARWHAL_KUBERNETES_MODEL_TOKEN_SECRET"
 # The variable each field of spec.engines.model.fetch sets. On SSH hosts the same variables
@@ -648,8 +659,10 @@ _ENGINES = _object(
     "The engines",
     {
         "image": _string(
-            "The engine image: on SSH hosts its image ID, sha256:<hex>, or a registry digest; on "
-            "Kubernetes a registry digest, <repository>@sha256:<hex>",
+            "The engine image: on SSH hosts its image ID, sha256:<hex>, or a registry digest, "
+            "and required there; on Kubernetes a registry digest, <repository>@sha256:<hex>, by "
+            "default the image the manifest of spec.release names for the engines' backend, "
+            "else the narwhal chart's",
             512,
             pattern=_ENGINE_IMAGE,
         ),
@@ -657,7 +670,14 @@ _ENGINES = _object(
             "The checkpoint the engines serve",
             {
                 "name": _string("The served model name", 256, min_length=1, pattern=_PRINTABLE),
-                "treeSha256": _string("The checkpoint's model_tree_sha256", 64, pattern=_SHA256),
+                "treeSha256": _string(
+                    "The checkpoint's model_tree_sha256, required on SSH hosts and with fetch. "
+                    "Without it on Kubernetes, the first discover pins the tree every engine "
+                    "node holds, reports it in status.model.treeSha256, and every later "
+                    "discover of the fleet refuses another tree",
+                    64,
+                    pattern=_SHA256,
+                ),
                 "file": _string(
                     "For an engine that serves one model file, its path below spec.ssh.modelDir "
                     "on SSH hosts, or in the model volume on Kubernetes",
@@ -669,9 +689,13 @@ _ENGINES = _object(
                 "fileSha256": _string("The model file's SHA-256", 64, pattern=_SHA256),
                 "fetch": _FETCH,
             },
-            required=["name", "treeSha256"],
+            required=["name"],
             rules=[
-                _rule("has(self.file) == has(self.fileSha256)", "set file and fileSha256 together")
+                _rule("has(self.file) == has(self.fileSha256)", "set file and fileSha256 together"),
+                _rule(
+                    "!has(self.fetch) || has(self.treeSha256)",
+                    "set treeSha256 with fetch: the model stage checks the fetched tree against it",
+                ),
             ],
         ),
         "modelVolume": _MODEL_VOLUME,
@@ -725,16 +749,41 @@ _ENGINES = _object(
         ),
         "nodes": _array(
             "The engines, one entry each, in place of the engines discover derives from the "
-            "hosts or nodes. Without it, every host in ssh.hosts, or every Ready, schedulable "
-            "node with the GPU resource, runs the fewest engines each that give the fleet two, "
-            "and on Kubernetes keep two through the loss of any one node where their GPUs "
-            "allow, each engine with an equal share of the GPUs",
+            "hosts or nodes. Without it, every host in ssh.hosts, or on Kubernetes the nodes "
+            "nodeCount and nodeSelector choose, runs the fewest engines each that give the "
+            "fleet two, and on Kubernetes keep two through the loss of any one node where "
+            "their GPUs allow, each engine with an equal share of the GPUs",
             _NODE,
             MAX_ENGINES,
             min_items=2,
         ),
+        "nodeCount": _integer(
+            "How many nodes the engines run on: the first, by name, of the Ready, schedulable "
+            "nodes that offer the GPU resource and match nodeSelector. Every such node by "
+            "default",
+            1,
+            MAX_ENGINES,
+        ),
+        "nodeSelector": {
+            "type": "object",
+            "description": "The labels a node must carry for the engines to run on it",
+            "maxProperties": MAX_NODE_LABELS,
+            "additionalProperties": {
+                "type": "string",
+                "maxLength": 63,
+                "pattern": r"^(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])?$",
+            },
+            "x-kubernetes-validations": [
+                _rule(
+                    "self.all(k, k.size() <= 317)",
+                    "a label key holds at most 317 characters",
+                )
+            ],
+        },
         "apiKeySecret": _object(
-            "The Secret that holds the engines' API key. Name a new Secret to rotate the key.",
+            "The Secret that holds the engines' API key. Name a new Secret to rotate the key. "
+            f"Without it, the controller generates the Secret {ENGINE_KEY_SECRET['name']}, "
+            f"key {ENGINE_KEY_SECRET['key']}, which the fleet owns",
             {
                 "name": _string("The Secret's name", 253, pattern=_DNS_SUBDOMAIN),
                 "key": _string("The key in the Secret", 253, pattern=r"^[-._A-Za-z0-9]+$"),
@@ -743,7 +792,13 @@ _ENGINES = _object(
         ),
         "launch": _LAUNCH,
     },
-    required=["image", "model"],
+    required=["model"],
+    rules=[
+        _rule(
+            "!has(self.nodes) || !(has(self.nodeCount) || has(self.nodeSelector))",
+            "nodes places every engine itself; leave out nodeCount and nodeSelector",
+        )
+    ],
 )
 
 _IMAGES = _object(
@@ -752,15 +807,17 @@ _IMAGES = _object(
     "which the narwhal chart's images.narwhal pins",
     {
         "haproxy": _string(
-            "The HAProxy image of a router pair, by registry digest. On Kubernetes the narwhal "
-            "chart's images.haproxy by default; SSH hosts run the release manifest's, which "
-            "this field may only repeat",
+            "The HAProxy image of a router pair, by registry digest. SSH hosts run the release "
+            "manifest's, which this field may only repeat. On Kubernetes, by default the "
+            "manifest of spec.release names it, and without spec.release the narwhal chart's "
+            "images.haproxy",
             512,
             pattern=_ENGINE_IMAGE,
         ),
         "host": _string(
             "The narwhal-host image, by registry digest, which the fabric Jobs run iperf3 and "
-            "ib_write_bw from. The narwhal chart's images.host by default",
+            "ib_write_bw from. By default the manifest of spec.release names it; without "
+            "spec.release, the narwhal chart's images.host",
             512,
             pattern=_DIGEST,
         ),
@@ -770,7 +827,10 @@ _IMAGES = _object(
 
 _RELEASE = _object(
     "The Narwhal release the fleet deploys: narwhal deploy reads its release manifest, from "
-    "--release-manifest or the GitHub release, and refuses one whose SHA-256 differs",
+    "--release-manifest or the GitHub release, and refuses one whose SHA-256 differs. On "
+    "Kubernetes the controller reads the narwhal chart's releaseManifest, refuses the fleet "
+    "unless it matches and names the chart's images, and runs its images wherever the fleet "
+    "names none",
     {
         "version": _string(
             "The release, MAJOR.MINOR.PATCH",
@@ -1227,9 +1287,8 @@ LOCAL_SPEC = _object(
 # server checks them, as CEL rules of spec; the SSH target does not read them.
 KUBERNETES_REQUIRED = (
     ("has(self.engines.modelVolume)", "spec.engines.modelVolume is required on Kubernetes"),
-    ("has(self.controlTokenSecret)", "spec.controlTokenSecret is required on Kubernetes"),
     (
-        "!self.engines.image.startsWith('sha256:')",
+        "!has(self.engines.image) || !self.engines.image.startsWith('sha256:')",
         "a cluster pulls spec.engines.image, so name it by registry digest, not image ID",
     ),
     (
@@ -1239,16 +1298,17 @@ KUBERNETES_REQUIRED = (
 )
 # The fields the rules above require on Kubernetes, and every engine's interface unless
 # engines.fabricInterface gives it.
-KUBERNETES_REQUIRED_FIELDS = (
-    "spec.engines.modelVolume",
-    "spec.controlTokenSecret",
-)
+KUBERNETES_REQUIRED_FIELDS = ("spec.engines.modelVolume",)
+# The fields SSH hosts require, which Kubernetes defaults or derives.
+SSH_REQUIRED_FIELDS = ("spec.engines.image", "spec.engines.model.treeSha256")
 # The fields only one target reads, by path. The reference page names the target of each; every
 # other field holds on both.
 TARGET_ONLY = {
     "spec.ssh": "SSH",
     "spec.engines.modelVolume": "Kubernetes",
     "spec.engines.resources": "Kubernetes",
+    "spec.engines.nodeCount": "Kubernetes",
+    "spec.engines.nodeSelector": "Kubernetes",
     "spec.engines.apiKeySecret": "Kubernetes",
     "spec.engines.model.fetch.tokenSecret": "Kubernetes",
     "spec.images.host": "Kubernetes",
@@ -1292,7 +1352,9 @@ _SPEC = _object(
         "controlTokenSecret": _object(
             "The Secret that holds the routers' control token, which the routes that change "
             "membership, trust or lifecycle require: at least 32 random bytes, as 64 hex digits "
-            "or 43 base64url characters. Name a new Secret to rotate the token.",
+            "or 43 base64url characters. Name a new Secret to rotate the token. Without it, "
+            f"the controller generates the Secret {ROUTER_TOKEN_SECRET['name']}, key "
+            f"{ROUTER_TOKEN_SECRET['key']}, which the fleet owns",
             {
                 "name": _string("The Secret's name", 253, pattern=_DNS_SUBDOMAIN),
                 "key": _string("The key in the Secret", 253, pattern=r"^[-._A-Za-z0-9]+$"),
@@ -1394,6 +1456,18 @@ _STATUS = _object(
         "stages": _object(
             "Each stage's instances",
             dict.fromkeys(STAGES, _STAGE_STATUS),
+        ),
+        "model": _object(
+            "The checkpoint discover pinned",
+            {
+                "treeSha256": _string(
+                    "The tree the first discover found on every engine node, for a fleet that "
+                    "sets no spec.engines.model.treeSha256. Every later discover of this fleet "
+                    "refuses another tree",
+                    64,
+                    pattern=_SHA256,
+                )
+            },
         ),
         "previousRuns": _array(
             "The fleet UIDs of the run directories an earlier fleet of this name left",
@@ -2008,6 +2082,9 @@ def spec_env(
     secret = _block(engines, "apiKeySecret")
     if secret:
         env[API_KEY_SECRET_ENV] = f"{secret.get('name', '')}/{secret.get('key', '')}"
+    _set(env, NODE_COUNT_ENV, engines, "nodeCount")
+    if "nodeSelector" in engines:
+        env[NODE_SELECTOR_ENV] = canonical(engines["nodeSelector"]).decode()
     for n, node in enumerate(engines.get("nodes") or [], start=1):
         role = f"engine-{n}"
         prefix = f"NARWHAL_NODE_{n}_"
@@ -2082,6 +2159,9 @@ def spec_env(
 # every NARWHAL_ variable it does not claim under `discovery`.
 VARIABLE_FACTS: tuple[tuple[str, str | None], ...] = (
     (NAMESPACE_ENV, "cluster"),
+    # The nodes access lists for discover to place the engines on.
+    (NODE_COUNT_ENV, "cluster"),
+    (NODE_SELECTOR_ENV, "cluster"),
     *((name, "model") for name in FETCH_VARIABLES),
     # Rotating the token changes no file, so its Secret is no input.
     (MODEL_TOKEN_SECRET_ENV, None),

@@ -22,8 +22,9 @@ A Job or pod that cannot run fails its stage at once: a container whose configur
 kubelet cannot build, a pod the kubelet refuses at admission, and an engine or router pod no
 node can schedule.
 
-The engine API key never reaches the runner. The fleet names the Secret that holds it, and the
-pods and Jobs that call the engines read it from there.
+The engine API key never reaches the runner. The fleet names the Secret that holds it, or the
+controller generates `fleet_resource.ENGINE_KEY_SECRET`, and the pods and Jobs that call the
+engines read it from there.
 
 The fleet holds no router until `router-start`, so the engines and Jobs run first. An engine
 pod's attestation sidecar waits for the check of its pod, which `engine-check` writes to the
@@ -102,17 +103,22 @@ from .deploy_graph import CACHE_CAPTURE, EDGE, ENGINE, GROUP, MODEL_FETCH, TRANS
 from .engine_launch import check_hardware, load_launches, profiling_limits
 from .fleet_resource import (
     CONTROL_TOKEN_SECRET_ENV,
+    ENGINE_KEY_SECRET,
     FABRIC_IMAGE_ENV,
     FLEET_UID_ENV,
     HAPROXY_ENV,
     HAPROXY_IMAGE_ENV,
     MODEL_TOKEN_SECRET_ENV,
+    NODE_COUNT_ENV,
+    NODE_SELECTOR_ENV,
+    ROUTER_TOKEN_SECRET,
     ROUTERS_ENV,
     VolumePolicy,
     check_model_volume,
     spec_env,
     variable_fact,
 )
+from .fleet_resource import MAX_ENGINES as MAX_NODE_COUNT
 from .graph import INPUT as INPUT_FACT
 from .hosts import HOST_CAUSE, SSH, Host, replace_private, write_private
 from .kubernetes_graph import KUBERNETES_GRAPH
@@ -382,6 +388,10 @@ ENGINES_STOPPED_FILE = "engines-stopped.json"
 # The topology discover derived, under its attempt's config directory: each variable the fleet
 # leaves to discover, such as an engine's node, GPU IDs, ports, interface and RDMA port.
 TOPOLOGY_ENV = "topology.env"
+# The checkpoint tree the first discover pinned for a fleet that sets no treeSha256, in the
+# run directory, and the source its topology gives the pinned value.
+TREE_PIN_FILE = "model-tree.json"
+PINNED_TREE = "the tree the first discover found on every engine node"
 
 
 class EnginesStopped(remote.StepFailed):
@@ -1379,7 +1389,12 @@ def settings_env(fleet: Mapping[str, Any], settings: Mapping[str, Any]) -> dict[
     sidecar that runs Narwhal code runs that image, so a fleet's editor never chooses the code
     that writes the state volume. `haproxyImage` and `hostImage`, the chart's images.haproxy
     and images.host, stand in for the fleet's spec.images.haproxy and spec.images.host when it
-    leaves them out; HAProxy falls back to this build's own pin.
+    leaves them out; HAProxy falls back to this build's own pin. `engineImages`, the chart's
+    engine image for each backend, stands in for spec.engines.image, and `controller_defaults`
+    names the Secrets the controller generates for a fleet that names none.
+
+    A fleet with `spec.release` takes every image it leaves out from that release's manifest
+    instead, which `release_images` checks against the pin and the images the chart runs.
     """
     policy = VolumePolicy.from_values(settings)
     picker = settings.get("pickerLeaseSafetyMargin")
@@ -1392,18 +1407,160 @@ def settings_env(fleet: Mapping[str, Any], settings: Mapping[str, Any]) -> dict[
     env[ENGINE_ACCOUNT] = str(settings["engineServiceAccount"])
     if settings.get("image"):
         env[SIDECAR_IMAGE_ENV] = str(settings["image"])
-    # The chart's images, stamped from the release manifest, for those the fleet leaves out.
-    env.setdefault(
-        HAPROXY_IMAGE_ENV, str(settings.get("haproxyImage") or release_manifest.HAPROXY_IMAGE)
-    )
-    if settings.get("hostImage"):
-        env.setdefault(FABRIC_IMAGE_ENV, str(settings["hostImage"]))
+    release = release_images(fleet, settings)
+    if release is not None:
+        # The pinned release's images, for those the fleet leaves out.
+        haproxy, host, engines = release
+        env.setdefault(HAPROXY_IMAGE_ENV, haproxy)
+        env.setdefault(FABRIC_IMAGE_ENV, host)
+        controller_defaults(env, engines)
+    else:
+        # The chart's images, stamped from its release manifest, for those the fleet leaves out.
+        env.setdefault(
+            HAPROXY_IMAGE_ENV, str(settings.get("haproxyImage") or release_manifest.HAPROXY_IMAGE)
+        )
+        if settings.get("hostImage"):
+            env.setdefault(FABRIC_IMAGE_ENV, str(settings["hostImage"]))
+        controller_defaults(env, settings.get("engineImages") or {})
     if "sidecarUser" in settings:
         env[SIDECAR_USER] = str(settings["sidecarUser"])
     for name, variable in (("runAsUser", RUN_AS_USER), ("runAsGroup", RUN_AS_GROUP)):
         if name in settings:
             env[variable] = str(settings[name])
     return env
+
+
+# The chart's settings for the images it runs itself, by the manifest entry each must match.
+CHART_IMAGES = {
+    "image": (release_manifest.NARWHAL, "images.narwhal"),
+    "prometheusImage": ("prometheus", "monitoring.prometheus.image"),
+    "grafanaImage": ("grafana", "monitoring.grafana.image"),
+}
+
+
+def image_digest(reference: str) -> str:
+    """The sha256:<hex> digest a `<repository>@sha256:<hex>` reference pins."""
+    return reference.rpartition("@")[2]
+
+
+def release_images(
+    fleet: Mapping[str, Any], settings: Mapping[str, Any]
+) -> tuple[str, str, dict[str, str]] | None:
+    """The HAProxy, narwhal-host and per-backend engine images of the release the fleet's
+    `spec.release` pins, or None for a fleet that pins none.
+
+    The manifest is the chart's `releaseManifest`, which must hash to the pin. The chart's own
+    pods, the controller's image that every router, Job and sidecar also runs, and the chart's
+    Prometheus and Grafana, must be the manifest's images by digest, since the controller cannot
+    run them from another release. Raises `ValueError` naming the problem."""
+    if release_manifest.pin(fleet) is None:
+        return None
+    data = settings.get("releaseManifest") or ""
+    if not data:
+        version = release_manifest.pin(fleet)[0]  # type: ignore[index]
+        raise ValueError(
+            f"spec.release pins release {version}, and the narwhal chart carries no release "
+            "manifest; install it with --set-file releaseManifest=narwhal-release-manifest.json, "
+            "the manifest whose SHA-256 is spec.release.manifestSha256"
+        )
+    try:
+        manifest = release_manifest.resolve(fleet, fetcher=lambda version: str(data).encode())
+    except release_manifest.ManifestError as error:
+        raise ValueError(f"spec.release: {error}") from None
+    assert manifest is not None
+    for name, (entry, value) in CHART_IMAGES.items():
+        found = settings.get(name)
+        wanted = manifest.images[entry].digest
+        if found and image_digest(str(found)) != wanted:
+            raise ValueError(
+                f"spec.release: release {manifest.version} names the {entry} image {wanted}, "
+                f"but the narwhal chart's {value} is {found}; install the chart with the "
+                "release's images, or a copy of each at the same digest"
+            )
+    engines = {backend: image.reference for backend, image in manifest.engines.items()}
+    return manifest.reference("haproxy"), manifest.reference(release_manifest.HOST), engines
+
+
+def secret_reference(secret: Mapping[str, str]) -> str:
+    return f"{secret['name']}/{secret['key']}"
+
+
+# The Secret references the controller generates, by the variable that names each.
+GENERATED = {
+    CONTROL_TOKEN_SECRET_ENV: secret_reference(ROUTER_TOKEN_SECRET),
+    API_KEY_SECRET_ENV: secret_reference(ENGINE_KEY_SECRET),
+}
+
+
+def engine_backend_name(env: Mapping[str, str]) -> str:
+    """The engines' backend: the launch entry NARWHAL_ENGINE_BACKEND, else the default."""
+    return env.get("NARWHAL_ENGINE_BACKEND") or engine_backend().name
+
+
+def controller_defaults(env: dict[str, str], engine_images: Mapping[str, Any]) -> None:
+    """Fill in what the controller gives a fleet that leaves it out: the Secrets it generates
+    for the control token and the engine API key, and the engine image `engine_images` names
+    for the engines' backend."""
+    for name, reference in GENERATED.items():
+        env.setdefault(name, reference)
+    image = engine_images.get(engine_backend_name(env))
+    if not env.get("NARWHAL_ENGINE_IMAGE") and isinstance(image, str) and image:
+        env["NARWHAL_ENGINE_IMAGE"] = image
+
+
+def generated_secrets(env: Mapping[str, str]) -> list[dict[str, str]]:
+    """The Secrets the controller generates for this fleet: each one it names by default."""
+    return [
+        secret
+        for name, secret in (
+            (CONTROL_TOKEN_SECRET_ENV, ROUTER_TOKEN_SECRET),
+            (API_KEY_SECRET_ENV, ENGINE_KEY_SECRET),
+        )
+        if env.get(name) == GENERATED[name]
+    ]
+
+
+# A node label's key, [<DNS subdomain>/]<name>, and its value.
+_LABEL_NAME = r"[A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?"
+LABEL_KEY = re.compile(rf"([a-z0-9]([-a-z0-9.]{{0,251}}[a-z0-9])?/)?{_LABEL_NAME}")
+LABEL_VALUE = re.compile(rf"({_LABEL_NAME})?")
+
+
+def node_choice(env: Mapping[str, str]) -> tuple[int | None, dict[str, str]]:
+    """The fleet's nodeCount and nodeSelector, or None and {} for every Ready, schedulable GPU
+    node. Raises `ValueError` naming the field that does not fit."""
+    count = env.get(NODE_COUNT_ENV)
+    if count is not None and (not count.isdecimal() or not 1 <= int(count) <= MAX_NODE_COUNT):
+        raise ValueError(f"spec.engines.nodeCount must lie from 1 to {MAX_NODE_COUNT}")
+    selector = _object(env, NODE_SELECTOR_ENV)
+    bad = [
+        key
+        for key, value in selector.items()
+        if not LABEL_KEY.fullmatch(key) or not isinstance(value, str)
+        or not LABEL_VALUE.fullmatch(value)
+    ]  # fmt: skip
+    if bad:
+        raise ValueError(
+            f"spec.engines.nodeSelector: {', '.join(sorted(bad))} is not a node label key and value"
+        )
+    return (int(count) if count is not None else None), dict(selector)
+
+
+def selected_nodes(
+    listed: Sequence[Mapping[str, Any]], selector: Mapping[str, str]
+) -> tuple[list[Mapping[str, Any]], list[str]]:
+    """The cluster's `listed` nodes that carry every label of `selector`, and a line for each
+    node it leaves out."""
+    if not selector:
+        return list(listed), []
+    kept, skipped = [], []
+    for node in listed:
+        labels = (node.get("metadata") or {}).get("labels") or {}
+        if all(labels.get(key) == value for key, value in selector.items()):
+            kept.append(node)
+        else:
+            skipped.append(f"node {node['metadata']['name']} does not match nodeSelector")
+    return kept, skipped
 
 
 def _check_model_volume(env: Mapping[str, str], policy: VolumePolicy) -> None:
@@ -1557,6 +1714,16 @@ def inputs(env: Mapping[str, str], *, policy: VolumePolicy | None = None) -> dic
     # The engines the fleet places itself; without any, discover derives them from the nodes,
     # and these checks run on the first engine's fleet-wide values.
     nodes = engine_nodes(env)
+    try:
+        count, selector = node_choice(env)
+    except ValueError as error:
+        problems.append(str(error))
+    else:
+        if nodes and (count is not None or selector):
+            problems.append(
+                "spec.engines.nodes places every engine itself; leave out nodeCount and "
+                "nodeSelector"
+            )
     if len(nodes) == 1:
         problems.append("set NARWHAL_NODE_<n>_KUBERNETES_NODE for each engine, at least two")
     if [_node(role) for role in nodes] != list(range(1, len(nodes) + 1)):
@@ -1565,12 +1732,20 @@ def inputs(env: Mapping[str, str], *, policy: VolumePolicy | None = None) -> dic
         n = _node(role)
         if node and not DNS_NAME.fullmatch(node):
             problems.append(f"NARWHAL_NODE_{n}_KUBERNETES_NODE must name a Kubernetes node")
+        # Without a digest, the first discover pins the tree it finds.
         try:
-            discovery.expected_tree(env, n)
+            if discovery.value(env, n, "MODEL_TREE_SHA256"):
+                discovery.expected_tree(env, n)
         except ValueError as error:
             problems.append(str(error))
         if not DIGEST.fullmatch(discovery.value(env, n, "ENGINE_IMAGE")):
-            problems.append(f"{role}: pin NARWHAL_ENGINE_IMAGE to an image by registry digest")
+            problems.append(
+                f"{role}: set spec.engines.image to an image by registry digest; neither the "
+                "release spec.release pins nor the narwhal chart names an engine image for "
+                f"the backend {engine_backend_name(env)}"
+                if not discovery.value(env, n, "ENGINE_IMAGE")
+                else f"{role}: pin NARWHAL_ENGINE_IMAGE to an image by registry digest"
+            )
         problems.extend(
             f"{role}: set NARWHAL_NODE_{n}_{field}"
             for field in ("URL", "ATTESTATION_URL")
@@ -1603,9 +1778,16 @@ def inputs(env: Mapping[str, str], *, policy: VolumePolicy | None = None) -> dic
         problems.append(fleet_resource.fleet_terms(str(error)))
     if (
         fetched is not None
-        and len({discovery.value(env, _node(r), "MODEL_TREE_SHA256") for r in nodes}) > 1
+        and len(
+            {discovery.value(env, _node(r), "MODEL_TREE_SHA256") for r in nodes or {"engine-1": ""}}
+            - {""}
+        )
+        != 1
     ):
-        problems.append("the model stage stages one tree; set one treeSha256 for every engine")
+        problems.append(
+            "the model stage stages one tree and checks it against its digest; set one "
+            "treeSha256 for every engine"
+        )
     problems.extend(router_settings.problems(env))
     problems = placeholders.refuse(env, problems)
     if problems:
@@ -2836,7 +3018,8 @@ class KubernetesDeployment:
     def access(self, context: StageContext) -> None:
         """Check that the namespace holds the fleet this run deploys, and that each engine's
         node offers the engine pods' resources. Record the inventory `discover` derives the
-        topology from: the nodes the fleet names, else every Ready, schedulable GPU node."""
+        topology from: the nodes the fleet names, else the Ready, schedulable GPU nodes that
+        match `nodeSelector`, all of them or the first `nodeCount` by name."""
         cluster = self.cluster(context)
         problems = []
         found = cluster.get(FLEET, fleet_resource.NAME)
@@ -2874,13 +3057,33 @@ class KubernetesDeployment:
                 problems.append(f"node {name} of {role} offers no {rdma}")
         if not named:
             # The inventory discover derives the engines from: every Ready, schedulable node
-            # that offers the GPU resource.
+            # that offers the GPU resource and matches the selector, or the first of them.
+            count, selector = node_choice(self.env)
             listed = cluster.list(NODE)
+            matching, skipped = selected_nodes(listed, selector)
             try:
-                machines, skipped = topology.node_machines(listed, (), resource)
+                machines, unusable = topology.node_machines(matching, (), resource)
             except ValueError as error:
-                problems.append(str(error))
-                machines, skipped = [], []
+                problems.append(
+                    f"{error} that matches spec.engines.nodeSelector" if selector else str(error)
+                )
+                machines, unusable = [], []
+            skipped += unusable
+            if count is not None and machines and len(machines) < count:
+                one = len(machines) == 1
+                nodes_that = "node that offers" if one else "nodes that offer"
+                matches = f" and {'matches' if one else 'match'} spec.engines.nodeSelector"
+                problems.append(
+                    f"spec.engines.nodeCount is {count}, but the cluster has only "
+                    f"{len(machines)} Ready, schedulable {nodes_that} {resource}"
+                    + (matches if selector else "")
+                    + f": {', '.join(machine.name for machine in machines)}"
+                )
+            elif count is not None:
+                skipped += [
+                    f"node {m.name} is beyond spec.engines.nodeCount" for m in machines[count:]
+                ]
+                machines = machines[:count]
             by_name = {str(node["metadata"]["name"]): node for node in listed}
             for machine in machines:
                 allocatable = (by_name[machine.name].get("status") or {}).get("allocatable") or {}
@@ -3213,6 +3416,25 @@ class KubernetesDeployment:
             if node not in probed and topology.NODE_PROBE_DONE in output.splitlines():
                 probed[node] = topology.node_observation(output)
         derived, transport = self._derive(machines, engines, probed)
+        # The engines whose tree the fleet leaves to discover, and the tree pinned for them.
+        unpinned = [
+            r for r in roles if not discovery.value(self.env, _node(r), "MODEL_TREE_SHA256")
+        ]
+        if unpinned:
+            trees = {
+                role: str(
+                    gate_json(
+                        results[role][0],
+                        results[role][0].files["checkpoint.json"],
+                        "checkpoint.json",
+                        self.node(role),
+                    ).get("model_tree_sha256", "")
+                )
+                for role in unpinned
+            }
+            tree = self.pin_tree(trees)
+            for role in unpinned:
+                derived.put(self.env, _node(role), "MODEL_TREE_SHA256", tree, PINNED_TREE)
         self._topology = dict(derived.values)
         self.announce(f"discover: {why}; {transport}")
         env = self.topology_env()
@@ -3283,7 +3505,13 @@ class KubernetesDeployment:
                     f"{role} checkpoint",
                     1,
                     f"checkpoint tree digest {checkpoint['model_tree_sha256']} differs from "
-                    "NARWHAL_MODEL_TREE_SHA256",
+                    + (
+                        f"{discovery.expected_tree(env, _node(role))}, the tree the first "
+                        "discover pinned in status.model.treeSha256; set "
+                        "spec.engines.model.treeSha256 to accept another tree"
+                        if role in unpinned
+                        else "NARWHAL_MODEL_TREE_SHA256"
+                    ),
                     inspected.log,
                 )
             observations[role] = observed
@@ -3293,6 +3521,37 @@ class KubernetesDeployment:
         self._write_records(context, observations)
         write_environment(context.directory / "config" / TOPOLOGY_ENV, derived.values)
         return Outcome({"topology": derived.product()})
+
+    def pinned_tree(self) -> str | None:
+        """The tree the first discover of this run directory pinned, or None before it."""
+        try:
+            found = _json(self.directory / TREE_PIN_FILE)
+        except FileNotFoundError:
+            return None
+        tree = found.get("tree_sha256") if isinstance(found, dict) else None
+        if not isinstance(tree, str) or not HEX64.fullmatch(tree):
+            raise ValueError(f"{self.directory / TREE_PIN_FILE} holds no tree digest")
+        return tree
+
+    def pin_tree(self, trees: Mapping[str, str]) -> str:
+        """The tree the engines of `trees`, each engine's checkpoint tree digest, must hold:
+        the one pinned already, else the one they all hold, which this pins. Trust on first
+        use: the run directory keeps the pin, so a later discover of the fleet refuses a tree
+        that changed. Raises `ValueError` when the engines hold different trees."""
+        pinned = self.pinned_tree()
+        if pinned is not None:
+            return pinned
+        found = set(trees.values())
+        if len(found) != 1 or not HEX64.fullmatch(next(iter(found))):
+            listed = "; ".join(f"{role} {tree}" for role, tree in sorted(trees.items()))
+            raise ValueError(
+                "the engine nodes hold different checkpoint trees, so discover pins none: "
+                f"{listed}; stage one tree on every node, or set spec.engines.model.treeSha256"
+            )
+        tree = found.pop()
+        _private(self.directory / TREE_PIN_FILE, {"tree_sha256": tree, "at": self.clock()})
+        self.announce(f"discover: pinned the checkpoint tree {tree}")
+        return tree
 
     def _discovery_jobs(
         self,

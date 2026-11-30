@@ -598,6 +598,20 @@ def check_document(document: Mapping[str, Any], *, target: str) -> list[str]:
             "set spec.release to the release whose manifest pins the images: SSH hosts run "
             "every step from its narwhal-host image"
         )
+    engines = spec.get("engines") if isinstance(spec, dict) else None
+    if target == "ssh" and isinstance(engines, dict):
+        # Kubernetes defaults the image to the chart's and pins the tree at discover.
+        model = engines.get("model")
+        if "image" not in engines:
+            problems.append("set spec.engines.image")
+        if isinstance(model, dict) and "treeSha256" not in model:
+            problems.append("set spec.engines.model.treeSha256")
+        problems.extend(
+            f"spec.engines.{name} chooses Kubernetes nodes; on SSH hosts spec.ssh.hosts lists "
+            "the engine hosts"
+            for name in ("nodeCount", "nodeSelector")
+            if name in engines
+        )
     if target == "ssh" and isinstance(spec, dict) and "reuseFrom" in spec:
         # A fleet UID names a controller's run directory; SSH hosts have none to name.
         problems.append(

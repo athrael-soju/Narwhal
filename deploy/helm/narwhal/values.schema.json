@@ -29,6 +29,11 @@
         "haproxy"
       ]
     },
+    "releaseManifest": {
+      "type": "string",
+      "maxLength": 1048576,
+      "description": "The release manifest a fleet's spec.release pins, as --set-file reads it"
+    },
     "controller": {
       "type": "object",
       "additionalProperties": false,

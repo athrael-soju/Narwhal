@@ -67,12 +67,12 @@ RUN_STAGES = DEPLOY_GRAPH.order()[: DEPLOY_GRAPH.order().index(stage_run.TRIAL_S
 TARGETS: dict[str, Any] = {"ssh": stage_run}
 
 DESCRIPTIONS = {
-    "init": "Inspect the SSH hosts read-only, or read the cluster's nodes, and the model's "
-    "config.json with --model, and write a commented NarwhalFleet with every value they give and "
-    "a CHANGE-ME placeholder for each value they do not, ready for plan once each is set, with a "
-    "generated router token, and engine key with --engine-key, in a secrets file beside it. With "
-    "--target local, write a NarwhalFleet that names a dev template into the run directory and "
-    "download the engine build, model and tokenizer files the template pins.",
+    "init": "Inspect the SSH hosts read-only, and the model's config.json with --model, and "
+    "write a commented NarwhalFleet with every value they give and a CHANGE-ME placeholder for "
+    "each value they do not, ready for plan once each is set, with a generated router token, and "
+    "engine key with --engine-key, in a secrets file beside it. With --target local, write a "
+    "NarwhalFleet that names a dev template into the run directory and download the engine "
+    "build, model and tokenizer files the template pins. A Kubernetes fleet needs no init.",
     "plan": "Check every deployment input and each host's systemd user manager, then print "
     "each stage up to the monitoring stack, or the capacity trial with --trial, and whether run "
     "would run or skip it, and why.",
@@ -409,16 +409,16 @@ def add_commands(commands: Any) -> None:
 def _init_options(action: argparse.ArgumentParser) -> None:
     action.add_argument(
         "--target",
-        choices=("ssh", "kubernetes", "local"),
+        choices=("ssh", "local"),
         required=True,
-        help="where the fleet runs: SSH hosts, which init inspects read-only, a Kubernetes "
-        "cluster, whose Node objects it reads, or this workstation",
+        help="where the fleet runs: SSH hosts, which init inspects read-only, or this "
+        "workstation. A Kubernetes fleet needs no init",
     )
     action.add_argument(
         "--out",
         type=Path,
         help="the NarwhalFleet file to write; init also writes FILE's -secrets file beside it, "
-        "and refuses to overwrite either (required with --target ssh or kubernetes)",
+        "and refuses to overwrite either (required with --target ssh)",
     )
     action.add_argument(
         "--run",
@@ -458,8 +458,7 @@ def _init_options(action: argparse.ArgumentParser) -> None:
         default=[],
         metavar="HOST[,HOST...]",
         help="with --target ssh, each engine host's SSH destination, such as deploy@host-a; "
-        "with --target kubernetes, the nodes to run engines on (default: every Ready, "
-        "schedulable node with a GPU resource); repeatable",
+        "repeatable",
     )
     action.add_argument(
         "--known-hosts",
@@ -476,9 +475,9 @@ def _init_options(action: argparse.ArgumentParser) -> None:
     action.add_argument(
         "--model",
         metavar="PATH",
-        help="the model directory, or its config.json, on the workstation, or with --target "
-        "ssh on the engine hosts; init reads the context length from it and names the served "
-        "model after the directory. With --target local, the GGUF file or checkpoint directory "
+        help="the model directory, or its config.json, on the workstation or on the engine "
+        "hosts; init reads the context length from it and names the served model after the "
+        "directory. With --target local, the GGUF file or checkpoint directory "
         "matching the template's checksums, written as spec.local.model",
     )
     action.add_argument(
@@ -491,12 +490,6 @@ def _init_options(action: argparse.ArgumentParser) -> None:
         metavar="NAME",
         help="the engine backend, which init writes as the launch entry "
         "NARWHAL_ENGINE_BACKEND (default: the launch policy's own)",
-    )
-    action.add_argument(
-        "--namespace",
-        metavar="NAME",
-        help=f"the namespace the fleet runs in, which the file's metadata.namespace and its "
-        f"Secrets name (default: a {deploy_init.PLACEHOLDER} placeholder to set)",
     )
     action.add_argument(
         "--transport",
@@ -523,42 +516,24 @@ def _init(args: argparse.Namespace, env: dict[str, str]) -> int:
     if args.out is None:
         _invalid(["--out: name the NarwhalFleet file to write"])
         return 2
-    if args.target == "ssh":
-        refused = []
-        if args.namespace:
-            refused.append("--namespace applies to --target kubernetes only")
-        if not args.hosts:
-            refused.append("--hosts: name each engine host's SSH destination")
-        if not args.known_hosts:
-            refused.append("--known-hosts: name the known-hosts file that holds each host's key")
-        if refused:
-            _invalid(refused)
-            return 2
-        written = deploy_init.ssh_init(
-            args.out,
-            args.hosts,
-            args.model,
-            known_hosts=args.known_hosts,
-            jump=args.jump,
-            engine_key=args.engine_key,
-            backend=args.backend or "",
-            transport=args.transport,
-        )
-    else:
-        if args.known_hosts or args.jump:
-            _invalid(["--known-hosts and --jump apply to --target ssh only"])
-            return 2
-        # init reads no fleet file; the backend it derives for comes from --backend.
-        init_env = {**env, **({"NARWHAL_ENGINE_BACKEND": args.backend} if args.backend else {})}
-        written = deploy_init.kubernetes_init(
-            init_env,
-            args.out,
-            args.hosts,
-            args.model,
-            engine_key=args.engine_key,
-            namespace=args.namespace,
-            transport=args.transport,
-        )
+    refused = []
+    if not args.hosts:
+        refused.append("--hosts: name each engine host's SSH destination")
+    if not args.known_hosts:
+        refused.append("--known-hosts: name the known-hosts file that holds each host's key")
+    if refused:
+        _invalid(refused)
+        return 2
+    written = deploy_init.ssh_init(
+        args.out,
+        args.hosts,
+        args.model,
+        known_hosts=args.known_hosts,
+        jump=args.jump,
+        engine_key=args.engine_key,
+        backend=args.backend or "",
+        transport=args.transport,
+    )
     results.add_artifact("fleet", written.out)
     results.add_artifact("secrets", written.secrets)
     results.set_data(written.data())
@@ -572,8 +547,7 @@ def _init(args: argparse.Namespace, env: dict[str, str]) -> int:
     print(f"Set these {len(todo)} {deploy_init.PLACEHOLDER} placeholders; plan refuses each:")
     for value in todo:
         print(f"  {value.name}: {value.source}")
-    kind = "Secrets" if written.target == "kubernetes" else "secrets"
-    print(f"Wrote the {kind} {', '.join(written.secret_names)} to {written.secrets}, at mode 0600")
+    print(f"Wrote the secrets {', '.join(written.secret_names)} to {written.secrets}, at mode 0600")
     print("Then:")
     for step in written.next_steps:
         print(f"  {step}")
@@ -1199,7 +1173,6 @@ def _local_init(args: argparse.Namespace, directory: Path) -> int:
             "jump",
             "engine_key",
             "backend",
-            "namespace",
             "transport",
         )
         if getattr(args, option)

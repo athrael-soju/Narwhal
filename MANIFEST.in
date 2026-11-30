@@ -35,6 +35,7 @@ include deploy/helm/narwhal/templates/monitoring.yaml
 include deploy/helm/narwhal/templates/gateway.yaml
 include deploy/helm/narwhal/templates/network-policy.yaml
 include deploy/helm/narwhal/templates/router-access.yaml
+include deploy/helm/narwhal/templates/secret-access.yaml
 include deploy/helm/narwhal/templates/storage.yaml
 include deploy/layouts/kubernetes-one-node/fleet.yaml
 include deploy/layouts/kubernetes-two-nodes/fleet.yaml

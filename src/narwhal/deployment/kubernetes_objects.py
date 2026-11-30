@@ -4,6 +4,8 @@ Each builder returns complete objects for server-side apply: the engines' Statef
 and hook ConfigMaps, a gate Job and its inputs ConfigMap, HAProxy, and the router pair's
 StatefulSet and Service. They carry the pod specs the chart's templates rendered before the
 controller took them over. The routers' ServiceAccount and its Lease Role stay in the chart.
+`generated_secret` builds the one object the controller creates instead of applying: a Secret
+it generates for a fleet that names none.
 
 Every object names the fleet as its controlling owner, so deleting the fleet leaves its removal
 to the garbage collector. The owner reference sets no `blockOwnerDeletion`: nothing waits on a
@@ -329,6 +331,30 @@ def controlled(owner: Owner, document: Mapping[str, Any]) -> bool:
 def _finished(document: dict[str, Any]) -> dict[str, Any]:
     check_metadata(document)
     return document
+
+
+# The Secrets the controller generates.
+
+# The component label of a Secret the controller generated.
+CREDENTIAL = "credential"
+
+
+def generated_secret(owner: Owner, name: str, key: str, value: str) -> dict[str, Any]:
+    """An Opaque Secret that holds `value` under `key`, owned by the fleet, which the
+    controller creates once and never changes."""
+    _name(name, "the Secret's name")
+    if not re.fullmatch(r"[-._A-Za-z0-9]+", key):
+        raise ValueError(f"{key!r} is not a Secret key")
+    return _finished(
+        {
+            "apiVersion": "v1",
+            "kind": "Secret",
+            "metadata": metadata(owner, name, CREDENTIAL),
+            "type": "Opaque",
+            "immutable": True,
+            "data": {key: base64.b64encode(value.encode()).decode()},
+        }
+    )
 
 
 # Fleet settings.

@@ -1,5 +1,5 @@
 ---
-description: Deploy a first Narwhal fleet on two or more Kubernetes GPU nodes that send KV over RDMA, starting from narwhal deploy init.
+description: Deploy a first Narwhal fleet on two or more Kubernetes GPU nodes that send KV over RDMA, from the reference layout.
 ---
 
 # Two or more Kubernetes nodes
@@ -8,44 +8,38 @@ This page deploys engine pods on two or more GPU nodes, sending KV between nodes
 
 The cluster admin provides the nodes, with a GPU device plugin and an RDMA device plugin on each, a default StorageClass that offers ReadWriteMany, a PersistentVolumeClaim for the checkpoint, a network plugin that enforces NetworkPolicy and the images, each pinned by digest. On each node the RDMA resource must hold only the HCA the engines send KV through, and the engine pods and the fabric Jobs must be able to hold it at once: [An RDMA resource from the generic device plugin](../Kubernetes.md#an-rdma-resource-from-the-generic-device-plugin) gives a plugin configuration that does this, and [Cluster requirements](../Kubernetes.md#cluster-requirements) the rest.
 
-With two engines on a node, as `init` writes for nodes with two GPUs or more, each node also needs readable HCA port counters: `cat /sys/class/infiniband/<hca>/ports/<port>/counters/port_xmit_data` must print a number on the node. Those engines reach each other only through the HCA, and preflight reads the counter to check that their KV crossed it. A node that runs as a container on a shared kernel lists its HCAs without counters. `discover` refuses such a fleet and names the port, so on those nodes [send KV over `ucx_tcp`](#sending-kv-over-ucx_tcp), or [run one engine on each node](#running-one-engine-on-each-node). The workstation needs `kubectl`, `helm`, cosign v3 and the `narwhal-inference` package:
+With two engines on a node, as `discover` derives for nodes with two GPUs or more, each node also needs readable HCA port counters: `cat /sys/class/infiniband/<hca>/ports/<port>/counters/port_xmit_data` must print a number on the node. Those engines reach each other only through the HCA, and preflight reads the counter to check that their KV crossed it. A node that runs as a container on a shared kernel lists its HCAs without counters. `discover` refuses such a fleet and names the port, so on those nodes [send KV over `ucx_tcp`](#sending-kv-over-ucx_tcp), or [run one engine on each node](#running-one-engine-on-each-node). The workstation needs `kubectl`, `helm`, cosign v3 and the `narwhal-inference` package:
 
 ```bash
 python3 -m venv .venv && . .venv/bin/activate
 python -m pip install 'narwhal-inference==<version>'
 ```
 
-## Writing the fleet with init
+## Writing the fleet
 
-This page assumes a fresh checkout: after [One Kubernetes node](Kubernetes-One-Node.md), delete that fleet and its namespace first, as [Stopping and deleting the fleet](Kubernetes-One-Node.md#stopping-and-deleting-the-fleet) shows, then give `init` another `--out`, such as `config/helm/fleet-two-nodes.yaml`, and the later commands that file and its `-secrets` file and another `--run`, such as `runs/deploy/two-nodes`, since `init` never overwrites a file and the run directory holds the first fleet's record.
+This page assumes a fresh namespace: after [One Kubernetes node](Kubernetes-One-Node.md), delete that fleet and its namespace first, as [Stopping and deleting the fleet](Kubernetes-One-Node.md#stopping-and-deleting-the-fleet) shows, and give the later commands another `--run`, such as `runs/deploy/two-nodes`, since the run directory holds the first fleet's record.
 
-Copy the model's `config.json` to the workstation, or point `--model` at a directory that holds it, then run `init`. To have the `model` stage fetch the checkpoint into the claim instead of staging it by hand, give `--model` its source, `hf://<owner>/<name>` or `s3://<bucket>/<prefix>`; `init` then writes `spec.engines.model.fetch` and reads no configuration, so give `plan` a local copy of `config.json`.
+A Kubernetes fleet needs no `init`. Start from the reference layout [`deploy/layouts/kubernetes-two-nodes`](https://github.com/athrael-soju/Narwhal/tree/main/deploy/layouts/kubernetes-two-nodes): its `fleet.yaml` holds only the inputs the controller cannot default or derive, each `CHANGE-ME` under a `Set:` comment. Copy the fleet to `config/helm/fleet.yaml`:
 
 ```bash
 mkdir -p config/helm
-narwhal deploy init --target kubernetes --model models/<model> --engine-key \
-  --namespace narwhal --out config/helm/fleet.yaml
+curl -fsSL -o config/helm/fleet.yaml \
+  https://raw.githubusercontent.com/athrael-soju/Narwhal/main/deploy/layouts/kubernetes-two-nodes/fleet.yaml
 ```
 
-`init` reads the cluster's Node objects with `kubectl get nodes`, and changes nothing in the cluster. It takes every Ready, schedulable node that offers a GPU resource, or the nodes `--hosts` names, and writes no engine topology: `discover` derives it on every run, as [Engine topology](../../configuration/04-Deployment-Inputs.md#engine-topology) describes. Each node runs the fewest engines that keep two through the loss of any one node, where every node has a GPU for each, and `init` prints the topology and whether it survives a node loss. The routers need one prefill and one decode engine, so the fleet serves while two engines remain, as [Node loss](../Kubernetes.md#node-loss) describes.
+`discover` derives the engines from every Ready, schedulable node that offers the GPU resource, as [Engine topology](../../configuration/04-Deployment-Inputs.md#engine-topology) describes. `engines.nodeCount` takes the first nodes by name instead, and `engines.nodeSelector` only the nodes that carry its labels. Each node runs the fewest engines that keep two through the loss of any one node, where every node has a GPU for each: on two nodes with two GPUs each, four engines, two on each node. The routers need one prefill and one decode engine, so the fleet serves while two engines remain, as [Node loss](../Kubernetes.md#node-loss) describes. `discover` derives `ucx_rdma` from the interface probes when every node has an ACTIVE HCA port, with each engine's HCA port, verbs device, GID index, RoCE mode and fabric interface.
 
-`init` sets `engines.resources.rdma` to the RDMA resource every node offers, the context to the model's or 16,384 tokens, whichever is shorter, and the calibration lengths to fit it, `[256, 8192, 16382]` at 16,384. `discover` derives `ucx_rdma` from the interface probes when every node has an ACTIVE HCA port, with each engine's HCA port, verbs device, GID index, RoCE mode and fabric interface. `init` prints each value with its source, and each placeholder it left.
-
-`init` also writes `config/helm/fleet-secrets.yaml` at mode 0600: a Secret `router-token-v1` with a new control token and, with `--engine-key`, a Secret `engine-key-v1` with a new engine API key, which the fleet names. It prints neither. Without `--engine-key` the engines run without an API key.
-
-To read the whole file before you run `init`, or to write it by hand, start from the reference layout [`deploy/layouts/kubernetes-two-nodes`](https://github.com/athrael-soju/Narwhal/tree/main/deploy/layouts/kubernetes-two-nodes). Its `fleet.yaml` is the file `init --engine-key` writes for two nodes with two GPUs and an RDMA resource each, on which `discover` derives four engines, two on each node, so the fleet serves through the loss of either. Each value that names your site, such as the nodes' names, their GPU and RDMA resources and the namespace, is left as `CHANGE-ME`. Copy the fleet to `config/helm/fleet.yaml`, and create the Secrets it names yourself: `router-token-v1` with key `token` and `engine-key-v1` with key `key`, each holding 32 random bytes in hex.
+The first `discover` reads the checkpoint's tree digest on every node, refuses nodes that hold different trees, and pins the one they share: `status.model.treeSha256` reports it, and every later `discover` of the fleet refuses another tree. The controller generates the routers' control token and the engine API key in the Secrets `narwhal-router-token` and `narwhal-engine-key`, which the fleet owns, as on [one node](Kubernetes-One-Node.md#writing-the-fleet).
 
 ### Sending KV over ucx_tcp
 
-Add `--transport ucx_tcp` to send KV over TCP instead. `init` then writes the `NARWHAL_TRANSFER_TRANSPORT` entry and no RDMA resource, and caps the context at 8,192 tokens with calibration lengths `[256, 4096, 8190]`, as on [one node](Kubernetes-One-Node.md). To change a file `init` already wrote for RDMA, add the `NARWHAL_TRANSFER_TRANSPORT` entry `ucx_tcp` and delete `engines.resources.rdma`; then run `plan --model` and follow its calibration advice.
-
-That file keeps the context at 16,384 tokens and the calibration lengths at `[256, 8192, 16382]`. Over TCP the first token of a long prompt waits for its KV, so run `plan --model` before you apply it. With a small model, two GPUs for each engine and a 2 s TTFT target, `plan` printed:
+To send KV over TCP instead, add the `spec.engines.launch` entry `NARWHAL_TRANSFER_TRANSPORT` with the value `ucx_tcp`, and delete `engines.resources.rdma`. Over TCP the first token of a long prompt waits for its KV, so run `plan --model` before you apply the fleet and follow its calibration advice. With a small model, two GPUs for each engine, a 2 s TTFT target, the `NARWHAL_CONTEXT_LENGTH` entry at 16,384 tokens and calibration lengths `[256, 8192, 16382]`, `plan` printed:
 
 ```text
 Note: the first-token budget estimate first-token deadline 1.564s + prefill of 16382 tokens 0.196s + router overhead 0.050s = 1.810s fits slo.ttft_s 2.000s
 ```
 
-Preflight measured 1.682 s on that fleet. At the 8,190 tokens `--transport ucx_tcp` writes, `plan` estimated 1.377 s.
+Preflight measured 1.682 s on that fleet. With the context at 8,192 tokens and calibration lengths `[256, 4096, 8190]`, `plan` estimated 1.377 s.
 
 ### Running one engine on each node
 
@@ -53,25 +47,26 @@ Place the engines yourself with `spec.engines.nodes`, one entry naming each node
 
 ## Setting the placeholders
 
-Each value `init` could not derive holds `CHANGE-ME`, with a `Set:` comment above it. The fabric interface, HCA port, GID index and RoCE mode are no placeholders: `discover` derives them, and a wrong one is overridden with `engines.nodes[].fabricInterface` and `rdma`, or the `NARWHAL_NODE_<n>_TRANSFER_NET_DEVICES` and `NARWHAL_NODE_<n>_TRANSFER_DEVICES` entries of `engines.launch`, as [Fabric qualification inputs](../../configuration/04-Deployment-Inputs.md#fabric-qualification-inputs) shows how to read from sysfs on the node:
+Each value the controller cannot default holds `CHANGE-ME`, with a `Set:` comment above it. The fabric interface, HCA port, GID index and RoCE mode are no placeholders: `discover` derives them, and a wrong one is overridden with `engines.nodes[].fabricInterface` and `rdma`, or the `NARWHAL_NODE_<n>_TRANSFER_NET_DEVICES` and `NARWHAL_NODE_<n>_TRANSFER_DEVICES` entries of `engines.launch`, as [Fabric qualification inputs](../../configuration/04-Deployment-Inputs.md#fabric-qualification-inputs) shows how to read from sysfs on the node:
 
+- `metadata.namespace`: the namespace the fleet runs in, `narwhal` below.
 - `engines.image`: the engine image by registry digest. HAProxy and the fabric Jobs run the images the released chart names, unless `images.haproxy` or `images.host` names another.
-- `engines.model.treeSha256`: the checkpoint's digest, which the `model` stage also checks a fetched tree against, computed on a node that sees it, as [Staging and identifying the checkpoint](../01-Discover.md#staging-and-identifying-the-checkpoint) shows for a host.
-- With a fetched model, `engines.model.fetch.revision`, the full commit hash of a `hf://` source. A private or gated source also needs `engines.model.fetch.tokenSecret`, a Secret that holds its token, as [Fetching the checkpoint into the model volume](../Kubernetes.md#fetching-the-checkpoint-into-the-model-volume) describes, and the claim must be writable by the controller's user, `controller.runAsUser`.
+- `engines.model.name`: the served model name.
+- `engines.resources.gpu`: the extended resource the nodes' GPU device plugin offers, such as `nvidia.com/gpu`.
+- To have the `model` stage fetch the checkpoint, add `engines.model.fetch` and `engines.model.treeSha256`, as [One Kubernetes node](Kubernetes-One-Node.md#setting-the-placeholders) describes. A private or gated source also needs `engines.model.fetch.tokenSecret`, a Secret that holds its token, as [Fetching the checkpoint into the model volume](../Kubernetes.md#fetching-the-checkpoint-into-the-model-volume) describes, and the claim must be writable by the controller's user, `controller.runAsUser`.
 - `engines.modelVolume.persistentVolumeClaim.claimName`: the claim that serves the checkpoint.
-- `engines.resources.rdma`, when the nodes offer no RDMA resource, or different ones.
+- `engines.resources.rdma`: the RDMA resource every node offers, which must hold only the HCA the engines send KV through.
 - `slo.ttftS` and `slo.tpotS`: the SLO targets, as [Setting production SLOs](../../measure/02-Targets-and-Freeze.md#setting-production-slos) describes.
 
 On nodes whose default container runtime exposes no GPUs, also set `engines.resources.runtimeClassName` to the GPU RuntimeClass.
 
 ## Installing the chart
 
-The released chart installs with no values file. It names every image by digest from its [release manifest](../Kubernetes.md#the-release-manifest): the Narwhal image, which the controller, the routers, the gate Jobs and the sidecars run, the narwhal-host image, HAProxy, Prometheus and Grafana. It takes the state volume from the cluster's default StorageClass, runs Prometheus and Grafana, and has the controller generate Grafana's admin login. Check the images' and the chart's signatures first, as [Verifying a release](../Kubernetes.md#verifying-a-release) shows. A cluster that cannot reach `ghcr.io` runs [images you build yourself](../Kubernetes.md#building-the-image-yourself). Create the namespace and the Secrets, then install the chart:
+The released chart installs with no values file. It names every image by digest from its [release manifest](../Kubernetes.md#the-release-manifest): the Narwhal image, which the controller, the routers, the gate Jobs and the sidecars run, the narwhal-host image, HAProxy, Prometheus and Grafana. It takes the state volume from the cluster's default StorageClass, runs Prometheus and Grafana, and has the controller generate Grafana's admin login. Check the images' and the chart's signatures first, as [Verifying a release](../Kubernetes.md#verifying-a-release) shows. A cluster that cannot reach `ghcr.io` runs [images you build yourself](../Kubernetes.md#building-the-image-yourself). Create the namespace, then install the chart:
 
 ```bash
 kubectl create namespace narwhal
 kubectl label namespace narwhal pod-security.kubernetes.io/enforce=privileged
-kubectl apply --namespace narwhal -f config/helm/fleet-secrets.yaml
 helm install narwhal oci://ghcr.io/athrael-soju/charts/narwhal --version <version> \
   --namespace narwhal
 ```
@@ -97,9 +92,9 @@ narwhal deploy plan --target kubernetes --run runs/deploy/first-deploy --fleet c
 
 ```bash
 kubectl apply --server-side --namespace narwhal -f config/helm/fleet.yaml
-kubectl get narwhalfleet --namespace narwhal --watch
+kubectl wait --namespace narwhal --for=condition=Ready narwhalfleet/fleet --timeout=4h
 ```
 
-`READY` turns `True` and `SERVING` `true` once `router-start` passes. `fabric-edge` measures each direction between the nodes over the RDMA resource. A topology spread constraint keeps the two router pods on different nodes. `kubectl describe narwhalfleet fleet --namespace narwhal` shows a stall, with the stage and its failure, and [Recovery](../Kubernetes.md#recovery) says what clears it.
+`kubectl wait` returns once the fleet is `Ready` for the spec you applied, which is when `router-start` passes. `fabric-edge` measures each direction between the nodes over the RDMA resource. A topology spread constraint keeps the two router pods on different nodes. `kubectl describe narwhalfleet fleet --namespace narwhal` shows a stall, with the stage and its failure, and [Recovery](../Kubernetes.md#recovery) says what clears it.
 
 Reach Grafana, Prometheus and the fleet with the forwards and the dashboard link of [One Kubernetes node](Kubernetes-One-Node.md#applying-and-following-the-fleet), and stop or delete the fleet as [that page](Kubernetes-One-Node.md#stopping-and-deleting-the-fleet) shows.

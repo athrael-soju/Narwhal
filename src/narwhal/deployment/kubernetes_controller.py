@@ -33,6 +33,18 @@ the user `admin` and a random password, owned by the Deployment the settings nam
 garbage collector deletes it with Grafana. A Secret of that name that exists stays as it is,
 and the controller never reads one.
 
+For a fleet that names no `controlTokenSecret` or `engines.apiKeySecret`, a pass first creates
+the Secret it generates in their place, `fleet_resource.ROUTER_TOKEN_SECRET` or
+`ENGINE_KEY_SECRET`: Opaque and immutable, owned by the fleet, holding 32 random bytes in hex.
+It creates each once and reads it back only to check that the fleet owns it, so garbage
+collection deletes it with the fleet. A Secret of that name the fleet does not own stalls the
+fleet; one an earlier fleet of the name owns holds the pass until garbage collection removes
+it. The controller generates nothing while the namespace's Secret admission policy, which
+allows it to create only these Secrets, or its binding is missing.
+
+A fleet that sets no `engines.model.treeSha256` takes the tree its first `discover` found on
+every engine node, which the run directory pins and `status.model.treeSha256` reports.
+
 The controller writes only the fleet's `status`, by a JSON patch that names the fleet's uid,
 and only when it changes. `Ready`, `Reconciling` and `Stalled` follow kstatus, so exactly one
 of them is true unless the fleet is stopped. A fleet whose stages all passed while an engine
@@ -140,6 +152,7 @@ from . import (
     kubernetes_fleet,
     kubernetes_objects,
     kubernetes_target,
+    release_manifest,
     run_record,
     stages,
 )
@@ -244,11 +257,16 @@ VALIDATING_ADMISSION_POLICY_BINDING = Kind(
     namespaced=False,
 )
 
+SECRET = Kind("", "v1", "Secret", "secrets")
+# The Secret admission policy is the namespace's admission policy's name with this suffix.
+SECRET_POLICY_SUFFIX = "-secrets"
+
 # Why the fleet is stalled, ready, reconciling or stopped, as condition reasons.
 SCHEMA_STALE = "SchemaStale"
 POLICY_MISSING = "AdmissionPolicyMissing"
 INPUT_REFUSED = "InputRefused"
 ROUTER_STORAGE = "RouterStorageImmutable"
+SECRET_NOT_OWNED = "SecretNotOwned"
 STAGE_FAILED = "StageFailed"
 NAME_REFUSED = "NameRefused"
 # Ready's reason while a failed `discover` holds the engines it stopped.
@@ -293,9 +311,11 @@ class Settings:
     """controller.json, as the narwhal chart writes it: the state claim, the engines'
     ServiceAccount, the sidecars' user, the cluster admin's model volume and RuntimeClass
     allow-lists, the admission policy that bounds the fleet's pods, the narwhal-host and
-    HAProxy images a fleet that names none runs, the `fleet` label its monitoring gives
-    every series, which the deployment status names, and the Grafana admin Secret to
-    generate, if any."""
+    HAProxy images a fleet that names none runs, the engine image for each backend in
+    `engineImages`, the chart's Prometheus and Grafana images, the release manifest a fleet's
+    `spec.release` pins in `releaseManifest`, the `fleet` label its monitoring gives every
+    series, which the deployment status names, and the Grafana admin Secret to generate, if
+    any."""
 
     values: Mapping[str, Any]
     policy: VolumePolicy
@@ -346,12 +366,33 @@ class Settings:
         image = values.get("image", "")
         if not (isinstance(image, str) and kubernetes_objects.DIGEST.fullmatch(image)):
             problems.append("image must name the controller's image by registry digest")
-        for name, what in (("hostImage", "narwhal-host"), ("haproxyImage", "HAProxy")):
+        for name, what in (
+            ("hostImage", "narwhal-host"),
+            ("haproxyImage", "HAProxy"),
+            ("prometheusImage", "Prometheus"),
+            ("grafanaImage", "Grafana"),
+        ):
             found = values.get(name, "")
             if not isinstance(found, str) or (
                 found and not kubernetes_objects.DIGEST.fullmatch(found)
             ):
                 problems.append(f"{name} must name the {what} image by registry digest")
+        engine_images = values.get("engineImages", {})
+        if not isinstance(engine_images, dict) or not all(
+            isinstance(backend, str)
+            and isinstance(found, str)
+            and kubernetes_objects.DIGEST.fullmatch(found)
+            for backend, found in engine_images.items()
+        ):
+            problems.append("engineImages must map each backend to its image by registry digest")
+        manifest = values.get("releaseManifest", "")
+        if not isinstance(manifest, str):
+            problems.append("releaseManifest must hold a release manifest's JSON")
+        elif manifest:
+            try:
+                release_manifest.parse(manifest.encode())
+            except release_manifest.ManifestError as error:
+                problems.append(f"releaseManifest: {error}")
         ids = [values.get(name, 0) for name in ("runAsUser", "runAsGroup")]
         if not all(type(n) is int and 0 <= n < 2**31 for n in ids):
             problems.append("runAsUser and runAsGroup must be user and group IDs")
@@ -378,6 +419,12 @@ class Settings:
             str(fleet),
             dict(grafana_admin) if grafana_admin is not None else None,
         )
+
+    @property
+    def secret_policy(self) -> str:
+        """The admission policy that allows the controller to create only the Secrets it
+        generates."""
+        return self.admission_policy + SECRET_POLICY_SUFFIX
 
     @classmethod
     def load(cls, path: Path) -> Settings:
@@ -666,6 +713,16 @@ def _without(engines: str, record: Mapping[str, Any] | None, roles: set[str]) ->
         for entry in ((record or {}).get("stages") or {}).values()
     )
     return f"{max(int(passed) - gone, 0)}/{total}"
+
+
+def _engine_count(record: Mapping[str, Any] | None, spec: Mapping[str, Any]) -> int:
+    """How many engines the fleet runs: those the last passed `discover` derived, else those
+    the fleet places."""
+    entry = ((record or {}).get("stages") or {}).get("discover") or {}
+    derived = ((entry.get("products") or {}).get("topology") or {}).get("engines")
+    if entry.get("status") == PASSED and isinstance(derived, list) and derived:
+        return len(derived)
+    return len((spec.get("engines") or {}).get("nodes") or [])
 
 
 def _same_status(desired: Mapping[str, Any], live: Mapping[str, Any]) -> bool:
@@ -1219,6 +1276,9 @@ class Controller:
                         ],
                     },
                     "type": "Opaque",
+                    # The Secret admission policy admits only immutable Secrets from the
+                    # controller.
+                    "immutable": True,
                     "stringData": {
                         admin["userKey"]: GRAFANA_ADMIN_USER,
                         admin["passwordKey"]: secrets.token_urlsafe(GRAFANA_PASSWORD_BYTES),
@@ -1762,19 +1822,8 @@ class Controller:
                 f"schema ({fleet_resource.schema_digest()[:12]}); apply the CRD of this release's "
                 "narwhal chart with kubectl apply --server-side"
             )
-        name = self.settings.admission_policy
-        policy = self.client.get(VALIDATING_ADMISSION_POLICY, name)
-        binding = self.client.get(VALIDATING_ADMISSION_POLICY_BINDING, name)
-        bound = (binding or {}).get("spec") or {}
-        if (
-            policy is None
-            or bound.get("policyName") != name
-            or "Deny" not in (bound.get("validationActions") or [])
-        ):
-            return POLICY_MISSING, (
-                f"the admission policy {name} or its binding is missing or does not deny; the "
-                "controller creates nothing until the narwhal chart installs them"
-            )
+        if why := self._policy_missing(self.settings.admission_policy):
+            return POLICY_MISSING, why
         try:
             env = self._env(fleet)
             kubernetes_target.inputs(env, policy=self.settings.policy)
@@ -1801,6 +1850,87 @@ class Controller:
             return ROUTER_STORAGE, why
         return None
 
+    def _policy_missing(self, name: str) -> str | None:
+        """Why the admission policy `name` does not hold, or None when it and its binding
+        exist and deny."""
+        policy = self.client.get(VALIDATING_ADMISSION_POLICY, name)
+        binding = self.client.get(VALIDATING_ADMISSION_POLICY_BINDING, name)
+        bound = (binding or {}).get("spec") or {}
+        if (
+            policy is None
+            or bound.get("policyName") != name
+            or "Deny" not in (bound.get("validationActions") or [])
+        ):
+            return (
+                f"the admission policy {name} or its binding is missing or does not deny; the "
+                "controller creates nothing until the narwhal chart installs them"
+            )
+        return None
+
+    def _generate_secrets(
+        self, fleet: Mapping[str, Any], env: Mapping[str, str]
+    ) -> _Outcome | None:
+        """Create each Secret the controller generates for the fleet that is missing, and
+        check that the fleet owns each that exists. Returns the outcome that holds the pass,
+        or None once every Secret the fleet runs with is the fleet's own."""
+        wanted = kubernetes_target.generated_secrets(env)
+        if not wanted:
+            return None
+        if why := self._policy_missing(self.settings.secret_policy):
+            return _Outcome(stalled=(POLICY_MISSING, why))
+        owner = Owner.of(fleet)
+        for secret in wanted:
+            name, key = secret["name"], secret["key"]
+            found = self.client.get(SECRET, name)
+            if found is None:
+                document = kubernetes_objects.generated_secret(
+                    owner, name, key, secrets.token_hex(32)
+                )
+                try:
+                    self.writer.create(SECRET, document)
+                except Conflict:
+                    return _Outcome(retrying=f"the Secret {name} was made meanwhile")
+                log.info("generated the Secret %s, which the fleet owns", name)
+                continue
+            # Only the metadata, type and key names are read; the value is not kept.
+            metadata = {"metadata": dict(found.get("metadata") or {})}
+            usable = found.get("type") == "Opaque" and key in (found.get("data") or {})
+            del found
+            field = (
+                "controlTokenSecret"
+                if secret is fleet_resource.ROUTER_TOKEN_SECRET
+                else ("engines.apiKeySecret")
+            )
+            if controlled(owner, metadata):
+                if not usable:
+                    return _Outcome(
+                        stalled=(
+                            SECRET_NOT_OWNED,
+                            f"the Secret {name} is not Opaque or holds no key {key}; delete it, "
+                            "and the controller generates it again",
+                        )
+                    )
+                continue
+            earlier = [
+                reference
+                for reference in metadata["metadata"].get("ownerReferences") or []
+                if reference.get("kind") == KIND and reference.get("controller") is True
+            ]
+            if earlier:
+                return _Outcome(
+                    retrying=f"the Secret {name} belongs to an earlier {KIND} of this name; "
+                    "garbage collection deletes it"
+                )
+            return _Outcome(
+                stalled=(
+                    SECRET_NOT_OWNED,
+                    f"the Secret {name} exists and the fleet does not own it, so the "
+                    f"controller does not use it: delete it, and the controller generates it, "
+                    f"or name a Secret in spec.{field}",
+                )
+            )
+        return None
+
     def _reconcile(self, fleet: dict[str, Any]) -> _Outcome:
         uid, generation = _uid(fleet), _generation(fleet)
         spec = _spec(fleet)
@@ -1823,6 +1953,8 @@ class Controller:
         ):
             self._previous[uid] = [source, *self._previous[uid]]
         env = self._env(fleet)
+        if (held := self._generate_secrets(fleet, env)) is not None:
+            return held
         stall = None
         if directory.exists():
             check_directory(directory)
@@ -2010,10 +2142,8 @@ class Controller:
         if directory is None and uid:
             directory = run_directory(self.state, self.namespace, uid)
         record = _read_record(directory) if directory is not None else None
-        # The engines discover derived, or the ones the fleet names until their nodes are read.
         nodes = self._nodes.get(uid)
-        named = spec.get("engines", {}).get("nodes") or []
-        engines = len(nodes.nodes) if nodes is not None else len(named)
+        engines = _engine_count(record, spec)
         stopped = bool(spec.get("stopped"))
         found = progress(
             record, until=spec.get("until"), engines=engines, stopped=stopped or outcome.stopped
@@ -2130,6 +2260,9 @@ class Controller:
             desired["stage"] = STOPPED_STAGE
         elif found.stage:
             desired["stage"] = found.stage
+        pinned = self._pinned_tree(directory, spec)
+        if pinned:
+            desired["model"] = {"treeSha256": pinned}
         if self._exports.get(uid):
             desired["exports"] = list(self._exports[uid])
         if self._fleet_answers.get(uid):
@@ -2153,6 +2286,14 @@ class Controller:
             self._written[uid] = None
             return
         self._written[uid] = dict(written.get("status") or desired)
+
+    def _pinned_tree(self, directory: Path | None, spec: Mapping[str, Any]) -> str | None:
+        """The tree discover pinned for a fleet that sets none, or None."""
+        if directory is None or (spec.get("engines") or {}).get("model", {}).get("treeSha256"):
+            return None
+        found = _read_private(directory / kubernetes_target.TREE_PIN_FILE)
+        tree = (found or {}).get("tree_sha256")
+        return tree if isinstance(tree, str) and kubernetes_target.HEX64.fullmatch(tree) else None
 
     # The process.
 

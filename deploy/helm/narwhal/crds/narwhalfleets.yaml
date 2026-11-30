@@ -7,7 +7,7 @@ metadata:
     "app.kubernetes.io/name": "narwhal"
     "app.kubernetes.io/part-of": "narwhal"
   annotations:
-    "narwhal.example.com/schema-sha256": "634ef08b70ff508cb3fc1bff425f54cfa37879d37f6eeb6960bc365801589ffd"
+    "narwhal.example.com/schema-sha256": "63f92cac9ddeff9ec628e847f7f488fbd26c6fe05176807a55e654ad9a527c29"
 spec:
   group: "narwhal.example.com"
   names:
@@ -43,7 +43,7 @@ spec:
               properties:
                 release:
                   type: "object"
-                  description: "The Narwhal release the fleet deploys: narwhal deploy reads its release manifest, from --release-manifest or the GitHub release, and refuses one whose SHA-256 differs"
+                  description: "The Narwhal release the fleet deploys: narwhal deploy reads its release manifest, from --release-manifest or the GitHub release, and refuses one whose SHA-256 differs. On Kubernetes the controller reads the narwhal chart's releaseManifest, refuses the fleet unless it matches and names the chart's images, and runs its images wherever the fleet names none"
                   properties:
                     version:
                       type: "string"
@@ -64,12 +64,12 @@ spec:
                   properties:
                     haproxy:
                       type: "string"
-                      description: "The HAProxy image of a router pair, by registry digest. On Kubernetes the narwhal chart's images.haproxy by default; SSH hosts run the release manifest's, which this field may only repeat"
+                      description: "The HAProxy image of a router pair, by registry digest. SSH hosts run the release manifest's, which this field may only repeat. On Kubernetes, by default the manifest of spec.release names it, and without spec.release the narwhal chart's images.haproxy"
                       maxLength: 512
                       pattern: "^(sha256:[0-9a-f]{64}|[^\\s@\\x00-\\x1f\\x7f-\\x9f]+@sha256:[0-9a-f]{64})$"
                     host:
                       type: "string"
-                      description: "The narwhal-host image, by registry digest, which the fabric Jobs run iperf3 and ib_write_bw from. The narwhal chart's images.host by default"
+                      description: "The narwhal-host image, by registry digest, which the fabric Jobs run iperf3 and ib_write_bw from. By default the manifest of spec.release names it; without spec.release, the narwhal chart's images.host"
                       maxLength: 512
                       pattern: "^[^\\s@\\x00-\\x1f\\x7f-\\x9f]+@sha256:[0-9a-f]{64}$"
                   default: {}
@@ -79,7 +79,7 @@ spec:
                   properties:
                     image:
                       type: "string"
-                      description: "The engine image: on SSH hosts its image ID, sha256:<hex>, or a registry digest; on Kubernetes a registry digest, <repository>@sha256:<hex>"
+                      description: "The engine image: on SSH hosts its image ID, sha256:<hex>, or a registry digest, and required there; on Kubernetes a registry digest, <repository>@sha256:<hex>, by default the image the manifest of spec.release names for the engines' backend, else the narwhal chart's"
                       maxLength: 512
                       pattern: "^(sha256:[0-9a-f]{64}|[^\\s@\\x00-\\x1f\\x7f-\\x9f]+@sha256:[0-9a-f]{64})$"
                     model:
@@ -94,7 +94,7 @@ spec:
                           pattern: "^[^\\x00-\\x1f\\x7f-\\x9f]*$"
                         treeSha256:
                           type: "string"
-                          description: "The checkpoint's model_tree_sha256"
+                          description: "The checkpoint's model_tree_sha256, required on SSH hosts and with fetch. Without it on Kubernetes, the first discover pins the tree every engine node holds, reports it in status.model.treeSha256, and every later discover of the fleet refuses another tree"
                           maxLength: 64
                           pattern: "^[0-9a-f]{64}$"
                         file:
@@ -161,10 +161,11 @@ spec:
                               message: "set region only for an s3:// source"
                       required:
                         - "name"
-                        - "treeSha256"
                       x-kubernetes-validations:
                         - rule: "has(self.file) == has(self.fileSha256)"
                           message: "set file and fileSha256 together"
+                        - rule: "!has(self.fetch) || has(self.treeSha256)"
+                          message: "set treeSha256 with fetch: the model stage checks the fetched tree against it"
                     modelVolume:
                       type: "object"
                       description: "The volume that serves the staged checkpoint to every engine pod, read-only. Set exactly one source."
@@ -352,7 +353,7 @@ spec:
                           message: "the engine, attestation and side channel ports must lie outside the UCX TCP port range"
                     nodes:
                       type: "array"
-                      description: "The engines, one entry each, in place of the engines discover derives from the hosts or nodes. Without it, every host in ssh.hosts, or every Ready, schedulable node with the GPU resource, runs the fewest engines each that give the fleet two, and on Kubernetes keep two through the loss of any one node where their GPUs allow, each engine with an equal share of the GPUs"
+                      description: "The engines, one entry each, in place of the engines discover derives from the hosts or nodes. Without it, every host in ssh.hosts, or on Kubernetes the nodes nodeCount and nodeSelector choose, runs the fewest engines each that give the fleet two, and on Kubernetes keep two through the loss of any one node where their GPUs allow, each engine with an equal share of the GPUs"
                       items:
                         type: "object"
                         description: "One engine, in role order, so the first entry is engine-1: the host or node it runs on, and any value it overrides of those discover derives. Two engines may share a host or node, each with its own ports."
@@ -418,9 +419,25 @@ spec:
                       minItems: 2
                       maxItems: 64
                       x-kubernetes-list-type: "atomic"
+                    nodeCount:
+                      type: "integer"
+                      description: "How many nodes the engines run on: the first, by name, of the Ready, schedulable nodes that offer the GPU resource and match nodeSelector. Every such node by default"
+                      minimum: 1
+                      maximum: 64
+                    nodeSelector:
+                      type: "object"
+                      description: "The labels a node must carry for the engines to run on it"
+                      maxProperties: 16
+                      additionalProperties:
+                        type: "string"
+                        maxLength: 63
+                        pattern: "^(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])?$"
+                      x-kubernetes-validations:
+                        - rule: "self.all(k, k.size() <= 317)"
+                          message: "a label key holds at most 317 characters"
                     apiKeySecret:
                       type: "object"
-                      description: "The Secret that holds the engines' API key. Name a new Secret to rotate the key."
+                      description: "The Secret that holds the engines' API key. Name a new Secret to rotate the key. Without it, the controller generates the Secret narwhal-engine-key, key key, which the fleet owns"
                       properties:
                         name:
                           type: "string"
@@ -463,8 +480,10 @@ spec:
                       x-kubernetes-list-map-keys:
                         - "name"
                   required:
-                    - "image"
                     - "model"
+                  x-kubernetes-validations:
+                    - rule: "!has(self.nodes) || !(has(self.nodeCount) || has(self.nodeSelector))"
+                      message: "nodes places every engine itself; leave out nodeCount and nodeSelector"
                 slo:
                   type: "object"
                   description: "The fleet's service-level objective, in seconds. Without ttftS and tpotS, fleet-limits derives both from the profiles and calibration and marks them derived"
@@ -1000,7 +1019,7 @@ spec:
                       message: "spec.routers.size is required with spec.routers.storageClassName"
                 controlTokenSecret:
                   type: "object"
-                  description: "The Secret that holds the routers' control token, which the routes that change membership, trust or lifecycle require: at least 32 random bytes, as 64 hex digits or 43 base64url characters. Name a new Secret to rotate the token."
+                  description: "The Secret that holds the routers' control token, which the routes that change membership, trust or lifecycle require: at least 32 random bytes, as 64 hex digits or 43 base64url characters. Name a new Secret to rotate the token. Without it, the controller generates the Secret narwhal-router-token, key token, which the fleet owns"
                   properties:
                     name:
                       type: "string"
@@ -1479,9 +1498,7 @@ spec:
               x-kubernetes-validations:
                 - rule: "has(self.engines.modelVolume)"
                   message: "spec.engines.modelVolume is required on Kubernetes"
-                - rule: "has(self.controlTokenSecret)"
-                  message: "spec.controlTokenSecret is required on Kubernetes"
-                - rule: "!self.engines.image.startsWith('sha256:')"
+                - rule: "!has(self.engines.image) || !self.engines.image.startsWith('sha256:')"
                   message: "a cluster pulls spec.engines.image, so name it by registry digest, not image ID"
                 - rule: "!has(self.images.haproxy) || !self.images.haproxy.startsWith('sha256:')"
                   message: "a cluster pulls spec.images.haproxy, so name it by registry digest, not image ID"
@@ -1961,6 +1978,15 @@ spec:
                           description: "When an instance last passed"
                           maxLength: 64
                           format: "date-time"
+                model:
+                  type: "object"
+                  description: "The checkpoint discover pinned"
+                  properties:
+                    treeSha256:
+                      type: "string"
+                      description: "The tree the first discover found on every engine node, for a fleet that sets no spec.engines.model.treeSha256. Every later discover of this fleet refuses another tree"
+                      maxLength: 64
+                      pattern: "^[0-9a-f]{64}$"
                 previousRuns:
                   type: "array"
                   description: "The fleet UIDs of the run directories an earlier fleet of this name left"

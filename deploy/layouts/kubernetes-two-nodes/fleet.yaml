@@ -1,13 +1,12 @@
 # The reference layout for two Kubernetes nodes that survive the loss of one, which
 # https://athrael-soju.github.io/Narwhal/deploy/getting-started/Kubernetes-Two-Nodes/ deploys.
-# It is the fleet narwhal deploy init --target kubernetes --engine-key writes for a cluster with two
-# GPU nodes that offer two GPUs and an RDMA resource each, with every value that names your site
-# left as CHANGE-ME under a Set: comment. Running init on your own cluster fills in what discovery
-# finds.
+# It holds the inputs a fleet needs for a cluster with two GPU nodes that offer two GPUs and an RDMA
+# resource each, each left as CHANGE-ME under a Set: comment. discover derives the engines from
+# every Ready, schedulable node that offers the GPU resource, the first discover pins the
+# checkpoint's tree digest, and the controller generates the router token and engine key Secrets,
+# which the fleet owns.
 # Copy it to config/helm/fleet.yaml, set each CHANGE-ME, including metadata.namespace, and check it
 # with narwhal deploy plan --target kubernetes --fleet config/helm/fleet.yaml.
-# The fleet names the Secrets router-token-v1, key token, and engine-key-v1, key key, which init
-# writes beside it: create each with 32 random bytes in hex.
 # Every field: https://athrael-soju.github.io/Narwhal/deploy/NarwhalFleet/
 
 apiVersion: "narwhal.example.com/v1alpha1"
@@ -22,8 +21,6 @@ spec:
     model:
       # Set: the served model name
       name: "CHANGE-ME"
-      # Set: the checkpoint's model_tree_sha256, which init cannot compute
-      treeSha256: "CHANGE-ME"
     modelVolume:
       persistentVolumeClaim:
         # Set: the PersistentVolumeClaim that serves the staged checkpoint
@@ -33,52 +30,8 @@ spec:
       gpu: "CHANGE-ME"
       # Set: the RDMA resource every engine node offers, which must hold only the HCA the engines send KV through
       rdma: "CHANGE-ME"
-    # From: the Secret init generated
-    apiKeySecret:
-      name: "engine-key-v1"
-      key: "key"
-    launch:
-      # From: the longest context the launch discovers; give --model to read the model's own
-      - name: "NARWHAL_CONTEXT_LENGTH"
-        value: "16384"
   slo:
     # Set: the first-token SLO target, in seconds
     ttftS: "CHANGE-ME"
     # Set: the time-per-output-token SLO target, in seconds
     tpotS: "CHANGE-ME"
-    # From: documented starting value; router-start measures it
-    routerOverheadS: "0.05"
-  # From: documented starting value
-  firstTokenMarginS: "0.1"
-  profiling:
-    # From: the documented starting lengths below the context of 16384 tokens
-    prefillLens: [1024, 1300, 2300, 4096, 4300, 8192, 8300, 12300]
-    # From: the documented starting lengths below the context of 16384 tokens
-    decodeInputLens: [512, 4096, 8192]
-    # From: documented starting value
-    warmupRequests: 2
-  calibration:
-    # From: the context of 16384 tokens: 256, half the context, and the longest input that leaves 2 output tokens within the live context, the context itself on vLLM
-    inputTokens: [256, 8192, 16382]
-    # From: documented starting value, the fewest preflight accepts
-    samples: 100
-    # From: documented starting value
-    observationTimeoutS: "20"
-  fabric:
-    workload:
-      # From: documented starting value
-      promptTokens: 1024
-      # From: documented starting value
-      handoffsPerS: "1"
-      # From: documented starting value
-      burst: 1
-      # From: documented starting value
-      transferBudgetS: "1"
-      # From: documented starting value
-      headroom: "1.25"
-    # From: documented starting value
-    testPort: 5201
-  # From: the Secret init generated
-  controlTokenSecret:
-    name: "router-token-v1"
-    key: "token"

@@ -38,6 +38,7 @@ from tests.deployment.kubernetes_cluster import (
     CONFIG_MAP,
     CONTROL_SECRET,
     DEPLOYMENT,
+    GPU,
     JOB,
     NAMESPACE,
     NARWHAL_IMAGE,
@@ -46,6 +47,7 @@ from tests.deployment.kubernetes_cluster import (
     SECRET,
     SERVICE,
     STATEFUL_SET,
+    TREE,
     Exit,
     Reject,
     Rig,
@@ -2710,6 +2712,125 @@ class DerivedTopologyTests(KubernetesTest):
         engines = self.topology()["engines"]
         self.assertEqual([e["machine"] for e in engines], list(NODES.values()))
         self.assertNotIn("NARWHAL_NODE_1_KUBERNETES_NODE", self.topology()["derived"])
+
+    def label(self, name: str, **labels: str) -> None:
+        found = copy.deepcopy(self.rig.store.get(cluster_kinds.NODE, None, name))
+        found["metadata"].setdefault("labels", {}).update(labels)
+        self.rig.store.put(found)
+
+    def test_a_node_count_takes_the_first_gpu_nodes_by_name(self):
+        self.without_nodes(nodeCount=2)
+        code, result = self.deploy("run", "--until", "discover")
+        self.assertEqual(code, 0, result)
+        engines = self.topology()["engines"]
+        self.assertEqual([e["machine"] for e in engines], ["gpu-a", "gpu-b"] * 2)
+        inventory = json.loads(self.record_file("access", "access.json"))["inventory"]
+        self.assertEqual([entry["node"] for entry in inventory], ["gpu-a", "gpu-b"])
+
+    def test_one_node_runs_two_engines(self):
+        self.without_nodes(nodeCount=1)
+        code, result = self.deploy("run", "--until", "discover")
+        self.assertEqual(code, 0, result)
+        engines = self.topology()["engines"]
+        self.assertEqual(
+            [(e["machine"], e["gpu_ids"]) for e in engines], [("gpu-a", "0"), ("gpu-a", "1")]
+        )
+
+    def test_a_node_selector_takes_the_gpu_nodes_with_its_labels(self):
+        for name in ("gpu-b", "gpu-c", "cpu-a"):
+            self.label(name, pool="serving")
+        self.without_nodes(nodeSelector={"pool": "serving"})
+        code, result = self.deploy("run", "--until", "discover")
+        self.assertEqual(code, 0, result)
+        # cpu-a matches but offers no GPU.
+        self.assertEqual(
+            sorted({e["machine"] for e in self.topology()["engines"]}), ["gpu-b", "gpu-c"]
+        )
+
+    def test_a_node_count_beyond_the_matching_nodes_fails_access(self):
+        self.label("gpu-c", pool="serving")
+        self.without_nodes(nodeCount=2, nodeSelector={"pool": "serving"})
+        code, result = self.deploy("run", "--until", "discover")
+        self.assertNotEqual(code, 0)
+        self.assertIn(
+            "spec.engines.nodeCount is 2, but the cluster has only 1 Ready, schedulable node "
+            f"that offers {GPU} and matches spec.engines.nodeSelector: gpu-c",
+            json.dumps(result),
+        )
+
+    def test_a_node_selector_no_gpu_node_matches_fails_access(self):
+        self.without_nodes(nodeSelector={"pool": "none"})
+        code, result = self.deploy("run", "--until", "discover")
+        self.assertNotEqual(code, 0)
+        self.assertIn(
+            "the cluster has no Ready, schedulable node with a GPU resource that matches "
+            "spec.engines.nodeSelector",
+            json.dumps(result),
+        )
+
+    def record_file(self, stage: str, name: str) -> str:
+        entry = self.record()["stages"][stage]
+        return (self.run / entry["directory"] / name).read_text()
+
+    def trees(self, by_node: dict[str, str]) -> None:
+        """Have each node's discovery Job report the tree `by_node` names."""
+        outputs = self.rig.outputs
+
+        def found(entry):
+            files = outputs(entry)
+            if entry["kind"] == "discovery" and entry.get("node") in by_node:
+                checkpoint = json.loads(files["checkpoint.json"])
+                checkpoint["model_tree_sha256"] = by_node[entry["node"]]
+                files["checkpoint.json"] = json.dumps(checkpoint).encode()
+            return files
+
+        patched = patch.object(self.rig, "outputs", found)
+        patched.start()
+        self.addCleanup(patched.stop)
+
+    def test_the_first_discover_pins_the_tree_a_fleet_leaves_out(self):
+        self.without_nodes(nodeCount=2)
+        fleet = copy.deepcopy(self.rig.fleet)
+        fleet["spec"]["engines"]["model"].pop("treeSha256")
+        self.rig.fleet = self.rig.store.put(fleet)
+        self.rig.env = kubernetes_target.settings_env(self.rig.fleet, self.rig.settings)
+        self.assertNotIn("NARWHAL_MODEL_TREE_SHA256", self.rig.env)
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(patch.dict(os.environ, self.rig.env, clear=True))
+        code, result = self.deploy("run", "--until", "discover")
+        self.assertEqual(code, 0, result)
+        pin = json.loads((self.run / kubernetes_target.TREE_PIN_FILE).read_text())
+        self.assertEqual(pin["tree_sha256"], TREE)
+        derived = self.topology()["derived"]
+        for n in range(1, 5):
+            self.assertEqual(derived[f"NARWHAL_NODE_{n}_MODEL_TREE_SHA256"], TREE)
+        self.assertEqual(self.deployment().pinned_tree(), TREE)
+        # A later discover refuses another tree on any node: the pin holds.
+        self.trees({"gpu-b": "1" * 64})
+        with patch.object(kubernetes_target.provenance, "source_digest", return_value="9" * 64):
+            code, result = self.deploy("run", "--until", "discover")
+        self.assertNotEqual(code, 0)
+        self.assertIn(
+            f"checkpoint tree digest {'1' * 64} differs from {TREE}, the tree the first "
+            "discover pinned",
+            json.dumps(result),
+        )
+
+    def test_discover_pins_no_tree_the_nodes_disagree_on(self):
+        self.without_nodes(nodeCount=2)
+        fleet = copy.deepcopy(self.rig.fleet)
+        fleet["spec"]["engines"]["model"].pop("treeSha256")
+        self.rig.fleet = self.rig.store.put(fleet)
+        self.rig.env = kubernetes_target.settings_env(self.rig.fleet, self.rig.settings)
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(patch.dict(os.environ, self.rig.env, clear=True))
+        self.trees({"gpu-b": "1" * 64})
+        code, result = self.deploy("run", "--until", "discover")
+        self.assertNotEqual(code, 0)
+        self.assertIn("the engine nodes hold different checkpoint trees", json.dumps(result))
+        self.assertFalse((self.run / kubernetes_target.TREE_PIN_FILE).exists())
 
 
 class ReleaseTests(KubernetesTest):

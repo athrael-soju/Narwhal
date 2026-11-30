@@ -137,7 +137,14 @@ spec:
     manifestSha256: <64 hex digits>
 ```
 
-`narwhal deploy plan` and `run` then read the manifest from the release over HTTPS, or from a copy with `--release-manifest FILE` for an air-gapped or pre-release deploy, and refuse it unless its SHA-256 and version equal the pin. On Kubernetes the controller runs the chart's images, which the release stamped from the same manifest.
+`narwhal deploy plan` and `run` then read the manifest from the release over HTTPS, or from a copy with `--release-manifest FILE` for an air-gapped or pre-release deploy, and refuse it unless its SHA-256 and version equal the pin. The controller reads no release over the network: give the narwhal chart the same file, and it refuses a fleet with `spec.release` with reason `InputRefused` until the chart carries a manifest whose SHA-256 and version equal the pin:
+
+```bash
+helm upgrade narwhal oci://ghcr.io/athrael-soju/charts/narwhal --version <version> \
+  --namespace <namespace> --reuse-values --set-file releaseManifest=narwhal-release-manifest.json
+```
+
+The controller then runs the manifest's HAProxy and narwhal-host images, and its engine image for the engines' backend, wherever the fleet names none; `spec.images.haproxy`, `spec.images.host` and `spec.engines.image` still override each. A manifest that names no engine image for the backend leaves `spec.engines.image` required. The chart's own pods run images the controller cannot choose, so it also refuses the fleet unless the chart's `images.narwhal`, which every router, gate Job and sidecar runs, and with the chart's own monitoring its `monitoring.prometheus.image` and `monitoring.grafana.image`, have the manifest's digests. A copy in your own registry at the same digest passes.
 
 ### Building the image yourself
 
@@ -166,18 +173,11 @@ The chart in the checkout has no default Narwhal or narwhal-host image, so `helm
 
 ## Applying the fleet
 
-Create the Secrets the fleet names before the fleet. The routers' control token is required, and the engine API key is optional:
+A fleet needs no Secret of its own. For a fleet that names no `controlTokenSecret` or `engines.apiKeySecret`, the controller generates the routers' control token and the engine API key, each 32 random bytes in hex, in the Secrets `narwhal-router-token`, key `token`, and `narwhal-engine-key`, key `key`. [Credentials](#credentials) describes them.
 
-```bash
-kubectl create secret generic router-token-v1 --namespace <namespace> \
-  --from-literal=token="$(python -c 'import secrets; print(secrets.token_hex(32))')"
-kubectl create secret generic engine-key-v1 --namespace <namespace> \
-  --from-literal=key="$(python -c 'import secrets; print(secrets.token_hex(32))')"
-```
+Give the controller the fleet in one of these ways. Each holds the same `spec`.
 
-Then give the controller the fleet in one of these ways. Each holds the same `spec`.
-
-- **With `kubectl apply`.** Apply a `NarwhalFleet` named `fleet`, such as the one `narwhal deploy init` writes from the cluster's nodes, as [Getting started](getting-started/Kubernetes-One-Node.md#writing-the-fleet-with-init) shows. The API server checks it against the CRD's schema and CEL rules:
+- **With `kubectl apply`.** Apply a `NarwhalFleet` named `fleet`, such as a [reference layout](getting-started/Kubernetes-One-Node.md#writing-the-fleet) with its placeholders set. The API server checks it against the CRD's schema and CEL rules:
 
   ```yaml
   apiVersion: narwhal.example.com/v1alpha1
@@ -190,7 +190,6 @@ Then give the controller the fleet in one of these ways. Each holds the same `sp
       image: <registry>/engine@sha256:<digest>
       model:
         name: <served model name>
-        treeSha256: <model_tree_sha256>
       modelVolume:
         persistentVolumeClaim:
           claimName: models
@@ -198,37 +197,14 @@ Then give the controller the fleet in one of these ways. Each holds the same `sp
         gpu: <GPU resource name>
         rdma: <RDMA resource name>
         runtimeClassName: <GPU RuntimeClass>
-      apiKeySecret:
-        name: engine-key-v1
-        key: key
     slo:
       ttftS: "<seconds>"
       tpotS: "<seconds>"
-      routerOverheadS: "0.05"
-    firstTokenMarginS: "0.1"
-    profiling:
-      prefillLens: [1024, 1300, 2300, 4096, 4300, 8192, 8300, 12300]
-      decodeInputLens: [512, 4096, 8192]
-      warmupRequests: 2
-    calibration:
-      inputTokens: [256, 8192, 16382]
-      samples: 100
-      observationTimeoutS: "20"
-    fabric:
-      workload:
-        promptTokens: 1024
-        handoffsPerS: "1"
-        burst: 1
-        transferBudgetS: "1"
-        headroom: "1.25"
-      testPort: 5201
-    controlTokenSecret:
-      name: router-token-v1
-      key: token
   ```
 
   ```bash
   kubectl apply --server-side --namespace <namespace> -f config/helm/fleet.yaml
+  kubectl wait --namespace <namespace> --for=condition=Ready narwhalfleet/fleet --timeout=4h
   ```
 
 - **Through GitOps.** Keep the fleet file in the repository a tool such as Argo CD or Flux syncs, beside the chart's release. Helm installs the CRD before the chart's templates, so give the fleet its own sync step after the chart, or an Argo CD `argocd.argoproj.io/sync-wave` later than the chart's. The controller changes nothing the chart rendered and writes only the fleet's status, and a workstation adds only the `requested-at`, `export-request` and `fleet-request` annotations, so the sync stays clean.
@@ -236,9 +212,17 @@ Then give the controller the fleet in one of these ways. Each holds the same `sp
 
 A namespace holds one fleet, and the API server refuses a fleet with another name. The controller refuses it too, with reason `NameRefused`.
 
-Keep each Secret immutable and give its name a version, such as `engine-key-v2`. To rotate the engine key or the control token, create the next Secret and point `spec.engines.apiKeySecret` or `spec.controlTokenSecret` at it. A key-check Job holds both credentials and reports only their HMACs under a salt kept in the run directory, so a credential edited in place also counts as a change. A new engine key restarts the engines and the routers, and a new control token restarts only the routers. The controller runs the key check after each edit or new `requested-at` value, and otherwise every `controller.keyCheckPeriodSeconds`, 900 by default.
+### Choosing the engine nodes
 
-Only the containers that call engines and the key-check Job read the engine key, and only the routers, the router-check Jobs of `router-start` and the key-check Job read the control token, each through a `secretKeyRef`. The controller copies the references and never reads either Secret. A `controlTokenSecret` with the name and key of `engines.apiKeySecret` is refused, by the CRD and as `InputRefused`. The controller cannot see two Secrets that hold the same value, so the routers compare the token with the engine key when they start, and refuse to start when they match.
+Without `spec.engines.nodes`, `access` takes every Ready, schedulable node that offers `spec.engines.resources.gpu`, and `discover` lays the engines out on them. `spec.engines.nodeSelector` keeps only the nodes that carry each of its labels, and `spec.engines.nodeCount` takes that many of the remaining nodes, the first by name. `access` fails when fewer nodes match than `nodeCount` asks for, naming those that do. `spec.engines.nodes` places every engine itself, so the API server refuses it together with either field. A new count or selector reruns `access` and every stage after it.
+
+### Credentials
+
+The controller generates each Secret the fleet does not name, `narwhal-router-token` for `controlTokenSecret` and `narwhal-engine-key` for `engines.apiKeySecret`, before the first stage of a pass. Each is Opaque and immutable, holds 32 random bytes in hex, and names the fleet as its controlling owner, so deleting the fleet deletes both. The controller creates each once and reads it back only to check that the fleet owns it. A Secret of either name that the fleet does not own stalls the fleet with reason `SecretNotOwned`, and the controller uses none of it; one an earlier fleet of the name owns holds the pass until the garbage collector deletes it. The narwhal chart's Role lets the controller create Secrets and get these two names, and its Secret admission policy, `<namespace>-narwhal-secrets`, lets the controller create only these two, Opaque, immutable and owned by a `NarwhalFleet`, and Grafana's admin login, owned by the Deployment `grafana`. The controller generates nothing while that policy or its binding is missing, and stalls the fleet with reason `AdmissionPolicyMissing`.
+
+To choose the credentials yourself, create Secrets and name them in `spec.engines.apiKeySecret` and `spec.controlTokenSecret`. Keep each Secret immutable and give its name a version, such as `engine-key-v2`. To rotate the engine key or the control token, create the next Secret and point `spec.engines.apiKeySecret` or `spec.controlTokenSecret` at it; a generated Secret is never rotated in place. A key-check Job holds both credentials and reports only their HMACs under a salt kept in the run directory, so a credential edited in place also counts as a change. A new engine key restarts the engines and the routers, and a new control token restarts only the routers. The controller runs the key check after each edit or new `requested-at` value, and otherwise every `controller.keyCheckPeriodSeconds`, 900 by default.
+
+Only the containers that call engines and the key-check Job read the engine key, and only the routers, the router-check Jobs of `router-start` and the key-check Job read the control token, each through a `secretKeyRef`. The controller copies the references and never reads a Secret the fleet names. A `controlTokenSecret` with the name and key of `engines.apiKeySecret` is refused, by the CRD and as `InputRefused`. The controller cannot see two Secrets that hold the same value, so the routers compare the token with the engine key when they start, and refuse to start when they match.
 
 ## Reading the status
 
@@ -253,7 +237,13 @@ NAME    SERVING   READY   STAGE          ENGINES   AGE
 fleet   true      True    router-start   2/2       5h12m
 ```
 
-`kubectl get narwhalfleet --watch` follows each change, and `kubectl describe narwhalfleet fleet` prints every condition with its reason and message. `kubectl wait --for=condition=Ready narwhalfleet/fleet` waits for the fleet to become ready.
+To wait for a fleet, use `kubectl wait`:
+
+```bash
+kubectl wait --namespace <namespace> --for=condition=Ready narwhalfleet/fleet --timeout=4h
+```
+
+It returns once `Ready` is `True` and the condition's `observedGeneration` has reached the fleet's `metadata.generation`, so it never returns for a spec the controller has not yet run a pass for, and exits nonzero at the timeout. `kubectl get narwhalfleet --watch` follows each change, and `kubectl describe narwhalfleet fleet` prints every condition with its reason and message. For a fleet that sets no `spec.engines.model.treeSha256`, `status.model.treeSha256` holds the checkpoint tree the first `discover` pinned.
 
 The controller writes the status only when a condition or count changes. `status.observedGeneration` is the generation the latest pass started from, so a fleet whose `metadata.generation` is ahead of it has an edit the controller has not acted on yet. `Ready`, `Reconciling` and `Stalled` follow the kstatus conventions, so exactly one of them is `True` unless the fleet is stopped:
 
@@ -261,16 +251,17 @@ The controller writes the status only when a condition or count changes. `status
 | --- | --- | --- |
 | `Ready` | A pass for the current generation has passed every stage up to `spec.until`, its live checks hold, every engine node is `Ready`, and the routers hold no engine out of placement | `Passed` when true, with a message that names the last stage up to `spec.until` and says when `spec.until` stops the run before `router-start`. Otherwise the reason of the condition that is true: `Running`, `Retrying`, `Stopping`, `Stalled` or `Stopped`, `EnginesStopped` when a failed `discover` stopped the engines, `EngineNodeNotReady` when every stage passed but an engine node is not `Ready`, or `EnginesHeld` when every stage passed and every engine node is `Ready` but the router that holds the Lease keeps engines out of placement, as [Held engines](#held-engines) describes |
 | `Reconciling` | A pass runs, or one will | `Running` while a stage runs, `Retrying` after an error the controller retries, such as an unreachable API server, an interrupted attempt or work pinned to a lost node, `Stopping` while `spec.stopped` takes effect, `EngineNodeNotReady` while an engine node is not `Ready`, with the `EngineNodesReady` message. `Ready`, `Stalled` or `Stopped` when false |
-| `Stalled` | No pass runs until something changes | `StageFailed`, `InputRefused`, `SchemaStale`, `AdmissionPolicyMissing`, `RouterStorageImmutable`, `NameRefused`, as below. `Ready`, `Reconciling` or `Stopped` when false |
+| `Stalled` | No pass runs until something changes | `StageFailed`, `InputRefused`, `SchemaStale`, `AdmissionPolicyMissing`, `SecretNotOwned`, `RouterStorageImmutable`, `NameRefused`, as below. `Ready`, `Reconciling` or `Stopped` when false |
 | `Stopped` | `spec.stopped` is true and the fleet's workloads are gone | `Stopped`, `Stopping` while they go, `Running` |
-| `EngineNodesReady` | Every node in `spec.engines.nodes` is `Ready` | `NodesReady`, with a message that names each node whose loss would leave fewer than two engines. `NodeNotReady` names each node that is not `Ready` or is gone, since when, the engines on it, and how many engines are left on `Ready` nodes, by the roles the fleet file starts them in, as [Node loss](#node-loss) describes |
+| `EngineNodesReady` | Every engine's node is `Ready` | `NodesReady`, with a message that names each node whose loss would leave fewer than two engines. `NodeNotReady` names each node that is not `Ready` or is gone, since when, the engines on it, and how many engines are left on `Ready` nodes, by the roles the fleet file starts them in, as [Node loss](#node-loss) describes |
 
 | `Stalled` reason | Cause | What clears it |
 | --- | --- | --- |
 | `StageFailed` | A stage failed or exceeded its time limit. The message names the stage instance and its failure. For a gate Job whose shell stopped at a tool's error, such as `cp: cannot stat ...`, that is the tool's last error line from the Job log, up to 300 characters with credentials redacted, followed by `(sh exited with status <n>)`. The message ends `engines stopped for discovery; the fleet is not serving` when `discover` failed after it stopped the engines | An edit of the spec, or a new `requested-at` value |
 | `InputRefused` | An input is missing or malformed, or outside the cluster admin's allow-lists for model volumes and RuntimeClasses. The message names each problem | An edit that fixes it |
 | `SchemaStale` | The installed CRD holds another schema than the one the controller was built with | Applying the release's CRD server-side, as [Upgrading the chart and its CRD](#upgrading-the-chart-and-its-crd) shows |
-| `AdmissionPolicyMissing` | The namespace's admission policy or its binding is missing, or the binding does not deny | Installing or upgrading the narwhal chart |
+| `AdmissionPolicyMissing` | The namespace's admission policy or its binding is missing, or the binding does not deny. For a fleet whose Secrets the controller generates, the same for the Secret admission policy | Installing or upgrading the narwhal chart |
+| `SecretNotOwned` | A Secret the controller would generate, `narwhal-router-token` or `narwhal-engine-key`, exists and the fleet does not own it, or the fleet owns it but it is not Opaque or lacks its key | Deleting the Secret, so the controller generates it, or naming a Secret of your own in `spec.controlTokenSecret` or `spec.engines.apiKeySecret` |
 | `RouterStorageImmutable` | `spec.routers` asks for a storage class or size that the router StatefulSet's volume claim template does not hold, or moves the routers between claims and emptyDir volumes. The message names the StatefulSet and claims | Putting `spec.routers` back, or deleting the StatefulSet `router` and the claims `router-state-router-0` and `router-state-router-1`, which loses the routers' journals and handoff state |
 | `NameRefused` | The fleet is not named `fleet` | Applying it as `fleet` |
 
@@ -622,7 +613,9 @@ Each identity holds only what it uses.
 | `configmaps`, `services`, `statefulsets`, `deployments` | get, list, watch, create, patch, delete |
 | `leases` | create; get and update on `controller.narwhal.example.com` only; get on the routers' `narwhal-router` only |
 
-With the chart's Grafana and no `monitoring.grafana.admin`, the Role also grants create on `secrets`, which RBAC cannot limit to one name, so the controller can create Grafana's admin login; it reads no Secret. Its ClusterRole `<namespace>-<release>-narwhal-nodes` grants get and list on nodes, for discovery, and get by name on the CRD `narwhalfleets.narwhal.example.com` and on the namespace's admission policy and its binding. It has no verb on RBAC objects or `pods/exec`. The pod mounts no ServiceAccount token; the controller container alone mounts a projected token that lasts an hour. It runs as a non-root user, 10001 by default, on a read-only root filesystem, with no capabilities and the `RuntimeDefault` seccomp profile.
+A second Role, `<release>-controller-secrets`, grants create on `secrets`, which RBAC cannot limit to a name, and get on `narwhal-router-token` and `narwhal-engine-key` only, for the Secrets the controller generates. The Secret admission policy `<namespace>-narwhal-secrets` lets the controller's ServiceAccount create only those two and, with the chart's Grafana and no `monitoring.grafana.admin`, Grafana's admin login, each Opaque and immutable, a fleet Secret owned by a `NarwhalFleet` and Grafana's by the Deployment `grafana`, so it cannot create a ServiceAccount token Secret, which it could then read by name, or any other Secret. The ClusterRole `<namespace>-<release>-narwhal-secret-policy` lets it get that policy and its binding by name. The controller lists, watches, updates and deletes no Secret, and never reads Grafana's.
+
+Its ClusterRole `<namespace>-<release>-narwhal-nodes` grants get and list on nodes, for discovery, and get by name on the CRD `narwhalfleets.narwhal.example.com` and on the namespace's admission policy and its binding. It has no verb on RBAC objects or `pods/exec`. The pod mounts no ServiceAccount token; the controller container alone mounts a projected token that lasts an hour. It runs as a non-root user, 10001 by default, on a read-only root filesystem, with no capabilities and the `RuntimeDefault` seccomp profile.
 
 **Whoever writes the fleet** needs the Role `<release>-fleet-editor`, which the chart creates without binding it: get, list, watch, create, update, patch and delete on `narwhalfleets`, and get on `narwhalfleets/status`. Kubernetes' `edit` and `admin` roles do not include it. Bind it to each person or tool that writes the fleet:
 
@@ -694,7 +687,7 @@ spec:
 
 | Change | Recorded as | Reruns |
 | --- | --- | --- |
-| Namespace or fleet, such as a fleet deleted and made again | The fleet's namespace and uid. It names the run, so reuse from an earlier run leaves it out | `access` and every stage after it |
+| Namespace or fleet, such as a fleet deleted and made again, or the nodes it may run on | The fleet's namespace and uid, and its `engines.nodeCount` and `engines.nodeSelector`. It names the run, so reuse from an earlier run leaves it out | `access` and every stage after it |
 | Engine node, model volume, image, checkpoint, launch policy or transport | The fleet's `images` other than `haproxy`, and its `engines` fields other than `apiKeySecret` and each node's `rdma` | `discover` and every stage after it |
 | Model source, revision or endpoint, or the checkpoint's digest | The fleet's `engines.model.fetch` fields other than `tokenSecret`, and `engines.model.treeSha256` | `model` on runs with a model source and every stage after it |
 | Topology discover derived | Each engine's node, GPU IDs, ports, fabric interface, transport, HCA port, GID index and RoCE mode, and the source of each derived value | `engine-prepare` and every stage after it |
@@ -728,7 +721,7 @@ A Job or pod that cannot run fails its stage at once: a container whose configur
 
 ### Checking cluster access
 
-`access` checks that the namespace holds the fleet the pass runs for, by uid. When `spec.engines.nodes` names the engines' nodes, it checks that each exists and offers at least one GPU and one HCA under the fleet's resource names, and fails naming each missing node or resource. Otherwise it takes every Ready, schedulable node that offers `spec.engines.resources.gpu`, and fails when there is none. `access.json` holds the namespace, the fleet and, under `inventory`, each of these nodes with its allocatable resources: the inventory `discover` derives the [engine topology](../configuration/04-Deployment-Inputs.md#engine-topology) from.
+`access` checks that the namespace holds the fleet the pass runs for, by uid. When `spec.engines.nodes` names the engines' nodes, it checks that each exists and offers at least one GPU and one HCA under the fleet's resource names, and fails naming each missing node or resource. Otherwise it takes the Ready, schedulable nodes that offer `spec.engines.resources.gpu`, as [Choosing the engine nodes](#choosing-the-engine-nodes) describes, and fails when there is none. `access.json` holds the namespace, the fleet and, under `inventory`, each of these nodes with its allocatable resources: the inventory `discover` derives the [engine topology](../configuration/04-Deployment-Inputs.md#engine-topology) from.
 
 ### Fetching the checkpoint into the model volume
 
@@ -755,11 +748,11 @@ The stage runs again, with `discover` and every stage after it, when a `fetch` f
 
 ### Discovering the engine nodes
 
-`discover` first lays out the engines on the inventory `access` recorded, each with an equal share of its node's GPUs, unless `spec.engines.nodes` places them, as [Engine topology](../configuration/04-Deployment-Inputs.md#engine-topology) describes. It then stops any engines that run, whose pods hold the GPUs it inspects, and runs one discovery Job on each engine node. The Job runs the engine image with every GPU the node offers and the model volume. It reads the GPU inventory, the image's packages and environment, and the model configuration, and hashes the checkpoint, for every engine of the node. A probe Job for each engine, on the host network, lists the node's addresses, default routes and HCA ports, from which `discover` derives each engine's fabric interface, HCA port, GID index, RoCE mode and transport where the fleet sets none. The controller then builds the fleet, the launch records and the role files as `package` does for SSH hosts, which splits a node's GPUs between its engines by `NARWHAL_NODE_<n>_GPU_IDS`.
+`discover` first lays out the engines on the inventory `access` recorded, each with an equal share of its node's GPUs, unless `spec.engines.nodes` places them, as [Engine topology](../configuration/04-Deployment-Inputs.md#engine-topology) describes. It then stops any engines that run, whose pods hold the GPUs it inspects, and runs one discovery Job on each engine node. The Job runs the engine image with every GPU the node offers and the model volume. It reads the GPU inventory, the image's packages and environment, and the model configuration, and hashes the checkpoint, for every engine of the node. `discover` fails an engine whose checkpoint tree differs from `spec.engines.model.treeSha256`. A fleet that sets none trusts the tree on first use: the first `discover` takes the tree every engine node holds, fails when the nodes hold different trees, and pins it in the run directory, which `status.model.treeSha256` reports, so every later `discover` of the fleet fails on another tree. A fleet made again under the name starts a new run directory and pins again. A probe Job for each engine, on the host network, lists the node's addresses, default routes and HCA ports, from which `discover` derives each engine's fabric interface, HCA port, GID index, RoCE mode and transport where the fleet sets none. The controller then builds the fleet, the launch records and the role files as `package` does for SSH hosts, which splits a node's GPUs between its engines by `NARWHAL_NODE_<n>_GPU_IDS`.
 
 A Job that ran another image than `spec.engines.image`, or a checkpoint whose tree digest differs from `spec.engines.model.treeSha256`, fails the stage. `inspection/` holds each engine's records, each Job's log and `topology.json`, the derived topology with the source of each value, which the run record keeps, without the sources, as the `topology` product of `discover`. The derived variables are in `config/topology.env`. A node that joins or leaves the cluster changes the topology at the next `discover`, which runs when a discovery input changes.
 
-Engine pods run on the host network and take every GPU the fleet gives them, so each GPU node runs the engines of one fleet only. Without `spec.engines.nodes`, every Ready, schedulable GPU node runs the fleet's engines, so on a shared cluster pin the fleet's engines with `spec.engines.nodes`, and give no other fleet, in any namespace, those nodes. The controller sees only its own namespace, so `discover` checks the node once the fleet's own engines are gone: it fails the stage when the kubelet refuses the discovery Job for want of GPUs another workload holds, or when the probe Job finds a port of the engine, or of its UCX TCP port range, already listening on the node.
+Engine pods run on the host network and take every GPU the fleet gives them, so each GPU node runs the engines of one fleet only. Without `spec.engines.nodes`, every Ready, schedulable GPU node that `spec.engines.nodeSelector` and `nodeCount` keep runs the fleet's engines, so on a shared cluster choose the fleet's nodes with `nodeSelector` or `spec.engines.nodes`, and give no other fleet, in any namespace, those nodes. The controller sees only its own namespace, so `discover` checks the node once the fleet's own engines are gone: it fails the stage when the kubelet refuses the discovery Job for want of GPUs another workload holds, or when the probe Job finds a port of the engine, or of its UCX TCP port range, already listening on the node.
 
 ### Preparing the engine pods
 

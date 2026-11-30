@@ -1,5 +1,5 @@
 ---
-description: Deploy a first Narwhal fleet on one Kubernetes GPU node, starting from narwhal deploy init.
+description: Deploy a first Narwhal fleet on one Kubernetes GPU node from the reference layout.
 ---
 
 # One Kubernetes node
@@ -13,39 +13,39 @@ python3 -m venv .venv && . .venv/bin/activate
 python -m pip install 'narwhal-inference==<version>'
 ```
 
-## Writing the fleet with init
+## Writing the fleet
 
-Copy the model's `config.json` to the workstation, or point `--model` at a directory that holds it, then run `init`. To have the `model` stage fetch the checkpoint into the claim instead of staging it by hand, give `--model` its source, `hf://<owner>/<name>` or `s3://<bucket>/<prefix>`; `init` then writes `spec.engines.model.fetch` and reads no configuration, so give `plan` a local copy of `config.json`.
+A Kubernetes fleet needs no `init`. Start from the reference layout [`deploy/layouts/kubernetes-one-node`](https://github.com/athrael-soju/Narwhal/tree/main/deploy/layouts/kubernetes-one-node): its `fleet.yaml` holds only the inputs the controller cannot default or derive, each `CHANGE-ME` under a `Set:` comment. Copy the fleet to `config/helm/fleet.yaml`:
 
 ```bash
 mkdir -p config/helm
-narwhal deploy init --target kubernetes --model models/<model> --engine-key \
-  --namespace narwhal --out config/helm/fleet.yaml
+curl -fsSL -o config/helm/fleet.yaml \
+  https://raw.githubusercontent.com/athrael-soju/Narwhal/main/deploy/layouts/kubernetes-one-node/fleet.yaml
 ```
 
-On a cluster with other GPU nodes, add `--hosts <node>`, which `init` writes as `engines.nodes`. Without it, `discover` derives the engines from every Ready, schedulable GPU node, as in the [two-node layout](Kubernetes-Two-Nodes.md).
+The controller works out the rest:
 
-`init` reads the cluster's Node objects with `kubectl get nodes`, and changes nothing in the cluster. It writes no engine topology: `discover` derives it on every run, as [Engine topology](../../configuration/04-Deployment-Inputs.md#engine-topology) describes. On a node with two GPUs that gives two engines on the node, one GPU each, each with its own default ports, since engine pods run on the node's host network, and `ucx_tcp` between them. `init` prints that topology, sets the context to the model's or 8,192 tokens, whichever is shorter, and the calibration lengths to fit it, `[256, 4096, 8190]` at 8,192. It prints each value with its source, and each placeholder it left.
+- `discover` derives the engines from every Ready, schedulable node that offers the GPU resource, as [Engine topology](../../configuration/04-Deployment-Inputs.md#engine-topology) describes. On a node with two GPUs that gives two engines, one GPU each, each with its own default ports, since engine pods run on the node's host network, and `ucx_tcp` between them. On a cluster with other GPU nodes, set `engines.nodeCount: 1`, or `engines.nodeSelector` to labels that only this node carries.
+- The first `discover` reads the checkpoint's tree digest on the node and pins it. `status.model.treeSha256` reports it, and every later `discover` of the fleet refuses another tree. To choose the tree up front, set `engines.model.treeSha256`, computed as [Staging and identifying the checkpoint](../01-Discover.md#staging-and-identifying-the-checkpoint) shows for a host.
+- The controller generates the routers' control token and the engine API key, each 32 random bytes in hex, in the Secrets `narwhal-router-token` and `narwhal-engine-key`. The fleet owns both, so deleting the fleet deletes them. To rotate either, create a Secret of your own and name it in `controlTokenSecret` or `engines.apiKeySecret`.
 
-The context stops at 8,192 because over `ucx_tcp` the first token of a long prompt waits for its KV to cross TCP. For a small model with one GPU for each engine and a 2 s TTFT target, `plan --model` estimates 1.442 s at 8,190 tokens. At 16,382 tokens it warns:
+Over `ucx_tcp` the first token of a long prompt waits for its KV to cross TCP. For a small model with one GPU for each engine and a 2 s TTFT target, `plan --model` estimates 1.442 s at 8,190 tokens. At 16,382 tokens it warns:
 
 ```text
 narwhal: deploy plan: warning: the first-token budget may not fit slo.ttft_s 2.000s: the estimate first-token deadline 1.564s + prefill of 16382 tokens 0.392s + router overhead 0.050s = 2.006s is within its 25% margin of it. The longest calibration length the estimate fits is 16310; end spec.calibration.inputTokens there, or raise spec.slo.ttftS
 ```
 
-With two GPUs for each engine, on a node with four, the same model fits: `plan` estimated 1.810 s and preflight measured 1.554 s. To serve a longer context over TCP, raise the `spec.engines.launch` entry `NARWHAL_CONTEXT_LENGTH` and the longest of `spec.calibration.inputTokens` together and run `plan --model` before you apply the fleet.
-
-`init` also writes `config/helm/fleet-secrets.yaml` at mode 0600: a Secret `router-token-v1` with a new control token and, with `--engine-key`, a Secret `engine-key-v1` with a new engine API key, which the fleet names. It prints neither. Without `--engine-key` the engines run without an API key.
-
-To read the whole file before you run `init`, or to write it by hand, start from the reference layout [`deploy/layouts/kubernetes-one-node`](https://github.com/athrael-soju/Narwhal/tree/main/deploy/layouts/kubernetes-one-node). Its `fleet.yaml` is the file `init --engine-key` writes for a node with two GPUs, with each value that names your site, such as the node's name, its GPU resource and the namespace, left as `CHANGE-ME`. Copy the fleet to `config/helm/fleet.yaml`, and create the Secrets it names yourself: `router-token-v1` with key `token` and `engine-key-v1` with key `key`, each holding 32 random bytes in hex.
+With two GPUs for each engine, on a node with four, the same model fits: `plan` estimated 1.810 s and preflight measured 1.554 s. To serve a longer context over TCP, set the `spec.engines.launch` entry `NARWHAL_CONTEXT_LENGTH` and the longest of `spec.calibration.inputTokens` together, and run `plan --model` before you apply the fleet.
 
 ## Setting the placeholders
 
-Each value `init` could not derive holds `CHANGE-ME`, with a `Set:` comment above it. On one node they are:
+Each value the controller cannot default holds `CHANGE-ME`, with a `Set:` comment above it:
 
+- `metadata.namespace`: the namespace the fleet runs in, `narwhal` below.
 - `engines.image`: the engine image by registry digest. HAProxy and the fabric Jobs run the images the released chart names, unless `images.haproxy` or `images.host` names another.
-- `engines.model.treeSha256`: the checkpoint's digest, which the `model` stage also checks a fetched tree against, computed on a node that sees it, as [Staging and identifying the checkpoint](../01-Discover.md#staging-and-identifying-the-checkpoint) shows for a host.
-- With a fetched model, `engines.model.fetch.revision`, the full commit hash of a `hf://` source. A private or gated source also needs `engines.model.fetch.tokenSecret`, a Secret that holds its token, as [Fetching the checkpoint into the model volume](../Kubernetes.md#fetching-the-checkpoint-into-the-model-volume) describes, and the claim must be writable by the controller's user, `controller.runAsUser`.
+- `engines.model.name`: the served model name.
+- `engines.resources.gpu`: the extended resource the node's GPU device plugin offers, such as `nvidia.com/gpu`.
+- To have the `model` stage fetch the checkpoint into the claim instead of staging it by hand, add `engines.model.fetch` with its `source`, `hf://<owner>/<name>` or `s3://<bucket>/<prefix>`, and for a `hf://` source the full commit hash in `revision`. A fetched model also needs `engines.model.treeSha256`, which the `model` stage checks the fetched tree against. A private or gated source also needs `engines.model.fetch.tokenSecret`, a Secret that holds its token, as [Fetching the checkpoint into the model volume](../Kubernetes.md#fetching-the-checkpoint-into-the-model-volume) describes, and the claim must be writable by the controller's user, `controller.runAsUser`.
 - `engines.modelVolume.persistentVolumeClaim.claimName`: the claim that serves the checkpoint. To serve it from a directory on the node instead, replace `persistentVolumeClaim` with `hostPath`, and set the narwhal chart's `modelVolumeSources: [hostPath]` and `modelHostPathPrefixes` to a list with a directory that holds it, such as `[/models]`. An `nfs` volume takes `modelNfsServers` and `modelNfsPathPrefixes`, and a `csi` volume `modelCsiDrivers`, the same way, as the [chart's README](https://github.com/athrael-soju/Narwhal/tree/main/deploy/helm/narwhal) describes.
 - `slo.ttftS` and `slo.tpotS`: the SLO targets, as [Setting production SLOs](../../measure/02-Targets-and-Freeze.md#setting-production-slos) describes.
 
@@ -53,12 +53,11 @@ On a node whose default container runtime exposes no GPUs, also set `engines.res
 
 ## Installing the chart
 
-The released chart installs with no values file. It names every image by digest from its [release manifest](../Kubernetes.md#the-release-manifest): the Narwhal image, which the controller, the routers, the gate Jobs and the sidecars run, the narwhal-host image, HAProxy, Prometheus and Grafana. It takes the state volume from the cluster's default StorageClass, runs Prometheus and Grafana, and has the controller generate Grafana's admin login. Check the images' and the chart's signatures first, as [Verifying a release](../Kubernetes.md#verifying-a-release) shows. A cluster that cannot reach `ghcr.io` runs [images you build yourself](../Kubernetes.md#building-the-image-yourself). Create the namespace and the Secrets, then install the chart:
+The released chart installs with no values file. It names every image by digest from its [release manifest](../Kubernetes.md#the-release-manifest): the Narwhal image, which the controller, the routers, the gate Jobs and the sidecars run, the narwhal-host image, HAProxy, Prometheus and Grafana. It takes the state volume from the cluster's default StorageClass, runs Prometheus and Grafana, and has the controller generate Grafana's admin login. Check the images' and the chart's signatures first, as [Verifying a release](../Kubernetes.md#verifying-a-release) shows. A cluster that cannot reach `ghcr.io` runs [images you build yourself](../Kubernetes.md#building-the-image-yourself). Create the namespace, then install the chart:
 
 ```bash
 kubectl create namespace narwhal
 kubectl label namespace narwhal pod-security.kubernetes.io/enforce=privileged
-kubectl apply --namespace narwhal -f config/helm/fleet-secrets.yaml
 helm install narwhal oci://ghcr.io/athrael-soju/charts/narwhal --version <version> \
   --namespace narwhal
 ```
@@ -78,16 +77,16 @@ narwhal deploy plan --target kubernetes --run runs/deploy/first-deploy --fleet c
   --model models/<model>
 ```
 
-`plan` names each field that still holds `CHANGE-ME`, then each field the controller would refuse, and exits 2. It then estimates from the model's configuration whether the first-token budget can fit `slo.ttftS`, and exits 1 naming the longest calibration length that would when it cannot, as [Estimating the budget before the run](../06-Profile-and-Preflight.md#estimating-the-budget-before-the-run) describes. Otherwise it dry-runs the apply on the API server and prints each stage and why it would run. It needs a kubeconfig that may apply the fleet, such as the workstation identity of [`narwhal deploy`](../../cli/Deploy.md#on-a-kubernetes-cluster).
+`plan` names each field that still holds `CHANGE-ME`, then each field the controller would refuse, and exits 2. Give `--model` a local copy of the model's `config.json`, or a directory that holds it. `plan` then estimates from the model's configuration whether the first-token budget can fit `slo.ttftS`, and exits 1 naming the longest calibration length that would when it cannot, as [Estimating the budget before the run](../06-Profile-and-Preflight.md#estimating-the-budget-before-the-run) describes. Otherwise it dry-runs the apply on the API server and prints each stage and why it would run. It needs a kubeconfig that may apply the fleet, such as the workstation identity of [`narwhal deploy`](../../cli/Deploy.md#on-a-kubernetes-cluster).
 
 ## Applying and following the fleet
 
 ```bash
 kubectl apply --server-side --namespace narwhal -f config/helm/fleet.yaml
-kubectl get narwhalfleet --namespace narwhal --watch
+kubectl wait --namespace narwhal --for=condition=Ready narwhalfleet/fleet --timeout=4h
 ```
 
-`STAGE` names the stage that runs, and `READY` turns `True` and `SERVING` `true` once `router-start` passes. The first pass takes as long as hashing the checkpoint, starting the engines, profiling and calibrating. `kubectl describe narwhalfleet fleet --namespace narwhal` shows whether the fleet is `Stalled`, with the stage and its failure, and [Recovery](../Kubernetes.md#recovery) says what clears a stall. If the `slo` gate fails, [When the first-token budget fails](../06-Profile-and-Preflight.md#when-the-first-token-budget-fails) says what to change. Editing the file and applying it again clears the stall, and a changed context reruns the fleet from `discover`.
+`kubectl wait` returns once the fleet is `Ready` for the spec you applied, which is when `router-start` passes. The first pass takes as long as hashing the checkpoint, starting the engines, profiling and calibrating. Meanwhile `kubectl get narwhalfleet --namespace narwhal` shows the stage that runs in `STAGE`. `kubectl describe narwhalfleet fleet --namespace narwhal` shows whether the fleet is `Stalled`, with the stage and its failure, and [Recovery](../Kubernetes.md#recovery) says what clears a stall. If the `slo` gate fails, [When the first-token budget fails](../06-Profile-and-Preflight.md#when-the-first-token-budget-fails) says what to change. Editing the file and applying it again clears the stall, and a changed context reruns the fleet from `discover`.
 
 Reach Grafana, Prometheus and the fleet from the workstation, each in its own terminal, with a kubeconfig that may get services and create `pods/portforward` in the namespace:
 
