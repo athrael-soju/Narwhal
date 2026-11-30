@@ -25,7 +25,7 @@ from narwhal.observability.stack.start import cli as stack_cli
 from narwhal.profiling.calibration import MIN_SAMPLES_PER_GROUP
 from narwhal.serving.control_token import ROUTER_TOKEN_ENV
 from tests import CONTROL_TOKEN
-from tests.deployment import fleet_files
+from tests.deployment import deploy_hosts, fleet_files
 from tests.deployment.deploy_hosts import Fleet
 
 ENGINES = ("engine-1", "engine-2")
@@ -45,7 +45,7 @@ def assert_stack_accepts(test: unittest.TestCase, command: str) -> None:
     """
     words = shlex.split(command)
     module = words.index("narwhal.observability.stack.start.cli")
-    listeners = dict(word.split("=", 1) for word in words[1 : words.index(".venv/bin/python")])
+    listeners = dict(word.split("=", 1) for word in words[1 : words.index("python")])
     stderr = io.StringIO()
     with (
         patch.dict(os.environ, listeners, clear=True),
@@ -58,11 +58,15 @@ def assert_stack_accepts(test: unittest.TestCase, command: str) -> None:
     start.assert_called_once()
 
 
+HOSTS = ("node-1", "node-2")
+
+
 def every_stage() -> set[str]:
-    keys = {"discover", "package", "cache-groups", "profile", "calibrate", "fleet-limits"}
+    keys = {"discover", "cache-groups", "profile", "calibrate", "fleet-limits"}
     keys |= {"lease-check", "load-balancer", "monitoring"}
     keys |= {f"access[{host}]" for host in ("node-1", "node-2")}
-    keys |= {f"install[{host}]" for host in ("node-1", "node-2")}
+    keys |= {f"images[{host}]" for host in ("node-1", "node-2")}
+    keys |= {f"roles[{host}]" for host in ("node-1", "node-2")}
     for stage in (
         "engine-inspect",
         "engine-prepare",
@@ -120,6 +124,58 @@ class DeployTests(unittest.TestCase):
         self.assertNotIn("NARWHAL_CONTROL_METRICS_URL", command)
         assert_stack_accepts(self, command)
 
+    def test_every_image_a_host_runs_is_the_release_manifest_s(self):
+        code, result = self.deploy("run")
+        self.assertEqual((code, result["status"]), (0, "success"), result)
+        release = self.fleet.release
+        # Each host pulled what it lacked of the images it runs, by the manifest's references.
+        self.assertEqual(
+            sorted(self.fleet.pulled),
+            sorted(
+                [
+                    ("node-1", name)
+                    for name in ("haproxy", "narwhal-host", *deploy.images.MONITORING)
+                ]
+                + [("node-2", "narwhal-host")]
+            ),
+        )
+        for host in ("node-1", "node-2"):
+            attempt = self.run / run_record.read(self.run)["stages"][f"images[{host}]"]["directory"]
+            found = json.loads((attempt / deploy.images.EVIDENCE).read_text())
+            for name, image_id in found["images"].items():
+                self.assertTrue(release.images[name].matches(image_id, found["platform"]), name)
+        # Every step, supervised process and fabric sample ran in the host image the manifest
+        # pins, by its ID.
+        host_image = release.images["narwhal-host"].digest
+        ran = {c.image for c in self.fleet.containers_run}
+        ran |= {c.image for c in self.fleet.unit_containers.values()}
+        self.assertEqual(ran, {host_image})
+        self.assertTrue(self.fleet.unit_containers)
+        # HAProxy runs by the ID the images stage checked, never pulled by its reference.
+        command = self.fleet.steps["start HAProxy"].command
+        self.assertIn("--pull never --user", command)
+        self.assertIn(release.images["haproxy"].digest, command)
+        self.assertNotIn(release.reference("haproxy"), command)
+
+    def test_an_image_removed_from_a_host_is_pulled_again(self):
+        self.assertEqual(self.deploy("run")[0], 0)
+        reference = self.fleet.release.reference("narwhal-host")
+        del self.fleet.present["node-2"][reference]
+        code, result = self.deploy("run")
+        self.assertEqual(code, 0, result)
+        self.assertIn("images[node-2]", self.ran(result))
+        self.assertNotIn("images[node-1]", self.ran(result))
+        self.assertEqual(self.fleet.pulled.count(("node-2", "narwhal-host")), 2)
+
+    def test_an_image_whose_id_the_manifest_does_not_record_stops_the_run(self):
+        reference = self.fleet.release.reference("narwhal-host")
+        self.fleet.foreign[reference] = "sha256:" + "0" * 64
+        code, result = self.deploy("run")
+        self.assertEqual((code, result["data"]["failed_stage"]), (4, "images[node-1]"), result)
+        message = result["errors"][0]["message"]
+        self.assertIn(f"narwhal-host {reference} has image ID sha256:{'0' * 64}", message)
+        self.assertNotIn("engine-inspect[engine-1]", run_record.read(self.run)["stages"])
+
     def test_run_reaches_a_ready_router_and_a_rerun_repeats_nothing(self):
         code, result = self.deploy("run")
         self.assertEqual((code, result["status"]), (0, "success"), result)
@@ -169,8 +225,7 @@ class DeployTests(unittest.TestCase):
 
         code, result = self.deploy("run")
         self.assertEqual((code, self.ran(result)), (0, set()))
-        self.assertEqual(self.fleet.calls["package"], 1)
-        self.assertEqual(self.fleet.calls["install[node-1]"], 1)
+        self.assertEqual(self.fleet.calls["images[node-1]"], 1)
 
     def reuse(self) -> tuple[int, dict]:
         """Stop the fleet, then deploy it into a second run directory that reuses the first's
@@ -453,18 +508,53 @@ class DeployTests(unittest.TestCase):
         os.environ["NARWHAL_MODEL_DIR"] = "/models/other"
         code, result = self.deploy("run")
         self.assertEqual(code, 0, result)
-        self.assertEqual(self.ran(result), every_stage() - {"access[node-1]", "access[node-2]"})
+        pulled = {f"{stage}[{host}]" for stage in ("access", "images") for host in HOSTS}
+        self.assertEqual(self.ran(result), every_stage() - pulled)
         self.assertEqual(len(self.fleet.units), UNITS)
         self.assertEqual(set(self.fleet.containers), {"engine-1", "engine-2", "load-balancer"})
 
-    def test_an_engine_moved_to_another_host_rediscovers_before_packaging(self):
+    def test_discovery_inspects_each_host_in_the_host_image_with_its_accelerators(self):
+        code, result = self.deploy("run")
+        self.assertEqual(code, 0, result)
+        shell = self.fleet.discover_shell(hosts.SSH(dict(os.environ), self.root / "logs"))
+        self.assertIsInstance(shell, remote.ImageShell)
+        node = deploy.Deployment(self.run, dict(os.environ)).host("node-1")
+        container = shell.containers(node)
+        self.assertEqual(container.gpus, "auto")
+        self.assertEqual(container.image, deploy_hosts.manifest().images["narwhal-host"].digest)
+
+    def test_the_subcommands_run_alone_read_the_role_files_of_the_roles_stage(self):
+        self.deploy("run", "--until", "discover")
+        with self.assertRaisesRegex(ValueError, "no roles stage passed there"):
+            deploy.recorded_roles(self.run)
+        self.deploy("run")
+        stages = run_record.read(self.run)["stages"]
+        rolled = self.run / stages["roles[node-1]"]["directory"] / deploy.images.ROLES
+        self.assertEqual(deploy.recorded_roles(self.run), rolled)
+        self.assertTrue((rolled / "node-1").is_dir())
+
+    def test_model_staging_writes_beside_each_model_directory_and_reads_nothing_else(self):
+        self.deploy("run")
+        deployment = deploy.Deployment(self.run, dict(os.environ))
+        node = deployment.host("node-1")
+        model = discovery.value(deployment.env, 1, "MODEL_DIR")
+        stages = run_record.read(self.run)["stages"]
+        imaged = self.run / stages["images[node-1]"]["directory"]
+        staging = deployment.container(imaged, "Narwhal-deploy/x", node, staging=True)
+        reading = deployment.container(imaged, "Narwhal-deploy/x", node)
+        self.assertNotIn(model, staging.paths)
+        self.assertIn(os.path.dirname(model.rstrip("/")), staging.writable)
+        self.assertIn(model, reading.paths)
+        self.assertEqual(reading.writable, ())
+
+    def test_an_engine_moved_to_another_host_rediscovers_before_the_role_files(self):
         # The stages read the inventory that discover wrote, not one derived again.
         with patch.object(deploy, "load_hosts", hosts.load_hosts):
             self.deploy("run")
             os.environ["NARWHAL_NODE_2_SSH"] = os.environ["NARWHAL_NODE_1_SSH"]
             code, result = self.deploy("run")
         self.assertEqual((code, result["status"]), (0, "success"), result)
-        self.assertLessEqual({"discover", "package"}, self.ran(result))
+        self.assertLessEqual({"images[node-1]", "discover", "roles[node-1]"}, self.ran(result))
         self.assertEqual(self.fleet.calls["discover"], 2)
         discovered = self.run / run_record.read(self.run)["stages"]["discover"]["directory"]
         inventory = json.loads((discovered / "config/hosts.local.json").read_text())
@@ -625,7 +715,7 @@ class DeployTests(unittest.TestCase):
                 self.assertEqual((code, self.ran(result)), (0, set()))
         # A setting no router takes keeps them.
         starts = self.fleet.calls["start router"]
-        os.environ["NARWHAL_HAPROXY_IMAGE"] = "haproxy@sha256:" + "b" * 64
+        os.environ["NARWHAL_GRAFANA_BIND_ADDRESS"] = "127.0.0.2"
         code, result = self.deploy("run")
         self.assertEqual(code, 0, result)
         self.assertEqual(self.fleet.calls["start router"], starts)
@@ -889,7 +979,8 @@ class DeployTests(unittest.TestCase):
         self.assertEqual((code, result["status"]), (1, "failed_gate"))
         error = result["errors"][0]
         self.assertEqual(error["stage"], "engine-check[engine-1]")
-        # Both router hosts have the package, so each receives the failed run's status.
+        # Both router hosts passed their images stage, so each receives the failed run's
+        # status.
         self.assertEqual(self.fleet.calls["upload deployment-status"], 2)
         status = json.loads((self.run / "deployment-status.json").read_text())
         self.assertIn(
@@ -922,8 +1013,6 @@ class DeployTests(unittest.TestCase):
         self.deploy("run")
         host = self.root / "host"
         (host / "runs/deployment").mkdir(parents=True)
-        (host / ".venv/bin").mkdir(parents=True)
-        (host / ".venv/bin/activate").write_text("")
         tools = self.root / "tools"
         tools.mkdir()
         for name, body in (("python", "exit 0"), ("docker", "exit 1")):
@@ -1013,14 +1102,6 @@ class DeployTests(unittest.TestCase):
             code, result = self.deploy("plan")
         self.assertEqual((code, result["status"]), (1, "failed_gate"))
         self.assertIn("node-1: no linger", [error["message"] for error in result["errors"]])
-
-    def test_plan_names_a_router_host_without_docker_compose(self):
-        self.fleet.compose_problem = "no compose"
-        code, result = self.deploy("plan")
-        self.assertEqual((code, result["status"]), (1, "failed_gate"))
-        messages = [error["message"] for error in result["errors"]]
-        # Only the primary router's host runs the monitoring stack.
-        self.assertEqual(messages, ["node-1: no compose"])
 
     def test_down_stops_what_the_run_started(self):
         self.deploy("run")
@@ -1152,7 +1233,7 @@ class DeployTests(unittest.TestCase):
 
     def keyed_run(self, key: str) -> dict:
         os.environ["NARWHAL_ENGINE_KEY"] = key
-        code, result = self.deploy("run", "--until", "package")
+        code, result = self.deploy("run", "--until", "roles")
         self.assertEqual(code, 0, result)
         return result
 
@@ -1234,7 +1315,7 @@ class DeployTests(unittest.TestCase):
         self.assertTrue(
             any(
                 m.startswith("NARWHAL_DEPLOYMENT_REVISION is retired")
-                and "spec.ssh.package.wheelSha256" in m
+                and "spec.release.manifestSha256" in m
                 for m in messages
             ),
             messages,
@@ -1278,7 +1359,7 @@ class DeployTests(unittest.TestCase):
         code, result = self.deploy("run")
         self.assertEqual(code, 0, result)
         self.assertTrue(
-            {"discover", "package", *(f"router-start[{host}]" for host in ROUTERS)}
+            {"discover", "roles[node-1]", *(f"router-start[{host}]" for host in ROUTERS)}
             <= self.ran(result)
         )
         self.assertEqual(self.ran(self.deploy("run")[1]), set())
@@ -1287,51 +1368,32 @@ class DeployTests(unittest.TestCase):
         self.keyed_run("stub-key-1")
         salt = (self.run / run_record.SALT).read_bytes()
         self.assertEqual(self.ran(self.keyed_run("stub-key-1")), set())
-        self.assertTrue({"discover", "package"} <= self.ran(self.keyed_run("stub-key-2")))
+        self.assertTrue({"discover", "roles[node-1]"} <= self.ran(self.keyed_run("stub-key-2")))
         # The salt is made once.
         self.assertEqual((self.run / run_record.SALT).read_bytes(), salt)
 
-    def test_a_record_with_unkeyed_digests_is_keyed_in_place_without_a_rerun(self):
+    def test_a_record_of_an_earlier_version_is_refused_with_the_way_on(self):
         self.keyed_run("stub-key-1")
-        record = run_record.read(self.run)
-        unkeyed = deploy.inputs(dict(os.environ))
-        record["inputs"] = {
-            name: {"digest": value.digest, "source": value.source}
-            for name, value in unkeyed.items()
-        }
-        for entry in record["stages"].values():
-            del entry["reused"], entry["job_uids"]
-            digests = entry["input_digests"]
-            for name in set(digests) & set(unkeyed):
-                digests[name] = unkeyed[name].digest
-            entry["outputs"] = [
-                {
-                    "path": output["path"],
-                    "sha256": digest(self.run / output["path"]),
-                    "size": output["size"],
-                    "mode": output["mode"],
-                }
-                for output in entry["outputs"]
-            ]
-        # As a version 2 runner wrote it, before any run directory had a salt.
-        document = {"schema": "narwhal.deployment-run", "schema_version": 2, **record}
-        (self.run / "run.json").write_text(json.dumps(document))
-        (self.run / run_record.SALT).unlink()
-        self.assertEqual(self.ran(self.keyed_run("stub-key-1")), set())
-        written = json.loads((self.run / "run.json").read_text())
-        self.assertEqual(written["schema_version"], 6)
-        text = (self.run / "run.json").read_text()
-        for value in unkeyed.values():
-            self.assertNotIn(value.digest, text)
-        for entry in run_record.read(self.run)["stages"].values():
-            for output in entry["outputs"]:
-                self.assertIn("hmac_sha256", output)
+        document = json.loads((self.run / "run.json").read_text())
+        self.assertEqual(document["schema_version"], 7)
+        for version in (2, 6):
+            with self.subTest(version=version):
+                # As a runner of that version wrote it, with the package and install stages.
+                (self.run / "run.json").write_text(
+                    json.dumps({**document, "schema_version": version})
+                )
+                os.environ["NARWHAL_ENGINE_KEY"] = "stub-key-1"
+                code, result = self.deploy("run", "--until", "images")
+                self.assertEqual(code, 2, result)
+                message = result["errors"][0]["message"]
+                self.assertIn(f"is a version {version} run record", message)
+                self.assertIn("start a new run directory", message)
 
     def test_a_salt_other_users_can_read_is_refused(self):
         self.keyed_run("stub-key-1")
         (self.run / run_record.SALT).chmod(0o644)
         os.environ["NARWHAL_ENGINE_KEY"] = "stub-key-1"
-        code, result = self.deploy("run", "--until", "package")
+        code, result = self.deploy("run", "--until", "images")
         self.assertEqual(code, 2, result)
         self.assertIn("run.salt must be a regular file", result["errors"][0]["message"])
 
@@ -1394,8 +1456,8 @@ class WitnessPairTests(unittest.TestCase):
         self.assertEqual((code, result["status"]), (0, "success"), result)
         self.assertEqual(self.ran(result), every_stage() - {"lease-check"} | {"witness-start"})
         argv = self.fleet.argv["witness"]
-        root = argv[0].removesuffix("/.venv/bin/narwhal-witness")
-        self.assertNotEqual(root, argv[0])
+        self.assertEqual(argv[0], "narwhal-witness")
+        root = f"/home/deploy/Narwhal-deploy/{run_record.read(self.run)['run_id']}"
         # The state lives in the deployment directory, outside every run.
         self.assertEqual(argv[argv.index("--state") + 1], f"{root}/witness/lease.json")
         self.assertEqual(argv[argv.index("--host") + 1 :], ["10.0.0.1", "--port", "8470"])

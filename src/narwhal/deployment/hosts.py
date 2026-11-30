@@ -34,7 +34,9 @@ STAGE_LIMITS = {
     # Each engine host's copy of the checkpoint, which streams the whole tree.
     "model": 21600.0,
     "discover": 3600.0,
-    "install": 1800.0,
+    # Each host's pull of the release images it lacks, and the copy of its role files.
+    "images": 1800.0,
+    "roles": 600.0,
     "engine-inspect": 300.0,
     "engine-prepare": 300.0,
     "engine-check": 1800.0,
@@ -902,12 +904,13 @@ Result = TypeVar("Result")
 
 
 def parallel(
-    ssh: SSH, function: Callable[[Item], Result], items: Iterable[Item], workers: int
+    ssh: object, function: Callable[[Item], Result], items: Iterable[Item], workers: int
 ) -> Iterator[tuple[Item, Result]]:
     """Run `function` over `items` in up to `workers` threads, yielding results in order.
 
     When the caller is interrupted or one call fails, the calls not yet started are dropped and
-    the host commands in flight are stopped through `ssh.cancel`, so the threads end at once
+    the host commands in flight are stopped through `ssh.cancel` (an `SSH` or a runner that
+    wraps one), so the threads end at once
     instead of running on to their time limits.
     """
     jobs = list(items)

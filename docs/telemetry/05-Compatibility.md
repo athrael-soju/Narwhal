@@ -41,7 +41,7 @@ Interface versions in this release:
 | Command result | `narwhal.command-result` | 1 | `command_result` |
 | Contract manifest | `narwhal.contract-manifest` | 1 | `cli` |
 | Diagnostic bundle | `narwhal.diagnostic-bundle` | 1 | `diagnostic_bundle` |
-| Deployment run record | `narwhal.deployment-run` | 6 | `deployment_run` |
+| Deployment run record | `narwhal.deployment-run` | 7 | `deployment_run` |
 | Deployment status | `narwhal.deployment-status` | 1 | `deployment_status` |
 | Capacity trial definition | `narwhal.capacity-trial` | 1 | `trial` |
 | Release manifest | `narwhal.release-manifest` | 1 | `release_manifest` |
@@ -74,11 +74,7 @@ The schema version of each interface, including the [command result](../Command-
 
 Router state handoff version `2` is the handoff a primary signs under the router control token. Its fields are those of version `1`, which 0.13.0 writes unsigned. A version `2` standby refuses a version `1` primary's handoff as `incompatible handoff version` and never takes over from it, and a router started with `--resume` refuses a version `1` handoff at its state path. Upgrade both routers of a pair together, as [Upgrading from 0.13.0](../operate/04-Upgrade-and-Validate.md#upgrading-from-0130) describes.
 
-Deployment run record version `3` keeps the digests of inputs and output files as HMAC-SHA256 under the run directory's `run.salt`, and names an output's digest `hmac_sha256` in place of `sha256`. A version `3` runner reads a version `2` record and keys its digests in place the next time it writes the record, so no stage reruns for the upgrade. A release that writes version `2` refuses a version `3` record with `deployment_run schema version 3 is newer than this build`, so to roll back, restore the run directory from before the upgrade. See [Deployment run record](06-Deployment-Runs.md).
-
-Deployment run record version `4` adds each stage's `reused`, which names the earlier run whose evidence the stage copied. The change is additive: a version `4` runner reads a version `3` record with `reused` set to `null` and reruns nothing. A release that writes version `3` refuses a version `4` record as newer than its build, so restore the run directory from before the upgrade to roll back.
-
-Deployment run record version `5` adds each stage's `job_uids`, the uid of each Kubernetes Job the attempt created, which a resumed attempt checks before it adopts a Job. A version `5` runner reads a version `4` record with `job_uids` empty, so an attempt interrupted across the upgrade deletes its Jobs and creates them again instead of adopting them. A release that writes version `4` refuses a version `5` record as newer than its build; restore the run directory from before the upgrade to roll back.
+Deployment run record version `7` replaces the SSH target's `package` and `install` stages with `images`, which pulls the release's images, and `roles`, which copies the role files, and runs every host step from the release's `narwhal-host` image. A version `7` runner reads no earlier record: it refuses one with `<path> is a version <n> run record, which this build no longer reads: its stages predate the images stage of version 7; start a new run directory, which runs every stage again`. Start a new run directory, and keep the old one to roll back with the release that wrote it. A release that writes an earlier version refuses a version `7` record as newer than its build. See [Deployment run record](06-Deployment-Runs.md).
 
 Metrics version `4` adds the `origin` label to `narwhal_slo_seconds`: `configured` for a target the fleet sets, `derived` for one that `fleet-limits` derives from the profiles and calibration. See [Prometheus metrics](03-Metrics-and-Control.md#prometheus-metrics).
 

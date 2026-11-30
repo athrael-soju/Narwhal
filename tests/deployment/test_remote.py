@@ -7,6 +7,7 @@ import http.server
 import io
 import json
 import os
+import socket
 import subprocess
 import tempfile
 import threading
@@ -68,8 +69,6 @@ class StepTests(unittest.TestCase):
         self.ssh = LocalSSH(self.home)
         deployment = self.home / "Narwhal-deploy" / "x"
         (deployment / "runs/deployment").mkdir(parents=True)
-        (deployment / ".venv/bin").mkdir(parents=True)
-        (deployment / ".venv/bin/activate").write_text("export ACTIVATED=1\n")
         write_environment(deployment / "runs/deployment/.env.engine-1", {"ROLE_VALUE": "a b"})
         self.out = self.home / "attempt"
         self.out.mkdir()
@@ -81,8 +80,7 @@ class StepTests(unittest.TestCase):
 
     def test_a_step_runs_in_the_role_environment_and_returns_its_files(self):
         command = (
-            'mkdir -p work/probe && printf %s "$ROLE_VALUE $ACTIVATED" > work/probe/value.txt'
-            " && echo done"
+            'mkdir -p work/probe && printf %s "$ROLE_VALUE" > work/probe/value.txt && echo done'
         )
         output = remote.run(
             self.ssh,
@@ -90,9 +88,45 @@ class StepTests(unittest.TestCase):
             self.out,
         )
         self.assertEqual(output, "done")
-        self.assertEqual((self.out / "probe/value.txt").read_text(), "a b 1")
+        self.assertEqual((self.out / "probe/value.txt").read_text(), "a b")
         self.assertEqual(oct((self.out / "probe/value.txt").stat().st_mode & 0o777), "0o600")
         self.assertTrue((self.home / "Narwhal-deploy/x/runs/deploy/r/work").is_dir())
+
+    def test_a_step_of_the_host_image_runs_in_its_container(self):
+        # A stand-in Docker daemon: the socket, and a `docker` that records each command and
+        # runs the step's script as the container would.
+        server = socket.socket(socket.AF_UNIX)
+        server.bind(str(self.home / "docker.sock"))
+        self.addCleanup(server.close)
+        tools = self.home / "bin"
+        tools.mkdir()
+        (tools / "docker").write_text(
+            f"""#!/bin/sh
+printf '%s\\n' "$1" >> {self.home / "docker.log"}
+test "$1" = run || exit 0
+while test "$1" != sh; do shift; done
+shift
+exec sh "$@"
+"""
+        )
+        (tools / "docker").chmod(0o700)
+        container = remote.Container("sha256:" + "e" * 64, "Narwhal-deploy/x")
+        with (
+            patch.object(remote, "DOCKER_SOCKET", str(self.home / "docker.sock")),
+            patch.dict(os.environ, {"PATH": f"{tools}:{os.environ['PATH']}"}),
+        ):
+            output = remote.run(
+                self.ssh,
+                self.step(
+                    'printf %s "$ROLE_VALUE" > value.txt && echo done',
+                    returns={"value.txt": "value.txt"},
+                    container=container,
+                ),
+                self.out,
+            )
+        self.assertEqual(output, "done")
+        self.assertEqual((self.out / "value.txt").read_text(), "a b")
+        self.assertEqual((self.home / "docker.log").read_text().split(), ["run"])
 
     def test_a_failed_step_names_its_last_line_and_keeps_its_evidence(self):
         command = "{ echo evidence > kept.json; echo first; echo 'the probe failed'; exit 3; }"
@@ -143,6 +177,29 @@ class StepTests(unittest.TestCase):
             remote.replace(self.ssh, HOST, "deployment-status", source, "dir/status.json")
             self.assertEqual((self.home / "dir/status.json").read_text(), text)
         self.assertEqual(sorted(p.name for p in (self.home / "dir").iterdir()), ["status.json"])
+
+
+class ContainerTests(unittest.TestCase):
+    def test_auto_passes_the_accelerators_the_host_has(self):
+        container = remote.Container("sha256:" + "e" * 64, "Narwhal-deploy/x", gpus="auto")
+        text = remote.options(container)
+        self.assertIn("if test -e /dev/kfd; then", text)
+        self.assertIn('--device "$device"', text)
+        self.assertIn('elif test -e /dev/nvidiactl; then set -- "$@" --gpus all; fi', text)
+
+    def test_an_unknown_accelerator_kind_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "gpus must be one of cuda, rocm, auto"):
+            remote.Container("sha256:" + "e" * 64, "Narwhal-deploy/x", gpus="tpu")
+
+    def test_the_image_shell_stops_the_commands_in_flight_through_its_ssh(self):
+        cancelled = []
+
+        class Stopping:
+            def cancel(self) -> None:
+                cancelled.append(True)
+
+        remote.ImageShell(Stopping(), lambda host: None).cancel()  # type: ignore[arg-type]
+        self.assertEqual(cancelled, [True])
 
 
 class SSHRunnerTests(unittest.TestCase):

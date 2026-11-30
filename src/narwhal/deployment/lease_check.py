@@ -1,4 +1,4 @@
-"""Host commands of the `lease-check` stage, run from the installed wheel on each router host.
+"""Host commands of the `lease-check` stage, run from the host image on each router host.
 
 Each command works on a probe lease beside the router pair's lease, through the router's own
 `FileLease`: the same lock file, the same write to a temporary file renamed over the lease,

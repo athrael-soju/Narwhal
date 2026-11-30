@@ -74,7 +74,9 @@ CONTRACTS: dict[str, Contract] = {
     # Version 5 adds each stage's `job_uids`, which reads as empty from an older record.
     # Version 6 makes the topology a `discover` output, its `topology` product, so the input
     # digests of a version 5 record differ and its discover runs again with every later stage.
-    DEPLOYMENT_RUN: Contract("narwhal.deployment-run", 6, older=(2, 3, 4, 5)),
+    # Version 7 replaces the SSH target's package and install stages with images; no build
+    # reads an older record.
+    DEPLOYMENT_RUN: Contract("narwhal.deployment-run", 7),
     DEPLOYMENT_STATUS: Contract("narwhal.deployment-status"),
     TRIAL: Contract("narwhal.capacity-trial"),
     # The images and charts one release pins, which a fleet pins in spec.release.

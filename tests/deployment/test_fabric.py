@@ -7,8 +7,10 @@ import json
 import os
 import re
 import shutil
+import socket
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -16,7 +18,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from narwhal.deployment import fabric, fleet_resource
+from narwhal.deployment import fabric, fleet_resource, remote
 from narwhal.deployment.hosts import Host, RemoteError
 from tests.deployment.fabric_hosts import REMOTE_DIR, Fleet, address
 from tests.deployment.fleet_files import main
@@ -539,13 +541,160 @@ class FailureTests(FabricTestCase):
         self.assertEqual(list((deployment / "runs/fabric").iterdir()), [])
 
 
+# A stand-in Docker client on a synthetic host: a container is a process group whose leader's
+# PID it records by name, and `run` without `--detach` runs the command in the foreground.
+DOCKER = r"""
+import os, signal, subprocess, sys, time
+from pathlib import Path
+
+host = Path(os.environ["FAKE_HOST"])
+containers = host / "containers"
+containers.mkdir(exist_ok=True)
+with open(host / "docker-calls", "a") as calls:
+    calls.write(" ".join(sys.argv[1:3]) + "\n")
+command, args = sys.argv[1], sys.argv[2:]
+
+
+def alive(name):
+    path = containers / name
+    if not path.exists():
+        return False
+    try:
+        os.killpg(int(path.read_text()), 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def stop(name, signum):
+    path = containers / name
+    if path.exists():
+        try:
+            os.killpg(int(path.read_text()), signum)
+        except ProcessLookupError:
+            pass
+
+
+if command == "run":
+    image = next(i for i, arg in enumerate(args) if arg.startswith("sha256:"))
+    options, argv = args[:image], args[image + 1 :]
+    cwd = options[options.index("-w") + 1]
+    if "--detach" not in options:
+        os.chdir(cwd)
+        os.execvp(argv[0], argv)
+    name = options[options.index("--name") + 1]
+    with open(containers / f"{name}.log", "wb") as log:
+        child = subprocess.Popen(argv, cwd=cwd, stdout=log, stderr=log, start_new_session=True)
+    (containers / name).write_text(str(child.pid))
+elif command == "exec":
+    sys.exit(0 if alive(args[0]) and os.execvp(args[1], args[1:]) else 1)
+elif command == "inspect":
+    print("true" if alive(args[-1]) else "false")
+elif command == "logs":
+    log = containers / f"{args[-1]}.log"
+    sys.stdout.write(log.read_text() if log.exists() else "")
+elif command == "stop":
+    stop(args[-1], signal.SIGTERM)
+    for _ in range(50):
+        if not alive(args[-1]):
+            break
+        time.sleep(0.1)
+elif command == "rm":
+    stop(args[-1], signal.SIGKILL)
+    (containers / args[-1]).unlink(missing_ok=True)
+    (containers / f"{args[-1]}.log").unlink(missing_ok=True)
+else:
+    sys.exit(2)
+"""
+
+
+class ImageShellTests(FabricTestCase):
+    """A fabric sample through the host image: the server in a detached container on the
+    destination, the client in the image on the source."""
+
+    def shell(self, fleet):
+        socket_path = self.root / "docker.sock"
+        server = socket.socket(socket.AF_UNIX)
+        server.bind(str(socket_path))
+        self.addCleanup(server.close)
+        sock = patch.object(remote, "DOCKER_SOCKET", str(socket_path))
+        sock.start()
+        self.addCleanup(sock.stop)
+        docker = self.root / "docker.py"
+        docker.write_text(f"#!{sys.executable}\n{DOCKER}")
+        docker.chmod(0o755)
+        for host in fleet.hosts:
+            tools = fleet.ssh.home(host.id) / "bin"
+            os.symlink(docker, tools / "docker")
+            os.symlink(shutil.which("id"), tools / "id")
+        container = remote.Container("sha256:" + "e" * 64, REMOTE_DIR)
+        return remote.ImageShell(fleet.ssh, lambda host: container)
+
+    def qualify_in_image(self, fleet, groups):
+        out = self.root / "out"
+        out.mkdir()
+        plan = self.load(fleet, groups)
+        with contextlib.redirect_stdout(io.StringIO()):
+            return fabric.qualify(plan, self.shell(fleet), out)
+
+    def left(self, fleet):
+        """The containers each host still holds, by host."""
+        found = {}
+        for host in fleet.hosts:
+            containers = fleet.ssh.home(host.id) / "containers"
+            found[host.id] = (
+                sorted(p.name for p in containers.glob("*")) if containers.exists() else []
+            )
+        return found
+
+    def test_each_sample_serves_from_a_container_it_then_removes(self):
+        fleet = self.fleet([[1], [2]])
+        summary = self.qualify_in_image(fleet, [["engine-1", "engine-2"]])
+        self.assertEqual(
+            [edge["edge"] for edge in summary["edges"]], ["node-1-to-node-2", "node-2-to-node-1"]
+        )
+        self.assertEqual({edge["measured_gbps"] for edge in summary["edges"]}, {100})
+        self.assertEqual(self.left(fleet), {"node-1": [], "node-2": []})
+        for host in ("node-1", "node-2"):
+            calls = (fleet.ssh.home(host) / "docker-calls").read_text().splitlines()
+            self.assertIn("run --detach", calls)
+            self.assertEqual(list(fleet.ssh.home(host).glob("listening-*")), [])
+
+    def test_a_server_that_never_listens_is_removed_with_its_container(self):
+        fleet = self.fleet([[1], [2]])
+        home = fleet.ssh.home("node-2")
+        (home / "silent-server").touch()
+        with (
+            patch("narwhal.deployment.fabric.LISTEN_TENTHS", 5),
+            self.assertRaisesRegex(RemoteError, "the iperf3 server did not listen on port 5201"),
+        ):
+            self.qualify_in_image(fleet, [["engine-1", "engine-2"]])
+        pid = int((home / "server-pid").read_text())
+        deadline = time.monotonic() + 5
+        while _alive(pid) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertFalse(_alive(pid), "the test server outlived its container")
+        self.assertEqual(self.left(fleet), {"node-1": [], "node-2": []})
+
+
 class CommandTests(FabricTestCase):
     def invoke(self, fleet, *arguments, action="fabric", **changes):
         with (
             patch.dict(os.environ, {**fleet.env, **changes}),
             patch("narwhal.deployment.cli.load_hosts", return_value=fleet.hosts),
-            patch("narwhal.deployment.install.load_run", return_value=fleet.manifest),
+            # The run's passed images attempt: its environment, deployment directory and role
+            # files.
+            patch(
+                "narwhal.deployment.deploy.Deployment.recorded_package",
+                return_value=(
+                    {"NARWHAL_HOSTS": "hosts.json", **fleet.env, **changes},
+                    fleet.manifest["remote_dir"],
+                    fleet.run,
+                ),
+            ),
             patch("narwhal.deployment.cli.SSH", return_value=fleet.ssh),
+            # The stubbed hosts run the image's commands on the host.
+            patch("narwhal.deployment.remote.ImageShell", lambda ssh, containers: ssh),
             contextlib.redirect_stdout(io.StringIO()) as stdout,
             contextlib.redirect_stderr(io.StringIO()) as stderr,
         ):
@@ -710,13 +859,15 @@ class TransferMeasurementTests(FabricTestCase):
         fleet = self.fleet([[1], [2]], backend="sglang", tp=1)
         deployment = fleet.host_of("engine-1") / fleet.manifest["remote_dir"]
         (deployment / "runs/deployment-tools/transfer_measure.py").write_text("changed\n")
-        with self.assertRaisesRegex(RemoteError, "differs from its packaged SHA-256"):
+        with self.assertRaisesRegex(RemoteError, "differs from its SHA-256; run the roles stage"):
             self.measure(fleet)
         self.setUp()
         fleet = self.fleet([[1], [2]])
         deployment = fleet.host_of("engine-1") / fleet.manifest["remote_dir"]
         (deployment / "config/engine-launch.engine-1.json").write_text("{}")
-        with self.assertRaisesRegex(fabric.FabricFailure, "differs from the package's"):
+        with self.assertRaisesRegex(
+            fabric.FabricFailure, "differs from the one the roles stage wrote"
+        ):
             self.qualify(fleet, [["engine-1", "engine-2"]])
 
 

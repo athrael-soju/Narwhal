@@ -48,7 +48,7 @@ Each value `init` could not derive holds `CHANGE-ME`, with a `Set:` comment abov
 
 - `engines.image`: the engine image's ID, the same on every engine host, which `docker image inspect --format '{{.Id}}' <image>` prints.
 - `engines.model.treeSha256`: the checkpoint's digest, as [Staging and identifying the checkpoint](../01-Discover.md#staging-and-identifying-the-checkpoint) shows.
-- `ssh.package`: the release's wheel and its dependency lock on the workstation, and the SHA-256 of each, as [Building the deployment package](../02-Install.md#building-the-deployment-package) describes.
+- `release.version` and `release.manifestSha256`: the Narwhal release whose images the hosts run, and the SHA-256 of its `narwhal-release-manifest.json`, as [The release manifest](../Kubernetes.md#the-release-manifest) describes.
 - `ssh.runDir`: an existing directory on each host for the engines' runs.
 - `ssh.lease.witnessHost`, with two hosts: the witness needs a third host. A witness on the first host, beside HAProxy, survives only the loss of the second host, and a witness on the second host survives neither. Add the third host to `spec.ssh.hosts` and name it here. `discover` places engines on every host of `spec.ssh.hosts`, so list the engines in `spec.engines.nodes` to keep the third host for the witness alone:
 

@@ -14,14 +14,14 @@ The fourth gate measures every directed edge between engine hosts against the KV
 
 Their inputs are the [fabric qualification inputs](../configuration/04-Deployment-Inputs.md#fabric-qualification-inputs): the budget workload, the test port and, for `ucx_rdma`, each engine's GID index and RoCE mode. A changed workload repeats the budgets and the edges, and a changed test setting repeats the edges, as the [rerun table](../Deploy.md#rerunning-after-a-change) lists. In a run, `fabric-edge` reuses the previous attempt's sample while its link record holds, as [Reusing a retained sample](#reusing-a-retained-sample) describes.
 
-`narwhal deploy transfer-measure` and `narwhal deploy fabric` run the same stages alone, against a package built with `narwhal deploy package`.
+`narwhal deploy transfer-measure` and `narwhal deploy fabric` run the same stages alone, against a run directory whose `roles` stage passed. Both run their host commands in the host image, the fabric server in a container of its own on the destination host that the sample removes when it ends.
 
 ## Measuring KV handoffs
 
 An SGLang engine reports no cache layout, so its budget comes from the KV it moves in real handoffs. `transfer-measure` runs once for each SGLang engine after its probe, and before `cache-groups`, because engines of one group must match in their measured handoffs. Its input is `spec.fabric.workload.promptTokens`. To run it for every engine alone:
 
 ```bash
-narwhal deploy transfer-measure --fleet config/fleet.yaml --run runs/deployment-env/first-deploy \
+narwhal deploy transfer-measure --fleet config/fleet.yaml --run runs/deploy/first-deploy \
   --out runs/transfer-measure/first-deploy
 ```
 
@@ -36,17 +36,16 @@ Alone, the command writes `before.prom`, `after.prom` and `transfer.json` for ea
 Before the first run:
 
 - Set the [fabric qualification inputs](../configuration/04-Deployment-Inputs.md#fabric-qualification-inputs) in the fleet file, or keep their defaults.
-- Install `iperf3` for `ucx_tcp`, or `perftest` for `ucx_rdma`, and `iproute2` and `util-linux`, on every engine host.
 - Open `spec.fabric.testPort`, 5201 by default, between the fabric addresses. Opening a firewall needs root, so Narwhal never does it.
 
-`fabric-budget` and `fabric-edge` run after `cache-groups`, with the engines from [Validate the engines](03-Validate-Engines.md) running and idle. To run both alone, pass the `cache-groups.json` that [Deriving cache-equivalence groups](03-Validate-Engines.md#deriving-cache-equivalence-groups) wrote from the same package, and keep the cache layouts or transfer records it read where they are:
+`fabric-budget` and `fabric-edge` run after `cache-groups`, with the engines from [Validate the engines](03-Validate-Engines.md) running and idle. To run both alone, pass the `cache-groups.json` that [Deriving cache-equivalence groups](03-Validate-Engines.md#deriving-cache-equivalence-groups) wrote from the same run directory, and keep the cache layouts or transfer records it read where they are:
 
 ```bash
-narwhal deploy fabric --fleet config/fleet.yaml --run runs/deployment-env/first-deploy \
+narwhal deploy fabric --fleet config/fleet.yaml --run runs/deploy/first-deploy \
   --groups runs/cache-groups/first-deploy/cache-groups.json --out runs/fabric/first-deploy
 ```
 
-The command takes each group and its representative from the file. It sizes each group's budget from the representative's cache layout on vLLM and TensorRT-LLM, or its transfer record on SGLang, as the groups recorded them. It refuses groups derived from another package's launch records, and a layout or record that changed after the groups were derived.
+The command takes each group and its representative from the file. It sizes each group's budget from the representative's cache layout on vLLM and TensorRT-LLM, or its transfer record on SGLang, as the groups recorded them. It refuses groups derived from another run's launch records, and a layout or record that changed after the groups were derived.
 
 The command runs `fabric-budget` for each group, then `fabric-edge` for every directed host edge, one at a time, and stops at the first that fails, naming the edge or role and the cause.
 
@@ -80,14 +79,14 @@ Engine roles that share a host, a fabric address and, on `ucx_rdma`, an HCA port
 
 For each sample, the command checks both hosts before it measures:
 
-- `ip`, `ss` and `setsid`, and `iperf3` or `ib_write_bw`, are installed. A missing tool names the package.
+- `ip`, `ss`, and `iperf3` or `ib_write_bw`, are in the host image the sample runs from. A missing tool names the package.
 - The route to the other host, from `ip -json route get`, leaves through the engine's fabric interface from its fabric address, and that address belongs to the interface.
 - On `ucx_tcp`, the engine's `transfer.net_devices` is its fabric interface.
 - On `ucx_rdma`, the HCA port from `transfer.net_devices` is active and its GID table entry at the configured index matches the RoCE mode: `RoCE v2` or `IB/RoCE v1` on an Ethernet link layer, bound to the engine's fabric interface and address, or a set `IB/RoCE v1` GID on an InfiniBand link layer.
 - Both ends of the sample use one transport.
 - No process listens on the test port on either host.
 
-The destination then runs the server, bound to its fabric address. `iperf3` serves one test and exits. The source runs the client from its fabric address, with one TCP stream per TP rank for 10 seconds after 3 seconds of warm-up, or `ib_write_bw` RDMA writes of 1 MiB for 10 seconds. The server stops on its own, or the command stops it by its recorded process identity, also when it failed to start listening. A sample whose `iperf3` streams ran between other addresses, or whose report names another protocol, HCA, link type or GID index, stops the stage. No sample falls back to another transport.
+The destination then runs the server, bound to its fabric address. `iperf3` serves one test and exits. The source runs the client from its fabric address, with one TCP stream per TP rank for 10 seconds after 3 seconds of warm-up, or `ib_write_bw` RDMA writes of 1 MiB for 10 seconds. The server runs in a container of the host image on the destination host. It stops on its own, or the command stops and removes its container, also when it failed to start listening. A sample whose `iperf3` streams ran between other addresses, or whose report names another protocol, HCA, link type or GID index, stops the stage. No sample falls back to another transport.
 
 ## Reusing a retained sample
 

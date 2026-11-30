@@ -34,7 +34,7 @@ It adds `--decode-concurrency <decodeConcurrency>` when that is set, and `--no-r
 
 For each engine the profiler prints `<iid>: max_model_len <n>; prefill up to <x>, decode input up to <y>, decode concurrency up to <z>`, which shows how far the sweep reached within that engine's checked serving plan.
 
-`narwhal deploy package` writes each engine's `runtime.max_sequences` to `profiling-limits.json`. An SGLang engine without the setting gets 256 and a TensorRT-LLM engine without it gets 64.
+The `roles` stage writes each engine's `runtime.max_sequences` to `profiling-limits.json`. An SGLang engine without the setting gets 256 and a TensorRT-LLM engine without it gets 64.
 
 The profiler fits each sweep to the engine's live `max_model_len`, as [Prefill sweep](../measure/01-Profile.md#prefill-sweep) and [Decode sweep](../measure/01-Profile.md#decode-sweep) define. It ends decode concurrency at the engine's sequence limit.
 
@@ -82,13 +82,13 @@ Set `spec.slo.ttftS` and `spec.slo.tpotS`, which `fleet-limits` writes as `slo.t
 A run profiles every engine again when the profiling inputs or an engine's attested binding digest change, as the [rerun table](../Deploy.md#rerunning-after-a-change) lists. A new run directory profiles and calibrates too, unless `--reuse-from` names an earlier run whose evidence still matches, as [Reusing profiles and calibration](../Deploy.md#reusing-profiles-and-calibration) describes. On a fleet in service, re-profile only the engines the `profile` gate of preflight names, with the same sweep options, and merge the new store into the current `profiles.path` store:
 
 ```bash
-.venv/bin/narwhal-profile \
+narwhal-profile \
   --fleet runs/deployment/fleet.json \
   --limits runs/deployment/profiling-limits.json \
   --prefill-lens 1024,1300,2300,4096,4300,8192,8300,12300 \
   --decode-input-lens 512,4096,8192 \
   --only <iid> --out runs/profiles-<iid>.json
-.venv/bin/narwhal-profile --fleet runs/deployment/fleet.json \
+narwhal-profile --fleet runs/deployment/fleet.json \
   --merge runs/profiles.json --merge runs/profiles-<iid>.json \
   --out runs/profiles-merged.json
 ```
@@ -228,7 +228,7 @@ The artifact stays valid when you remove or pin an engine.
 To measure only the groups a previous artifact lacks or did not complete, pass that artifact with `--calibration-base`, with the same `--input-tokens` and `--samples`. When an artifact records a length that leaves room for fewer than two output tokens, recalibrate without `--calibration-base`.
 
 ```bash
-.venv/bin/narwhal-check --fleet runs/deployment/fleet.json \
+narwhal-check --fleet runs/deployment/fleet.json \
   --calibrate-first-token --input-tokens 256,8192,16382 \
   --samples 100 --observation-timeout-s 20 \
   --calibration-base runs/deployment/first-token-calibration.json \

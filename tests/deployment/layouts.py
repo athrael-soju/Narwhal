@@ -145,6 +145,8 @@ GPU = Site(
     "the extended resource the nodes' GPU device plugin offers, the same on every engine node",
 )
 DESTINATION = "the SSH destination of {}, such as deploy@<host>"
+# The release a reference layout deploys, which init fills with the installed Narwhal's.
+RELEASE = Site(("release", "version"), "the version of the Narwhal release to deploy")
 
 LAYOUTS = (
     Layout(
@@ -155,6 +157,7 @@ LAYOUTS = (
         machines_text="one host with two GPUs",
         engines=(0, 0),
         site=(
+            RELEASE,
             Site(("ssh", "hosts", 0, "destination"), DESTINATION.format("node-1")),
             Site(
                 ("ssh", "router", "url"),
@@ -172,6 +175,7 @@ LAYOUTS = (
         machines_text="two hosts with two GPUs and an ACTIVE HCA port each",
         engines=(0, 1),
         site=(
+            RELEASE,
             *(
                 Site(("ssh", "hosts", n, "destination"), DESTINATION.format(f"node-{n + 1}"))
                 for n in (0, 1)

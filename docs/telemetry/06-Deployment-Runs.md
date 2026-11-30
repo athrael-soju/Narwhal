@@ -10,7 +10,7 @@ A run directory holds:
 
 | Path | Contents |
 | --- | --- |
-| `run.json` | The run record, `narwhal.deployment-run` version 6, at mode 0600 |
+| `run.json` | The run record, `narwhal.deployment-run` version 7, at mode 0600 |
 | `run.lock` | The lock one runner holds while it uses the directory |
 | `run.salt` | 32 random bytes at mode 0600 that key the record's digests of inputs and files. The first run makes it, and a runner refuses one of another size, owner or mode |
 | `stages/<stage>/attempt-<n>/` | The files attempt `n` of a stage that runs once per run wrote |
@@ -18,13 +18,7 @@ A run directory holds:
 
 Inputs and the files an attempt writes can hold credentials, such as the engine key in a role environment. The record keeps each of their digests as `hmac-sha256:<hex>`, an HMAC-SHA256 of the value's SHA-256 under `run.salt`. A copy of `run.json` without `run.salt` cannot confirm a guessed credential. Changing a credential still changes its digest and reruns the stages it feeds. Never copy `run.salt` out of the run directory. A diagnostic bundle leaves it out.
 
-A version 2 record keeps unkeyed `sha256:` digests and an output `sha256`. The runner reads it, and the next time it writes the record it makes `run.salt`, keys those digests in place and writes the current version. A keyed digest of an old value equals the keyed digest of the same value now, so no stage reruns for the upgrade. A release that writes version 2 refuses a version 3 record as newer than its build.
-
-Version 4 is additive: it adds each stage's `reused`. The runner reads a version 3 record with `reused` set to `null` on every stage, reruns nothing for it, and writes version 4. A release that writes version 3 refuses a version 4 record as newer than its build.
-
-Version 5 is additive too: it adds each stage's `job_uids`. The runner reads a version 4 record with `job_uids` empty on every stage and writes version 5. An interrupted attempt read that way adopts none of its Jobs: it deletes each one and creates it again. A release that writes version 4 refuses a version 5 record as newer than its build.
-
-Version 6 makes the engine topology a `discover` output: the topology fields a fleet leaves out no longer enter the `discovery` input, and `discover` records the topology it derived as its `topology` product. The runner reads a version 5 record, and since its digests and discover's definition differ, discover and every stage after it run once. A release that writes version 5 refuses a version 6 record as newer than its build.
+Version 7 replaces the SSH target's `package` and `install` stages with `images`, which pulls the release's images, and `roles`, which copies the role files. A runner reads only a version 7 record, and refuses an earlier one with `<path> is a version <n> run record, which this build no longer reads: its stages predate the images stage of version 7; start a new run directory, which runs every stage again`. Keep the old run directory with the release that wrote it, and run `narwhal deploy down` with that release to stop what it started, since the new release cannot read its record. A release that writes an earlier version refuses a version 7 record as newer than its build.
 
 Each attempt writes into a new directory, so a rerun never meets a file an earlier attempt left. The runner replaces `run.json` by writing a temporary file, flushing it to disk and renaming it over the record, so a crash leaves either the old record or the new one. The next runner removes a temporary file a crash left.
 
@@ -46,7 +40,7 @@ An interrupted stage runs a new attempt, unless its action can take over the wor
 
 | Field | Content |
 | --- | --- |
-| `schema`, `schema_version` | `narwhal.deployment-run` and `6` |
+| `schema`, `schema_version` | `narwhal.deployment-run` and `7` |
 | `run_id` | 32 hexadecimal characters, fixed for the life of the run directory |
 | `target` | `dev`, `ssh` or `kubernetes`. A runner for another target refuses the directory |
 | `narwhal_version` | Narwhal version of the last runner |
@@ -88,7 +82,7 @@ A stage is skipped when its record shows `passed`, whether it ran or was reused,
 
 ## Deployment status
 
-After each `narwhal deploy run`, whether it passed, failed or was interrupted, the command builds a summary of the run, `narwhal.deployment-status` version 1, and copies it to `runs/deployment/deployment-status.json` under the install root of each router host. The routers export it as [deployment metrics](03-Metrics-and-Control.md#deployment-and-restart-metrics). The copy is skipped until every host's `install` has passed, and a failed copy prints a warning without failing the run. An interrupted run copies it after its stage is recorded `cancelled`, so the dashboard shows that stage; a second interrupt skips the copy. On Kubernetes the fleet controller builds the same document at the start and end of each pass and writes it to the ConfigMap `deployment-status`, which the router pods mount at `/narwhal-deployment`; its `target` is `kubernetes`, and a failed write is logged without failing the pass.
+After each `narwhal deploy run`, whether it passed, failed or was interrupted, the command builds a summary of the run, `narwhal.deployment-status` version 1, and copies it to `runs/deployment/deployment-status.json` in the run's deployment directory on each router host. The routers export it as [deployment metrics](03-Metrics-and-Control.md#deployment-and-restart-metrics). The copy is skipped until every host's `roles` stage has passed, and a failed copy prints a warning without failing the run. An interrupted run copies it after its stage is recorded `cancelled`, so the dashboard shows that stage; a second interrupt skips the copy. On Kubernetes the fleet controller builds the same document at the start and end of each pass and writes it to the ConfigMap `deployment-status`, which the router pods mount at `/narwhal-deployment`; its `target` is `kubernetes`, and a failed write is logged without failing the pass.
 
 | Field | Content |
 | --- | --- |

@@ -26,8 +26,9 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 from xml.sax.saxutils import escape
 
-from narwhal.deployment import deploy, kubernetes_objects, model_fetch, model_host
+from narwhal.deployment import deploy, kubernetes_objects, model_fetch, model_host, release_manifest
 from narwhal.deployment.deploy_graph import DEPLOY_GRAPH
+from narwhal.deployment.hosts import write_private
 from narwhal.deployment.kubernetes_graph import KUBERNETES_GRAPH
 from narwhal.deployment.launch_engine import checkpoint
 from narwhal.deployment.model_fetch import FetchError, Source
@@ -820,10 +821,32 @@ class StageTests(unittest.TestCase):
             **extra,
         }
 
+    @contextlib.contextmanager
+    def without_docker(self, deployment: deploy.Deployment) -> Iterator[None]:
+        """The fake `ssh` runs each host script here, where there is no Docker: `images`
+        records the release's host image without pulling it, and a host-image step runs its
+        script on the fake host directly."""
+        deployment.release = deploy_hosts.manifest()
+        host_image = deployment.release.images[release_manifest.HOST].digest
+
+        def images(self: deploy.Deployment, context: Any) -> deploy.Outcome:
+            found = {"host": context.instance, "images": {release_manifest.HOST: host_image}}
+            write_private(context.directory / deploy.images.EVIDENCE, json.dumps(found).encode())
+            return deploy.Outcome({"host_images": found})
+
+        with (
+            patch.object(deploy.Deployment, "images", images),
+            patch.object(deploy.Deployment, "host_images_now", lambda self, i, recorded: recorded),
+            patch.object(deploy.remote, "in_image", lambda container, script: script),
+        ):
+            yield
+
     def deploy(self, env: dict[str, str]) -> dict[str, list[str]]:
+        """Run to `model` through the real SSH client."""
         deployment = deploy.Deployment(self.run_dir, env)
         deployment.announce = lambda line: None
-        result = deployment.runner().run(deploy.inputs(env), until="model")
+        with self.without_docker(deployment):
+            result = deployment.runner().run(deploy.inputs(env), until="model")
         return {d.key: list(d.reasons) for d in result.decisions if d.ran}
 
     def test_the_stage_stages_every_host_then_skips_until_a_tree_or_input_changes(self):
@@ -895,8 +918,12 @@ class StageTests(unittest.TestCase):
         self.assertEqual(inputs["model"].source, "no NARWHAL_MODEL_SOURCE")
         deployment = deploy.Deployment(self.run_dir, env)
         deployment.announce = lambda line: None
-        result = deployment.runner().run(inputs, until="model")
-        self.assertEqual([d.key for d in result.decisions], ["access[node-1]", "access[node-2]"])
+        with self.without_docker(deployment):
+            result = deployment.runner().run(inputs, until="model")
+        self.assertEqual(
+            [d.key for d in result.decisions],
+            ["access[node-1]", "access[node-2]", "images[node-1]", "images[node-2]"],
+        )
         # The discovery input still holds the manually staged tree's digest and directory.
         with_source = deploy.inputs({**env, model_fetch.SOURCE_ENV: "host:/srv/share/tiny"})
         self.assertEqual(with_source["discovery"], inputs["discovery"])
@@ -916,7 +943,7 @@ class GraphTests(unittest.TestCase):
     def test_a_changed_source_reruns_the_stage_and_a_changed_tree_everything_after_it(self):
         self.assertEqual([r.stage for r in DEPLOY_GRAPH.reruns("model")], ["model"])
         staged = [r.stage for r in DEPLOY_GRAPH.reruns("staged_model")]
-        self.assertEqual(staged, ["model", *DEPLOY_GRAPH.order()[2:]])
+        self.assertEqual(staged, ["model", *DEPLOY_GRAPH.order()[3:]])
         self.assertIn("model", DEPLOY_GRAPH.upstream("discover"))
         self.assertEqual(
             [r.stage for r in KUBERNETES_GRAPH.reruns("model")], list(KUBERNETES_GRAPH.order()[1:])

@@ -6,11 +6,11 @@ description: Validate and start every vLLM, SGLang or TensorRT-LLM engine in a N
 
 The third gate checks each engine host, then prepares, checks, starts and probes each engine, captures its live cache layout, and groups the engines that share a fabric budget. Each engine stage runs once for each engine role, on its engine host, in the role's environment of the installed deployment directory. `cache-groups` runs once on the workstation.
 
-Each stage below gives the command it runs. To run one alone, run that command in the engine's [role shell](02-Install.md#opening-installed-role-shells), with paths of your own in place of the attempt directories.
+Each stage below gives the command it runs. To run one alone, run that command in the engine's [role shell](02-Install.md#opening-a-role-shell), with paths of your own in place of the attempt directories.
 
 ## Inspecting every engine host
 
-`engine-inspect` runs after `install`:
+`engine-inspect` runs after `images`, in the host image with the host's GPUs:
 
 ```bash
 narwhal-engine inspect-host --out <attempt>/inspection
@@ -39,7 +39,7 @@ narwhal-engine: inspect-host: ports: the engine port 8000 at 0.0.0.0 is unavaila
 
 Free an unavailable port, restore a missing device or its permissions, or correct the input that set the launch record, then run again.
 
-When an engine's UCX TCP port range, `ucxTcpPortRange` in `spec.engines.ports` or its own `ports`, lies inside the host's `net.ipv4.ip_local_port_range`, outgoing connections take ports of the range as their source ports. After an engine stops, those ports stay in TIME-WAIT for about a minute and cannot be bound. Reserve the range for listeners with `net.ipv4.ip_local_reserved_ports`, which needs root, or choose a range outside `ip_local_port_range`. `narwhal deploy package` has already checked the fleet's `hardware` fields against the launch records, as [Building the deployment package](02-Install.md#building-the-deployment-package) describes, so an inspection that passes on every host ties them to the hosts.
+When an engine's UCX TCP port range, `ucxTcpPortRange` in `spec.engines.ports` or its own `ports`, lies inside the host's `net.ipv4.ip_local_port_range`, outgoing connections take ports of the range as their source ports. After an engine stops, those ports stay in TIME-WAIT for about a minute and cannot be bound. Reserve the range for listeners with `net.ipv4.ip_local_reserved_ports`, which needs root, or choose a range outside `ip_local_port_range`. The `roles` stage has already checked the fleet's `hardware` fields against the launch records, as [Copying the role files](02-Install.md#copying-the-role-files) describes, so an inspection that passes on every host ties them to the hosts.
 
 ## Preparing, checking, and starting each engine
 
@@ -172,17 +172,17 @@ Engines in one cache-equivalence group share one fabric budget. Two engine roles
 
 The group's representative is its lowest-numbered role.
 
-`cache-groups` runs once on the workstation after every `cache-capture` or `transfer-measure`. It reads the launch records that discovery wrote, each role's discovery record from its `sources.runtime`, each role's packaged launch record, and each engine's `cache-layout.json` or `transfer.json` from its attempt, and writes `cache-groups.json` to its attempt.
+`cache-groups` runs once on the workstation after every `cache-capture` or `transfer-measure`. It reads the launch records that discovery wrote, each role's discovery record from its `sources.runtime`, each role's launch record from the `roles` stage's role files, and each engine's `cache-layout.json` or `transfer.json` from its attempt, and writes `cache-groups.json` to its attempt.
 
-To run it alone, copy each engine's `cache-layout.json` to the workstation and pass one file for every engine role and the package directory. It reads the launch records from the `--config` directory:
+To run it alone, copy each engine's `cache-layout.json` to the workstation and pass one file for every engine role and the run directory. It reads the launch records from the `--config` directory:
 
 ```bash
-narwhal deploy cache-groups --run runs/deployment-env/first-deploy --out runs/cache-groups/first-deploy \
+narwhal deploy cache-groups --run runs/deploy/first-deploy --out runs/cache-groups/first-deploy \
   --cache-layout engine-1=runs/cache-layouts/engine-1.json \
   --cache-layout engine-2=runs/cache-layouts/engine-2.json
 ```
 
-On SGLang, pass `--transfer-record engine-<n>=<path>` instead, with the `transfer.json` that [`narwhal deploy transfer-measure`](04-Qualify-Fabric.md#measuring-kv-handoffs) wrote for the role, such as `runs/transfer-measure/first-deploy/engine-1/transfer.json`. Alone, the command reads the launch records from `engine-launch.local.json` in the `--config` directory. Every cache layout and transfer record names the SHA-256 of the packaged launch record its engine was prepared from, and the command refuses one that names another. It also refuses a role without the file its engine needs, a file for a role that has none, a packaged record that differs from the launch records, a cache layout that lacks a TP rank or was captured from another image or model configuration, and an `--out` directory that already holds `cache-groups.json`.
+On SGLang, pass `--transfer-record engine-<n>=<path>` instead, with the `transfer.json` that [`narwhal deploy transfer-measure`](04-Qualify-Fabric.md#measuring-kv-handoffs) wrote for the role, such as `runs/transfer-measure/first-deploy/engine-1/transfer.json`. Alone, the command reads the launch records from `engine-launch.local.json` in the `--config` directory. Every cache layout and transfer record names the SHA-256 of the launch record its engine was prepared from, and the command refuses one that names another. It also refuses a role without the file its engine needs, a file for a role that has none, a role file's record that differs from the launch records, a cache layout that lacks a TP rank or was captured from another image or model configuration, and an `--out` directory that already holds `cache-groups.json`.
 
 It prints one line per group, such as:
 

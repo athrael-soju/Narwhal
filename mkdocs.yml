@@ -84,7 +84,7 @@ nav:
           - Two or more Kubernetes nodes: deploy/getting-started/Kubernetes-Two-Nodes.md
       - Command reference: cli/Deploy.md
       - Discovering the deployment: deploy/01-Discover.md
-      - Installing Narwhal on the hosts: deploy/02-Install.md
+      - Pulling the release images: deploy/02-Install.md
       - Validating and starting engines: deploy/03-Validate-Engines.md
       - Qualifying the transfer fabric: deploy/04-Qualify-Fabric.md
       - Attesting live engines: deploy/05-Attest.md

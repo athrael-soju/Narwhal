@@ -1,5 +1,5 @@
-"""`narwhal deploy`: discover, reach, package and install a fleet on SSH hosts, apply and
-follow a Kubernetes cluster's `NarwhalFleet`, or run a fleet on this workstation."""
+"""`narwhal deploy`: discover, reach and run a fleet on SSH hosts from the release's images,
+apply and follow a Kubernetes cluster's `NarwhalFleet`, or run a fleet on this workstation."""
 
 from __future__ import annotations
 
@@ -14,12 +14,11 @@ import uuid
 from collections.abc import Mapping, Sequence
 from importlib import metadata
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from .. import command_results as results
 from ..cli_errors import failure
 from ..dev import target as local_target
-from ..observability.stack.start.stack import compose_problem
 from . import (
     cache_groups,
     deploy_init,
@@ -30,7 +29,6 @@ from . import (
     fleet_convert,
     fleet_resource,
     fleet_spec,
-    install,
     kubernetes_cli,
     kubernetes_target,
     release_manifest,
@@ -56,9 +54,12 @@ from .runner import (
     stale_notice,
 )
 
-# The stages `narwhal deploy run --until` can stop after, the capacity trial included. Every
-# Kubernetes stage is named as the SSH stage it corresponds to.
-RUN_STAGES = DEPLOY_GRAPH.order()[: DEPLOY_GRAPH.order().index(stage_run.TRIAL_STAGE) + 1]
+# The stages `narwhal deploy run --until` can stop after, the capacity trial included. A
+# Kubernetes stage is named as the SSH stage it corresponds to, and `install`, which applies the
+# engines' objects, is the one stage only Kubernetes has.
+RUN_STAGES = DEPLOY_GRAPH.order()[: DEPLOY_GRAPH.order().index(stage_run.TRIAL_STAGE) + 1] + tuple(
+    stage for stage in KUBERNETES_GRAPH.order() if stage not in DEPLOY_GRAPH.stages
+)
 # The targets whose stage graph `plan`, `run`, `status` and `down` run in this process. Only the
 # SSH target runs here: on Kubernetes the fleet controller runs the graph, and the subcommands
 # drive the NarwhalFleet through `kubernetes_cli`. test_kubernetes_target adds the Kubernetes
@@ -88,10 +89,6 @@ DESCRIPTIONS = {
     "records, fleet and deployment.env.",
     "access": "Check the inventory, then log in once to each host with its pinned host key and "
     "record its hostname in a private log.",
-    "package": "Check the Narwhal wheel against its SHA-256 and write it, the helper snapshots "
-    "and each host's role files into a fresh package directory with a private manifest.",
-    "install": "Copy a package to each selected host, checking every file's SHA-256, and "
-    "install the wheel into the host's deployment directory.",
     "transfer-measure": "Measure the KV handoffs of every engine whose backend sizes its "
     "fabric budget from them, each to the next idle engine with the same launch inputs.",
     "cache-groups": "Group the engine roles of the launch records into cache-equivalence "
@@ -100,8 +97,8 @@ DESCRIPTIONS = {
     "fabric": "Size each cache group's KV budget and qualify every directed edge between "
     "engine hosts against it with iperf3 or ib_write_bw, reusing a retained sample whose link "
     "record is unchanged.",
-    "shell": "Open an interactive shell on a role's host, in its deployment directory with the "
-    "role environment loaded when --run names a package.",
+    "shell": "Open an interactive shell on a role's host, or with --run a shell in the host "
+    "image in the run's deployment directory with the role environment loaded.",
     "tunnel": "Forward workstation loopback ports to a role's host until interrupted.",
     "convert-env": "Print the fleet file an .env describes, with every variable in its field, "
     "and write its secrets to a separate file, so a fleet moves off the .env without rerunning "
@@ -120,7 +117,7 @@ LOCAL_FLEET = local_target.FLEET_FILE
 # The stage commands that, on Kubernetes, attach to the fleet the cluster already holds, which
 # Helm, kubectl or a GitOps tool may have applied, so they need no fleet file there.
 ATTACH_ACTIONS = ("status", "down")
-DERIVED_ACTIONS = ("package", "install", "transfer-measure", "fabric", "shell", "tunnel")
+DERIVED_ACTIONS = ("transfer-measure", "fabric", "shell", "tunnel")
 
 
 def _own(managers: list[str]) -> str:
@@ -166,11 +163,11 @@ def add_commands(commands: Any) -> None:
         "kubernetes. plan checks the inputs and prints what run would do, run takes the fleet "
         "to a ready router pair and resumes at the stage that did not pass, status reports the "
         "run and down stops what it started. On SSH hosts, discover inspects the "
-        "hosts and writes the generated configuration, access checks every login, package "
-        "writes the wheel and role files, install copies and installs them, transfer-measure "
-        "measures KV handoffs, cache-groups groups the engines that share a fabric budget, "
-        "fabric qualifies every directed edge between engine hosts, shell opens a role shell "
-        "and tunnel forwards router ports to the workstation.",
+        "hosts and writes the generated configuration, access checks every login, and, from "
+        "a run directory whose roles stage passed, transfer-measure measures KV handoffs, "
+        "cache-groups groups the engines that share a fabric budget, fabric qualifies every "
+        "directed edge between engine hosts and shell opens a role shell, while tunnel "
+        "forwards router ports to the workstation.",
         epilog="Documentation: https://athrael-soju.github.io/Narwhal/cli/Deploy/",
     )
     actions = deploy.add_subparsers(dest="action", required=True)
@@ -327,7 +324,7 @@ def add_commands(commands: Any) -> None:
                 type=Path,
                 help="host inventory (default: hosts.local.json in --config)",
             )
-        if name in ("discover", "package", "transfer-measure", "fabric"):
+        if name in ("discover", "transfer-measure", "fabric"):
             action.add_argument(
                 "--out", type=Path, required=True, help="fresh private output directory"
             )
@@ -342,7 +339,7 @@ def add_commands(commands: Any) -> None:
                 "--run",
                 type=Path,
                 required=True,
-                help="package directory that package wrote from the launch records",
+                help="run directory whose roles stage wrote the launch records",
             )
             action.add_argument(
                 "--cache-layout",
@@ -364,39 +361,32 @@ def add_commands(commands: Any) -> None:
             )
         if name in ("transfer-measure", "fabric"):
             action.add_argument(
-                "--run", type=Path, required=True, help="installed package directory"
+                "--run",
+                type=Path,
+                required=True,
+                help="run directory whose roles stage passed on every host",
             )
         if name == "fabric":
             action.add_argument(
                 "--groups",
                 type=Path,
                 required=True,
-                help="cache-groups.json that cache-groups derived from this package",
+                help="cache-groups.json that cache-groups derived from this run's launch records",
             )
             action.add_argument(
                 "--retained",
                 type=Path,
                 help="earlier fabric output whose samples to reuse while their links hold",
             )
-        if name == "install":
-            action.add_argument(
-                "--run", type=Path, required=True, help="package directory that package wrote"
-            )
-            selection = action.add_mutually_exclusive_group()
-            selection.add_argument(
-                "--host", action="append", help="install one inventory host; repeatable"
-            )
-            selection.add_argument(
-                "--role",
-                action="append",
-                help="install the host of a router or engine-<n> role; repeatable",
-            )
         if name == "shell":
             action.add_argument(
                 "--role", required=True, help="router or engine-<n> role whose host to open"
             )
             action.add_argument(
-                "--run", type=Path, help="installed package whose role environment to load"
+                "--run",
+                type=Path,
+                help="run directory whose roles stage passed: open the shell in the host "
+                "image with the role environment loaded",
             )
         if name == "tunnel":
             action.add_argument("--role", default="router", help="role whose host to forward to")
@@ -639,7 +629,7 @@ def _cache_groups(args: argparse.Namespace, env: dict[str, str]) -> int:
         launch_config,
         evidence["--cache-layout"],
         evidence["--transfer-record"],
-        args.run,
+        stage_run.recorded_roles(args.run.resolve()),
         args.out,
     )
     groups = [
@@ -665,53 +655,41 @@ def _access(hosts: list[Host], env: dict[str, str]) -> int:
     return 0
 
 
-def _package(args: argparse.Namespace, hosts: list[Host], env: dict[str, str]) -> int:
-    results.add_artifact("manifest", args.out / "manifest.json")
-    install.package(hosts, env, args.out.resolve())
-    results.set_data({"run": str(args.out), "hosts": [host.id for host in hosts]})
-    print(f"Packaged {len(hosts)} hosts in {args.out}; private manifest and inputs ready")
-    return 0
-
-
-def _install(args: argparse.Namespace, hosts: list[Host], env: dict[str, str]) -> int:
-    manifest = install.load_run(args.run, hosts, env)
-    if args.role:
-        owners = {role: h.id for h in hosts for role in h.roles}
-        if set(args.role) - owners.keys():
-            raise ValueError("Select --role values from the inventory")
-        chosen = {owners[role] for role in args.role}
-    else:
-        chosen = set(args.host or [host.id for host in hosts])
-    if chosen - {host.id for host in hosts}:
-        raise ValueError("Select --host values from the inventory")
-    selected = [h for h in hosts if h.id in chosen]
-    install.install(selected, manifest, args.run, _ssh(env, args.run / "logs"))
-    results.set_data({"run": str(args.run), "hosts": [host.id for host in selected]})
-    return 0
+def _recorded(args: argparse.Namespace, env: dict[str, str]) -> tuple[Any, list[Host]]:
+    """The deployment of the run directory `--run` names and its hosts, from its record."""
+    deployment = stage_run.Deployment(args.run.resolve(), env)
+    stage_env, _, _ = deployment.recorded_package()
+    return deployment, load_hosts(Path(stage_env["NARWHAL_HOSTS"]), stage_env)
 
 
 def _transfer_measure(args: argparse.Namespace, hosts: list[Host], env: dict[str, str]) -> int:
-    manifest = install.load_run(args.run, hosts, env)
-    engines, peers, prompt_tokens = fabric.measure_handoffs(hosts, manifest, args.run, env)
+    deployment, hosts = _recorded(args, env)
+    stage_env, remote_dir, roles = deployment.recorded_package()
+    location = {"remote_dir": remote_dir}
+    engines, peers, prompt_tokens = fabric.measure_handoffs(hosts, location, roles, stage_env)
     args.out.mkdir(mode=0o700, parents=True)
     results.add_artifact("transfer-measure", args.out / "transfer-measure.json")
-    ssh = _ssh(env, args.out / "logs")
-    summary = fabric.measure(engines, peers, prompt_tokens, manifest["remote_dir"], ssh, args.out)
+    shell = remote.ImageShell(_ssh(stage_env, args.out / "logs"), deployment.live_container)
+    summary = fabric.measure(engines, peers, prompt_tokens, remote_dir, cast(SSH, shell), args.out)
     results.set_data({"out": str(args.out), **summary})
     print(f"Measured the handoffs of {len(peers)} engines; records in {args.out}")
     return 0
 
 
 def _fabric(args: argparse.Namespace, hosts: list[Host], env: dict[str, str]) -> int:
-    manifest = install.load_run(args.run, hosts, env)
+    deployment, hosts = _recorded(args, env)
+    stage_env, remote_dir, roles = deployment.recorded_package()
     if args.retained is not None and not (args.retained / "fabric.json").is_file():
         raise ValueError(f"--retained {args.retained} holds no fabric.json; name an earlier --out")
-    plan = fabric.load(hosts, manifest, args.run, env, args.groups)
+    plan = fabric.load(hosts, {"remote_dir": remote_dir}, roles, stage_env, args.groups)
     args.out.mkdir(mode=0o700, parents=True)
     results.add_artifact("fabric", args.out / "fabric.json")
-    ssh = _ssh(env, args.out / "logs")
+    shell = remote.ImageShell(
+        _ssh(stage_env, args.out / "logs"),
+        lambda host: deployment.live_container(host, rdma=True),
+    )
     try:
-        summary = fabric.qualify(plan, ssh, args.out, args.retained)
+        summary = fabric.qualify(plan, cast(SSH, shell), args.out, args.retained)
     except fabric.BelowBudget as exc:
         results.set_data({"out": str(args.out)})
         results.set_status("failed_gate")
@@ -725,11 +703,13 @@ def _fabric(args: argparse.Namespace, hosts: list[Host], env: dict[str, str]) ->
 
 
 def _shell(args: argparse.Namespace, hosts: list[Host], env: dict[str, str]) -> int:
-    host = _role_host(hosts, args.role)
     if args.run:
-        manifest = install.load_run(args.run, hosts, env)
-        _ssh(env, args.run / "logs").shell(host, install.shell_script(manifest, args.role))
+        deployment, hosts = _recorded(args, env)
+        host = _role_host(hosts, args.role)
+        script = remote.shell_script(deployment.live_container(host), args.role)
+        _ssh(env, args.run / "logs").shell(host, script)
     else:
+        host = _role_host(hosts, args.role)
         _ssh(env, _access_logs()).shell(host, "exec bash -l")
     return 0
 
@@ -768,7 +748,8 @@ def _deployment(args: argparse.Namespace, env: dict[str, str], *, dry: bool = Fa
     directory = args.run.resolve()
     if args.target == "ssh":
         trial = getattr(args, "trial_snapshot", None)
-        return stage_run.Deployment(directory, env, dry=dry, trial=trial)
+        release = getattr(args, "release_loaded", None)
+        return stage_run.Deployment(directory, env, dry=dry, trial=trial, release=release)
     return TARGETS[args.target].Deployment(directory, env, dry=dry)
 
 
@@ -896,9 +877,6 @@ def _plan(args: argparse.Namespace, env: dict[str, str]) -> int:
         for host in discovery.derive_hosts(env):
             runner = remote.SSHRunner(ssh, host, "access")
             found = supervision.check_systemd_host(runner)
-            # The primary router's host runs the monitoring stack with Docker Compose.
-            if "router" in host.roles and (problem := compose_problem(runner)):
-                found.append(problem)
             if found:
                 problems[host.id] = found
     directory = args.run.resolve()
@@ -2003,6 +1981,7 @@ def _environment(args: argparse.Namespace, environ: Mapping[str, str]) -> dict[s
                 release_file=getattr(args, "release_manifest", None),
             )
             args.fleet_document = loaded.document
+            args.release_loaded = loaded.release
             env.update(loaded.env)
         except fleet_spec.EnvFileRefused as error:
             _invalid(error.problems)
@@ -2098,8 +2077,6 @@ def _dispatch(args: argparse.Namespace, environ: Mapping[str, str]) -> int:
     if args.action == "access":
         return _access(hosts, env)
     actions = {
-        "package": _package,
-        "install": _install,
         "transfer-measure": _transfer_measure,
         "fabric": _fabric,
         "shell": _shell,

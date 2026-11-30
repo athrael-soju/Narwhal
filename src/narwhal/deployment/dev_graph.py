@@ -18,7 +18,9 @@ from dataclasses import replace
 from . import deploy_graph
 from .graph import INPUT, LIVE, Fact, Rerun, Scope, Stage, StageGraph
 
-# The page section that describes `verify`, which only the local target runs.
+# The page sections that describe `package` and `verify`, which only the local target runs.
+PACKAGE_SECTION = "Writing the run's files"
+PACKAGE_PAGE = "cli/Dev.md#writing-the-runs-files"
 VERIFY_SECTION = "Verifying the fleet"
 VERIFY_PAGE = "cli/Dev.md#verifying-the-fleet"
 
@@ -52,6 +54,11 @@ def _shared(name: str, stages: tuple[Stage, ...], scope: str | None = None) -> F
         scope=scope or fact.scope,
         reruns=tuple(rerun for rerun in fact.reruns if rerun.stage in names),
     )
+
+
+def _package() -> Stage:
+    """The run's fleet file and each engine's launch record, written from the instance."""
+    return Stage("package", RUN, PACKAGE_SECTION, PACKAGE_PAGE)
 
 
 def _verify() -> Stage:
@@ -112,7 +119,7 @@ def _engines_restarted(reruns: tuple[Rerun, ...]) -> Fact:
 
 
 LAUNCHED_STAGES = (
-    _stage("package", RUN),
+    _package(),
     _stage("engine-prepare", ENGINE, ("package",), ("launch",)),
     _stage("engine-check", ENGINE, ("engine-prepare",)),
     # The engines start together: as one shared-GPU group, or each on its own GPU.
@@ -168,7 +175,7 @@ LAUNCHED_FACTS = (
 )
 
 DIRECT_STAGES = (
-    _stage("package", RUN),
+    _package(),
     _stage("engine-start", RUN, ("package",), ("engine_identity",)),
     # Nominal profiles come from requests to the running engines.
     _stage("profile", RUN, ("engine-start",)),

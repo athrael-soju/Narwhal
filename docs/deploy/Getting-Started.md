@@ -17,7 +17,7 @@ Each layout's page starts from `narwhal deploy init`, which writes the fleet fro
 
 ## Preparing the workstation
 
-The workstation runs `narwhal deploy` and keeps the run directories. It needs Python 3.11 or later, OpenSSH 8.5 or later and `uv`:
+The workstation runs `narwhal deploy` and keeps the run directories. It needs Python 3.11 or later and OpenSSH 8.5 or later:
 
 ```bash
 python3 -m venv .venv
@@ -25,7 +25,7 @@ python3 -m venv .venv
 python -m pip install 'narwhal-inference==<version>'
 ```
 
-Download or build the same release's wheel for the hosts and compile its dependency lock, as [Building the deployment package](02-Install.md#building-the-deployment-package) describes. Keep both SHA-256 values.
+The hosts run the same release's images. Download its manifest and note its SHA-256, as [The release manifest](Kubernetes.md#the-release-manifest) describes, for `spec.release`.
 
 Write the known-hosts file before anything connects. One way is to scan each host, then compare every fingerprint with one from a source you trust, such as the provider console:
 
@@ -46,20 +46,18 @@ The site prepares the hosts; `narwhal deploy` installs no packages and never run
 On every host, for the SSH user that `narwhal deploy` logs in as:
 
 - SSH access with a key or a password, through the optional jump host.
-- Python 3.11 or later with `venv`, and access to a Python package index for the locked dependencies.
 - coreutils, including `timeout`, and a writable home directory.
+- Docker Engine running as root, with the SSH user able to reach `/var/run/docker.sock`, such as through membership of the `docker` group, and able to pull the release's images. Every Narwhal command on a host runs in the release's `narwhal-host` image, which [Pull the release images](02-Install.md) describes. Rootless Docker does not work.
 - systemd 240 or later with a running user manager, and lingering, so the user's units keep running after the SSH session ends. A non-interactive SSH session needs `XDG_RUNTIME_DIR`, which `pam_systemd` sets. Enable lingering as root:
 
     ```bash
     loginctl enable-linger deploy
     ```
 
-- On each host that runs engines, HAProxy or the monitoring stack, Docker Engine, usable by the SSH user, such as through membership of the `docker` group.
-
 On each engine host:
 
 - The accelerator driver and a container runtime that exposes the GPUs, with `nvidia-smi` or `rocminfo`.
-- `ip` and `ss` from `iproute2`, `setsid` from `util-linux`, and `iperf3` for `ucx_tcp` or `perftest` for `ucx_rdma`.
+- `python3` with its standard library and `ip` from `iproute2`, which `discover` runs on the host before any image is there.
 - The engine image, loaded under the same image ID on every engine host. Print the ID on each engine host, and set `spec.engines.image` to it once every host prints the same one:
 
     ```bash
@@ -69,8 +67,6 @@ On each engine host:
 - The checkpoint at `spec.ssh.modelDir`. The simplest way is to name its source in `spec.engines.model.fetch`, and the `model` stage fetches it once on the workstation and copies it to every engine host, as [Fetching the checkpoint](01-Discover.md#fetching-the-checkpoint) describes. The parent of `spec.ssh.modelDir` must then be writable by the SSH user. Otherwise, stage it by hand on every engine host, as [Staging and identifying the checkpoint](01-Discover.md#staging-and-identifying-the-checkpoint) describes.
 - The directory `spec.ssh.runDir`.
 - A firewall that lets the routers reach each engine and attestation port, lets the engines reach each other's KV side-channel ports and UCX port range, and lets the hosts reach each other's `spec.fabric.testPort`, 5201 by default, on the fabric addresses.
-
-On the primary router's host, Docker Compose v2, the `docker-compose-plugin` package, for the monitoring stack. `plan` checks for it.
 
 For a router pair, on both router hosts, a firewall that lets each router and HAProxy reach both routers' ports, and clients reach the load balancer's. With the default witness lease, also:
 
@@ -106,6 +102,9 @@ spec:
   slo:
     ttftS: "<seconds>"
     tpotS: "<seconds>"
+  release:
+    version: "<version>"
+    manifestSha256: <SHA-256 of narwhal-release-manifest.json>
   calibration:
     inputTokens: [256, 8192, 16382]
   ssh:
@@ -116,11 +115,6 @@ spec:
         destination: deploy@<host-a>
     router:
       url: http://<host address>:8000
-    package:
-      wheel: dist/narwhal_inference-<version>-py3-none-any.whl
-      wheelSha256: <wheel SHA-256>
-      requirements: requirements.lock
-      requirementsSha256: <lock SHA-256>
     modelDir: /srv/models/<model>
     runDir: /srv/narwhal/runs
     monitoring:
@@ -163,7 +157,7 @@ spec:
       url: http://<host-a address>:8080
 ```
 
-Each engine takes its derived share of its host's GPUs, every GPU here, with tensor parallelism set to that count. A `spec.engines.launch` entry `NARWHAL_GPU_IDS` of `0` gives each engine the host's first GPU instead. The primary router runs on `spec.ssh.router.host`, which defaults to engine 1's host, and HAProxy on the same host unless `spec.ssh.loadBalancer.host` names another. HAProxy runs `spec.images.haproxy`, which defaults to the image the shipped `haproxy.cfg` is tested with. The routers elect their primary through `narwhal-witness`, which runs on `spec.ssh.lease.witnessHost`, or on the load balancer's host when that is unset. The pair keeps serving while the load balancer's host, the witness's host and one router host remain, so this pair survives the loss of `host-b` but not of `host-a`. To survive the loss of either router host, put the load balancer on a third host with `spec.ssh.loadBalancer.host`; the witness follows it there. A lease file on shared storage replaces the witness, as [Router pair](../configuration/04-Deployment-Inputs.md#router-pair) shows, but the load balancer's host is still needed. `init` on two hosts leaves `witnessHost` as `CHANGE-ME` instead, as [Two or more SSH hosts](getting-started/SSH-Two-Hosts.md#setting-the-placeholders) describes. Leave out `spec.ssh.standby` and the pair's fields for one router on several hosts.
+Each engine takes its derived share of its host's GPUs, every GPU here, with tensor parallelism set to that count. A `spec.engines.launch` entry `NARWHAL_GPU_IDS` of `0` gives each engine the host's first GPU instead. The primary router runs on `spec.ssh.router.host`, which defaults to engine 1's host, and HAProxy on the same host unless `spec.ssh.loadBalancer.host` names another. HAProxy runs the release's HAProxy image, the one the shipped `haproxy.cfg` is tested with. The routers elect their primary through `narwhal-witness`, which runs on `spec.ssh.lease.witnessHost`, or on the load balancer's host when that is unset. The pair keeps serving while the load balancer's host, the witness's host and one router host remain, so this pair survives the loss of `host-b` but not of `host-a`. To survive the loss of either router host, put the load balancer on a third host with `spec.ssh.loadBalancer.host`; the witness follows it there. A lease file on shared storage replaces the witness, as [Router pair](../configuration/04-Deployment-Inputs.md#router-pair) shows, but the load balancer's host is still needed. `init` on two hosts leaves `witnessHost` as `CHANGE-ME` instead, as [Two or more SSH hosts](getting-started/SSH-Two-Hosts.md#setting-the-placeholders) describes. Leave out `spec.ssh.standby` and the pair's fields for one router on several hosts.
 
 For KV over RDMA, `discover` takes on each host the first ACTIVE HCA port with a verbs device, its interface, GID index and RoCE mode. To choose them yourself, name each engine's HCA port and devices, and the GID index and RoCE mode. For example, with engine 1 on port 1 of `mlx5_0` and engine 2 on port 1 of `mlx5_1`, on an InfiniBand link:
 

@@ -8,7 +8,7 @@ The fifth gate binds each live engine to its checked plan, serves that binding f
 
 | Stage | Runs | Evidence in its attempt |
 | --- | --- | --- |
-| `fleet-inventory` | Once for each router host, after `install` | `inventory.json` |
+| `fleet-inventory` | Once for each router host, after `images` | `inventory.json` |
 | `attest-capture` | Once for each engine role, after `fabric-edge` and `fleet-inventory` | `published-attestation.json` and `attestation/`, the published capture attempt |
 | `sidecar-start` | Once for each engine role, after `attest-capture` | The sidecar unit's identity in the run record |
 | `sidecar-verify` | Once for each engine role, after `sidecar-start` | `check/`, the verification's captures |
@@ -18,13 +18,13 @@ Each engine's binding digest and contract fields are products of `attest-capture
 
 ## Checking the router inventory
 
-`fleet-inventory` reads the router host's packaged fleet and role environment, and fails, naming each problem, when:
+`fleet-inventory` reads the fleet and role environment that `images` copied to the router host, and fails, naming each problem, when:
 
 - the fleet's engines differ from the engines of the launch records
 - an engine's `url` or `attestation_url` reference is unset in the router's role environment
-- the installed `runs/deployment/fleet.json` on the router host differs from the package's
+- `runs/deployment/fleet.json` on the router host differs from the one `images` wrote
 
-It writes the engines, the model, the initial roles and the installed fleet's SHA-256 to `inventory.json`. Restore a changed fleet file, or correct the input behind an unset reference, and run again. The stage has no command of its own: `narwhal deploy run --until fleet-inventory` runs it once the stages before it hold.
+It writes the engines, the model, the initial roles and the copied fleet's SHA-256 to `inventory.json`. Restore a changed fleet file, or correct the input behind an unset reference, and run again. The stage has no command of its own: `narwhal deploy run --until fleet-inventory` runs it once the stages before it hold.
 
 ## Capturing the attestation
 
@@ -122,7 +122,7 @@ For a GGUF model, the document's `launch` records the file's `model_sha256` from
 `sidecar-start` runs the sidecar as the systemd user unit `narwhal-<run-id>-sidecar-<n>.service` on the engine host, from the deployment directory with the engine's role environment, as the SSH user that started the engine. For a container engine, that user needs Docker access, as `narwhal-engine start` already requires. The unit runs:
 
 ```bash
-.venv/bin/python -m narwhal.deployment.attestation_contract.cli serve --run <launch>
+python -m narwhal.deployment.attestation_contract.cli serve --run <launch>
 ```
 
 The stage stops the previous attempt's unit first, then waits up to 60 seconds for the engine's attestation URL to answer. The unit's output goes to `sidecar-<n>.log` in the stage's attempt directory on the engine host, and systemd restarts the unit when it fails. The run records the unit's name, invocation ID, main PID, start ticks and boot ID. After an automatic restart, the next `run` or `status` repeats `sidecar-verify` before it records the new identity, as [Running the stage graph](../cli/Deploy.md#running-the-stage-graph) describes. Run alone in the role shell, the same command serves in the foreground with no supervisor.
@@ -143,13 +143,13 @@ It writes a new `attestation-check-XXXXXX` directory in the launch directory wit
 
 ## Finalizing the fleet contract
 
-`finalize-fleet` runs on each router host once every engine's `sidecar-verify` passes. It copies the installed `runs/deployment/fleet.json` into its attempt directory and finalizes the copy, in the router's role environment:
+`finalize-fleet` runs on each router host once every engine's `sidecar-verify` passes. It copies the deployment directory's `runs/deployment/fleet.json` into its attempt directory and finalizes the copy, in the router's role environment:
 
 ```bash
 python -m narwhal.deployment.attestation_contract.cli finalize-fleet --fleet <attempt>/fleet.json
 ```
 
-The installed file stays as `package` wrote it, which `fleet-inventory` checks. Run alone, point `--fleet` at a copy too.
+The deployment directory's file stays as `images` copied it, which `fleet-inventory` checks. Run alone, point `--fleet` at a copy too.
 
 `finalize-fleet` requests every sidecar's attestation from the router over the trusted control network, and requires:
 

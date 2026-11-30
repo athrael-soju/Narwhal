@@ -4,7 +4,7 @@ description: Machine-readable JSON results and exit codes for automating Narwhal
 
 # Command results for automation
 
-`narwhal-check`, `narwhal-profile`, `narwhal-engine`, `narwhal config`, `narwhal diagnostics`, `narwhal dev`, and `narwhal deploy plan`, `run`, `status`, `down`, `discover`, `access`, `package`, `install`, `transfer-measure`, `cache-groups` and `fabric` accept `--format json` before or after operation arguments. `narwhal-serve`, `narwhal-attest`, and `narwhal deploy shell` and `tunnel` do not.
+`narwhal-check`, `narwhal-profile`, `narwhal-engine`, `narwhal config`, `narwhal diagnostics`, `narwhal dev`, and `narwhal deploy plan`, `run`, `status`, `down`, `discover`, `access`, `transfer-measure`, `cache-groups` and `fabric` accept `--format json` before or after operation arguments. `narwhal-serve`, `narwhal-attest`, and `narwhal deploy shell` and `tunnel` do not.
 
 With `--format json`, stdout carries one `narwhal.command-result` version 1 object for every outcome. stderr carries live progress and diagnostics, subprocess stdout and stderr replayed at completion, and the help text for `--format json --help`.
 
@@ -56,7 +56,6 @@ Branch on `status`, the error `code`, and the stage recovery data in the error `
 | `narwhal deploy init`, `plan`, `run`, `status`, `down` with `--target local` | `run`, the run directory, or for a `run` that ends `ready` its `run-*` directory. `init` adds `fleet`, `template`, `template_sha256` and `downloaded`. `plan` adds `fleet`, `instance`, whether `run` writes the instance again or reuses it, `stages` and `notes`. `run` adds `fleet`, `router`, `instance` and `downloaded`, or on failure `failed_stage`. `status` adds `state`, `generation`, the `run-*` directory of the fleet it reports, `run_id`, `stages`, `live` and the fleet's `problems`. `down` adds `stopped`, the processes it stopped |
 | `narwhal deploy discover` | `out`, the discovery directory, and `deployment_env`, the derived variables file |
 | `narwhal deploy access` | `logs`, the log directory, and `hosts`, each with its `id` and `roles` |
-| `narwhal deploy package`, `narwhal deploy install` | `run`, the package directory, and `hosts`, the packaged or installed host IDs |
 | `narwhal deploy transfer-measure` | `out`, the measurement directory, and the contents of its `transfer-measure.json`: `prompt_tokens` and `engines` |
 | `narwhal deploy cache-groups` | `out`, the evidence directory, and `groups`, each with its `id`, `representative` and `roles` |
 | `narwhal deploy fabric` | `out`, the evidence directory, and on success the contents of its `fabric.json`: `inputs`, `budgets` and `edges` |

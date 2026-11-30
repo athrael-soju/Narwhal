@@ -86,22 +86,25 @@ RELATIONS = (
 
 STAGES = (
     _stage("access", HOST, _DISCOVER, _ACCESS),
+    # Every later host step runs from the release's host image, which this stage pulls and
+    # checks, so a host needs Docker and its accelerator runtime, not Python.
+    _stage("images", HOST, _INSTALL, "Pulling the release images", ("access",), ("host_images",)),
     # The checkpoint, fetched once and staged on every engine host, when a source is named.
     _stage(
         "model",
         WORKSTATION,
         _DISCOVER,
         "Fetching the checkpoint",
-        ("access",),
+        ("images",),
         ("staged_model",),
         capability=MODEL_FETCH,
     ),
     # Discovery derives the topology the fleet leaves out: each engine's GPUs, ports, fabric
     # interface, HCA port and transport.
-    _stage("discover", WORKSTATION, _DISCOVER, _ACCESS, ("access", "model"), ("topology",)),
-    _stage("package", WORKSTATION, _INSTALL, "Building the deployment package", ("discover",)),
-    _stage("install", HOST, _INSTALL, "Installing Narwhal on each host", ("package",)),
-    _stage("engine-inspect", ENGINE, _ENGINES, "Inspecting every engine host", ("install",)),
+    _stage("discover", WORKSTATION, _DISCOVER, _ACCESS, ("images", "model"), ("topology",)),
+    # Each host's role files, written from discovery's configuration.
+    _stage("roles", HOST, _INSTALL, "Copying the role files", ("discover",)),
+    _stage("engine-inspect", ENGINE, _ENGINES, "Inspecting every engine host", ("roles",)),
     _stage("engine-prepare", ENGINE, _ENGINES, _RUN_ENGINES, ("engine-inspect",), ("launch",)),
     _stage("engine-check", ENGINE, _ENGINES, _RUN_ENGINES, ("engine-prepare",)),
     _stage("engine-start", ENGINE, _ENGINES, _RUN_ENGINES, ("engine-check",), ("engine_identity",)),
@@ -144,7 +147,7 @@ STAGES = (
         ("fabric-budget",),
         ("link",),
     ),
-    _stage("fleet-inventory", ROUTER, _ATTEST, "Checking the router inventory", ("install",)),
+    _stage("fleet-inventory", ROUTER, _ATTEST, "Checking the router inventory", ("roles",)),
     # Attestation reads no fabric output. It follows fabric, which needs idle engines.
     _stage(
         "attest-capture",
@@ -203,7 +206,7 @@ STAGES = (
         WORKSTATION,
         _SERVE,
         "Checking the shared lease path",
-        ("install",),
+        ("roles",),
         capability=FILE_LEASE,
     ),
     _stage(
@@ -211,7 +214,7 @@ STAGES = (
         WORKSTATION,
         _SERVE,
         "Starting the lease witness",
-        ("install",),
+        ("roles",),
         ("witness_identity",),
         capability=WITNESS_LEASE,
     ),
@@ -279,7 +282,7 @@ FACTS = (
         "Every host's SSH destination and roles",
         # Discovery groups the roles into hosts by destination and records each host's
         # hardware, and the model stage stages the checkpoint on the hosts that record lists.
-        (Rerun("access"), Rerun("model"), _onward("discover")),
+        (Rerun("access"), Rerun("images"), Rerun("model"), _onward("discover")),
     ),
     Fact(
         "discovery",
@@ -316,17 +319,26 @@ FACTS = (
         "Topology discover derived",
         "Each engine's host, GPU IDs, ports, fabric interface, transport, HCA port, GID index "
         "and RoCE mode, and the source of each derived value",
-        (_onward("package"),),
+        (_onward("roles"),),
     ),
     Fact(
-        "revision",
+        "release",
         INPUT,
         WORKSTATION,
-        "Approved release",
-        "`spec.ssh.package.wheelSha256`, which each role environment records as "
-        "`NARWHAL_DEPLOYMENT_REVISION`, and the SHA-256 of the lock, "
-        "`spec.ssh.package.requirementsSha256`",
-        (_onward("package"),),
+        "Release",
+        "`spec.release.version` and `spec.release.manifestSha256`, whose SHA-256 each role "
+        "environment records as `NARWHAL_DEPLOYMENT_REVISION`",
+        (_onward("images"),),
+    ),
+    # A host can lose a pulled image with no stage running, so each host's images are read
+    # again on every run. The pull gives back the same image, so only the pull runs again.
+    Fact(
+        "host_images",
+        LIVE,
+        HOST,
+        "Release image removed from a host",
+        "The image ID of each release image the host runs",
+        _reruns("images"),
     ),
     Fact(
         "slo",

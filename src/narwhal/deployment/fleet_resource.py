@@ -752,9 +752,9 @@ _IMAGES = _object(
     "which the narwhal chart's images.narwhal pins",
     {
         "haproxy": _string(
-            "The HAProxy image of a router pair, by registry digest, or on SSH hosts by image ID. "
-            "On Kubernetes the narwhal chart's images.haproxy by default; on SSH hosts the "
-            "release manifest's, or this build's own pin without spec.release",
+            "The HAProxy image of a router pair, by registry digest. On Kubernetes the narwhal "
+            "chart's images.haproxy by default; SSH hosts run the release manifest's, which "
+            "this field may only repeat",
             512,
             pattern=_ENGINE_IMAGE,
         ),
@@ -1082,16 +1082,6 @@ _SSH = _object(
                 ),
             ],
         ),
-        "package": _object(
-            "The Narwhal release every host installs",
-            {
-                "wheel": _path("The release wheel"),
-                "wheelSha256": _string("The wheel's SHA-256", 64, pattern=_SHA256),
-                "requirements": _path("The hash-checking lock of the wheel's dependencies"),
-                "requirementsSha256": _string("The lock's SHA-256", 64, pattern=_SHA256),
-            },
-            required=["wheel", "wheelSha256", "requirements", "requirementsSha256"],
-        ),
         "modelDir": _path(
             "The checkpoint directory on each engine host, which the engine mounts read-only. "
             "Required unless every engine sets its own in spec.ssh.engines"
@@ -1138,7 +1128,7 @@ _SSH = _object(
             default={},
         ),
     },
-    required=["knownHosts", "secretsFile", "hosts", "router", "package"],
+    required=["knownHosts", "secretsFile", "hosts", "router"],
     rules=[
         _rule(
             "!has(self.standby) || has(self.loadBalancer)",

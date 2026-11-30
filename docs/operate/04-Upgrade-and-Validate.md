@@ -4,7 +4,7 @@ description: Upgrade from 0.13.0, roll Narwhal upgrades out across state handoff
 
 # Upgrade and rollback
 
-On a fleet that `narwhal deploy` runs, a new release redeploys from `package` onward: set `spec.ssh.package` to the new release's wheel, lock and their SHA-256 values and run `narwhal deploy run` again, as [Deploying a new release](../Deploy.md#deploying-a-new-release) describes. That run stops the engines before it starts them again, so the fleet serves nothing until `router-start` passes. To roll back, run it again with the previous release's inputs.
+On a fleet that `narwhal deploy` runs, a new release redeploys from `images` onward: set `spec.release` to the new release's version and the SHA-256 of its manifest, upgrade the workstation's Narwhal to the same release, and run `narwhal deploy run` again, as [Deploying a new release](../Deploy.md#deploying-a-new-release) describes. That run stops the engines before it starts them again, so the fleet serves nothing until `router-start` passes. To roll back, run it again with the previous release's `spec.release` and workstation Narwhal.
 
 The procedures below upgrade a router pair that you start and supervise yourself, as [Starting a router pair](01-Start-Routers.md#starting-a-router-pair) describes. Upgrade the standby, hand traffic to it, then upgrade the former active router, so one router admits traffic throughout. This needs both releases to write the same [handoff version](01-Start-Routers.md#keeping-one-deployment-set), because a router reads a handoff only when its `schema_version` equals the version its own build writes. When the versions differ, use the maintenance window below. 0.13.0 writes handoff version `1` and this release version `2`, so a pair cannot roll from 0.13.0: follow [Upgrading from 0.13.0](#upgrading-from-0130). Do not [join or remove engines](08-Joining-and-Removing-Engines.md) while the two routers run different releases.
 
@@ -48,10 +48,9 @@ Each variable maps to one field:
 | `NARWHAL_WITNESS_SSH` | `spec.ssh.lease.witnessHost` |
 | `NARWHAL_WITNESS_URL` | `spec.ssh.lease.witnessHost`, whose address the witness listens on at port 8470 |
 | `NARWHAL_HAPROXY_IMAGE` | `spec.images.haproxy` |
-| `NARWHAL_WHEEL` | `spec.ssh.package.wheel` |
-| `NARWHAL_WHEEL_SHA256` | `spec.ssh.package.wheelSha256` |
-| `NARWHAL_REQUIREMENTS` | `spec.ssh.package.requirements` |
-| `NARWHAL_REQUIREMENTS_SHA256` | `spec.ssh.package.requirementsSha256` |
+| `NARWHAL_RELEASE_VERSION` | `spec.release.version` |
+| `NARWHAL_WHEEL`, `NARWHAL_WHEEL_SHA256`, `NARWHAL_REQUIREMENTS`, `NARWHAL_REQUIREMENTS_SHA256` | Nothing: the hosts run the release's images, which `spec.release` pins |
+| `NARWHAL_RELEASE_MANIFEST_SHA256` | `spec.release.manifestSha256` |
 | `NARWHAL_MODEL_DIR` | `spec.ssh.modelDir` |
 | `NARWHAL_NODE_<n>_MODEL_DIR` | `spec.ssh.engines[engine=<n>].modelDir` |
 | `NARWHAL_RUN_DIR` | `spec.ssh.runDir` |
@@ -127,7 +126,7 @@ Each variable maps to one field:
 | `NARWHAL_STAGE_TIMEOUT_SECONDS` | `spec.timeouts.defaultSeconds` |
 | `NARWHAL_STAGE_<STAGE>_TIMEOUT_SECONDS` | `spec.timeouts.stages.<stage>` |
 | `NARWHAL_HOSTS`, `NARWHAL_FLEET`, `NARWHAL_LAUNCH_CONFIG` | Nothing: run names the files each stage generates, and the subcommands run alone read them from `--config` |
-| `NARWHAL_DEPLOYMENT_REVISION` | Nothing: package writes `spec.ssh.package.wheelSha256` into each role environment |
+| `NARWHAL_DEPLOYMENT_REVISION` | Nothing: images writes `spec.release.manifestSha256` into each role environment |
 | `NARWHAL_ENGINE_BACKEND`, `NARWHAL_GPU_IDS`, `NARWHAL_TRANSFER_TRANSPORT` and the rest of the launch policy, each also as `NARWHAL_NODE_<n>_<name>` | One `spec.engines.launch` entry each, with the variable's name and value |
 | Fleet-control overlays of the router fleet file's `controller`, `serving` and `recovery` sections | `spec.controller`, `spec.serving` and `spec.recovery`, with the same keys in camelCase |
 
@@ -183,7 +182,7 @@ A 0.13.0 fleet cannot be upgraded in place. This release removes `tools/deployme
 
 1. Stop ingress. Keep the 0.13.0 checkout, `.env`, `config/`, `runs/` and router fleet file together as the rollback set.
 2. Stop both routers, the 0.13.0 fleet control service if you ran one, every attestation sidecar and every engine with the supervisor that started them. `narwhal deploy` adopts none of them, and `engine-inspect` fails on an engine port that is still in use.
-3. Write a fleet file and its secrets file from [Writing the fleet file](../deploy/Getting-Started.md#writing-the-fleet-file), or convert the 0.13.0 `.env` with `narwhal deploy convert-env` as [Moving from an .env to a fleet file](#moving-from-an-env-to-a-fleet-file) shows and fill in what it reports missing. Keep the 0.13.0 hosts, the engine, attestation and side-channel ports, the UCX TCP port range, the engine image, the model name, the model and run directories and the fabric interface. Set `spec.engines.model.treeSha256` once for every engine. Add `spec.ssh.package` with the wheel, the lock and their SHA-256 values, `spec.ssh.knownHosts` (the 0.13.0 `config/ssh.known_hosts` works; a host missing from it is refused), the SLO targets, `spec.ssh.router.url`, and a new `routerToken` in the secrets file. For a router pair, add `spec.ssh.standby` and the other [pair fields](../configuration/04-Deployment-Inputs.md#router-pair), and mount the lease directory as [Mount options for the lease](../deploy/07-Serve-and-Measure.md#mount-options-for-the-lease) shows. Without a `NARWHAL_TRANSFER_TRANSPORT` launch entry, engines on one host take `ucx_tcp` and engines across hosts `ucx_rdma`. `plan` names each missing field, and refuses a 0.13.0 variable still in the environment, such as `NARWHAL_DEPLOYMENT_REVISION`, naming what replaces it.
+3. Write a fleet file and its secrets file from [Writing the fleet file](../deploy/Getting-Started.md#writing-the-fleet-file), or convert the 0.13.0 `.env` with `narwhal deploy convert-env` as [Moving from an .env to a fleet file](#moving-from-an-env-to-a-fleet-file) shows and fill in what it reports missing. Keep the 0.13.0 hosts, the engine, attestation and side-channel ports, the UCX TCP port range, the engine image, the model name, the model and run directories and the fabric interface. Set `spec.engines.model.treeSha256` once for every engine. Add `spec.release` with the release's version and the SHA-256 of its manifest, `spec.ssh.knownHosts` (the 0.13.0 `config/ssh.known_hosts` works; a host missing from it is refused), the SLO targets, `spec.ssh.router.url`, and a new `routerToken` in the secrets file. For a router pair, add `spec.ssh.standby` and the other [pair fields](../configuration/04-Deployment-Inputs.md#router-pair), and mount the lease directory as [Mount options for the lease](../deploy/07-Serve-and-Measure.md#mount-options-for-the-lease) shows. Without a `NARWHAL_TRANSFER_TRANSPORT` launch entry, engines on one host take `ucx_tcp` and engines across hosts `ucx_rdma`. `plan` names each missing field, and refuses a 0.13.0 variable still in the environment, such as `NARWHAL_DEPLOYMENT_REVISION`, naming what replaces it.
 4. Run `narwhal deploy plan` and `narwhal deploy run` with `--fleet` and a new run directory. The run prepares every engine from a fresh launch directory and measures the fabric, profiles and calibrates again: 0.13.0 fabric edge evidence is not reused.
 5. Send clients to `spec.ssh.loadBalancer.url`, or to `spec.ssh.router.url` with one router, and restore ingress. The HAProxy that `narwhal deploy` runs forwards only the completion, model, health, readiness and targets routes.
 6. Send `Authorization: Bearer <routerToken>`, the token of the secrets file, from every script that calls `POST /narwhal/engines`, `DELETE /narwhal/engines/{iid}`, `POST /narwhal/lifecycle/drain` or `POST /narwhal/lifecycle/readmit`, including copies of the 0.13.0 drain and readmission commands. Without it the router answers HTTP 401 with an [error body](../HTTP-API.md#control-token) that names `NARWHAL_ROUTER_TOKEN`. A control body over 64 KiB gets HTTP 413.
@@ -246,7 +245,7 @@ These steps upgrade a fleet deployed by hand. On a fleet that `narwhal deploy` r
 
 1. Stop ingress.
 2. Archive the generated `config/` files and [run discovery](../deploy/01-Discover.md#running-discovery-and-access-checks) into a new output directory with the new release. Engine export requires `spec.engines.model.treeSha256`, which discovery checks against every engine's checkpoint.
-3. Stop every engine and its attestation sidecar, and [package and install the release's wheel](../deploy/02-Install.md#building-the-deployment-package) on every host. The new release refuses a launch directory prepared by the earlier release.
+3. Stop every engine and its attestation sidecar, and [pull the release's images](../deploy/02-Install.md#pulling-the-release-images) on every host. The new release refuses a launch directory prepared by the earlier release.
 4. [Prepare, check and start](../deploy/03-Validate-Engines.md#preparing-checking-and-starting-each-engine) every engine from a fresh launch directory, then [attest it](../deploy/05-Attest.md) and run `finalize-fleet`.
 5. [Profile every engine](../deploy/06-Profile-and-Preflight.md#profiling-idle-engines) and [calibrate the first-token deadline](../deploy/06-Profile-and-Preflight.md#calibrating-the-first-token-deadline) again, because each engine has a new `launch_digest`.
 6. Stop both routers and install the new deployment set on both router hosts. Set `recovery.resume: false`, start the intended primary without `--resume` and then its standby, and run preflight.

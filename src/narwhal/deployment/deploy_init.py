@@ -21,9 +21,18 @@ from pathlib import Path
 from secrets import token_hex
 from typing import Any
 
+import narwhal
+
 from ..profiling.calibration import MIN_OUTPUT_TOKENS
 from ..runtime.kubernetes_api import NODE
-from . import discovery, fleet_resource, kubernetes_target, model_fetch, topology
+from . import (
+    discovery,
+    fleet_resource,
+    kubernetes_target,
+    model_fetch,
+    release_manifest,
+    topology,
+)
 from .hosts import SSH, Host, parallel, write_private
 from .launch_engine.backend import engine_backend
 from .launch_engine.plan import MAX_DISCOVERED_CONTEXT, model_context_length
@@ -590,7 +599,7 @@ def ssh_section(
     secrets_file: Path,
 ) -> None:
     """`spec.ssh`: the hosts and their destinations, the routers and their witness in the
-    layout that survives the loss of one host, the package and the host paths, which init
+    layout that survives the loss of one host, the release and the host paths, which init
     cannot derive."""
     machines = derived.machines
     here = ("ssh",)
@@ -656,17 +665,16 @@ def ssh_section(
                 "host, set kind to file and give path, a lease file on NFS both router hosts "
                 "mount, and remove witnessHost",
             )
-    for key, what in (
-        (
-            "wheel",
-            "the release's wheel on the workstation, such as "
-            "dist/narwhal_inference-<version>-py3-none-any.whl",
-        ),
-        ("wheelSha256", "the wheel's SHA-256"),
-        ("requirements", "its compiled dependency lock on the workstation"),
-        ("requirementsSha256", "the lock's SHA-256"),
-    ):
-        tree.todo((*here, "package", key), what)
+    # The hosts run every step from the release's images, which its manifest pins.
+    installed = narwhal.__version__
+    if release_manifest.VERSION.fullmatch(installed):
+        tree.put(("release", "version"), installed, "the installed Narwhal's version")
+    else:
+        tree.todo(("release", "version"), "the Narwhal release to deploy, MAJOR.MINOR.PATCH")
+    tree.todo(
+        ("release", "manifestSha256"),
+        f"the SHA-256 of that release's {release_manifest.FILE_NAME}, as sha256sum prints it",
+    )
     if derived.model_dir:
         tree.put(
             (*here, "modelDir"),

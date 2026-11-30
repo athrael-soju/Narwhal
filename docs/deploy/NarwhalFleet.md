@@ -6,7 +6,7 @@ description: Every field of the NarwhalFleet fleet file, which narwhal deploy re
 
 A `NarwhalFleet` holds the deployment inputs of one fleet, on SSH hosts and on Kubernetes. `narwhal deploy --fleet` reads it: on SSH hosts the workstation runs the stage graph from it, and on Kubernetes the workstation applies it unchanged, apart from `spec.until` and `spec.stopped`, and the [fleet controller](Kubernetes.md) runs the stage graph and writes what it observed to the status. A namespace holds one fleet, named `fleet`.
 
-Most fields hold on both targets. `spec.ssh` holds what only SSH hosts need: the hosts, the routers, the release they install, the monitoring stack and the secrets file. The controller ignores it, so one file can describe a fleet for both. The fields only a cluster reads, such as `spec.engines.modelVolume`, `spec.controlTokenSecret` and `spec.routers`, are ignored on SSH hosts. The Target column of [Fields](#fields) names which target reads each field.
+Most fields hold on both targets. `spec.ssh` holds what only SSH hosts need: the hosts, the routers, the monitoring stack and the secrets file. The controller ignores it, so one file can describe a fleet for both. The fields only a cluster reads, such as `spec.engines.modelVolume`, `spec.controlTokenSecret` and `spec.routers`, are ignored on SSH hosts. The Target column of [Fields](#fields) names which target reads each field.
 
 `spec.controller`, `spec.serving` and `spec.recovery` hold the router fleet file's sections of the same names, with its keys in camelCase, on both targets. A key left out keeps the router's default, which the table states, and `fleet-limits` writes the keys set into the router's fleet file. A change to them reruns `fleet-limits`, `preflight`, `router-start` and `trial`. [Choosing admission, queue and retry settings](../operate/07-Admission-Queue-and-Retry-Settings.md) explains the serving and recovery settings.
 
@@ -36,6 +36,9 @@ spec:
   slo:
     ttftS: "2.0"
     tpotS: "0.1"
+  release:
+    version: "<version>"
+    manifestSha256: <SHA-256 of narwhal-release-manifest.json>
   ssh:
     knownHosts: config/ssh.known_hosts
     secretsFile: config/fleet-secrets.yaml
@@ -53,16 +56,11 @@ spec:
       url: http://<host-a address>:8080
     lease:
       path: /srv/shared/narwhal/router.lease
-    package:
-      wheel: dist/narwhal_inference-<version>-py3-none-any.whl
-      wheelSha256: <wheel SHA-256>
-      requirements: requirements.lock
-      requirementsSha256: <lock SHA-256>
     modelDir: /srv/models/<model>
     runDir: /srv/narwhal/runs
 ```
 
-Each entry of `engines.nodes` names a host of `ssh.hosts`, and engines that name one host share it. The primary router runs on engine 1's host unless `ssh.router.host` names another, and HAProxy on the primary router's host unless `ssh.loadBalancer.host` does. Without `ssh.standby`, the fleet runs one router with no load balancer, lease or failover. On SSH hosts the engine image may be an image ID, since every host loads it, while a cluster pulls it by registry digest.
+Each entry of `engines.nodes` names a host of `ssh.hosts`, and engines that name one host share it. The primary router runs on engine 1's host unless `ssh.router.host` names another, and HAProxy on the primary router's host unless `ssh.loadBalancer.host` does. Without `ssh.standby`, the fleet runs one router with no load balancer, lease or failover. On SSH hosts the engine image may be an image ID, since every host loads it, while a cluster pulls it by registry digest. A fleet on SSH hosts must set `release`: the hosts run every Narwhal command from the `narwhal-host` image of that release's [manifest](Kubernetes.md#the-release-manifest).
 
 `ssh.secretsFile` names the file that holds the secrets, which never go in the fleet file. It is YAML, a regular file you own at mode 0600 or 0400; `narwhal deploy` refuses it otherwise, and refuses a key it does not know:
 
@@ -198,7 +196,7 @@ Target names which target reads a field: SSH hosts, Kubernetes, or both. A field
 | `spec.release.version` | string | Both | Yes | The release, MAJOR.MINOR.PATCH. At most 32 characters. |
 | `spec.release.manifestSha256` | string | Both | Yes | The SHA-256 of the release's narwhal-release-manifest.json. At most 64 characters. |
 | `spec.images` | object | Both |  | The images the fleet runs besides the engine's, each in place of the release's. The routers, gate Jobs and attestation sidecars run the controller's own image on Kubernetes, which the narwhal chart's images.narwhal pins. Default `{}`. |
-| `spec.images.haproxy` | string | Both |  | The HAProxy image of a router pair, by registry digest, or on SSH hosts by image ID. On Kubernetes the narwhal chart's images.haproxy by default; on SSH hosts the release manifest's, or this build's own pin without spec.release. At most 512 characters. |
+| `spec.images.haproxy` | string | Both |  | The HAProxy image of a router pair, by registry digest. On Kubernetes the narwhal chart's images.haproxy by default; SSH hosts run the release manifest's, which this field may only repeat. At most 512 characters. |
 | `spec.images.host` | string | Kubernetes |  | The narwhal-host image, by registry digest, which the fabric Jobs run iperf3 and ib_write_bw from. The narwhal chart's images.host by default. At most 512 characters. |
 | `spec.engines` | object | Both | Yes | The engines. |
 | `spec.engines.image` | string | Both | Yes | The engine image: on SSH hosts its image ID, sha256:<hex>, or a registry digest; on Kubernetes a registry digest, <repository>@sha256:<hex>. At most 512 characters. |
@@ -382,11 +380,6 @@ Target names which target reads a field: SSH hosts, Kubernetes, or both. A field
 | `spec.ssh.lease.kind` | string | SSH |  | witness or file. It defaults to file when path is set, and to witness otherwise. One of `witness`, `file`. |
 | `spec.ssh.lease.witnessHost` | string | SSH |  | The host, from spec.ssh.hosts, that runs the witness on port 8470. It defaults to the load balancer's host. Give a host other than both router hosts, so the pair survives the loss of either. At most 63 characters. |
 | `spec.ssh.lease.path` | string | SSH |  | Absolute path of the lease file, in a directory that both router hosts mount at that path from shared storage. Required with kind file. At most 4096 characters. |
-| `spec.ssh.package` | object | SSH | Yes | The Narwhal release every host installs. |
-| `spec.ssh.package.wheel` | string | SSH | Yes | The release wheel. 1 to 4096 characters. |
-| `spec.ssh.package.wheelSha256` | string | SSH | Yes | The wheel's SHA-256. At most 64 characters. |
-| `spec.ssh.package.requirements` | string | SSH | Yes | The hash-checking lock of the wheel's dependencies. 1 to 4096 characters. |
-| `spec.ssh.package.requirementsSha256` | string | SSH | Yes | The lock's SHA-256. At most 64 characters. |
 | `spec.ssh.modelDir` | string | SSH |  | The checkpoint directory on each engine host, which the engine mounts read-only. Required unless every engine sets its own in spec.ssh.engines. 1 to 4096 characters. |
 | `spec.ssh.runDir` | string | SSH |  | An existing directory on each engine host. Required unless every engine sets its own in spec.ssh.engines. 1 to 4096 characters. |
 | `spec.ssh.modelCache` | string | SSH |  | The workstation directory the model stage fetches spec.engines.model.fetch into before it streams the tree to each engine host. Defaults to runs/models. 1 to 4096 characters. |

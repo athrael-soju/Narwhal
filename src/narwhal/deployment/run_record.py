@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import fcntl
 import getpass
+import json
 import os
 import re
 import socket
@@ -17,7 +18,6 @@ from narwhal.contracts import (
     DEPLOYMENT_RUN,
     ContractVersionError,
     current,
-    read_json,
     validate_document,
     versioned,
 )
@@ -175,20 +175,30 @@ def _holder(directory: Path) -> Mapping[str, Any] | None:
 def read(directory: Path) -> dict[str, Any]:
     """Read and validate the run record; the result carries no schema fields.
 
-    A stage of a record before version 4 reads with `reused` null, as the current version
-    writes a stage that ran, and one before version 5 with `job_uids` empty, as for an attempt
-    that bound no Job.
+    A record of an earlier version is refused with the way on: its stages are not this build's,
+    so a new run directory starts again from host access.
     """
     path = directory / RECORD
-    document = read_json(path, DEPLOYMENT_RUN)
+    try:
+        document = json.loads(path.read_text())
+    except json.JSONDecodeError as exc:
+        raise ContractVersionError(f"{path}: malformed JSON: {exc}") from exc
+    found = document.get("schema_version") if isinstance(document, dict) else None
+    if (
+        isinstance(document, dict)
+        and document.get("schema") == "narwhal.deployment-run"
+        and isinstance(found, int)
+        and not isinstance(found, bool)
+        and 0 <= found < current(DEPLOYMENT_RUN)
+    ):
+        raise ContractVersionError(
+            f"{path} is a version {found} run record, which this build no longer reads: its "
+            f"stages predate the images stage of version {current(DEPLOYMENT_RUN)}; start a new "
+            "run directory, which runs every stage again"
+        )
+    validate_document(document, DEPLOYMENT_RUN)
     body = {name: value for name, value in document.items() if name not in _SCHEMA_FIELDS}
-    version = validate_document(document, DEPLOYMENT_RUN)
-    validate(body, path, version=version)
-    for entry in body["stages"].values():
-        if version < _REUSE_VERSION:
-            entry["reused"] = None
-        if version < _JOB_UIDS_VERSION:
-            entry["job_uids"] = {}
+    validate(body, path)
     return body
 
 
@@ -265,22 +275,13 @@ _STAGE = (
     "observed_at",
     "reused",
 )
-# The first version whose stages record the earlier run whose evidence they reused.
-_REUSE_VERSION = 4
-# The first version whose stages record the uid of each Job their attempt created.
-_JOB_UIDS_VERSION = 5
 _OWNER = ("pid", "boot_id", "start_ticks", "hostname", "user", "argv")
 
 
-def validate(body: Mapping[str, Any], path: Path, *, version: int | None = None) -> None:
-    """Refuse a run record whose fields differ from the `narwhal.deployment-run` contract.
-
-    `version` is the record's, the current one by default. Version 3 keeps every digest of an
-    input and of an output keyed; version 2 kept them unkeyed. Version 4 adds each stage's
-    `reused`, and version 5 its `job_uids`.
-    """
-    version = current(DEPLOYMENT_RUN) if version is None else version
-    keyed_digests = version >= 3
+def validate(body: Mapping[str, Any], path: Path) -> None:
+    """Refuse a run record whose fields differ from the `narwhal.deployment-run` contract,
+    which keeps every digest of an input and of an output keyed."""
+    keyed_digests = True
 
     def check(condition: bool, message: str) -> None:
         if not condition:
@@ -314,10 +315,6 @@ def validate(body: Mapping[str, Any], path: Path, *, version: int | None = None)
     check(body["until"] is None or _text(body["until"]), "until must be null or a stage")
     check(isinstance(body["stages"], dict), "stages must be an object")
     fields = set(_STAGE)
-    if version < _REUSE_VERSION:
-        fields.discard("reused")
-    if version < _JOB_UIDS_VERSION:
-        fields.discard("job_uids")
     for name, stage in body["stages"].items():
         _validate_stage(name, stage, check, keyed_digests, set(body["inputs"]), fields)
 

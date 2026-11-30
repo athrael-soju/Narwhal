@@ -551,7 +551,7 @@ def measure_transfer(
         + f""". ./runs/deployment/.env.{role}
 test "$(sha256sum "$NARWHAL_TRANSFER_MEASURE_TOOL" | cut -d' ' -f1)" = \\
   "$NARWHAL_TRANSFER_MEASURE_SHA256" ||
-  fail "NARWHAL_TRANSFER_MEASURE_TOOL differs from its packaged SHA-256; install the package again"
+  fail "NARWHAL_TRANSFER_MEASURE_TOOL differs from its SHA-256; run the roles stage again"
 mkdir -p runs/fabric
 trap 'rm -rf {scratch}' EXIT
 output=$(python3 -I "$NARWHAL_TRANSFER_MEASURE_TOOL" {command} \\
@@ -657,7 +657,8 @@ emit engine-launch.json "$NARWHAL_ENGINE_LAUNCH_CONFIG"
         raise FabricFailure(
             FABRIC_BUDGET,
             group.name,
-            "the host's launch record differs from the package's; install the package again",
+            "the host's launch record differs from the one the roles stage wrote; run the "
+            "roles stage again",
         )
     try:
         result = budget(

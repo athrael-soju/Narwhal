@@ -1,9 +1,13 @@
-"""Steps that `narwhal deploy run` runs on a host, in the deployment directory `install` made.
+"""Steps that `narwhal deploy run` runs on a host, in the release's `narwhal-host` image.
 
-A step runs one command in a role's installed environment, with the role file loaded and the
-deployment directory's virtual environment active. Its output goes to the host log, and the
-files it names come back to the stage's attempt directory on the workstation, the evidence of
-a failed step included. `SSHRunner` lets a supervisor run its commands on a host the same way.
+A step runs one command in a container of the host image, in the deployment directory the
+`images` stage filled, with the role file loaded. The container sees the host's network, its
+Docker daemon through the socket, its `/dev` read-only, and the deployment directory and each
+engine's model and run directory at their host paths, so a path the step hands the daemon
+names the same file on the host. Its output goes to the host log, and the files it names come
+back to the stage's attempt directory on the workstation, the evidence of a failed step
+included. `SSHRunner` lets a supervisor run its commands on the host itself, and `ImageShell`
+runs any host script in the image, as the fabric stages need.
 """
 
 from __future__ import annotations
@@ -15,10 +19,12 @@ import re
 import shlex
 import subprocess
 import tempfile
+import uuid
 import zlib
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
+from typing import IO, Any
 
 from .hosts import HOST_CAUSE, SSH, Host, write_private
 
@@ -45,6 +51,183 @@ class StepFailed(RuntimeError):
         super().__init__(f"{host}: {operation} exited {status}{detail}; inspect {log}")
 
 
+# The Docker socket the host image reaches the daemon through. Rootless Docker, whose socket
+# is elsewhere, is not supported: the image refuses its remapped user namespace.
+DOCKER_SOCKET = "/var/run/docker.sock"
+# Where a container of the host image reads the host's KV event sockets, at the host's path:
+# an engine's launch binds a directory below it into the engine container.
+EVENTS_ROOT = "/tmp/narwhal-"
+# `auto` passes whichever accelerators the host has, for steps before any launch record names
+# them, such as discovery.
+_GPUS = ("cuda", "rocm", "auto")
+_NO_SOCKET = (
+    f"{DOCKER_SOCKET} is not a socket; the host steps run in the narwhal-host image through "
+    "the Docker daemon there"
+)
+
+
+@dataclass(frozen=True)
+class Container:
+    """How one host runs a step in the host image.
+
+    `image` is the image ID the `images` stage found on the host, and `remote_dir` the
+    deployment directory below the SSH user's home. `paths` are host directories the step
+    reads at their own path, such as each engine's model and run directory, and `writable`
+    the ones it also writes, such as the lease directory. `events` binds the user's KV event
+    root, `gpus` passes the host's accelerators (`cuda`, `rocm`, or `auto` for whichever the
+    host has), `rdma` its verbs devices
+    with locked memory, and `pid_host` the host's process namespace, so a diagnostic can name
+    the process that holds a port.
+    """
+
+    image: str
+    remote_dir: str
+    paths: tuple[str, ...] = ()
+    writable: tuple[str, ...] = ()
+    events: bool = False
+    gpus: str | None = None
+    rdma: bool = False
+    pid_host: bool = False
+    # Environment names passed from the starting process, without their values.
+    passed: tuple[str, ...] = field(default=())
+
+    def __post_init__(self) -> None:
+        if not re.fullmatch(r"sha256:[0-9a-f]{64}", self.image):
+            raise ValueError(f"the host image must be an image ID, not {self.image!r}")
+        if self.gpus is not None and self.gpus not in _GPUS:
+            raise ValueError(f"gpus must be one of {', '.join(_GPUS)}, not {self.gpus!r}")
+        for path in (*self.paths, *self.writable):
+            if not path.startswith("/") or ":" in path or "," in path:
+                raise ValueError(f"{path!r} must be an absolute path without ':' or ','")
+
+
+def options(container: Container, *, home: str | None = None) -> str:
+    """Shell text that checks the host and sets the positional parameters to the `docker run`
+    options of `container`, with `$root` the deployment directory's absolute path.
+
+    `home` is the SSH user's home, `$HOME` by default. Every bind has the same path inside as
+    on the host, and a read-only path the host lacks is left out, so the step's own check
+    names it as it would on the host."""
+    base = shlex.quote(home) if home else '"$HOME"'
+    socket = shlex.quote(DOCKER_SOCKET)
+    lines = [
+        f"home={base}",
+        f'root="$home"/{shlex.quote(container.remote_dir)}',
+        'mkdir -p "$root"',
+        f"test -S {socket} || fail {shlex.quote(_NO_SOCKET)}",
+        "uid=$(id -u)",
+        "gid=$(id -g)",
+        'set -- --network host --userns host --user "$uid:$gid" '
+        f'--group-add "$(stat -c %g {socket})" -e HOME="$home" '
+        f'-v {socket}:{socket} -v /dev:/dev:ro -v "$root:$root"',
+    ]
+    if container.events:
+        lines += [
+            f'events={shlex.quote(EVENTS_ROOT)}"$uid"',
+            '(umask 077 && mkdir -p "$events")',
+            'set -- "$@" -v "$events:$events"',
+        ]
+    for path in container.paths:
+        quoted = shlex.quote(path)
+        lines.append(f'if test -e {quoted}; then set -- "$@" -v {quoted}:{quoted}:ro; fi')
+    for path in container.writable:
+        quoted = shlex.quote(path)
+        lines.append(f'if test -e {quoted}; then set -- "$@" -v {quoted}:{quoted}; fi')
+    rocm = (
+        'for device in /dev/kfd /dev/dri; do if test -e "$device"; then '
+        'set -- "$@" --device "$device"; fi; done\n'
+        'for node in /dev/kfd /dev/dri/renderD*; do if test -e "$node"; then '
+        'set -- "$@" --group-add "$(stat -c %g "$node")"; fi; done'
+    )
+    if container.gpus == "cuda":
+        lines.append('set -- "$@" --gpus all')
+    elif container.gpus == "rocm":
+        lines.append(rocm)
+    elif container.gpus == "auto":
+        lines.append(
+            f"if test -e /dev/kfd; then\n{rocm}\n"
+            'elif test -e /dev/nvidiactl; then set -- "$@" --gpus all; fi'
+        )
+    if container.rdma:
+        lines.append(
+            'for device in /dev/infiniband/*; do if test -c "$device"; then '
+            'set -- "$@" --device "$device"; fi; done'
+        )
+        lines.append('set -- "$@" --cap-add IPC_LOCK --ulimit memlock=-1')
+    if container.pid_host:
+        lines.append('set -- "$@" --pid host')
+    for name in container.passed:
+        lines.append(f'set -- "$@" -e {shlex.quote(name)}')
+    return "\n".join(lines) + "\n"
+
+
+def in_image(container: Container, script: str) -> str:
+    """A host script that runs `script` in a container of the host image and exits with its
+    status, from the user's home, with the script's standard input.
+
+    A signal that stops the host script, such as its time limit, removes the container, which
+    would otherwise outlive its `docker run` client."""
+    name = f"narwhal-step-{uuid.uuid4().hex[:16]}"
+    return f"""set -eu
+umask 077
+fail() {{ printf '{HOST_CAUSE}%s\\n' "$1" >&2; exit 4; }}
+{options(container)}name={name}
+trap 'docker rm --force "$name" > /dev/null 2>&1 || true' EXIT
+trap 'exit 143' TERM HUP INT
+exec 3<&0
+docker run --rm -i --pull never --name "$name" -w "$home" "$@" {container.image} \\
+  sh -c {shlex.quote(script)} narwhal-step <&3 &
+status=0
+wait "$!" || status=$?
+trap - EXIT
+exit "$status"
+"""
+
+
+def detached(container: Container, name: str, argv: Sequence[str]) -> str:
+    """Host shell text that starts `argv` in a detached container `name` of the host image,
+    from the deployment directory, after removing an earlier container of that name."""
+    if not re.fullmatch(r"narwhal-[a-z0-9][a-z0-9_.-]*", name):
+        raise ValueError(f"container name {name!r} must start with narwhal-")
+    return (
+        options(container)
+        + f"docker rm --force {name} > /dev/null 2>&1 || true\n"
+        + f'docker run --detach --pull never --name {name} -w "$root" "$@" {container.image} '
+        + shlex.join(argv)
+        + " > /dev/null\n"
+    )
+
+
+def unit_argv(container: Container, name: str, argv: Sequence[str], home: str) -> tuple[str, ...]:
+    """The command a supervised process runs: `argv` in container `name` of the host image,
+    from the deployment directory, with `--init` so a stop's SIGTERM reaches `argv`.
+
+    The container takes the variables `container.passed` names from the starting process, so
+    no value appears in an argument list. A container of the name, which a stop that had to
+    kill its client left, is removed first: the name carries the run ID, so it is this run's.
+    """
+    script = (
+        f"fail() {{ printf '{HOST_CAUSE}%s\\n' \"$1\" >&2; exit 4; }}\n"
+        + options(container, home=home)
+        + f"docker rm --force {name} > /dev/null 2>&1 || true\n"
+        + f'exec docker run --rm --init --pull never --name {name} -w "$root" "$@" '
+        + f"{container.image} {shlex.join(argv)}"
+    )
+    return ("/bin/sh", "-c", script, "sh")
+
+
+def shell_script(container: Container, role: str) -> str:
+    """A host command that opens an interactive shell in the host image, in the deployment
+    directory, with `role`'s environment loaded."""
+    inner = f"set +x; . ./runs/deployment/.env.{role} && exec bash --noprofile --norc -i"
+    return (
+        f"fail() {{ printf '{HOST_CAUSE}%s\\n' \"$1\" >&2; exit 4; }}\n"
+        + options(container)
+        + f'exec docker run --rm -it --pull never -w "$root" "$@" {container.image} '
+        + f"sh -c {shlex.quote(inner)}"
+    )
+
+
 def prelude(remote_dir: str, role: str | None = None) -> str:
     """Start a host script in the deployment directory, with `role`'s environment loaded."""
     script = f"""set -eu
@@ -67,7 +250,6 @@ cd {shlex.quote(remote_dir)}
     if role is not None:
         script += f"""set +x
 . ./runs/deployment/.env.{role}
-. ./.venv/bin/activate
 """
     return script
 
@@ -117,6 +299,7 @@ class Step:
     `workdir` is created first, and must not exist yet. `command` is shell text; quote its
     arguments with `shlex`. `returns` maps each name in the attempt directory to a path on
     the host, a directory's files included, returned whether the command passed or not.
+    `container` runs the whole step in the host image; without it the step runs on the host.
     """
 
     host: Host
@@ -129,6 +312,7 @@ class Step:
     returns: Mapping[str, str] | None = None
     # Shell text run after a failed command, before the files return, such as a cleanup.
     on_failure: str = ""
+    container: Container | None = None
 
 
 def run(ssh: SSH, step: Step, directory: Path) -> str:
@@ -166,6 +350,8 @@ printf '{LAST}%s\\n' "$cause"
             script += f"emit_tree {shlex.quote(name)} {shlex.quote(path)}\n"
         else:
             script += f"emit_if {shlex.quote(name)} {shlex.quote(path)}\n"
+    if step.container is not None:
+        script = in_image(step.container, script)
     output = ssh.run(step.host, step.stage, step.operation, script)
     returned = files(output)
     write(directory, returned)
@@ -266,3 +452,101 @@ printf '{FILE}stderr %s\\n' "$(base64 -w 0 < "$err")"
             streams.get("stdout", b"").decode(errors="replace"),
             streams.get("stderr", b"").decode(errors="replace"),
         )
+
+
+class ImageShell:
+    """An SSH runner whose scripts run in the host image on each host.
+
+    `containers` gives the container of each host. Scripts keep their standard input, so a
+    step that reads it, such as a clock exchange, works as it does on the host. `sample`
+    runs a fabric sample's server in a detached container on the destination host, which
+    outlives the session that started it, and its client in the image on the source host.
+    """
+
+    def __init__(self, ssh: SSH, containers: Callable[[Host], Container]) -> None:
+        self.ssh = ssh
+        self.containers = containers
+
+    def log(self, host: Host) -> Path:
+        return self.ssh.log(host)
+
+    def cancel(self) -> None:
+        """Stop the host commands in flight, as `SSH.cancel` does."""
+        self.ssh.cancel()
+
+    def run(
+        self,
+        host: Host,
+        stage: str,
+        operation: str,
+        script: str,
+        *,
+        payload: Path | None = None,
+        reason: str | None = None,
+        feed: Callable[[IO[bytes]], None] | None = None,
+    ) -> str:
+        wrapped = in_image(self.containers(host), script)
+        if feed is None:
+            return self.ssh.run(host, stage, operation, wrapped, payload=payload, reason=reason)
+        return self.ssh.run(
+            host, stage, operation, wrapped, payload=payload, reason=reason, feed=feed
+        )
+
+    def clock_offset(
+        self, host: Host, stage: str, operation: str, script: str, samples: int = 8
+    ) -> tuple[float, float]:
+        wrapped = in_image(self.containers(host), script)
+        return self.ssh.clock_offset(host, stage, operation, wrapped, samples)
+
+    def sample(self, plan: Any, where: str, sample: Any) -> bytes:
+        """Run one fabric sample: the server on the destination, the client on the source."""
+        from . import fabric
+
+        for host in (sample.source.host, sample.destination.host):
+            fabric._listeners(plan, self, where, host)  # type: ignore[arg-type]
+        server, client = fabric._client_argv(plan, sample)
+        window = fabric.SERVER_WINDOW_S + fabric.TCP_OMIT_S
+        window += max(fabric.TCP_DURATION_S, fabric.RDMA_DURATION_S)
+        port = plan.test_port
+        destination = sample.destination.host
+        name = f"narwhal-fabric-{uuid.uuid4().hex[:16]}"
+        container = self.containers(destination)
+        server_argv = ["timeout", "-k", "5", str(window), *server]
+        start = f"""set -eu
+umask 077
+fail() {{ printf '{HOST_CAUSE}%s\\n' "$1" >&2; exit 4; }}
+{detached(container, name, server_argv)}tries=0
+until docker exec {name} ss -Hltn "sport = :{port}" 2> /dev/null | grep -q .; do
+  test "$(docker inspect --format '{{{{.State.Running}}}}' {name} 2> /dev/null)" = true ||
+    fail "the {server[0]} server exited: $(docker logs --tail 1 {name} 2>&1)"
+  tries=$((tries + 1))
+  test "$tries" -lt {fabric.LISTEN_TENTHS} ||
+    fail "the {server[0]} server did not listen on port {port}"
+  sleep 0.1
+done
+"""
+        stop = f"""set -u
+tries=0
+while test "$(docker inspect --format '{{{{.State.Running}}}}' {name} 2> /dev/null)" = true &&
+  test "$tries" -lt {fabric.EXIT_TENTHS}; do sleep 0.1; tries=$((tries + 1)); done
+docker stop --time 5 {name} > /dev/null 2>&1 || true
+docker logs {name} >&2 2>&1 || true
+docker rm --force {name} > /dev/null 2>&1 || true
+"""
+        operation = f"{where} {server[0]} server"
+        try:
+            # A start that fails or runs out of time may already have left a server running.
+            self.ssh.run(destination, fabric.FABRIC_EDGE, f"{operation} on {destination.id}", start)
+            report = self.run(
+                sample.source.host,
+                fabric.FABRIC_EDGE,
+                f"{where} {client[0]} client on {sample.source.host.id}",
+                fabric._prelude(plan.remote_dir)
+                + f"""status=0
+{shlex.join(client)} || status=$?
+test "$status" -eq 0 || fail "the {client[0]} client exited with status $status"
+""",
+            )
+        finally:
+            self.ssh.run(destination, fabric.FABRIC_EDGE, f"{operation} stop", stop)
+        return report.encode() + b"\n"
