@@ -26,7 +26,7 @@ from narwhal.deployment.deploy_graph import (
 )
 from narwhal.deployment.runner import Decision, Observer, Runner, StageFailed
 from tests.deployment import fleet_files, runner_harness
-from tests.deployment.deploy_hosts import Fleet
+from tests.deployment.deploy_hosts import Fleet, inspection
 from tests.deployment.test_deploy import one_host
 
 ENGINES = tuple(f"engine-{number}" for number in range(1, 9))
@@ -608,6 +608,8 @@ class CommandTests(unittest.TestCase):
         self.root = Path(tempfile.mkdtemp())
         self.fleet = Fleet(self.root)
         self.fleet.env = one_host(self.fleet.env)
+        # The one host holds a GPU for each of its two engines.
+        self.fleet.inspected["node-1"] = inspection(2, "198.51.100.1", "fabric0")
         self.run_directory = self.fleet.run_directory
         stack = contextlib.ExitStack()
         self.addCleanup(stack.close)

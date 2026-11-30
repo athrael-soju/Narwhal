@@ -1459,9 +1459,23 @@ def _served(
     facts.append(("Ran", f"{progress.counted(len(ran), 'stage instance')} in {took}; {held} held"))
     facts.append(("Run", str(directory)))
     scope = _scope(args)
-    commands = [f"narwhal deploy status{scope}", f"narwhal fleet status{scope}"]
+    commands = [
+        f"narwhal deploy status{scope}  # what the run started, checked on the hosts",
+        f"narwhal fleet status{scope}  # the engines and their roles, from the router",
+    ]
     if last:
-        commands.append(f"narwhal deploy tunnel{scope} --forward 19090:9090 --forward 13000:3000")
+        # The fleet's address is its hosts' to reach; a tunnel brings it to this workstation.
+        served = urlsplit(balancer or env.get("NARWHAL_ROUTER_URL", ""))
+        role = " --role load-balancer" if balancer else ""
+        if served.hostname and served.port:
+            commands.append(
+                f"narwhal deploy tunnel{scope}{role} --remote-address {served.hostname} "
+                f"--forward 18000:{served.port}  # requests, at http://127.0.0.1:18000"
+            )
+        commands.append(
+            f"narwhal deploy tunnel{scope} --forward 19090:9090 --forward 13000:3000"
+            "  # Prometheus and Grafana"
+        )
     title = f"{name} is serving" if last else f"{name} reached {until}"
     view.succeeded(title, [fact for fact in facts if fact[1]], commands)
 

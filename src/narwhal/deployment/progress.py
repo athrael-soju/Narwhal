@@ -770,8 +770,14 @@ class View(Reporter):
         self.console.print(panel)
         for index, command in enumerate(commands):
             label = "Next" if index == 0 else ""
+            # A command may say what it is for after `  # `.
+            line, _, purpose = command.partition("  # ")
             self.console.print(
-                Text.assemble((f"{label:<6}", "dim"), (command, _ACCENT if art else "")),
+                Text.assemble(
+                    (f"{label:<6}", "dim"),
+                    (line, _ACCENT if art else ""),
+                    (f"  # {purpose}" if purpose else "", "dim"),
+                ),
                 soft_wrap=True,
             )
 
