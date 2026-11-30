@@ -174,6 +174,10 @@ def node_observation(output: str) -> dict[str, Any]:
                 owner["gids"].append(
                     {"index": int(index), "type": gid_type, "ndev": "" if ndev == "-" else ndev}
                 )
+    # The shell lists a port's GIDs in glob order, 0, 1, 10, 11, ..., 2; the SSH inspection
+    # sorts them by index, and `roce` takes the first that fits, so both targets sort.
+    for port in found["hcas"]:
+        port["gids"].sort(key=lambda gid: gid["index"])
     return found
 
 
@@ -194,6 +198,16 @@ class Machine:
     gpu_resource: str = ""
     # The address of the default route's interface, where the routers listen on SSH hosts.
     route_address: str = ""
+    # The inspection the machine's network values come from: its interfaces, default routes
+    # and HCA ports.
+    observed: dict[str, Any] = field(default_factory=dict)
+
+    def port(self, name: str) -> dict[str, Any] | None:
+        """The inspected HCA port `name`, `<device>:<port>`, or None when there is none."""
+        for port in self.observed.get("hcas") or []:
+            if name == f"{port.get('device')}:{port.get('port')}":
+                return dict(port)
+        return None
 
 
 def _global_addresses(interfaces: Sequence[Mapping[str, Any]], name: str) -> list[str]:
@@ -270,30 +284,45 @@ def roce(port: Mapping[str, Any], interface: str) -> tuple[str, int] | None:
     return None
 
 
-def network(machine: Machine, observed: Mapping[str, Any], rdma: bool) -> Machine:
-    """`machine` with the HCA port, fabric interface and route address `observed` shows. With
-    `rdma` the engines' KV prefers the chosen HCA's interface, else the default route's."""
-    machine.hca, machine.hca_source = choose_hca(observed)
-    machine.interface = machine.interface_source = machine.address = machine.route_address = ""
+def _routes(observed: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    return [route for route in observed.get("routes") or [] if route.get("dev")]
+
+
+def fabric_interface(
+    observed: Mapping[str, Any], label: str, hca: Mapping[str, Any] | None, why: str
+) -> tuple[str, str, str]:
+    """The interface the KV of machine `label` takes, its address and its source: the first
+    interface of `hca` with one global address, `why` naming that HCA, else the default
+    route's. ("", "", "") when neither has one."""
     interfaces = observed.get("interfaces") or []
-    routes = [route for route in observed.get("routes") or [] if route.get("dev")]
+    routes = _routes(observed)
     # On a dual-stack interface, the address of the default route's IP version.
     family = _family(routes[0]) if routes else 4
     candidates: list[tuple[str, str, int, str]] = []
-    if rdma and machine.hca is not None:
-        candidates += [
-            (dev, "the chosen HCA's interface", family, "") for dev in machine.hca["netdevs"]
-        ]
+    if hca is not None:
+        candidates += [(dev, why, family, "") for dev in hca.get("netdevs", [])]
     candidates += [
         (route["dev"], "the default route's interface", _family(route), route.get("prefsrc", ""))
         for route in routes
     ]
-    for name, why, version, source in candidates:
+    for name, reason, version, source in candidates:
         address = _one_address(interfaces, name, version, source)
         if address:
-            machine.interface, machine.address = name, address
-            machine.interface_source = f"discovery: {why} on {machine.label}, {address}"
-            break
+            return name, address, f"discovery: {reason} on {label}, {address}"
+    return "", "", ""
+
+
+def network(machine: Machine, observed: Mapping[str, Any], rdma: bool) -> Machine:
+    """`machine` with the HCA port, fabric interface and route address `observed` shows. With
+    `rdma` the engines' KV prefers the chosen HCA's interface, else the default route's."""
+    machine.observed = dict(observed)
+    machine.hca, machine.hca_source = choose_hca(observed)
+    machine.interface, machine.address, machine.interface_source = fabric_interface(
+        observed, machine.label, machine.hca if rdma else None, "the chosen HCA's interface"
+    )
+    machine.route_address = ""
+    interfaces = observed.get("interfaces") or []
+    routes = _routes(observed)
     for route in routes:
         address = _one_address(interfaces, route["dev"], _family(route), route.get("prefsrc", ""))
         if address:
@@ -512,6 +541,34 @@ def transport(
     return RDMA, "the engines span machines that each have an ACTIVE HCA port"
 
 
+# The derived variables a fleet's value changes without rerunning `discover`: they belong to
+# the `fabric_test` input, whose change reruns `fabric-edge` alone.
+MEASURED = ("RDMA_GID_INDEX", "RDMA_ROCE_MODE")
+_MEASURED = re.compile(rf"NARWHAL_NODE_([1-9][0-9]*)_({'|'.join(MEASURED)})")
+
+
+def overlay(env: Mapping[str, str], derived: Mapping[str, str]) -> dict[str, str]:
+    """`env`, the fleet's variables, with `derived`, those a passed `discover` wrote, over it.
+    An engine's GID index and RoCE mode that the fleet sets are the fleet's, though the fleet
+    set them after that `discover` derived its own: the fleet's value outranks the derived
+    one, and only `fabric-edge` reruns on its change."""
+    found = {**env, **derived}
+    for name in derived:
+        match = _MEASURED.fullmatch(name)
+        if match and given(env, int(match[1]), match[2]):
+            if name in env:
+                found[name] = env[name]
+            else:
+                del found[name]
+    return found
+
+
+def product(record: Mapping[str, Any]) -> dict[str, Any]:
+    """The `topology` product of `discover`: the record without the sources, so its digest
+    changes only with a value, never with the prose of a source such as an address."""
+    return {key: value for key, value in record.items() if key != "sources"}
+
+
 @dataclass
 class Derived:
     """The topology `discover` derived: each variable it sets with its source, and a record
@@ -529,8 +586,17 @@ class Derived:
             self.sources[variable] = source
 
     def record(self) -> dict[str, Any]:
-        """The topology as `discover` records it."""
-        return {"engines": self.engines, "derived": dict(sorted(self.sources.items()))}
+        """The topology as `discover` writes it to topology.json: each engine, each derived
+        value and its source."""
+        return {
+            "engines": self.engines,
+            "derived": dict(sorted(self.values.items())),
+            "sources": dict(sorted(self.sources.items())),
+        }
+
+    def product(self) -> dict[str, Any]:
+        """The topology as the run record keeps it: `product` of the record."""
+        return product(self.record())
 
 
 def derive(
@@ -563,14 +629,26 @@ def derive(
         )
         for name, value in default_ports(n).items():
             found.put(env, n, name, value, f"the default port of engine {n}")
-        if machine.interface:
-            found.put(env, n, "FABRIC_INTERFACE", machine.interface, machine.interface_source)
         rdma = _value(merged, n, "TRANSFER_TRANSPORT", TCP) == RDMA
-        hca = machine.hca
+        hca, source = machine.hca, machine.hca_source + f" of {machine.label}"
+        interface, interface_source = machine.interface, machine.interface_source
+        named = _value(env, n, "TRANSFER_NET_DEVICES", "")
+        if rdma and named and (hca is None or named != f"{hca['device']}:{hca['port']}"):
+            # The fleet names the HCA port: the verbs device, interface and GID are that
+            # port's, and none is derived when the inspection lists no such port.
+            hca = machine.port(named)
+            source = f"discovery: the HCA port {named} the fleet names, on {machine.label}"
+            interface, _, interface_source = (
+                fabric_interface(machine.observed, machine.label, hca, f"the interface of {named}")
+                if hca is not None
+                else ("", "", "")
+            )
+        if interface:
+            found.put(env, n, "FABRIC_INTERFACE", interface, interface_source)
         if rdma and hca is not None:
-            source = machine.hca_source + f" of {machine.label}"
             found.put(env, n, "TRANSFER_NET_DEVICES", f"{hca['device']}:{hca['port']}", source)
-            found.put(env, n, "TRANSFER_DEVICES", json.dumps([hca["verbs"]]), source)
+            if hca.get("verbs"):
+                found.put(env, n, "TRANSFER_DEVICES", json.dumps([hca["verbs"]]), source)
             interface = _value({**merged, **found.values}, n, "FABRIC_INTERFACE", "")
             mode = roce(hca, interface)
             if mode is not None:

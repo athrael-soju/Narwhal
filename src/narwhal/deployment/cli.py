@@ -37,6 +37,7 @@ from . import (
     run_record,
     stages,
     supervision,
+    topology,
 )
 from . import deploy as stage_run
 from . import trial as capacity
@@ -2008,7 +2009,7 @@ def _environment(args: argparse.Namespace, environ: Mapping[str, str]) -> dict[s
         env.update(fleet_spec.generated(args.config))
         derived = args.config / "deployment.env"
         if args.action in DERIVED_ACTIONS and derived.is_file():
-            env.update(read_environment(derived))
+            env = topology.overlay(env, read_environment(derived))
     return env
 
 
