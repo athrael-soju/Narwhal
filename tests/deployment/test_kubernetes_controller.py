@@ -2228,6 +2228,29 @@ class ProgressTests(unittest.TestCase):
         # A run stage runs once, whatever the engine count.
         self.assertEqual(found.stages["access"]["total"], 1)
 
+    def test_a_serving_fleet_keeps_serving_while_router_start_runs_again(self):
+        def at(status: str) -> dict:
+            entry = self.entry("router-start", "", status)
+            if status in (run_record.FAILED, run_record.TIMEOUT):
+                entry["failure"] = {"message": "the router-check Job failed"}
+            return {"stages": {"router-start": entry}}
+
+        progress = kubernetes_controller.progress
+        self.assertTrue(progress(at(run_record.PASSED), until=None, engines=2).serving)
+        # The first router-start serves nothing until it passes.
+        self.assertFalse(progress(at(run_record.RUNNING), until=None, engines=2).serving)
+        # A rerun rolls the routers one at a time, so the fleet still serves.
+        rerun = progress(at(run_record.RUNNING), until=None, engines=2, was_serving=True)
+        self.assertTrue(rerun.serving)
+        for status in (run_record.FAILED, run_record.TIMEOUT):
+            with self.subTest(status=status):
+                failed = progress(at(status), until=None, engines=2, was_serving=True)
+                self.assertFalse(failed.serving)
+        stopped = progress(
+            at(run_record.RUNNING), until=None, engines=2, stopped=True, was_serving=True
+        )
+        self.assertFalse(stopped.serving)
+
 
 IMAGE = "registry.example/narwhal@sha256:" + "a" * 64
 

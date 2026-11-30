@@ -619,10 +619,16 @@ class Progress:
 
 
 def progress(
-    record: Mapping[str, Any] | None, *, until: str | None, engines: int, stopped: bool = False
+    record: Mapping[str, Any] | None,
+    *,
+    until: str | None,
+    engines: int,
+    stopped: bool = False,
+    was_serving: bool = False,
 ) -> Progress:
     """The status a run record gives: one condition and one count per stage it holds. A
-    stopped fleet serves nothing, whatever its record holds."""
+    stopped fleet serves nothing, whatever its record holds. A fleet that `was_serving`
+    keeps serving while `router-start` runs again: it rolls the routers one at a time."""
     entries = list((record or {}).get("stages", {}).values())
     order = stage_order(until)
     conditions = []
@@ -677,7 +683,8 @@ def progress(
     ) and bool(entries)
     checked = (counts.get("engine-check") or {}).get("passed", 0)
     router = [entry for entry in entries if entry["stage"] == kubernetes_target.LAST_STAGE]
-    serving = not stopped and bool(router) and all(e["status"] == PASSED for e in router)
+    serves = (PASSED, RUNNING) if was_serving else (PASSED,)
+    serving = not stopped and bool(router) and all(e["status"] in serves for e in router)
     # Stopping invalidates the stages whose objects it deleted, but starts none, so the stage
     # started last is still the one the latest pass reached.
     reached = max(entries, key=lambda entry: entry["started_at"])["stage"] if entries else ""
@@ -2145,8 +2152,14 @@ class Controller:
         nodes = self._nodes.get(uid)
         engines = _engine_count(record, spec)
         stopped = bool(spec.get("stopped"))
+        # The status last written, by this controller or, after a restart, by the one before.
+        was = live["serving"] if "serving" in live else (cached.get("status") or {}).get("serving")
         found = progress(
-            record, until=spec.get("until"), engines=engines, stopped=stopped or outcome.stopped
+            record,
+            until=spec.get("until"),
+            engines=engines,
+            stopped=stopped or outcome.stopped,
+            was_serving=bool(was),
         )
         observed = generation
         if outcome.stalled is None and not outcome.stopped and started is None:
