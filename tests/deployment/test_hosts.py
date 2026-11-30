@@ -494,6 +494,28 @@ class SshTests(unittest.TestCase):
             ssh.run(self.hosts[1], "access", "management access", "true")
             self.assertEqual(popen.call_count, 1)
 
+    def test_an_interruption_as_a_command_ends_stops_the_next_one_before_it_starts(self):
+        # The interrupt lands after the command's last look and before it leaves: the
+        # command returns what it did, and the thread's next command takes the interrupt.
+        interruption = hosts.Interruption()
+        ssh = SSH(self.env, self.root / "logs")
+        waited = hosts._await
+
+        def ends_then_interrupted(*args, **kwargs):
+            waited(*args, **kwargs)
+            interruption.interrupt()
+
+        with self.popen() as popen, hosts.interruptible(interruption):
+            with patch.object(hosts, "_await", ends_then_interrupted):
+                ssh.run(self.hosts[1], "access", "management access", "true")
+            self.assertEqual(popen.call_count, 1)
+            with self.assertRaises(hosts.CommandCancelled):
+                ssh.run(self.hosts[1], "access", "management access", "true")
+            self.assertEqual(popen.call_count, 1)
+            # Delivered once: what follows, such as cleanup, reaches the host.
+            ssh.run(self.hosts[1], "access", "management access", "true")
+            self.assertEqual(popen.call_count, 2)
+
     @contextlib.contextmanager
     def dropping_ssh(self, drops, message="Connection closed by UNKNOWN port 65535", then=""):
         """Put an `ssh` on PATH whose first `drops` connections end before the command starts.

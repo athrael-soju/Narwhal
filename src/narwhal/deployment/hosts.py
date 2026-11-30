@@ -416,9 +416,9 @@ class Interruption:
 
     A thread runs its commands under `interruptible(interruption)`. `interrupt()` reaches the
     commands it has in flight within `INTERRUPT_POLL_S`: each is stopped on its host and
-    raises `CommandCancelled` in its thread. With none in flight, the thread's next command
-    raises it before it starts. Each `interrupt()` is delivered once, so the cleanup that
-    follows reaches its hosts.
+    raises `CommandCancelled` in its thread. With none in flight, or when the one in flight
+    ends before it looks, the thread's next command raises it before it starts. Each
+    `interrupt()` is delivered once, so the cleanup that follows reaches its hosts.
     """
 
     def __init__(self) -> None:
@@ -447,13 +447,22 @@ class Interruption:
                 self._hit.add(token)
 
     def _interrupted(self, token: str) -> bool:
+        """Whether an interruption reached the command `token` names. A caller that hears of
+        one raises `CommandCancelled`, so this delivers it."""
         with self._lock:
-            return token in self._hit
+            if token in self._hit:
+                self._hit.discard(token)
+                return True
+            return False
 
     def _leave(self, token: str) -> None:
         with self._lock:
             self._running.discard(token)
-            self._hit.discard(token)
+            if token in self._hit:
+                # The command ended before it looked: its thread's next command takes the
+                # interruption, as when none was in flight.
+                self._hit.discard(token)
+                self._pending = True
 
 
 class _Output:
