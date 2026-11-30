@@ -98,7 +98,7 @@ def _router_restarted(stages: tuple[Stage, ...]) -> Fact:
     return replace(fact, reruns=(*fact.reruns, Rerun("verify")))
 
 
-def _inputs(files: str, *extra: Fact) -> tuple[Fact, ...]:
+def _inputs(files: str) -> tuple[Fact, ...]:
     # Every input reaches the run's fleet file or an engine's launch, so each reruns them all.
     return (
         Fact(
@@ -117,7 +117,15 @@ def _inputs(files: str, *extra: Fact) -> tuple[Fact, ...]:
             "The SHA-256 of the installed package's Python files",
             (Rerun("package", onward=True),),
         ),
-        *extra,
+        Fact(
+            "engine_key",
+            INPUT,
+            RUN,
+            "Engine API key",
+            "The key that the fleet's `engine.engine_api_key_env` names, or "
+            "`NARWHAL_ENGINE_API_KEY`, as an HMAC under the run directory's `run.salt`",
+            (Rerun("package", onward=True),),
+        ),
     )
 
 
@@ -151,18 +159,7 @@ LAUNCHED_STAGES = (
 )
 
 LAUNCHED_FACTS = (
-    *_inputs(
-        "`instance.json`, `template.json`, `fleet.json` and `engine-launch.json`",
-        Fact(
-            "engine_key",
-            INPUT,
-            RUN,
-            "Engine API key",
-            "The key that the fleet's `engine.engine_api_key_env` names, or "
-            "`NARWHAL_ENGINE_API_KEY`, as an HMAC under the run directory's `run.salt`",
-            (Rerun("package", onward=True),),
-        ),
-    ),
+    *_inputs("`instance.json`, `template.json`, `fleet.json` and `engine-launch.json`"),
     # A launch directory starts one engine once. When its engine has stopped, or another
     # engine of the fleet needs a fresh directory, dev prepares and checks the engine again.
     Fact(

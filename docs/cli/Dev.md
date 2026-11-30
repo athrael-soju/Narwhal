@@ -48,7 +48,7 @@ On the local target, `--run` defaults to `runs/dev` and `--fleet` to `fleet.yaml
 | `degraded` | `problems` lists a failed condition, a surviving process, or the stage the last `run` failed at. |
 | `stopped` | `down` stopped the fleet, or a failed `run` left none of its processes running and none survive, or nothing has run. |
 
-To authenticate engine requests, export `NARWHAL_ENGINE_API_KEY` before `run` and keep it set for later commands. `run` passes it to the engines. It also sets `engine.engine_api_key_env` in the router's fleet file, so the profiler, preflight and router send it.
+To authenticate engine requests, export `NARWHAL_ENGINE_API_KEY` before `run` and keep it set for later commands. `run` passes it to the engines, which read it from `LLAMA_API_KEY` on llama.cpp templates. It also sets `engine.engine_api_key_env` in the router's fleet file, so the profiler, preflight and router send it.
 
 The router needs a [control token](../HTTP-API.md#control-token) for its join, removal, drain and readmission routes. `run` passes the router `NARWHAL_ROUTER_TOKEN` when that is set. Otherwise it passes the run directory's own token, which it draws once and keeps at mode 0600 in `router-token`. Before it starts anything, `run` refuses a set `NARWHAL_ROUTER_TOKEN` that is not a valid token. Send the token the router took with a control request: `Authorization: Bearer $NARWHAL_ROUTER_TOKEN` when you exported one, or else `Authorization: Bearer $(cat runs/dev/router-token)`.
 
@@ -291,6 +291,7 @@ For llama.cpp engines:
 | --- | --- | --- |
 | Instance settings | The SHA-256 of `instance.json`, `template.json` and `fleet.json` | `package` and every stage after it |
 | Narwhal source | The SHA-256 of the installed package's Python files | `package` and every stage after it |
+| Engine API key | The key that the fleet's `engine.engine_api_key_env` names, or `NARWHAL_ENGINE_API_KEY`, as an HMAC under the run directory's `run.salt` | `package` and every stage after it |
 | An engine process restarted | Each engine's PID, boot ID and start ticks, checked live on every run | `profile`, `router-start` |
 | Router restarted | The router's recorded process identity, checked live on every run | `router-start`, `verify` |
 | Verified router restarted or no longer ready | The router's process identity at verification, and its evidence: one routed completion that returned text, checked live on every run | `verify` |

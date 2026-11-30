@@ -248,6 +248,41 @@ class DirectLifecycleTests(DirectInstance):
         if json.loads((self.root / "lifecycle.json").read_text())["phase"] != "stopped":
             lifecycle.down(self.root)
 
+    def test_up_hands_an_exported_engine_key_to_the_engines_and_the_fleet_clients(self):
+        class Keyed(Simulated):
+            key_variable = "SIMULATED_ENGINE_KEY"
+
+        key = "synthetic-engine-key-" + "0" * 43
+        backend = replace(load("llamacpp"), direct=Keyed)
+        with (
+            patch.dict(os.environ, {"NARWHAL_ENGINE_API_KEY": key}),
+            patch.object(direct, "load_backend", return_value=backend),
+            patch.object(launch.SUPERVISOR, "start", wraps=launch.SUPERVISOR.start) as start,
+            patch.object(launch, "measure", wraps=launch.measure) as measured,
+        ):
+            self.init()
+            run = Path(lifecycle.up(self.root)["run"])
+            self.addCleanup(self.stop)
+        engines = [c.args[0] for c in start.call_args_list if c.args[0].name.startswith("engine")]
+        self.assertEqual([spec.name for spec in engines], ["engine-1", "engine-2"])
+        self.assertTrue(all(spec.environment["SIMULATED_ENGINE_KEY"] == key for spec in engines))
+        self.assertEqual(measured.call_args.args[3], {"authorization": f"Bearer {key}"})
+        for fleet in (self.root / "fleet.json", run / "fleet.json"):
+            self.assertEqual(
+                json.loads(fleet.read_text())["engine"]["engine_api_key_env"],
+                "NARWHAL_ENGINE_API_KEY",
+            )
+        self.assertNotIn(key, "".join(p.read_text() for p in run.rglob("*.json")))
+
+    def test_up_refuses_an_exported_engine_key_for_engines_that_take_none(self):
+        with patch.dict(os.environ, {"NARWHAL_ENGINE_API_KEY": "synthetic-engine-key"}):
+            self.init()
+            with self.assertRaisesRegex(
+                ValueError, "take no API key: unset NARWHAL_ENGINE_API_KEY"
+            ):
+                lifecycle.up(self.root)
+        self.assertEqual(lifecycle.status(self.root)["status"], "stopped")
+
     def test_every_engine_is_measured_while_all_of_them_serve(self):
         together = threading.Barrier(4, timeout=5)
         lock = threading.Lock()

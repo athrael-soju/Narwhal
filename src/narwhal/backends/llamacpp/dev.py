@@ -24,6 +24,8 @@ def _positive(timings: Any, name: str) -> float:
 
 
 class LlamacppDirect(DirectStart):
+    key_variable = "LLAMA_API_KEY"
+
     def environment(
         self, binary: Path, inherited: Mapping[str, str] | None = None
     ) -> dict[str, str]:
