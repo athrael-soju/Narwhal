@@ -1295,6 +1295,10 @@ def _down(args: argparse.Namespace, env: dict[str, str]) -> int:
     stopped = TARGETS[args.target].Deployment(directory, env).down()
     for process in stopped:
         state = "stopped" if process["stopped"] else "not running"
+        if process.get("host_left"):
+            state = (
+                f"not found on the fleet's hosts; the fleet file no longer names {process['host']}"
+            )
         if removed := process.get("removed_unrecorded"):
             state += (
                 f"; removed {len(removed)} running container{'s' * (len(removed) > 1)} "
