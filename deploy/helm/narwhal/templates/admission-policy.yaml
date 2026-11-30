@@ -161,6 +161,19 @@ spec:
         request.operation == 'UPDATE' && has(oldObject.metadata.annotations)
           && '{{ include "narwhal.fleet.checkedAnnotation" . }}' in oldObject.metadata.annotations
           ? oldObject.metadata.annotations['{{ include "narwhal.fleet.checkedAnnotation" . }}'] : ''
+    # The port of an engine pod's attestation sidecar, which the cluster's Prometheus scrapes
+    # on the pod's node. Engine pods run on the host network, so another value would point the
+    # scrape at any port of the node.
+    - name: attestationPort
+      expression: |-
+        has(object.metadata.annotations)
+          && '{{ include "narwhal.fleet.attestationPortAnnotation" . }}' in object.metadata.annotations
+          ? object.metadata.annotations['{{ include "narwhal.fleet.attestationPortAnnotation" . }}'] : ''
+    - name: oldAttestationPort
+      expression: |-
+        request.operation == 'UPDATE' && has(oldObject.metadata.annotations)
+          && '{{ include "narwhal.fleet.attestationPortAnnotation" . }}' in oldObject.metadata.annotations
+          ? oldObject.metadata.annotations['{{ include "narwhal.fleet.attestationPortAnnotation" . }}'] : ''
     # The Kubernetes controller that makes an object of each owner kind, by its ServiceAccount
     # or, where the controller manager runs without one per controller, as itself.
     - name: makers
@@ -494,6 +507,11 @@ spec:
         object.kind != 'Pod' || variables.requester == '{{ $controller }}'
           || variables.checkedLaunch == variables.oldCheckedLaunch
       message: only the fleet controller sets an engine pod's {{ include "narwhal.fleet.checkedAnnotation" . }} annotation
+      reason: Forbidden
+    - expression: |-
+        object.kind != 'Pod' || variables.requester == '{{ $controller }}'
+          || variables.attestationPort == variables.oldAttestationPort
+      message: only the fleet controller sets an engine pod's {{ include "narwhal.fleet.attestationPortAnnotation" . }} annotation
       reason: Forbidden
     - expression: |-
         !variables.ephemeralChanged

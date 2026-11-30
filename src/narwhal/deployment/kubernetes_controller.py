@@ -392,10 +392,16 @@ class Settings:
         if not isinstance(manifest, str):
             problems.append("releaseManifest must hold a release manifest's JSON")
         elif manifest:
+            # Only a fleet that pins a release reads the manifest, and it is refused for one it
+            # cannot read. Failing here would stop the controller for every other fleet too.
             try:
                 release_manifest.parse(manifest.encode())
             except release_manifest.ManifestError as error:
-                problems.append(f"releaseManifest: {error}")
+                log.warning(
+                    "releaseManifest: %s; a fleet that sets spec.release is refused until the "
+                    "chart carries that release's manifest",
+                    error,
+                )
         ids = [values.get(name, 0) for name in ("runAsUser", "runAsGroup")]
         if not all(type(n) is int and 0 <= n < 2**31 for n in ids):
             problems.append("runAsUser and runAsGroup must be user and group IDs")

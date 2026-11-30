@@ -905,6 +905,45 @@ class ChartTests(Rendering, unittest.TestCase):
         for component in peers - {"prometheus"}:
             self.assertIn(f"'{component}':", kinds)
 
+    def test_only_the_controller_sets_the_annotations_its_pods_are_read_by(self):
+        # The cluster's Prometheus scrapes each engine pod's sidecar at the port its
+        # attestation-port annotation names, on a node's host network, and the sidecar waits
+        # for the checked-launch annotation. The policy reserved only the second.
+        document = self.find("ValidatingAdmissionPolicy", POD_POLICY)
+        variables = {v["name"]: v["expression"] for v in document["spec"]["variables"]}
+        validations = document["spec"]["validations"]
+        controller = f"system:serviceaccount:{chart_fixtures.NAMESPACE}:{CONTROLLER}"
+        for annotation, name in (
+            (launch_kubernetes.CHECKED_ANNOTATION, "CheckedLaunch"),
+            (fleet_resource.ATTESTATION_PORT, "AttestationPort"),
+        ):
+            with self.subTest(annotation=annotation):
+                new, old = name[0].lower() + name[1:], f"old{name}"
+                self.assertIn(f"object.metadata.annotations['{annotation}']", variables[new])
+                self.assertIn(f"oldObject.metadata.annotations['{annotation}']", variables[old])
+                self.assertIn("request.operation == 'UPDATE'", variables[old])
+                [rule] = [
+                    v
+                    for v in validations
+                    if f"variables.{new} == variables.{old}" in v["expression"]
+                ]
+                self.assertIn("object.kind != 'Pod'", rule["expression"])
+                self.assertIn(f"variables.requester == '{controller}'", rule["expression"])
+                self.assertEqual(
+                    rule["message"],
+                    f"only the fleet controller sets an engine pod's {annotation} annotation",
+                )
+                self.assertEqual(rule["reason"], "Forbidden")
+
+    def test_the_readme_states_the_secret_grant_the_chart_makes(self):
+        # The row once said the controller may create Secrets only while Grafana takes the
+        # generated login; the Role always grants create, and get on the two fleet Secrets.
+        role = self.find("Role", f"{CONTROLLER}-secrets")
+        names = sorted(name for _, _, verb, name in rules(role) if verb == "get")
+        row = "| `secrets` | create; get on " + " and ".join(f"`{n}`" for n in reversed(names))
+        readme = (CHART / "README.md").read_text()
+        self.assertIn(row + " only |", readme)
+
     def test_a_pod_the_controller_made_stays_closed_to_ephemeral_containers(self):
         document = self.find("ValidatingAdmissionPolicy", POD_POLICY)
         validations = [v["expression"] for v in document["spec"]["validations"]]

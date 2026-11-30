@@ -51,7 +51,7 @@ Its Role in the namespace grants:
 | `pods`; `pods/log` | get, list, watch, patch, delete; get |
 | `configmaps`, `services`, `statefulsets`, `deployments` | get, list, watch, create, patch, delete |
 | `leases` | create; get and update on `controller.narwhal.example.com` only; get on the routers' `narwhal-router` only |
-| `secrets` | create, only while the chart's Grafana takes the generated login |
+| `secrets` | create; get on `narwhal-router-token` and `narwhal-engine-key` only |
 
 The ClusterRole `<namespace>-<release>-narwhal-nodes` grants get and list on nodes, and get by name on the CRD `narwhalfleets.narwhal.example.com` and on the namespace's admission policy and its binding. The controller has no verb on RBAC objects or `pods/exec`. It copies the fleet's `apiKeySecret` and `controlTokenSecret` references into the pods that need the key or the routers' control token, and never reads a Secret the fleet names. It generates two kinds of Secret. For a fleet that names neither reference, it creates `narwhal-router-token` and `narwhal-engine-key`, owned by the fleet. Without `monitoring.grafana.admin`, it creates `grafana-admin` once, before its first pass, with the user `admin` under the key `user` and a random password under `password`, owned by the Deployment `grafana` so that it goes with Grafana; a Secret of that name that exists stays as it is. The Role `<release>-controller-secrets` grants create on Secrets and get on the two fleet names only, and the admission policy `<namespace>-narwhal-secrets` lets the controller create only these Secrets, each Opaque and immutable, a fleet Secret owned by a `NarwhalFleet` and `grafana-admin` by the Deployment `grafana`, so it cannot create a ServiceAccount token Secret. The ClusterRole `<namespace>-<release>-narwhal-secret-policy` lets it read that policy and its binding by name, and it generates no fleet Secret while either is missing.
 
@@ -108,7 +108,7 @@ The released chart needs none of these. Keep any values file you write in the ig
 | `images.host` | The narwhal-host image by registry digest, which the fabric Jobs run `ib_write_bw`, `iperf3` and `ip` from. A fleet's `spec.images.host` replaces it |
 | `images.haproxy` | The HAProxy image of the router pair by registry digest, the release's `haproxy:3.4-alpine` by default. A fleet's `spec.images.haproxy` replaces it |
 | `images.engines` | Each backend's tested engine image by registry digest, under `vllm`, `sglang` and `trtllm`, as the release manifest's `engines` names them. A fleet's `spec.engines.image` replaces the one of its backend |
-| `releaseManifest` | The release manifest a fleet's `spec.release` pins, set with `--set-file releaseManifest=narwhal-release-manifest.json`. The controller refuses such a fleet until this manifest's SHA-256 is the pin, then runs its HAProxy, narwhal-host and engine images wherever the fleet names none. Empty by default |
+| `releaseManifest` | The release manifest a fleet's `spec.release` pins, set with `--set-file releaseManifest=narwhal-release-manifest.json`. The controller refuses such a fleet until this manifest's SHA-256 is the pin, then runs its HAProxy, narwhal-host and engine images wherever the fleet names none. A value that is not a release manifest refuses those fleets alone: the controller logs it at its start and reconciles every other fleet. Empty by default |
 | `controller.runAsUser`, `controller.runAsGroup` | The controller's non-root user and group, default 10001. The group owns the run directories on the state volume |
 | `controller.keyCheckPeriodSeconds` | Seconds between the controller's checks of the engine API key, default 900. Each check runs a Job; an edit of the fleet or a new `requested-at` annotation also checks it |
 | `controller.resources`, `controller.nodeSelector`, `controller.tolerations` | The controller pod's resources and placement |
@@ -216,7 +216,7 @@ With `monitoring.serviceMonitors.enabled`, the chart runs no Prometheus. It rend
 | Object | What it scrapes or holds |
 | --- | --- |
 | `ServiceMonitor` `<release>-routers` | Both routers, through the Service `routers` on its port `http` |
-| `PodMonitor` `<release>-sidecars` | The container `attestation` of each engine pod, at `engine-<n>.engines.<namespace>.svc:<attestation port>`. The controller sets the port in the pod's `narwhal.example.com/attestation-port` annotation as it pins the pod to its node, and a pod without it gives no target |
+| `PodMonitor` `<release>-sidecars` | The container `attestation` of each engine pod, at `engine-<n>.engines.<namespace>.svc:<attestation port>`. The controller sets the port in the pod's `narwhal.example.com/attestation-port` annotation as it pins the pod to its node, and a pod without it gives no target. The admission policy lets only the controller set the annotation |
 | `ScrapeConfig` `<release>-engines` | The engines that `/narwhal/targets` lists, read through the Service `haproxy` on port 8000 |
 | `PrometheusRule` `<release>-alerts` | The rules of `prometheus-alerts.yml`, unchanged |
 

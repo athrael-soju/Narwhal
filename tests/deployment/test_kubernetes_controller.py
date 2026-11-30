@@ -1812,9 +1812,27 @@ class ReleaseImageTests(ControllerTest):
                     },
                 )
 
-    def test_the_controller_refuses_a_malformed_release_manifest_at_start(self):
-        with self.assertRaisesRegex(ValueError, "releaseManifest: the release manifest is not"):
-            Settings.of({**self.rig.settings, "admissionPolicy": POLICY, "releaseManifest": "{"})
+    def test_a_malformed_release_manifest_refuses_only_the_fleets_that_pin_a_release(self):
+        # The controller refused to start on it, so a truncated file, or a manifest kept from
+        # a release with another schema, took reconciliation away from every fleet.
+        values = {**self.rig.settings, "admissionPolicy": POLICY, "releaseManifest": "{"}
+        with self.assertLogs("narwhal.kubernetes_controller", "WARNING") as logged:
+            self.settings = Settings.of(values)
+        [line] = [record.getMessage() for record in logged.records]
+        self.assertIn("releaseManifest: the release manifest is not", line)
+        self.assertIn("a fleet that sets spec.release is refused", line)
+        # A fleet that pins no release reconciles as before.
+        controller = self.ready()
+        # One that pins a release is refused, and says what the chart's manifest holds.
+        release = test_release_manifest.fleet(self.manifest())["spec"]["release"]
+        self.edit({"release": release})
+        self.work(controller)
+        stalled = self.condition(fleet_resource.STALLED)
+        self.assertEqual((stalled["status"], stalled["reason"]), ("True", "InputRefused"), stalled)
+        self.assertIn("spec.release: the release manifest's SHA-256 is", stalled["message"])
+        # A setting of the wrong type is still the chart's error, and stops the controller.
+        with self.assertRaisesRegex(ValueError, "releaseManifest must hold a release manifest"):
+            Settings.of({**values, "releaseManifest": 3})
 
     def test_a_fleet_with_a_release_the_chart_does_not_carry_stalls(self):
         release = test_release_manifest.fleet(self.manifest())["spec"]["release"]
