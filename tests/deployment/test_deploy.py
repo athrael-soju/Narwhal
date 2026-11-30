@@ -643,6 +643,31 @@ class DeployTests(unittest.TestCase):
         self.assertIn(model, reading.paths)
         self.assertEqual(reading.writable, ())
 
+    def test_a_host_named_like_an_engine_role_keeps_its_own_facts(self):
+        # A host's facts take its ID as their instance; a host may be named engine-b.
+        deployment = deploy.Deployment(self.run, dict(os.environ))
+        named = [
+            hosts.Host("engine-b", "NARWHAL_NODE_1_SSH", None, ("router", "engine-1")),
+            hosts.Host("engine-2", "NARWHAL_NODE_2_SSH", None, ("engine-3",)),
+        ]
+        seen = []
+
+        def probe(instance, recorded):
+            seen.append(instance)
+            return recorded
+
+        with patch.object(deploy.Deployment, "hosts", lambda self: named):
+            host_fact = deployment._hosted(probe)
+            engine_fact = deployment._hosted(probe, role=True)
+            for instance in ("engine-b", "engine-2"):
+                recorded = {"host": instance}
+                self.assertIs(host_fact(instance, recorded), recorded)
+            # An engine's fact holds on the host that runs the role, and is gone elsewhere.
+            self.assertIsNotNone(engine_fact("engine-1", {"host": "engine-b"}))
+            self.assertIsNone(engine_fact("engine-1", {"host": "engine-2"}))
+            self.assertIsNone(engine_fact("engine-3", {"host": "node-9"}))
+        self.assertEqual(seen, ["engine-b", "engine-2", "engine-1"])
+
     def test_an_engine_moved_to_another_host_rediscovers_before_the_role_files(self):
         # The stages read the inventory that discover wrote, not one derived again.
         with patch.object(deploy, "load_hosts", hosts.load_hosts):

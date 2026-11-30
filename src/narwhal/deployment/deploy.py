@@ -881,10 +881,10 @@ class Deployment:
             probes={
                 "staged_model": self.model_staged,
                 "host_images": self._hosted(self.host_images_now),
-                "launch": self._hosted(self.launch_usable),
-                "engine_identity": self._hosted(self.engine_running),
+                "launch": self._hosted(self.launch_usable, role=True),
+                "engine_identity": self._hosted(self.engine_running, role=True),
                 "link": self.link_now,
-                "sidecar_identity": self._hosted(self.sidecar_running),
+                "sidecar_identity": self._hosted(self.sidecar_running, role=True),
                 "router_identity": self._hosted(self.router_running),
                 "witness_identity": self._hosted(self.witness_running),
                 "load_balancer_identity": self._hosted(self.balancer_running),
@@ -895,14 +895,19 @@ class Deployment:
             observer=self.reporter,
         )
 
-    def _hosted(self, probe: Callable[[str, Any], Any]) -> Callable[[str, Any], Any]:
+    def _hosted(
+        self, probe: Callable[[str, Any], Any], *, role: bool = False
+    ) -> Callable[[str, Any], Any]:
         """`probe`, for a fact recorded on a host: the fact is gone once the inventory has no
-        host of that ID, or the engine role moved to another host."""
+        host of that ID. With `role`, for a fact whose instance is an engine role, it is gone
+        too once that role moved to another host. A host's own facts take its ID as their
+        instance, and a host may be named like a role, so the instance's spelling decides
+        nothing."""
 
         def probed(instance: str, recorded: Any) -> Any:
             hosts = {host.id: host for host in self.hosts()}
             host = hosts.get(str(recorded["host"]))
-            if host is None or (instance.startswith("engine-") and instance not in host.roles):
+            if host is None or (role and instance not in host.roles):
                 return None
             return probe(instance, recorded)
 
