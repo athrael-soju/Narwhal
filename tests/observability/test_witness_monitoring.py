@@ -65,6 +65,21 @@ class WitnessTargetTests(unittest.TestCase):
                 [{"target_label": "fleet", "replacement": "fleet-a"}],
             )
 
+    def test_a_fleet_named_like_a_yaml_value_keeps_its_name_as_the_label(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder) / "mounts"
+            for fleet in ("null", "true", "123"):
+                contract = TargetContract(("a:8000",), "a:8000", fleet=fleet)
+                artifacts.stage_artifacts(contract, root=root)
+                config = yaml.safe_load((root / "prometheus/prometheus.yml").read_text())
+                labels = [
+                    rule["replacement"]
+                    for job in config["scrape_configs"]
+                    for rule in job.get("relabel_configs", [])
+                    if rule.get("target_label") == "fleet"
+                ]
+                self.assertEqual(set(labels), {fleet})
+
     def test_the_start_command_reads_the_witness_url_from_its_option_or_variable(self):
         base = ["--router-url", "http://a:8000"]
         for argv, env in (

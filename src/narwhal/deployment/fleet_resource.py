@@ -1685,7 +1685,10 @@ def structural_problems(
             problems.append(f"{where} holds at most {schema['maxLength']} characters")
         if len(value) < schema.get("minLength", 0):
             problems.append(f"{where} holds at least {schema['minLength']} characters")
-        if "pattern" in schema and not re.search(schema["pattern"], value):
+        # As the API server's RE2 reads it: `$` is the end of the text, not a place before
+        # a final newline.
+        pattern = re.sub(r"(?<!\\)\$$", r"\\Z", schema.get("pattern", ""))
+        if "pattern" in schema and not re.search(pattern, value):
             problems.append(f"{where}: {value!r} is not of the form the field takes")
         if "enum" in schema and value not in schema["enum"]:
             problems.append(f"{where} must be one of {', '.join(schema['enum'])}")

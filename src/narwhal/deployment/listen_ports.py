@@ -451,9 +451,13 @@ def _overlaps(ours: str | None, theirs: str) -> bool:
     if ours is None or ours.strip("[]") in _WILDCARDS or theirs in _WILDCARDS:
         return True
     try:
-        return ipaddress.ip_address(ours.strip("[]")) == ipaddress.ip_address(theirs)
+        mine, held = ipaddress.ip_address(ours.strip("[]")), ipaddress.ip_address(theirs)
     except ValueError:
         return True
+    # A listener on an IPv4-mapped address holds the IPv4 address.
+    return (getattr(mine, "ipv4_mapped", None) or mine) == (
+        getattr(held, "ipv4_mapped", None) or held
+    )
 
 
 def _mentions(document: Mapping[str, Any], port: int) -> bool:

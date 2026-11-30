@@ -217,6 +217,10 @@ class ParseTests(unittest.TestCase):
         # A process whose control group could not be read is left out, not called the host's.
         self.assertEqual(found, {11: cid, 12: cid, 13: ""})
 
+    def test_a_listener_on_an_ipv4_mapped_address_holds_the_ipv4_address(self):
+        self.assertTrue(listen_ports._overlaps("192.0.2.1", "::ffff:192.0.2.1"))
+        self.assertFalse(listen_ports._overlaps("192.0.2.1", "::ffff:192.0.2.2"))
+
     def test_proc_net_tcp_gives_listeners_without_processes(self):
         text = (
             "  sl  local_address rem_address   st tx_queue rx_queue\n"
