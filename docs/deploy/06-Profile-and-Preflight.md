@@ -158,10 +158,17 @@ first-token deadline 2.100s + n3 prefill of 4096 tokens 0.412s + router overhead
 `narwhal deploy plan --model PATH` estimates the three terms of the `slo` gate before any engine runs, from the model's `config.json` at `PATH`, the calibration lengths, the KV transport and the router overhead, and prices them at the longest calibration length:
 
 - The deadline follows calibration's rule: 1.2 times a decode leg's first token, plus 0.5 s, plus `spec.firstTokenMarginS`. The first token waits for the input's KV, at two bytes for each key and value element of every layer. The slowest transport of any engine counts, priced at 0.05 s plus 10 GB/s over `ucx_rdma`. Over `ucx_tcp`, engine pods cross the pod network at the same pace on one node and on two, so UCX's TCP path sets it, not the interface speed, priced at 0.3 s plus 1.6 GB/s. Engines on one SSH host use the host's network and cross much faster, priced at 0.05 s plus 3 GB/s. Engines on several SSH hosts over `ucx_tcp` keep the pods' price, which no layout has measured there.
-- The prefill is the input's floating-point operations, two for each active weight per token plus the causal attention, at 100 TFLOP/s on each GPU of the engine with the fewest. An engine's GPUs are its GPU IDs, or its tensor parallel size. `init` writes the IDs for every engine, also one that takes every GPU of its host. An engine with neither counts as one GPU.
+- The prefill is the input's floating-point operations, two for each active weight per token plus the causal attention, at 100 TFLOP/s on each GPU of the engine with the fewest. An engine's GPUs are its GPU IDs, or its tensor parallel size, as the fleet sets them or `discover` derives them.
 - The router overhead is `spec.slo.routerOverheadS`.
 
-Each rate leans slow, so the estimate leans high, and preflight's measured budget is expected to fall between the estimate divided by 1.25 and the estimate when the fleet file names its engines. A fleet that leaves them to `discover` gives `plan` no GPU count or transport to price: it counts one GPU an engine, and prices `ucx_tcp` unless the fleet names engines on several hosts, so the estimate leans higher still. With a small model and a 0.1 s margin, the measured budgets were:
+A fleet that leaves its engines to `discover` gets each engine's GPUs and transport from the topology `discover` derives, and `plan` prices that topology:
+
+- On SSH hosts, `plan` inspects each engine host as `discover` does, in the release's host image, and prints a note such as `the estimate prices the topology discover derives from the engine hosts: 4 GPUs on the engine with the fewest, and KV over ucx_rdma`. It pulls no image, so a host that does not hold the host image yet gives no derived topology. `init` pulls it, and so does the `images` stage of `run`.
+- On Kubernetes, the controller derives the topology from the nodes, which the workstation does not read. `plan` prices the topology the run's last `discover` derived, once the run directory holds one.
+
+Without the derived topology, `plan` notes that it counts one GPU for each engine whose GPUs the fleet does not name, and the estimate leans higher.
+
+Each rate leans slow, so the estimate leans high, and preflight's measured budget is expected to fall between the estimate divided by 1.25 and the estimate. With a small model and a 0.1 s margin, the measured budgets were:
 
 | Layout | GPUs an engine | Longest length | Estimate | Measured | Measured / estimate |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -175,10 +182,12 @@ Each rate leans slow, so the estimate leans high, and preflight's measured budge
 | Pods, two nodes, two engines, `ucx_rdma` | 2 | 16,382 | 1.002 s | 0.840 s | 0.84 |
 | One SSH host, two engines, `ucx_tcp` | 2 | 8,190 | 0.936 s | 0.857 s | 0.92 |
 | Two SSH hosts, two engines, `ucx_rdma` | 4 | 16,382 | 0.905 s | 0.861 s | 0.95 |
-| Two SSH hosts, engines left to `discover`: one on each, `ucx_rdma` | 4, 1 counted | 16,382 | 1.198 s | 0.847 s | 0.71 |
-| Pods, two nodes, one engine on each by `engines.nodes` alone, `ucx_rdma` | 4, 1 counted | 4,096 | 1.209 s | 0.818 s | 0.68 |
+| Two SSH hosts, engines left to `discover`: one on each, `ucx_rdma` | 4 | 16,382 | 0.905 s | 0.806 s to 0.847 s | 0.89 to 0.94 |
+| Pods, two nodes, one engine on each by `engines.nodes` alone, `ucx_rdma` | 4 | 4,096 | 0.746 s | 0.818 s | 1.10 |
 
-`plan` exits 1 when even that lower end exceeds `spec.slo.ttftS`. The message names the term that does not fit, the deadline or the prefill, and the longest calibration length the estimate fits:
+The last row lies above the band. The `ucx_rdma` price, 0.05 s plus 10 GB/s, fits the runs at 16,382 tokens, and this is the only `ucx_rdma` run at 4,096. Before a `discover` has passed in the run directory, `plan` counts one GPU for each of those engines and estimates 0.783 s, which the measured budget also exceeds.
+
+`plan` exits 1 when even the estimate divided by 1.25 exceeds `spec.slo.ttftS`. The message names the term that does not fit, the deadline or the prefill, and the longest calibration length the estimate fits:
 
 ```text
 narwhal: deploy plan: the first-token budget cannot fit slo.ttft_s 1.750s: the estimate first-token deadline 1.564s + prefill of 16382 tokens 0.618s + router overhead 0.050s = 2.232s is above it by more than its 25% margin. The first-token deadline does not fit: the KV of 16382 tokens crosses ucx_tcp before the first token. The longest calibration length the estimate fits is 10717; end spec.calibration.inputTokens there, or raise spec.slo.ttftS
