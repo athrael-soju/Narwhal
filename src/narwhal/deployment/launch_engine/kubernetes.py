@@ -507,6 +507,9 @@ def pod_spec(run: Path, plan: dict, probe: list[str], maps: tuple[str, str, str]
                 "env": env,
                 "resources": resources,
                 "volumeMounts": [*serving, state(False)],
+                # The reason a refused check prints is its termination message, which
+                # engine-start reports.
+                "terminationMessagePolicy": "FallbackToLogsOnError",
                 **security,
             },
         ],

@@ -189,6 +189,9 @@ RUN_AS_GROUP = RUN_AS_GROUP_ENV
 # How the workstation reaches the cluster; the controller in the cluster needs neither.
 WORKSTATION_INPUTS = (CONTEXT, KUBECTL)
 # The inputs `narwhal-engine prepare --backend kubernetes` reads from its Job's role file.
+# The engine pod's init container that checks its GPUs, HCA and launch before the engine starts.
+RUNTIME_CHECK_CONTAINER = "runtime-check"
+
 POD_INPUTS = (
     GPU_RESOURCE,
     RDMA_RESOURCE,
@@ -1000,6 +1003,23 @@ def never_runs(pod: Mapping[str, Any], *, scheduled: bool) -> str | None:
             )
     if scheduled and (cause := unschedulable(pod)):
         return cause
+    return None
+
+
+def refused_check(pod: Mapping[str, Any]) -> str | None:
+    """Why the engine pod's runtime check refused, or None while it has not. The check reads
+    the pod's own GPUs, HCA and launch, which a restart of the container does not change, so
+    its first failed run is final."""
+    for container in (pod.get("status") or {}).get("initContainerStatuses") or []:
+        if container.get("name") != RUNTIME_CHECK_CONTAINER:
+            continue
+        for when in ("state", "lastState"):
+            ended = (container.get(when) or {}).get("terminated") or {}
+            if ended.get("exitCode", 0) != 0:
+                message = str(ended.get("message") or "").strip()
+                return "the engine pod's runtime check refused: " + (
+                    message.splitlines()[-1] if message else f"exit {ended['exitCode']}"
+                )
     return None
 
 
@@ -3891,7 +3911,7 @@ class KubernetesDeployment:
                         f"{role} cannot start: node {self.node(role)} {why}; the controller "
                         "tries again once the node is Ready"
                     )
-                cause = never_runs(pod, scheduled=True)
+                cause = never_runs(pod, scheduled=True) or refused_check(pod)
                 if cause is None and waiting.get("reason") in IMAGE_FAILURES:
                     cause = waiting.get("message", waiting["reason"])
                 if cause is not None:

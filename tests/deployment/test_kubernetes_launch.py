@@ -499,6 +499,10 @@ class KubernetesLaunchTests(unittest.TestCase):
                 container["securityContext"],
                 {**locked, "seccompProfile": {"type": "Unconfined"}},
             )
+        # A refused check's reason reaches engine-start as its termination message.
+        self.assertEqual(
+            spec["initContainers"][1]["terminationMessagePolicy"], "FallbackToLogsOnError"
+        )
 
     def test_a_ucx_tcp_engine_pod_holds_no_hca_and_sends_kv_over_its_network(self):
         # As on one SSH host: the engines of one node move KV over TCP, so they need no HCA
