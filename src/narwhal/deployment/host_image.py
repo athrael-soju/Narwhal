@@ -10,11 +10,13 @@ itself after two checks:
   would compare equal maps and its device access check would grant namespaced root access
   the engine cannot use. Run the container with `--userns host` where the daemon remaps;
   rootless Docker is not supported.
-- `/dev` is mounted read-only, as `-v /dev:/dev:ro` mounts the host's. `inspect-host` reads
-  each device node's mode, owner and POSIX ACL there; Docker's own `/dev`, which `--device`
-  adds fresh nodes to, holds no ACL, so a device the host refuses would pass. A writable bind
-  of the host's `/dev` would let the container change the host's devices. `--device` still
-  gives the container's device cgroup access to a device beside the read-only mount.
+- `/dev` is the host's, mounted read-only, as `-v /dev:/dev:ro` mounts it: a read-only bind
+  of the root of a devtmpfs. `inspect-host` reads each device node's mode, owner and POSIX
+  ACL there. Docker's own `/dev`, and any tmpfs such as `--tmpfs /dev:ro,dev`, holds fresh
+  nodes that `--device` adds with no ACL, so a device the host refuses would pass. A writable
+  bind of the host's `/dev` would let the container change the host's devices. `--device`
+  still gives the container's device cgroup access to a device beside the read-only mount.
+  A host whose own `/dev` is no devtmpfs, such as a container, is not supported.
 """
 
 from __future__ import annotations
@@ -34,15 +36,21 @@ def identity_map(text: str) -> bool:
     return rows == [list(IDENTITY)]
 
 
-def read_only_dev(mountinfo: str) -> bool:
-    """Whether `mountinfo` mounts /dev read-only: the last mount at /dev, which hides any
-    earlier one, has the `ro` mount option."""
-    found = None
+def host_dev(mountinfo: str) -> bool:
+    """Whether `mountinfo` mounts the host's /dev read-only: the last mount at /dev, which
+    hides any earlier one, has the `ro` mount option, and binds the root of a devtmpfs."""
+    found = False
     for line in mountinfo.splitlines():
-        fields = line.partition(" - ")[0].split()
+        head, separator, tail = line.partition(" - ")
+        fields, source = head.split(), tail.split()
         if len(fields) >= 6 and fields[4] == "/dev":
-            found = "ro" in fields[5].split(",")
-    return bool(found)
+            found = (
+                bool(separator)
+                and fields[3] == "/"
+                and "ro" in fields[5].split(",")
+                and source[:1] == ["devtmpfs"]
+            )
+    return found
 
 
 def problems(proc: Path = Path("/proc/self")) -> list[str]:
@@ -65,10 +73,11 @@ def problems(proc: Path = Path("/proc/self")) -> list[str]:
     except OSError as error:
         found.append(f"cannot read {proc / 'mountinfo'}: {error}")
     else:
-        if not read_only_dev(mountinfo):
+        if not host_dev(mountinfo):
             found.append(
-                "/dev is writable, so inspect-host would read Docker's own device nodes, "
-                "which carry no ACL; mount the host's with -v /dev:/dev:ro"
+                "/dev is not the host's devtmpfs mounted read-only, so inspect-host would read "
+                "device nodes the container was given, which carry no ACL, or could change the "
+                "host's; mount the host's with -v /dev:/dev:ro"
             )
     return found
 

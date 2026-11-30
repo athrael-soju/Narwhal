@@ -1,4 +1,5 @@
-"""The narwhal-host entry point refuses a remapped user namespace and a writable host /dev."""
+"""The narwhal-host entry point refuses a remapped user namespace, and any /dev but a read-only
+bind of the host's."""
 
 import contextlib
 import io
@@ -13,10 +14,14 @@ IDENTITY = "         0          0 4294967295\n"
 # A container's /proc/self/mountinfo rows: its root, then the /dev it was given.
 ROOT = "500 400 0:52 / / rw,relatime master:1 - overlay overlay rw,lowerdir=/l\n"
 DEVICE_TMPFS = "501 500 0:55 / /dev rw,nosuid - tmpfs tmpfs rw,size=65536k,mode=755\n"
-# The host's /dev, bind-mounted: a devtmpfs, or a tmpfs where the host is a container.
-HOST_DEV_RO = "503 500 0:50 / /dev ro,relatime - tmpfs none rw,size=492k,mode=755\n"
-FOLDERS: list[tempfile.TemporaryDirectory] = []
+# The host's /dev, bind-mounted read-only and read-write.
+HOST_DEV_RO = "503 500 0:5 / /dev ro,nosuid,relatime master:2 - devtmpfs udev rw,size=10k\n"
 HOST_DEV_RW = "502 500 0:5 / /dev rw,nosuid,relatime master:2 - devtmpfs udev rw,size=10k\n"
+# `--tmpfs /dev:ro,dev`: read-only, and holding only the nodes Docker made.
+READ_ONLY_TMPFS = "504 500 0:57 / /dev ro,nosuid,noexec,relatime - tmpfs tmpfs rw,mode=755\n"
+# A read-only bind of one directory of the host's devtmpfs.
+SUBDIRECTORY = "505 500 0:5 /dri /dev ro,relatime master:2 - devtmpfs udev rw,size=10k\n"
+FOLDERS: list[tempfile.TemporaryDirectory] = []
 
 
 def proc(uid: str = IDENTITY, gid: str = IDENTITY, dev: str = HOST_DEV_RO) -> Path:
@@ -50,15 +55,19 @@ class UserNamespaceTests(unittest.TestCase):
 
 
 class DeviceTests(unittest.TestCase):
-    def test_only_a_read_only_dev_passes(self) -> None:
-        self.assertTrue(host_image.read_only_dev(ROOT + HOST_DEV_RO))
+    def test_only_a_read_only_bind_of_the_hosts_dev_passes(self) -> None:
+        self.assertTrue(host_image.host_dev(ROOT + HOST_DEV_RO))
         # Docker's own /dev, with --device alone, holds no ACL; a writable host /dev is unsafe.
-        self.assertFalse(host_image.read_only_dev(ROOT + DEVICE_TMPFS))
-        self.assertFalse(host_image.read_only_dev(ROOT + HOST_DEV_RW))
-        self.assertFalse(host_image.read_only_dev(ROOT))
-        # A read-only bind over Docker's own /dev is the one that counts.
-        self.assertTrue(host_image.read_only_dev(ROOT + DEVICE_TMPFS + HOST_DEV_RO))
-        for dev in (HOST_DEV_RW, DEVICE_TMPFS):
+        self.assertFalse(host_image.host_dev(ROOT + DEVICE_TMPFS))
+        self.assertFalse(host_image.host_dev(ROOT + HOST_DEV_RW))
+        self.assertFalse(host_image.host_dev(ROOT))
+        # A read-only tmpfs holds Docker's nodes, not the host's.
+        self.assertFalse(host_image.host_dev(ROOT + READ_ONLY_TMPFS))
+        self.assertFalse(host_image.host_dev(ROOT + SUBDIRECTORY))
+        # A read-only bind over Docker's own /dev is the one that counts, and the reverse not.
+        self.assertTrue(host_image.host_dev(ROOT + DEVICE_TMPFS + HOST_DEV_RO))
+        self.assertFalse(host_image.host_dev(ROOT + HOST_DEV_RO + READ_ONLY_TMPFS))
+        for dev in (HOST_DEV_RW, DEVICE_TMPFS, READ_ONLY_TMPFS, SUBDIRECTORY):
             [problem] = host_image.problems(proc(dev=dev))
             self.assertIn("-v /dev:/dev:ro", problem)
 
