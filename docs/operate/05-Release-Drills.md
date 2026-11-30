@@ -183,14 +183,14 @@ If the router has ejected the stopped engine at the drain request, the drain suc
 
 Run the routers as in [Starting a router pair](01-Start-Routers.md#starting-a-router-pair), with the same standby options on both routers, so that the standby takes over after the `SIGTERM`. A restarted router that reaches its failed-poll count first claims the lease instead, as [Lease behavior](01-Start-Routers.md#lease-behavior) describes.
 
-1. Through the load balancer, start a streaming completion that runs for at least 10 seconds.
+1. Through the load balancer, start a streaming completion that runs for at least 10 seconds and ends within the router's [`serving.graceful_timeout_s`](../configuration/03-Recovery-and-Validation.md), 30 seconds by default. The stopped router ends a stream still open at that limit without its last frames.
 2. After its first chunk, save the active router's `/narwhal/state`, then stop that router with `SIGTERM` through the supervisor.
 3. Confirm that the stopped router's log reports `released the lease at epoch <n> for shutdown`, and that a new connection to its port is refused, with `curl` exiting with code 7, while the stream from step 1 continues.
 4. Confirm that the stream completes with its final usage frame.
 5. While the stopped router drains, confirm that the standby's `/ready` returns HTTP 200 with a higher `epoch` and that the load balancer marks it up.
 6. Confirm that the new primary is the only backend returning HTTP 200 from `/ready`.
 7. Compare `/narwhal/state` on the new primary with the state saved in step 2. The roles match, and the new primary counts the open stream as offered but not served.
-8. After the supervisor restarts the stopped router with `--standby-of`, confirm that its `/ready` and its `/narwhal/engines` return HTTP 503 with reason `shadowing`. On a `narwhal deploy` fleet, Docker's `on-failure` policy does not restart a router that `SIGTERM` stopped cleanly, so run `narwhal deploy run --run <run>` to start it again.
+8. After the supervisor restarts the stopped router with `--standby-of`, confirm that its `/ready` and its `/narwhal/engines` return HTTP 503 with reason `shadowing`. On a `narwhal deploy` fleet, Docker does not restart a router that `docker stop` or `docker kill` stopped, so run `narwhal deploy run --run <run>` to start it again. Docker restarts a router that crashed, such as one whose process got SIGKILL on its host.
 9. At the new primary's own address, confirm that `/narwhal/engines` returns HTTP 200 with the new primary's `generation`. Through the load balancer, confirm that `/narwhal/targets` returns HTTP 200. The load balancer of a `narwhal deploy` pair answers `/narwhal/engines` with HTTP 404.
 
 ### Frozen engine drill
