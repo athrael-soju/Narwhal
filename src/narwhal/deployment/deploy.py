@@ -2947,8 +2947,12 @@ class Deployment:
 
     def model_staged(self, instance: str, recorded: Any) -> Any:
         """The staged checkpoint holds while each host's model directory keeps the file status
-        it had when staged, which a read of each file's status shows without hashing one."""
-        ssh = self.live_ssh()
+        it had when staged, which a read of each file's status shows without hashing one.
+
+        The read runs in the host image, as the `model` stage does, so a host needs no Python
+        of its own. Each model directory's parent is bound, as for staging, so a directory
+        that is gone reads as gone and Docker creates none in its place."""
+        ssh = self.live_image_ssh(staging=True)
         hosts = {host.id: host for host in self.hosts()}
         for host_id, directories in recorded["hosts"].items():
             if host_id not in hosts:
