@@ -112,6 +112,8 @@ HEALTH_SECONDS = 60
 # restarted witness or a later run keeps the lease and its epoch.
 WITNESS_STATE = "witness/lease.json"
 READY_SECONDS = 180
+# The states `docker ps` reports for a container whose process runs or is about to again.
+_RUNNING_STATES = frozenset({"running", "restarting", "paused"})
 # Seconds a readmitted engine has to become active.
 READMIT_SECONDS = 120
 # Seconds between checks for the router that controls the fleet.
@@ -2451,7 +2453,9 @@ class Deployment:
         mount = f'"$PWD"/{shlex.quote(work)}/haproxy.cfg:{balancer.CONTAINER_CONFIG}:ro'
         options = f'--pull never --user "$(id -u):$(id -g)" --network host -v {mount}'
         # The container's name carries the run ID, so a container of that name is this run's
-        # earlier load balancer, which the new one replaces.
+        # earlier load balancer, which the new one replaces. The run label lets `down` find a
+        # container whose start the run never recorded.
+        label = f"--label {supervision.RUN_LABEL}={context.run_id}"
         output = self.step(
             context,
             host,
@@ -2463,8 +2467,8 @@ class Deployment:
             )
             + f" && {{ docker rm --force {name} > /dev/null 2>&1 || true; }} && "
             + _or_fail(
-                f"docker run --detach --name {name} --restart on-failure {options} {image} "
-                "> /dev/null",
+                f"docker run --detach --name {name} {label} --restart on-failure {options} "
+                f"{image} > /dev/null",
                 "Docker could not start the HAProxy container",
             )
             + " && "
@@ -3159,7 +3163,10 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
         """Stop the monitoring stack, the load balancer, the routers, the sidecars and the engines
         this run started, newest first.
 
-        Each is stopped only while its recorded identity still matches.
+        Each recorded process is stopped while its recorded identity still matches. A start
+        that was interrupted before the run recorded it, or that replaced a recorded
+        container, leaves a container no record names: each host is then searched for the
+        containers that carry this run's ID, and those go too.
         """
         from . import run_record
 
@@ -3175,26 +3182,27 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
                 monitored = entry["products"].get("monitoring_identity")
                 if entry["stage"] != "monitoring" or not monitored:
                     continue
-                host = self.host(monitored["host"])
                 # Each recorded container that still exists goes, running or not, so one that
                 # exited or is restarting leaves none of the others running. The stack's
                 # volumes, and with them its metrics, stay for the next start.
                 names = {cid: name for name, cid in monitored["containers"].items()}
                 containers = " ".join(map(shlex.quote, names))
-                output = ssh.run(
-                    host,
-                    "down",
-                    "remove the monitoring containers",
-                    f"for cid in {containers}; do state=$(docker inspect --format "
-                    "'{{.State.Running}}' \"$cid\" 2> /dev/null) || continue; "
-                    'docker rm --force "$cid" > /dev/null && echo "$state $cid"; done; true',
-                )
-                removed = [line.split() for line in output.splitlines() if line.strip()]
-                process = {
-                    "name": "monitoring",
-                    "host": host.id,
-                    "stopped": any(state == "true" for state, _ in removed),
-                }
+                removed: list[list[str]] = []
+                process = self._process("monitoring", monitored["host"])
+                for host in self._homes(monitored["host"]):
+                    output = ssh.run(
+                        host,
+                        "down",
+                        "remove the monitoring containers",
+                        f"for cid in {containers}; do state=$(docker inspect --format "
+                        "'{{.State.Running}}' \"$cid\" 2> /dev/null) || continue; "
+                        'docker rm --force "$cid" > /dev/null && echo "$state $cid"; done; true',
+                    )
+                    removed = [line.split() for line in output.splitlines() if line.strip()]
+                    if removed:
+                        process = {"name": "monitoring", "host": host.id, "stopped": False}
+                        break
+                process["stopped"] = any(state == "true" for state, _ in removed)
                 if removed:
                     process["removed"] = sorted(names[cid] for _, cid in removed if cid in names)
                 stopped.append(process)
@@ -3202,43 +3210,56 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
                 if entry["stage"] != "load-balancer":
                     continue
                 for process in entry["processes"]:
-                    host = self.host(process["host"])
-                    ran = self._container_state(ssh, host, "down", process) is not None
-                    if ran:
-                        ssh.run(
-                            host,
-                            "down",
-                            "remove the HAProxy container",
-                            f"docker rm --force {shlex.quote(process['container_id'])} > /dev/null",
-                        )
-                    stopped.append({"name": process["name"], "host": host.id, "stopped": ran})
+                    # By its recorded ID, whatever its state: Docker's restart policy and a
+                    # `docker restart` keep the ID and move the start time, and an exited
+                    # container still holds the run's name.
+                    found = self._process(process["name"], process["host"])
+                    for host in self._homes(process["host"]):
+                        state = self._remove_container(ssh, host, "down", process, "HAProxy")
+                        if state is not None:
+                            found = {
+                                "name": process["name"],
+                                "host": host.id,
+                                "stopped": state == "running",
+                            }
+                            break
+                    stopped.append(found)
             for stage in ("router-start", "witness-start", "sidecar-start"):
                 for entry in entries.values():
                     if entry["stage"] != stage:
                         continue
                     for process in entry["processes"]:
-                        host = self.host(process["host"])
-                        units = self.supervisor(ssh, host, stage, record["run_id"])
                         identity = supervision.identity_from_record(process)
-                        try:
-                            ran = units.stop(identity)  # type: ignore[arg-type]
-                        except supervision.IdentityMismatch:
-                            # Another start owns the container now; it is not this run's to
-                            # stop.
-                            ran = False
-                        stopped.append({"name": process["name"], "host": host.id, "stopped": ran})
+                        found = self._process(process["name"], process["host"])
+                        for host in self._homes(process["host"]):
+                            units = self.supervisor(ssh, host, stage, record["run_id"])
+                            try:
+                                ran = units.stop(identity)  # type: ignore[arg-type]
+                            except supervision.IdentityMismatch:
+                                # A later start of this run replaced the recorded container
+                                # and was not recorded. The search below finds what it left.
+                                ran = False
+                            if ran:
+                                found = {"name": process["name"], "host": host.id, "stopped": True}
+                                break
+                        stopped.append(found)
+            self._down_unrecorded(ssh, record, stopped)
             engines: dict[str, dict[str, Any]] = {}
             for entry in entries.values():
                 if entry["stage"] != "engine-start":
                     continue
                 for process in entry["processes"]:
-                    host = self.host(process["host"])
-                    state = self._remove_container(ssh, host, "down", process, process["name"])
-                    engines[process["name"]] = {
-                        "name": process["name"],
-                        "host": host.id,
-                        "stopped": state == "running",
-                    }
+                    found = self._process(process["name"], process["host"])
+                    for host in self._homes(process["host"]):
+                        state = self._remove_container(ssh, host, "down", process, process["name"])
+                        if state is not None:
+                            found = {
+                                "name": process["name"],
+                                "host": host.id,
+                                "stopped": state == "running",
+                            }
+                            break
+                    engines[process["name"]] = found
             prepared = any(entry["stage"] == "engine-prepare" for entry in entries.values())
             remote_dir = images.remote_dir(record["run_id"])
             for role in self.engines() if prepared else ():
@@ -3248,6 +3269,10 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
                     process = engines.setdefault(
                         role, {"name": role, "host": host.id, "stopped": False}
                     )
+                    # The role's host holds what the recorded one, since renamed, was not
+                    # found under.
+                    if process.pop("host_left", False):
+                        process["host"] = host.id
                     exited = [cid for running, cid in left if not running]
                     unrecorded = [cid for running, cid in left if running]
                     if exited:
@@ -3257,6 +3282,129 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
                         process["stopped"] = True
             stopped += engines.values()
         return stopped
+
+    def _homes(self, identifier: str) -> list[Host]:
+        """The hosts a process recorded on the host `identifier` may run on: that host, or
+        every host of the fleet when the fleet file no longer names it. A host renamed in the
+        fleet file is among them, and a container ID or a run's container name matches
+        nothing on the others."""
+        hosts = self.hosts()
+        named = [host for host in hosts if host.id == identifier]
+        return named or hosts
+
+    def _process(self, name: str, identifier: str) -> dict[str, Any]:
+        """A recorded process that `down` found nowhere. One whose host the fleet file no
+        longer names says so, since it may still run on a host `down` cannot reach."""
+        process: dict[str, Any] = {"name": name, "host": identifier, "stopped": False}
+        if all(host.id != identifier for host in self.hosts()):
+            process["host_left"] = True
+        return process
+
+    def unrecorded(
+        self, ssh: SSH, host: Host, run_id: str, *, stack: bool
+    ) -> list[tuple[str, str, bool, str]]:
+        """The containers on `host` that carry this run's ID: each as its kind, `run` or
+        `stack`, its name, whether it runs, and its ID.
+
+        A `run` container is one the run supervises: a router, the witness, a sidecar or
+        HAProxy. Its name is `narwhal-<run ID>-<name>` and its run label holds the run ID, so
+        no other run's container and none started by hand can match. With `stack`, a `stack`
+        container is one of a monitoring stack that Compose started from this run's
+        deployment directory, which the Compose working directory label names; the name is
+        its service.
+        """
+        from ..observability.stack.artifacts import STATE
+        from ..observability.stack.start.stack import WORKING_DIR_LABEL
+
+        script = (
+            f"docker ps --all --no-trunc --filter label={supervision.RUN_LABEL}={run_id} "
+            "--format 'run {{.Names}} {{.State}} {{.ID}}' || exit 1\n"
+        )
+        if stack:
+            script += (
+                f"docker ps --all --no-trunc --filter label={WORKING_DIR_LABEL} --format "
+                '\'stack {{.Label "com.docker.compose.service"}} {{.State}} {{.ID}} '
+                f'{{{{.Label "{WORKING_DIR_LABEL}"}}}}\' || exit 1\n'
+            )
+        output = ssh.run(host, "down", "list the run's containers", script)
+        prefix = f"narwhal-{run_id}-"
+        state_directory = f"/{images.remote_dir(run_id)}/{STATE.as_posix()}"
+        found = []
+        for line in output.splitlines():
+            fields = line.split(maxsplit=4)
+            if len(fields) < 4:
+                continue
+            kind, name, state, cid = fields[:4]
+            if kind == "run":
+                name = name.removeprefix(prefix) if name.startswith(prefix) else ""
+                if not supervision.NAME.fullmatch(name):
+                    continue
+            elif (
+                kind != "stack"
+                or len(fields) < 5
+                or not fields[4].rstrip("/").endswith(state_directory)
+            ):
+                continue
+            found.append((kind, name, state in _RUNNING_STATES, cid))
+        return found
+
+    @staticmethod
+    def _stage_of(name: str) -> str:
+        """The stage that starts the supervised container `name`, whose time limit its stop
+        takes."""
+        if name.startswith("sidecar-"):
+            return "sidecar-start"
+        return {"router": "router-start", "witness": "witness-start"}.get(name, "load-balancer")
+
+    def _down_unrecorded(
+        self, ssh: SSH, record: Mapping[str, Any], stopped: list[dict[str, Any]]
+    ) -> None:
+        """Remove each container of this run that the steps before left, and add it to
+        `stopped`: to its process's entry, or to one of its own.
+
+        The monitoring stack is searched for only when the run reached its `monitoring` stage:
+        a stack started by hand on a run that never did is not this run's to stop.
+        """
+        run_id = record["run_id"]
+        watched = any(entry["stage"] == "monitoring" for entry in record["stages"].values())
+        for host in self.hosts():
+            left = self.unrecorded(ssh, host, run_id, stack=watched)
+            # Each goes as its recorded container would: within its own stage's time limit,
+            # through its stop timeout, and only once its run label is read again.
+            removed = [
+                found
+                for found in left
+                if found[0] == "run"
+                and self.supervisor(ssh, host, self._stage_of(found[1]), run_id).discard(found[1])
+            ]
+            stack = [found for found in left if found[0] == "stack"]
+            if stack:
+                ssh.run(
+                    host,
+                    "down",
+                    "remove the unrecorded monitoring containers",
+                    "docker rm --force "
+                    + " ".join(shlex.quote(cid) for _, _, _, cid in stack)
+                    + " > /dev/null",
+                )
+            for kind, name, ran, cid in [*removed, *stack]:
+                name = "monitoring" if kind == "stack" else name
+                # Its process's entry on this host, or the entry of a process recorded on a
+                # host the fleet file no longer names, which this host then is.
+                named = [p for p in stopped if p["name"] == name]
+                process = next(
+                    (p for p in named if p["host"] == host.id),
+                    next((p for p in named if p.get("host_left")), None),
+                )
+                if process is None:
+                    process = {"name": name, "host": host.id, "stopped": False}
+                    stopped.append(process)
+                if process.pop("host_left", False):
+                    process["host"] = host.id
+                process.setdefault("removed_unrecorded" if ran else "removed_exited", []).append(
+                    cid
+                )
+                process["stopped"] = process["stopped"] or ran
 
     @staticmethod
     def _remove_launched(

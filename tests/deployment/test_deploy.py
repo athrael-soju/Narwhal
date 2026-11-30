@@ -1346,17 +1346,329 @@ class DeployTests(unittest.TestCase):
         self.assertEqual(sorted(left), [(False, exited), (True, unrecorded)])
         self.assertEqual(sorted(path.name for path in state.iterdir()), [other])
 
-    def test_down_leaves_a_container_another_start_owns_and_stops_the_rest(self):
-        self.deploy("run")
-        unit = next(name for name in self.fleet.units if name.endswith("-sidecar-1"))
-        _, invocation, restarts = self.fleet.units[unit]
-        self.fleet.units[unit] = ("another-start", invocation, restarts)
+    def process(self, result: dict, name: str, host: str = "node-1") -> dict:
+        [process] = [
+            p for p in result["data"]["processes"] if (p["name"], p["host"]) == (name, host)
+        ]
+        return process
+
+    def test_down_removes_the_container_a_later_start_left_unrecorded(self):
+        # A later start replaced the recorded container and was interrupted before the run
+        # recorded it, so the record names a container that is gone.
+        for name in ("router", "witness", "sidecar-1"):
+            with self.subTest(name=name):
+                self.deploy("run")
+                unit = next(
+                    unit
+                    for unit in self.fleet.units
+                    if unit.startswith("node-1:") and unit.endswith(f"-{name}")
+                )
+                _, invocation, restarts = self.fleet.units[unit]
+                self.fleet.units[unit] = ("a-later-start", invocation, restarts)
+                code, result = self.deploy("down")
+                self.assertEqual(code, 0, result)
+                process = self.process(result, name)
+                self.assertTrue(process["stopped"])
+                self.assertEqual(process["removed_unrecorded"], ["a-later-start"])
+                self.assertEqual(self.fleet.units, {})
+
+    def test_down_removes_the_router_an_interrupted_first_start_left(self):
+        self.fleet.interrupt_at = "ask which router controls the fleet"
+        code, result = self.deploy("run")
+        self.assertEqual(code, 130, result)
+        self.assertEqual(
+            run_record.read(self.run)["stages"]["router-start[node-1]"]["processes"], []
+        )
+        [router] = [unit for unit in self.fleet.units if unit.endswith("-router")]
+        container = self.fleet.units[router][0]
         code, result = self.deploy("down")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(
+            self.process(result, "router"),
+            {
+                "name": "router",
+                "host": "node-1",
+                "stopped": True,
+                "removed_unrecorded": [container],
+            },
+        )
+        self.assertEqual(self.fleet.units, {})
+
+    def test_down_says_which_containers_no_record_named(self):
+        self.fleet.interrupt_at = "ask which router controls the fleet"
+        self.deploy("run")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = fleet_files.main(["deploy", "down", "--run", str(self.run)])
         self.assertEqual(code, 0)
-        stopped = {p["name"]: p["stopped"] for p in result["data"]["processes"]}
-        self.assertFalse(stopped["sidecar-1"])
-        self.assertTrue(stopped["router"] and stopped["sidecar-2"] and stopped["engine-2"])
-        self.assertEqual(list(self.fleet.units), [unit])
+        self.assertIn(
+            "router on node-1: stopped; removed 1 running container of a start the run never "
+            "recorded",
+            out.getvalue().splitlines(),
+        )
+
+    def test_down_removes_the_router_whose_start_failed_its_gate(self):
+        # The router runs by the time the stage measures its overhead, and a failed stage
+        # records no process.
+        self.fleet.overhead_problem = "median router overhead 0.2000s exceeds 0.05s"
+        code, result = self.deploy("run")
+        self.assertEqual(
+            (code, result["data"]["failed_stage"]), (1, "router-start[node-1]"), result
+        )
+        self.assertTrue(any(unit.endswith("-router") for unit in self.fleet.units))
+        code, result = self.deploy("down")
+        self.assertEqual(code, 0, result)
+        self.assertTrue(self.process(result, "router")["stopped"])
+        self.assertEqual(self.fleet.units, {})
+
+    def test_down_removes_an_exited_container_the_run_never_recorded(self):
+        self.fleet.interrupt_at = "ask which router controls the fleet"
+        self.deploy("run")
+        [router] = [unit for unit in self.fleet.units if unit.endswith("-router")]
+        self.fleet.units_exited = {router}
+        container = self.fleet.units[router][0]
+        code, result = self.deploy("down")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(
+            self.process(result, "router"),
+            {"name": "router", "host": "node-1", "stopped": False, "removed_exited": [container]},
+        )
+        self.assertEqual(self.fleet.units, {})
+
+    def test_down_removes_the_load_balancer_an_interrupted_start_left(self):
+        self.fleet.interrupt_at = f"wait for {self.env['NARWHAL_LOAD_BALANCER_URL']}/ready"
+        code, result = self.deploy("run")
+        self.assertEqual(code, 130, result)
+        self.assertIn(
+            f"--label io.narwhal.run={run_record.read(self.run)['run_id']} ",
+            self.fleet.steps["start HAProxy"].command,
+        )
+        container, _ = self.fleet.containers["load-balancer"]
+        code, result = self.deploy("down")
+        self.assertEqual(code, 0, result)
+        balancer = self.process(result, "load-balancer")
+        self.assertTrue(balancer["stopped"])
+        self.assertEqual(balancer["removed_unrecorded"], [container])
+        self.assertNotIn("load-balancer", self.fleet.containers)
+
+    def test_down_removes_the_load_balancer_that_restarted(self):
+        # Docker's restart policy and `docker restart` keep the container and move its start.
+        self.deploy("run")
+        container, _ = self.fleet.containers["load-balancer"]
+        self.fleet.containers["load-balancer"] = (container, "2026-01-01T01:00:00Z")
+        code, result = self.deploy("down")
+        self.assertEqual(code, 0, result)
+        self.assertTrue(self.process(result, "load-balancer")["stopped"])
+        self.assertNotIn("load-balancer", self.fleet.containers)
+        self.assertIn(container, self.fleet.removed)
+
+    def test_down_removes_the_load_balancer_that_exited(self):
+        self.deploy("run")
+        container, _ = self.fleet.containers.pop("load-balancer")
+        self.fleet.exited[container] = "load-balancer"
+        code, result = self.deploy("down")
+        self.assertEqual(code, 0, result)
+        self.assertFalse(self.process(result, "load-balancer")["stopped"])
+        self.assertNotIn(container, self.fleet.exited)
+
+    def test_down_removes_the_monitoring_stack_an_interrupted_start_left(self):
+        self.fleet.interrupt_at = "read the monitoring containers"
+        code, result = self.deploy("run")
+        self.assertEqual(code, 130, result)
+        self.assertTrue(self.fleet.monitoring_up)
+        self.assertEqual(run_record.read(self.run)["stages"]["monitoring"]["products"], {})
+        self.fleet.monitoring_exited = {"g1"}
+        code, result = self.deploy("down")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(
+            self.process(result, "monitoring"),
+            {
+                "name": "monitoring",
+                "host": "node-1",
+                "stopped": True,
+                "removed_unrecorded": ["p1", "r1"],
+                "removed_exited": ["g1"],
+            },
+        )
+        self.assertFalse(self.fleet.monitoring_up)
+
+    def test_down_leaves_a_monitoring_stack_started_by_hand_before_the_run_reached_it(self):
+        code, result = self.deploy("run", "--until", "load-balancer")
+        self.assertEqual(code, 0, result)
+        self.fleet.monitoring_up = True
+        self.fleet.monitoring_of = ("node-1", run_record.read(self.run)["run_id"])
+        code, result = self.deploy("down")
+        self.assertEqual(code, 0, result)
+        self.assertTrue(self.fleet.monitoring_up)
+        self.assertNotIn("monitoring", {p["name"] for p in result["data"]["processes"]})
+
+    def test_down_leaves_another_runs_containers_on_the_same_host(self):
+        self.deploy("run")
+        other = "f" * 32
+        theirs = {
+            f"node-1:narwhal-{other}-router": ("their-router", "start", 0),
+            f"node-1:narwhal-{other}-sidecar-1": ("their-sidecar", "start", 0),
+        }
+        self.fleet.units.update(theirs)
+        code, result = self.deploy("down")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(self.fleet.units, theirs)
+        # Their HAProxy runs under their run's name.
+        self.fleet.containers["load-balancer"] = ("their-haproxy", "start")
+        self.fleet.balancer_of = ("node-1", other)
+        code, result = self.deploy("down")
+        self.assertEqual(code, 0, result)
+        # A second `down` finds nothing left of this run.
+        for process in result["data"]["processes"]:
+            self.assertEqual(set(process), {"name", "host", "stopped"}, process)
+            self.assertFalse(process["stopped"], process)
+        self.assertEqual(self.fleet.units, theirs)
+        self.assertIn("load-balancer", self.fleet.containers)
+
+    def test_down_leaves_the_monitoring_stack_of_another_runs_deployment_directory(self):
+        # This run's monitoring start was interrupted, so nothing is recorded; the stack on
+        # the host runs from another run's deployment directory.
+        self.fleet.interrupt_at = "read the monitoring containers"
+        self.deploy("run")
+        self.fleet.monitoring_of = ("node-1", "f" * 32)
+        code, result = self.deploy("down")
+        self.assertEqual(code, 0, result)
+        self.assertTrue(self.fleet.monitoring_up)
+        self.assertNotIn("monitoring", {p["name"] for p in result["data"]["processes"]})
+
+    def test_the_search_matches_only_this_runs_containers(self):
+        # What `docker ps` may print for a host that several fleets and other projects share.
+        run_id, other = "1" * 32, "2" * 32
+        home = "/home/deploy/Narwhal-deploy"
+        listed = "\n".join(
+            [
+                f"run narwhal-{run_id}-router running c1",
+                f"run narwhal-{run_id}-sidecar-2 exited c2",
+                f"run narwhal-{run_id}-load-balancer restarting c3",
+                # The label is this run's and the name is not: nothing the run started.
+                f"run narwhal-{other}-router running c4",
+                "run web running c5",
+                f"run narwhal-{run_id}- running c6",
+                f"stack prometheus running c7 {home}/{run_id}/runs/observability",
+                f"stack grafana exited c8 {home}/{run_id}/runs/observability/",
+                f"stack prometheus running c9 {home}/{other}/runs/observability",
+                "stack web running c10 /srv/site",
+                "stack running c11",
+            ]
+        )
+        scripts = []
+
+        class Shell:
+            def run(self, host, stage, operation, script):
+                scripts.append(script)
+                return listed if "working_dir" in script else listed.split("\nstack")[0]
+
+        deployment = deploy.Deployment.__new__(deploy.Deployment)
+        host = hosts.Host("node-1", "NARWHAL_NODE_1_SSH", None, ("router",))
+        found = deployment.unrecorded(Shell(), host, run_id, stack=True)
+        self.assertEqual(
+            found,
+            [
+                ("run", "router", True, "c1"),
+                ("run", "sidecar-2", False, "c2"),
+                ("run", "load-balancer", True, "c3"),
+                ("stack", "prometheus", True, "c7"),
+                ("stack", "grafana", False, "c8"),
+            ],
+        )
+        self.assertEqual(
+            deployment.unrecorded(Shell(), host, run_id, stack=False),
+            [found[0], found[1], found[2]],
+        )
+        self.assertIn(f"--filter label=io.narwhal.run={run_id} ", scripts[0])
+        self.assertIn("--filter label=com.docker.compose.project.working_dir ", scripts[0])
+        self.assertNotIn("compose", scripts[1])
+
+    def test_down_stops_what_a_renamed_host_holds(self):
+        # The record names node-2, which the fleet file now calls worker-b.
+        self.deploy("run")
+        hosts = deploy.discovery.derive_hosts
+
+        def renamed(env):
+            return [
+                dataclasses.replace(host, id="worker-b") if host.id == "node-2" else host
+                for host in hosts(env)
+            ]
+
+        with patch.object(deploy.discovery, "derive_hosts", renamed):
+            code, result = self.deploy("down")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(self.fleet.units, {})
+        self.assertEqual(self.fleet.containers, {})
+        self.assertFalse(self.fleet.monitoring_up)
+        there = {p["name"]: p for p in result["data"]["processes"]}
+        self.assertTrue(all(process["stopped"] for process in there.values()), there)
+        self.assertEqual({p["host"] for p in there.values()} - {"node-1", "worker-b"}, set())
+        self.assertFalse(any("host_left" in p for p in result["data"]["processes"]))
+
+    def test_down_reports_a_replaced_container_under_its_hosts_new_name(self):
+        self.deploy("run")
+        standby = next(
+            unit
+            for unit in self.fleet.units
+            if unit.startswith("node-2:") and unit.endswith("-router")
+        )
+        del self.fleet.units[standby]
+        # The machine is worker-b now, and a later start replaced its router.
+        self.fleet.units[standby.replace("node-2:", "worker-b:")] = ("a-later-start", "start", 0)
+        hosts = deploy.discovery.derive_hosts
+
+        def renamed(env):
+            return [
+                dataclasses.replace(host, id="worker-b") if host.id == "node-2" else host
+                for host in hosts(env)
+            ]
+
+        with patch.object(deploy.discovery, "derive_hosts", renamed):
+            code, result = self.deploy("down")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(
+            self.process(result, "router", "worker-b"),
+            {
+                "name": "router",
+                "host": "worker-b",
+                "stopped": True,
+                "removed_unrecorded": ["a-later-start"],
+            },
+        )
+        self.assertFalse(any("host_left" in p for p in result["data"]["processes"]))
+        self.assertFalse(any(unit.endswith("-router") for unit in self.fleet.units))
+
+    def test_down_names_a_process_whose_host_left_the_fleet_and_stops_the_rest(self):
+        self.deploy("run")
+        standby = next(
+            unit
+            for unit in self.fleet.units
+            if unit.startswith("node-2:") and unit.endswith("-router")
+        )
+        del self.fleet.units[standby]
+        hosts = deploy.discovery.derive_hosts
+        with patch.object(
+            deploy.discovery,
+            "derive_hosts",
+            lambda env: [host for host in hosts(env) if host.id != "node-2"],
+        ):
+            code, result = self.deploy("down")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                again = fleet_files.main(["deploy", "down", "--run", str(self.run)])
+        self.assertEqual((code, again), (0, 0), result)
+        self.assertEqual(
+            self.process(result, "router", "node-2"),
+            {"name": "router", "host": "node-2", "stopped": False, "host_left": True},
+        )
+        self.assertTrue(self.process(result, "router")["stopped"])
+        self.assertTrue(self.process(result, "witness")["stopped"])
+        self.assertIn(
+            "router on node-2: not found on the fleet's hosts; the fleet file no longer names "
+            "node-2",
+            out.getvalue().splitlines(),
+        )
 
     def keyed_run(self, key: str) -> dict:
         os.environ["NARWHAL_ENGINE_KEY"] = key

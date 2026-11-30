@@ -216,6 +216,6 @@ Grafana and Prometheus keep their data across `down`, and the **Fleet** selector
 narwhal deploy down
 ```
 
-`down` stops the monitoring containers, HAProxy, the routers, the sidecars and the engine containers that the run started, each only while its recorded identity still matches. It keeps the monitoring volumes, the deployment directories on the hosts and the run directory, so a later `run` starts the fleet again from the stages that no longer hold.
+`down` stops the monitoring containers, HAProxy, the routers, the sidecars and the engine containers that the run started, including one whose start failed or was interrupted before the run recorded it. It keeps the monitoring volumes, the deployment directories on the hosts and the run directory, so a later `run` starts the fleet again from the stages that no longer hold.
 
 After a host reboot, a new release, or to find a process's logs, see [After a host reboot](../Deploy.md#after-a-host-reboot), [Deploying a new release](../Deploy.md#deploying-a-new-release) and [Where each process logs](../Deploy.md#where-each-process-logs).

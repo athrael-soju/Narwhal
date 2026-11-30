@@ -176,8 +176,13 @@ class Fleet:
         # IDs of every container a stage or `down` removed, in order.
         self.exited: dict[str, str] = {}
         self.removed: list[str] = []
-        # Each unit's current invocation: unit name -> (nonce, invocation, restarts).
+        # Each unit's current invocation: unit name -> (nonce, invocation, restarts); and
+        # the units whose container exited and was not removed.
         self.units: dict[str, tuple[str, str, int]] = {}
+        self.units_exited: set[str] = set()
+        # The host and run of the load balancer's container, and of the monitoring stack.
+        self.balancer_of: tuple[str, str] = ("", "")
+        self.monitoring_of: tuple[str, str] = ("", "")
         # Each router start in order: its host, and the other hosts whose router unit ran then.
         self.router_starts: list[tuple[str, tuple[str, ...]]] = []
         self.routes: dict[str, str] = {}
@@ -529,9 +534,11 @@ class Fleet:
             cid = uuid.uuid4().hex
             started = f"2026-01-01T00:00:{sum(self.calls.values()):04d}Z"
             self.containers["load-balancer"] = (cid, started)
+            self.balancer_of = (step.host.id, step.remote_dir.rsplit("/", 1)[-1])
             return f"{cid} {started}"
         elif stage == "monitoring":
             self.monitoring_up = True
+            self.monitoring_of = (step.host.id, step.remote_dir.rsplit("/", 1)[-1])
             self.monitoring_command = step.command
             return "prometheus ready at http://127.0.0.1:9090 (abc, prom/prometheus)"
         elif stage == "engine-probe":
@@ -1034,6 +1041,35 @@ class _SSH:
             return "\n".join(
                 str(cid not in fleet.monitoring_exited).lower() for cid in ("p1", "g1", "r1")
             )
+        if operation == "list the run's containers":
+            # As `docker ps` prints them: the containers that carry the run's label, then,
+            # when the script asks, every Compose container with its working directory.
+            label = re.search(r"label=io\.narwhal\.run=(\w+) ", script)
+            assert label is not None, script
+            run_id = label.group(1)
+            lines = [
+                f"run {name} {'exited' if unit in fleet.units_exited else 'running'} {held[0]}"
+                for unit, held in fleet.units.items()
+                for owner, name in [unit.split(":", 1)]
+                if owner == host.id and name.startswith(f"narwhal-{run_id}-")
+            ]
+            if "load-balancer" in fleet.containers and fleet.balancer_of == (host.id, run_id):
+                cid = fleet.containers["load-balancer"][0]
+                lines.append(f"run narwhal-{run_id}-load-balancer running {cid}")
+            if "com.docker.compose.project.working_dir" in script:
+                where, stack_run = fleet.monitoring_of
+                lines += [
+                    f"stack {service} {'exited' if cid in fleet.monitoring_exited else 'running'} "
+                    f"{cid} /home/deploy/Narwhal-deploy/{stack_run}/runs/observability"
+                    for cid, service in _STACK
+                    if fleet.monitoring_up and where == host.id
+                ]
+            return "\n".join(lines)
+        if operation == "remove the unrecorded monitoring containers":
+            fleet.removed += [cid for cid, _ in _STACK if cid in script]
+            fleet.monitoring_up = False
+            fleet.monitoring_exited = set()
+            return ""
         if operation == "remove the monitoring containers":
             removed = []
             if fleet.monitoring_up:
@@ -1057,6 +1093,8 @@ class _SSH:
         return self.fleet.run_directory / Path(*parts[3:-1])
 
 
+# The monitoring stack's containers, by ID, with their Compose services.
+_STACK = (("p1", "prometheus"), ("g1", "grafana"), ("r1", "renderer"))
 # Each router host's router origin in `environment`.
 _ROUTER_HOSTS = {"10.0.0.1:8000": "node-1", "10.0.0.2:8000": "node-2"}
 
@@ -1136,4 +1174,7 @@ class _Units(Supervisor[DockerContainer]):
         self.fleet.calls[f"stop {unit}"] += 1
 
     def discard(self, name: str) -> bool:
+        if name == "load-balancer" and self.fleet.balancer_of == (self.host, self.run_id):
+            return self.fleet.containers.pop("load-balancer", None) is not None
+        self.fleet.units_exited.discard(self.unit(name))
         return self.fleet.units.pop(self.unit(name), None) is not None
