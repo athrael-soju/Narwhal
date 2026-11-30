@@ -61,7 +61,7 @@ def _body(model: str, prompt: str, max_tokens: int, extra: dict[str, Any]) -> di
 
 
 def _piece(chunk: dict[str, Any]) -> tuple[str, bool]:
-    """A stream chunk's reply text, and whether it carries output of any kind."""
+    """Return a stream chunk's reply text and whether it carries output of any kind."""
     text, output = "", False
     choices = chunk.get("choices")
     for choice in choices if isinstance(choices, list) else []:
@@ -122,7 +122,7 @@ async def ask(
 
 
 def percentile(values: list[float], fraction: float) -> float | None:
-    """The nearest-rank percentile, None without values."""
+    """Return the nearest-rank percentile, or None without values."""
     if not values:
         return None
     ordered = sorted(values)
@@ -139,7 +139,7 @@ def _spread(values: list[float]) -> dict[str, float | None]:
 
 
 def _rows(journal: Path) -> list[dict]:
-    """The journal's last rows, newest first; a line still being written is skipped."""
+    """Return the journal's last rows, newest first, skipping a line still being written."""
     try:
         with journal.open("rb") as stream:
             stream.seek(0, 2)
@@ -159,7 +159,7 @@ def _rows(journal: Path) -> list[dict]:
 
 
 def _legs(journal: Path, request_id: str | None) -> dict[str, Any]:
-    """The engines that served a request, read from its journal row."""
+    """Return the engines that served a request, read from its journal row."""
     deadline = time.monotonic() + JOURNAL_WAIT_S
     while request_id is not None:
         for row in _rows(journal):

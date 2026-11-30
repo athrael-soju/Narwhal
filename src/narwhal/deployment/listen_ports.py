@@ -362,8 +362,11 @@ _CONTAINER_ID = re.compile(r"(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])")
 
 
 def parse_cgroups(text: str) -> dict[int, str]:
-    """The container each listed process runs in, by PID: the container's ID from the
-    process's control group, or nothing for a process of the host itself."""
+    """Return the container each listed process runs in, by PID.
+
+    The value is the container's ID from the process's control group. A process of the host
+    itself has none.
+    """
     found = {}
     for line in text.splitlines():
         pid, _, groups = line.partition(" ")
@@ -374,8 +377,10 @@ def parse_cgroups(text: str) -> dict[int, str]:
 
 
 def clashes(ports: Sequence[Port]) -> list[str]:
-    """The ports of one host that two of the fleet's own processes would both listen on.
-    Each process runs on the host's network, so the second to start could not bind."""
+    """Return the ports of one host that two of the fleet's own processes would both listen on.
+
+    Each process runs on the host's network, so the second to start could not bind.
+    """
     found = []
     for index, first in enumerate(ports):
         for second in ports[index + 1 :]:
@@ -397,14 +402,14 @@ def _ours(
     containers: Sequence[Mapping[str, Any]],
     owners: Mapping[int, str],
 ) -> bool:
-    """Whether the run's own container of `port.process`, whose recorded IDs are `mine`,
-    holds the port, so that it is free for the run that replaces it.
+    """Return whether the run's own container of `port.process` holds the port.
 
-    It does when a running container of `mine` publishes the port, or runs the process that
-    listens on it. It does not when every listener's process is known and none runs in such
-    a container: the fleet moved the port onto one another process holds. Where `ss` names
-    no process, as for a user who is not root, a running container of `mine` gets the
-    benefit of the doubt."""
+    `mine` holds the run's recorded container IDs. A running container of `mine` holds the port
+    when it publishes the port or runs the process that listens on it. It does not when every
+    listener's process is known and none runs in such a container: the fleet moved the port onto
+    one another process holds. Where `ss` names no process, as for a user who is not root, a
+    running container of `mine` gets the benefit of the doubt.
+    """
 
     def recorded(cid: str) -> bool:
         return any(cid.startswith(found) for found in mine if found)

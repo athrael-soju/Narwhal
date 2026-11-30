@@ -132,7 +132,7 @@ class ToolMetricsServerTests(unittest.TestCase):
 
 class ToolMetricsCliTests(unittest.TestCase):
     def serve_during(self, operation: str, scraped: list[str], url: str):
-        """An operation stand-in that scrapes the tool endpoint while it runs."""
+        """Return an operation stand-in that scrapes the tool endpoint while it runs."""
 
         async def stand_in(*args, **kwargs) -> int:
             self.assertEqual(kwargs["activity"].operation, operation)

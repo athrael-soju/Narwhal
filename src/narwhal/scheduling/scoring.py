@@ -271,13 +271,11 @@ class SplitScorer:
     ) -> tuple[tuple[int, float], ...]:
         """Return each decode engine count's largest slot wait over the remaining TTFT budget.
 
-        Decode legs waiting for a seat inside their engine, waiting decode requests and requests
-        in prefill before their decode leg is placed take the pool's slots in handoff order, as
-        decode admission projects them. A request past its TTFT
-        deadline at handoff adds nothing. The requests admission refused for their slot wait
-        follow them, each with its whole TTFT budget: those of the `refused_s` interval with the
-        most refusals within the last `refused_span_s` seconds. The measured handoff delay,
-        scaled to each count, is a floor over the TTFT target.
+        Decode legs waiting for a seat, waiting decode requests and requests in prefill take the
+        pool's slots in handoff order. A request past its TTFT deadline at handoff adds nothing.
+        The requests admission refused for their slot wait follow with their whole TTFT budget:
+        those of the `refused_s` interval with the most refusals within the last `refused_span_s`
+        seconds. The measured handoff delay, scaled to each count, floors the TTFT target.
         """
         current = len(self.monitor.pool(Role.DECODE))
         handoff = self.scheduler.handoff_s() * current / self.scheduler.slo.ttft_s

@@ -202,7 +202,7 @@ def calibration_lengths(context: int, shortfall: int = 0) -> list[int]:
 
 
 def fitting(lengths: Sequence[int], context: int) -> list[int]:
-    """The lengths below `context`, or half of it where none is."""
+    """Return the lengths below `context`, or half of it where none is."""
     return [length for length in lengths if length < context] or [max(1, context // 2)]
 
 

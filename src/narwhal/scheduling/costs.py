@@ -161,14 +161,11 @@ def decode_engine_prefill(
 ) -> bool:
     """Return whether decode-role `inst` takes `request`'s prefill leg inside its envelope.
 
-    The leg's prefill and the engine's resident prefill stall each resident decode stream. A
-    resident with `left` output tokens at the corrected profile interval `d` decodes for
-    `left * d` more seconds, which the profile's slowdown raises to
-    `left * d + slowdown * stall`. Every resident with output left must keep its whole-output
-    TPOT within `slo.tpot_s`, and `prefill_share` of the stall and the residents' mean
-    `left * d` must stay within the measured share. An unknown remaining output keeps the
-    engine out, and so does a leg whose prompt, with the engine's resident decode and prefill
-    tokens, would pass the profile's measured decode range.
+    Each resident decode stream stalls for the leg's prefill and the engine's resident prefill. A
+    resident with `left` output tokens at profile interval `d` takes `left * d + slowdown * stall`
+    more seconds, and must keep its whole-output TPOT within `slo.tpot_s`. `prefill_share` of the
+    stall and the residents' mean `left * d` must stay within the measured share. An unknown
+    remaining output or a prompt past the measured decode range keeps the engine out.
     """
     profile = profiles.get(inst.iid)
     if (

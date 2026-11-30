@@ -146,7 +146,10 @@ def serve_args(
     port: int,
     kv_events: dict | None,
 ) -> list[str]:
-    """A string layout item names a slot: common, kv_events, extra or a setting."""
+    """Return the serve arguments `layout` lists.
+
+    A string item names a slot: common, kv_events, extra or a setting.
+    """
     runtime = record["runtime"]
     slots = {
         "common": [

@@ -714,8 +714,10 @@ class Runner:
             present: dict[str, set[str] | None] = {}
 
             def left(entry: Mapping[str, Any]) -> bool:
-                """Whether the topology no longer has the entry's instance, as after a host
-                or a role moved: no stage runs for it again, so its record stays."""
+                """Return whether the topology no longer has the entry's instance.
+
+                A host or a role moved: no stage runs for it again, so its record stays.
+                """
                 scope = self.graph.stages[entry["stage"]].scope
                 if not entry["instance"]:
                     return False

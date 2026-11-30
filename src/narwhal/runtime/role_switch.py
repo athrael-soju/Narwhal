@@ -64,7 +64,7 @@ class RoleSwitcher(ABC):
         return None
 
     async def role(self, client: httpx.AsyncClient, base: str) -> Role | None:
-        """The role `base` serves now, or None when the engine does not report it."""
+        """Return the role `base` serves now, or None when the engine does not report it."""
         return None
 
 
@@ -174,7 +174,7 @@ async def current_roles(
     client: httpx.AsyncClient,
     launches: Mapping[str, Mapping[str, Any] | None],
 ) -> dict[str, tuple[Role, Mapping[str, Any] | None]]:
-    """The role each engine base in `launches` serves now; an unreadable role is left out."""
+    """Return the role each engine base in `launches` serves now, leaving out an unreadable one."""
     roles: dict[str, tuple[Role, Mapping[str, Any] | None]] = {}
     for base, launch in launches.items():
         try:

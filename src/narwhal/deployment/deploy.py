@@ -374,7 +374,7 @@ def planned_topology(
 def refused_images(
     env: Mapping[str, str], hosts: Sequence[Host], manifest: release_manifest.Manifest | None
 ) -> dict[str, str]:
-    """What the `images` stage refuses of the release's images on each host, by host ID."""
+    """Return, by host ID, what the `images` stage refuses of the release's images."""
     found: dict[str, str] = {}
     if manifest is None:
         return found
@@ -1831,7 +1831,8 @@ class Deployment:
         The fleet file moved the process there, so this attempt starts it on `owner` and its
         record names `owner` alone: nothing else would stop the one the earlier attempt left,
         which keeps its port and, for a witness, a second lease. A host the fleet no longer
-        names is out of reach; `down` reports what it recorded there."""
+        names is out of reach; `down` reports what it recorded there.
+        """
         hosts = {host.id: host for host in self.hosts()}
         for record in (context.previous or {}).get("processes", []):
             earlier = hosts.get(str(record.get("host", "")))
@@ -1844,8 +1845,11 @@ class Deployment:
     def _stop_recorded(
         self, context: StageContext, ssh: SSH, host: Host, record: Mapping[str, Any], why: str
     ) -> None:
-        """Stop the process `record` names on `host`: a supervised container by its identity
-        and its name, which carries the run ID, and HAProxy by its recorded container."""
+        """Stop the process `record` names on `host`.
+
+        A supervised container stops by its identity and its name, which carries the run ID.
+        HAProxy stops by its recorded container.
+        """
         name = str(record["name"])
         if "kind" in record:
             units = self.supervisor(ssh, host, context.stage, context.run_id)
@@ -1863,7 +1867,8 @@ class Deployment:
 
         A router's instance is its host, so a router role that moved leaves the earlier
         instance's record passed and its router running, still a member of the pair's lease.
-        No stage runs for that instance again, so the primary's start stops it first."""
+        No stage runs for that instance again, so the primary's start stops it first.
+        """
         from . import run_record
 
         routers = {

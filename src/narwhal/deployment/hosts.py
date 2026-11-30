@@ -438,8 +438,10 @@ class Interruption:
                 self._hit.add(token)
 
     def _interrupted(self, token: str) -> bool:
-        """Whether an interruption reached the command `token` names. A caller that hears of
-        one raises `CommandCancelled`, so this delivers it."""
+        """Return whether an interruption reached the command `token` names.
+
+        A caller that hears of one raises `CommandCancelled`, so this delivers it.
+        """
         with self._lock:
             if token in self._hit:
                 self._hit.discard(token)

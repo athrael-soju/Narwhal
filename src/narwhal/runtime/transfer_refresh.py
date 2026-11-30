@@ -48,8 +48,9 @@ async def _refresh(router: NarwhalRouter, iid: str, producers: list[str]) -> Non
 
 
 def refresh_consumers(router: NarwhalRouter) -> None:
-    """A producer that every live decode engine holds stale cannot hand off its KV, so the pass
-    holds the least loaded of them out of new placements until its work drains.
+    """Hold the least loaded stale producer out of new placements until its work drains.
+
+    A producer that every live decode engine holds stale cannot hand off its KV.
     """
     state = router.transfer_refresh
     if not router.role_switch.engine_held or state.tasks:

@@ -11,7 +11,7 @@ from .observability.tools import METRICS_URL_ENV, listen_address
 
 
 def _commit() -> str:
-    """The Git commit pip recorded for an install from a repository, as ` (abc12345)`."""
+    """Return the Git commit pip recorded for a repository install, as ` (abc12345)`."""
     try:
         recorded = metadata.distribution("narwhal-inference").read_text("direct_url.json")
         commit = json.loads(recorded or "{}").get("vcs_info", {}).get("commit_id")
@@ -46,8 +46,10 @@ def add_tool_metrics_argument(parser: argparse.ArgumentParser) -> None:
 
 
 def tool_metrics_url(parser: argparse.ArgumentParser, url: str | None) -> str | None:
-    """Return `--metrics-url`, else the environment's URL; exit with a usage error naming the
-    source when the URL is not an http://host:port origin."""
+    """Return `--metrics-url`, else the environment's URL.
+
+    Exit with a usage error naming the source when the URL is not an http://host:port origin.
+    """
     source = "--metrics-url"
     if url is None:
         url, source = os.environ.get(METRICS_URL_ENV) or None, METRICS_URL_ENV

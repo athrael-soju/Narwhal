@@ -415,11 +415,9 @@ def decode_check(
 
     `ttft_s` is the projected TTFT at prefill completion `ready_s`, `ready_s` by default.
     The request takes a free slot behind earlier handoffs, and `ttft_margin` widens the
-    budget for its wait. `post_seat_s` is the part of `ready_s` that runs only once the
-    request holds its slot, as its own prefill does with a concurrent KV connector. A request
-    that waits for a slot keeps `slot_headroom_s` of its budget free. Peak KV tokens over its
-    hold must fit the fleet, and some engine must meet the TPOT budget unless every idle
-    engine misses it.
+    budget for its wait. `post_seat_s` is the part of `ready_s` that runs once the request holds
+    its slot. A waiting request keeps `slot_headroom_s` of its budget free. Peak KV tokens over
+    its hold must fit the fleet, and some engine must meet the TPOT budget unless all miss it.
     """
     estimate = expected_output or (lambda r: r.wanted_len)
     occupancy = decode_occupancy(

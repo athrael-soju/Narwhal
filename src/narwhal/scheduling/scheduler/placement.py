@@ -353,8 +353,10 @@ class GlobalScheduler:
         return load / (engines or len(doing)) if doing else 0.0
 
     def decode_exclusion(self, request: Request, exclude: Collection[str] = ()) -> set[str]:
-        """A decode leg on its own producer reuses that engine's prefix cache and never pulls
-        the KV handoff, so the producer holds the blocks until its lease expires.
+        """Return the engines excluded from a decode leg, starting with its own producer.
+
+        A decode leg on its own producer reuses that engine's prefix cache and never pulls the
+        KV handoff, so the producer holds the blocks until its lease expires.
         """
         producer = request.prefill_instance
         if request.phase is not Phase.DECODE or producer is None:
