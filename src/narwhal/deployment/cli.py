@@ -9,6 +9,7 @@ import ipaddress
 import json
 import os
 import re
+import shlex
 import sys
 import uuid
 from collections.abc import Mapping, Sequence
@@ -26,7 +27,6 @@ from . import (
     discovery,
     fabric,
     feasibility,
-    fleet_convert,
     fleet_resource,
     fleet_spec,
     kubernetes_cli,
@@ -41,7 +41,7 @@ from . import (
 from . import deploy as stage_run
 from . import trial as capacity
 from .deploy_graph import DEPLOY_GRAPH
-from .hosts import SSH, Host, RemoteError, RemoteTimeout, SignalStop, load_hosts, write_private
+from .hosts import SSH, Host, RemoteError, RemoteTimeout, SignalStop, load_hosts
 from .kubernetes_graph import KUBERNETES_GRAPH
 from .launch_engine.evidence import CheckFailed
 from .role_env import read_environment
@@ -67,13 +67,14 @@ RUN_STAGES = DEPLOY_GRAPH.order()[: DEPLOY_GRAPH.order().index(stage_run.TRIAL_S
 TARGETS: dict[str, Any] = {"ssh": stage_run}
 
 DESCRIPTIONS = {
-    "init": "Inspect the SSH hosts read-only, and the model's config.json with --model, and "
-    "write a commented NarwhalFleet with every value they give and a CHANGE-ME placeholder for "
-    "each value they do not, ready for plan once each is set, with a generated router token, and "
-    "engine key with --engine-key, in a secrets file beside it. With --target local, write a "
-    "NarwhalFleet that names a dev template into the run directory and download the engine "
-    "build, model and tokenizer files the template pins. A Kubernetes fleet needs no init.",
-    "plan": "Check every deployment input and each host's systemd user manager, then print "
+    "init": "Pull the release's host image on each SSH host and inspect the host from it, "
+    "read the model's config.json and checkpoint digest there, or fetch a hf:// or s3:// model "
+    "once to learn its digest, and write a commented NarwhalFleet, ready for plan as written, "
+    "with a generated router token, and engine key with --engine-key, in a secrets file beside "
+    "it. With --target local, write a NarwhalFleet that names a dev template into the run "
+    "directory and download the engine build, model and tokenizer files the template pins. A "
+    "Kubernetes fleet needs no init.",
+    "plan": "Check every deployment input and each host's Docker daemon, then print "
     "each stage up to the monitoring stack, or the capacity trial with --trial, and whether run "
     "would run or skip it, and why.",
     "run": "Run the stages from host access to a ready router pair in the run directory, and "
@@ -100,19 +101,16 @@ DESCRIPTIONS = {
     "shell": "Open an interactive shell on a role's host, or with --run a shell in the host "
     "image in the run's deployment directory with the role environment loaded.",
     "tunnel": "Forward workstation loopback ports to a role's host until interrupted.",
-    "convert-env": "Print the fleet file an .env describes, with every variable in its field, "
-    "and write its secrets to a separate file, so a fleet moves off the .env without rerunning "
-    "a stage.",
 }
 # The subcommands that read the fleet file.
-FILE_ACTIONS = tuple(
-    name for name in DESCRIPTIONS if name not in ("init", "cache-groups", "convert-env")
-)
+FILE_ACTIONS = tuple(name for name in DESCRIPTIONS if name not in ("init", "cache-groups"))
 # The subcommands run alone after discover, which read the variables it derived.
 # The stage commands, which also run a fleet on this workstation with --target local, from the
 # fleet file init writes into the run directory.
 STAGE_ACTIONS = ("plan", "run", "status", "down")
 LOCAL_RUN = local_target.DEFAULT_RUN
+# The run directories of the fleets on SSH hosts and Kubernetes, by `metadata.name`.
+RUNS = Path(".narwhal/runs")
 LOCAL_FLEET = local_target.FLEET_FILE
 # The stage commands that, on Kubernetes, attach to the fleet the cluster already holds, which
 # Helm, kubectl or a GitOps tool may have applied, so they need no fleet file there.
@@ -173,7 +171,7 @@ def add_commands(commands: Any) -> None:
     actions = deploy.add_subparsers(dest="action", required=True)
     for name, description in DESCRIPTIONS.items():
         action = actions.add_parser(name, help=description, description=description)
-        if name not in ("shell", "tunnel", "convert-env"):
+        if name not in ("shell", "tunnel"):
             results.add_format(action)
         if name == "init":
             _init_options(action)
@@ -183,10 +181,16 @@ def add_commands(commands: Any) -> None:
             action.add_argument(
                 "--fleet",
                 type=Path,
-                required=name not in STAGE_ACTIONS,
+                required=name not in (*STAGE_ACTIONS, "tunnel"),
                 metavar="FILE",
                 help=f"the fleet file: a {fleet_resource.KIND} manifest in YAML, such as "
-                "init or convert-env writes"
+                "init writes"
+                + (
+                    f" ({deploy_init.FLEET_FILE} by default, except for status and down with "
+                    "--target kubernetes)"
+                    if name in (*STAGE_ACTIONS, "tunnel")
+                    else ""
+                )
                 + (
                     "; with --target kubernetes, optional, since the cluster holds the fleet"
                     if attaches
@@ -205,23 +209,6 @@ def add_commands(commands: Any) -> None:
                 help="with --target kubernetes and no --fleet, the namespace whose fleet to "
                 "follow (default: the one the run directory follows)",
             )
-        if name == "convert-env":
-            action.add_argument("env_file", type=Path, metavar="ENV", help="the .env to convert")
-            action.add_argument(
-                "--target",
-                choices=("ssh", "kubernetes"),
-                default="ssh",
-                help="the target whose fleet to write (default: %(default)s)",
-            )
-            action.add_argument(
-                "--secrets",
-                type=Path,
-                metavar="PATH",
-                help="write the .env's secrets to this new file at mode 0600, and name it in "
-                f"spec.ssh.secretsFile (default: name {fleet_convert.DEFAULT_SECRETS} and write "
-                "nothing)",
-            )
-            continue
         if name not in ("plan", "run", "status", "down"):
             action.add_argument(
                 "--config",
@@ -235,8 +222,9 @@ def add_commands(commands: Any) -> None:
             action.add_argument(
                 "--run",
                 type=Path,
-                help="run directory that holds the run record; run creates it (required, but "
-                f"{LOCAL_RUN} by default with --target local)",
+                help="run directory that holds the run record; run creates it (default: "
+                f"{RUNS}/ and the fleet's spec.ssh.monitoring.fleetName on SSH hosts or its "
+                f"metadata.namespace on Kubernetes, and {LOCAL_RUN} with --target local)",
             )
             action.add_argument(
                 "--target",
@@ -275,7 +263,7 @@ def add_commands(commands: Any) -> None:
                     metavar="PATH",
                     help="the model directory, or its config.json, on the workstation: estimate "
                     "from it whether the first-token budget can fit slo.ttft_s before any GPU "
-                    "work",
+                    "work (default: on SSH hosts, the config.json engine 1's host holds)",
                 )
             if name in ("plan", "run"):
                 release = action.add_mutually_exclusive_group()
@@ -391,6 +379,12 @@ def add_commands(commands: Any) -> None:
         if name == "tunnel":
             action.add_argument("--role", default="router", help="role whose host to forward to")
             action.add_argument(
+                "--run",
+                type=Path,
+                help="without --hosts, the run directory whose record names the role's host "
+                f"(default: {RUNS}/ and the fleet's spec.ssh.monitoring.fleetName)",
+            )
+            action.add_argument(
                 "--forward",
                 type=forward_ports,
                 action="append",
@@ -410,15 +404,44 @@ def _init_options(action: argparse.ArgumentParser) -> None:
     action.add_argument(
         "--target",
         choices=("ssh", "local"),
-        required=True,
-        help="where the fleet runs: SSH hosts, which init inspects read-only, or this "
-        "workstation. A Kubernetes fleet needs no init",
+        default="ssh",
+        help="where the fleet runs: SSH hosts, which init inspects from the release's host "
+        "image, or this workstation. A Kubernetes fleet needs no init (default: %(default)s)",
     )
     action.add_argument(
         "--out",
         type=Path,
-        help="the NarwhalFleet file to write; init also writes FILE's -secrets file beside it, "
-        "and refuses to overwrite either (required with --target ssh)",
+        help="with --target ssh, the NarwhalFleet file to write; init also writes FILE's "
+        "-secrets file beside it, and refuses to overwrite either (default: "
+        f"{deploy_init.FLEET_FILE})",
+    )
+    release = action.add_mutually_exclusive_group()
+    release.add_argument(
+        "--release",
+        metavar="VERSION",
+        help="with --target ssh, the Narwhal release whose manifest to read from its GitHub "
+        "release over HTTPS; it must be this Narwhal's (default: this Narwhal's version)",
+    )
+    release.add_argument(
+        "--release-manifest",
+        type=Path,
+        metavar="FILE",
+        help=f"with --target ssh, read the release manifest from FILE, a "
+        f"{release_manifest.FILE_NAME} copied for an air-gapped or pre-release deploy",
+    )
+    action.add_argument(
+        "--name",
+        default=deploy_init.FLEET_NAME,
+        help="with --target ssh, the fleet's name, written as spec.ssh.monitoring.fleetName: "
+        "the fleet label of its series and the name of its run directory (default: "
+        "%(default)s)",
+    )
+    action.add_argument(
+        "--model-token-env",
+        metavar="NAME",
+        help="with --target ssh and a private hf:// or s3:// source, the variable on this "
+        "workstation that holds the source's token, which init fetches with and writes to the "
+        "secrets file as modelToken",
     )
     action.add_argument(
         "--run",
@@ -475,10 +498,11 @@ def _init_options(action: argparse.ArgumentParser) -> None:
     action.add_argument(
         "--model",
         metavar="PATH",
-        help="the model directory, or its config.json, on the workstation or on the engine "
-        "hosts; init reads the context length from it and names the served model after the "
-        "directory. With --target local, the GGUF file or checkpoint directory "
-        "matching the template's checksums, written as spec.local.model",
+        help="with --target ssh, the checkpoint directory every engine host holds, at one "
+        "absolute path, or the hf://OWNER/NAME or s3://BUCKET/PREFIX source to fetch; init "
+        "reads config.json and the tree digest from it and names the served model after it. "
+        "With --target local, the GGUF file or checkpoint directory matching the template's "
+        "checksums, written as spec.local.model",
     )
     action.add_argument(
         "--engine-key",
@@ -513,19 +537,21 @@ def _init(args: argparse.Namespace, env: dict[str, str]) -> int:
             [f"--{option.replace('_', '-')} applies to --target local only" for option in local]
         )
         return 2
-    if args.out is None:
-        _invalid(["--out: name the NarwhalFleet file to write"])
-        return 2
     refused = []
     if not args.hosts:
         refused.append("--hosts: name each engine host's SSH destination")
     if not args.known_hosts:
         refused.append("--known-hosts: name the known-hosts file that holds each host's key")
+    if not args.model:
+        refused.append(
+            "--model: name the checkpoint directory every engine host holds, or the hf:// or "
+            "s3:// source to fetch"
+        )
     if refused:
         _invalid(refused)
         return 2
     written = deploy_init.ssh_init(
-        args.out,
+        args.out or Path(deploy_init.FLEET_FILE),
         args.hosts,
         args.model,
         known_hosts=args.known_hosts,
@@ -533,6 +559,10 @@ def _init(args: argparse.Namespace, env: dict[str, str]) -> int:
         engine_key=args.engine_key,
         backend=args.backend or "",
         transport=args.transport,
+        release=args.release,
+        release_file=args.release_manifest,
+        model_token_env=args.model_token_env,
+        name=args.name,
     )
     results.add_artifact("fleet", written.out)
     results.add_artifact("secrets", written.secrets)
@@ -541,12 +571,7 @@ def _init(args: argparse.Namespace, env: dict[str, str]) -> int:
         print(note)
     print(f"Wrote {written.out}:")
     for value in written.values:
-        if not value.placeholder:
-            print(f"  {value.name}: {json.dumps(value.value)}, from {value.source}")
-    todo = [value for value in written.values if value.placeholder]
-    print(f"Set these {len(todo)} {deploy_init.PLACEHOLDER} placeholders; plan refuses each:")
-    for value in todo:
-        print(f"  {value.name}: {value.source}")
+        print(f"  {value.name}: {json.dumps(value.value)}, from {value.source}")
     print(f"Wrote the secrets {', '.join(written.secret_names)} to {written.secrets}, at mode 0600")
     print("Then:")
     for step in written.next_steps:
@@ -809,19 +834,58 @@ class _Estimated:
     code: int | None = None
 
 
-def _estimate(
-    args: argparse.Namespace, env: Mapping[str, str], name: Any = lambda n: n
-) -> _Estimated:
-    """Estimate the first-token budget from `--model` and the checked variables `env`; report a
-    budget that cannot fit as a failed gate and a close one as a warning."""
-    if args.model is None:
-        return _Estimated(
-            None, ["no first-token budget estimate: give --model with the model's config.json"]
+def _workstation_config(argument: str) -> dict[str, Any]:
+    """The model configuration `--model` names on this workstation: a directory's config.json,
+    or the file itself."""
+    path = Path(argument)
+    config_path = path if path.suffix == ".json" else path / "config.json"
+    try:
+        config = json.loads(config_path.read_text())
+    except FileNotFoundError:
+        raise ValueError(f"--model {argument}: no config.json there") from None
+    except (OSError, ValueError) as error:
+        raise ValueError(f"--model {argument}: {config_path} is not JSON: {error}") from None
+    if not isinstance(config, dict):
+        raise ValueError(f"--model {argument}: {config_path} holds no model configuration")
+    return config
+
+
+def _host_config(env: Mapping[str, str], hosts: Sequence[Host]) -> tuple[dict | None, str]:
+    """The model configuration engine 1's host holds in its model directory, read over SSH,
+    or None and why not."""
+    directory = discovery.value(env, 1, "MODEL_DIR")
+    host = next((h for h in hosts if any(r.startswith("engine-") for r in h.roles)), None)
+    if not directory or host is None:
+        return None, "no first-token budget estimate: the fleet names no engine host's model"
+    path = f"{directory.rstrip('/')}/config.json"
+    try:
+        text = SSH(env, _access_logs()).run(
+            host, "access", "read the model's config.json", f"cat -- {shlex.quote(path)}"
         )
-    model = deploy_init.Model.read(args.model)
-    if model.config is None:
-        raise ValueError(f"--model {args.model}: no config.json there")
-    shape = feasibility.ModelShape.of(model.config)
+        config = json.loads(text)
+    except (RemoteError, ValueError):
+        return None, (
+            f"no first-token budget estimate: {host.id} holds no {path} yet, which the model "
+            "stage stages; give --model with a copy of config.json to estimate now"
+        )
+    if not isinstance(config, dict):
+        return None, f"no first-token budget estimate: {path} on {host.id} holds no model"
+    return config, ""
+
+
+def _estimate(
+    args: argparse.Namespace,
+    env: Mapping[str, str],
+    config: Mapping[str, Any] | None,
+    missing: str,
+    name: Any = lambda n: n,
+) -> _Estimated:
+    """Estimate the first-token budget from the model's configuration and the checked
+    variables `env`; report a budget that cannot fit as a failed gate and a close one as a
+    warning. Without a configuration, `missing` says why."""
+    if config is None:
+        return _Estimated(None, [missing])
+    shape = feasibility.ModelShape.of(dict(config))
     found = feasibility.estimate(shape, feasibility.settings(env), name)
     if found.verdict == "exceeds":
         results.record_error("gate_failed", found.message, stage="plan", context=found.data())
@@ -840,20 +904,38 @@ def _plan(args: argparse.Namespace, env: dict[str, str]) -> int:
     inputs = _inputs(args, env)
     if inputs is None:
         return 2
-    # Before any host: the estimate needs only the inputs and the model's configuration.
-    estimated = _estimate(args, env, lambda n: _ESTIMATE_FIELDS.get(n, n))
-    if estimated.code is not None:
-        return estimated.code
+    config: Mapping[str, Any] | None = None
+    missing = "no first-token budget estimate: give --model with the model's config.json"
+    estimated: _Estimated | None = None
+    if args.model is not None:
+        # A copy on the workstation is judged before any host is reached.
+        estimated = _estimate(
+            args,
+            env,
+            _workstation_config(args.model),
+            missing,
+            lambda n: _ESTIMATE_FIELDS.get(n, n),
+        )
+        if estimated.code is not None:
+            return estimated.code
     problems = {}
     # Each SSH host runs its supervised processes as Docker containers; on a cluster, access
-    # checks the cluster when `run` starts.
+    # checks the cluster when `run` starts. Without --model, engine 1's host gives the model's
+    # configuration.
     if args.target == "ssh":
         ssh = SSH(env, _access_logs())
-        for host in discovery.derive_hosts(env):
+        hosts = discovery.derive_hosts(env)
+        for host in hosts:
             runner = remote.SSHRunner(ssh, host, "access")
             found = supervision.check_docker_host(runner)
             if found:
                 problems[host.id] = found
+        if estimated is None:
+            config, missing = _host_config(env, hosts)
+    if estimated is None:
+        estimated = _estimate(args, env, config, missing, lambda n: _ESTIMATE_FIELDS.get(n, n))
+        if estimated.code is not None:
+            return estimated.code
     directory = args.run.resolve()
     deployment = _deployment(args, env, dry=True)
     result = deployment.runner().plan(inputs, until=_until(args), reuse_from=_reuse_from(args))
@@ -1174,6 +1256,9 @@ def _local_init(args: argparse.Namespace, directory: Path) -> int:
             "engine_key",
             "backend",
             "transport",
+            "release",
+            "release_manifest",
+            "model_token_env",
         )
         if getattr(args, option)
     ]
@@ -1404,7 +1489,9 @@ def _cluster_plan(args: argparse.Namespace, env: dict[str, str]) -> int:
         return 2
     # Before the cluster: the variables the controller would read from the fleet.
     fleet_env = kubernetes_cli.fleet_env(built.fleet, env, kubernetes_cli.permissive([built.fleet]))
-    estimated = _estimate(args, fleet_env, lambda n: _ESTIMATE_FIELDS.get(n, n))
+    config = _workstation_config(args.model) if args.model is not None else None
+    missing = "no first-token budget estimate: give --model with the model's config.json"
+    estimated = _estimate(args, fleet_env, config, missing, lambda n: _ESTIMATE_FIELDS.get(n, n))
     if estimated.code is not None:
         return estimated.code
     directory = args.run.resolve()
@@ -1885,8 +1972,16 @@ def _check_options(args: argparse.Namespace) -> None:
                 name = option.replace("_", "-")
                 raise ValueError(f"--{name} does not apply to --target local")
         return
+    if args.fleet is None and (args.target == "ssh" or args.action in ("plan", "run")):
+        args.fleet = Path(deploy_init.FLEET_FILE)
+        if not args.fleet.exists():
+            where = "on SSH hosts, " if args.target == "ssh" else ""
+            raise ValueError(
+                f"--fleet: {where}{args.action} reads the fleet from {args.fleet}, which does "
+                "not exist; write it with narwhal deploy init, or name the fleet file"
+            )
     if args.run is None:
-        raise ValueError("--run: name the run directory that holds the run record")
+        args.run = _default_run(args)
     if getattr(args, "alongside", False):
         raise ValueError("--alongside starts a fleet beside another; use it with --target local")
     if args.action in ("plan", "run"):
@@ -1898,6 +1993,31 @@ def _check_options(args: argparse.Namespace) -> None:
                     f"--{option} follows a Kubernetes cluster's {fleet_resource.KIND}; use it "
                     "with --target kubernetes"
                 )
+
+
+def _default_run(args: argparse.Namespace) -> Path:
+    """`RUNS/<name>`, the run directory by default: on SSH hosts the fleet's
+    `spec.ssh.monitoring.fleetName`, on Kubernetes its namespace."""
+    if args.fleet is None:
+        raise ValueError("--run: name the run directory that holds the run record")
+    try:
+        document = fleet_spec.read_document(args.fleet)
+    except FileNotFoundError:
+        raise ValueError(
+            f"--fleet {args.fleet}: no such file; write it with narwhal deploy init, or name "
+            "the fleet file"
+        ) from None
+    except (OSError, ValueError):
+        # The fleet's own check names what is wrong with it.
+        return RUNS / deploy_init.FLEET_NAME
+    if getattr(args, "target", "ssh") == "kubernetes":
+        name = (document.get("metadata") or {}).get("namespace")
+    else:
+        spec = document.get("spec") or {}
+        name = ((spec.get("ssh") or {}).get("monitoring") or {}).get("fleetName")
+    if isinstance(name, str) and deploy_init.FLEET_LABEL.fullmatch(name):
+        return RUNS / name
+    return RUNS / deploy_init.FLEET_NAME
 
 
 def _followed_namespace(run: Path) -> str | None:
@@ -1941,7 +2061,12 @@ def _environment(args: argparse.Namespace, environ: Mapping[str, str]) -> dict[s
             return None
         env[kubernetes_target.NAMESPACE] = namespace
         return env
-    if args.action in FILE_ACTIONS:
+    if args.action == "tunnel" and args.fleet is None and Path(deploy_init.FLEET_FILE).is_file():
+        # Without a fleet file, tunnel reads discover's files in --config instead.
+        args.fleet = Path(deploy_init.FLEET_FILE)
+    # Without a fleet file, tunnel reads only the inventory and SSH trust discover wrote in
+    # --config.
+    if args.action in FILE_ACTIONS and not (args.action == "tunnel" and args.fleet is None):
         if args.fleet is None:
             _invalid([f"--fleet: name the fleet file, a {fleet_resource.KIND} in YAML"])
             return None
@@ -1973,7 +2098,7 @@ def _environment(args: argparse.Namespace, environ: Mapping[str, str]) -> dict[s
             ]
         )
         return None
-    if args.action not in (*STAGE_COMMANDS, "convert-env", "init"):
+    if args.action not in (*STAGE_COMMANDS, "init"):
         env.update(fleet_spec.generated(args.config))
         derived = args.config / "deployment.env"
         if args.action in DERIVED_ACTIONS and derived.is_file():
@@ -1981,38 +2106,7 @@ def _environment(args: argparse.Namespace, environ: Mapping[str, str]) -> dict[s
     return env
 
 
-def _convert(args: argparse.Namespace) -> int:
-    """`convert-env`: the fleet file on stdout, the notes on stderr."""
-    secrets_file = str(args.secrets) if args.secrets else None
-    try:
-        env = fleet_spec.parse_env(args.env_file.read_text(), str(args.env_file))
-        converted = fleet_convert.convert(env, target=args.target, secrets_file=secrets_file)
-    except stage_run.InputError as error:
-        for problem in error.problems:
-            print(f"narwhal: deploy convert-env: {problem}", file=sys.stderr)
-        return 2
-    except (OSError, UnicodeDecodeError, ValueError) as error:
-        print(f"narwhal: deploy convert-env: {error}", file=sys.stderr)
-        return 2
-    notes = list(converted.notes)
-    if converted.secrets and args.secrets:
-        write_private(args.secrets, fleet_convert.dump(converted.secrets).encode())
-        notes.append(f"wrote the secrets to {args.secrets} at mode 0600")
-    elif converted.secrets:
-        named = ", ".join(converted.secrets)
-        notes.append(
-            f"the .env holds secrets ({named}); write them to "
-            f"{fleet_convert.DEFAULT_SECRETS} at mode 0600, or run again with --secrets PATH"
-        )
-    sys.stdout.write(fleet_convert.dump(converted.fleet))
-    for note in notes:
-        print(f"narwhal: deploy convert-env: note: {note}", file=sys.stderr)
-    return 0
-
-
 def _dispatch(args: argparse.Namespace, environ: Mapping[str, str]) -> int:
-    if args.action == "convert-env":
-        return _convert(args)
     if args.action in STAGE_COMMANDS:
         try:
             _check_options(args)
@@ -2047,6 +2141,14 @@ def _dispatch(args: argparse.Namespace, environ: Mapping[str, str]) -> int:
         return _discover(args, env)
     if args.action == "cache-groups":
         return _cache_groups(args, env)
+    if args.action == "tunnel" and args.hosts is None and args.fleet is not None:
+        # A run's record names each role's host, as its discover found them; without one,
+        # the inventory in --config does.
+        run = args.run or _default_run(args)
+        if (run / run_record.RECORD).is_file():
+            args.run = run
+            _, hosts = _recorded(args, env)
+            return _tunnel(args, hosts, env)
     hosts = _hosts(args, env)
     if args.action == "access":
         return _access(hosts, env)

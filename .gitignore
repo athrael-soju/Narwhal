@@ -53,4 +53,8 @@ local/bin/
 # Run artifacts
 profiles/
 runs/
+# narwhal deploy's default run directories and the fleet files init writes by default.
+.narwhal/
+narwhal-fleet.yaml
+narwhal-fleet-secrets.yaml
 local/

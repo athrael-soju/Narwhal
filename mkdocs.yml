@@ -78,8 +78,7 @@ nav:
       - Overview: Deploy.md
       - Getting started:
           - Overview and SSH hosts: deploy/Getting-Started.md
-          - One SSH host: deploy/getting-started/SSH-One-Host.md
-          - Two or more SSH hosts: deploy/getting-started/SSH-Two-Hosts.md
+          - SSH hosts: deploy/getting-started/SSH.md
           - One Kubernetes node: deploy/getting-started/Kubernetes-One-Node.md
           - Two or more Kubernetes nodes: deploy/getting-started/Kubernetes-Two-Nodes.md
       - Command reference: cli/Deploy.md

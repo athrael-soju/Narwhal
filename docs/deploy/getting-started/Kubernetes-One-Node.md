@@ -15,7 +15,7 @@ python -m pip install 'narwhal-inference==<version>'
 
 ## Writing the fleet
 
-A Kubernetes fleet needs no `init`. Start from the reference layout [`deploy/layouts/kubernetes-one-node`](https://github.com/athrael-soju/Narwhal/tree/main/deploy/layouts/kubernetes-one-node): its `fleet.yaml` holds only the inputs the controller cannot default or derive, each `CHANGE-ME` under a `Set:` comment. Copy the fleet to `config/helm/fleet.yaml`:
+A Kubernetes fleet needs no `init`. Start from the reference layout [`deploy/layouts/kubernetes-one-node`](https://github.com/athrael-soju/Narwhal/tree/main/deploy/layouts/kubernetes-one-node): its `fleet.yaml` holds only the inputs the controller cannot default or derive, each with an example value under a `Set:` comment. Copy the fleet to `config/helm/fleet.yaml`:
 
 ```bash
 mkdir -p config/helm
@@ -37,17 +37,16 @@ narwhal: deploy plan: warning: the first-token budget may not fit slo.ttft_s 2.0
 
 With two GPUs for each engine, on a node with four, the same model fits: `plan` estimated 1.810 s and preflight measured 1.554 s. To serve a longer context over TCP, set the `spec.engines.launch` entry `NARWHAL_CONTEXT_LENGTH` and the longest of `spec.calibration.inputTokens` together, and run `plan --model` before you apply the fleet.
 
-## Setting the placeholders
+## Setting the values
 
-Each value the controller cannot default holds `CHANGE-ME`, with a `Set:` comment above it:
+Set each value under a `Set:` comment to your cluster's:
 
 - `metadata.namespace`: the namespace the fleet runs in, `narwhal` below.
-- `engines.image`: the engine image by registry digest. HAProxy and the fabric Jobs run the images the released chart names, unless `images.haproxy` or `images.host` names another.
 - `engines.model.name`: the served model name.
 - `engines.resources.gpu`: the extended resource the node's GPU device plugin offers, such as `nvidia.com/gpu`.
 - To have the `model` stage fetch the checkpoint into the claim instead of staging it by hand, add `engines.model.fetch` with its `source`, `hf://<owner>/<name>` or `s3://<bucket>/<prefix>`, and for a `hf://` source the full commit hash in `revision`. A fetched model also needs `engines.model.treeSha256`, which the `model` stage checks the fetched tree against. A private or gated source also needs `engines.model.fetch.tokenSecret`, a Secret that holds its token, as [Fetching the checkpoint into the model volume](../Kubernetes.md#fetching-the-checkpoint-into-the-model-volume) describes, and the claim must be writable by the controller's user, `controller.runAsUser`.
 - `engines.modelVolume.persistentVolumeClaim.claimName`: the claim that serves the checkpoint. To serve it from a directory on the node instead, replace `persistentVolumeClaim` with `hostPath`, and set the narwhal chart's `modelVolumeSources: [hostPath]` and `modelHostPathPrefixes` to a list with a directory that holds it, such as `[/models]`. An `nfs` volume takes `modelNfsServers` and `modelNfsPathPrefixes`, and a `csi` volume `modelCsiDrivers`, the same way, as the [chart's README](https://github.com/athrael-soju/Narwhal/tree/main/deploy/helm/narwhal) describes.
-- `slo.ttftS` and `slo.tpotS`: the SLO targets, as [Setting production SLOs](../../measure/02-Targets-and-Freeze.md#setting-production-slos) describes.
+The engines run the release's tested engine image for the backend, and HAProxy and the fabric Jobs the images the released chart names, unless `engines.image`, `images.haproxy` or `images.host` names another. `fleet-limits` derives the SLO targets from the measured fleet, as [Deriving the targets](../06-Profile-and-Preflight.md#deriving-the-targets) describes. Set `slo.ttftS` and `slo.tpotS` before a load test or production traffic, as [Setting production SLOs](../../measure/02-Targets-and-Freeze.md#setting-production-slos) describes.
 
 On a node whose default container runtime exposes no GPUs, also set `engines.resources.runtimeClassName` to the GPU RuntimeClass.
 
@@ -77,7 +76,7 @@ narwhal deploy plan --target kubernetes --run runs/deploy/first-deploy --fleet c
   --model models/<model>
 ```
 
-`plan` names each field that still holds `CHANGE-ME`, then each field the controller would refuse, and exits 2. Give `--model` a local copy of the model's `config.json`, or a directory that holds it. `plan` then estimates from the model's configuration whether the first-token budget can fit `slo.ttftS`, and exits 1 naming the longest calibration length that would when it cannot, as [Estimating the budget before the run](../06-Profile-and-Preflight.md#estimating-the-budget-before-the-run) describes. Otherwise it dry-runs the apply on the API server and prints each stage and why it would run. It needs a kubeconfig that may apply the fleet, such as the workstation identity of [`narwhal deploy`](../../cli/Deploy.md#on-a-kubernetes-cluster).
+`plan` names each field the controller would refuse, and exits 2. Give `--model` a local copy of the model's `config.json`, or a directory that holds it. `plan` then estimates from the model's configuration whether the first-token budget can fit `slo.ttftS`, and exits 1 naming the longest calibration length that would when it cannot, as [Estimating the budget before the run](../06-Profile-and-Preflight.md#estimating-the-budget-before-the-run) describes. Otherwise it dry-runs the apply on the API server and prints each stage and why it would run. It needs a kubeconfig that may apply the fleet, such as the workstation identity of [`narwhal deploy`](../../cli/Deploy.md#on-a-kubernetes-cluster).
 
 ## Applying and following the fleet
 

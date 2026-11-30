@@ -19,7 +19,7 @@ python -m pip install 'narwhal-inference==<version>'
 
 This page assumes a fresh namespace: after [One Kubernetes node](Kubernetes-One-Node.md), delete that fleet and its namespace first, as [Stopping and deleting the fleet](Kubernetes-One-Node.md#stopping-and-deleting-the-fleet) shows, and give the later commands another `--run`, such as `runs/deploy/two-nodes`, since the run directory holds the first fleet's record.
 
-A Kubernetes fleet needs no `init`. Start from the reference layout [`deploy/layouts/kubernetes-two-nodes`](https://github.com/athrael-soju/Narwhal/tree/main/deploy/layouts/kubernetes-two-nodes): its `fleet.yaml` holds only the inputs the controller cannot default or derive, each `CHANGE-ME` under a `Set:` comment. Copy the fleet to `config/helm/fleet.yaml`:
+A Kubernetes fleet needs no `init`. Start from the reference layout [`deploy/layouts/kubernetes-two-nodes`](https://github.com/athrael-soju/Narwhal/tree/main/deploy/layouts/kubernetes-two-nodes): its `fleet.yaml` holds only the inputs the controller cannot default or derive, each with an example value under a `Set:` comment. Copy the fleet to `config/helm/fleet.yaml`:
 
 ```bash
 mkdir -p config/helm
@@ -45,18 +45,18 @@ Preflight measured 1.682 s on that fleet. With the context at 8,192 tokens and c
 
 Place the engines yourself with `spec.engines.nodes`, one entry naming each node, which overrides the derived layout. Each engine then takes an equal share of its node's GPUs, all of them here; a `NARWHAL_NODE_<n>_GPU_IDS` entry in `spec.engines.launch` sets fewer. The fleet then stops serving when either node is lost, and `plan` notes it.
 
-## Setting the placeholders
+## Setting the values
 
-Each value the controller cannot default holds `CHANGE-ME`, with a `Set:` comment above it. The fabric interface, HCA port, GID index and RoCE mode are no placeholders: `discover` derives them, and a wrong one is overridden with `engines.nodes[].fabricInterface` and `rdma`, or the `NARWHAL_NODE_<n>_TRANSFER_NET_DEVICES` and `NARWHAL_NODE_<n>_TRANSFER_DEVICES` entries of `engines.launch`, as [Fabric qualification inputs](../../configuration/04-Deployment-Inputs.md#fabric-qualification-inputs) shows how to read from sysfs on the node:
+Set each value under a `Set:` comment to your cluster's. The fabric interface, HCA port, GID index and RoCE mode are not among them: `discover` derives them, and a wrong one is overridden with `engines.nodes[].fabricInterface` and `rdma`, or the `NARWHAL_NODE_<n>_TRANSFER_NET_DEVICES` and `NARWHAL_NODE_<n>_TRANSFER_DEVICES` entries of `engines.launch`, as [Fabric qualification inputs](../../configuration/04-Deployment-Inputs.md#fabric-qualification-inputs) shows how to read from sysfs on the node:
 
 - `metadata.namespace`: the namespace the fleet runs in, `narwhal` below.
-- `engines.image`: the engine image by registry digest. HAProxy and the fabric Jobs run the images the released chart names, unless `images.haproxy` or `images.host` names another.
 - `engines.model.name`: the served model name.
 - `engines.resources.gpu`: the extended resource the nodes' GPU device plugin offers, such as `nvidia.com/gpu`.
-- To have the `model` stage fetch the checkpoint, add `engines.model.fetch` and `engines.model.treeSha256`, as [One Kubernetes node](Kubernetes-One-Node.md#setting-the-placeholders) describes. A private or gated source also needs `engines.model.fetch.tokenSecret`, a Secret that holds its token, as [Fetching the checkpoint into the model volume](../Kubernetes.md#fetching-the-checkpoint-into-the-model-volume) describes, and the claim must be writable by the controller's user, `controller.runAsUser`.
+- To have the `model` stage fetch the checkpoint, add `engines.model.fetch` and `engines.model.treeSha256`, as [One Kubernetes node](Kubernetes-One-Node.md#setting-the-values) describes. A private or gated source also needs `engines.model.fetch.tokenSecret`, a Secret that holds its token, as [Fetching the checkpoint into the model volume](../Kubernetes.md#fetching-the-checkpoint-into-the-model-volume) describes, and the claim must be writable by the controller's user, `controller.runAsUser`.
 - `engines.modelVolume.persistentVolumeClaim.claimName`: the claim that serves the checkpoint.
 - `engines.resources.rdma`: the RDMA resource every node offers, which must hold only the HCA the engines send KV through.
-- `slo.ttftS` and `slo.tpotS`: the SLO targets, as [Setting production SLOs](../../measure/02-Targets-and-Freeze.md#setting-production-slos) describes.
+
+The engines run the release's tested engine image for the backend, `fleet-limits` derives the SLO targets, and the other defaults are those of [One Kubernetes node](Kubernetes-One-Node.md#setting-the-values).
 
 On nodes whose default container runtime exposes no GPUs, also set `engines.resources.runtimeClassName` to the GPU RuntimeClass.
 
@@ -86,7 +86,7 @@ narwhal deploy plan --target kubernetes --run runs/deploy/first-deploy --fleet c
   --model models/<model>
 ```
 
-`plan` names each field that still holds `CHANGE-ME`, then each field the controller would refuse, and exits 2. It then estimates from the model's configuration whether the first-token budget can fit `slo.ttftS`, and exits 1 when it cannot, as [Estimating the budget before the run](../06-Profile-and-Preflight.md#estimating-the-budget-before-the-run) describes. Otherwise it dry-runs the apply on the API server, prints each stage and why it would run, and prints a note for each node whose loss would leave fewer than two engines.
+`plan` names each field the controller would refuse, and exits 2. It then estimates from the model's configuration whether the first-token budget can fit `slo.ttftS`, and exits 1 when it cannot, as [Estimating the budget before the run](../06-Profile-and-Preflight.md#estimating-the-budget-before-the-run) describes. Otherwise it dry-runs the apply on the API server, prints each stage and why it would run, and prints a note for each node whose loss would leave fewer than two engines.
 
 ## Applying and following the fleet
 

@@ -14,11 +14,20 @@ import time
 import unittest
 import uuid
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import yaml
 
-from narwhal.deployment import deploy, discovery, hosts, remote, run_record, supervision
+from narwhal.deployment import (
+    deploy,
+    discovery,
+    feasibility,
+    hosts,
+    remote,
+    run_record,
+    supervision,
+)
 from narwhal.deployment.launch_engine.runtime import digest
 from narwhal.dev import cli
 from narwhal.observability.stack.start import cli as stack_cli
@@ -176,6 +185,32 @@ class DeployTests(unittest.TestCase):
         self.assertIn(f"narwhal-host {reference} has image ID sha256:{'0' * 64}", message)
         self.assertNotIn("engine-inspect[engine-1]", run_record.read(self.run)["stages"])
 
+    def test_a_fleet_without_slo_targets_takes_those_fleet_limits_derives(self):
+        del os.environ["NARWHAL_TTFT_S"], os.environ["NARWHAL_TPOT_S"]
+        calls: list[dict] = []
+        basis = {"first_token_budget_s": 1.5, "decode_engine": "engine-2", "token_interval_s": 0.04}
+        derived = feasibility.Targets(3.0, 0.08, 0.05, feasibility.DERIVED, basis)
+
+        def slo_targets(fleet: dict, **arguments: Any) -> feasibility.Targets:
+            # The deadline is set before the targets are derived from it.
+            calls.append({"deadline": fleet["engine"]["first_token_timeout_s"], **arguments})
+            return derived
+
+        with patch.object(feasibility, "slo_targets", slo_targets):
+            code, _ = self.deploy("run")
+        self.assertEqual(code, 0, self.stderr.getvalue())
+        (call,) = calls
+        self.assertEqual((call["ttft_s"], call["tpot_s"]), (None, None))
+        self.assertEqual(call["deadline"], 1.75)
+        self.assertEqual(call["calibration"], {"candidate_deadline_s": 1.5})
+        self.assertEqual(call["profiles"].name, "profiles.json")
+        attempt = self.run / "stages/fleet-limits/attempt-1"
+        slo = json.loads((attempt / "fleet.json").read_text())["slo"]
+        self.assertEqual(slo, derived.fleet())
+        self.assertEqual(slo["origin"], "derived")
+        evidence = json.loads((attempt / feasibility.SLO_EVIDENCE).read_text())
+        self.assertEqual(evidence, json.loads(json.dumps(derived.evidence())))
+
     def test_run_reaches_a_ready_router_and_a_rerun_repeats_nothing(self):
         code, result = self.deploy("run")
         self.assertEqual((code, result["status"]), (0, "success"), result)
@@ -199,7 +234,10 @@ class DeployTests(unittest.TestCase):
         assert_stack_accepts(self, command)
         self.assertIn("load-balancer", self.fleet.containers)
         fleet = json.loads((self.run / "stages/fleet-limits/attempt-1/fleet.json").read_text())
-        self.assertEqual(fleet["slo"], {"ttft_s": 4.0, "tpot_s": 0.1, "router_overhead_s": 0.05})
+        self.assertEqual(
+            fleet["slo"],
+            {"ttft_s": 4.0, "tpot_s": 0.1, "router_overhead_s": 0.05, "origin": "configured"},
+        )
         self.assertEqual(fleet["engine"]["first_token_timeout_s"], 1.75)
         self.assertTrue(
             fleet["engine"]["first_token_calibration_path"].endswith(
@@ -640,10 +678,16 @@ class DeployTests(unittest.TestCase):
         code, result = self.deploy("plan")
         self.assertEqual(code, 0, result)
         self.assertEqual(self.fleet.verified, [])
+        estimate, *notes = result["data"]["notes"]
+        # The fake host holds no config.json, so plan names the option that gives one.
+        self.assertRegex(
+            estimate,
+            r"^no first-token budget estimate: node-1 holds no \S+/config\.json yet, which the "
+            r"model stage stages; give --model with a copy of config\.json to estimate now$",
+        )
         self.assertEqual(
-            result["data"]["notes"],
+            notes,
             [
-                "no first-token budget estimate: give --model with the model's config.json",
                 deploy.survival(self.env),
                 "sidecar_identity[engine-2] restarted; run checks it first and reruns "
                 "sidecar-start[engine-2] if the check fails",

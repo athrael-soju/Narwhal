@@ -1009,14 +1009,9 @@ def refusals(document):
     return []
 
 
-_TTFT = "set NARWHAL_TTFT_S to a finite number of at least 0"
-_TPOT = "set NARWHAL_TPOT_S to a finite number of at least 0"
 # The SLO fields the schema leaves optional before the deployment inputs accept them.
-UNWIRED_SLO = {
-    "spec.slo": [_TTFT, _TPOT],
-    "spec.slo.ttftS": [_TTFT],
-    "spec.slo.tpotS": [_TPOT],
-}
+# One SLO target without the other is refused, by the CRD's rule and by the inputs alike.
+ONE_SLO_TARGET = ["set both NARWHAL_TTFT_S and NARWHAL_TPOT_S, or neither"]
 
 
 class SchemaAgreesWithController(unittest.TestCase):
@@ -1051,12 +1046,8 @@ class SchemaAgreesWithController(unittest.TestCase):
                     unclaimed = without(document, "spec.routers.storageClassName")
                     self.assertEqual(refusals(without(unclaimed, field)), [])
                     continue
-                if field in UNWIRED_SLO:
-                    # Until fleet-limits derives the targets (task 45 wires
-                    # feasibility.slo_targets into deploy.settings and both fleet-limits
-                    # stages), the inputs still refuse them, before any stage runs. This
-                    # fails once they no longer do, so the exception goes with the wiring.
-                    self.assertEqual(refusals(without(document, field)), UNWIRED_SLO[field])
+                if field in ("spec.slo.ttftS", "spec.slo.tpotS"):
+                    self.assertEqual(refusals(without(document, field)), ONE_SLO_TARGET)
                     continue
                 self.assertEqual(refusals(without(document, field)), [])
 
