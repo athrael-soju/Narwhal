@@ -89,7 +89,7 @@ def router_urls(values: Sequence[str]) -> list[str]:
 
 
 def alertmanager_origin(url: str) -> tuple[str, str, str]:
-    """The scheme, `host:port` and path prefix of an Alertmanager URL."""
+    """Return the scheme, `host:port` and path prefix of an Alertmanager URL."""
     try:
         parsed = urlsplit(url)
         port = parsed.port
@@ -186,7 +186,8 @@ def main() -> int:
         "--router-url",
         action="append",
         required=True,
-        help="router HTTP origin; repeat it, or separate origins with commas, for a router pair",
+        help="router HTTP origin. For a router pair, repeat the option or separate the origins "
+        "with commas",
     )
     parser.add_argument("--targets-url", help="origin that reaches the active router of a pair")
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_TARGETS_DIR)

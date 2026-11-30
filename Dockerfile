@@ -1,7 +1,7 @@
-# Two images from one base image digest. The build stage creates a wheel, and each image
-# installs it with its dependencies at the versions constraints-dev.txt pins.
+# Two images from one base image digest. The build stage creates a wheel. Each image installs the
+# wheel with its dependencies at the versions that constraints-dev.txt pins.
 #
-# The narwhal image, the last stage and so the default target, runs the router, the fleet
+# The narwhal image is the last stage, so it is the default target. It runs the router, the fleet
 # controller and the endpoint picker, with the gateway extra, as the narwhal user:
 #
 #   docker build -t narwhal .
@@ -9,14 +9,14 @@
 #     -v "$PWD/runs:/home/narwhal/runs" -e NARWHAL_ROUTER_TOKEN narwhal \
 #     narwhal-serve --fleet /config/fleet.json --host 0.0.0.0 --port 8000
 #
-# Profiles must be reachable at the config's profiles.path. The narwhal user,
-# UID and GID 10001, needs write access to the journal and state paths in the
-# runs mount. The Helm chart's pods run as the same IDs.
+# Profiles must be reachable at the config's profiles.path. The narwhal user, UID and GID 10001,
+# needs write access to the journal and state paths in the runs mount. The Helm chart's pods run as
+# the same IDs.
 #
-# The narwhal-host image runs the steps on an SSH host, and the fabric Jobs on Kubernetes. It
-# adds the Docker CLI and Compose plugin, perftest and iperf3 built from their release
-# tarballs, iproute2, util-linux, procps and the RDMA userspace with its mlx5 provider. It
-# shares the narwhal image's Python, so code digests match those the narwhal image computes.
+# The narwhal-host image runs the steps on an SSH host, and the fabric Jobs on Kubernetes. It adds
+# the Docker CLI and Compose plugin, perftest and iperf3 built from their release tarballs,
+# iproute2, util-linux, procps and the RDMA userspace with its mlx5 provider. It shares the narwhal
+# image's Python, so code digests match those that the narwhal image computes.
 #
 #   docker build --target host -t narwhal-host .
 #   docker run --rm --network host --user "$(id -u):$(id -g)" \
@@ -25,8 +25,8 @@
 #     -v "$root:$root" narwhal-host narwhal-engine inspect-host ...
 #
 # Its entry point refuses a remapped user namespace and a writable /dev, so every run mounts the
-# host's /dev read-only: inspection reads each node's POSIX ACL there, which a node --device
-# makes lacks. --device still grants a device that a step opens.
+# host's /dev read-only. Inspection reads each node's POSIX ACL there, which a device node that
+# --device creates lacks. --device still grants a device that a step opens.
 
 FROM python:3.15-slim-trixie@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e AS build
 WORKDIR /src
@@ -34,7 +34,7 @@ COPY . .
 RUN pip install --no-cache-dir -c constraints-dev.txt build setuptools \
  && python -m build --wheel --no-isolation
 
-# perftest and iperf3 at their current releases, from tarballs checked by SHA-256: trixie's
+# Tarballs checked by SHA-256 give perftest and iperf3 at their current releases. The trixie
 # packages are older (perftest 25.01.0, iperf3 3.18).
 FROM python:3.15-slim-trixie@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e AS tools
 RUN apt-get update \

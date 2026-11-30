@@ -1,9 +1,9 @@
 """Restart counts of supervised processes, as the supervisor reports them.
 
-On SSH hosts `narwhal deploy run` starts each sidecar and router as a container that Docker's
-restart policy restarts, and names the container in `NARWHAL_SUPERVISOR_CONTAINER`, so the
-process reads its container's `RestartCount` through the Docker socket. In a Kubernetes pod the
-kubelet's `restartCount` of each container comes from the pod status.
+On SSH hosts, `narwhal deploy run` starts each sidecar and router as a container that the
+restart policy of Docker restarts. It names the container in `NARWHAL_SUPERVISOR_CONTAINER`, so
+the process reads the `RestartCount` of its container through the Docker socket. In a Kubernetes
+pod, the `restartCount` of each container comes from the pod status.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ CACHE_S = 15.0
 
 
 def docker_restarts(container: str) -> int | None:
-    """The container's `RestartCount`, or None when Docker does not report it."""
+    """Return the container's `RestartCount`, or None when Docker does not report it."""
     try:
         output = subprocess.run(  # noqa: S603 - fixed argv, the container name is an argument
             ["docker", "inspect", "--format", "{{.RestartCount}}", container],  # noqa: S607
@@ -67,7 +67,7 @@ class Cached:
 
 
 def supervisor(process: str) -> Cached | None:
-    """The restart count of this process's container, when its supervisor names it."""
+    """Return the restart count of this process's container, when its supervisor names it."""
     container = os.environ.get(CONTAINER_ENV)
     if not container:
         return None

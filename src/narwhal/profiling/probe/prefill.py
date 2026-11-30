@@ -23,8 +23,8 @@ async def probe_prefill(
 ) -> list[tuple[float, float]]:
     """Time one-token completions of each length, in `repeats` passes over every length.
 
-    The fit takes each length's median, so a slowdown that holds for part of the sweep moves
-    one sample of the lengths it meets instead of every sample of one length.
+    The fit takes each length's median. A slowdown that holds for part of the sweep then moves one
+    sample of each length it meets, not every sample of one length.
     """
     prompts: list[tuple[str, int]] = []
     for target in lens:

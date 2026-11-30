@@ -158,9 +158,9 @@ class HalfOpenTests(unittest.TestCase):
         watch._backoff = k.Backoff(base_s=0.001, cap_s=0.001)
         with self.assertLogs("narwhal.gateway.watch", "WARNING"):
             watch.run(stop)
-        # The silence ends at the Lease's 5 s less the 1 s margin and the half second for a
-        # renewal to arrive, when the picker would stop picking the holder anyway; a request
-        # held from then is answered within 10 s.
+        # The silence ends at the Lease's 5 s less the 1 s margin and the half second for a renewal
+        # to arrive. From then the picker would stop picking the holder anyway, and a held request
+        # is answered within 10 s.
         self.assertEqual(client.silences, [3.5, 3.5])
         [(at, found)] = picked
         self.assertEqual(found, endpoint("router-0"))

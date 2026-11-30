@@ -1,6 +1,9 @@
-"""`narwhal deploy --target kubernetes` from the workstation, against the stub object store and
-the real fleet controller: the fleet it builds and applies, following its status, the export
-Jobs that copy the evidence back, `down`, and the RBAC the workstation needs."""
+"""Tests of `narwhal deploy --target kubernetes` from the workstation.
+
+They run against the stub object store and the real fleet controller. They cover the fleet it builds
+and applies, following its status, the export Jobs that copy the evidence back, `down`, and the RBAC
+the workstation needs.
+"""
 
 import base64
 import contextlib
@@ -78,7 +81,7 @@ class ApiWorkstation(ApiCluster):
 
 
 def workstation_env(fleet: dict) -> dict[str, str]:
-    """The variables a workstation sets for `fleet`, as `spec_env` gives them."""
+    """Return the variables a workstation sets for `fleet`, as `spec_env` gives them."""
     env = fleet_resource.spec_env(fleet, state_claim=STATE_CLAIM, policy=VolumePolicy())
     for name in WORKSTATION_ONLY:
         env.pop(name, None)
@@ -248,8 +251,11 @@ class BuildTests(unittest.TestCase):
 
 
 class WorkstationTest(ControllerTest):
-    """The workstation runs `narwhal deploy --target kubernetes`; each of its waits lets the
-    real controller work, and an export Job's pod runs its program on the state directory."""
+    """The workstation runs `narwhal deploy --target kubernetes`.
+
+    Each of its waits lets the real controller work. An export Job's pod runs its program on the
+    state directory.
+    """
 
     def setUp(self):
         super().setUp()
@@ -318,8 +324,10 @@ class WorkstationTest(ControllerTest):
         return self.outcomes[uid]
 
     def export_pod(self, pod: dict) -> Any:
-        """Run the export Job's program on a root that holds only what its mounts name, as
-        the kubelet would mount them."""
+        """Run the export Job's program on a root that holds only what its mounts name.
+
+        The root holds the files as the kubelet would mount them.
+        """
         [container] = pod["spec"]["containers"]
         root = Path(tempfile.mkdtemp(dir=self.root))
         for mount in container["volumeMounts"]:
@@ -377,7 +385,7 @@ class WorkstationTest(ControllerTest):
         }
 
     def exported(self, index: int = -1) -> set[str]:
-        """The files one export Job's log carried."""
+        """Return the files one export Job's log carried."""
         files = kubernetes_target.gate_files(self.exports[index]["log"])
         return set(files)
 
@@ -705,7 +713,7 @@ class ExportTests(WorkstationTest):
         uid = live["metadata"]["uid"]
         runs = f"runs/{NAMESPACE}/{uid}"
         for job in jobs:
-            # The fleet owns it, so it goes with the fleet; stopping the fleet leaves it be.
+            # The fleet owns it, so it goes with the fleet. Stopping the fleet leaves it in place.
             [owner] = job["metadata"]["ownerReferences"]
             self.assertEqual((owner["uid"], owner["controller"]), (uid, False))
             pod = job["spec"]["template"]["spec"]
@@ -811,7 +819,7 @@ class ExportTests(WorkstationTest):
         before = len(self.exports)
         self.session().export()
         self.assertEqual(self.exported(), {"run.json"})
-        # A held attempt is never read again; one the run directory lacks is.
+        # The workstation never reads a held attempt again. It reads one the run directory lacks.
         attempt = "stages/access/attempt-1"
         (self.directory() / attempt / "late.json").write_text("{}")
         self.session().export()
@@ -839,7 +847,7 @@ class ExportTests(WorkstationTest):
         self.assertIn(entry["directory"], kubernetes_export.wanted(record, held, self.directory()))
 
     def late_attempt(self) -> str:
-        """A file the controller's run directory holds and the workstation's does not."""
+        """Add a file to the controller's run directory only, and return its path."""
         attempt = "stages/access/attempt-1"
         (self.directory() / attempt / "late.json").write_text('{"a": 1}')
         self.forget(attempt)
@@ -876,8 +884,8 @@ class ExportTests(WorkstationTest):
             text = body + lines[-1] + "\n" + kubernetes_gate.MANIFEST + json.dumps(manifest)
             return (text + "\n").encode()
 
-        # The log the workstation reads holds a whole, consistent manifest; only its digest
-        # tells it from the log the controller read.
+        # The log the workstation reads holds a whole, consistent manifest. Only its digest tells it
+        # from the log the controller read.
         self.ws_tamper = forged
         with self.assertRaisesRegex(kubernetes_cli.ExportError, "differs from the one the"):
             self.session().export()
@@ -952,8 +960,8 @@ class ExportTests(WorkstationTest):
         listed = controller.client.list
 
         def with_forgery(kind: Kind, **options: Any) -> Listing:
-            # A pod made under the Job's name and labels, with its controller reference, as
-            # the chart's admission policy refuses; this store has no admission policy.
+            # A pod made under the Job's name and labels, with its controller reference. The chart's
+            # admission policy refuses it. This store has no admission policy.
             found = listed(kind, **options)
             if kind.kind != "Pod" or not found.items:
                 return found
@@ -995,8 +1003,7 @@ class ExportTests(WorkstationTest):
         self.assertFalse((self.run_dir / name).exists())
 
     def forge(self, extra: dict[str, bytes]) -> None:
-        """Have the next export pods return `extra` beside what they read, with a manifest
-        that matches."""
+        """Have the next export pods return `extra` too, with a matching manifest."""
 
         def forged(log: str) -> str:
             files = {**kubernetes_target.gate_files(log), **extra}
@@ -1265,8 +1272,8 @@ class StatusTests(WorkstationTest):
         self.assertEqual((code, result["status"]), (1, "failed_gate"), result)
 
     def test_a_refused_input_outranks_an_earlier_failed_stage(self):
-        # The record keeps the failed pass, and the refused edit stops the controller before
-        # any new one: status reports the stall, as run does.
+        # The record keeps the failed pass, and the refused edit stops the controller before any new
+        # pass. status reports the stall, as run does.
         self.rig.fail_kind = "engine-check"
         self.assertEqual(self.deploy("run")[0], 1)
         self.rig.fail_kind = None
@@ -1291,7 +1298,7 @@ class StatusTests(WorkstationTest):
         self.assertIn("InputRefused", result["errors"][0]["message"])
 
     def helm_fleet(self) -> None:
-        """A fleet Helm applied, which the controller takes as far as it goes."""
+        """Create a fleet as Helm applies it, then wait until the controller settles it."""
         self.store.create(copy.deepcopy(self.fleet_template), field_manager="helm")
         for _ in range(200):
             self.wait(kubernetes_cli.POLL_SECONDS)
@@ -1633,8 +1640,8 @@ class FollowTests(unittest.TestCase):
         self.session.live = live
 
     def test_a_read_the_cluster_does_not_answer_is_tried_again(self):
-        # One kubectl call that timed out ended a follow of hours with exit 1, while the
-        # controller carried on.
+        # One kubectl call that times out must not end a follow of hours with exit 1 while the
+        # controller carries on.
         down = kubernetes_cli.Unavailable(0, "Unavailable", "kubectl get timed out")
         ready = self.fleet(Ready=("True", "Passed", "t1"))
         self.answers(self.fleet(), down, down, ready)
@@ -1666,8 +1673,8 @@ class FollowTests(unittest.TestCase):
         self.assertEqual(self.now, 0.0)
 
     def test_a_retried_pass_refused_before_it_starts_ends_the_follow(self):
-        # The refusal leaves Stalled true with the old transition time, so the follow took
-        # it for the stall from before the retry and waited until its timeout.
+        # The refusal leaves Stalled true with the old transition time. The follow must not take it
+        # for the stall from before the retry and wait until its timeout.
         old = self.fleet(Stalled=("True", kubernetes_cli.STAGE_FAILED, "t1"))
         refused = self.fleet(Stalled=("True", "InputRefused", "t1"))
         self.answers(old, old, refused)
@@ -1676,7 +1683,7 @@ class FollowTests(unittest.TestCase):
         )
         self.assertEqual(followed.outcome, "stalled")
         self.assertEqual(followed.stall["reason"], "InputRefused")
-        # The failed stage's own stall from before the retry is still waited out.
+        # The follow waits out the failed stage's own stall from before the retry.
         self.now = 0.0
         self.answers(old)
         followed = self.session.follow(uid=self.UID, stopped=False, timeout_s=30, stale_stall="t1")

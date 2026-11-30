@@ -1,6 +1,8 @@
-"""A router process over simulated engine processes keeps serving when an engine process
-dies before it answers: each request whose leg finds the dead engine retries once on the
-engines left, and the breaker ejects the dead engine."""
+"""A router process over simulated engine processes keeps serving when an engine process dies.
+
+The engine dies before it answers. Each request whose leg finds the dead engine retries once on the
+engines left. The breaker ejects the dead engine.
+"""
 
 import json
 import os
@@ -21,8 +23,11 @@ EJECT_AFTER = 3
 
 
 class EngineLossTests(unittest.TestCase):
-    """One prefill and one decode engine. The decode engine's process is killed before any
-    request reaches it, so the first byte of each decode leg it gets never comes."""
+    """One prefill and one decode engine.
+
+    The decode engine's process is killed before any request reaches it, so the first byte of each
+    decode leg it gets never comes.
+    """
 
     def setUp(self):
         folder = tempfile.TemporaryDirectory()

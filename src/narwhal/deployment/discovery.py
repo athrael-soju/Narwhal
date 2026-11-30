@@ -141,7 +141,7 @@ def value(env: Mapping[str, str], node: int, field: str, default: str = "") -> s
 
 
 def rdma_ports(env: Mapping[str, str], node: int) -> list[str]:
-    """The `<hca>:<port>` entries a ucx_rdma engine sends KV through, or none for ucx_tcp."""
+    """Return the `<hca>:<port>` entries a ucx_rdma engine sends KV through, or none for ucx_tcp."""
     if value(env, node, "TRANSFER_TRANSPORT", "ucx_tcp") != "ucx_rdma":
         return []
     net = value(env, node, "TRANSFER_NET_DEVICES", value(env, node, "FABRIC_INTERFACE"))
@@ -151,10 +151,10 @@ def rdma_ports(env: Mapping[str, str], node: int) -> list[str]:
 def check_hca_counters(hosts: Sequence[Host], env: Mapping[str, str], observations: dict) -> None:
     """Refuse ucx_rdma engines that share a host whose HCA counters it cannot read.
 
-    Such engines reach each other only through their HCAs, and preflight's `hca` gate reads
-    each port's transmit counter to check that their KV crossed it. Refusing here stops the
-    run at discovery instead of at preflight, after profiling and calibration. An observation
-    without counter readings, from a discovery before this check, passes.
+    Such engines reach each other only through their HCAs. Preflight's `hca` gate reads each port's
+    transmit counter to check that their KV crossed it. Refusing here stops the run at discovery,
+    before profiling and calibration, instead of at preflight. An observation without counter
+    readings passes.
     """
     for host in hosts:
         roles = [r for r in host.roles if r.startswith("engine-")]
@@ -517,8 +517,11 @@ def expected_tree(env: Mapping[str, str], node: int) -> str:
 
 
 def derive_topology(env: Mapping[str, str], hosts: Sequence[Host], ssh: SSH) -> topology.Derived:
-    """The topology of the engine hosts, from a read-only inspection of each: every variable
-    the fleet leaves to discover, with its source. The engines' places come from `env`."""
+    """Return the topology of the engine hosts, from a read-only inspection of each.
+
+    The topology holds every variable the fleet leaves to discover, with its source. The engines'
+    places come from `env`.
+    """
     engine_hosts = [host for host in hosts if any(r.startswith("engine-") for r in host.roles)]
     script = "python3 -c " + shlex.quote(TOPOLOGY_PROBE) + " " + shlex.quote('{"model_dir": ""}')
 
@@ -546,10 +549,11 @@ def derive_topology(env: Mapping[str, str], hosts: Sequence[Host], ssh: SSH) -> 
 
 
 def discover(env: Mapping[str, str], out: Path, shell: Callable[[SSH], Any] | None = None) -> Path:
-    """Inspect every host and write the generated configuration; return deployment.env.
+    """Inspect every host, write the generated configuration and return deployment.env.
 
-    `shell` wraps the SSH session discovery opens, so its inspections run in the release's
-    host image on each host; without it they run on the host itself."""
+    `shell` wraps the SSH session discovery opens, so its inspections run in the release's host
+    image on each host. Without it they run on the host itself.
+    """
     hosts = derive_hosts(env)
     engine = engine_backend(env.get("NARWHAL_ENGINE_BACKEND")).engine_launcher()
     paths = {

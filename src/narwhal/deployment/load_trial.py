@@ -47,8 +47,11 @@ def digest(path: Path) -> str:
 
 
 def provenance() -> dict:
-    """Where and from which build the client ran: the Narwhal version, the Git description of
-    a checkout, the package's source digest and this module's SHA-256."""
+    """Return where and from which build the client ran.
+
+    That is the Narwhal version, the Git description of a checkout, the package's source digest
+    and this module's SHA-256.
+    """
     meta = build.stamp()["meta"]
     return {
         "host": platform.node(),
@@ -425,9 +428,12 @@ async def run_trial(
     state: httpx.AsyncClient | None = None,
     state_base: str | None = None,
 ) -> int:
-    """Offer the workload through `client`; read the router's drain state through `state`,
-    the controlling router's own client, or through `client` when it reaches the router.
-    `state_base` is the origin of the drain reads, by default `base`."""
+    """Offer the workload through `client`.
+
+    The drain state comes through `state`, the controlling router's own client, or through
+    `client` when it reaches the router. `state_base` is the origin of the drain reads, `base`
+    by default.
+    """
     state = state or client
     state_base = state_base or base
     run_id = getattr(args, "run_id", uuid.uuid4().hex)
@@ -524,21 +530,21 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--unix-socket",
         type=Path,
-        help="send every request through this Unix socket, such as an SSH forward's; --base "
+        help="send every request through this Unix socket, such as an SSH forward's. --base "
         "then gives only the scheme, the Host header and the path",
     )
     parser.add_argument(
         "--state-socket",
         type=Path,
         help="read the router's /narwhal/state drain state through this Unix socket, such as "
-        "the controlling router's forward, when --unix-socket reaches a load balancer that "
-        "forwards only the serving routes",
+        "the controlling router's forward. Use it when --unix-socket reaches a load balancer "
+        "that forwards only the serving routes",
     )
     parser.add_argument(
         "--state-base",
         help="read the router's /narwhal/state drain state at this HTTP origin, the lease "
-        "holder's own address, when --base is a load balancer that forwards only the serving "
-        "routes",
+        "holder's own address. Use it when --base is a load balancer that forwards only the "
+        "serving routes",
     )
     parser.add_argument("--out", required=True, type=Path, help="fresh private output directory")
     parser.add_argument(
@@ -557,7 +563,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--families",
         type=int,
-        help="distinct shared prefixes for --prefix-tokens; 0 makes every prefix unique as a "
+        help="distinct shared prefixes for --prefix-tokens. 0 makes every prefix unique, as a "
         "cold control",
     )
     parser.add_argument(

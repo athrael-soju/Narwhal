@@ -382,8 +382,9 @@ class RoleChanges:
         self._panic_sustained = self._panic_sustained + 1 if armed else 0
 
     def decode_move_waits(self) -> bool:
-        """Whether the P-to-D cooldown or the dwell of every unpinned prefill engine blocks a move
-        to decode now.
+        """Return whether a cooldown or a dwell blocks a move to decode now.
+
+        The P-to-D cooldown blocks it, or the dwell of every unpinned prefill engine.
         """
         now = self.scheduler._clock()
         if now - self._last_p2d_flip < self.scheduler.th.cooldown_s and not self._panic_now():

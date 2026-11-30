@@ -1,7 +1,8 @@
-"""The narwhal chart's CRD: its crds/ directory holds the CRD that `fleet_resource` defines, as
-plain YAML that Helm installs before the templates and never templates, upgrades or deletes.
+"""The narwhal chart's CRD.
 
-The rendering tests need helm, as `test_helm_chart` finds it, and skip without it.
+Its crds/ directory holds the CRD that `fleet_resource` defines, as plain YAML that Helm installs
+before the templates and never templates, upgrades or deletes. The rendering tests need helm, as
+`test_helm_chart` finds it, and skip without it.
 """
 
 import subprocess

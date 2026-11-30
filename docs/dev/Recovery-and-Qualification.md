@@ -12,7 +12,7 @@ Two optional checks qualify recovery on the reference GPU. The [timeout check](#
 
 Each Docker create or run carries two labels. `io.narwhal.launch` holds the launch token from `docker-owner.json`, and `io.narwhal.operation` holds a unique operation token.
 
-A Docker client timeout or cancellation starts a reconciliation with the daemon. `NARWHAL_DOCKER_RECONCILE_SECONDS` sets the reconciliation budget, 30 seconds by default, and final cleanup takes up to 15 seconds at default settings.
+A Docker client timeout or cancellation starts a reconciliation with the daemon. `NARWHAL_DOCKER_RECONCILE_SECONDS` sets the reconciliation budget, 30 seconds by default. At default settings, final cleanup takes up to 15 seconds.
 
 Reconciliation removes the containers the interrupted operation created and the explicit target of an interrupted start. It keeps the other containers in the launch directory and records their IDs as preserved resources.
 
@@ -62,7 +62,9 @@ A few cases need more from you:
 
 Stage documents record each observed descendant's boot ID and process start ticks.
 
-When the `run` process dies abruptly, `status` lists matching interrupted helpers in `stage_processes`, and `down` terminates the helper supervisor process tree. Both commands retain stdout, stderr, and command evidence. A helper that exits before `down` runs takes its supervisor with it, and the supervisor stops whatever the helper left running. On SIGTERM, or when the stage's directory is deleted, the supervisor stops the helper's processes in the [two cleanup steps](../Dev-Runtime.md#stage-deadlines-and-recovery) and exits.
+When the `run` process dies abruptly, `status` lists matching interrupted helpers in `stage_processes`. `down` terminates the helper supervisor process tree. Both commands retain stdout, stderr, and command evidence.
+
+A helper that exits before `down` runs takes its supervisor with it. The supervisor stops whatever the helper left running. On SIGTERM, or when someone deletes the stage's directory, the supervisor stops the helper's processes in the [two cleanup steps](../Dev-Runtime.md#stage-deadlines-and-recovery) and exits.
 
 The stage record reads `recovered` when the processes stop, and `recovery_required` with the surviving PIDs when processes survive.
 

@@ -91,13 +91,13 @@ def _create_container(run: Path, plan: dict) -> str:
 
 
 def record_container_start(run: Path, cid: str, started_at: str) -> None:
-    """Record the container's State.StartedAt; attestation refuses a container started again."""
+    """Record the container's State.StartedAt. Attestation refuses a container started again."""
     record = {"container_id": cid, "started_at": started_at}
     write_private(run / "container-start.json", json.dumps(record, indent=2) + "\n")
 
 
 def used_records(run: Path) -> list[str]:
-    """The records in `run` that a later stage wrote from its started engine."""
+    """Return the records in `run` that a later stage wrote from its started engine."""
     return [name for name in USED_RECORDS if (run / name).exists()]
 
 
@@ -155,7 +155,7 @@ def release_unrecorded(run: Path, plan: dict) -> None:
 def start(
     run: Path, plan: dict, ready_seconds: int | None = None, *, replace_unrecorded: bool = False
 ) -> None:
-    """Start the plan's container; with `ready_seconds`, wait that long for its `/health`.
+    """Start the plan's container. With `ready_seconds`, wait that long for its `/health`.
 
     With `replace_unrecorded`, first take back a start of `run` that its caller never recorded.
     """
@@ -211,7 +211,7 @@ def validate_shared_gpu(run: Path, plan: dict) -> None:
         raise ValueError(
             f"{plan['role']}: CUDA_VISIBLE_DEVICES={selected!r} differs from shared GPU {expected}"
         )
-    # CUDA ordinals resolve in the serving runtime; NVML indices can use another order.
+    # CUDA ordinals resolve in the serving runtime. NVML indices can use another order.
     script = """import torch
 from uuid import UUID
 if torch.cuda.device_count() != 1:
@@ -299,7 +299,7 @@ def distinct_roles_and_ports(selected: list[tuple[Path, dict]]) -> None:
 
 
 def _answering_process(run: Path, plan: dict, state: dict) -> str:
-    """Why the process that answered the engine's endpoint is not the container's, or "".
+    """Return why the process that answered the engine's endpoint is not the container's, or "".
 
     An endpoint answers for whichever process holds its port, such as an engine left running
     from an earlier start. Where the backend publishes its process start in /metrics, as the
@@ -332,7 +332,7 @@ _EXCEPTION = re.compile(r"\b[A-Z]\w*(?:Error|Exception): .+")
 
 
 def exit_cause(logs: str) -> str:
-    """The engine's last exception line, for the line a stage reports as the failure's cause.
+    """Return the engine's last exception line, as the cause a stage reports for a failure.
 
     A warning printed at shutdown can follow the exception, and a wrapper that only points back
     at it ("See root cause above") can too, so neither is the cause.
@@ -345,8 +345,11 @@ def exit_cause(logs: str) -> str:
 
 
 def wait_ready(run: Path, plan: dict, cid: str, seconds: int) -> None:
-    """Wait for the container's own engine to answer `/health`: the container must still run
-    after the answer, and the answering process must be the container's."""
+    """Wait for the container's own engine to answer `/health`.
+
+    The container must still run after the answer, and the answering process must be the
+    container's.
+    """
     deadline = time.monotonic() + seconds
     url = plan["endpoint"].rstrip("/") + "/health"
     other = ""

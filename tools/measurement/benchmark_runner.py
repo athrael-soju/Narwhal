@@ -296,8 +296,11 @@ def run(
     rates: dict[str, dict] | None = None,
     state_base: str | None = None,
 ) -> int:
-    """Run each point: offer load at `base`, and read drain state and evidence at
-    `state_base`, the lease holder's own origin, by default `base`."""
+    """Run each point: offer load at `base`.
+
+    Drain state and evidence are read at `state_base`, the lease holder's own origin, by default
+    `base`.
+    """
     rates = trace_rates(plan) if rates is None else rates
     state_base = state_base or base
     scored: list[dict] = []
@@ -375,8 +378,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--state-base",
-        help="the lease holder's own router URL, for the drain state and evidence reads that a "
-        "load balancer at --base answers with 404; by default --base",
+        help="the lease holder's own router URL, for the drain state and evidence reads, which a "
+        "load balancer at --base answers with 404 (default: --base)",
     )
     parser.add_argument("--model", required=True, help="expected served model ID")
     parser.add_argument("--plan", required=True, type=Path)

@@ -1,13 +1,16 @@
 """`narwhal deploy plan|run|status|down`: the deployment stage graph on SSH hosts.
 
-`run` runs the stages from host access to a ready router pair, and with `--trial` the capacity
-trial, each as the standalone command for its gate runs it, with the outputs in the stage's
-attempt directory under `--run`. Host steps run from the release's `narwhal-host` image, which
-the `images` stage pulls and checks, in the deployment directory it fills, under
-`runs/deploy/<run ID>/` with the same attempt path, and their evidence comes back to the
-attempt directory. Sidecars, routers and the witness run as detached containers of that image
-that Docker's `on-failure` restart policy supervises; engines run as the containers
-`narwhal-engine start` creates.
+`run` runs the stages from host access to a ready router pair. With `--trial` it also runs the
+capacity trial. Each stage runs as the standalone command for its gate, with its outputs in the
+stage's attempt directory under `--run`.
+
+Host steps run from the release's `narwhal-host` image, which the `images` stage pulls and checks.
+They run in the deployment directory that this stage fills, under `runs/deploy/<run ID>/` with the
+same attempt path. Their evidence comes back to the attempt directory.
+
+Docker's `on-failure` restart policy supervises the sidecars, routers and the witness, which run as
+detached containers of that image. Engines run as the containers that `narwhal-engine start`
+creates.
 """
 
 from __future__ import annotations
@@ -111,9 +114,9 @@ from .runner import Input, Outcome, Refreshed, Runner, Spent, StageContext, chec
 # `narwhal deploy run` ends at the monitoring stack, or with `--trial` at the capacity trial.
 LAST_STAGE = "monitoring"
 TRIAL_STAGE = "trial"
-# How many instances of a concurrent stage, and of their live checks, run at once by default.
-# Each host command opens its own SSH connection, and `hosts.STARTUPS` keeps the ones still
-# logging in under sshd's MaxStartups whatever this is.
+# The default number of instances of a concurrent stage, and of their live checks, that run at once.
+# Each host command opens its own SSH connection. `hosts.STARTUPS` keeps the connections that are
+# logging in under sshd's MaxStartups, whatever this value is.
 CONCURRENCY = 8
 # Seconds before the trial prepares its workload that its series window also covers: three
 # Prometheus scrape intervals.
@@ -133,7 +136,7 @@ READMIT_SECONDS = 120
 READY_POLL_SECONDS = 2
 # The engine start keeps this much of its stage limit for the commands around the wait.
 START_MARGIN_SECONDS = 60
-# What a stage's live check says, once, when a container it started no longer exists, as after
+# What a stage's live check says, once, when a container that the stage started is gone, as after
 # `down`. The record's live fact and `plan` name each instance.
 GONE = "a container it started is gone"
 DOCS = "https://athrael-soju.github.io/Narwhal/"
@@ -192,21 +195,22 @@ _MODEL_HOST = "python3 -c " + shlex.quote(model_fetch.HOST_SCRIPT)
 
 
 def _or_fail(command: str, message: str) -> str:
-    """`command`, a shell utility of a host step, failing through the step's `fail`.
+    """Run `command`, a shell utility of a host step, and fail through the step's `fail`.
 
-    A step exits 1 only when its Narwhal command rejects a gate, as the command result
-    contract has it. Utilities such as `cp` and `install` also exit 1, for an operational
-    error, so each one fails with the step's exit status 4 and `message` instead."""
+    A step exits 1 only when its Narwhal command rejects a gate, as the command result contract
+    requires. Utilities such as `cp` and `install` also exit 1 for an operational error. Each one
+    therefore fails with the step's exit status 4 and `message`.
+    """
     return f"{{ {command} || fail {shlex.quote(message)}; }}"
 
 
 def _pause(seconds: float) -> None:
-    """Wait before a router start; the tests replace it."""
+    """Wait before a router start. The tests replace it."""
     time.sleep(seconds)
 
 
 class InputError(ValueError):
-    """Deployment inputs are missing or malformed; `problems` names each one."""
+    """Deployment inputs are missing or malformed. `problems` names each one."""
 
     def __init__(self, problems: Sequence[str]) -> None:
         self.problems = tuple(problems)
@@ -314,9 +318,11 @@ def limits_slo(
     profiles: Path,
     context: StageContext,
 ) -> feasibility.Targets:
-    """Set the routers' `fleet` SLO targets, as the fleet gives them or as preflight's figures
-    derive them, once its first-token deadline is set, and keep them in the attempt's
-    `SLO_EVIDENCE`."""
+    """Set the routers' `fleet` SLO targets after the first-token deadline is set.
+
+    The fleet gives the targets, or preflight's figures derive them. The attempt keeps them in
+    `SLO_EVIDENCE`.
+    """
     targets = feasibility.slo_targets(
         fleet,
         ttft_s=values.ttft_s,
@@ -337,12 +343,13 @@ class Uninspected(ValueError):
 def planned_topology(
     env: Mapping[str, str], ssh: SSH, manifest: release_manifest.Manifest
 ) -> topology.Derived:
-    """The topology `discover` would derive now, which `plan` prices the first-token estimate
-    from: each engine host inspected as `discover` inspects it, in the release's host image
-    with the host's GPUs passed through. `plan` pulls no image, so this raises `Uninspected`
-    naming an engine host that does not hold the host image yet. It raises ValueError for
-    whatever `discover` would refuse, and `RemoteError` for a host where the inspection
-    fails, as where Docker cannot pass the GPUs to a container."""
+    """Return the topology that `discover` would derive, from which `plan` prices the estimate.
+
+    Each engine host is inspected as `discover` inspects it, in the release's host image with the
+    host's GPUs passed through. `plan` pulls no image, so this raises `Uninspected` for an engine
+    host that does not hold the host image yet, ValueError for whatever `discover` would refuse, and
+    `RemoteError` for a host where the inspection fails.
+    """
     hosts = discovery.derive_hosts(env)
     engine_hosts = [host for host in hosts if any(r.startswith("engine-") for r in host.roles)]
     wanted = {release_manifest.HOST: manifest.images[release_manifest.HOST]}
@@ -367,7 +374,7 @@ def planned_topology(
 def refused_images(
     env: Mapping[str, str], hosts: Sequence[Host], manifest: release_manifest.Manifest | None
 ) -> dict[str, str]:
-    """What the `images` stage refuses of the release's images on each host, by host ID."""
+    """Return, by host ID, what the `images` stage refuses of the release's images."""
     found: dict[str, str] = {}
     if manifest is None:
         return found
@@ -382,9 +389,12 @@ def refused_images(
 def pulled_engine_images(
     env: Mapping[str, str], hosts: Sequence[Host], manifest: release_manifest.Manifest | None
 ) -> dict[str, tuple[str, ...] | None]:
-    """The engine images the `images` stage pulls on each host, by host ID: the release's
-    tested engine image where the fleet names it, which a host may lack until then. None for
-    a host where nothing tells, as without the release manifest."""
+    """Return the engine images the `images` stage pulls on each host, by host ID.
+
+    Each is the release's tested engine image where the fleet names it, and a host may lack it until
+    then. The value is None for a host where nothing tells which image, as without the release
+    manifest.
+    """
     found: dict[str, tuple[str, ...] | None] = {}
     for host in hosts:
         found[host.id] = None
@@ -415,8 +425,7 @@ _IMAGE = re.compile(r"(?:sha256:|[^\s]+@sha256:)[0-9a-f]{64}")
 
 @dataclass(frozen=True)
 class Pair:
-    """The router pair's standby, load balancer, HAProxy image and the witness that grants
-    its lease."""
+    """The router pair's standby, load balancer, HAProxy image and lease witness."""
 
     standby_url: str
     balancer_url: str
@@ -439,9 +448,11 @@ def _origin(env: Mapping[str, str], name: str, what: str, problems: list[str]) -
 
 
 def paired(env: Mapping[str, str]) -> bool:
-    """Whether the fleet runs a router pair: a standby router on another host, a witness that
-    grants the lease and a load balancer. Without `NARWHAL_STANDBY_ROUTER_SSH` it runs one
-    router, with no router failover."""
+    """Return whether the fleet runs a router pair.
+
+    A pair is a standby router on another host, a witness that grants the lease and a load balancer.
+    Without `NARWHAL_STANDBY_ROUTER_SSH` the fleet runs one router, with no router failover.
+    """
     return bool(env.get("NARWHAL_STANDBY_ROUTER_SSH"))
 
 
@@ -505,10 +516,10 @@ _ROLE_NAMES = {
 
 
 def survival(env: Mapping[str, str]) -> str:
-    """Which host's loss the router layout the inputs describe survives, and how long a first
-    start waits for the lease, for `plan`.
+    """Return which host's loss the router layout survives, and how long a first start waits.
 
-    The fleet serves while the load balancer's host, a router host and the lease's host remain.
+    The wait is for the lease. The inputs describe the layout, and `plan` uses the result. The fleet
+    serves while the load balancer's host, a router host and the lease's host remain.
     """
     if not paired(env):
         return SINGLE_ROUTER
@@ -555,11 +566,11 @@ def _values(env: Mapping[str, str], names: Sequence[str]) -> dict[str, str]:
 
 
 def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> dict[str, Input]:
-    """The digest of every input fact of the deployment graph, after checking each input.
+    """Return the digest of every input fact of the deployment graph, after checking each input.
 
-    `trial` is the snapshot of the `--trial` definition that the trial stage runs; without it
-    the trial input is empty and the trial stage does not run. Raises `InputError` naming every
-    missing or malformed input, before any host is touched.
+    `trial` is the snapshot of the `--trial` definition that the trial stage runs. Without it the
+    trial input is empty and the trial stage does not run. Raises `InputError` naming every missing
+    or malformed input, before any host is touched.
     """
     problems: list[str] = []
     if trial is not None:
@@ -698,8 +709,8 @@ def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> di
         "discovery": Input.value(discovered, source),
         "model": Input.value(model, source if model else "no NARWHAL_MODEL_SOURCE"),
         "release": Input.value(_values(env, RELEASE), "spec.release"),
-        # The router settings fleet-limits writes beside the targets; a fleet that sets none
-        # adds nothing, so its digest stays the one the targets alone give.
+        # The router settings fleet-limits writes beside the targets. A fleet that sets none adds
+        # nothing, so its digest is the one the targets alone give.
         "slo": Input.value(_values(env, (*SLO, router_settings.ENV)), source),
         "deadline_margin": Input.value(_values(env, (MARGIN,)), source),
         "profiling": Input.value(_values(env, PROFILE), source),
@@ -722,8 +733,10 @@ def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> di
 
 
 def _claimed() -> dict[str, tuple[str, ...]]:
-    """Each variable an input fact other than `discovery` digests, with those facts in the
-    order below: the fact whose stages read the variable, then `role_settings`."""
+    """Return each variable an input fact other than `discovery` digests, with those facts in order.
+
+    The order is the fact whose stages read the variable, then `role_settings`.
+    """
     facts: list[tuple[str, Sequence[str]]] = [
         ("slo", (*SLO, router_settings.ENV)),
         ("deadline_margin", (MARGIN,)),
@@ -747,9 +760,11 @@ _CLAIMED = _claimed()
 
 
 def digested_by(name: str) -> tuple[str, ...]:
-    """The input facts that digest the variable `name`: the facts that name it, else
-    `discovery` for any other NARWHAL_ variable, and none for a variable no stage reads as an
-    input, such as an SSH destination."""
+    """Return the input facts that digest the variable `name`.
+
+    They are the facts that name it, else `discovery` for any other NARWHAL_ variable, and none for
+    a variable no stage reads as an input, such as an SSH destination.
+    """
     if name in _CLAIMED:
         return _CLAIMED[name]
     if _FABRIC_TEST.fullmatch(name):
@@ -760,9 +775,12 @@ def digested_by(name: str) -> tuple[str, ...]:
 
 
 def claimed_by(name: str) -> str | None:
-    """What reads the NARWHAL_ variable `name` other than the `discovery` input, which
-    digests the launch policy: the first input fact that names it, or "no input" for a variable
-    no stage reads as one, such as an SSH destination; None for a discovery input."""
+    """Return what reads the NARWHAL_ variable `name`, other than the `discovery` input.
+
+    The `discovery` input digests the launch policy. The result is the first input fact that names
+    the variable, or "no input" for a variable that no stage reads as one, such as an SSH
+    destination. It is None for a discovery input.
+    """
     if name in _CLAIMED:
         return _CLAIMED[name][0]
     if _FABRIC_TEST.fullmatch(name):
@@ -773,10 +791,12 @@ def claimed_by(name: str) -> str | None:
 
 
 def model_inputs(env: Mapping[str, str], hosts: Sequence[Host]) -> dict[str, Any] | None:
-    """What the `model` input digests, or None when no source turns the stage on: the source
-    variables, the token's variable name but never the token, and each engine's tree digest
-    and model directory, which `inputs` has checked. Raises `ValueError` for a source the stage
-    cannot fetch."""
+    """Return what the `model` input digests, or None when no source turns the stage on.
+
+    It digests the source variables, the token's variable name but never the token, and each
+    engine's tree digest and model directory, which `inputs` has checked. Raises `ValueError` for a
+    source that the stage cannot fetch.
+    """
     found = model_fetch.source(env)
     if found is None:
         return None
@@ -827,7 +847,7 @@ def _node(role: str) -> int:
 
 
 def recovery_url(page: str) -> str:
-    """The published page of a gate section that `docs/` names as `page.md#anchor`."""
+    """Return the published page of a gate section that `docs/` names as `page.md#anchor`."""
     path, _, anchor = page.partition("#")
     return DOCS + path.removesuffix(".md") + "/" + (f"#{anchor}" if anchor else "")
 
@@ -849,8 +869,8 @@ class Deployment:
         self.env = dict(env)
         # How many instances of a concurrent stage, and of their live checks, run at once.
         self.concurrency = concurrency
-        # The release manifest spec.release pins, which the images stage pulls and checks the
-        # images of. Only `run` reads it; the other subcommands start no stage.
+        # The release manifest that spec.release pins. The images stage pulls and checks its images.
+        # Only `run` reads it, because the other subcommands start no stage.
         self.release = release
         # The snapshot of the `--trial` definition the trial stage runs.
         self.trial_snapshot = trial
@@ -862,7 +882,7 @@ class Deployment:
         # What the run reports as it goes: each attempt's lines through `announce`, unless
         # the command shows the run another way.
         self.reporter: progress.Reporter = progress.Reporter(lambda line: self.announce(line))
-        # The stages a line already said have a container gone, so each says it once.
+        # The stages whose line already said that a container is gone, so each says it once.
         self._gone: set[str] = set()
         self._gone_lock = threading.Lock()
 
@@ -927,11 +947,13 @@ class Deployment:
     def _hosted(
         self, probe: Callable[[str, Any], Any], *, role: bool = False
     ) -> Callable[[str, Any], Any]:
-        """`probe`, for a fact recorded on a host: the fact is gone once the inventory has no
-        host of that ID. With `role`, for a fact whose instance is an engine role, it is gone
-        too once that role moved to another host. A host's own facts take its ID as their
-        instance, and a host may be named like a role, so the instance's spelling decides
-        nothing."""
+        """Return `probe` for a fact recorded on a host.
+
+        The fact is gone when the inventory has no host of that ID. With `role`, for a fact whose
+        instance is an engine role, it is also gone when that role moved to another host. A host's
+        own facts take its ID as their instance, and a host may be named like a role, so the
+        spelling of the instance decides nothing.
+        """
 
         def probed(instance: str, recorded: Any) -> Any:
             hosts = {host.id: host for host in self.hosts()}
@@ -958,21 +980,21 @@ class Deployment:
         return sorted(roles, key=_node)
 
     def primary(self) -> str:
-        """The primary router's host."""
+        """Return the primary router's host."""
         return self.owner("router").id
 
     def router_role(self, identifier: str) -> str:
-        """The router role on a router host: `router` for the primary, else `standby-router`."""
+        """Return a router host's role: `router` for the primary, else `standby-router`."""
         return "router" if "router" in self.host(identifier).roles else "standby-router"
 
     def router_url(self, identifier: str) -> str:
-        """The origin the router on a router host serves."""
+        """Return the origin the router on a router host serves."""
         if self.router_role(identifier) == "router":
             return settings(self.env).router_url
         return pair(self.env).standby_url
 
     def recorded(self, stage: str, instance: str = "") -> Path:
-        """The attempt directory of a stage's last passed attempt, from the run record."""
+        """Return the attempt directory of a stage's last passed attempt, from the run record."""
         from . import run_record
 
         entry = run_record.read(self.directory)["stages"].get(key(stage, instance))
@@ -981,7 +1003,7 @@ class Deployment:
         return self.directory / entry["directory"]
 
     def stage_env(self, discovered: Path) -> dict[str, str]:
-        """The environment with discovery's configuration and derived variables."""
+        """Return the environment with discovery's configuration and derived variables."""
         config = discovered / "config"
         env = {
             **self.env,
@@ -994,13 +1016,18 @@ class Deployment:
     def layout(
         self, discovered: Path, rolled: Path, run_id: str
     ) -> tuple[dict[str, str], str, Path]:
-        """The stage environment, the deployment directory on every host and the directory of
-        every host's role files, from passed `discover` and `roles` attempts."""
+        """Return the stage environment and the deployment and role files directories of every host.
+
+        The result comes from the passed `discover` and `roles` attempts.
+        """
         return self.stage_env(discovered), images.remote_dir(run_id), rolled / images.ROLES
 
     def package_of(self, context: StageContext) -> tuple[dict[str, str], str, Path]:
-        """`layout` for a stage after `roles`. Every host's `roles` attempt writes every host's
-        role files from the same inputs, so the first host's stand for all."""
+        """Return `layout` for a stage after `roles`.
+
+        Every host's `roles` attempt writes every host's role files from the same inputs, so the
+        first host's stand for all.
+        """
         first = Topology(self).instances(HOST)[0]
         return self.layout(
             context.outputs("discover"), context.outputs("roles", first), context.run_id
@@ -1027,12 +1054,13 @@ class Deployment:
         passed: Sequence[str] = (),
         staging: bool = False,
     ) -> Container:
-        """How `host` runs a step in the host image its `images` attempt `imaged` found: with
-        the model and run directory of each of its engines at their paths, and the KV event
-        root on an engine host.
+        """Return how `host` runs a step in the host image its `images` attempt `imaged` found.
 
-        With `staging`, each model directory's parent is writable instead of the directory
-        read-only, so the `model` stage can rename a staged tree into place."""
+        The container holds the model and run directory of each of its engines at their paths, and
+        the KV event root on an engine host. With `staging`, each model directory's parent is
+        writable instead of the directory read-only, so the `model` stage can rename a staged tree
+        into place.
+        """
         paths: list[str] = []
         extra = list(writable)
         engines = [role for role in host.roles if role.startswith("engine-")]
@@ -1070,7 +1098,7 @@ class Deployment:
     def image_ssh(
         self, context: StageContext, env: Mapping[str, str] | None = None, **options: Any
     ) -> ImageShell:
-        """An SSH runner of this stage whose scripts run in each host's host image."""
+        """Return an SSH runner of this stage whose scripts run in each host's host image."""
         return remote.ImageShell(
             self.ssh(context, env), lambda host: self.container_of(context, host, **options)
         )
@@ -1095,7 +1123,7 @@ class Deployment:
 
     @staticmethod
     def remote(context: StageContext) -> str:
-        """The attempt directory's counterpart in a host's deployment directory."""
+        """Return the attempt directory's counterpart in a host's deployment directory."""
         relative = context.directory.relative_to(context.run_directory)
         return f"runs/deploy/{context.run_id}/{relative}"
 
@@ -1103,9 +1131,11 @@ class Deployment:
         return SSH(env or self.env, context.directory / "logs")
 
     def live_ssh(self, instance: str = "") -> SSH:
-        """SSH for live checks, logging beside the stage directories it reads. The checks of
-        one stage instance log under its own directory, since several instances' checks may
-        run at once."""
+        """Return SSH for live checks, logging beside the stage directories it reads.
+
+        The checks of one stage instance log under its own directory, since several instances'
+        checks may run at once.
+        """
         return SSH(self.env, self.directory / "live" / instance)
 
     def run_id(self) -> str:
@@ -1134,8 +1164,7 @@ class Deployment:
         gpus: str | None = None,
         pid_host: bool = False,
     ) -> str:
-        """Run one host step of this stage in the host image, in a fresh host directory for its
-        attempt."""
+        """Run one host step of this stage in the host image, in a fresh host directory."""
         remote_dir = images.remote_dir(context.run_id)
         return remote.run(
             self.ssh(context, env),
@@ -1264,8 +1293,10 @@ class Deployment:
         return Outcome({"topology": topology.product(_json(out / "topology.json"))})
 
     def images(self, context: StageContext) -> Outcome:
-        """Pull and check the release images this host runs. Every later host step runs in
-        its host image, discovery's inspections included."""
+        """Pull and check the release images this host runs.
+
+        Every later host step runs in its host image, discovery's inspections included.
+        """
         if self.release is None:
             raise ValueError(
                 "the images stage needs the release manifest spec.release pins; run with "
@@ -1294,8 +1325,10 @@ class Deployment:
         return Outcome({"host_images": {"host": host.id, "images": pulled}})
 
     def roles(self, context: StageContext) -> None:
-        """Write every host's role files from discovery's configuration, then copy this host's
-        into its deployment directory."""
+        """Write every host's role files from discovery's configuration, then copy this host's.
+
+        The files are copied into its deployment directory.
+        """
         env = self.stage_env(context.outputs("discover"))
         hosts = load_hosts(Path(env["NARWHAL_HOSTS"]), env)
         host = next(h for h in hosts if h.id == context.instance)
@@ -1326,8 +1359,11 @@ class Deployment:
         )
 
     def _accelerators(self, context: StageContext, role: str) -> str:
-        """The accelerators `role`'s inspection sees: `rocm` for an engine that selects GPUs
-        through ROCR_VISIBLE_DEVICES, else `cuda`."""
+        """Return the accelerators `role`'s inspection sees.
+
+        The value is `rocm` for an engine that selects GPUs through ROCR_VISIBLE_DEVICES, else
+        `cuda`.
+        """
         _, _, roles = self.package_of(context)
         launch = _json(roles / self.owner(role).id / f"engine-launch.{role}.json")
         return "rocm" if launch.get("gpu_visibility_env") == "ROCR_VISIBLE_DEVICES" else "cuda"
@@ -1440,15 +1476,13 @@ class Deployment:
         return Outcome({"engine_identity": identity}, ({"name": role, **identity},))
 
     def _spent_launch(self, context: StageContext, host: Host, launch: str) -> None:
-        """Refuse a launch directory that already started a recorded engine, before stopping
-        any.
+        """Refuse a launch directory that already started a recorded engine, before stopping any.
 
-        A launch directory starts one recorded engine, so `engine-prepare` writes a fresh one
-        first, and the recorded engine runs on until the fresh directory's start replaces it.
-        A start that this run never recorded, because it was interrupted, spends nothing:
-        `narwhal-engine start --replace-unrecorded` removes its container and starts again from
-        the same checked plan. Only when a later stage holds evidence of that container does
-        the container go and the directory count as spent.
+        A launch directory starts one recorded engine, so `engine-prepare` writes a fresh directory
+        first. A start that this run never recorded, because it was interrupted, spends nothing:
+        `narwhal-engine start --replace-unrecorded` removes its container and starts again from the
+        same checked plan. The directory counts as spent only when a later stage holds evidence of
+        that container.
         """
         names = " ".join(USED_RECORDS)
         output = self.ssh(context).run(
@@ -1477,9 +1511,11 @@ class Deployment:
         raise Spent("launch", context.instance, f"it holds {used[0]} from an earlier engine")
 
     def _stop_previous_engine(self, context: StageContext, host: Host) -> None:
-        """Remove the engine container an earlier attempt of this stage started, whatever its
-        state: Docker may have restarted it in place, with the same ID and a new start, and it
-        would still hold the engine's port and GPUs."""
+        """Remove the engine container that an earlier attempt of this stage started.
+
+        The container goes whatever its state. Docker may have restarted it in place with the same
+        ID and a new start, and the container would hold the engine's port and GPUs.
+        """
         previous = (context.previous or {}).get("products", {}).get("engine_identity")
         if not previous:
             return
@@ -1495,9 +1531,11 @@ class Deployment:
     def _remove_container(
         ssh: SSH, host: Host, stage: str, identity: Mapping[str, Any], name: str
     ) -> str | None:
-        """Remove this run's recorded container while it exists, and return the state it was
-        in, `running` or `stopped`; None when it is gone. The container ID is the run's own, so
-        a container started again under it is removed too."""
+        """Remove this run's recorded container while it exists.
+
+        Return the state it was in, `running` or `stopped`, or None when it is gone. The container
+        ID is the run's own, so a container that started again under it goes too.
+        """
         cid = shlex.quote(identity["container_id"])
         output = ssh.run(
             host,
@@ -1511,7 +1549,7 @@ class Deployment:
 
     @staticmethod
     def _container_state(ssh: SSH, host: Host, stage: str, identity: Mapping[str, Any]) -> Any:
-        """The recorded container identity while that container runs from the same start."""
+        """Return the recorded container identity while that container runs from the same start."""
         output = ssh.run(
             host,
             stage,
@@ -1736,13 +1774,12 @@ class Deployment:
         checks: Sequence[tuple[str, int]],
         stop_timeout_s: int = supervision.STOP_GRACE_SECONDS,
     ) -> supervision.DockerContainer:
-        """Start `name` as a supervised container in place of the earlier attempt's, and wait
-        for its routes.
+        """Start `name` as a supervised container in place of the earlier attempt's.
 
-        Every host command the start needs runs first, and the earlier container stops in the
-        same command that starts the new one, so a running process is down only while it stops
-        and its replacement starts: for the witness, well inside a lease holder's deadline.
-        `stop_timeout_s` is the container's stop timeout.
+        The call waits for the new container's routes. Every host command the start needs runs
+        first. The earlier container stops in the same command that starts the new one, so a running
+        process is down only while it stops and its replacement starts. For the witness, that time
+        is well inside a lease holder's deadline. `stop_timeout_s` is the container's stop timeout.
         """
         env, remote_dir, _ = self.package_of(context)
         ssh = self.ssh(context, env)
@@ -1794,7 +1831,8 @@ class Deployment:
         The fleet file moved the process there, so this attempt starts it on `owner` and its
         record names `owner` alone: nothing else would stop the one the earlier attempt left,
         which keeps its port and, for a witness, a second lease. A host the fleet no longer
-        names is out of reach; `down` reports what it recorded there."""
+        names is out of reach; `down` reports what it recorded there.
+        """
         hosts = {host.id: host for host in self.hosts()}
         for record in (context.previous or {}).get("processes", []):
             earlier = hosts.get(str(record.get("host", "")))
@@ -1807,8 +1845,11 @@ class Deployment:
     def _stop_recorded(
         self, context: StageContext, ssh: SSH, host: Host, record: Mapping[str, Any], why: str
     ) -> None:
-        """Stop the process `record` names on `host`: a supervised container by its identity
-        and its name, which carries the run ID, and HAProxy by its recorded container."""
+        """Stop the process `record` names on `host`.
+
+        A supervised container stops by its identity and its name, which carries the run ID.
+        HAProxy stops by its recorded container.
+        """
         name = str(record["name"])
         if "kind" in record:
             units = self.supervisor(ssh, host, context.stage, context.run_id)
@@ -1826,7 +1867,8 @@ class Deployment:
 
         A router's instance is its host, so a router role that moved leaves the earlier
         instance's record passed and its router running, still a member of the pair's lease.
-        No stage runs for that instance again, so the primary's start stops it first."""
+        No stage runs for that instance again, so the primary's start stops it first.
+        """
         from . import run_record
 
         routers = {
@@ -1845,8 +1887,10 @@ class Deployment:
 
     @staticmethod
     def _stop_earlier(context: StageContext, units: supervision.Containers, name: str) -> bool:
-        """Stop the container `name` that an earlier attempt of this stage started; return
-        whether one ran."""
+        """Stop the container `name` that an earlier attempt of this stage started.
+
+        Return whether one ran.
+        """
         stopped = False
         for record in (context.previous or {}).get("processes", []):
             if record.get("name") == name:
@@ -2029,7 +2073,8 @@ class Deployment:
         """Write the SLO targets, deadline and calibration into every router's fleet file.
 
         A fleet that sets no SLO targets gets them from preflight's own figures, as
-        `feasibility.slo_targets` derives them, with the figures kept in `SLO_EVIDENCE`."""
+        `feasibility.slo_targets` derives them, with the figures kept in `SLO_EVIDENCE`.
+        """
         values = settings(self.env)
         env, remote_dir, _ = self.package_of(context)
         routers = Topology(self).instances(ROUTER)
@@ -2073,7 +2118,7 @@ class Deployment:
         )
 
     def _limits(self, context: StageContext) -> str:
-        """The host path of the fleet file that fleet-limits wrote."""
+        """Return the host path of the fleet file that fleet-limits wrote."""
         relative = context.outputs("fleet-limits").relative_to(context.run_directory)
         return f"runs/deploy/{context.run_id}/{relative}/fleet.json"
 
@@ -2094,8 +2139,10 @@ class Deployment:
         )
 
     def witness_start(self, context: StageContext) -> Outcome:
-        """Start `narwhal-witness` on its host as a supervised container, then check that both
-        router hosts read the lease through it with the control token."""
+        """Start `narwhal-witness` on its host as a supervised container.
+
+        Then check that both router hosts read the lease through it with the control token.
+        """
         routers = pair(self.env)
         host = self.owner("witness")
         env, remote_dir, package = self.package_of(context)
@@ -2151,15 +2198,11 @@ class Deployment:
     def router_start(self, context: StageContext) -> Outcome:
         """Start this host's router of the pair, the primary first, then its standby.
 
-        The primary starts with `--first-start-primary`, so it claims the witness's lease when
-        no router has held it or when it expired too long ago for a standby to take it over,
-        and otherwise starts as the standby of its peer. Before the primary starts, the stage
-        waits out a lease that expired so recently that a standby may still take it over. The
-        stage never removes a lease. Each start ends with the router overhead measured on the
-        router that controls the fleet.
-
-        A standby that runs with other lease options than the primary's stops before the
-        primary starts, and starts again in its own instance after it.
+        The primary starts with `--first-start-primary` when no router has held the lease, or when
+        the lease expired too long ago for a standby to take it over. Otherwise it starts as the
+        standby of its peer. Before the primary starts, the stage waits out a lease that expired so
+        recently that a standby may take it over, and never removes a lease. A standby with other
+        lease options than the primary's stops before the primary starts, and starts again after it.
         """
         values = settings(self.env)
         host = self.host(context.instance)
@@ -2190,9 +2233,9 @@ class Deployment:
                 return kept
         lease = self._lease_state(context, ssh, host, remote_dir, routers)
         # The live holder may be this host's router from an earlier attempt, such as one that
-        # claimed the lease and then failed its overhead check. Its replacement would shadow
-        # it and take its place, so no router would hold the lease. Stop it first; its lease
-        # then ages out below, as any stopped primary's does, unless the standby takes it over.
+        # claimed the lease and then failed its overhead check. Its replacement would shadow it and
+        # take its place, so no router would hold the lease. Stop it first. Its lease then ages out
+        # below, as any stopped primary's does, unless the standby takes it over.
         stopped_own = False
         own = primary and lease["live"] and self._holds(lease, host)
         if own and self._stop_earlier(context, units, "router"):
@@ -2203,8 +2246,8 @@ class Deployment:
             stopped_own = True
             lease = self._lease_state(context, ssh, host, remote_dir, routers)
         if primary and (hold := float(lease.get("hold_s") or 0)) > 0:
-            # A witness that started without its state grants no lease yet, so a primary
-            # started now would start as the standby. `hold` is what is left of its hold.
+            # A witness that started without its state grants no lease at first, so a primary that
+            # starts then starts as the standby. `hold` is what remains of its hold.
             self.announce(
                 f"router-start: the witness, started without its state file, grants no lease "
                 f"for another {hold:.0f}s of its {DEFAULT_MAX_TTL_S:g}s hold; {host.id}'s router "
@@ -2217,9 +2260,9 @@ class Deployment:
                 break
             if lease["live"] and not (stopped_own and self._holds(lease, host)):
                 break
-            # A standby may still take over a lease that expired this recently, so the primary
-            # would start as its standby; once no standby can, the primary claims the lease.
-            # A lease that this host's stopped router still holds counts from its expiry.
+            # A standby may take over a lease that expired this recently, so the primary would start
+            # as its standby. Once no standby can, the primary claims the lease. A lease that this
+            # host's stopped router holds counts from its expiry.
             expired = lease["now"] - lease["expires_at"]
             wait = MAX_HANDOFF_AGE_S + DEFAULT_SAFETY_MARGIN_S - expired
             if wait <= 0:
@@ -2305,9 +2348,11 @@ class Deployment:
 
     @staticmethod
     def _router_stop_timeout(fleet: Path) -> int:
-        """The router container's stop timeout: the drain its fleet file allows the requests in
-        flight, and the stop grace on top, so Docker never kills a router that is still
-        finishing a stream."""
+        """Return the router container's stop timeout.
+
+        It is the drain its fleet file allows the requests in flight, plus the stop grace, so Docker
+        never kills a router that is still finishing a stream.
+        """
         return supervision.stop_timeout(router_settings.drain_seconds(_json(fleet)))
 
     def _single_router(
@@ -2366,7 +2411,7 @@ class Deployment:
     def _lease_state(
         self, context: StageContext, ssh: SSH, host: Host, remote_dir: str, routers: Pair
     ) -> dict[str, Any]:
-        """The lease's holder and expiry as this host reads them, recorded before a start."""
+        """Return the lease's holder and expiry as this host reads them, recorded before a start."""
         script = _host_http(
             remote_dir, "witness", routers.witness_url, role=self.router_role(host.id)
         )
@@ -2389,8 +2434,7 @@ class Deployment:
         urls: Sequence[str],
         values: Settings,
     ) -> None:
-        """Wait for a router of the pair to control the fleet, then check it and measure its
-        overhead."""
+        """Wait for a router of the pair to control the fleet, then check and measure it."""
         ssh = self.image_ssh(context, env)
         deadline = time.monotonic() + READY_SECONDS
         controlling = None
@@ -2424,8 +2468,10 @@ class Deployment:
         url: str,
         values: Settings,
     ) -> None:
-        """Measure the router overhead under load and fail when its median round exceeds
-        NARWHAL_ROUTER_OVERHEAD_S."""
+        """Measure the router overhead under load and fail when its median round exceeds the limit.
+
+        The limit is NARWHAL_ROUTER_OVERHEAD_S.
+        """
         fleet = _json(context.outputs("fleet-limits") / "fleet.json")
         body = json.dumps({"model": fleet["model"], "prompt": _COMPLETION_PROMPT, "max_tokens": 32})
         script = _host_http(
@@ -2445,7 +2491,7 @@ class Deployment:
             "--warmup",
             str(OVERHEAD_WARMUP),
         )
-        # A failure names the measured overhead; the log holds the measurement.
+        # A failure names the measured overhead. The log holds the measurement.
         ssh = self.image_ssh(context, env)
         output = ssh.run(host, context.stage, "measure the router overhead", script)
         remote.write(context.directory, remote.files(output))
@@ -2469,16 +2515,13 @@ class Deployment:
         url: str,
         peer: str | None = None,
     ) -> Outcome | None:
-        """Readmit restarted engines to a router that still runs on an unchanged fleet.
+        """Readmit restarted engines to a router that runs on an unchanged fleet.
 
-        Returns None when the router must start again: it stopped, the fleet changed, or its
+        Return None when the router must start again: it stopped, the fleet changed, or its
         container runs with other router pair settings than the run's, such as another port, lease
-        or witness. A record from before the settings were kept counts as other settings. The
-        stage's instances run one router host at a time, so the router that starts again
-        drains and comes back before the next host's does. The engines are readmitted to the
-        router of the pair that controls the fleet, `url` or `peer`, from whichever host's
-        instance runs first, since the other router's check needs them serving; the standby
-        follows through handoffs.
+        or witness. A record that holds no pair settings counts as other settings. The engines are
+        readmitted to the router of the pair that controls the fleet, `url` or `peer`, because the
+        other router's check needs them serving.
         """
         earlier = self.directory / previous["directory"] / "router.json"
         recorded = previous["products"].get("router_identity")
@@ -2517,8 +2560,8 @@ class Deployment:
                 break
         if controlling is not None:
             iids = [f"n{_node(role)}" for role in restarted]
-            # The process start the router accepted for each engine before it restarted, from
-            # the earlier attempt's lifecycle; the router serves the restart once it differs.
+            # The process start the router accepted for each engine before it restarted, from the
+            # earlier attempt's lifecycle. The router serves the restart once it differs.
             lifecycle = self.directory / previous["directory"] / "router" / "lifecycle.json"
             starts = _json(lifecycle).get("process_starts", {}) if lifecycle.is_file() else {}
             engines = [f"{iid}={starts[iid]!r}" if iid in starts else iid for iid in iids]
@@ -2714,12 +2757,11 @@ class Deployment:
     def trial(self, context: StageContext) -> None:
         """Run the capacity trial through the router pair, from the workstation.
 
-        Before any load, the stage refuses an engine whose `checked.json` shows prefix caching
-        on, and a workload outside an engine's profiled domain. Through SSH forwards to the
-        load balancer, each router and Prometheus, it prepares the workload, then offers each
-        rate in order from a drained router and reconciles the rate's offers with the router
-        journals and counters. It then checks the engine, request, token, role and pool-load
-        series in Prometheus, and runs the post-load KV ring from the primary router's host.
+        Before any load, the stage refuses an engine whose `checked.json` shows prefix caching on,
+        and a workload outside an engine's profiled domain. It offers each rate in order from a
+        drained router through SSH forwards, and reconciles the rate's offers with the router
+        journals and counters. It checks the Prometheus series, then runs the post-load KV ring from
+        the primary router's host.
         """
         if self.trial_snapshot is None:
             raise ValueError("the trial stage runs only with --trial")
@@ -2849,12 +2891,12 @@ class Deployment:
         result: dict,
         alive: Callable[[], None],
     ) -> None:
-        """Prepare the workload, then offer each rate and reconcile it; stop at the first rate
-        that misses its thresholds, sees the fleet's control move, or does not reconcile.
+        """Prepare the workload, then offer each rate and reconcile it.
 
-        `client` is the socket the load client offers through, and `routers` each router's
-        socket. `alive` raises once a forward's `ssh` has exited; it runs around each phase, so
-        a lost forward fails the stage instead of leaving a rate's evidence incomplete.
+        Stop at the first rate that misses its thresholds, sees the fleet's control move, or does
+        not reconcile. `client` is the socket the load client offers through, and `routers` holds
+        each router's socket. `alive` raises when a forward's `ssh` has exited. It runs around each
+        phase, so a lost forward fails the stage instead of leaving a rate's evidence incomplete.
         """
         limit = stage_limit(self.env, context.stage)
         workload = context.directory / "workload"
@@ -3006,15 +3048,15 @@ class Deployment:
             json.loads(line) for line in (out / "requests.jsonl").read_text().splitlines() if line
         ]
         rows.append({**_json(out / "warmup.json"), "benchmark_warmup": True})
-        # The routers are sampled before and after the rate, so the gap between samples is the
-        # rate's length; it is the sample interval.
+        # The routers are sampled before and after the rate, so the gap between the samples is the
+        # rate's length, which is the sample interval.
         span = max(samples[-1]["monotonic"] - samples[0]["monotonic"], 1.0)
         joined = reconcile(name, rows, journal, samples, span)
         _private(out / "reconcile.json", joined)
         return joined
 
     def _journal(self, context: StageContext, run_id: str) -> list[dict[str, Any]]:
-        """The journal rows of every router whose client request ID carries `run_id`."""
+        """Return the journal rows of every router whose client request ID carries `run_id`."""
         env, remote_dir, _ = self.package_of(context)
         ssh = self.ssh(context, env)
         rows = []
@@ -3039,12 +3081,13 @@ class Deployment:
     # supervised process that restarted and passed its check again, and None once gone.
 
     def model_staged(self, instance: str, recorded: Any) -> Any:
-        """The staged checkpoint holds while each host's model directory keeps the file status
-        it had when staged, which a read of each file's status shows without hashing one.
+        """Return whether the staged checkpoint holds.
 
-        The read runs in the host image, as the `model` stage does, so a host needs no Python
-        of its own. Each model directory's parent is bound, as for staging, so a directory
-        that is gone reads as gone and Docker creates none in its place."""
+        It holds while each host's model directory keeps the file status it had when staged, which a
+        read of each file's status shows without hashing one. The read runs in the host image, as
+        the `model` stage does, so a host needs no Python of its own. Each model directory's parent
+        is bound, as for staging, so a directory that is gone reads as gone.
+        """
         ssh = self.live_image_ssh(staging=True)
         hosts = {host.id: host for host in self.hosts()}
         for host_id, directories in recorded["hosts"].items():
@@ -3067,7 +3110,7 @@ class Deployment:
         return recorded
 
     def host_images_now(self, instance: str, recorded: Any) -> Any:
-        """A host's release images hold while the host still has each recorded image ID."""
+        """Return whether a host's release images hold while the host has each recorded image ID."""
         ids = " ".join(shlex.quote(image) for image in recorded["images"].values())
         output = self.live_ssh(instance).run(
             self.host(recorded["host"]),
@@ -3080,9 +3123,12 @@ class Deployment:
         return recorded if found == list(recorded["images"].values()) else None
 
     def launch_usable(self, instance: str, recorded: Any) -> Any:
-        """A launch directory holds until the recorded engine it started stops or starts
-        again. A start that the run never recorded leaves it usable: `engine-start` takes that
-        start back and starts the engine again from the same checked plan."""
+        """Return whether a launch directory holds.
+
+        It holds until the recorded engine it started stops or starts again. A start that the run
+        never recorded leaves it usable: `engine-start` takes that start back and starts the engine
+        again from the same checked plan.
+        """
         from . import run_record
 
         launch = shlex.quote(recorded["directory"])
@@ -3169,7 +3215,7 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
                 self.announce(f"{stage}: {GONE}")
             return None
         except (supervision.SupervisionError, RemoteError, RemoteTimeout, OSError) as error:
-            # A restart that fails its check is not this stage's process any more.
+            # A restart that fails its check is not this stage's process.
             name = recorded.get("container", "container")
             self.announce(f"{stage}: the restarted {name} failed: {error}")
             return None
@@ -3178,7 +3224,7 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
         return Refreshed({"host": host.id, **current.record()})
 
     def sidecar_running(self, instance: str, recorded: Any) -> Any:
-        """The sidecar's container, after `verify` passes again for one Docker restarted."""
+        """Return the sidecar's container, after `verify` passes again for one Docker restarted."""
         _, remote_dir, _ = self.recorded_package()
         entry = self._recorded_entry("engine-prepare", instance)
         launch = shlex.quote(entry["products"]["launch"]["directory"])
@@ -3196,7 +3242,7 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
         return self._confirmed(recorded, "sidecar-start", verify, instance)
 
     def router_running(self, instance: str, recorded: Any) -> Any:
-        """The router's container, after `/health` answers again for one Docker restarted."""
+        """Return the router's container, after `/health` answers again for one Docker restarted."""
         url = self.router_url(instance)
         _, remote_dir, _ = self.recorded_package()
         return self._confirmed(
@@ -3213,7 +3259,7 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
         )
 
     def witness_running(self, instance: str, recorded: Any) -> Any:
-        """The witness's container, after `/health` answers again for one Docker restarted."""
+        """Return the witness's container once `/health` answers again after a Docker restart."""
         url = pair(self.env).witness_url
         _, remote_dir, _ = self.recorded_package()
         return self._confirmed(
@@ -3230,13 +3276,13 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
         )
 
     def balancer_running(self, instance: str, recorded: Any) -> Any:
-        """The HAProxy container, while it runs from the recorded start."""
+        """Return the HAProxy container, while it runs from the recorded start."""
         return self._container_state(
             self.live_ssh(), self.host(recorded["host"]), "load-balancer", recorded
         )
 
     def monitoring_running(self, instance: str, recorded: Any) -> Any:
-        """The monitoring stack's containers, while each recorded one still runs."""
+        """Return the monitoring stack's containers, while each recorded one still runs."""
         containers = " ".join(shlex.quote(cid) for cid in recorded["containers"].values())
         output = self.live_ssh().run(
             self.host(recorded["host"]),
@@ -3260,9 +3306,9 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
     def publish_status(self) -> list[str]:
         """Write the run's status beside its record and upload it to every router host.
 
-        Best effort: returns a warning for each host that the upload missed, which keeps the
-        status of the run before. A run whose roles stage, which creates the deployment directory,
-        has not passed on every host uploads nothing.
+        This is best effort. It returns a warning for each host that the upload missed, and that
+        host keeps the status of the run before. A run uploads nothing until its roles stage, which
+        creates the deployment directory, has passed on every host.
         """
         from . import run_record
 
@@ -3319,13 +3365,12 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
     # `down`: stop what the run started.
 
     def down(self) -> list[dict[str, Any]]:
-        """Stop the monitoring stack, the load balancer, the routers, the sidecars and the engines
-        this run started, newest first.
+        """Stop the monitoring stack, the load balancer, the routers, the sidecars and the engines.
 
-        Each recorded process is stopped while its recorded identity still matches. A start
-        that was interrupted before the run recorded it, or that replaced a recorded
-        container, leaves a container no record names: each host is then searched for the
-        containers that carry this run's ID, and those go too.
+        Only what this run started stops, newest first, and only while its recorded identity still
+        matches. A start can leave a container that no record names, when it was interrupted before
+        the run recorded it or replaced a recorded container. `down` then searches each host for the
+        containers that carry this run's ID and removes them too.
         """
         from . import run_record
 
@@ -3447,17 +3492,22 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
         return stopped
 
     def _homes(self, identifier: str) -> list[Host]:
-        """The hosts a process recorded on the host `identifier` may run on: that host, or
-        every host of the fleet when the fleet file no longer names it. A host renamed in the
-        fleet file is among them, and a container ID or a run's container name matches
-        nothing on the others."""
+        """Return the hosts that a process recorded on the host `identifier` may run on.
+
+        They are that host, or every host of the fleet when the fleet file does not name it. A host
+        renamed in the fleet file is among them. A container ID or a run's container name matches
+        nothing on the other hosts.
+        """
         hosts = self.hosts()
         named = [host for host in hosts if host.id == identifier]
         return named or hosts
 
     def _process(self, name: str, identifier: str) -> dict[str, Any]:
-        """A recorded process that `down` found nowhere. One whose host the fleet file no
-        longer names says so, since it may still run on a host `down` cannot reach."""
+        """Return a recorded process that `down` found nowhere.
+
+        If the fleet file does not name the process's host, the message says so, because the process
+        may run on a host that `down` cannot reach.
+        """
         process: dict[str, Any] = {"name": name, "host": identifier, "stopped": False}
         if all(host.id != identifier for host in self.hosts()):
             process["host_left"] = True
@@ -3466,15 +3516,13 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
     def unrecorded(
         self, ssh: SSH, host: Host, run_id: str, *, stack: bool
     ) -> list[tuple[str, str, bool, str]]:
-        """The containers on `host` that carry this run's ID: each as its kind, `run` or
-        `stack`, its name, whether it runs, and its ID.
+        """Return the containers on `host` that carry this run's ID.
 
-        A `run` container is one the run supervises: a router, the witness, a sidecar or
-        HAProxy. Its name is `narwhal-<run ID>-<name>` and its run label holds the run ID, so
-        no other run's container and none started by hand can match. With `stack`, a `stack`
-        container is one of a monitoring stack that Compose started from this run's
-        deployment directory, which the Compose working directory label names; the name is
-        its service.
+        Each is described by its kind (`run` or `stack`), its name, whether it runs, and its ID. A
+        `run` container is one the run supervises: a router, the witness, a sidecar or HAProxy. Its
+        name is `narwhal-<run ID>-<name>` and its run label holds the run ID, so no other run's
+        container and none started by hand can match. A `stack` container belongs to a monitoring
+        stack that Compose started from this run's deployment directory. Its name is its service.
         """
         from ..observability.stack.artifacts import STATE
         from ..observability.stack.start.stack import WORKING_DIR_LABEL
@@ -3513,8 +3561,10 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
 
     @staticmethod
     def _stage_of(name: str) -> str:
-        """The stage that starts the supervised container `name`, whose time limit its stop
-        takes."""
+        """Return the stage that starts the supervised container `name`.
+
+        Its stop takes that stage's time limit.
+        """
         if name.startswith("sidecar-"):
             return "sidecar-start"
         return {"router": "router-start", "witness": "witness-start"}.get(name, "load-balancer")
@@ -3522,11 +3572,11 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
     def _down_unrecorded(
         self, ssh: SSH, record: Mapping[str, Any], stopped: list[dict[str, Any]]
     ) -> None:
-        """Remove each container of this run that the steps before left, and add it to
-        `stopped`: to its process's entry, or to one of its own.
+        """Remove each container of this run that the steps before left, and add it to `stopped`.
 
-        The monitoring stack is searched for only when the run reached its `monitoring` stage:
-        a stack started by hand on a run that never did is not this run's to stop.
+        It goes to its process's entry, or to one of its own. The monitoring stack is searched for
+        only when the run reached its `monitoring` stage: a stack started by hand on a run that
+        never did is not this run's to stop.
         """
         run_id = record["run_id"]
         watched = any(entry["stage"] == "monitoring" for entry in record["stages"].values())
@@ -3552,8 +3602,8 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
                 )
             for kind, name, ran, cid in [*removed, *stack]:
                 name = "monitoring" if kind == "stack" else name
-                # Its process's entry on this host, or the entry of a process recorded on a
-                # host the fleet file no longer names, which this host then is.
+                # Its process's entry on this host, or the entry of a process recorded on a host
+                # that the fleet file does not name, which this host then is.
                 named = [p for p in stopped if p["name"] == name]
                 process = next(
                     (p for p in named if p["host"] == host.id),
@@ -3573,15 +3623,14 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
     def _remove_launched(
         ssh: SSH, host: Host, remote_dir: str, record: Mapping[str, Any], role: str
     ) -> list[tuple[bool, str]]:
-        """Remove every container that a launch directory of this run's `role` started, running
-        or not, and return whether each ran, with its ID.
+        """Remove every container that a launch directory of this run's `role` started.
 
-        `narwhal-engine start` writes the directory's ownership label to `docker-owner.json`
-        before `docker create`, which sets that label on the container, and writes
-        `container.id` before `docker start`. So a start interrupted at any point leaves its
-        container findable by the label, including one whose ID the run never recorded. The
-        recorded engine is removed before this, so a container that still runs here is one
-        such unrecorded start."""
+        Running or not, each is removed, and the result says whether each ran, with its ID.
+        `narwhal-engine start` writes the directory's ownership label to `docker-owner.json` before
+        `docker create`, and `container.id` before `docker start`, so a start interrupted at any
+        point leaves its container findable by the label. The recorded engine is removed before
+        this, so a container that still runs here is one such unrecorded start.
+        """
         launches = f"runs/deploy/{record['run_id']}/stages/engine-prepare/{role}"
         output = ssh.run(
             host,
@@ -3621,7 +3670,7 @@ _SUMMARY = (
 
 
 def recorded_roles(directory: Path) -> Path:
-    """The role files of every host that a passed `roles` attempt of the run wrote."""
+    """Return the role files of every host that a passed `roles` attempt of the run wrote."""
     from . import run_record
 
     for entry in run_record.read(directory)["stages"].values():
@@ -3631,7 +3680,7 @@ def recorded_roles(directory: Path) -> Path:
 
 
 def _sends(data: bytes) -> Callable[[Any], None]:
-    """A `feed` that writes `data` to a host command's standard input."""
+    """Return a `feed` that writes `data` to a host command's standard input."""
 
     def feed(output: Any) -> None:
         output.write(data)
@@ -3640,24 +3689,25 @@ def _sends(data: bytes) -> Callable[[Any], None]:
 
 
 def _load_client(argv: Sequence[str], log: Path, limit: float) -> int:
-    """Run the load client in its attempt directory under the stage's limit; the tests replace
-    it. Returns the client's exit code."""
+    """Run the load client in its attempt directory and return its exit code.
+
+    It runs under the stage's limit. The tests replace it.
+    """
     return stages.run(list(argv), stage="trial", log=log, cwd=log.parent, timeout=limit).returncode
 
 
 def _reachable(address: str | None) -> str:
-    """The address a host reaches a listener on: loopback for one bound to every address."""
+    """Return the address a host reaches a listener on: loopback for one bound to every address."""
     if address in (None, "", "0.0.0.0"):
         return "127.0.0.1"
     return "::1" if address == "::" else str(address)
 
 
 def _host_http(remote_dir: str, *args: str, role: str | None = None) -> str:
-    """A script that runs one `host_http` command in the host image, through an
-    `ImageShell`.
+    """Return a script that runs one `host_http` command in the host image, through an `ImageShell`.
 
-    With `role`, the command runs in that role's environment, so a readmission holds the
-    router's control token from the role file rather than from its command line.
+    With `role`, the command runs in that role's environment, so a readmission holds the router's
+    control token from the role file rather than from its command line.
     """
     environment = f"set +x && . ./runs/deployment/.env.{role} && " if role else ""
     return f"cd {shlex.quote(remote_dir)} && {environment}" + shlex.join(

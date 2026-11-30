@@ -1,5 +1,8 @@
-"""`narwhal deploy`: discover, reach and run a fleet on SSH hosts from the release's images,
-apply and follow a Kubernetes cluster's `NarwhalFleet`, or run a fleet on this workstation."""
+"""The `narwhal deploy` commands for SSH hosts, Kubernetes clusters and this workstation.
+
+They discover, reach and run a fleet on SSH hosts from the release's images, apply and follow a
+Kubernetes cluster's `NarwhalFleet`, or run a fleet on this workstation.
+"""
 
 from __future__ import annotations
 
@@ -58,74 +61,75 @@ from .runner import (
     stale_notice,
 )
 
-# The stages `narwhal deploy run --until` can stop after, the capacity trial included. A
-# Kubernetes stage is named as the SSH stage it corresponds to, and `install`, which applies the
-# engines' objects, is the one stage only Kubernetes has.
+# The stages `narwhal deploy run --until` accepts, including the capacity trial. A Kubernetes stage
+# has the name of the SSH stage it matches. `install`, which applies the engines' objects, is the
+# one stage that exists only on Kubernetes.
 RUN_STAGES = DEPLOY_GRAPH.order()[: DEPLOY_GRAPH.order().index(stage_run.TRIAL_STAGE) + 1] + tuple(
     stage for stage in KUBERNETES_GRAPH.order() if stage not in DEPLOY_GRAPH.stages
 )
-# The targets whose stage graph `plan`, `run`, `status` and `down` run in this process. Only the
-# SSH target runs here: on Kubernetes the fleet controller runs the graph, and the subcommands
-# drive the NarwhalFleet through `kubernetes_cli`. test_kubernetes_target adds the Kubernetes
-# target to drive the controller's stage actions through these commands.
+# The targets whose stage graph `plan`, `run`, `status` and `down` run in this process. Only the SSH
+# target qualifies. On Kubernetes the fleet controller runs the graph, and the subcommands drive the
+# NarwhalFleet through `kubernetes_cli`. test_kubernetes_target adds the Kubernetes target, to run
+# the controller's stage actions through these commands.
 TARGETS: dict[str, Any] = {"ssh": stage_run}
 
 DESCRIPTIONS = {
-    "init": "Pull the release's host image on each SSH host and inspect the host from it, "
-    "read the model's config.json and checkpoint digest there, or fetch a hf:// or s3:// model "
-    "once to learn its digest, and write a commented NarwhalFleet, ready for plan as written, "
-    "with a generated router token, and engine key with --engine-key, in a secrets file beside "
-    "it. With --target local, write a NarwhalFleet that names a dev template into the run "
-    "directory and download the engine build, model and tokenizer files the template pins. A "
-    "Kubernetes fleet needs no init.",
-    "plan": "Check every deployment input and each host's Docker daemon, then print "
-    "each stage up to the monitoring stack, or the capacity trial with --trial, and whether run "
-    "would run or skip it, and why.",
-    "run": "On SSH hosts with no fleet file yet, write it from --hosts, --known-hosts and "
-    "--model, as init does. Check each host as plan does, then run the stages from host access "
-    "to a ready router pair in the run directory, and "
-    "with --trial the capacity trial, skipping each stage whose recorded result still holds, and "
-    "stop at the first stage that fails.",
-    "status": "Print each stage's state and evidence from the run record, and check whether "
-    "each engine, sidecar, router and container the run started still runs or has stopped.",
-    "down": "Stop the monitoring stack, load balancer, routers, sidecars and engines the run "
-    "started, each only while its recorded identity still matches, and print each as stopped "
-    "or not running.",
-    "discover": "Log in to every host named in the loaded environment with its pinned host key, "
-    "inspect GPUs, the engine image and the checkpoint, and write the host inventory, launch "
-    "records, fleet and deployment.env.",
-    "access": "Check the inventory, then log in once to each host with its pinned host key and "
+    "init": "On each SSH host, pull the release's host image and inspect the host from it. "
+    "Read the model's config.json and checkpoint digest there. For a hf:// or s3:// model, "
+    "fetch it once to learn its digest. Write a commented NarwhalFleet, ready for plan as "
+    "written. Write a secrets file beside it with a generated router token, and with an "
+    "engine key when --engine-key is set. With --target local, write a NarwhalFleet that "
+    "names a dev template into the run directory. Download the engine build, model and "
+    "tokenizer files that the template pins. A Kubernetes fleet needs no init.",
+    "plan": "Check every deployment input and each host's Docker daemon. Print each stage up "
+    "to the monitoring stack, or up to the capacity trial with --trial. For each stage, say "
+    "whether run would run or skip it, and why.",
+    "run": "On SSH hosts with no fleet file yet, write one from --hosts, --known-hosts and "
+    "--model, as init does. Check each host as plan does. Then run the stages from host "
+    "access to a ready router pair in the run directory. With --trial, also run the capacity "
+    "trial. Skip each stage whose recorded result still holds. Stop at the first stage that "
+    "fails.",
+    "status": "Print each stage's state and evidence from the run record. Check whether each "
+    "engine, sidecar, router and container that the run started still runs or has stopped.",
+    "down": "Stop the monitoring stack, load balancer, routers, sidecars and engines that the "
+    "run started. Stop each one only while its recorded identity still matches. Print each "
+    "as stopped or not running.",
+    "discover": "Log in to every host named in the loaded environment, with its pinned host "
+    "key. Inspect the GPUs, the engine image and the checkpoint. Write the host inventory, "
+    "launch records, fleet and deployment.env.",
+    "access": "Check the inventory. Then log in once to each host with its pinned host key and "
     "record its hostname in a private log.",
     "transfer-measure": "Measure the KV handoffs of every engine whose backend sizes its "
-    "fabric budget from them, each to the next idle engine with the same launch inputs.",
+    "fabric budget from them. Measure each handoff to the next idle engine with the same "
+    "launch inputs.",
     "cache-groups": "Group the engine roles of the launch records into cache-equivalence "
-    "groups by image, model, allocation, runtime and transport, and by each engine's captured "
-    "cache layout or measured KV handoff, and write cache-groups.json.",
-    "fabric": "Size each cache group's KV budget and qualify every directed edge between "
-    "engine hosts against it with iperf3 or ib_write_bw, reusing a retained sample whose link "
-    "record is unchanged.",
-    "shell": "Open an interactive shell on a role's host, or with --run a shell in the host "
-    "image in the run's deployment directory with the role environment loaded.",
+    "groups. Group them by image, model, allocation, runtime and transport, and by each "
+    "engine's captured cache layout or measured KV handoff. Write cache-groups.json.",
+    "fabric": "Size each cache group's KV budget. Qualify every directed edge between engine "
+    "hosts against it with iperf3 or ib_write_bw. Reuse a retained sample whose link record "
+    "is unchanged.",
+    "shell": "Open an interactive shell on a role's host. With --run, open a shell in the host "
+    "image in the run's deployment directory, with the role environment loaded.",
     "tunnel": "Forward workstation loopback ports to a role's host until interrupted.",
 }
 # The subcommands that read the fleet file.
 FILE_ACTIONS = tuple(name for name in DESCRIPTIONS if name not in ("init", "cache-groups"))
 # The subcommands run alone after discover, which read the variables it derived.
-# The stage commands, which also run a fleet on this workstation with --target local, from the
-# fleet file init writes into the run directory.
+# The stage commands. With --target local they also run a fleet on this workstation, from the fleet
+# file that init writes into the run directory.
 STAGE_ACTIONS = ("plan", "run", "status", "down")
 LOCAL_RUN = local_target.DEFAULT_RUN
 # The run directories of the fleets on SSH hosts and Kubernetes, by `metadata.name`.
 RUNS = Path(".narwhal/runs")
 LOCAL_FLEET = local_target.FLEET_FILE
-# The stage commands that, on Kubernetes, attach to the fleet the cluster already holds, which
-# Helm, kubectl or a GitOps tool may have applied, so they need no fleet file there.
+# The stage commands that attach on Kubernetes to the fleet the cluster holds. Helm, kubectl or a
+# GitOps tool may have applied that fleet, so these commands need no fleet file there.
 ATTACH_ACTIONS = ("status", "down")
 DERIVED_ACTIONS = ("transfer-measure", "fabric", "shell", "tunnel")
 
 
 def _own(managers: list[str]) -> str:
-    """The field managers as the subject of "own": "helm (Update) owns", "a and b own"."""
+    """Return the field managers as the subject of "own": "helm (Update) owns", "a and b own"."""
     return f"{', '.join(managers)} {'owns' if len(managers) == 1 else 'own'}"
 
 
@@ -186,14 +190,14 @@ def add_commands(commands: Any) -> None:
         "deploy",
         help="Deploy a fleet on SSH hosts or a Kubernetes cluster, or run one of its stages alone",
         description="Deploy a fleet on SSH hosts, or on a Kubernetes cluster with --target "
-        "kubernetes. plan checks the inputs and prints what run would do, run takes the fleet "
-        "to a ready router pair and resumes at the stage that did not pass, status reports the "
-        "run and down stops what it started. On SSH hosts, discover inspects the "
-        "hosts and writes the generated configuration, access checks every login, and, from "
-        "a run directory whose roles stage passed, transfer-measure measures KV handoffs, "
-        "cache-groups groups the engines that share a fabric budget, fabric qualifies every "
-        "directed edge between engine hosts and shell opens a role shell, while tunnel "
-        "forwards router ports to the workstation.",
+        "kubernetes. plan checks the inputs and prints what run would do. run takes the fleet "
+        "to a ready router pair and resumes at the stage that did not pass. status reports the "
+        "run. down stops what the run started. On SSH hosts, discover inspects the hosts and "
+        "writes the generated configuration. access checks every login. From a run directory "
+        "whose roles stage passed, transfer-measure measures KV handoffs. cache-groups groups "
+        "the engines that share a fabric budget. fabric qualifies every directed edge between "
+        "engine hosts. shell opens a role shell. tunnel forwards router ports to the "
+        "workstation.",
         epilog="Documentation: https://athrael-soju.github.io/Narwhal/cli/Deploy/",
     )
     actions = deploy.add_subparsers(dest="action", required=True)
@@ -210,10 +214,10 @@ def add_commands(commands: Any) -> None:
                 "--fleet",
                 type=Path,
                 metavar="FILE",
-                help=f"the fleet file: a {fleet_resource.KIND} manifest in YAML, such as "
+                help=f"the fleet file, a {fleet_resource.KIND} manifest in YAML such as "
                 "init writes"
                 + (
-                    f" ({deploy_init.FLEET_FILE} by default"
+                    f" (default: {deploy_init.FLEET_FILE}"
                     + (
                         ", except for status and down with --target kubernetes)"
                         if name in STAGE_ACTIONS
@@ -221,12 +225,13 @@ def add_commands(commands: Any) -> None:
                     )
                 )
                 + (
-                    "; with --target kubernetes, optional, since the cluster holds the fleet"
+                    ". With --target kubernetes, it is optional, because the cluster holds "
+                    "the fleet"
                     if attaches
                     else ""
                 )
                 + (
-                    f"; with --target local, {LOCAL_FLEET} in the run directory by default"
+                    f". With --target local, the default is {LOCAL_FLEET} in the run directory"
                     if name in STAGE_ACTIONS
                     else ""
                 ),
@@ -251,24 +256,25 @@ def add_commands(commands: Any) -> None:
             action.add_argument(
                 "--run",
                 type=Path,
-                help="run directory that holds the run record; run creates it (default: "
-                f"{RUNS}/ and the fleet's spec.ssh.monitoring.fleetName on SSH hosts or its "
-                f"metadata.namespace on Kubernetes, and {LOCAL_RUN} with --target local)",
+                help="run directory that holds the run record. run creates it (default: "
+                f"{RUNS}/NAME, where NAME is the fleet's spec.ssh.monitoring.fleetName on SSH "
+                "hosts or its metadata.namespace on Kubernetes. With --target local, the "
+                f"default is {LOCAL_RUN})",
             )
             action.add_argument(
                 "--target",
                 choices=("ssh", "kubernetes", "local"),
                 default="ssh",
-                help="where the fleet runs: SSH hosts, a Kubernetes cluster, whose "
-                "NarwhalFleet the run applies and whose controller it follows, or this "
-                "workstation, from a dev template (default: %(default)s)",
+                help="where the fleet runs: on SSH hosts, on a Kubernetes cluster, or on this "
+                "workstation from a dev template. On Kubernetes, the run applies the "
+                "NarwhalFleet and follows its controller (default: %(default)s)",
             )
             if name == "run":
                 action.add_argument(
                     "--alongside",
                     action="store_true",
                     help="with --target local, start this fleet while another local fleet is "
-                    "up; each fleet takes its own memory",
+                    "up. Each fleet takes its own memory",
                 )
                 _first_run_options(action)
             if name in ("run", "down"):
@@ -276,24 +282,26 @@ def add_commands(commands: Any) -> None:
                     "--timeout",
                     type=_seconds,
                     metavar="SECONDS",
-                    help="with --target kubernetes, how long to follow the fleet until it is "
-                    f"ready, or for down stopped (default: {kubernetes_cli.FOLLOW_SECONDS} for "
-                    f"run, {kubernetes_cli.STOP_SECONDS} for down)",
+                    help="with --target kubernetes, how long run follows the fleet until it is "
+                    "ready, and how long down waits until it stops (default: "
+                    f"{kubernetes_cli.FOLLOW_SECONDS} for run, {kubernetes_cli.STOP_SECONDS} "
+                    "for down)",
                 )
             if name == "down":
                 action.add_argument(
                     "--delete",
                     action="store_true",
-                    help="with --target kubernetes, delete the NarwhalFleet once it stopped; "
-                    "with --target local, delete the run directory with its downloads and logs",
+                    help="with --target kubernetes, delete the NarwhalFleet after it stops. "
+                    "With --target local, delete the run directory with its downloads and logs",
                 )
             if name == "plan":
                 action.add_argument(
                     "--model",
                     metavar="PATH",
-                    help="the model directory, or its config.json, on the workstation: estimate "
-                    "from it whether the first-token budget can fit slo.ttft_s before any GPU "
-                    "work (default: on SSH hosts, the config.json engine 1's host holds)",
+                    help="the model directory, or its config.json, on the workstation. plan "
+                    "estimates from it, before any GPU work, whether the first-token budget can "
+                    "fit slo.ttft_s (default: on SSH hosts, the config.json that engine 1's "
+                    "host holds)",
                 )
             if name in ("plan", "run"):
                 release = action.add_mutually_exclusive_group()
@@ -301,16 +309,16 @@ def add_commands(commands: Any) -> None:
                     "--release",
                     metavar="VERSION",
                     help="the Narwhal release whose manifest to read from its GitHub release "
-                    "over HTTPS; it must equal spec.release.version (default: "
+                    "over HTTPS. It must equal spec.release.version (default: "
                     "spec.release.version)",
                 )
                 release.add_argument(
                     "--release-manifest",
                     type=Path,
                     metavar="FILE",
-                    help=f"read the release manifest from FILE, a {release_manifest.FILE_NAME} "
-                    "copied for an air-gapped or pre-release deploy, instead of the GitHub "
-                    "release; its SHA-256 must equal spec.release.manifestSha256",
+                    help="read the release manifest from FILE instead of the GitHub release. "
+                    f"FILE is a {release_manifest.FILE_NAME} copied for an air-gapped or "
+                    "pre-release deploy. Its SHA-256 must equal spec.release.manifestSha256",
                 )
                 action.add_argument(
                     "--until",
@@ -324,24 +332,24 @@ def add_commands(commands: Any) -> None:
                     "--trial",
                     type=Path,
                     metavar="WORKLOAD",
-                    help="narwhal.capacity-trial file: run the capacity trial of this workload "
-                    "against its thresholds after the monitoring stack, on SSH hosts",
+                    help="narwhal.capacity-trial file. On SSH hosts, run the capacity trial of "
+                    "this workload against its thresholds after the monitoring stack",
                 )
                 action.add_argument(
                     "--concurrency",
                     type=_concurrency,
                     metavar="N",
                     help="on SSH hosts, how many instances of a concurrent stage run at once, "
-                    "such as one per engine, and how many of their live checks; 1 runs them "
-                    f"one at a time (default: {stage_run.CONCURRENCY})",
+                    "such as one per engine. The same number applies to their live checks. 1 "
+                    f"runs them one at a time (default: {stage_run.CONCURRENCY})",
                 )
                 action.add_argument(
                     "--reuse-from",
                     metavar="RUN",
                     help="earlier run whose profiles and calibration to copy while every input "
-                    "they depend on matches: its run directory on SSH hosts, or with --target "
-                    f"kubernetes an earlier fleet's UID from status.previousRuns, which sets "
-                    f"the {fleet_resource.KIND}'s spec.reuseFrom",
+                    "they depend on matches. On SSH hosts, give its run directory. With "
+                    "--target kubernetes, give an earlier fleet's UID from status.previousRuns. "
+                    f"The UID sets the {fleet_resource.KIND}'s spec.reuseFrom",
                 )
             continue
         if name not in ("discover", "cache-groups"):
@@ -359,7 +367,7 @@ def add_commands(commands: Any) -> None:
                 "--out",
                 type=Path,
                 required=True,
-                help="evidence directory for cache-groups.json, created when absent",
+                help="evidence directory for cache-groups.json. The command creates it when absent",
             )
             action.add_argument(
                 "--run",
@@ -373,7 +381,7 @@ def add_commands(commands: Any) -> None:
                 action="append",
                 default=[],
                 metavar="ROLE=PATH",
-                help="an engine role's captured cache-layout.json; repeat for every engine "
+                help="an engine role's captured cache-layout.json. Repeat for every engine "
                 "that captures its cache layout",
             )
             action.add_argument(
@@ -382,7 +390,7 @@ def add_commands(commands: Any) -> None:
                 action="append",
                 default=[],
                 metavar="ROLE=PATH",
-                help="an engine role's measured transfer.json; repeat for every engine whose "
+                help="an engine role's measured transfer.json. Repeat for every engine whose "
                 "KV handoffs are measured",
             )
         if name in ("transfer-measure", "fabric"):
@@ -390,7 +398,7 @@ def add_commands(commands: Any) -> None:
                 "--run",
                 type=Path,
                 help="run directory whose roles stage passed on every host (default: "
-                f"{RUNS}/ and the fleet's spec.ssh.monitoring.fleetName)",
+                f"{RUNS}/NAME, where NAME is the fleet's spec.ssh.monitoring.fleetName)",
             )
         if name == "fabric":
             action.add_argument(
@@ -411,9 +419,9 @@ def add_commands(commands: Any) -> None:
             action.add_argument(
                 "--run",
                 type=Path,
-                help="run directory whose roles stage passed: open the shell in the host "
-                "image with the role environment loaded (default: the fleet's run directory "
-                f"under {RUNS}, where its record exists)",
+                help="run directory whose roles stage passed. With it, open the shell in the "
+                "host image with the role environment loaded (default: the fleet's run "
+                f"directory under {RUNS}, where its record exists)",
             )
         if name == "tunnel":
             action.add_argument("--role", default="router", help="role whose host to forward to")
@@ -421,7 +429,7 @@ def add_commands(commands: Any) -> None:
                 "--run",
                 type=Path,
                 help="without --hosts, the run directory whose record names the role's host "
-                f"(default: {RUNS}/ and the fleet's spec.ssh.monitoring.fleetName)",
+                f"(default: {RUNS}/NAME, where NAME is the fleet's spec.ssh.monitoring.fleetName)",
             )
             action.add_argument(
                 "--forward",
@@ -429,7 +437,7 @@ def add_commands(commands: Any) -> None:
                 action="append",
                 required=True,
                 metavar="LOCAL_PORT:REMOTE_PORT",
-                help="forward workstation 127.0.0.1:LOCAL_PORT to REMOTE_PORT; repeatable",
+                help="forward workstation 127.0.0.1:LOCAL_PORT to REMOTE_PORT (repeatable)",
             )
             action.add_argument(
                 "--remote-address",
@@ -456,12 +464,12 @@ FIRST_RUN = (
 
 
 def _first_run_options(action: argparse.ArgumentParser) -> None:
-    """The options with which `run` writes the fleet file when there is none, as `init` does."""
+    """Return the options with which `run` writes a missing fleet file, as `init` does."""
     first = action.add_argument_group(
         "a first run",
         f"On SSH hosts with no fleet file yet, run writes {deploy_init.FLEET_FILE} and its "
-        "secrets file from these options, as init does, then checks and deploys it. With a "
-        "fleet file, run deploys it as written and refuses them.",
+        "secrets file from these options, as init does. Then run checks and deploys the fleet. "
+        "With a fleet file, run deploys it as written and refuses these options.",
     )
     first.add_argument(
         "--hosts",
@@ -506,8 +514,9 @@ def _first_run_options(action: argparse.ArgumentParser) -> None:
     first.add_argument(
         "--router-pair",
         action="store_true",
-        help="run a standby router on the second host, and HAProxy and the witness on the "
-        "third; needs three hosts or more (default: one router, with no failover)",
+        help="run a standby router on the second host. Run HAProxy and the witness that "
+        "grants the pair's lease on the third. The fleet then survives the loss of any one "
+        "host. This needs three hosts or more (default: one router, with no failover)",
     )
     first.add_argument(
         "--model-token-env",
@@ -518,10 +527,10 @@ def _first_run_options(action: argparse.ArgumentParser) -> None:
         "--gpus-per-engine",
         type=_gpus_per_engine,
         metavar="N",
-        help="how many GPUs each engine takes: every host then runs as many engines as "
-        "its GPUs hold, and the fleet names each one in spec.engines.nodes; N must divide "
-        "each host's GPUs (default: discover derives two engines on one host, and one on each "
-        "of several, each with an equal share of its host's GPUs)",
+        help="how many GPUs each engine takes. Every host then runs as many engines as its "
+        "GPUs hold. The fleet names each engine in spec.engines.nodes. N must divide each "
+        "host's GPUs (default: discover derives the engines. It derives two on one host, or "
+        "one on each of several hosts. Each gets an equal share of its host's GPUs)",
     )
 
 
@@ -530,14 +539,15 @@ def _init_options(action: argparse.ArgumentParser) -> None:
         "--target",
         choices=("ssh", "local"),
         default="ssh",
-        help="where the fleet runs: SSH hosts, which init inspects from the release's host "
-        "image, or this workstation. A Kubernetes fleet needs no init (default: %(default)s)",
+        help="where the fleet runs: on SSH hosts or on this workstation. On SSH hosts, init "
+        "inspects each host from the release's host image. A Kubernetes fleet needs no init "
+        "(default: %(default)s)",
     )
     action.add_argument(
         "--out",
         type=Path,
-        help="with --target ssh, the NarwhalFleet file to write; init also writes FILE's "
-        "-secrets file beside it, and refuses to overwrite either (default: "
+        help="with --target ssh, the NarwhalFleet file to write. init also writes FILE's "
+        "-secrets file beside it. init refuses to overwrite either file (default: "
         f"{deploy_init.FLEET_FILE})",
     )
     release = action.add_mutually_exclusive_group()
@@ -545,43 +555,45 @@ def _init_options(action: argparse.ArgumentParser) -> None:
         "--release",
         metavar="VERSION",
         help="with --target ssh, the Narwhal release whose manifest to read from its GitHub "
-        "release over HTTPS; it must be this Narwhal's (default: this Narwhal's version)",
+        "release over HTTPS. It must be this Narwhal's (default: this Narwhal's version)",
     )
     release.add_argument(
         "--release-manifest",
         type=Path,
         metavar="FILE",
-        help=f"with --target ssh, read the release manifest from FILE, a "
+        help="with --target ssh, read the release manifest from FILE. FILE is a "
         f"{release_manifest.FILE_NAME} copied for an air-gapped or pre-release deploy",
     )
     action.add_argument(
         "--name",
-        help="with --target ssh, the fleet's name, written as spec.ssh.monitoring.fleetName: "
-        "the fleet label of its series and the name of its run directory (default: "
+        help="with --target ssh, the fleet's name, written as spec.ssh.monitoring.fleetName. "
+        "The name is the fleet label of its series and the name of its run directory (default: "
         f"{deploy_init.FLEET_NAME})",
     )
     action.add_argument(
         "--router-pair",
         action="store_true",
-        help="with --target ssh, run a standby router on the second host, and HAProxy and the "
-        "witness that grants the pair's lease on the third, so the fleet survives the loss of "
-        "any one host; needs three hosts or more (default: one router, with no failover)",
+        help="with --target ssh, run a standby router on the second host. Run HAProxy and the "
+        "witness that grants the pair's lease on the third. The fleet then survives the loss "
+        "of any one host. This needs three hosts or more (default: one router, with no "
+        "failover)",
     )
     action.add_argument(
         "--model-token-env",
         metavar="NAME",
         help="with --target ssh and a private hf:// or s3:// source, the variable on this "
-        "workstation that holds the source's token, which init fetches with and writes to the "
+        "workstation that holds the source's token. init fetches with it and writes it to the "
         "secrets file as modelToken",
     )
     action.add_argument(
         "--gpus-per-engine",
         type=_gpus_per_engine,
         metavar="N",
-        help="with --target ssh, how many GPUs each engine takes: every host then runs as many "
-        "engines as its GPUs hold, and the fleet names each one in spec.engines.nodes; N must "
-        "divide each host's GPUs (default: discover derives two engines on one host, and one on "
-        "each of several, each with an equal share of its host's GPUs)",
+        help="with --target ssh, how many GPUs each engine takes. Every host then runs as "
+        "many engines as its GPUs hold. The fleet names each engine in spec.engines.nodes. N "
+        "must divide each host's GPUs (default: discover derives the engines. It derives two "
+        "on one host, or one on each of several hosts. Each gets an equal share of its "
+        "host's GPUs)",
     )
     action.add_argument(
         "--run",
@@ -599,8 +611,8 @@ def _init_options(action: argparse.ArgumentParser) -> None:
         "--engine-count",
         type=int,
         metavar="N",
-        help="with --target local, engines, 2 to 8, written as spec.local.engineCount "
-        "(default: the template's)",
+        help="with --target local, the number of engines, 2 to 8, written as "
+        "spec.local.engineCount (default: the template's)",
     )
     action.add_argument(
         "--port-base",
@@ -626,8 +638,8 @@ def _init_options(action: argparse.ArgumentParser) -> None:
     action.add_argument(
         "--known-hosts",
         metavar="FILE",
-        help="with --target ssh, the known-hosts file that holds each host's key, which init "
-        "checks the hosts against and writes as spec.ssh.knownHosts",
+        help="with --target ssh, the known-hosts file that holds each host's key. init checks "
+        "the hosts against it and writes it as spec.ssh.knownHosts",
     )
     action.add_argument(
         "--jump",
@@ -639,7 +651,7 @@ def _init_options(action: argparse.ArgumentParser) -> None:
         "--model",
         metavar="PATH",
         help="with --target ssh, the checkpoint directory every engine host holds, at one "
-        "absolute path, or the hf://OWNER/NAME or s3://BUCKET/PREFIX source to fetch; init "
+        "absolute path, or the hf://OWNER/NAME or s3://BUCKET/PREFIX source to fetch. init "
         "reads config.json and the tree digest from it and names the served model after it. "
         "With --target local, the GGUF file or checkpoint directory matching the template's "
         "checksums, written as spec.local.model",
@@ -658,11 +670,11 @@ def _init_options(action: argparse.ArgumentParser) -> None:
     action.add_argument(
         "--transport",
         choices=(deploy_init.TCP, deploy_init.RDMA),
-        help="how the engines send KV, which init writes as the launch entry "
-        f"NARWHAL_TRANSFER_TRANSPORT; with {deploy_init.TCP} it caps the context at "
-        f"{deploy_init.TCP_CONTEXT} tokens (default: none written, and discover derives "
-        f"{deploy_init.RDMA} when the engines span machines that each have an HCA, else "
-        f"{deploy_init.TCP})",
+        help="how the engines send KV. init writes it as the launch entry "
+        f"NARWHAL_TRANSFER_TRANSPORT. {deploy_init.TCP} caps the context at "
+        f"{deploy_init.TCP_CONTEXT} tokens (default: none written. discover then derives "
+        f"{deploy_init.RDMA} when the engines span machines that each have an HCA, and "
+        f"{deploy_init.TCP} otherwise)",
     )
 
 
@@ -691,10 +703,12 @@ def _init(args: argparse.Namespace, env: dict[str, str]) -> int:
 def _write_fleet(
     args: argparse.Namespace, out: Path, console: Any = None
 ) -> deploy_init.Written | None:
-    """Write the SSH fleet file `out` and its secrets file from the options `init` and a first
-    `run` share, and print what was written; None after naming each option that is missing.
-    In a terminal, `console`, the steps show as they run and the fleet as a short summary;
-    elsewhere every value prints with its source."""
+    """Write the SSH fleet file `out` and its secrets file from the options `init` and `run` share.
+
+    Print what was written. Return None after naming each missing option. In a terminal, `console`
+    shows the steps as they run and the fleet as a short summary. Elsewhere every value prints with
+    its source.
+    """
     refused = []
     if not args.hosts:
         refused.append("--hosts: name each engine host's SSH destination")
@@ -744,9 +758,10 @@ def _write_fleet(
 
 
 def _first_run(args: argparse.Namespace) -> int | None:
-    """Write the fleet file of a `run` that names its hosts and has no fleet file yet, as
-    `init` does, so one command deploys a fleet. None once the run can go on, else the exit
-    code."""
+    """Write the fleet file of a `run` that names its hosts and has none, as `init` does.
+
+    One command then deploys a fleet. Return None when the run can continue, else the exit code.
+    """
     given = [option for option in FIRST_RUN if getattr(args, option, None)]
     if not given:
         return None
@@ -847,7 +862,7 @@ def _access(hosts: list[Host], env: dict[str, str]) -> int:
 
 
 def _recorded(args: argparse.Namespace, env: dict[str, str]) -> tuple[Any, list[Host]]:
-    """The deployment of the run directory `--run` names and its hosts, from its record."""
+    """Return the deployment of the run directory `--run` names and its hosts, from its record."""
     deployment = stage_run.Deployment(args.run.resolve(), env)
     stage_env, _, _ = deployment.recorded_package()
     return deployment, load_hosts(Path(stage_env["NARWHAL_HOSTS"]), stage_env)
@@ -940,7 +955,7 @@ def _check_trial(args: argparse.Namespace) -> None:
 
 
 def _deployment(args: argparse.Namespace, env: dict[str, str], *, dry: bool = False) -> Any:
-    """The target's deployment of the run directory; on SSH hosts it carries `--trial`."""
+    """Return the target's deployment of the run directory. On SSH hosts it carries `--trial`."""
     directory = args.run.resolve()
     if args.target == "ssh":
         trial = getattr(args, "trial_snapshot", None)
@@ -953,7 +968,7 @@ def _deployment(args: argparse.Namespace, env: dict[str, str], *, dry: bool = Fa
 
 
 def _inputs(args: argparse.Namespace, env: dict[str, str]) -> dict[str, Any] | None:
-    """The run's inputs, or None after reporting every missing or malformed one."""
+    """Return the run's inputs, or None after reporting every missing or malformed one."""
     try:
         if args.target == "ssh":
             # The trial's bytes are read once: the trial input is their digest, and the trial
@@ -981,7 +996,7 @@ def _invalid(problems: Sequence[str]) -> None:
 
 
 def _reuse(check: Any) -> tuple[dict[str, Any], str]:
-    """A stage's comparison with the earlier run, as a result row field and a plan line."""
+    """Return a stage's comparison with the earlier run, as a result row field and a plan line."""
     row = {
         "run_id": check.run_id,
         "reused": check.reusable,
@@ -996,8 +1011,10 @@ def _reuse(check: Any) -> tuple[dict[str, Any], str]:
 
 
 def _decisions(decisions: Any, console: Any = None) -> list[dict[str, Any]]:
-    """The result rows of what `plan` decided. They are printed a line each, or, on the
-    `console` of a terminal, as one table grouped by gate."""
+    """Return the result rows of what `plan` decided.
+
+    Each prints as one line. On the `console` of a terminal they print as one table grouped by gate.
+    """
     rows = []
     shown = []
     for decision in decisions:
@@ -1035,7 +1052,7 @@ _ESTIMATE_FIELDS = {
 
 
 def _estimate_field(name: str) -> str:
-    """The fleet field of a variable the first-token estimate names."""
+    """Return the fleet field of a variable the first-token estimate names."""
     return _ESTIMATE_FIELDS.get(name, name)
 
 
@@ -1049,8 +1066,10 @@ class _Estimated:
 
 
 def _workstation_config(argument: str) -> dict[str, Any]:
-    """The model configuration `--model` names on this workstation: a directory's config.json,
-    or the file itself."""
+    """Return the model configuration `--model` names on this workstation.
+
+    It is a directory's config.json, or the file itself.
+    """
     path = Path(argument)
     config_path = path if path.suffix == ".json" else path / "config.json"
     try:
@@ -1065,8 +1084,10 @@ def _workstation_config(argument: str) -> dict[str, Any]:
 
 
 def _host_config(env: Mapping[str, str], hosts: Sequence[Host]) -> tuple[dict | None, str]:
-    """The model configuration engine 1's host holds in its model directory, read over SSH,
-    or None and why not."""
+    """Return the model configuration engine 1's host holds in its model directory, read over SSH.
+
+    Return None and why not when it cannot be read.
+    """
     directory = discovery.value(env, 1, "MODEL_DIR")
     host = next((h for h in hosts if any(r.startswith("engine-") for r in h.roles)), None)
     if not directory or host is None:
@@ -1096,10 +1117,12 @@ def _estimate(
     basis: str = "",
     action: str = "plan",
 ) -> _Estimated:
-    """Estimate the first-token budget from the model's configuration and the checked
-    variables `env`; report a budget that cannot fit as a failed gate and a close one as a
-    warning. Without a configuration, `missing` says why. `basis`, when given, says which
-    topology the estimate prices."""
+    """Estimate the first-token budget from the model's configuration and the variables `env`.
+
+    `env` holds the checked variables. Report a budget that cannot fit as a failed gate and a close
+    budget as a warning. Without a configuration, `missing` says why. `basis`, when given, names the
+    topology that the estimate prices.
+    """
     if config is None:
         return _Estimated(None, [missing])
     shape = feasibility.ModelShape.of(dict(config))
@@ -1126,7 +1149,7 @@ _UNDERIVED = (
 
 
 def _priced(env: Mapping[str, str], source: str) -> str:
-    """The note that names the topology the estimate prices from `env`, and its source."""
+    """Return the note that names the topology the estimate prices from `env`, and its source."""
     found = feasibility.settings(env)
     gpus = f"{found.gpus} {'GPU' if found.gpus == 1 else 'GPUs'}"
     return (
@@ -1139,9 +1162,9 @@ def _priced(env: Mapping[str, str], source: str) -> str:
 class _Inspected:
     """What `plan` learned by inspecting the engine hosts as `discover` will.
 
-    `derived` is the topology, or None with why in `unchecked` when `plan` made no inspection,
-    or with what `discover` would refuse: in `hosts` by host ID where one host fails, else in
-    `fleet`.
+    `derived` is the topology. It is None when `plan` made no inspection, with the reason in
+    `unchecked`. It is also None when `discover` would refuse, with the reason in `hosts` by host ID
+    where one host fails, else in `fleet`.
     """
 
     derived: topology.Derived | None = None
@@ -1156,8 +1179,10 @@ class _Inspected:
 
 
 def _inspect(args: argparse.Namespace, env: Mapping[str, str], ssh: SSH) -> _Inspected:
-    """Inspect each engine host in the release's host image, with its GPUs passed through,
-    as `discover` will. It reads the hosts and starts no GPU work."""
+    """Inspect each engine host in the release's host image, with its GPUs passed through.
+
+    The inspection is the one `discover` will make. It reads the hosts and starts no GPU work.
+    """
     manifest = getattr(args, "release_loaded", None)
     try:
         if manifest is None:
@@ -1184,8 +1209,10 @@ def _inspect(args: argparse.Namespace, env: Mapping[str, str], ssh: SSH) -> _Ins
 def _derived_env(
     env: Mapping[str, str], inspected: _Inspected | None
 ) -> tuple[dict[str, str], str]:
-    """The variables the estimate prices on SSH hosts, with the topology `discover` would
-    derive from the engine hosts over the fleet's own, and the note that says which."""
+    """Return the variables the estimate prices on SSH hosts, and which topology they come from.
+
+    The topology that `discover` would derive from the engine hosts replaces the fleet's own.
+    """
     if inspected is None or inspected.derived is None:
         why = inspected.why if inspected else "an engine host's Docker daemon gave no answer"
         return dict(env), (
@@ -1198,8 +1225,10 @@ def _derived_env(
 
 @dataclasses.dataclass
 class _Checked:
-    """What `plan` checks before any stage: each host's problems, and the first-token
-    estimate, whose `code` is the exit code when the budget cannot fit."""
+    """What `plan` checks before any stage: each host's problems and the first-token estimate.
+
+    The estimate's `code` is the exit code when the budget cannot fit.
+    """
 
     problems: dict[str, list[str]]
     estimated: _Estimated
@@ -1212,9 +1241,11 @@ class _Checked:
 def _host_checks(
     args: argparse.Namespace, env: dict[str, str], model: str | None, action: str
 ) -> _Checked:
-    """Check each host's Docker daemon and ports, and estimate the first-token budget, as
-    `plan` does and `run` repeats before its first stage. `model` is the workstation copy of
-    the model's configuration that `plan --model` names."""
+    """Check each host's Docker daemon and ports, and estimate the first-token budget.
+
+    `plan` does this and `run` repeats it before its first stage. `model` is the workstation copy of
+    the model's configuration that `plan --model` names.
+    """
     config: Mapping[str, Any] | None = None
     missing = "no first-token budget estimate: give --model with the model's config.json"
     estimated: _Estimated | None = None
@@ -1232,11 +1263,11 @@ def _host_checks(
     # What `discover` would refuse of the fleet as a whole.
     refused: list[str] = []
     unchecked = ""
-    # Each SSH host runs its supervised processes as Docker containers. Each port the fleet
-    # listens on must be free or held by the run's own container, each address a process binds
-    # must be one the host holds, and each checkpoint directory and engine image that no stage
-    # brings must be there; on a cluster, access checks the cluster when `run` starts. Without
-    # --model, engine 1's host gives the model's configuration.
+    # Each SSH host runs its supervised processes as Docker containers. Each port the fleet listens
+    # on must be free or held by the run's own container. Each address a process binds must be one
+    # the host holds. Each checkpoint directory and engine image that no stage provides must exist.
+    # On a cluster, access checks the cluster when `run` starts. Without --model, engine 1's host
+    # gives the model's configuration.
     priced, basis = dict(env), ""
     if args.target == "ssh":
         ssh = SSH(env, _access_logs())
@@ -1262,8 +1293,8 @@ def _host_checks(
                 usable = False
         if config is None:
             config, missing = _host_config(env, hosts)
-        # The inspection runs in a container on each engine host, so a host whose Docker
-        # daemon plan could not use is left to its own problem above.
+        # The inspection runs in a container on each engine host. A host whose Docker daemon `plan`
+        # could not use already has its own problem above.
         inspected = _inspect(args, env, ssh) if usable else None
         if inspected is not None:
             for name, problem in inspected.hosts.items():
@@ -1285,8 +1316,10 @@ def _host_checks(
 def _host_problems(
     problems: Mapping[str, Sequence[str]], action: str, refused: Sequence[str] = ()
 ) -> int:
-    """Report each host's problems, and what `discover` would refuse of the fleet, as a failed
-    gate of `action`, and return its exit code."""
+    """Report each host's problems as a failed gate of `action`, and return its exit code.
+
+    The problems include what `discover` would refuse of the fleet.
+    """
     for name, found in problems.items():
         for problem in found:
             message = f"{name}: {problem}"
@@ -1333,10 +1366,10 @@ def _plan(args: argparse.Namespace, env: dict[str, str]) -> int:
 
 
 def _stage_failure(error: StageFailed) -> tuple[str, str, int]:
-    """The command result of a failed stage: a rejected check is a failed gate.
+    """Return the command result of a failed stage. A rejected check is a failed gate.
 
-    Host commands follow the command result contract, so a host step that exits 1 was
-    rejected by its gate. Any other failure stopped the stage before it could decide.
+    Host commands follow the command result contract: a host step that exits 1 was rejected by its
+    gate. Any other failure stopped the stage before it could decide.
     """
     if error.record["status"] == run_record.TIMEOUT:
         return "error", "stage_timeout", 4
@@ -1349,7 +1382,7 @@ def _stage_failure(error: StageFailed) -> tuple[str, str, int]:
 
 
 def _topology_notes(args: argparse.Namespace, env: dict[str, str]) -> list[str]:
-    """What the inventory leaves out that an operator should know before a run."""
+    """Return what the inventory leaves out that an operator should know before a run."""
     if args.target == "ssh":
         exposed = [] if getattr(args, "fleet_written", None) else _exposure(env)
         return [stage_run.survival(env), *exposed]
@@ -1357,8 +1390,10 @@ def _topology_notes(args: argparse.Namespace, env: dict[str, str]) -> list[str]:
 
 
 def _exposure(env: Mapping[str, str]) -> list[str]:
-    """A note when the router's address in the fleet file is a public one. A first run has
-    already warned of it where it wrote the file."""
+    """Return a note when the router's address in the fleet file is public.
+
+    A first run warns of it when it writes the file.
+    """
     try:
         address = ipaddress.ip_address(urlsplit(env.get("NARWHAL_ROUTER_URL", "")).hostname or "")
     except ValueError:
@@ -1374,13 +1409,15 @@ def _exposure(env: Mapping[str, str]) -> list[str]:
 
 
 def _reuse_from(args: argparse.Namespace) -> Path | None:
-    """The earlier run directory `--reuse-from` names on SSH hosts."""
+    """Return the earlier run directory `--reuse-from` names on SSH hosts."""
     return Path(args.reuse_from) if args.reuse_from else None
 
 
 def _until(args: argparse.Namespace) -> str:
-    """The last stage to plan or run: `--until`, else the trial with `--trial`, else the
-    target's last stage."""
+    """Return the last stage to plan or run.
+
+    It is `--until`, else the trial with `--trial`, else the target's last stage.
+    """
     if args.until:
         return str(args.until)
     if args.trial:
@@ -1391,7 +1428,7 @@ def _until(args: argparse.Namespace) -> str:
 
 
 def _trial_result(directory: Path) -> dict[str, Any] | None:
-    """The trial result of the run's last trial attempt, when it wrote one."""
+    """Return the trial result of the run's last trial attempt, when it wrote one."""
     entry = run_record.read(directory)["stages"].get(stage_run.TRIAL_STAGE)
     path = directory / entry["directory"] / "trial-result.json" if entry else None
     if path is None or not path.is_file():
@@ -1401,28 +1438,33 @@ def _trial_result(directory: Path) -> dict[str, Any] | None:
 
 
 def _publish(deployment: Any) -> None:
-    """Give the routers the run's status; a missed upload is a warning, not a failure. A target
-    without router hosts to copy it to publishes nothing."""
+    """Give the routers the run's status.
+
+    A missed upload is a warning, not a failure. A target without router hosts to copy the status to
+    publishes nothing.
+    """
     publish = getattr(deployment, "publish_status", None)
     for warning in publish() if publish else ():
         print(f"narwhal: deploy run: warning: {warning}", file=sys.stderr)
 
 
 def _console(args: argparse.Namespace) -> Any:
-    """The console that shows an SSH deployment's command in a terminal, or None where its
-    plain lines belong: see `progress.terminal`."""
+    """Return the console that shows an SSH deployment's command in a terminal, or None.
+
+    None means the plain lines belong: see `progress.terminal`.
+    """
     return progress.terminal(results.json_mode()) if args.target == "ssh" else None
 
 
 def _invocation(action: str) -> str:
-    """The command line that runs this command again."""
+    """Return the command line that runs this command again."""
     if sys.argv[1:2] == ["deploy"]:
         return shlex.join(["narwhal", *sys.argv[1:]])
     return f"narwhal deploy {action}"
 
 
 def _scope(args: argparse.Namespace) -> str:
-    """The options that point another command at this run, where they are not the defaults."""
+    """Return the options that point another command at this run, where not the defaults."""
     scope = ""
     if args.fleet is not None and Path(args.fleet) != Path(deploy_init.FLEET_FILE):
         scope += " --fleet " + shlex.quote(str(args.fleet))
@@ -1446,8 +1488,11 @@ def _served(
     ran: Sequence[str],
     held: int,
 ) -> None:
-    """Print the summary of a run that reached its last stage: where the fleet answers, its
-    SLO targets, what ran, and the commands that come next."""
+    """Print the summary of a run that reached its last stage.
+
+    The summary holds where the fleet answers, its SLO targets, what ran, and the commands that come
+    next.
+    """
     name = env.get("NARWHAL_FLEET_NAME") or "The fleet"
     until = _until(args)
     last = until in (stage_run.LAST_STAGE, stage_run.TRIAL_STAGE)
@@ -1470,7 +1515,7 @@ def _served(
         f"narwhal fleet status{scope}  # the engines and their roles, from the router",
     ]
     if last:
-        # The fleet's address is its hosts' to reach; a tunnel brings it to this workstation.
+        # Only the fleet's hosts can reach its address. A tunnel brings it to this workstation.
         served = urlsplit(balancer or env.get("NARWHAL_ROUTER_URL", ""))
         role = " --role load-balancer" if balancer else ""
         if served.hostname and served.port:
@@ -1487,8 +1532,11 @@ def _served(
 
 
 def _heading(args: argparse.Namespace, env: Mapping[str, str]) -> progress.Heading:
-    """What heads a run's live view: the fleet, its release, its hosts and engines, the model
-    and where the fleet will answer, as the fleet file gives them."""
+    """Return what heads a run's live view, as the fleet file gives it.
+
+    It holds the fleet, its release, its hosts and engines, the model and where the fleet will
+    answer.
+    """
     hosts = discovery.derive_hosts(dict(env))
     engines = sum(role.startswith("engine-") for host in hosts for role in host.roles)
     chips = [progress.counted(engines, "engine")]
@@ -1521,7 +1569,7 @@ def _run(args: argparse.Namespace, env: dict[str, str]) -> int:
     first = {"fleet_written": wrote} if wrote else {}
     directory = args.run.resolve()
     if args.target == "ssh":
-        # The checks of `plan`, so a run that skipped it stops here and not minutes in.
+        # The checks of `plan`. A run that skipped `plan` stops here instead of minutes in.
         shown = _console(args)
         with progress.working(shown, "Checking each host's Docker daemon and ports"):
             checked = _host_checks(args, env, None, "run")
@@ -1625,7 +1673,7 @@ def _run(args: argparse.Namespace, env: dict[str, str]) -> int:
             view.interrupted(f"Interrupted: {error}", _invocation("run"))
         if view is None or not sys.stderr.isatty():
             print(f"narwhal: deploy run: {error}", file=sys.stderr)
-        # The routers show the cancelled stage; a second interrupt skips the upload.
+        # The routers show the cancelled stage. A second interrupt skips the upload.
         try:
             _publish(deployment)
         except KeyboardInterrupt:
@@ -1659,8 +1707,10 @@ def _run(args: argparse.Namespace, env: dict[str, str]) -> int:
 def _stage_rows(
     record: Mapping[str, Any], directory: Path, target: Any, quiet: bool = False
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Print each stage of the run record, unless `quiet`; return every row and those of
-    stopped stages."""
+    """Print each stage of the run record, unless `quiet`.
+
+    Return every row and those of stopped stages.
+    """
     rows = []
     stopped = []
     for name, entry in record["stages"].items():
@@ -1690,8 +1740,10 @@ def _stage_rows(
 
 
 def _slo_row(record: Mapping[str, Any], directory: Path) -> dict[str, Any] | None:
-    """Print the SLO targets the routers' fleet holds and whether `spec.slo` set them or
-    `fleet-limits` derived them; return them for the result data."""
+    """Print the SLO targets the routers' fleet holds, and return them for the result data.
+
+    The output says whether `spec.slo` set them or `fleet-limits` derived them.
+    """
     targets = deployment_status.slo(record, directory)
     if targets is not None:
         print(f"slo: ttft {targets['ttft_s']}s, tpot {targets['tpot_s']}s, {targets['origin']}")
@@ -1718,8 +1770,10 @@ def _stopped_stages(stopped: list[dict[str, Any]]) -> None:
 
 
 def _degraded(checks: Any, *, unobserved: bool = False) -> bool:
-    """Whether a recorded process or route no longer holds; with `unobserved`, a route the
-    workstation could not observe is not counted."""
+    """Return whether a recorded process or route does not hold.
+
+    With `unobserved`, a route that the workstation could not observe does not count.
+    """
     fine = ("holds", "restarted and checked", *(("not observed",) if unobserved else ()))
     return any(check.state not in fine for check in checks)
 
@@ -1737,8 +1791,8 @@ def _status(args: argparse.Namespace, env: dict[str, str]) -> int:
         deployment.announce = said.append
         checking = progress.Checking(console)
         if (directory / run_record.RECORD).exists():
-            # The record is on the workstation, so its stages show at once; the checks of
-            # what runs on the hosts follow as each one answers.
+            # The record is on the workstation, so its stages show at once. The checks of what runs
+            # on the hosts follow as each one answers.
             first, _ = _stage_rows(run_record.read(directory), directory, target, quiet=True)
             progress.print_status(console, list(DEPLOY_GRAPH.stages.values()), first)
 
@@ -1777,7 +1831,7 @@ def _status(args: argparse.Namespace, env: dict[str, str]) -> int:
             "live": live,
         }
     )
-    # A run that stopped at a failed stage left the fleet incomplete, whatever still holds.
+    # A run that stopped at a failed stage leaves the fleet incomplete, whatever else holds.
     if stopped:
         _stopped_stages(stopped)
         return 1
@@ -2038,7 +2092,7 @@ def _local_down(args: argparse.Namespace, directory: Path) -> int:
 
 
 def _cluster_fleet(args: argparse.Namespace, env: dict[str, str]) -> Any:
-    """The fleet the workstation's inputs describe, or None after reporting each problem."""
+    """Return the fleet the workstation's inputs describe, or None after reporting each problem."""
     try:
         built = kubernetes_cli.prepare(
             args.fleet_document,
@@ -2055,7 +2109,7 @@ def _cluster_fleet(args: argparse.Namespace, env: dict[str, str]) -> Any:
 
 
 def _refused(action: str, error: kubernetes_target.ClusterError) -> int | None:
-    """Report an apply the API server refused as invalid; leave any other error to `run`."""
+    """Report an apply the API server refused as invalid. Leave any other error to `run`."""
     if error.code != 422:
         return None
     results.record_error("invalid_input", error.message, stage="apply")
@@ -2089,7 +2143,7 @@ def _fleet_line(fleet: Mapping[str, Any]) -> None:
 
 
 def _evidence(session: kubernetes_cli.Session, action: str) -> dict[str, Any]:
-    """Copy the controller's evidence into the run directory; a failed copy is a warning."""
+    """Copy the controller's evidence into the run directory. A failed copy is a warning."""
     try:
         return session.export().data()
     except (kubernetes_cli.ExportError, kubernetes_target.ClusterError, OSError) as error:
@@ -2098,10 +2152,13 @@ def _evidence(session: kubernetes_cli.Session, action: str) -> dict[str, Any]:
 
 
 def _recorded_env(directory: Path, env: Mapping[str, str]) -> tuple[dict[str, str], str]:
-    """The variables the estimate prices on Kubernetes: the fleet's own, with the topology the
-    run's last `discover` derived where the fleet sets no value, and the note that says which.
-    The controller derives the topology from nodes the workstation does not read, so before a
-    `discover` has passed the estimate has only the fleet's variables."""
+    """Return the variables the estimate prices on Kubernetes, and which topology they come from.
+
+    They are the fleet's own, plus the topology that the run's last `discover` derived for each
+    value the fleet leaves unset. The controller derives the topology from nodes that the
+    workstation does not read, so before a `discover` passes the estimate has only the fleet's
+    variables.
+    """
     if feasibility.named(env):
         return dict(env), ""
     recorded = kubernetes_target.recorded_topology(directory) if directory.is_dir() else {}
@@ -2244,7 +2301,7 @@ def _cluster_run(args: argparse.Namespace, env: dict[str, str]) -> int:
 
 
 def _reused(directory: Path) -> dict[str, str]:
-    """The earlier run whose evidence each stage of the mirrored run record copied, by stage."""
+    """Return the earlier run whose evidence each stage of the mirrored record copied, by stage."""
     if not (directory / run_record.RECORD).is_file():
         return {}
     stages = run_record.read(directory)["stages"]
@@ -2254,7 +2311,7 @@ def _reused(directory: Path) -> dict[str, str]:
 def _followed(
     followed: kubernetes_cli.Followed, data: dict[str, Any], directory: Path, timeout: float
 ) -> int:
-    """The result of `run` once following the fleet ended."""
+    """Return the result of `run` once following the fleet ended."""
     fleet = data["fleet"]
     if followed.outcome == "ready":
         reused = _reused(directory)
@@ -2313,7 +2370,7 @@ def _followed(
 
 
 def _bound_session(args: argparse.Namespace, env: dict[str, str]) -> kubernetes_cli.Session:
-    """The session of a run directory that follows a fleet, after its owner and mode checks."""
+    """Return the session of a run directory that follows a fleet, after owner and mode checks."""
     directory = args.run.resolve()
     if not directory.exists():
         raise ValueError(
@@ -2333,8 +2390,10 @@ def _bound_session(args: argparse.Namespace, env: dict[str, str]) -> kubernetes_
 def _condition_rows(
     fleet: Mapping[str, Any],
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Print each stage the fleet's stage conditions report; return every row and those of
-    stopped stages."""
+    """Print each stage the fleet's stage conditions report.
+
+    Return every row and those of stopped stages.
+    """
     found = kubernetes_cli.conditions(fleet)
     counts = (fleet.get("status") or {}).get("stages") or {}
     rows = []
@@ -2366,9 +2425,11 @@ def _condition_rows(
 
 
 def _fleet_status(directory: Path, env: dict[str, str]) -> int:
-    """`status` with no run directory: the fleet's own status, for a fleet that Helm, kubectl
-    or a GitOps tool applied. It only gets the fleet, so it writes nothing to the cluster or
-    the run directory, copies no evidence and checks no pod."""
+    """Show the fleet's own status for `status` with no run directory.
+
+    This is for a fleet that Helm, kubectl or a GitOps tool applied. It only reads the fleet. It
+    writes nothing to the cluster or the run directory, copies no evidence and checks no pod.
+    """
     namespace = env.get(kubernetes_target.NAMESPACE)
     logs = _access_logs() / kubernetes_cli.KUBECTL_LOGS
     live = kubernetes_cli.Session(directory, env, logs=logs).live()
@@ -2398,8 +2459,8 @@ def _fleet_status(directory: Path, env: dict[str, str]) -> int:
     )
     stall = kubernetes_cli.conditions(live).get(fleet_resource.STALLED) or {}
     stalled = stall.get("status") == "True"
-    # A refused input stops the controller before any pass, so the record may still hold an
-    # earlier pass's failed stage: the live stall is the fleet's state.
+    # A refused input stops the controller before any pass. The record may hold the failed stage of
+    # an earlier pass, so the live stall is the fleet's state.
     if stopped and not (stalled and kubernetes_cli.input_stall(stall)):
         _stopped_stages(stopped)
         return 1
@@ -2457,8 +2518,8 @@ def _cluster_status(args: argparse.Namespace, env: dict[str, str]) -> int:
     )
     stall = kubernetes_cli.conditions(live).get(fleet_resource.STALLED) or {}
     stalled = stall.get("status") == "True"
-    # A refused input stops the controller before any pass, so the record may still hold an
-    # earlier pass's failed stage: the live stall is the fleet's state.
+    # A refused input stops the controller before any pass. The record may hold the failed stage of
+    # an earlier pass, so the live stall is the fleet's state.
     if stopped and not (stalled and kubernetes_cli.input_stall(stall)):
         _stopped_stages(stopped)
         return 1
@@ -2474,7 +2535,7 @@ def _cluster_status(args: argparse.Namespace, env: dict[str, str]) -> int:
         )
         results.set_status(status)
         return exit_code
-    # Observing a route takes a Job on each node; the controller observes it on every pass.
+    # Observing a route takes a Job on each node. The controller observes it on every pass.
     if _degraded(checks, unobserved=True):
         results.set_status("degraded")
         return 3
@@ -2482,8 +2543,11 @@ def _cluster_status(args: argparse.Namespace, env: dict[str, str]) -> int:
 
 
 def _recorded_processes(session: kubernetes_cli.Session) -> list[dict[str, Any]]:
-    """Each process the mirrored record started, and in `ran` whether its pod runs it until
-    now. `down` sets `stopped` once the controller reports the fleet stopped."""
+    """Return each process the mirrored record started.
+
+    `ran` says whether its pod runs it until now. `down` sets `stopped` once the controller reports
+    the fleet stopped.
+    """
     directory = session.directory
     if not (directory / run_record.RECORD).is_file():
         return []
@@ -2640,8 +2704,11 @@ def _check_options(args: argparse.Namespace) -> None:
 
 
 def _default_run(args: argparse.Namespace) -> Path:
-    """`RUNS/<name>`, the run directory by default: on SSH hosts the fleet's
-    `spec.ssh.monitoring.fleetName`, on Kubernetes its namespace."""
+    """Return `RUNS/<name>`, the run directory by default.
+
+    On SSH hosts the name is the fleet's `spec.ssh.monitoring.fleetName`, on Kubernetes its
+    namespace.
+    """
     if args.fleet is None:
         raise ValueError("--run: name the run directory that holds the run record")
     try:
@@ -2665,7 +2732,7 @@ def _default_run(args: argparse.Namespace) -> Path:
 
 
 def _followed_namespace(run: Path) -> str | None:
-    """The namespace of the fleet a Kubernetes run directory follows, or None."""
+    """Return the namespace of the fleet a Kubernetes run directory follows, or None."""
     path = run / kubernetes_cli.FLEET_FILE
     try:
         found = json.loads(path.read_text())
@@ -2676,9 +2743,11 @@ def _followed_namespace(run: Path) -> str | None:
 
 
 def _environment(args: argparse.Namespace, environ: Mapping[str, str]) -> dict[str, str] | None:
-    """The variables the action reads: the workstation's own, and those the fleet file gives.
-    None after reporting every problem of the file, or each deployment variable the
-    environment still sets for `plan` or `run`."""
+    """Return the variables the action reads: the workstation's own and those the fleet file gives.
+
+    Return None after reporting every problem of the file, or each deployment variable that the
+    environment sets for `plan` or `run`.
+    """
     env = fleet_spec.workstation(environ)
     if args.action in ("plan", "run") and (problems := fleet_spec.retired(environ)):
         _invalid(

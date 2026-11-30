@@ -1,5 +1,7 @@
-"""The endpoint picker's ext_proc stream, health service and metrics listener, over real sockets
-with a real gRPC client, as a gateway's Envoy drives them."""
+"""The endpoint picker's ext_proc stream, health service and metrics listener.
+
+The tests use real sockets and a real gRPC client, as a gateway's Envoy drives them.
+"""
 
 import asyncio
 import json
@@ -254,8 +256,8 @@ class ExtProcTests(unittest.TestCase):
                 rig.hold()
                 rig.picker.observe_lease(None, written=True)
                 await rig.health.update(rig.picker.synced)
-                # Ready once the watches read everything, whether or not a router holds the
-                # Lease: without one, the picker answers each request with 503.
+                # Ready once the watches read everything, whether or not a router holds the Lease.
+                # Without a holder, the picker answers each request with 503.
                 for service in ext_proc.READY_SERVICES:
                     self.assertEqual(await rig.check(service), serving)
 

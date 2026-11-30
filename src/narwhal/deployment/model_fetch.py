@@ -2,35 +2,17 @@
 
 `NARWHAL_MODEL_SOURCE` turns the stage on and names the source:
 
-- `hf://<owner>/<name>`: a Hugging Face Hub model repository, at the commit that
-  `NARWHAL_MODEL_SOURCE_REVISION` names by its full hash. The stage reads the file list from the
-  Hub's HTTP API and checks each file against the SHA-256 or Git blob ID the API gives.
-- `s3://<bucket>/<prefix>`: the objects under a prefix of an S3-compatible bucket, signed with
-  AWS Signature Version 4 when a token is set.
-- an absolute path, or `file://<path>`: a directory on the workstation.
-- `host:<path>`: a directory on each engine host, such as a shared mount, which each host
-  copies.
+- `hf://<owner>/<name>`: a Hugging Face Hub repository, at the commit that
+  `NARWHAL_MODEL_SOURCE_REVISION` names by its full hash.
+- `s3://<bucket>/<prefix>`: the objects under a prefix of an S3-compatible bucket.
+- an absolute path or `file://<path>`: a directory on the workstation.
+- `host:<path>`: a directory on each engine host, such as a shared mount.
 
-`NARWHAL_MODEL_SOURCE_TOKEN_ENV` names the variable that holds the access token: a Hub token, or
-`<access key ID>:<secret access key>[:<session token>]` for object storage. The token stays in
-this process. It travels only in a request header, and no message, log or record holds it.
-
-On SSH hosts the workstation fetches once, into `NARWHAL_MODEL_SOURCE_CACHE`, and the stage streams
-the tree to each engine host. A fetch that stops part way keeps what it wrote: each file
-downloads to `<name>.narwhal-part` and is renamed only once whole and checked, and the next
-fetch resumes a part with an HTTP range request. The tree counts as fetched only once its
-digest equals `NARWHAL_MODEL_TREE_SHA256`.
-
-Beside the tree, the cache records each file's source version: the SHA-256 or Git blob ID the
-Hub lists, or the object's ETag, with the SHA-256 of the bytes that arrived. A cached file is
-kept only while the source still lists that version and the file still holds those bytes. A
-part resumes only onto the version it started from, and a resumed object request carries
-`If-Range`. When the tree's digest differs, the files whose bytes no longer match their record,
-and those whose source names no version, download again once before the fetch fails.
+`NARWHAL_MODEL_SOURCE_TOKEN_ENV` names the variable that holds the access token. The token
+travels only in a request header, and no message, log or record holds it.
 
 On Kubernetes, `python -m narwhal.deployment.model_fetch volume` runs in the model Job and
-fetches into the model volume, under the `.cache/huggingface/` directory the tree digest leaves
-out, then links the files into place.
+fetches into the model volume.
 """
 
 from __future__ import annotations
@@ -108,7 +90,7 @@ _EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
 
 
 class FetchError(ValueError):
-    """A fetch failed; the message never holds the token."""
+    """A fetch failed. The message never holds the token."""
 
 
 @dataclass(frozen=True)
@@ -123,7 +105,7 @@ class Source:
     token_env: str | None = None
 
     def key(self) -> str:
-        """The cache directory of this source: a digest of what decides its files."""
+        """Return the cache directory of this source, a digest of what decides its files."""
         return canonical_digest([self.kind, self.location, self.revision, self.endpoint])[7:39]
 
     def describe(self) -> str:
@@ -137,7 +119,7 @@ class Source:
 
 
 def enabled(env: Mapping[str, str]) -> bool:
-    """Whether the `model` stage runs: `NARWHAL_MODEL_SOURCE` names a source."""
+    """Return whether the `model` stage runs: `NARWHAL_MODEL_SOURCE` names a source."""
     return bool(env.get(SOURCE_ENV))
 
 
@@ -160,8 +142,11 @@ def _loopback(host: str) -> bool:
 
 
 def source(env: Mapping[str, str]) -> Source | None:
-    """The source `env` names, or None when the stage is off. Raises `ValueError` naming every
-    problem with the source, revision, endpoint, region or token variable."""
+    """Return the source `env` names, or None when the stage is off.
+
+    Raise `ValueError` naming every problem with the source, revision, endpoint, region or
+    token variable.
+    """
     value = env.get(SOURCE_ENV, "")
     if not value:
         stray = [name for name in (*INPUTS[1:], TOKEN_ENV) if env.get(name)]
@@ -239,7 +224,7 @@ def source(env: Mapping[str, str]) -> Source | None:
 
 
 def redact(text: str, token: str | None) -> str:
-    """`text` with the token, and each part of an object storage token, replaced."""
+    """Return `text` with the token, and each part of an object storage token, replaced."""
     if not token:
         return text
     for secret in sorted({token, *token.split(":")}, key=len, reverse=True):
@@ -266,7 +251,7 @@ class _Remote:
     etag: str | None = None
 
     def version(self) -> dict[str, Any]:
-        """What names this version of the file at the source."""
+        """Return what names this version of the file at the source."""
         return {
             "size": self.size,
             "sha256": self.sha256,
@@ -275,14 +260,16 @@ class _Remote:
         }
 
     def vouched(self) -> bool:
-        """Whether the source names the version beyond its size, so a change shows."""
+        """Return whether the source names the version beyond its size, so a change shows."""
         return any(value is not None for value in (self.sha256, self.git_sha1, self.etag))
 
 
 class _Records:
-    """Each file's record: the source version it came from and, once whole, the SHA-256 of
-    its bytes with the file status they were hashed at. Each record is its own file, so the
-    download threads never write the same one."""
+    """Each file's record: the source version and, once the file is whole, its SHA-256.
+
+    The record keeps the file status the bytes were hashed at. Each record is its own file, so
+    the download threads never write the same one.
+    """
 
     def __init__(self, directory: Path) -> None:
         self.directory = directory
@@ -320,7 +307,7 @@ def _status(path: Path) -> list[int]:
 
 
 def _digests(path: Path, size: int) -> tuple[str, str]:
-    """The SHA-256 and the Git blob ID of the file at `path`, of `size` bytes."""
+    """Return the SHA-256 and the Git blob ID of the file at `path`, of `size` bytes."""
     content = hashlib.sha256()
     blob = hashlib.sha1(f"blob {size}\0".encode(), usedforsecurity=False)
     with path.open("rb") as stream:
@@ -331,7 +318,7 @@ def _digests(path: Path, size: int) -> tuple[str, str]:
 
 
 def _listed(remote: _Remote, sha256: str, git_sha1: str) -> bool:
-    """Whether the digests agree with every one the listing gives."""
+    """Return whether the digests agree with every one the listing gives."""
     return (remote.sha256 is None or sha256 == remote.sha256) and (
         remote.git_sha1 is None or git_sha1 == remote.git_sha1
     )
@@ -409,8 +396,11 @@ class _Client:
         return body
 
     def download(self, remote: _Remote, destination: Path, records: _Records) -> None:
-        """Download `remote` to `destination`, resuming the part an earlier fetch left of the
-        same source version. A cached file stays only while it holds the source's version."""
+        """Download `remote` to `destination`, resuming the part an earlier fetch left.
+
+        The part must be of the same source version. A cached file stays only while it holds
+        the source's version.
+        """
         version = remote.version()
         record = records.read(remote.path)
         if destination.is_file():
@@ -479,7 +469,7 @@ class _Client:
 def _holds(
     remote: _Remote, path: Path, record: Mapping[str, Any] | None, records: _Records
 ) -> bool:
-    """Whether the cached file at `path` holds the version of `remote` the source lists.
+    """Return whether the cached file at `path` holds the version of `remote` the source lists.
 
     A record of the same version vouches for the bytes while the file keeps the status they
     were hashed at, or still hashes to them. Without one, the listing's digests decide.
@@ -507,8 +497,11 @@ def _holds(
 
 
 def hub_head(location: str, token: str | None, endpoint: str | None = None) -> str:
-    """The full commit hash `main` of the Hub repository `location` names now, which
-    `narwhal deploy init` pins, since a branch can move."""
+    """Return the full commit hash that `main` of the Hub repository `location` names.
+
+    The hash is the one at the time of the call. `narwhal deploy init` pins it, because a
+    branch can move.
+    """
     client = _Client(_hub_signer(token) if token else None, threading.Event())
     repo = quote(location, safe="/")
     try:
@@ -565,7 +558,7 @@ def _hub_signer(token: str) -> Signer:
 
 
 def _bucket_url(source: Source) -> tuple[str, str]:
-    """The bucket's URL and the key prefix of the tree, which ends with `/` unless empty."""
+    """Return the bucket's URL and the tree's key prefix, which ends with `/` unless empty."""
     bucket, _, prefix = source.location.partition("/")
     prefix = prefix.strip("/")
     prefix = prefix + "/" if prefix else ""
@@ -588,7 +581,7 @@ def sigv4(
     session_token: str | None = None,
     signed: Sequence[str] = (),
 ) -> dict[str, str]:
-    """The headers that sign a GET request to S3 with AWS Signature Version 4.
+    """Return the headers that sign a GET request to S3 with AWS Signature Version 4.
 
     `path` is the request target as sent, percent-encoded. `signed` names request headers to
     sign beyond the host, date and payload headers.
@@ -697,8 +690,10 @@ def _inspect(root: Path) -> dict[str, Any]:
 def _verify(
     root: Path, expected: str | None, manifest: Mapping[str, Any] | None = None
 ) -> dict[str, Any]:
-    """The manifest of the tree at `root`, refused unless its digest is `expected`, when
-    given."""
+    """Return the manifest of the tree at `root`.
+
+    Refuse the tree unless its digest is `expected`, when given.
+    """
     manifest = dict(manifest) if manifest is not None else _inspect(root)
     if expected is not None and manifest["model_tree_sha256"] != expected:
         raise FetchError(
@@ -710,9 +705,11 @@ def _verify(
 
 
 def _fetched(directory: Path, expected: str | None) -> dict[str, Any] | None:
-    """The manifest of a cached tree whose digest matched `expected`, or any digest when
-    `expected` is None, and whose files kept the status they had then, which shows no file
-    changed without reading one."""
+    """Return the manifest of a cached tree whose digest matched `expected`.
+
+    Any digest matches when `expected` is None. The files must also keep the status they had
+    then, which shows no file changed without reading one.
+    """
     try:
         manifest = json.loads((directory / _FETCHED).read_text())
         if expected in (None, manifest["model_tree_sha256"]) and manifest[
@@ -761,10 +758,10 @@ def fetch(
 ) -> tuple[Path, dict[str, Any]]:
     """Fetch the tree of `source` and return its directory and manifest.
 
-    A hub or object storage tree lands in `cache/<source key>/tree`; a workstation path is used
-    where it is. Either way the tree's digest must equal `expected`. With `expected` None, as
-    `narwhal deploy init` fetches a tree to learn its digest, any digest is kept and returned in
-    the manifest.
+    A hub or object storage tree lands in `cache/<source key>/tree`. A workstation path is used
+    where it is. In both cases the tree's digest must equal `expected`. With `expected` None, as
+    `narwhal deploy init` fetches a tree to learn its digest, the fetch keeps any digest and
+    returns it in the manifest.
     """
     stop = stop or threading.Event()
     try:
@@ -829,8 +826,11 @@ def fetch(
 def _suspect(
     files: Sequence[_Remote], manifest: Mapping[str, Any], records: _Records
 ) -> list[_Remote]:
-    """The files of a tree whose digest differs that may be the cause: each whose bytes differ
-    from its record, and each whose source names no version beyond its size."""
+    """Return the files of a tree whose digest differs that may be the cause.
+
+    They are each file whose bytes differ from its record, and each whose source names no
+    version beyond its size.
+    """
     hashed = {row["path"]: row["sha256"] for row in manifest["files"]}
     return [
         remote
@@ -879,7 +879,7 @@ def send_tree(root: Path, manifest: Mapping[str, Any], output: IO[bytes]) -> Non
 
 
 def request(action: str, model_dir: str, tree: str, **extra: str) -> bytes:
-    """The first line `model_host` reads: the action, the directory and `checkpoint.py`."""
+    """Return the first line `model_host` reads: the action, the directory and `checkpoint.py`."""
     document = {
         "action": action,
         "model_dir": model_dir,

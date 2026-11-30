@@ -21,9 +21,9 @@ if TYPE_CHECKING:
 class LiveProbe:
     """What `narwhal-engine probe` reads from a live engine after its health, version and models.
 
-    `process_start` reads the process start from the engine's /metrics text; None means the
-    engine publishes no process start there. `completion` is False for an engine that serves a
-    completion only with a peer engine for the other leg.
+    `process_start` reads the process start from the engine's /metrics text. None means the
+    engine publishes no process start there. `completion` is False for an engine that serves
+    a completion only with a peer engine for the other leg.
     """
 
     process_start: Callable[[str], float] | None
@@ -53,11 +53,11 @@ class EngineLauncher(ABC):
     # imports only the standard library, so a Kubernetes engine container runs each one before
     # its engine starts. None when the backend's captures run no such inspection.
     pod_inspections: ClassVar[ModuleType | None] = None
-    # Flags whose values change per launch; the attested launch arguments omit their values.
+    # Flags whose values change per launch. The attested launch arguments omit their values.
     launch_varying_flags: ClassVar[frozenset[str]]
     live_probe: ClassVar[LiveProbe]
-    # Discovery settings that take one value for the fleet; a NARWHAL_NODE_<n>_ override is
-    # refused.
+    # Discovery settings that take one value for the fleet. The launcher refuses a
+    # NARWHAL_NODE_<n>_ override.
     fleet_settings: ClassVar[frozenset[str]] = frozenset()
 
     @abstractmethod
@@ -93,8 +93,9 @@ class EngineLauncher(ABC):
     ) -> tuple[list[str], dict]: ...
 
     def config_files(self, record: dict, directory: str) -> tuple[dict[str, str], list[str]]:
-        """Engine configuration files for this launch, by file name, and the arguments that
-        pass them to the engine from `directory`.
+        """Return the engine configuration files for this launch, by file name.
+
+        Also return the arguments that pass them to the engine from `directory`.
         """
         return {}, []
 
@@ -111,7 +112,7 @@ class EngineLauncher(ABC):
 
     @abstractmethod
     def attestation_captures(self, context: CaptureContext) -> list[Capture]:
-        """The backend's attestation captures, in order, for a container or native engine."""
+        """Return the backend's attestation captures, in order, for a container or native engine."""
 
     @abstractmethod
     def transfer_package(self, plan: dict) -> str | None:
@@ -165,8 +166,7 @@ class CacheRegistration(ABC):
 
     @abstractmethod
     def cache_layout(self, source: Path) -> str:
-        """The KV cache layout that the live cache layout record `source` resolved across the
-        engine's ranks."""
+        """Return the KV cache layout that cache layout record `source` resolved across ranks."""
 
 
 class LiveModelDimensions(ABC):
@@ -185,7 +185,7 @@ class ModelFormats(ABC):
     """Optional capability: a launch may name a model file, not only a directory."""
 
     # Discovery also pins the image distributions whose names fully match this pattern when
-    # the deployment names a model file; None pins no further distribution.
+    # the deployment names a model file. None pins no further distribution.
     model_file_packages: ClassVar[str | None] = None
 
     @abstractmethod

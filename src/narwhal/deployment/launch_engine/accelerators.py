@@ -7,13 +7,11 @@ def gpu_inventory(
 ) -> "tuple[str, list[dict], list[str]]":
     """Return the host's GPU runtime, its GPUs and the device nodes that every GPU needs.
 
-    `command` runs an argument list and returns its stdout, raising when it fails. A ROCm GPU
-    is a `rocminfo` agent, numbered in agent order and matched to its render device through
-    the KFD topology. A CUDA GPU is an `nvidia-smi` row with its index and UUID, and its device
-    node carries the minor number that the driver reports for its PCI bus ID.
-
-    Discovery runs this function's source on engine hosts with the host's Python, so it imports
-    only the standard library, inside the function.
+    `command` runs an argument list and returns its stdout, raising when it fails. A ROCm GPU is a
+    `rocminfo` agent, matched to its render device through the KFD topology. A CUDA GPU is an
+    `nvidia-smi` row with its index and UUID, and its device node carries the minor number that
+    the driver reports for its PCI bus ID. Discovery runs this function's source on engine hosts
+    with the host's Python, so the function imports only the standard library, inside itself.
     """
     import re
     from pathlib import Path
@@ -90,9 +88,9 @@ def hca_inventory() -> "list[dict]":
 
     Each port carries its HCA and number, its state and link layer, the HCA's verbs device when
     its device node exists, the HCA's network interfaces and each GID entry's type and
-    interface. sysfs can list an HCA whose verbs device the host lacks; such a port has no
-    `verbs`. `narwhal deploy init` runs this function's source on hosts with the host's Python,
-    so it imports only the standard library, inside the function.
+    interface. sysfs can list an HCA whose verbs device the host lacks. Such a port has no
+    `verbs`. `narwhal deploy init` runs this function's source on hosts with the host's Python.
+    The function therefore imports only the standard library, inside the function.
     """
     from pathlib import Path
 
@@ -135,14 +133,13 @@ def hca_inventory() -> "list[dict]":
 
 
 def hca_counter_errors(ports: "list[str]", infiniband: str = "/sys/class/infiniband") -> "dict":
-    """Return each `<hca>:<port>` of `ports` with the reason its transmit counter is
-    unreadable, or None when the counter reads as a number.
+    """Return each `<hca>:<port>` of `ports` with the reason its transmit counter is unreadable.
 
-    Preflight reads this counter to check that KV between `ucx_rdma` engines of one host
-    crossed the HCA. A node in a network namespace other than its kernel's initial one, such
-    as a node that runs as a container, lists its HCAs without counters. Discovery runs this
-    function's source on engine hosts with the host's Python, so it imports only the standard
-    library, inside the function.
+    Return None when the counter reads as a number. Preflight reads this counter to check that KV
+    between `ucx_rdma` engines of one host crossed the HCA. A node in a network namespace other
+    than its kernel's initial one lists its HCAs without counters. Discovery runs this function's
+    source on engine hosts with the host's Python, so it imports only the standard library, inside
+    itself.
     """
     from pathlib import Path
 
@@ -162,19 +159,13 @@ def hca_counter_errors(ports: "list[str]", infiniband: str = "/sys/class/infinib
 def driver_identity(
     command: "Callable[[list[str]], str]", infiniband: str = "/sys/class/infiniband"
 ) -> "dict":
-    """Return the versions under the host's GPUs and RDMA HCAs, which a driver or firmware
-    upgrade changes along with how they perform.
+    """Return the versions under the host's GPUs and RDMA HCAs.
 
-    `gpu_driver` is the kernel driver: the NVIDIA driver version `nvidia-smi` reports for every
-    GPU, or the amdgpu module's version, or the kernel release for the amdgpu the kernel
-    builds in. `compute_driver` is the CUDA version that NVIDIA driver supports, or the ROCm
-    runtime version `rocminfo` reports. `hca_firmware` maps each RDMA HCA to the firmware
-    version sysfs gives, as `ibstat` shows it. An empty string is a version the host does not
-    report. `command` runs an argument list and returns its stdout, raising when it fails, and
-    `infiniband` is the sysfs folder that lists the HCAs.
-
-    Discovery runs this function's source on engine hosts with the host's Python, so it imports
-    only the standard library, inside the function.
+    `gpu_driver` is the NVIDIA or amdgpu kernel driver version, and `compute_driver` the CUDA or
+    ROCm runtime version. `hca_firmware` maps each RDMA HCA to its firmware version. An empty
+    string is a version that the host does not report. `command` runs an argument list and returns
+    its stdout, raising when it fails. `infiniband` is the sysfs folder that lists the HCAs.
+    Discovery runs this source on engine hosts, so it imports only the standard library.
     """
     import os
     import re

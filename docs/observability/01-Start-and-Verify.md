@@ -8,7 +8,7 @@ description: Start Prometheus and Grafana for a Narwhal router and verify every 
 
 - a running Narwhal router
 - Linux
-- Docker Engine with the Compose v2 plugin, so that `docker compose version` answers. The start command checks it first
+- Docker Engine with the Compose v2 plugin, so that `docker compose version` answers. The start command tests it first
 - Python 3.11 or newer
 - `curl`
 - network reachability from the router host to every engine metrics endpoint
@@ -17,7 +17,11 @@ On a deployed fleet, `narwhal deploy run` starts the stack in its `monitoring` s
 
 ## Configuring the monitored deployment
 
-`NARWHAL_ROUTER_URL` is the router origin Prometheus scrapes, direct or through a stable local tunnel. Write it as `http://host:port` with an explicit port and no path, query or credentials. Prometheus reads the engine targets from the router's [`GET /narwhal/targets`](../http-api/04-Inspection.md#get-narwhaltargets) every 15 seconds, so the targets follow the fleet the router serves. A router that does not hold the lease refuses that read with HTTP 503. Prometheus then keeps the targets of its last successful read, or holds none when no read has succeeded, and `make observe` fails its `engines` check with the router's reason. When the router moves to another origin, set the new value and rerun `make observe`, which recreates Prometheus with the new targets.
+`NARWHAL_ROUTER_URL` is the router origin Prometheus scrapes, direct or through a stable local tunnel. Write it as `http://host:port` with an explicit port and no path, query or credentials.
+
+Prometheus reads the engine targets from the router's [`GET /narwhal/targets`](../http-api/04-Inspection.md#get-narwhaltargets) every 15 seconds, so the targets follow the fleet the router serves. A router that does not hold the lease refuses that read with HTTP 503. Prometheus then keeps the targets of its last successful read, or holds none when no read succeeded. `make observe` fails its `engines` check with the router's reason.
+
+When the router moves to another origin, set the new value and rerun `make observe`. It recreates Prometheus with the new targets.
 
 Set it in the router-role shell:
 
@@ -27,7 +31,7 @@ export NARWHAL_ROUTER_URL=http://127.0.0.1:8000
 
 ### Monitoring a router pair
 
-For a [router pair](../operate/01-Start-Routers.md#starting-a-router-pair), Prometheus scrapes each router at its own origin and reads the engine targets through the load balancer, which reaches the active router. Set both router origins, separated by a comma, and the load balancer origin:
+For a [router pair](../operate/01-Start-Routers.md#starting-a-router-pair), Prometheus scrapes each router at its own origin. It reads the engine targets through the load balancer, which reaches the active router. Set both router origins, separated by a comma, and the load balancer origin:
 
 ```bash
 export NARWHAL_ROUTER_URL=http://router-a:8000,http://router-b:8000
@@ -38,19 +42,19 @@ Replace `<load-balancer>` with the address of the load balancer in front of the 
 
 When one router of the pair is down, `make observe` starts once the other router answers and is ready, and prints `warning: Prometheus router target <origin> reports down: <error>` for the down router.
 
-Scrape each router at its own origin, not through the load balancer. Each router counts the requests it answered, and its series carry its origin as the `instance` label. Through the load balancer, one series can switch between the two routers' counts during a takeover, and Prometheus reads each switch as a counter reset.
+Scrape each router at its own origin, not through the load balancer. Each router counts the requests it answered, and its series carry its origin as the `instance` label. Through the load balancer, one series can switch between the two routers' counts during a takeover. Prometheus reads each switch as a counter reset.
 
 ### Scraping Narwhal tools
 
-The [engine table](05-Dashboard.md#engine-states) shows which tool keeps an engine busy when Prometheus scrapes `narwhal-check` and `narwhal-profile`. Set the address they serve [tool metrics](../telemetry/03-Metrics-and-Control.md#tool-metrics) on, in the shell that runs `make observe` and in each shell that runs a tool:
+When Prometheus scrapes `narwhal-check` and `narwhal-profile`, the [engine table](05-Dashboard.md#engine-states) shows which tool keeps an engine busy. Set the address that serves their [tool metrics](../telemetry/03-Metrics-and-Control.md#tool-metrics). Set it in the shell that runs `make observe` and in each shell that runs a tool:
 
 ```bash
 export NARWHAL_TOOL_METRICS_URL=http://127.0.0.1:18030
 ```
 
-The `monitoring` stage of `narwhal deploy run` does not pass this address, so the stack it starts has no `narwhal-tools` target, and a tool's engines read Probing there.
+The `monitoring` stage of `narwhal deploy run` does not pass this address. The stack it starts has no `narwhal-tools` target, and a tool's engines read Probing there.
 
-Give the address an explicit port that Prometheus can reach. Run one tool at a time. A second tool finds the port in use, prints `tool metrics: cannot listen on`, and runs with its engines reading Probing.
+Give the address an explicit port that Prometheus can reach. Run one tool at a time. A second tool finds the port in use and prints `tool metrics: cannot listen on`. Its engines read Probing.
 
 ## Starting Prometheus and Grafana
 
@@ -76,9 +80,9 @@ To pass options, run the start command directly:
 | `--alertmanager-url URL` | `NARWHAL_ALERTMANAGER_URL` | Alertmanager that Prometheus sends alerts to, `http(s)://HOST:PORT` with an optional path. Without one, alerts show only on the Prometheus alerts page at `/alerts` |
 | `--ready-timeout SECONDS` | `60` | Seconds each readiness wait allows |
 
-The stack runs as the Compose project `narwhal-observability-<fleet name>`, so its containers are `narwhal-observability-<fleet name>-prometheus-1`, `-grafana-1` and `-renderer-1`, and its volumes `narwhal-observability-<fleet name>_prom-data` and `_grafana-data`. A `.` in the fleet name, which Compose does not take, becomes `-`, and the name gets the first 8 hex digits of its SHA-256 appended. Stacks of different fleets on one host keep their own containers and volumes.
+The stack runs as the Compose project `narwhal-observability-<fleet name>`. Its containers are `narwhal-observability-<fleet name>-prometheus-1`, `-grafana-1` and `-renderer-1`. Its volumes are `narwhal-observability-<fleet name>_prom-data` and `_grafana-data`. Compose does not accept a `.` in the name, so a `.` in the fleet name becomes `-`. The first 8 hex digits of the name's SHA-256 follow it. Stacks of different fleets on one host keep their own containers and volumes.
 
-Before it checks the listeners, the start command removes the containers of any other Compose project that ran from the same `runs/observability` directory: the stack under an earlier fleet name, or under `observability`, the project of every stack before this release. That project's volumes stay, unmounted, with the metrics they hold.
+Before it checks the listeners, the start command removes the containers of any other Compose project that ran from the same `runs/observability` directory. Such a project belongs to the stack under another fleet name, or under the name `observability`. The volumes of that project stay, unmounted, with the metrics they hold.
 
 ### Readiness contract
 

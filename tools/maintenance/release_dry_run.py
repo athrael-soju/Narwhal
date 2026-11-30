@@ -1,30 +1,14 @@
 """Rehearse the release's image, chart and manifest publishing against a loopback registry.
 
-`make release-dry-run` runs this. It builds the narwhal and narwhal-host images from the
-working tree, writes the release manifest and packages the narwhal chart with
-`release_artifacts.py` as the release workflow does, and pushes the images and the chart to a
-`registry:3` container that listens on a loopback port. It generates a cosign key pair in a
-temporary directory, writes each image's SBOM with syft, signs both images and the chart,
-attaches each SBOM as a signed
-attestation, signs the manifest into a bundle, and checks that cosign accepts each signature
-with the throwaway key and refuses it with another, and refuses the bundle for changed bytes.
-It then pulls the narwhal chart back, checks that every image default names the manifest's
-image and that it renders with no values file, its CRD first, and checks that each built
-image's local ID is one the manifest accepts.
-
-`--registry localhost:<port>` pushes to a registry that already listens on a loopback port,
-such as a forward to a rig host's registry, instead of starting one, and `--keep DIR` copies the
-manifest and its bundle there, so a host can pull each image by digest and check its ID.
-
-Nothing reaches a public registry or the Sigstore services. cosign signs with the key, skips
-the signing config and the transparency log, and verifies without them, and cosign, syft and helm
-run with HTTPS_PROXY and HTTP_PROXY set to a closed loopback port, so a request to any host but
-the local registry fails the run. Only docker reads from Docker Hub: the Dockerfile's base image,
-`registry:3`, each pinned by digest, and the upstream images' manifests, which the release
-manifest records.
-
-The registry container, the image tags, the keys and every other file are removed at the end.
-It prints one JSON line per check and fails on the first one that does not hold.
+`make release-dry-run` runs this. It builds the narwhal and narwhal-host images, writes the
+manifest and packages the chart as the release workflow does, and pushes them to a
+`registry:3` container on a loopback port. It signs them with a throwaway cosign key and
+checks that each signature verifies only with that key. It then pulls the chart back and
+checks that it renders with no values file and that every image default names the manifest's
+image. `--registry localhost:<port>` uses a registry that already listens on a loopback port,
+and `--keep DIR` copies the manifest and its bundle there. Nothing reaches a public registry
+or the Sigstore services: cosign, syft and helm run with a closed proxy. The run prints one
+JSON line per check and fails on the first one that does not hold.
 """
 
 from __future__ import annotations
@@ -72,7 +56,7 @@ def report(check: str, **fields: object) -> None:
 
 
 def offline_environment(scratch: Path) -> dict[str, str]:
-    """The environment of cosign, syft and helm: a private home and a closed proxy."""
+    """Return the environment of cosign, syft and helm: a private home and a closed proxy."""
     home = scratch / "home"
     home.mkdir(exist_ok=True)
     return {

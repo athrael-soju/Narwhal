@@ -230,14 +230,9 @@ def read_identity(
     """Return the live identity of `container` in this pod, checked through the API and /proc.
 
     The pod must be the one with UID `pod_uid`, share its process namespace and run the
-    container. The pod specification must name `image`, a `<repository>@sha256:<hex>`
-    reference, for the container, and the container must run that digest. The container's
-    first process must be visible here, and must not have started after the container.
-
-    The runtime forks the first process when it creates the container, before its hooks run
-    and before it reports the start, so the process can start any time before `startedAt`.
-    A process that started after it is a later one, such as one `kubectl exec` left behind
-    once the first process ended.
+    container. The pod specification must name `image`, a `<repository>@sha256:<hex>` reference,
+    for the container, and the container must run that digest. The container's first process
+    must be visible here and must not have started after the container.
     """
     pod = read_pod(namespace, pod_name)
     metadata, spec = pod.get("metadata", {}), pod.get("spec", {})
@@ -271,6 +266,8 @@ def read_identity(
         )
     pid, ticks = container_process(status["container_id"])
     started = process_start(ticks)
+    # The runtime forks the first process before it reports startedAt, so that process starts
+    # at or before it. A later start is a process such as one `kubectl exec` left behind.
     if started > started_at_seconds(status["started_at"]) + START_TOLERANCE_S:
         raise EngineNotRunning(
             f"process {pid} of the {container} container started at {started}, after the "
@@ -292,8 +289,11 @@ def read_identity(
 
 
 def live_process(container_id: str, pid: int, ticks: int) -> float:
-    """Return the start of process `pid` while it still runs as container `container_id`'s
-    first process with the start ticks `ticks`; raise once it has ended or been replaced."""
+    """Return the start of process `pid` while it runs as the first process of the container.
+
+    The container is `container_id` and the process has the start ticks `ticks`. Raise an error
+    once the process has ended or been replaced.
+    """
     try:
         state, parent, observed = process_stat(pid)
         bound = cgroup_container(pid) == container_id

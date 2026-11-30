@@ -52,7 +52,7 @@ def entry(reference: str) -> Image:
 
 
 def manifest(narwhal: str = IMAGE, version: str = "1.2.3") -> Manifest:
-    """A manifest naming `narwhal`, a host image and the upstream pins, with no charts."""
+    """Return a manifest naming `narwhal`, a host image and the upstream pins, with no charts."""
     built = {"narwhal": narwhal, "narwhal-host": HOST}
     references = {**built, **release_manifest.UPSTREAM}
     return Manifest(version, {name: entry(references[name]) for name in release_manifest.IMAGES})
@@ -305,8 +305,8 @@ class ManifestWriterTests(unittest.TestCase):
         self.assertIn("vllm", found.engines)
 
     def test_a_python_without_the_package_writes_no_manifest(self) -> None:
-        # The release workflow once ran the tool from the checkout alone, which registers no
-        # backend, and signed a manifest whose engines were empty.
+        # The tool run from the checkout alone registers no backend and writes a manifest whose
+        # engines are empty.
         stub, _ = self.registry()
         with (
             patch.object(release_artifacts.backends, "names", return_value=[]),

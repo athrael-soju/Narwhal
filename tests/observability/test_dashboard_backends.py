@@ -18,7 +18,7 @@ RENDERED_SHA256 = "99e2159d362a4784bd041b96fa3ba3ec0667710c6250fa2a344d3f6828328
 
 
 def charted() -> set[str]:
-    """The backends whose engines the dashboard charts: each one that declares series."""
+    """Return the backends whose engines the dashboard charts: each one that declares series."""
     return {name for name in names() if load_backend(name).metrics.dashboard_series}
 
 

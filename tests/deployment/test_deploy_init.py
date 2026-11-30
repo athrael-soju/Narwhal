@@ -1,6 +1,9 @@
-"""`narwhal deploy init`: the release it pins, the derivation from the hosts it inspects, the
-NarwhalFleet and the secrets it writes on SSH hosts, and `plan` on that fleet as written. A
-Kubernetes fleet needs no init."""
+"""Tests for `narwhal deploy init`.
+
+They cover the release it pins, the derivation from the hosts it inspects, the NarwhalFleet and
+the secrets it writes on SSH hosts, and `plan` on that fleet as written. A Kubernetes fleet needs
+no init.
+"""
 
 from __future__ import annotations
 
@@ -56,7 +59,7 @@ def node(name: str, gpus: int, *, rdma: int = 0, ready: bool = True) -> dict[str
 
 
 def model_dir(root: Path, context: int = 32768, name: str = "served-model") -> Path:
-    """A small dense model's configuration, 48 KiB of KV per token over every layer."""
+    """Return a small dense model's configuration, 48 KiB of KV per token over every layer."""
     directory = root / name
     directory.mkdir()
     config = {
@@ -170,7 +173,7 @@ def hca(device: str, *, link: str = "InfiniBand", state: str = "4: ACTIVE", verb
 
 
 class SshDerivationTests(unittest.TestCase):
-    """The SSH target's derivation; its fleet file follows the fleet spec's ssh section."""
+    """The SSH target's derivation. Its fleet file follows the fleet spec's ssh section."""
 
     def derive(
         self, observations: dict[str, dict], transport: str | None = None
@@ -278,8 +281,11 @@ class SshDerivationTests(unittest.TestCase):
 
 
 class InspectHostsTests(unittest.TestCase):
-    """The host steps init runs: the host image's pull and the home over SSH, then the probe
-    and the checkpoint digest in the image."""
+    """The host steps init runs.
+
+    They are the host image's pull and the home over SSH, then the probe and the checkpoint
+    digest in the image.
+    """
 
     def setUp(self):
         self.calls: list[tuple[str, str, str]] = []
@@ -370,8 +376,10 @@ class KubernetesInitTests(unittest.TestCase):
 
 
 def host(fabric: str, public: str, hcas: list[dict] | None = None, model: Any = None) -> dict:
-    """What the probe reports for one SSH host: two GPUs, its default route's address `public`
-    and its fabric interface's `fabric`."""
+    """Return what the probe reports for one SSH host.
+
+    The host has two GPUs, its default route's address `public` and its fabric interface's `fabric`.
+    """
     found = observation(hcas)
     found["interfaces"] = [
         {"ifname": "eth0", "addr_info": [{"local": public, "scope": "global"}]},
@@ -382,7 +390,7 @@ def host(fabric: str, public: str, hcas: list[dict] | None = None, model: Any = 
 
 
 def checkpoint(tree: str = TREE, weights: str = "1" * 64) -> dict:
-    """The checkpoint manifest a host's tree gives."""
+    """Return the checkpoint manifest a host's tree gives."""
     return {
         "model_tree_sha256": tree,
         "files": [{"path": "model.safetensors", "sha256": weights}],
@@ -390,8 +398,10 @@ def checkpoint(tree: str = TREE, weights: str = "1" * 64) -> dict:
 
 
 class SshInitTests(unittest.TestCase):
-    """init on SSH hosts against faked inspection, then plan on the fleet as init wrote it,
-    against the deployment tests' faked hosts."""
+    """Init on SSH hosts against faked inspection, then plan on the fleet as init wrote it.
+
+    Plan runs against the deployment tests' faked hosts.
+    """
 
     deploy = test_deploy.DeployTests.deploy
 

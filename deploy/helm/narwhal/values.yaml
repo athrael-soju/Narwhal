@@ -20,10 +20,10 @@ images:
     sglang: "lmsysorg/sglang:v0.5.23@sha256:f832b5c39559c9caa900b22ad37c76fcce66470676855c42052102c537812f1f"
     trtllm: "nvcr.io/nvidia/tensorrt-llm/release:1.4.0rc3@sha256:aa9c10c5f547dc5924682c89c87fe2b7ce52503e259844f717b54ac8299347e0"
 
-# The release manifest, narwhal-release-manifest.json, of the release a fleet's spec.release
-# pins: install with --set-file releaseManifest=narwhal-release-manifest.json. The controller
-# refuses a fleet with spec.release unless this manifest's SHA-256 is the pin, and then runs
-# the manifest's HAProxy, narwhal-host and engine images wherever the fleet names none.
+# The release manifest, narwhal-release-manifest.json, of the release that a fleet's spec.release
+# pins. Install with --set-file releaseManifest=narwhal-release-manifest.json. The controller
+# refuses a fleet with spec.release unless this manifest's SHA-256 is the pin. It then runs the
+# manifest's HAProxy, narwhal-host and engine images wherever the fleet names none.
 releaseManifest: ""
 
 # The fleet controller, which runs the stage graph for the namespace's NarwhalFleet and owns
@@ -40,16 +40,16 @@ controller:
   nodeSelector: {}
   tolerations: []
 
-# The non-root user each engine pod's attestation sidecar runs as. The engine runs as root
-# with only IPC_LOCK, so it can neither read the sidecar's token nor rewrite its evidence. It
-# must differ from controller.runAsUser and from 10001, the Narwhal image's own user; the
-# sidecar's primary group is controller.runAsGroup, which it shares its published attestation
-# with, and which the controller, the routers and the gate Jobs run with.
+# The non-root user each engine pod's attestation sidecar runs as. The engine runs as root with only
+# IPC_LOCK, so it can neither read the sidecar's token nor rewrite its evidence. It must differ from
+# controller.runAsUser and from 10001, the Narwhal image's own user. The sidecar's primary group is
+# controller.runAsGroup. The sidecar shares its published attestation with that group, and the
+# controller, the routers and the gate Jobs run with it.
 sidecarUser: 10002
 
-# Engines that start directly from their image, as narwhal dev starts them on a host, with no
-# launch plan or attestation; direct_values derives them. They serve on CPUs, for a chart test
-# or a development cluster. Their fleet has no engine_contract.
+# Engines that start directly from their image, as narwhal dev starts them on a host, with no launch
+# plan or attestation. direct_values derives them. They serve on CPUs, for a chart test or a
+# development cluster. Their fleet has no engine_contract.
 directEngines: {}
 
 # The state volume: the controller's run directories, the fleet file, profiles, calibration and
@@ -79,24 +79,23 @@ modelHostPathPrefixes: []
 # With nfs listed above, the NFS servers the volume may name. Empty turns nfs off.
 modelNfsServers: []
 # With nfs listed above, the exported directories the volume may be or lie in, on any of those
-# servers, such as ["/exports/models"], matched by whole path segments. Empty turns nfs off.
-# List none that is, holds or lies in the state volume's storage: the admission policy cannot
-# see where the state claim lives, so it holds pods to this list alone. The controller also
-# refuses a fleet whose model export reaches the NFS export it finds behind the state volume.
+# servers, such as ["/exports/models"], matched by whole path segments. Empty turns nfs off. List no
+# directory that is, holds or lies in the state volume's storage. The admission policy cannot see
+# where the state claim lives, so it holds pods to this list alone. The controller also refuses a
+# fleet whose model export reaches the NFS export it finds behind the state volume.
 modelNfsPathPrefixes: []
-# With csi listed above, the CSI drivers the volume may use. Empty turns csi off. List no
-# driver that can reach the state volume's storage: neither check reads a driver's
-# attributes, except that the controller refuses server and share attributes, as NFS CSI
-# drivers take them, that name the export behind the state volume.
+# With csi listed above, the CSI drivers the volume may use. Empty turns csi off. List no driver
+# that can reach the state volume's storage. Neither check reads a driver's attributes. The one
+# exception: the controller refuses server and share attributes (as NFS CSI drivers take them) that
+# name the export behind the state volume.
 modelCsiDrivers: []
 # The RuntimeClasses a pod in the namespace may name, such as ["nvidia"] for nodes whose
 # default container runtime exposes no GPUs. Empty allows only the default runtime.
 runtimeClassNames: []
 
-# The NetworkPolicy that admits connections to the routers only from HAProxy, the gate Jobs,
-# the other router and monitoring, and with gateway.mode inferencePool from gateway.peers.
-# HAProxy and the Gateway's HTTPRoute forward only the serving routes, so only those reach the
-# control routes.
+# The NetworkPolicy admits connections to the routers only from HAProxy, the gate Jobs, the other
+# router and monitoring, and, with gateway.mode inferencePool, from gateway.peers. HAProxy and the
+# Gateway's HTTPRoute forward only the serving routes, so only those reach the control routes.
 networkPolicy:
   enabled: true
   # More NetworkPolicy peers that may scrape the routers, such as a cluster Prometheus:
@@ -129,9 +128,10 @@ gateway:
   # The endpoint picker of inferencePool.
   endpointPicker:
     replicas: 2
-    # The picker stops picking a holder whose Lease it has not seen renewed for the Lease's
-    # duration less this margin and half a second for the renewal to reach it. The controller refuses a fleet whose routers'
-    # --lease-safety-margin, 1 unless spec.routers.args sets it, exceeds it.
+    # The picker stops picking a holder whose Lease it has not seen renewed for the Lease's duration
+    # less this margin and half a second, which the renewal needs to reach it. The controller
+    # refuses a fleet whose routers' --lease-safety-margin exceeds it. That margin is 1 unless
+    # spec.routers.args sets it.
     leaseSafetyMargin: 1
     # Seconds the picker holds a request while no ready router holds the Lease, before it
     # answers 503: the takeover window HAProxy holds a request for.
@@ -151,9 +151,9 @@ monitoring:
   # page. The chart refuses it with serviceMonitors, whose alerts go to the Alertmanager the
   # cluster's Prometheus names.
   alertmanagerUrl: ""
-  # Leave Prometheus to the cluster's Prometheus Operator: the chart runs no Prometheus and
-  # renders ServiceMonitor, PodMonitor and ScrapeConfig objects and the alert rules as a
-  # PrometheusRule. Needs dashboardConfigMap, since the chart's Grafana reads its own Prometheus.
+  # Leave Prometheus to the cluster's Prometheus Operator. The chart runs no Prometheus and renders
+  # ServiceMonitor, PodMonitor and ScrapeConfig objects, with the alert rules as a PrometheusRule.
+  # Needs dashboardConfigMap, since the chart's Grafana reads its own Prometheus.
   serviceMonitors:
     enabled: false
     # Labels for those objects, which the cluster's Prometheus selects them by, such as

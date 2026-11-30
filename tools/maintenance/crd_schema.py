@@ -1,16 +1,9 @@
-"""Write the narwhal chart's generated files: the NarwhalFleet CRD, the templates it shares with
-`fleet_resource`, and the dashboard its Grafana serves.
+"""Write the narwhal chart's generated files: the NarwhalFleet CRD, templates and dashboard.
 
 Run it after changing `src/narwhal/deployment/fleet_resource.py`, the gate kinds or model
 volume name in `kubernetes_objects.py`, or the dashboard in
 `src/narwhal/observability/stack/grafana-narwhal.json`. With `--check` it changes nothing and
-exits 1 when a chart file differs from what it renders; the unit suite runs that check.
-
-`crd_template()` renders `crds/narwhalfleets.yaml`, plain YAML, since Helm never templates the
-`crds/` directory. `group_template()` renders the `narwhal.group` template and
-`fleet_template()` the names and patterns the chart's admission policy shares with
-`fleet_resource` and `kubernetes_objects`. The dashboard is the one `make observe` renders, so
-`helm package` embeds it in the chart and no install passes it in.
+exits 1 when a chart file differs from what it renders. The unit suite runs that check.
 """
 
 from __future__ import annotations
@@ -91,12 +84,15 @@ def yaml_lines(value: Any, indent: int = 0) -> list[str]:
 
 
 def crd_template() -> str:
-    """The chart's `crds/` file: `fleet_resource.crd()` as plain YAML."""
+    """Return the chart's `crds/` file: `fleet_resource.crd()` as plain YAML.
+
+    Helm never templates the `crds/` directory.
+    """
     return "\n".join([CRD_HEADER, *yaml_lines(fleet_resource.crd())]) + "\n"
 
 
 def group_template() -> str:
-    """The `narwhal.group` template, which gives a chart `fleet_resource.GROUP`."""
+    """Return the `narwhal.group` template, which gives a chart `fleet_resource.GROUP`."""
     return (
         f"{HEADER}\n"
         "{{/* The API group of the NarwhalFleet resource, and of every label and annotation "
@@ -110,13 +106,14 @@ def _define(name: str, value: str) -> str:
 
 
 def fleet_template() -> str:
-    """The `narwhal.fleet.*` templates: the fleet's API version, kind and name, the CRD and
-    controller Lease names, the gate label, the engine pods' checked-launch and attestation-port
-    annotations, the ConfigMap the controller lists the sidecars in, and the model volume rules
-    of `fleet_resource.check_model_volume`, for the chart's RBAC, monitoring and admission
-    policy.
+    """Return the `narwhal.fleet.*` templates that the chart's RBAC, monitoring and policy share.
 
-    Each pattern is a CEL raw string, so it must hold no single quote."""
+    They hold the fleet's API version, kind and name, the CRD and controller Lease names, the
+    gate label, the engine pods' checked-launch and attestation-port annotations, the ConfigMap
+    the controller lists the sidecars in, and the model volume rules of
+    `fleet_resource.check_model_volume`. Each pattern is a CEL raw string, so it holds no single
+    quote.
+    """
     patterns = {
         "narwhal.fleet.hostPathRefused": fleet_resource.HOST_PATH_REFUSED,
         "narwhal.fleet.normalisedPath": fleet_resource._NORMALISED,
@@ -163,7 +160,7 @@ FILES: dict[Path, Callable[[], str]] = {
 
 
 def stale() -> list[Path]:
-    """The generated files that differ from what the schema renders."""
+    """Return the generated files that differ from what the schema renders."""
     return [
         path for path, render in FILES.items() if not path.is_file() or path.read_text() != render()
     ]

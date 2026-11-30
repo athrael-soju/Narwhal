@@ -31,8 +31,8 @@ class VllmMetrics(EngineMetrics):
             "sum by(iid) (rate(vllm:prefix_cache_queries_total{@sel}[$__rate_interval]))"
         ),
         # Prompt tokens computed or read from the local cache, not received from a producer. A
-        # decode engine also counts as a cache hit each prompt it already holds from an earlier
-        # transfer, so the decode role is left out.
+        # decode engine also counts as a cache hit each prompt that it already holds from an
+        # earlier transfer, so the query leaves out the decode role.
         "prompt_tokens": (
             "((sum by(iid) (rate(vllm:prompt_tokens_by_source_total"
             '{@sel,source=~"local_compute|local_cache_hit"}[$__rate_interval])) or '

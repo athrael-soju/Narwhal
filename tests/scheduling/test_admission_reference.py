@@ -436,7 +436,7 @@ class Fleet:
 
 
 def evidence(rng: random.Random, iids: list[str], input_len: int) -> dict[str, int]:
-    """Cached tokens for some engines, zero included, inside and outside the warm fit."""
+    """Return cached tokens for some engines, zero included, inside and outside the warm fit."""
     return {
         iid: rng.choice((0, rng.randint(1, max(1, input_len - 1))))
         for iid in rng.sample(iids, rng.randint(0, len(iids)))
@@ -444,7 +444,7 @@ def evidence(rng: random.Random, iids: list[str], input_len: int) -> dict[str, i
 
 
 def fuzz_request(rng: random.Random, rid: str, iids: list[str], phase: Phase) -> Request:
-    """A request whose hold is finite, past its estimate under a cap, or unbounded."""
+    """Return a request whose hold is finite, past its estimate under a cap, or unbounded."""
     input_len = rng.choice((rng.randint(5, 120), rng.randint(1, 4000)))
     kind = rng.choice(("finite", "past estimate", "unbounded", "at cap"))
     wanted_len = 0 if kind == "unbounded" else rng.randint(1, 600)
@@ -540,7 +540,7 @@ def estimators(
 
 
 def spans(rng: random.Random, count: int) -> tuple[ReferenceSpan, ...]:
-    """Holds in handoff order, some unbounded and some zero-length."""
+    """Return holds in handoff order, some unbounded and some zero-length."""
     rows = []
     for _ in range(count):
         first = rng.choice((0.0, rng.uniform(0.0, 5.0)))

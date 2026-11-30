@@ -10,9 +10,19 @@ For the JSON state document, use [`GET /narwhal/state`](../http-api/05-Live-Stat
 
 A new router process starts every counter and histogram at `0`, and `narwhal_retry_credits` at `serving.retry_budget`. It starts `narwhal_membership_generation` at the handoff's generation on resume and standby takeover when the handoff carries a changed membership, otherwise at `0`.
 
-Each counter counts what that router process observed. On resume and standby takeover, the router adopts the request totals behind these counters from the state handoff: `narwhal_offered_total`, `narwhal_unsized_offered_total`, `narwhal_served_total`, `narwhal_slo_met_total`, `narwhal_expired_total`, `narwhal_invalid_requests_total`, `narwhal_failed_total`, `narwhal_unserved_total`, `narwhal_refused_total`, `narwhal_rejected_total` and `narwhal_cancelled_total`, and the risk-event counts behind `narwhal_demand_evidence_risk_events_total`. [`GET /narwhal/state`](../http-api/05-Live-State.md) and the next handoff include the adopted totals, and `/metrics` leaves them out. Each counter therefore rises only with the process's own requests, and returns to `0` only when the process restarts, which Prometheus treats as a counter reset. To count the requests of a router pair, sum each counter over its routers.
+Each counter counts what that router process observed. On resume and standby takeover, the router adopts the request totals behind these counters from the state handoff. They are `narwhal_offered_total`, `narwhal_unsized_offered_total`, `narwhal_served_total`, `narwhal_slo_met_total`, `narwhal_expired_total`, `narwhal_invalid_requests_total`, `narwhal_failed_total`, `narwhal_unserved_total`, `narwhal_refused_total`, `narwhal_rejected_total` and `narwhal_cancelled_total`, and the risk-event counts behind `narwhal_demand_evidence_risk_events_total`. [`GET /narwhal/state`](../http-api/05-Live-State.md) and the next handoff include the adopted totals. `/metrics` leaves them out. Each counter therefore rises only with the process's own requests. It returns to `0` only when the process restarts, which Prometheus treats as a counter reset. To count the requests of a router pair, sum each counter over its routers.
 
-A standby whose most recent probe of its primary found the primary controlling the fleet counts each request it refuses in `narwhal_standby_refusals_total` only. The load balancer retries those attempts on the primary, which counts each request once, so they stay out of `narwhal_offered_total`, `narwhal_unsized_offered_total` and `narwhal_rejected_total`. Every other router counts the requests it refuses as rejected requests, because no live lease holder can take the retry. That covers a standby whose last probe failed, such as while it waits for a killed primary's lease to expire, a router releasing its lease at shutdown, a fenced router, a single router, and a lease holder during a whole-wave hold or with no live engines. A request that reaches the standby and ends another way, after the standby takes over, counts as offered when it ends.
+A standby whose most recent probe of its primary found the primary controlling the fleet counts each request it refuses in `narwhal_standby_refusals_total` only. The load balancer retries those attempts on the primary, which counts each request once. They stay out of `narwhal_offered_total`, `narwhal_unsized_offered_total` and `narwhal_rejected_total`.
+
+Every other router counts the requests it refuses as rejected requests, because no live lease holder can take the retry. These routers are:
+
+- a standby whose last probe failed, such as while it waits for a killed primary's lease to expire
+- a router that releases its lease at shutdown
+- a fenced router
+- a single router
+- a lease holder during a whole-wave hold or with no live engines
+
+A request that reaches the standby and ends another way, after the standby takes over, counts as offered when it ends.
 
 Compare a router's counters with the journal rows of its process's `run`. Rows with `standby_refusal` set match `narwhal_standby_refusals_total`, and the other rows match the outcome counters.
 
@@ -43,7 +53,7 @@ The router exports these series on `/metrics`, grouped by area:
 | Deployment | `narwhal_deployment_info`, `narwhal_deployment_stage_state`, `narwhal_deployment_stage_reused_info`, `narwhal_deployment_updated_timestamp_seconds`, `narwhal_deployment_last_passed_timestamp_seconds`, `narwhal_deployment_qualified_timestamp_seconds`, `narwhal_deployment_profiled_timestamp_seconds`, `narwhal_deployment_calibrated_timestamp_seconds`, `narwhal_fabric_edge_measured_gbps`, `narwhal_fabric_edge_budget_gbps`, `narwhal_engine_attestation_generation_info`, `narwhal_engine_attested_timestamp_seconds`, `narwhal_deployment_engine_node_ready` |
 | Supervision | `narwhal_supervisor_restarts` |
 
-`narwhal_engine_requests_total` counts the requests the router has sent to each engine since the router started or the engine joined, including its verification, readmission and peer release probes. A joining engine's count starts at 0 when the join adds it to the membership, after its join checks. A join's fabric check counts toward each member it pairs with.
+`narwhal_engine_requests_total` counts the requests the router sent to each engine since the router started or the engine joined. The count includes verification, readmission and peer release probes. A joining engine's count starts at 0 when the join adds it to the membership, after its join checks. A join's fabric check counts toward each member it pairs with.
 
 Series with an `iid` label cover the engines in the [membership snapshot](../http-api/08-Engine-Membership.md). When an engine leaves the fleet, its `iid` series stop. When an engine joins, its counters start at 0, including when it rejoins under an `iid` it held before.
 
@@ -75,7 +85,7 @@ A router started with `--deployment-status PATH` exports the [deployment status]
 | `narwhal_engine_attested_timestamp_seconds` | `iid` | When the attestation was captured |
 | `narwhal_deployment_engine_node_ready` | `iid`, `node` | On Kubernetes, 1 while the node the engine runs on is `Ready`, 0 while it is not or is gone |
 
-Both routers of a pair export the same status, so read these series with `max by` over the routers rather than `sum`. A router that missed the last upload keeps exporting the status before it; keep only the routers whose `narwhal_deployment_updated_timestamp_seconds` is the fleet's newest, as the dashboard does.
+Both routers of a pair export the same status, so read these series with `max by` over the routers, not `sum`. A router that missed the last upload keeps exporting the status before it. Keep only the routers whose `narwhal_deployment_updated_timestamp_seconds` is the fleet's newest, as the dashboard does.
 
 `narwhal_supervisor_restarts{process}` counts how often Docker's restart policy restarted the process since its container was created. The router exports it as `process="router"`, and each attestation sidecar on its own `/metrics` as `process="sidecar"`, when they run in the container that `narwhal deploy` supervises. A sidecar in an engine pod started with `--pod NAMESPACE/NAME` also exports `narwhal_kubelet_restarts{container}`, the kubelet restart count of each container in its pod. Both read their counts at most every 15 seconds.
 
@@ -131,10 +141,10 @@ An active router can report `narwhal_router_ready` `0`, for example with no avai
 | `narwhal_witness_lease_remaining_seconds` | gauge | | Seconds until the lease expires, `0` once it has. |
 | `narwhal_witness_lease_holder` | gauge | `router` | `1` for the `--router-id` of the router whose lease is unexpired. No series while the lease is free. |
 | `narwhal_witness_hold_seconds` | gauge | | Seconds the witness still grants no lease after it started without its state file. |
-| `narwhal_witness_requests_total` | counter | `operation`, `outcome` | Lease requests. `operation` is `acquire`, `renew`, `release` or `read`; `outcome` is `granted`, `refused`, `invalid`, `unauthenticated` or `error`. |
+| `narwhal_witness_requests_total` | counter | `operation`, `outcome` | Lease requests. `operation` is `acquire`, `renew`, `release` or `read`. `outcome` is `granted`, `refused`, `invalid`, `unauthenticated` or `error`. |
 | `narwhal_witness_start_time_seconds` | gauge | | When the witness process started, as Unix time. |
 
-A refused `acquire` is a standby's claim while the other router holds the lease, and it rises steadily while the primary is partitioned from the standby. A refused `renew` means a router lost its lease. A restarted witness starts its counters at `0`.
+A refused `acquire` is a standby's claim while the other router holds the lease. It rises steadily while the primary is partitioned from the standby. A refused `renew` means a router lost its lease. A restarted witness starts its counters at `0`.
 
 ## Reading engine lifecycle gauges
 
@@ -165,9 +175,9 @@ Each outcome counts these events:
 | `narwhal_engine_joins_total{outcome="refused"}` | Each `join_refused` event. |
 | `narwhal_engine_leaves_total{outcome="left"}` | Each `left` event. |
 | `narwhal_engine_leaves_total{outcome="refused"}` | Each [`DELETE /narwhal/engines/{iid}`](../http-api/08-Engine-Membership.md#delete-narwhalenginesiid) answered with HTTP `409`: a removal rule refused it, or `deadline_s` is zero, negative or infinite. |
-| `narwhal_engine_leaves_total{outcome="cancelled"}` | Each leave that ended before the engine left, when one of these replaced the engine's drain: a readmission of the engine, a whole-wave restart hold, or a whole-wave drain that took over the held engines while no engine was schedulable. |
+| `narwhal_engine_leaves_total{outcome="cancelled"}` | Each leave that ended before the engine left. A readmission of the engine, a whole-wave restart hold, or a whole-wave drain replaced the engine's drain. The whole-wave drain took over the held engines while no engine was schedulable. |
 
-Both counters export every outcome from process start, at `0` until it occurs. A standby reports the generation of its own snapshot until it takes over. A resumed router and a standby that takes over adopt the handoff's generation, and start both counters at `0`.
+Both counters export every outcome from process start, at `0` until it occurs. A standby reports the generation of its own snapshot until it takes over. A resumed router and a standby that takes over adopt the handoff's generation and start both counters at `0`.
 
 ## Inspecting scheduling and role control
 

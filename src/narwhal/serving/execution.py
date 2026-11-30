@@ -112,9 +112,9 @@ def _failed_leg(
         return
     router = state.router
     reason = leg_failure_reason(exc)
-    # A retry avoids every engine whose leg failed for this request. One that did not answer
-    # at all may have lost its process, so it takes neither leg, as it otherwise could under
-    # aggregate fallback; one that answered with an error may still serve the other leg.
+    # A retry avoids every engine whose leg failed for this request. An engine that did not answer
+    # at all may have lost its process, so it takes neither leg, although aggregate fallback would
+    # otherwise let it. An engine that answered with an error may still serve the other leg.
     state.failed_engines["decode" if decode else "prefill"].add(inst.iid)
     if reason == "engine_dead":
         state.failed_engines["prefill"].add(inst.iid)
@@ -258,7 +258,7 @@ def _check_ttft(state: RequestLifecycle, priced: float) -> None:
 def _decode_slot_check(
     state: RequestLifecycle, prefill: Instance, priced: float | None
 ) -> DecodeCheck:
-    """Check decode admission for a request priced at `priced` on `prefill`; record the wait.
+    """Check decode admission for a request priced at `priced` on `prefill`. Record the wait.
 
     `priced` is None for a retry, which rechecks decode as a fresh handoff without the TTFT test.
     """

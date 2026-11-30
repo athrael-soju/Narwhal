@@ -1,25 +1,12 @@
-"""The narwhal-host image's entry point: refuse a container whose checks would not hold, then
-run the command.
+"""Refuse a container whose checks would not hold, then run the command.
 
-`python -m narwhal.deployment.host_image <command> [args...]` runs `command` in place of
-itself after two checks:
-
-- The container's user namespace is the host's: `/proc/self/uid_map` and `gid_map` each hold
-  the identity map of every ID. Under a remapped daemon (`userns-remap`) or rootless Docker,
-  the engine image and this container share one remapped map, so `inspect-host`'s user check
-  would compare equal maps and its device access check would grant namespaced root access
-  the engine cannot use. Run the container with `--userns host` where the daemon remaps;
-  rootless Docker is not supported.
-- `/dev` is the host's, mounted read-only, as `-v /dev:/dev:ro` mounts it: a read-only bind
-  of the root of a devtmpfs, or of the filesystem whose device number the host step passes
-  in `NARWHAL_HOST_DEV`, `<major>:<minor>` of the host's own `/dev`. A host that is itself a
-  container, such as an LXD instance, has a tmpfs for `/dev`; a bind of it keeps its device
-  number, which no tmpfs Docker makes shares. `inspect-host` reads each device node's mode,
-  owner and POSIX ACL there. Docker's own `/dev`, and any tmpfs such as
-  `--tmpfs /dev:ro,dev`, holds fresh nodes that `--device` adds with no ACL, so a device the
-  host refuses would pass. A writable bind of the host's `/dev` would let the container change
-  the host's devices. `--device` still gives the container's device cgroup access to a device
-  beside the read-only mount.
+`python -m narwhal.deployment.host_image <command> [args...]` runs `command` in place of itself
+after two checks. The container's user namespace must be the host's: `/proc/self/uid_map` and
+`gid_map` each hold the identity map of every ID, so run the container with `--userns host`
+where the daemon remaps. Rootless Docker is not supported. `/dev` must be the host's, mounted
+read-only, as `-v /dev:/dev:ro` mounts it: a read-only bind of the root of a devtmpfs, or of
+the filesystem whose device number the host step passes in `NARWHAL_HOST_DEV` as
+`<major>:<minor>` of the host's own `/dev`.
 """
 
 from __future__ import annotations
@@ -42,9 +29,11 @@ def identity_map(text: str) -> bool:
 
 
 def host_dev(mountinfo: str, host_device: str = "") -> bool:
-    """Whether `mountinfo` mounts the host's /dev read-only: the last mount at /dev, which
-    hides any earlier one, has the `ro` mount option, and binds the root of a devtmpfs, or of
-    the filesystem with device number `host_device`, the host's own /dev."""
+    """Return whether `mountinfo` mounts the host's /dev read-only.
+
+    The last mount at /dev hides any earlier one. It must have the `ro` mount option and bind the
+    root of a devtmpfs, or the root of the filesystem with device number `host_device`.
+    """
     found = False
     for line in mountinfo.splitlines():
         head, separator, tail = line.partition(" - ")
@@ -60,7 +49,7 @@ def host_dev(mountinfo: str, host_device: str = "") -> bool:
 
 
 def problems(proc: Path = Path("/proc/self")) -> list[str]:
-    """What keeps this container from running a host step, as messages."""
+    """Return the messages that say what keeps this container from running a host step."""
     found = []
     for name in ("uid_map", "gid_map"):
         try:

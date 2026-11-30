@@ -239,7 +239,7 @@ class MembershipMetricTests(MembershipCase):
         response = await self.client.delete("/narwhal/engines/e9")
         self.assertEqual(response.status_code, 404, response.text)
         self.assertEqual(await self.membership_metrics(), self.expected(leave_refused=1))
-        # A deadline that is not positive and finite is a 409 refusal too; a 422 is not.
+        # A deadline that is not positive and finite is a 409 refusal too, not a 422.
         for deadline in ("0", "-1", "inf"):
             response = await self.client.delete(f"/narwhal/engines/e1?deadline_s={deadline}")
             self.assertEqual(response.status_code, 409, response.text)

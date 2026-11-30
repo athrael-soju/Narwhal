@@ -1,13 +1,14 @@
 """Qualify every directed edge between engine hosts against the budgets of its source roles.
 
-These functions run the fabric stages of the deployment graph. `transfer-measure` measures the
-KV handoffs of each engine whose backend sizes budgets from measured handoffs, before the cache
-groups are derived; `narwhal deploy transfer-measure` runs it. `fabric-budget` sizes each cache
-group's budget. `fabric-edge` checks the tools, routes and RDMA GID tables of one directed host
-edge, then samples it with `iperf3` or `ib_write_bw`, or reuses a retained sample when the link
-record is unchanged, and records the sample against the budget of every source role behind the
-link. `narwhal deploy fabric` runs those two stages in order and writes each instance's
-evidence to `<out>/<stage>/<instance>/`.
+These functions run the fabric stages of the deployment graph:
+
+- `transfer-measure` measures the KV handoffs of each engine whose backend sizes budgets from
+  measured handoffs. It runs before the cache groups are derived.
+- `fabric-budget` sizes each cache group's budget.
+- `fabric-edge` checks the tools, routes and RDMA GID tables of one directed host edge, then
+  samples the edge with `iperf3` or `ib_write_bw`, or reuses a retained sample when the link
+  record is unchanged. It records the sample against the budget of every source role behind
+  the link.
 
 Engine roles that share a host, an address, an interface and, on RDMA, an HCA port share one
 fabric endpoint, so a directed host pair whose hosts each have one endpoint has one sample.
@@ -86,8 +87,8 @@ WORKLOAD = (
 TEST_PORT = "NARWHAL_FABRIC_TEST_PORT"
 PROMPT_TOKENS = WORKLOAD[0][1]
 TRANSFER_FILES = ("before.prom", "after.prom", "transfer.json")
-# The launch inputs that decide an engine's KV cache. A measured engine's decode peer shares
-# them, so the peer accepts its handoffs and resizes for decode as it would.
+# The launch inputs that decide an engine's KV cache. A measured engine's decode peer has the
+# same values, so the peer accepts its handoffs and resizes for decode as it would.
 CACHE_INPUTS = ("accelerator", "tensor_parallel_size", "gpu_visibility_env", "runtime")
 # Recovery sections of the fabric gate page.
 _PAGE = "deploy/04-Qualify-Fabric.md"
@@ -233,7 +234,7 @@ class Fabric:
         return tuple(edges)
 
     def digests(self) -> dict[str, str]:
-        """The digests of the `fabric_workload` and `fabric_test` inputs of the stage graph."""
+        """Return the digests of the `fabric_workload` and `fabric_test` stage graph inputs."""
         rdma = {
             role: vars(engine.endpoint.rdma)
             for role, engine in sorted(self.engines.items())
@@ -369,8 +370,8 @@ def read_groups(path: Path, engines: Mapping[str, Engine]) -> tuple[tuple[Group,
     """Read the cache groups of `narwhal deploy cache-groups`, checked against the package.
 
     Returns the groups, each led by its representative, and each representative's geometry
-    source: the cache layout or the transfer record the groups were derived from, with the
-    file's path. Every role's packaged launch record must be the one the groups read.
+    source. The source is the cache layout or the transfer record that the groups came from,
+    with the file's path. Every role's packaged launch record must be the one the groups read.
     """
     try:
         document = json.loads(path.read_text())
@@ -463,7 +464,7 @@ def decode_peers(engines: Mapping[str, Engine]) -> dict[str, str]:
 
     The peer is the next engine role, in role order and wrapping around, among the measuring
     engines with the same image, model configuration and cache launch inputs. An engine with no
-    such peer cannot be measured, and its cache group could hold no other engine.
+    such peer cannot be measured. Its cache group could hold no other engine.
     """
     measuring = sorted(
         (engine for engine in engines.values() if engine.measures_transfer),
@@ -520,8 +521,8 @@ def measure_transfer(
 ) -> str:
     """Run `transfer-measure` for one engine, with `peer` switched to decode.
 
-    Writes `before.prom`, `after.prom` and `transfer.json` to `directory`, and returns the
-    SHA-256 of `transfer.json`, the stage's `handoff_geometry` product.
+    Writes `before.prom`, `after.prom` and `transfer.json` to `directory`. Returns the
+    SHA-256 of `transfer.json`, which is the stage's `handoff_geometry` product.
     """
     role = engine.role
     prefill = engine.env.get(f"NARWHAL_NODE_{_node(role)}_URL", "")
@@ -638,8 +639,8 @@ def group_budget(fabric: Fabric, ssh: SSH, group: Group, directory: Path) -> dic
     """Run `fabric-budget` for one cache group and return its budget.
 
     Copies the representative's model configuration and launch record from its host into
-    `directory`, with the `cache-layout.json` or `transfer-measure` files the groups were
-    derived from, then writes `budget.json` there.
+    `directory`. Also copies the `cache-layout.json` or `transfer-measure` files that the
+    groups came from. Then writes `budget.json` there.
     """
     engine = fabric.engines[group.name]
     names = ["model-config.json", "engine-launch.json"]
@@ -869,7 +870,7 @@ def observe(fabric: Fabric, ssh: SSH, edge: Edge) -> tuple[Observation, ...]:
     """Check the tools, routes and GID tables behind each sample of `edge`, without sampling.
 
     Returns each sample's current link record. The `link` product of `fabric-edge` is the
-    fingerprint of each record, so this is also the stage's live check.
+    fingerprint of each record, so this function is also the stage's live check.
     """
     observations = []
     for sample in edge.samples:
@@ -1104,10 +1105,11 @@ def _sample_name(sample: Sample) -> str:
 def _retained(folder: Path | None, name: str, fingerprint: str) -> tuple[Path, Path] | None:
     """Return a retained sample and one of its evidence files that hold for `fingerprint`.
 
-    Only the newest verdict of the retained attempt counts: the sample it measured, or else the
-    sample it reused, with every verdict on it passed. A sample below a budget is measured
-    again, since what the operator fixes after it, such as MTU, flow control or cabling, is not
-    in the link record.
+    Only the newest verdict of the retained attempt counts. That verdict is on the sample the
+    attempt measured, or else on the sample it reused, and every verdict on it must have
+    passed. The operator can fix a sample below a budget by changing MTU, flow control or
+    cabling, and the link record does not hold those. So the function measures such a sample
+    again.
     """
     if folder is None:
         return None
@@ -1149,11 +1151,11 @@ def qualify_edge(
 ) -> list[dict[str, Any]]:
     """Run `fabric-edge` for one directed host edge and return each sample's results.
 
-    `budgets` maps each engine role to its cache group's `budget.json`. `retained` is an
-    earlier attempt directory of this edge. A sample whose link record matches a retained
-    sample's evidence is compared with the current budgets instead of measured again.
-    Each sample's result is appended to `results` as it completes. Raises `BelowBudget`
-    after writing the evidence of a sample below a role's budget.
+    `budgets` maps each engine role to its cache group's `budget.json`. `retained` is an earlier
+    attempt directory of this edge. If a sample's link record matches a retained sample's evidence,
+    the function compares that evidence with the current budgets and does not measure the sample
+    again. It appends each sample's result to `results` as the sample completes. It raises
+    `BelowBudget` after it writes the evidence of a sample below a role's budget.
     """
     directory.mkdir(mode=0o700, parents=True)
     results = [] if results is None else results
@@ -1186,15 +1188,15 @@ def qualify_edge(
                     folder / f"{role}.comparison.json",
                 )
             if not all(record["passed"] for record in records.values()):
-                # The retained rate falls short of a current budget: measure the link again,
-                # and keep only the new sample's verdicts in this attempt.
+                # The retained rate is below a current budget. Measure the link again and
+                # keep only the new sample's verdicts in this attempt.
                 shutil.rmtree(kept)
                 for role in records:
                     (folder / f"{role}.comparison.json").unlink()
                 found, records = None, {}
         if found is None:
-            # A runner that starts a sample's server and client itself, as the Kubernetes
-            # target does with Jobs, samples it; an SSH host runs both from one session each.
+            # A runner that starts a sample's server and client itself samples the edge. The
+            # Kubernetes target does this with Jobs. An SSH host runs both from one session each.
             sampler = getattr(ssh, "sample", None)
             data = (
                 sampler(fabric, where, sample) if sampler else _sample(fabric, ssh, where, sample)

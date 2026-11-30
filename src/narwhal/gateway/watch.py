@@ -1,16 +1,11 @@
 """Keep the picker's view of the router Lease and the router pods current.
 
-Each `NamedWatch` follows one object by name: it reads the object, then watches it with a
-`metadata.name` field selector from the version it read, which RBAC rules restricted to that
-name authorize. So the picker's Role needs only `get` and `watch` on the one Lease and the two
-router pods, and the picker reads nothing else in the namespace. A deleted or absent object is
-read again every `poll_s`; a watch that expired (410) reads the object again.
-
-A half-open connection to the API server raises nothing: the watch just goes quiet. The holder
-renews the Lease more often than the picker's `stale_after` its duration, so the Lease watch
-that hears nothing for that long reads the Lease again on a new connection. It finds the silence by
-the time the picker would stop picking the holder, and a request held then gets its router
-once the next renewal arrives.
+Each `NamedWatch` follows one object by name. It reads the object, then watches it from the
+version it read, with a `metadata.name` field selector, so the picker's Role needs only `get`
+and `watch` on the one Lease and the two router pods. The watch reads a deleted or absent
+object again every `poll_s`, and when a watch expired (410). A half-open connection to the API
+server raises nothing and the watch goes quiet. A Lease watch that hears nothing for the
+`stale_after` duration of the picker therefore reads the Lease again on a new connection.
 """
 
 from __future__ import annotations
@@ -31,8 +26,8 @@ POLL_S = 0.5
 MIN_WATCH_S = 1.0
 # The shortest silence a Lease watch waits out before it reads the Lease again.
 MIN_SILENCE_S = 1.0
-# The silence a watch of a released Lease waits out. Nobody renews it, so a quiet watch is
-# expected; the bound only limits how long a lost connection could hide the next claim.
+# The silence that a watch of a released Lease waits out. Nobody renews it, so a quiet watch is
+# expected. The bound only limits how long a lost connection could hide the next claim.
 RELEASED_SILENCE_S = 30.0
 
 
@@ -63,9 +58,9 @@ def _version(obj: Mapping[str, Any]) -> str:
 class NamedWatch:
     """Deliver one named object to `deliver(obj, written)` each time it changes.
 
-    `written` is False for an object read with get and True for one a watch saw change, and
+    `written` is False for an object read with get and True for one that a watch saw change.
     `obj` is None while the object does not exist. `silence(obj)` is how long a watch may hear
-    nothing after it last saw `obj` before the object is read again, or None to wait for the
+    nothing after it last saw `obj` before the object is read again. None means wait for the
     server to end the watch.
     """
 
@@ -141,10 +136,12 @@ class NamedWatch:
 
 
 def lease_silence(lease: Mapping[str, Any], picker: Picker) -> float | None:
-    """How long the Lease watch may hear nothing: until the picker stops picking an unrenewed
-    holder. The holder renews more often than that, so a quiet watch is a lost connection, not a
-    quiet Lease. A released Lease waits `RELEASED_SILENCE_S`, and a Lease with no duration, whose
-    holder the picker never picks, waits for the server to end the watch: None."""
+    """Return how long the Lease watch may hear nothing.
+
+    That is until the picker stops picking an unrenewed holder, because the holder renews more
+    often. A released Lease waits `RELEASED_SILENCE_S`. A Lease with no duration, whose holder the
+    picker never picks, waits for the server to end the watch: None.
+    """
     spec = lease.get("spec") or {}
     duration = spec.get("leaseDurationSeconds")
     if not isinstance(duration, int | float) or isinstance(duration, bool) or duration <= 0:

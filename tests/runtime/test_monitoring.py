@@ -61,7 +61,7 @@ class MonitoringLedgerTests(unittest.TestCase):
         self.assertEqual(ledger.degraded, "OSError:handoff")
 
     def test_stage_records_its_outcome_and_lets_cancellation_through(self):
-        """A failed stage logs its traceback; a cancelled stage records nothing."""
+        """A failed stage logs its traceback. A cancelled stage records nothing."""
         ledger = MonitoringLedger()
         with (
             self.assertLogs("narwhal.monitoring_loop", level="ERROR") as logs,
@@ -152,7 +152,7 @@ class MonitoringPassTests(unittest.IsolatedAsyncioTestCase):
         periodic.assert_not_awaited()
 
     async def test_a_pending_refusal_wakes_control_only_with_decode_recovery(self):
-        """Decode load alone arms nothing; a monitoring pass wakes control for a refusal."""
+        """Decode load alone arms nothing. A monitoring pass wakes control for a refusal."""
         expand = self.router.scheduler.th.expand
         # The opening move to decode waits out the cooldown, and no early evaluation arms.
         self.router.scheduler.th.cooldown_s = 0.0
@@ -230,7 +230,7 @@ class MonitoringPassTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self._busy_after_wake(woke), 2.0)
 
     async def test_event_loop_busy_rises_with_loop_cpu_and_holds_while_idle(self):
-        """Loop-thread CPU raises the counter; sleeping and worker threads leave it flat."""
+        """Loop-thread CPU raises the counter. Sleeping and worker threads leave it flat."""
 
         def spin(seconds):
             start = time.thread_time()
@@ -362,8 +362,8 @@ class MonitoringPassTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("e0", self.router.scheduler.ejected)
 
     async def test_a_failed_automatic_recovery_is_tried_again_with_backoff_until_it_passes(self):
-        # Two engines that came back with their node failed one fabric check 8 s after the
-        # node returned, and stayed held out, with no retry, until an operator reset them.
+        # Two engines that come back with their node fail one fabric check 8 s after the node
+        # returns. They are retried with backoff and are not held out until an operator resets them.
         self.router.cfg.engine_contract = fleet(
             self.router.cfg.profiles_path.parent
         ).engine_contract
@@ -404,8 +404,8 @@ class MonitoringPassTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("trying again in 10s", held[1])
 
     async def test_an_engine_that_fails_only_its_kv_transfers_is_marked_for_a_relaunch(self):
-        # A decode engine frozen for 65 s came back healthy and attested under its own process,
-        # and failed only the fabric pairs, since its peer had invalidated its transfer agent.
+        # A decode engine frozen for 65 s comes back healthy and attested under its own process. It
+        # fails only the fabric pairs, since its peer has invalidated its transfer agent.
         self.router.cfg.engine_contract = fleet(
             self.router.cfg.profiles_path.parent
         ).engine_contract

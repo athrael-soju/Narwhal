@@ -237,9 +237,9 @@ def gate_slo(
 ) -> None:
     """Check each engine's profile against the SLO targets, then the first-token budget.
 
-    With a measured or reused `calibration`, the first-token deadline, the prefill time of
-    the longest calibrated input on the slowest profiled engine and the router overhead must
-    fit within `slo.ttft_s`.
+    With a measured or reused `calibration`, three values must fit within `slo.ttft_s`: the
+    first-token deadline, the prefill time of the longest calibrated input on the slowest
+    profiled engine, and the router overhead.
     """
     print("slo")
     for spec in cfg.engines:

@@ -1,13 +1,13 @@
 {{- /*
 What the cluster's own Prometheus Operator and Grafana read in place of the bundled stack.
 
-The monitors select what the fleet controller builds by the labels and ports
-kubernetes_objects gives it: the router Service `routers` (app.kubernetes.io/name: narwhal,
-app.kubernetes.io/component: router, port `http`), the engine pods
-(app.kubernetes.io/component: engine) and their container `attestation`, and the Service
-`haproxy` on port 8000. Each target gets the job name, address and relabelings of its job in
-prometheus.yml, so the series carry the labels the alert rules and dashboard read, as under the
-bundled Prometheus.
+The monitors select the objects that the fleet controller builds, by the labels and ports that
+kubernetes_objects gives them. They select the router Service `routers` (app.kubernetes.io/name:
+narwhal, app.kubernetes.io/component: router, port `http`), the engine pods
+(app.kubernetes.io/component: engine) and their container `attestation`, and the Service `haproxy`
+on port 8000. Each target gets the job name, address and relabelings of its job in prometheus.yml,
+so the series carry the labels that the alert rules and dashboard read, as under the bundled
+Prometheus.
 */ -}}
 {{- with .Values.monitoring }}
 {{- if .enabled }}
@@ -73,8 +73,8 @@ spec:
         {{- include "narwhal.relabelings" (dict "configs" (index $jobs "narwhal-router").relabel_configs "fleet" $fleet) | fromJsonArray | toYaml | nindent 8 }}
 {{- /* Each engine pod's attestation sidecar. The pod template lists no container ports, so the
 pod gives one target per container. Engines on one node each listen on their own port, which
-the controller sets in the pod's attestation-port annotation as it pins the pod to its node;
-the address is the one the engine's attestation URL names. */}}
+the controller sets in the pod's attestation-port annotation as it pins the pod to its node.
+The address is the one the engine's attestation URL names. */}}
 {{- $port := printf "__meta_kubernetes_pod_annotation_%s" (regexReplaceAll "[^a-zA-Z0-9_]" (include "narwhal.fleet.attestationPortAnnotation" $root) "_") }}
 ---
 apiVersion: monitoring.coreos.com/v1

@@ -36,9 +36,9 @@ from .probe.engine import engine_context_limit, make_prompt
 from .probe.fleet import device_key
 from .tasks import cancel_tasks
 
-# At an input one token below the context limit, an SGLang decode leg asked for one output token
-# ended its stream without a token in most live attempts, so each calibration request asks for
-# at least two output tokens.
+# An SGLang decode leg that asks for one output token, at an input one token below the context
+# limit, ends its stream without a token in most live attempts. Each calibration request therefore
+# asks for at least two output tokens.
 MIN_OUTPUT_TOKENS = 2
 # Fewer first-token samples per directed group and input length are not evidence.
 MIN_SAMPLES_PER_GROUP = 100
@@ -750,7 +750,8 @@ async def calibrate(
             action="measure",
         )
     activity.use(used)
-    # Each lockstep step is one step: sweep 1 steps each group alone, later sweeps each round.
+    # In sweep 1 each group is a lockstep step on its own. In later sweeps each round is a
+    # lockstep step.
     activity.plan(
         sum(
             len(phase) * len(targets) + (samples_per_group - 1) * len(targets) * len(rounds)
@@ -802,8 +803,8 @@ async def calibrate(
                     else {}
                 )
                 if switcher.engine_held:
-                    # Only the measured engines switch roles, so only they are restored; a
-                    # serving member keeps the role its router sets meanwhile.
+                    # Only the measured engines switch roles, so only they are restored. A serving
+                    # member keeps the role its router sets meanwhile.
                     roles = await current_roles(
                         switcher,
                         sizing,

@@ -87,20 +87,12 @@ async def lease_renew_loop(
 ) -> None:
     """Renew owned epochs and fence the router on any renewal failure.
 
-    A renewal runs in a worker thread, so a slow lease store never stalls serving. The router's
-    fence does not wait for it: `valid()` lapses on the lease's own deadline.
+    A renewal runs in a worker thread, so a slow lease store never stalls serving.
 
-    A renewal that does not land before the renew deadline, as when the lease store stalls,
-    fences the router. Once the store answers a read again, the router claims the lease. When
-    the store still holds this router's own epoch, no other router controlled the fleet in
-    between, so its scheduler, lifecycle and recovery state are still the fleet's, and it
-    serves again at that epoch.
-
-    Otherwise another router may have controlled the fleet, and a fenced router never controls
-    it again in this process: its state is what it had as the holder, which a standby's
-    takeover does not rebuild. It releases a new epoch its claim took, sets `exit_status` to
-    `LEASE_LOST_EXIT` and calls `on_lost`, which stops the server. The kubelet or systemd starts
-    it again, as the standby of its peer.
+    After a fence, the router claims the lease again once the store answers a read. If the claim
+    keeps this router's own epoch, no other router controlled the fleet, and the router serves again
+    at that epoch. Otherwise the router releases the new epoch, sets `exit_status` to
+    `LEASE_LOST_EXIT` and calls `on_lost`, which stops the server.
     """
     lease = router.lease
     if lease is None:
@@ -149,10 +141,12 @@ async def lease_renew_loop(
 
 
 async def _kept(lease: RouterLease, epoch: int) -> bool | None:
-    """Claim the lease again after a fence at `epoch`, and return whether the claim kept that
-    very epoch: the store still held this router's own lease, so no other router held it. A
-    claim that took a new epoch is released, since the holders between are unknown. A claim
-    the store did not answer returns None, to wait for the store again."""
+    """Claim the lease again after a fence at `epoch`.
+
+    Return whether the claim kept that very epoch, which means no other router held the lease.
+    Release a claim that took a new epoch, since the holders between are unknown. Return None for a
+    claim the store did not answer.
+    """
     try:
         claimed = await asyncio.to_thread(lease.claim)
     except (LeaseError, OSError) as exc:
@@ -166,9 +160,11 @@ async def _kept(lease: RouterLease, epoch: int) -> bool | None:
 
 
 async def _lease_store_answers(lease: RouterLease, interval_s: float) -> None:
-    """Return once a read of the lease succeeds, trying again every `interval_s` for the
-    lease's lifetime, while the store may still hold this router's epoch, and then with
-    backoff to `STORE_RETRY_MAX_S` between reads."""
+    """Return once a read of the lease succeeds.
+
+    Retry every `interval_s` for the lease's lifetime, while the store may still hold this router's
+    epoch. After that, retry with backoff up to `STORE_RETRY_MAX_S` between reads.
+    """
     delay = interval_s
     waiting = False
     steady_until = time.monotonic() + float(getattr(lease, "ttl_s", 0.0))
@@ -197,15 +193,11 @@ def _fresh(doc: dict[str, Any] | None, max_age_s: float) -> bool:
 
 
 def _cold(lease: RouterLease, max_age_s: float) -> bool:
-    """Whether the pair starts cold: the lease is absent, or it expired longer ago than a
-    handoff stays fresh, so no router of the pair can hold state worth taking over.
+    """Return whether the pair starts cold.
 
-    A standby applies this while its own handoff is stale, so a pair that stopped together,
-    both as standbys, elects a primary. Only a lease whose `cold_start` is true takes it. On a
-    Kubernetes Lease every claim is a conditional update, and its expiry is this router's own
-    estimate, from when it first saw the Lease unchanged, so a holder still renewing never
-    reads as cold. On a witness lease the witness decides every claim, and reports the expiry
-    on its own clock. A lease file never does; its first start follows `--first-start-primary`.
+    That holds when the lease is absent, or expired longer ago than a handoff stays fresh, so no
+    router of the pair holds state worth taking over. Only a lease whose `cold_start` is true takes
+    it. A lease file never starts cold.
     """
     if not getattr(lease, "cold_start", False):
         return False
@@ -264,8 +256,9 @@ async def standby_loop(
 
     A valid primary lease blocks takeover even when the primary HTTP path is lost. Once the loop
     ends, for any reason, no probe vouches for the primary, so the router counts its refusals as
-    client outcomes again. The standby accepts only a handoff signed under the control `token`
-    the pair shares, and not one older than the last it accepted or `max_handoff_age_s`.
+    client outcomes again. The standby accepts only a handoff signed under the control `token` the
+    pair shares. It rejects a handoff older than the last one it accepted or older than
+    `max_handoff_age_s`.
     """
     try:
         await _shadow(
@@ -300,7 +293,7 @@ async def _shadow(
         # A handoff an earlier release saved here is no takeover state, and must not end the loop.
         log.warning("ignoring the saved handoff at %s: %s", router.cfg.state_path, exc)
         doc = None
-    # The time of the newest handoff this loop accepted; an older one is a replay.
+    # The time of the newest handoff this loop accepted. An older one is a replay.
     accepted_at = float("-inf")
     # The reason the last handoff was refused, logged once per change.
     refused = ""
@@ -420,9 +413,11 @@ async def _take_control(
     misses: int,
     last_good: float,
 ) -> None:
-    """Serve on the lease this standby just claimed, from the handoff `doc`, or, on a cold
-    start, from the router's own configuration. Any check that fails leaves it a blocked
-    standby and releases the lease."""
+    """Serve on the lease this standby just claimed.
+
+    Serve from the handoff `doc` or, on a cold start, from the router's own configuration. Any check
+    that fails leaves a blocked standby and releases the lease.
+    """
     try:
         report = handoff_state.HandoffReport(applied=False, why="cold start")
         if doc is None and not getattr(lease, "cold_start", False):

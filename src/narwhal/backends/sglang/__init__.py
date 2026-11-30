@@ -47,7 +47,7 @@ def backend() -> EngineBackend:
             "lmsysorg/sglang:v0.5.23"
             "@sha256:f832b5c39559c9caa900b22ad37c76fcce66470676855c42052102c537812f1f"
         ),
-        # The memory a prefill-launched engine reserves for its CUDA graphs when it switches to
-        # decode, a starting value an operator raises for a larger model.
+        # The memory that a prefill-launched engine reserves for its CUDA graphs when it switches
+        # to decode. It is a starting value: an operator raises it for a larger model.
         launch_defaults=(("NARWHAL_DECODE_CUDA_GRAPH_MEMORY_GB", "2"),),
     )

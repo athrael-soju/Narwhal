@@ -1,9 +1,9 @@
-"""The router's control token: the bearer credential of the routes that change membership,
-trust or lifecycle.
+"""The router's control token, the bearer credential of its privileged routes.
 
-The operator supplies it, as for the engine API key. It holds at least 32 random bytes,
-written as at least 64 hex digits or 43 base64url characters. This module needs only the
-standard library, so host tools import it without the router's dependencies.
+The routes change membership, trust or lifecycle. The operator supplies it, as for the engine API
+key. It holds at least 32 random bytes, written as at least 64 hex digits or 43 base64url
+characters. This module needs only the standard library, so host tools import it without the
+router's dependencies.
 """
 
 from __future__ import annotations
@@ -49,7 +49,10 @@ def token_problem(token: str, name: str = ROUTER_TOKEN_ENV) -> str | None:
 
 
 def read_token(env: Mapping[str, str] = os.environ, name: str = ROUTER_TOKEN_ENV) -> str:
-    """The control token in `env[name]`; raises `ValueError` without a valid one."""
+    """Return the control token in `env[name]`.
+
+    Raise `ValueError` without a valid one.
+    """
     token = env.get(name, "")
     if problem := token_problem(token, name):
         raise ValueError(problem)
@@ -57,7 +60,7 @@ def read_token(env: Mapping[str, str] = os.environ, name: str = ROUTER_TOKEN_ENV
 
 
 def headers(token: str) -> dict[str, str]:
-    """The request headers that carry `token`."""
+    """Return the request headers that carry `token`."""
     return {"Authorization": f"Bearer {token}"}
 
 

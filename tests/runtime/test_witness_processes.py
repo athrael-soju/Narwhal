@@ -1,11 +1,13 @@
-"""Two router processes elect their primary through a `narwhal-witness` process, over simulated
-engines, while the test kills, cuts off and restarts each of the three.
+"""Two router processes elect their primary through a `narwhal-witness` process.
 
-Each router reaches the witness through its own TCP proxy, and its peer through another, so the
-test can cut any pair of the three: a cut proxy drops every byte, as a firewall rule that drops
-the port's packets does. A sampler asks both routers for `/narwhal/targets`, which answers 200
-only while the router holds the lease, every 20 ms, and the test fails on any round in which
-both answered 200.
+The routers run over simulated engines while the test kills, cuts off and restarts each of the
+three.
+
+Each router reaches the witness through its own TCP proxy, and its peer through another. The test
+can therefore cut any pair of the three. A cut proxy drops every byte, as a firewall rule that drops
+the port's packets does. Every 20 ms a sampler asks both routers for `/narwhal/targets`, which
+answers 200 only while the router holds the lease. The test fails on any round in which both
+answered 200.
 """
 
 import json
@@ -41,7 +43,7 @@ SAMPLE_S = 0.02
 
 
 class Proxy:
-    """Forward a local port to `target` until `cut`; while cut, drop every byte both ways."""
+    """Forward a local port to `target` until `cut`. While cut, drop every byte both ways."""
 
     def __init__(self, target: int) -> None:
         self.target = target
@@ -139,7 +141,7 @@ class Sampler:
         self._client.close()
 
     def both(self) -> list[float]:
-        """The rounds in which both routers served."""
+        """Return the rounds in which both routers served."""
         return [at for at, serving in self.rounds if all(v is True for v in serving.values())]
 
     def first(self, name: str, after: float) -> float | None:
@@ -154,7 +156,7 @@ class Sampler:
         )
 
     def gaps(self, name: str, since: float) -> list[tuple[float, dict[str, bool]]]:
-        """The rounds since `since` in which `name` did not serve alone."""
+        """Return the rounds since `since` in which `name` did not serve alone."""
         return [
             (at, serving)
             for at, serving in self.rounds
@@ -302,8 +304,8 @@ class WitnessPairTests(unittest.TestCase):
     # A first start.
 
     def test_a_first_start_on_a_witness_without_its_state(self):
-        # The witness holds every claim for its --max-ttl of 10 s, so the first-start claim
-        # fails and both routers shadow each other; one then starts the pair cold.
+        # The witness holds every claim for its --max-ttl of 10 s, so the first-start claim fails
+        # and both routers shadow each other. One then starts the pair cold.
         self.start_witness()
         started = time.monotonic()
         self.start_router("a")
@@ -351,8 +353,8 @@ class WitnessPairTests(unittest.TestCase):
             self.wait_for_takeover("b", since)
 
     def test_a_witness_replaced_in_one_step_keeps_the_primary_serving(self):
-        # witness-start replaces the witness for a real change as one host command: systemd
-        # stops it with SIGTERM and starts the new one at once, with the same state file.
+        # witness-start replaces the witness for a real change as one host command. systemd stops it
+        # with SIGTERM and starts the new one at once, with the same state file.
         since = time.monotonic()
         self.kill("witness", signal.SIGTERM)
         self.start_witness()
@@ -391,8 +393,8 @@ class WitnessPairTests(unittest.TestCase):
         self.assertTrue(self.sampler.serving_since("b", healed))
 
     def test_a_primary_cut_from_the_witness_exits_once_it_returns_and_rejoins_as_standby(self):
-        # A router fenced while cut off stayed fenced in the same process for good: its pod
-        # stayed Ready and the pair had no standby until someone restarted it.
+        # A router fenced while cut off must not stay fenced in the same process for good, or its
+        # pod stays Ready and the pair has no standby until someone restarts it.
         cut = time.monotonic()
         self.to_witness["a"].cut()
         self.wait_for_takeover("b", cut)

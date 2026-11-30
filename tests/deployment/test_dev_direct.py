@@ -362,7 +362,7 @@ class DirectLifecycleTests(DirectInstance):
         self.assertEqual(sorted(engines), ["engine-1", "engine-2"])
         self.assertTrue(all(map(native_engine.owns_process, engines.values())))
         self.assertEqual(lifecycle.status(self.root)["status"], "degraded")
-        # The engines keep logging and saving KV slots while the run waits; neither restarts them.
+        # The engines keep logging and saving KV slots while the run waits. Neither restarts them.
         attempt = Path(state["run"]) / "launch/stages/engine-start/attempt-1"
         for name in engines:
             with (attempt / f"{name}.log").open("a") as log:

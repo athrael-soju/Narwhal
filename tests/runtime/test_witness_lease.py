@@ -1,12 +1,11 @@
 """Check the witness lease against the case table of its design, on fake clocks and a fake network.
 
 Each host reads its own clocks, offset and running at its own rate from the real time the test
-advances, so a passing test cannot depend on two monotonic clocks agreeing. Wall clocks matter
-only to the requests' signatures, which the witness refuses outside `SIGNATURE_WINDOW_S`. The
-network cuts, drops or delays each router's requests to the witness. At every step
-`Pair.check` asserts the property that matters: no two routers are valid at once. The standby
-here claims at every probe interval, whatever its probes would find, so it presses harder than a
-real standby does.
+advances. A passing test therefore cannot depend on two monotonic clocks agreeing. Wall clocks
+matter only to the requests' signatures, which the witness refuses outside `SIGNATURE_WINDOW_S`. The
+network cuts, drops or delays each router's requests to the witness. At every step `Pair.check`
+asserts the property that matters: no two routers are valid at once. The standby here claims at
+every probe interval, whatever its probes would find, so it presses harder than a real standby does.
 """
 
 import argparse
@@ -169,7 +168,7 @@ class Pair:
         self.events: list[tuple[float, str]] = []
 
     def start(self) -> None:
-        """A claims first, then B shadows it."""
+        """Let A claim the lease first, so that B shadows it."""
         self.assertion(self.a.lease.claim(), "A claims the free lease")
         self.a.last_renewal = self.real.now
         self.a.first_valid = self.real.now
@@ -483,7 +482,7 @@ class CaseTableTests(unittest.TestCase):
         self.assertFalse(pair.a.lease.owned)
 
     def test_clock_rates_within_the_margin_keep_one_router(self):
-        # margin / (2 ttl) is 10 %; each clock here is off by 5 % the unsafe way.
+        # margin / (2 ttl) is 10 %. Each clock here is off by 5 % the unsafe way.
         clocks = {"A": (0.0, 0.95), "B": (0.0, 1.05), "W": (0.0, 1.05)}
         pair = self.pair(clocks=clocks)
         pair.a.link.cut = True
@@ -508,8 +507,8 @@ class CaseTableTests(unittest.TestCase):
         self.assertEqual(pair.a.lease.epoch, 1)
 
     def test_a_primary_fenced_inside_the_witness_ttl_keeps_its_epoch_and_a_later_one_not(self):
-        # After a fence, the router claims again: the same epoch means no other router held
-        # the lease, and the router serves again; a new epoch makes it release and exit.
+        # After a fence, the router claims again. The same epoch means no other router held the
+        # lease, and the router serves again. A new epoch makes it release and exit.
         for since, kept in ((TTL - MARGIN / 2, True), (TTL + 1.0, False)):
             with self.subTest(since_last_renewal=since):
                 pair = self.pair()

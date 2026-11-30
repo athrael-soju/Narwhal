@@ -52,7 +52,7 @@ class PrefixIdentityTests(unittest.TestCase):
             self.assertTrue(set(variant).isdisjoint(base))
 
     def test_salt_and_adapter_come_from_the_events_extra_keys(self):
-        """vLLM mixes the salt into the first block and the adapter name into every block."""
+        """Extra keys mix the salt into the first block and the adapter name into every block."""
         prompt = tokens(16)
         namespace = CacheNamespace(MODEL, TOKENIZER, "adapter", "salt")
         event = StoredBlocks(

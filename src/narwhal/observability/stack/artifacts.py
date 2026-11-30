@@ -22,8 +22,8 @@ from narwhal.observability.stack.make_targets import (
 from narwhal.observability.tools import METRICS_URL_ENV as TOOL_METRICS_URL_ENV
 
 BASE = Path(__file__).resolve().parent
-# The monitoring state lives under the working directory: the checkout for `make observe`, or a
-# host's deployment directory for the `monitoring` stage of `narwhal deploy run`.
+# Monitoring state lives under the working directory. That is the checkout for `make observe` and
+# a host's deployment directory for the `monitoring` stage of `narwhal deploy run`.
 STATE = Path("runs") / "observability"
 MOUNTS = STATE / "mounts"
 FILES = {
@@ -124,9 +124,9 @@ def render_dashboard(source: Mapping[str, Any]) -> dict[str, Any]:
     return cast(dict[str, Any], rendered)
 
 
-# The opening brace of a selector in a dashboard query or variable, which the fleet matcher
-# joins: every selector, so an engine's own series and `{__name__=~...}` are scoped too. A
-# Grafana `${...}` variable or a `{{...}}` legend is not one.
+# The opening brace of a selector in a dashboard query or variable. The fleet matcher joins every
+# selector, so an engine's own series and `{__name__=~...}` are scoped too. A Grafana `${...}`
+# variable or a `{{...}}` legend is not a selector.
 _SELECTOR = re.compile(r"(?<![$\{])\{(?!\{)(\}?)")
 FLEET_MATCHER = 'fleet=~"$fleet"'
 FLEET_VARIABLE = {
@@ -155,8 +155,11 @@ FLEET_VARIABLE = {
 
 
 def scope_to_fleet(dashboard: Any) -> Any:
-    """The dashboard with a fleet variable, and every selector of a query or variable scoped to
-    the selected fleet, so one Prometheus serves several fleets on one dashboard."""
+    """Return the dashboard with a fleet variable.
+
+    Every selector of a query or variable is scoped to the selected fleet, so one Prometheus serves
+    several fleets on one dashboard.
+    """
 
     def scoped(value: Any, key: str = "") -> Any:
         if isinstance(value, str) and key in ("expr", "query"):
@@ -177,8 +180,10 @@ def scope_to_fleet(dashboard: Any) -> Any:
 
 
 def narwhal_dashboard(source: Mapping[str, Any]) -> dict[str, Any]:
-    """Return the shipped dashboard rendered for the installed backends and scoped to a fleet.
-    Its annotations are scoped with the panels, so a shared Prometheus shows one fleet's."""
+    """Return the shipped dashboard for the installed backends, scoped to a fleet.
+
+    The annotations are scoped with the panels, so a shared Prometheus shows one fleet's.
+    """
     return cast(dict[str, Any], scope_to_fleet(render_dashboard(source)))
 
 
@@ -201,7 +206,7 @@ def _write_targets(target: Path, authority: str | None) -> None:
 
 
 def render_prometheus(text: str, contract: TargetContract) -> str:
-    """The shipped Prometheus configuration with the deployment's origins and fleet label."""
+    """Return the shipped Prometheus configuration with the deployment's origins and fleet label."""
     scheme, authority, path = contract.alertmanager or ("http", "", "/")
     for placeholder, value in (
         ("<<targets>>", contract.targets),

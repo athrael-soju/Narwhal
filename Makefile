@@ -124,14 +124,15 @@ docs-build: $(BOOTSTRAP)
 observe: $(BOOTSTRAP)
 	$(VENV_PYTHON) -m narwhal.observability.stack.start.cli
 
-# The Helm chart. It is rendered with the release's image stamps alone, as the released chart
-# installs with no values file, and for the synthetic fleet of the chart tests, with the bundled
-# Prometheus and Grafana and with the cluster's, and validated against the Kubernetes API schemas
-# of CHART_KUBE_VERSION, the pinned Prometheus Operator CRDs that
-# tools/maintenance/operator_schemas.py writes, and the pinned Gateway API and Inference
-# Extension CRDs that tools/maintenance/gateway_crds.py writes, for the release behind a Gateway
-# in each mode. kubeconform has no schema for a CustomResourceDefinition, so the chart's test
-# compares the CRD in its crds/ directory with the one fleet_resource defines.
+# The Helm chart. The checks render it with the release's image stamps alone, as the released chart
+# installs with no values file. They also render it for the synthetic fleet of the chart tests, with
+# the bundled Prometheus and Grafana and with the cluster's. They validate the output against the
+# Kubernetes API schemas of CHART_KUBE_VERSION and the pinned Prometheus Operator CRDs that
+# tools/maintenance/operator_schemas.py writes. For the release behind a Gateway in each mode, they
+# also validate against the pinned Gateway API and Inference Extension CRDs that
+# tools/maintenance/gateway_crds.py writes. kubeconform has no schema for a
+# CustomResourceDefinition, so the chart's test compares the CRD in its crds/ directory with the one
+# fleet_resource defines.
 CHART := deploy/helm/narwhal
 CHART_TOOLS := local/bin
 CHART_SCHEMAS := local/schemas
@@ -165,14 +166,14 @@ chart-check: $(BOOTSTRAP) chart-tools
 chart-e2e-tools:
 	$(PYTHON) tools/maintenance/chart_tools.py --e2e $(CHART_TOOLS)
 
-# Needs Docker and about 3 GB of memory; creates and deletes its own kind cluster.
+# Needs Docker and about 3 GB of memory. Creates and deletes its own kind cluster.
 chart-e2e: $(BOOTSTRAP) chart-e2e-tools
 	$(VENV_PYTHON) tools/maintenance/chart_e2e.py --tools $(CHART_TOOLS)
 
-# The release workflow's image, chart and manifest publishing, rehearsed against a registry:3
-# container on a loopback port with a throwaway cosign key. Needs Docker with buildx; writes
-# nothing to a public registry or transparency log, and removes the registry, the keys and the
-# image tags at the end.
+# Rehearses the release workflow's image, chart and manifest publishing against a registry:3
+# container on a loopback port, with a throwaway cosign key. Needs Docker with buildx. Writes
+# nothing to a public registry or transparency log, and removes the registry, the keys and the image
+# tags at the end.
 RELEASE_TOOLS ?= $(CHART_TOOLS)
 
 release-tools:

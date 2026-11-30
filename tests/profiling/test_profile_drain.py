@@ -39,7 +39,7 @@ def record(state="active", *, ready=False, accepts=True, resident=0, pending=0):
 
 
 DRAINED = record("drained", ready=True, accepts=False)
-# The test resolver's answers; every other host fails to resolve.
+# The test resolver's answers. Every other host fails to resolve.
 ADDRESSES = {"localhost": {"127.0.0.1", "::1"}, "127.0.0.1": {"127.0.0.1"}}
 
 
@@ -312,7 +312,7 @@ class RouterDrainTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_busy_group_neighbour_is_refused_under_colocated_only(self):
         with tempfile.TemporaryDirectory() as folder:
-            # e0 and e1 prefill, e2 and e3 decode; e0 pairs with e2, and e1 and e3 carry load.
+            # e0 and e1 prefill, e2 and e3 decode. e0 pairs with e2, and e1 and e3 carry load.
             cfg = split_fleet(Path(folder), 2)
         members = {"e1": DRAINED, "e2": DRAINED, "e3": record()}
         outcome = await self.sweep(members, cfg=cfg, router_url=ROUTER, colocated_workload=WORKLOAD)

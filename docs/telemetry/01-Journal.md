@@ -92,7 +92,7 @@ These conditions set a field to `0` or null:
 | Zero visible output                                              | `first_byte_s` and `decode_tpot_s` are null.                                    |
 | `terminal` is `completed` or `cancelled`                         | `error`, `error_type`, and `error_code` are null.                               |
 | `terminal` is `completed`, `invalid`, or `cancelled`             | `reason` is null.                                                               |
-| A stream has sent output                                         | `status` is `200`; a later error ends the stream with a terminal event.         |
+| A stream has sent output                                         | `status` is `200`. A later error ends the stream with a terminal event.         |
 | Cancelled before output                                          | `status` is null.                                                               |
 | The client error body has no `code`                              | `error_code` is null.                                                           |
 | The request never reached a stage                                | That stage's `queue_waits` entry is null.                                       |
@@ -148,7 +148,7 @@ The [global admission policy](../configuration/02-Serving-and-Role-Control.md#gl
 | `refused`         | `tpot`               | Decode load pushes the request past `slo.tpot_s` on every live decode engine.                                                                                                       |
 | `rejected`        | `inflight_limit`     | Requests counted against the router [in-flight limit](../configuration/02-Serving-and-Role-Control.md#in-flight-limit) reach it plus `serving.queue_capacity`.                      |
 | `rejected`        | `saturated`          | Router event-loop lag or request-sizing time reaches a quarter of `slo.ttft_s`.                                                                                                     |
-| `rejected`        | `not_ready`          | The router is not ready to serve, or a [hold](../configuration/02-Serving-and-Role-Control.md#queue-waits) ends a waiting or prefilled request; `readiness_reason` gives the cause. |
+| `rejected`        | `not_ready`          | The router is not ready to serve, or a [hold](../configuration/02-Serving-and-Role-Control.md#queue-waits) ends a waiting or prefilled request. `readiness_reason` gives the cause. |
 | `expired`         | `deadline`           | The original request deadline, `serving.request_timeout_s`, expires.                                                                                                                |
 | `expired`         | `queue_timeout`      | The admission-seat and prefill-seat waits reach `serving.queue_timeout_s` before the original deadline.                                                                             |
 | `expired`         | `handoff`            | The KV handoff reaches the producer's [handoff bound](../configuration/02-Serving-and-Role-Control.md#kv-handoff-bound) before decode dispatch.                                     |
@@ -249,7 +249,7 @@ Each router event row carries an `at` timestamp, in Unix wall-clock seconds for 
 | `engine_hold_ended`        | A timed quarantine or inference hold ends.                                           | `iid`, `kind`, [`cause`](04-Failures.md#ejections-holds-and-readmissions), `held_s`                                             |
 | `engine_hold_started`      | A timed quarantine or inference hold starts.                                         | `iid`, [`kind`](04-Failures.md#hold-kinds), `duration_s` (`null` for an inference hold)                                         |
 | `engine_lifecycle`         | An engine lifecycle operation runs.                                                  | `action` and its [operation fields](#engine-lifecycle-events)                                                                   |
-| `engine_probe`             | A health or inference verification probe returns.                                    | `iid`, `kind`, [`outcome`](04-Failures.md#verification-probe-outcomes); [inference probe fields](#inference-probe-events)       |
+| `engine_probe`             | A health or inference verification probe returns.                                    | `iid`, `kind`, [`outcome`](04-Failures.md#verification-probe-outcomes), and the [inference probe fields](#inference-probe-events)       |
 | `engine_readmitted`        | An ejected engine returns to placement.                                              | `iid`, [`evidence`](04-Failures.md#ejections-holds-and-readmissions)                                                            |
 | `monitoring_stage_failure` | A monitoring stage fails.                                                            | `stage`, `class`, stage-local `consecutive` count                                                                               |
 | `monitoring_degraded`      | Consecutive failed monitoring passes reach `controller.monitor_failure_limit`.       | `stage`, `class`, `core_consecutive`                                                                                            |
@@ -282,7 +282,7 @@ An `engine_lifecycle` event carries `action`, `at` (Unix wall-clock seconds) and
 | `drain_complete` | The engine has no resident work and a recorded process start. | `iid`, `wave_id` |
 | `drain_deadline_exceeded` | Resident requests remain after the drain deadline. | `iid`, `resident`, `wave_id` |
 | `wave_ready_to_stop` | Every wave member is drained. | `engines`, `wave_id` |
-| `process_excluded` | An identity check finds a changed or unreadable process and ejects the engine, or a health probe finds the connection refused under an `engine_contract` and holds the engine out of placement until it attests again. `observed_process_start` is null when the router read none. | `iid`, `reason`, `previous_process_start`, `observed_process_start` |
+| `process_excluded` | An identity check finds a changed or unreadable process and ejects the engine. Or a health probe finds the connection refused under an `engine_contract`, and the router holds the engine out of placement until it attests again. `observed_process_start` is null when the router read none. | `iid`, `reason`, `previous_process_start`, `observed_process_start` |
 | `restart_required` | The router holds the whole fleet until an operator restarts the wave. | `wave_id`, `reason` |
 | `recovery_validation_started` | Automatic recovery starts validating an ejected engine. | `iid`, `wave_id` |
 | `validation_started` | Readmission validation starts for a drained engine. | `iid`, `wave_id` |

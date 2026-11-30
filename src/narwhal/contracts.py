@@ -30,9 +30,9 @@ TRIAL = "trial"
 RELEASE_MANIFEST = "release_manifest"
 
 # The API group of the `NarwhalFleet` resource, and of every Kubernetes label, annotation,
-# condition type, scheduling gate and Lease name Narwhal writes. It is a placeholder under
-# `example.com`, which RFC 2606 reserves, and changes to a registered project domain before
-# the resource reaches `v1beta1`.
+# condition type, scheduling gate and Lease name that Narwhal writes. It is a placeholder under
+# `example.com`, which RFC 2606 reserves. It becomes a registered project domain before the
+# resource reaches `v1beta1`.
 API_GROUP = "narwhal.example.com"
 
 
@@ -42,7 +42,7 @@ class Contract:
 
     schema: str
     current: int = 1
-    # Earlier versions a reader still accepts and migrates; writers emit only `current`.
+    # Earlier versions that a reader accepts and migrates. Writers emit only `current`.
     older: tuple[int, ...] = ()
 
     def reads(self) -> tuple[int, ...]:
@@ -53,7 +53,7 @@ CONTRACTS: dict[str, Contract] = {
     FLEET: Contract("narwhal.fleet", 2),
     EFFECTIVE_CONFIG: Contract("narwhal.effective-config", 2),
     PROFILES: Contract("narwhal.profiles"),
-    # Version 2 is the handoff a primary signs under the control token. A version 1 primary
+    # Version 2 is the handoff that a primary signs under the control token. A version 1 primary
     # signs none, so no standby of version 2 can shadow it.
     HANDOFF: Contract("narwhal.handoff", 2),
     LEASE: Contract("narwhal.router-lease"),
@@ -69,12 +69,12 @@ CONTRACTS: dict[str, Contract] = {
     CLI: Contract("narwhal.contract-manifest"),
     COMMAND_RESULT: Contract("narwhal.command-result"),
     DIAGNOSTIC_BUNDLE: Contract("narwhal.diagnostic-bundle"),
-    # Version 3 keys the digests of inputs and outputs; a version 2 record is keyed on read.
-    # Version 4 adds each stage's `reused`, which reads as null from an older record.
-    # Version 5 adds each stage's `job_uids`, which reads as empty from an older record.
-    # Version 6 makes the topology a `discover` output, its `topology` product, so the input
-    # digests of a version 5 record differ and its discover runs again with every later stage.
-    # Version 7 replaces the SSH target's package and install stages with images; no build
+    # Version 3 keys the digests of inputs and outputs. A reader keys a version 2 record on read.
+    # Version 4 adds the `reused` field of each stage. It reads as null from an older record.
+    # Version 5 adds the `job_uids` field of each stage. It reads as empty from an older record.
+    # Version 6 makes the topology a `discover` output, its `topology` product. The input digests
+    # of a version 5 record differ, so its discover stage and every later stage run again.
+    # Version 7 replaces the package and install stages of the SSH target with images. No build
     # reads an older record.
     DEPLOYMENT_RUN: Contract("narwhal.deployment-run", 7),
     DEPLOYMENT_STATUS: Contract("narwhal.deployment-status"),
@@ -100,7 +100,7 @@ def versioned(name: str, body: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def writer_contract(name: str, body: Mapping[str, Any]) -> Contract:
-    """Return the contract `name` writes `body` under; the body cannot set schema fields."""
+    """Return the contract that `name` writes `body` under. The body cannot set schema fields."""
     if "schema" in body or "schema_version" in body:
         fields = ", ".join(sorted({"schema", "schema_version"} & set(body)))
         raise ValueError(f"{name} body cannot replace {fields}")

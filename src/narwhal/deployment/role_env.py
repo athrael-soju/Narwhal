@@ -79,10 +79,10 @@ def select_values(
 ) -> dict[str, str]:
     """Select role inputs, resolving node overrides before shared engine defaults.
 
-    The engine API key is the value of the variable the fleet's `engine_api_key_env` names. With
-    `by_reference`, as on Kubernetes, the key stays in a Secret that each pod or Job calling an
-    engine reads itself: the role file holds neither the key nor `NARWHAL_ENGINE_API_KEY`, and
-    an environment that holds the key is refused.
+    The engine API key is the value of the variable that the fleet's `engine_api_key_env` names.
+    With `by_reference`, as on Kubernetes, the key stays in a Secret. Each pod or Job that calls
+    an engine reads the Secret itself. The role file holds neither the key nor
+    `NARWHAL_ENGINE_API_KEY`, and the function refuses an environment that holds the key.
     """
     values: dict[str, str] = {}
 

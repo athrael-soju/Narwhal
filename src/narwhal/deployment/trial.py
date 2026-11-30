@@ -1,5 +1,4 @@
-"""The capacity trial of `narwhal deploy run --trial`: its definition, its prerequisites and the
-Prometheus series it checks.
+"""The capacity trial of `narwhal deploy run --trial`: its definition and series checks.
 
 The trial definition is a `narwhal.capacity-trial` document: the synthetic workload, the
 offered rates and the thresholds each rate must meet. The series checks are data, so
@@ -77,7 +76,7 @@ def _positive(value: Any) -> bool:
 
 
 def problems(document: Any) -> list[str]:
-    """Every problem of a trial definition, each naming its field; none for a valid one."""
+    """Return every problem of a trial definition, each naming its field. None for a valid one."""
     try:
         validate_document(document, TRIAL)
     except ContractVersionError as error:
@@ -115,8 +114,11 @@ def problems(document: Any) -> list[str]:
 
 @dataclass(frozen=True)
 class Snapshot:
-    """The bytes of a `--trial` file, read once. The run's trial input is their digest and the
-    trial stage runs from them, so both describe the same file even when it changes on disk."""
+    """The bytes of a `--trial` file, read once.
+
+    The run's trial input is their digest and the trial stage runs from them, so both describe
+    the same file even when it changes on disk.
+    """
 
     path: Path
     data: bytes
@@ -136,8 +138,10 @@ def snapshot(path: Path) -> Snapshot:
 
 
 def load(path: Path | Snapshot) -> Definition:
-    """Read and check the trial definition at `path`, or in a snapshot of it; a ValueError names
-    every problem."""
+    """Read and check the trial definition at `path`, or in a snapshot of it.
+
+    Raise ValueError naming every problem.
+    """
     taken = path if isinstance(path, Snapshot) else snapshot(path)
     try:
         document = json.loads(taken.data)
@@ -151,7 +155,7 @@ def load(path: Path | Snapshot) -> Definition:
 
 
 def rate_name(rate: float) -> str:
-    """The directory name of one offered rate, such as `rate-0.5`."""
+    """Return the directory name of one offered rate, such as `rate-0.5`."""
     return f"rate-{rate:g}"
 
 
@@ -159,7 +163,7 @@ def rate_name(rate: float) -> str:
 
 
 def caching_problems(checked: Mapping[str, Mapping[str, Any]]) -> list[str]:
-    """The engines whose `checked.json` does not show prefix caching off."""
+    """Return the engines whose `checked.json` does not show prefix caching off."""
     found = []
     for role, record in sorted(checked.items()):
         value = record.get("prefix_caching")
@@ -212,7 +216,7 @@ LOCAL_ORIGIN = "http://localhost"
 
 
 def unix_client(socket: Path, timeout: float) -> httpx.Client:
-    """An HTTP client whose every request goes through the Unix socket at `socket`."""
+    """Return an HTTP client whose every request goes through the Unix socket at `socket`."""
     return httpx.Client(
         transport=httpx.HTTPTransport(uds=str(socket)), timeout=timeout, trust_env=False
     )
@@ -222,9 +226,11 @@ def unix_client(socket: Path, timeout: float) -> httpx.Client:
 
 
 def router_sample(client: httpx.Client, origin: str) -> dict[str, Any]:
-    """One router's state, metrics and state again; the second state read vouches that the
-    metrics belong to the same journal run. The state reads are diagnostic, so a standby
-    answers them with its own state instead of refusing."""
+    """Return one router's state, metrics and state again.
+
+    The second state read vouches that the metrics belong to the same journal run. The state
+    reads are diagnostic, so a standby answers them with its own state instead of refusing.
+    """
     item: dict[str, Any] = {
         "at": datetime.now(UTC).isoformat(),
         "monotonic": time.monotonic(),
@@ -252,7 +258,7 @@ def router_sample(client: httpx.Client, origin: str) -> dict[str, Any]:
 
 
 def sample_router(socket: Path, router: str) -> dict[str, Any]:
-    """`router_sample` of the router forwarded to `socket`, recorded under its name."""
+    """Return `router_sample` of the router forwarded to `socket`, recorded under its name."""
     with unix_client(socket, 10) as client:
         return {**router_sample(client, LOCAL_ORIGIN), "router": router}
 
@@ -261,10 +267,10 @@ def sample_router(socket: Path, router: str) -> dict[str, Any]:
 
 
 def control(samples: Sequence[Mapping[str, Any]]) -> tuple[dict[str, Any] | None, str]:
-    """The router that held the lease across one round of samples, with its epoch and holder
-    token, or None and the reason no single router did.
+    """Return the router that held the lease across one round of samples.
 
-    A router reports `ha.role` `active` in both of its state reads; a router without `ha`, such
+    The result holds its epoch and holder token, or None and the reason no single router did.
+    A router reports `ha.role` `active` in both of its state reads. A router without `ha`, such
     as a single router without fencing, is active at epoch 0.
     """
     held = []
@@ -290,7 +296,7 @@ def control(samples: Sequence[Mapping[str, Any]]) -> tuple[dict[str, Any] | None
 
 
 def control_problem(before: Mapping[str, Any], after: Mapping[str, Any]) -> str:
-    """Why the fleet's control moved between two rounds, or an empty string."""
+    """Return why the fleet's control moved between two rounds, or an empty string."""
     if before["router"] != after["router"]:
         return (
             f"control moved from {before['router']} at epoch {before['epoch']} to "
@@ -310,8 +316,10 @@ Query = Callable[[str], list[dict[str, Any]]]
 
 
 def prometheus(origin: str, client: httpx.Client) -> Query:
-    """A `Query` against the Prometheus HTTP API at `origin` through `client`, evaluated at the
-    current time."""
+    """Return a `Query` against the Prometheus HTTP API at `origin` through `client`.
+
+    It evaluates at the current time.
+    """
 
     def query(expression: str) -> list[dict[str, Any]]:
         response = client.get(origin + "/api/v1/query", params={"query": expression})
@@ -326,15 +334,19 @@ def prometheus(origin: str, client: httpx.Client) -> Query:
 
 @contextmanager
 def prometheus_at(socket: Path) -> Iterator[Query]:
-    """A `Query` against the Prometheus forwarded to `socket`, whose client closes with the
-    block."""
+    """Yield a `Query` against the Prometheus forwarded to `socket`.
+
+    The client closes with the block.
+    """
     with unix_client(socket, 30) as client:
         yield prometheus(LOCAL_ORIGIN, client)
 
 
 def prometheus_started(socket: Path) -> float:
-    """Seconds since the epoch at which the Prometheus forwarded to `socket` started, from its
-    runtime information."""
+    """Return the seconds since the epoch at which the Prometheus forwarded to `socket` started.
+
+    The time comes from its runtime information.
+    """
     with unix_client(socket, 30) as client:
         response = client.get(LOCAL_ORIGIN + "/api/v1/status/runtimeinfo")
         response.raise_for_status()
@@ -399,9 +411,9 @@ SERIES = (
         "and on (instance) @controlling)",
         "iid",
     ),
-    # A pool's load reads 0 while its engines run at their idle pace, as at a low rate, so the
-    # check asks that the controlling router reported each pool's load throughout, not that the
-    # load rose.
+    # A pool's load reads 0 while its engines run at their idle pace, as at a low rate. The
+    # check therefore asks that the controlling router reported each pool's load throughout. It
+    # does not ask that the load rose.
     Series(
         "pool-load",
         "the controlling router reported the prefill and decode pool loads at every scrape of "
@@ -420,8 +432,11 @@ POOLS = ("prefill", "decode")
 
 
 def _engine_series(name: str, selector: str, window: str, routers: str) -> str:
-    """Every engine backend's dashboard query for `name`, joined with `or`, with the dashboard's
-    variables replaced: the engine selector, the window, and the fleet's routers."""
+    """Return every engine backend's dashboard query for `name`, joined with `or`.
+
+    The dashboard's variables are replaced: the engine selector, the window, and the fleet's
+    routers.
+    """
     queries = []
     for backend in backend_names():
         metrics = load_backend(backend).metrics
@@ -442,15 +457,18 @@ def _engine_series(name: str, selector: str, window: str, routers: str) -> str:
 
 
 def scrapes(window_s: int, scrape_s: int = SCRAPE_INTERVAL_S) -> int:
-    """The fewest samples a series scraped every `scrape_s` seconds through the whole
-    `window_s` holds: one less than the scrapes the window spans, for the alignment of the
-    first scrape."""
+    """Return the fewest samples a series scraped every `scrape_s` seconds holds in `window_s`.
+
+    That is one less than the scrapes the window spans, for the alignment of the first scrape.
+    """
     return max(1, window_s // scrape_s - 1)
 
 
 def expression(series: Series, fleet: str, window_s: int, scrape_s: int = SCRAPE_INTERVAL_S) -> str:
-    """The query of one check for `fleet` over the last `window_s` seconds, for series scraped
-    every `scrape_s` seconds."""
+    """Return the query of one check for `fleet` over the last `window_s` seconds.
+
+    The series are scraped every `scrape_s` seconds.
+    """
     scope = f'fleet="{fleet}"'
     window = f"{window_s}s"
     text = series.expression.replace("@controlling", _CONTROLLING)
@@ -473,8 +491,10 @@ def check_series(
     iids: Sequence[str],
     scrape_s: int = SCRAPE_INTERVAL_S,
 ) -> tuple[list[dict[str, Any]], list[str]]:
-    """Run every series check; return each check's query, samples and verdict, and the
-    problems of the checks that failed."""
+    """Run every series check.
+
+    Return each check's query, samples and verdict, and the problems of the checks that failed.
+    """
     rows = []
     found = []
     for series in SERIES:

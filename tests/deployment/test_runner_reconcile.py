@@ -58,7 +58,7 @@ class Cluster:
         return json.loads(self.path.read_text()) if self.path.exists() else {}
 
     def create(self, name: str) -> bool:
-        """Create a Job; False, as a 409 says, when it exists."""
+        """Create a Job. Return False, as a 409 says, when it exists."""
         jobs = self.jobs()
         if name in jobs:
             return False
@@ -167,9 +167,11 @@ class Rig:
         return run_record.read(self.directory)
 
     def exit_during(self, instance: str, *, early: bool = False) -> None:
-        """Run in another process that ends during `instance`'s gate, after creating its Job,
-        or with `early` before it deletes the earlier attempts' Jobs. It uses this rig's
-        setting."""
+        """Run in another process that ends during `instance`'s gate, after creating its Job.
+
+        With `early` it ends before it deletes the earlier attempts' Jobs.
+        It uses this rig's setting.
+        """
         process = subprocess.run(
             [
                 sys.executable,
@@ -227,7 +229,7 @@ class InterruptedAttemptTests(Fixture):
         self.assertEqual(self.rig.created, ["gate-engine-2-a1"])
         self.assertEqual(self.rig.asked[0]["status"], "interrupted")
         self.assertIn("ended during this stage", self.rig.asked[0]["failure"]["message"])
-        # The interruption is recorded, and the attempt is never recorded failed.
+        # The runner records the interruption and never records the attempt as failed.
         self.assertIn("interrupted", statuses)
         self.assertNotIn("failed", statuses)
         entry = self.rig.record()["stages"]["gate[engine-1]"]
@@ -255,7 +257,7 @@ class InterruptedAttemptTests(Fixture):
         result = self.rig.run()
         self.assertEqual(reasons(result, "gate[engine-1]"), ("attempt 1 interrupted",))
         self.assertEqual(self.rig.adopted, [])
-        # The Job built from the old setting is deleted, never adopted.
+        # The runner deletes the Job built from the old setting and never adopts it.
         self.assertNotIn("gate-engine-1-a1", self.rig.cluster.jobs())
         self.assertIn("gate-engine-1-a2", self.rig.created)
         self.assertEqual(self.rig.record()["stages"]["gate[engine-1]"]["attempt"], 2)
@@ -298,7 +300,7 @@ class InterruptedAttemptTests(Fixture):
 
     def test_a_second_crash_before_the_cleanup_keeps_the_first_attempts_job_named(self):
         self.rig.exit_during("engine-1")
-        # An edit keeps attempt 1 from resuming; attempt 2 ends before it deletes that Job.
+        # An edit keeps attempt 1 from resuming. Attempt 2 ends before it deletes that Job.
         self.rig.inputs["setting"] = Input.value(2, "test")
         self.rig.exit_during("engine-1", early=True)
         entry = self.rig.record()["stages"]["gate[engine-1]"]

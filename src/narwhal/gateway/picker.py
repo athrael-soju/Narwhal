@@ -1,25 +1,12 @@
 """Pick the router that holds the router Lease, and only that router.
 
 A router pair on Kubernetes elects its primary through a `coordination.k8s.io` Lease whose
-`holderIdentity` is `<router id>:<process id>`, and each router's `--router-id` is its pod's
-name. The picker answers with the holder pod's address while all of these hold:
-
-- The Lease names a holder, and the picker saw this version of it written less than the
-  Lease's `leaseDurationSeconds`, less the safety margin and `EVENT_DELAY_S`, ago on the
-  picker's own monotonic clock. The holder renews every second by default and fences itself
-  the duration less the margin after it sent its last renewal. The picker hears a renewal
-  after the holder sent it, so it stops picking a holder that stopped renewing before the
-  holder fences while the renewal took less than `EVENT_DELAY_S` to reach it. A version the
-  picker only read, when it starts or after its watch expired, counts once the holder renews
-  it.
-- The holder's pod is Ready, is not being deleted and has an address, and its router container
-  runs.
-- That router container is the one that ran when the picker first saw this holder at this
-  epoch. A router container that restarts comes back as a new process and a standby of the
-  other router, while the Lease still names the old process until the other router takes over.
-
-Otherwise the picker picks nothing and names why, and the gateway answers 503. It never picks
-the other router.
+`holderIdentity` is `<router id>:<process id>`. The picker answers with the address of the
+holder pod while the Lease names a holder that the picker saw renew within the lease duration,
+less the safety margin and `EVENT_DELAY_S`. The pod of the holder must be Ready, not being
+deleted and have an address, and its router container must be the one that ran when the picker
+first saw this holder at this epoch. Otherwise the picker picks nothing and names why, and the
+gateway answers 503. It never picks the other router.
 """
 
 from __future__ import annotations
@@ -35,8 +22,8 @@ from ..runtime.lease import DEFAULT_SAFETY_MARGIN_S
 
 # The container of a router pod that runs the router.
 ROUTER_CONTAINER = "router"
-# The time a renewal may take from the holder sending it to the picker hearing it, through the
-# API server's write and the watch, that the picker allows for before the holder fences.
+# The time that a renewal may take from the holder sending it to the picker hearing it, through
+# the write of the API server and the watch. The picker allows for it before the holder fences.
 EVENT_DELAY_S = 0.5
 
 # Why no router was picked: the `reason` label of the no-router counter.
@@ -106,7 +93,10 @@ def endpoint(address: str, port: int) -> str:
 
 
 def pod_view(pod: Mapping[str, Any], port: int) -> PodView:
-    """A router pod as the picker sees it. A pod that is being deleted is not ready."""
+    """Return a router pod as the picker sees it.
+
+    A pod that is being deleted is not ready.
+    """
     metadata = pod.get("metadata") or {}
     status = pod.get("status") or {}
     address = str(status.get("podIP") or "")
@@ -155,8 +145,8 @@ def lease_view(lease: Mapping[str, Any], written_at: float | None) -> LeaseView:
 class Picker:
     """The router pair's Lease and pods as last observed, and the picks made from them.
 
-    The watches call `observe_lease` and `observe_pod` from their threads, and the gateway's
-    streams call `pick`; one lock orders them, and none blocks.
+    The watches call `observe_lease` and `observe_pod` from their threads. The streams of the
+    gateway call `pick`. One lock orders the calls, and none blocks.
     """
 
     def __init__(
@@ -189,8 +179,10 @@ class Picker:
         self.held = 0
 
     def stale_after(self, duration_s: float) -> float:
-        """Seconds after the picker saw a renewal of a Lease of `duration_s` that it stops
-        picking the holder, which then may fence."""
+        """Return the seconds after a renewal of a `duration_s` Lease that the picker stops picking.
+
+        The holder may then fence.
+        """
         return duration_s - self.safety_margin_s - EVENT_DELAY_S
 
     @property
@@ -200,8 +192,10 @@ class Picker:
             return self._lease_read and all(name in self._pods for name in self.pods)
 
     def observe_lease(self, lease: Mapping[str, Any] | None, *, written: bool) -> None:
-        """Take the Lease as read (`written` False) or as a watch saw it written, or None when
-        it does not exist."""
+        """Take the Lease as read (`written` False) or as a watch saw it written.
+
+        None means the Lease does not exist.
+        """
         with self._lock:
             now = self._clock()
             old = self._lease
@@ -239,9 +233,12 @@ class Picker:
             self._bound = (lease.term, pod.container)
 
     def pick(self, subset: Collection[str] | None = None, *, count: bool = True) -> Pick:
-        """The holder's endpoint, or why there is none. `subset` is the gateway's list of
-        `ip:port` endpoints the pick must come from, when it sends one. A pick with `count`
-        False is a look that the metrics do not count, as a held request takes while it waits."""
+        """Return the holder's endpoint, or why there is none.
+
+        `subset` is the list of `ip:port` endpoints that the gateway sends, when it sends one. The
+        pick must come from that list. A pick with `count` False is a look that the metrics do not
+        count, as a held request takes while it waits.
+        """
         with self._lock:
             found = self._choose(subset)
             if count:
@@ -285,7 +282,6 @@ class Picker:
         return Pick(holder, pod.endpoint)
 
     def counts(self) -> tuple[dict[str, int], dict[str, int], int, int]:
-        """Picks by router, refusals by reason, Lease changes and held requests, for the
-        metrics."""
+        """Return the pick, refusal, Lease change and held request counts for the metrics."""
         with self._lock:
             return dict(self.picks), dict(self.refusals), self.lease_changes, self.held

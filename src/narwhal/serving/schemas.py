@@ -71,7 +71,7 @@ class AttemptFailuresOut(BaseModel):
 
 
 class EngineSeatsOut(BaseModel):
-    """One engine's seats; `0` means the engine has no seat limit for that phase."""
+    """One engine's seats. `0` means the engine has no seat limit for that phase."""
 
     prefill: int = 0
     decode: int = 0
@@ -154,8 +154,11 @@ class ThresholdsOut(BaseModel):
 
 
 class SLOOut(BaseModel):
-    """Latency targets used by placement and control, and where they came from: the fleet's
-    own targets, or targets `fleet-limits` derived from the profiles and calibration."""
+    """Latency targets used by placement and control, and where they came from.
+
+    The source is the fleet's own targets, or targets `fleet-limits` derived from the profiles and
+    calibration.
+    """
 
     ttft_s: float
     tpot_s: float
@@ -205,8 +208,9 @@ class AttainmentOut(BaseModel):
 
 
 class DemandEvidenceOut(BaseModel):
-    """Demand estimates, window coverage and risk events used to decide whether
-    a decode engine can move to prefill.
+    """Demand estimates, window coverage and risk events.
+
+    They decide whether a decode engine can move to prefill.
     """
 
     span_s: float = 0.0
@@ -228,7 +232,7 @@ class DemandEvidenceOut(BaseModel):
 class MonitoringStageOut(BaseModel):
     """Failure ledger for one monitoring stage.
 
-    `last_class` carries no exception message; `last_at` is on the router's monotonic clock.
+    `last_class` carries no exception message. `last_at` is on the router's monotonic clock.
     """
 
     failures: int = 0

@@ -53,7 +53,7 @@ def validate(config: FleetConfig, source: str = "config") -> None:
         ("serving.graceful_timeout_s", config.graceful_timeout_s),
         # 0 disables the gap bound between decode chunks.
         ("engine.decode_read_timeout_s", config.decode_read_timeout_s),
-        # 0 disables the guard; a positive value caps donor residency on flips.
+        # 0 disables the guard. A positive value caps donor residency on flips.
         ("controller.thresholds.flip_resident_guard", config.thresholds.flip_resident_guard),
     ]
     for name, value in not_negative:

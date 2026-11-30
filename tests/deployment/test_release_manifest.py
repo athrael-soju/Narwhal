@@ -142,7 +142,8 @@ class ImageIdTests(unittest.TestCase):
         self.image = release_manifest.parse(encode(document())).images["narwhal"]
 
     def test_both_image_stores_ids_match(self) -> None:
-        # The containerd store's .Id is the index digest; the classic store's the config.
+        # The containerd store's .Id is the index digest.
+        # The classic store's .Id is the config digest.
         self.assertTrue(self.image.matches(INDEX, "linux/amd64"))
         self.assertTrue(self.image.matches(CONFIG, "linux/amd64"))
 

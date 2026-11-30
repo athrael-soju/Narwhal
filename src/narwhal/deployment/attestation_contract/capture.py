@@ -1,8 +1,8 @@
-"""Every attestation capture of one engine, in an attempt directory of its own, and the
-published attempt that the sidecar serves.
+"""Capture the attestation of one engine into attempt directories and publish one.
 
 A container or native engine keeps its attempts in its launch directory. A Kubernetes engine
-keeps them in its pod's directory, under the engine container they attest."""
+keeps them in its pod's directory, under the engine container they attest.
+"""
 
 from __future__ import annotations
 
@@ -47,9 +47,9 @@ from .pod_engine import (
     write_identity,
 )
 
-# Each capture attempt is a new directory here; failed attempts stay as evidence.
+# Each capture attempt is a new directory here. Failed attempts stay as evidence.
 ATTEMPTS = "attestation"
-# Names the attempt whose captures passed; the sidecar serves that attempt's document.
+# Names the attempt whose captures passed. The sidecar serves that attempt's document.
 PUBLISHED = "published-attestation.json"
 # Written into an attempt when one of its captures fails.
 FAILURE = "capture-failure.json"
@@ -94,7 +94,8 @@ class AlreadyPublished(ValueError):
         self.attempt = attempt
 
 
-# Errors a capture raises for its evidence or the engine it reads; anything else is a defect.
+# The errors a capture raises for bad evidence or an engine it cannot read.
+# Any other error is a defect.
 CAPTURE_ERRORS = (OSError, ValueError, KeyError, subprocess.SubprocessError, httpx.HTTPError)
 
 
@@ -106,7 +107,7 @@ def save_startup_log(run: Path, attempt: Path) -> Path:
         # The engine container's serve step copies the engine's output for this process.
         data = engine_record(identity, pod_steps.STARTUP_LOG).read_bytes()
     elif isinstance(identity, str):
-        # `docker logs` also returns earlier runs of the container; keep only this one.
+        # `docker logs` also returns earlier runs of the container. Keep only this run.
         since = container_start(run)["started_at"]
         result = subprocess.run(
             ["docker", "logs", "--since", since, identity],
@@ -122,7 +123,7 @@ def save_startup_log(run: Path, attempt: Path) -> Path:
             )
         data = result.stdout
     else:
-        # The engine keeps appending to its startup.log; the document attests a fixed copy.
+        # The engine keeps appending to its startup.log. The document attests a fixed copy.
         data = (run / "startup.log").read_bytes()
     # An engine may print its own arguments, its key among them, as it starts.
     text = data.decode("utf-8", errors="surrogateescape")
@@ -135,7 +136,7 @@ def save_startup_log(run: Path, attempt: Path) -> Path:
 
 
 def credentials(run: Path, plan: dict) -> set[str]:
-    """The engine's key and the routers' control token, as far as this process holds them."""
+    """Return the engine's key and the routers' control token that this process holds."""
     found = {os.environ.get(API_KEY_ENV, ""), os.environ.get(ROUTER_TOKEN_ENV, "")}
     try:
         headers = launch_headers(run, plan) or {}
@@ -147,15 +148,18 @@ def credentials(run: Path, plan: dict) -> set[str]:
 
 
 def live_cache_layout(run: Path, plan: dict, checked: dict) -> Path:
-    """The live engine's KV cache layout record: the one capture-cache kept in the launch
-    directory, or the one the cache capture hook writes in a pod's engine process directory."""
+    """Return the live engine's KV cache layout record.
+
+    It is the capture-cache record in the launch directory, or the one the cache capture hook
+    writes in a pod's engine process directory.
+    """
     if plan.get("backend") == "kubernetes":
         return engine_record(live_pod(checked), pod_steps.CACHE_LAYOUT)
     return run / "cache-layout.json"
 
 
 def captures(run: Path, attempt: Path, representative_layout: str | None = None) -> list[Capture]:
-    """The captures of the engine in `run` into `attempt`, in the order `capture` runs them."""
+    """Return the captures of the engine in `run` into `attempt`, in `capture`'s order."""
     plan, checked, _ = checked_plan(run)
     engine = plan_launcher(plan)
     registration = engine if isinstance(engine, CacheRegistration) else None
@@ -199,10 +203,10 @@ def captures(run: Path, attempt: Path, representative_layout: str | None = None)
 
 
 def attestation_home(run: Path, plan: dict, pod_evidence: Path | None) -> Path:
-    """The directory that holds the engine's capture attempts and its published attempt.
+    """Return the directory that holds the engine's capture attempts and its published attempt.
 
     It is the launch directory of a container or native engine. For a Kubernetes plan it is the
-    live engine container's directory in `pod_evidence`, the pod's own directory.
+    live engine container's directory in `pod_evidence`.
     """
     if not require_pod_evidence(plan, pod_evidence):
         return run
@@ -212,8 +216,10 @@ def attestation_home(run: Path, plan: dict, pod_evidence: Path | None) -> Path:
 
 
 def require_home(home: Path, attempt: Path) -> None:
-    """Require a pod attempt to attest the engine container whose directory holds it; the
-    container can start again while the attempt captures."""
+    """Require a pod attempt to attest the engine container whose directory holds it.
+
+    The container can start again while the attempt captures.
+    """
     bound = read_json(attempt / IDENTITY_RECORD).get("container_id")
     if bound != home.name:
         raise ValueError(
@@ -223,8 +229,10 @@ def require_home(home: Path, attempt: Path) -> None:
 
 
 def require_pod_evidence(plan: dict, pod_evidence: Path | None) -> bool:
-    """Return whether the plan keeps its attestation in its engine pod's directory, which
-    `pod_evidence` must name exactly for a Kubernetes plan."""
+    """Return whether the plan keeps its attestation in its engine pod's directory.
+
+    `pod_evidence` must name that directory exactly for a Kubernetes plan.
+    """
     pod = plan.get("backend") == "kubernetes"
     if pod_evidence is not None and not pod:
         raise ValueError(
@@ -240,7 +248,7 @@ def require_pod_evidence(plan: dict, pod_evidence: Path | None) -> bool:
 
 
 def published_attempt(home: Path) -> Path:
-    """The attempt directory whose document `home` published."""
+    """Return the attempt directory whose document `home` published."""
     path = home / PUBLISHED
     if not path.is_file():
         raise ValueError(f"{PUBLISHED} is missing; capture the engine's attestation first")
@@ -269,9 +277,10 @@ def refuse_published(home: Path) -> None:
 
 
 def _share(path: Path, mode: int, *, directory: bool) -> None:
-    """Give `path` to the sidecar's primary group at `mode`, through a descriptor opened
-    without following a link: the engine container can write the pod's directory, so a link
-    there is refused, not followed."""
+    """Give `path` to the sidecar's primary group at `mode`, through a descriptor with no link.
+
+    The engine container can write the pod's directory, so the function refuses a link there.
+    """
     flags = os.O_RDONLY | os.O_NOFOLLOW | (os.O_DIRECTORY if directory else os.O_NONBLOCK)
     try:
         descriptor = os.open(path, flags)
@@ -305,7 +314,7 @@ def _tree(attempt: Path) -> Iterator[tuple[Path, bool]]:
 
 
 def holding(attempt: Path, secrets: Collection[str]) -> list[str]:
-    """The files of `attempt` that hold any of `secrets`, by path within it."""
+    """Return the files of `attempt` that hold any of `secrets`, by path within it."""
     needles = [secret.encode() for secret in secrets if secret]
     found = []
     for path, directory in _tree(attempt):
@@ -317,12 +326,10 @@ def holding(attempt: Path, secrets: Collection[str]) -> list[str]:
 def share(home: Path, attempt: Path, secrets: Collection[str] = ()) -> None:
     """Let the sidecar's primary group read a pod's attempt, and nothing else of the sidecar's.
 
-    The sidecar runs as its own user with the gate Jobs' primary group as its own, and serves
-    only a shared attempt once it is published, which the gates copy and verify through its
-    pod evidence route. The engine container, and any other user, reads none of it; everything
-    the sidecar does not share stays private to its user. An attempt whose files still hold the
-    engine's key or the routers' token is not shared: the sidecar records why beside the
-    attempts, for the gates to report, and the capture fails.
+    The sidecar serves a shared attempt only after the attempt is published. The engine container
+    and any other user read none of it. If the attempt's files hold the engine's key or the
+    routers' token, the sidecar does not share it. It records the reason beside the attempts for
+    the gates to report, and the capture fails.
     """
     for folder in (home.parent, home, home / ATTEMPTS):
         _share(folder, 0o750, directory=True)
@@ -342,8 +349,10 @@ def share(home: Path, attempt: Path, secrets: Collection[str] = ()) -> None:
 
 
 def publish(home: Path, attempt: Path, *, shared: bool = False) -> Path:
-    """Name `attempt` in `home`, unless another attempt published first. A `shared` record
-    is readable by the sidecar's primary group, as `share` leaves the attempt."""
+    """Publish `attempt` in `home`, unless another attempt published first.
+
+    A `shared` record is readable by the sidecar's primary group, as `share` leaves the attempt.
+    """
     if attempt.parent != home / ATTEMPTS or ATTEMPT_NAME.fullmatch(attempt.name) is None:
         raise ValueError(f"{attempt} is not a capture attempt of {home}")
     destination = home / PUBLISHED
@@ -369,11 +378,10 @@ def publish(home: Path, attempt: Path, *, shared: bool = False) -> Path:
 def capture(
     run: Path, representative_layout: str | None = None, *, pod_evidence: Path | None = None
 ) -> Path:
-    """Run every capture of the engine in `run` in a new attempt directory, and publish the
-    attempt once its document is written. Return the published document.
+    """Run every capture of the engine in `run` in a new attempt directory and return its document.
 
-    A Kubernetes plan's capture runs in the engine pod's attestation container, with
-    `pod_evidence` naming the pod's directory.
+    The attempt is published once its document is written. A Kubernetes plan's capture runs in
+    the engine pod's attestation container, with `pod_evidence` naming the pod's directory.
     """
     # A wrong --pod-evidence is refused before the launch directory's check is read.
     require_pod_evidence(read_json(run / "launch.json"), pod_evidence)

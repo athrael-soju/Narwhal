@@ -1,5 +1,4 @@
-"""A `NarwhalFleet` for tests, with the inputs `kubernetes_cluster.environment` holds, and the
-fleets the CRD's CEL rules refuse.
+"""A `NarwhalFleet` for tests, and the fleets the CRD's CEL rules refuse.
 
 `REFUSED` maps each case to a change of the fleet, the field the API server names and the
 check that refuses it. Unit tests cannot run CEL, so `refusals` applies each case to a real
@@ -30,7 +29,7 @@ HAPROXY_IMAGE = "registry.example/haproxy@sha256:" + "c" * 64
 
 
 def fleet() -> dict:
-    """A fleet of two engines on two nodes, as the API server stores it."""
+    """Return a fleet of two engines on two nodes, as the API server stores it."""
     return {
         "apiVersion": fleet_resource.API_VERSION,
         "kind": fleet_resource.KIND,
@@ -148,7 +147,10 @@ FETCHES = (
 
 
 def ssh_section(*, full: bool = False) -> dict:
-    """The `spec.ssh` of a router pair on two hosts; with `full`, every optional field too."""
+    """Return the `spec.ssh` of a router pair on two hosts.
+
+    With `full`, it sets every optional field.
+    """
     section: dict = {
         "knownHosts": "config/ssh.known_hosts",
         "secretsFile": "config/fleet-secrets.yaml",
@@ -213,8 +215,10 @@ def _volume(document: dict) -> dict:
 
 @dataclass(frozen=True)
 class Refusal:
-    """A change the API server refuses, at `field`, by `check`: a CEL rule's `message`, or
-    the `pattern` or `enum` of the field's schema."""
+    """A change the API server refuses at `field`.
+
+    `check` is a CEL rule's `message`, or the `pattern` or `enum` of the field's schema.
+    """
 
     change: Callable[[dict], object]
     field: str
@@ -404,9 +408,11 @@ _WORDING = {"pattern": "should match", "enum": "Unsupported value"}
 
 
 def refusals(kubectl: Sequence[str], namespace: str = NAMESPACE) -> list[str]:
-    """Apply each refused fleet to a live API server as a server-side dry run, and name each
-    case the server accepts or refuses for another reason. `kubectl` is the command and its
-    connection options, such as ["kubectl", "--kubeconfig", path]; `namespace` must exist."""
+    """Apply each refused fleet to a live API server as a server-side dry run.
+
+    Name each case the server accepts or refuses for another reason. `kubectl` is the command and
+    its connection options, such as ["kubectl", "--kubeconfig", path]. `namespace` must exist.
+    """
     failed = []
     for case, refusal in REFUSED.items():
         document = changed(refusal.change)

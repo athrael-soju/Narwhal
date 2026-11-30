@@ -156,9 +156,9 @@ jobs:
         with:
           skip-existing: ${{ needs.publish.outputs.pypi_status == 'partial' }}
 
-  # Both images, built from the release commit and pushed to GHCR by tag: narwhal, the
-  # default target, and narwhal-host. The digests they report are what the manifest names. A
-  # retry keeps an image an earlier attempt pushed from the same commit, so no tag moves.
+  # Builds both images from the release commit and pushes them to GHCR by tag: narwhal, the default
+  # target, and narwhal-host. The manifest names the digests they report. A retry keeps an image
+  # that an earlier attempt pushed from the same commit, so no tag moves.
   image:
     needs: [inspect, publish]
     if: needs.inspect.outputs.release == 'true'
@@ -208,9 +208,9 @@ jobs:
             echo "$output=$digest" >> "$GITHUB_OUTPUT"
           done
 
-  # The narwhal chart at the release version, with its CRD and dashboard, every image default
-  # naming the release manifest's image by digest, pushed to GHCR as an OCI artifact. A retry
-  # keeps a chart an earlier attempt pushed once it checks against the same images.
+  # Pushes the narwhal chart at the release version to GHCR as an OCI artifact, with its CRD and
+  # dashboard. Each image default names the release manifest's image by digest. A retry keeps a
+  # chart that an earlier attempt pushed, once the chart checks against the same images.
   charts:
     needs: [inspect, image]
     if: needs.inspect.outputs.release == 'true'
@@ -236,8 +236,8 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-      # The manifest pins each backend's tested engine image, which the release tool reads from
-      # the backends the installed package registers. Without the package it finds none.
+      # The manifest pins each backend's tested engine image. The release tool reads those images
+      # from the backends that the installed package registers, and finds none without the package.
       - name: Install the package
         run: pip install . -c constraints-dev.txt
       - name: Install the pinned helm
@@ -320,8 +320,8 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-      # The manifest pins each backend's tested engine image, which the release tool reads from
-      # the backends the installed package registers. Without the package it finds none.
+      # The manifest pins each backend's tested engine image. The release tool reads those images
+      # from the backends that the installed package registers, and finds none without the package.
       - name: Install the package
         run: pip install . -c constraints-dev.txt
       - name: Write the release manifest
@@ -341,9 +341,9 @@ jobs:
           path: ${{ runner.temp }}/manifest/narwhal-release-manifest.json
           if-no-files-found: error
 
-  # The only job that requests an OIDC token for the images, chart and manifest: cosign signs
-  # each keylessly as this workflow, attaches each image's SBOM as a signed attestation, writes
-  # the manifest's bundle, and GitHub attests each image's SLSA build provenance.
+  # The only job that requests an OIDC token for the images, chart and manifest. Cosign signs each
+  # one keylessly as this workflow, attaches each image's SBOM as a signed attestation and writes
+  # the manifest's bundle. GitHub attests each image's SLSA build provenance.
   sign:
     needs: [inspect, image, charts, manifest]
     if: needs.inspect.outputs.release == 'true'
@@ -437,8 +437,8 @@ jobs:
           path: ${{ runner.temp }}/manifest/narwhal-release-manifest.json.sigstore.json
           if-no-files-found: error
 
-  # The signed manifest and its bundle, attached to the GitHub release that publish made. A
-  # retry uploads only what is missing, and fails if the release holds another manifest.
+  # Attaches the signed manifest and its bundle to the GitHub release that publish made. A retry
+  # uploads only what is missing. It fails if the release holds another manifest.
   attach:
     needs: [inspect, manifest, sign]
     if: needs.inspect.outputs.release == 'true'
@@ -506,7 +506,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-      # The first release comes from release/v0.1.0; release-please handles later versions.
+      # The first release comes from release/v0.1.0. release-please handles later versions.
       - id: first_release
         env:
           GH_TOKEN: ${{ github.token }}

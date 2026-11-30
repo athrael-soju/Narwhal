@@ -1,18 +1,19 @@
 # Alert rules for the Prometheus instance that scrapes `/metrics`.
-# Load with `rule_files: [prometheus-alerts.yml]` in prometheus.yml.
+# Load them with `rule_files: [prometheus-alerts.yml]` in prometheus.yml.
 # Each router of a pair counts the requests it answered, so the rate rules sum over routers.
-# The rules on router gauges read the router with the highest lease epoch: the lease holder,
-# or the last router to hold the lease. Prometheus answers a target's last sample for 5 minutes,
-# including one from a target a previous configuration named, so the router rules count only
-# samples scraped in the last 30 seconds.
-# Every rule matches and aggregates within one `fleet`, so one Prometheus can hold several.
+# The rules on router gauges read the router with the highest lease epoch. That router is the
+# lease holder, or the last router to hold the lease.
+# Prometheus answers a target's last sample for 5 minutes, even a sample from a target that a
+# previous configuration named. The router rules therefore count only samples scraped in the last
+# 30 seconds.
+# Every rule matches and aggregates within one `fleet`, so one Prometheus can hold several fleets.
 groups:
   - name: narwhal
     rules:
       - alert: NarwhalWatchdog
-        # Always firing for each fleet Prometheus scrapes. Route it to a dead man's switch,
-        # which pages when it stops arriving: Prometheus runs on the primary router's host,
-        # and no other rule fires while that host is down.
+        # Always fires for each fleet Prometheus scrapes. Route it to a dead man's switch, which
+        # pages when the alert stops arriving. Prometheus runs on the primary router's host, and
+        # no other rule fires while that host is down.
         expr: count by (fleet) (up{job="narwhal-router"}) >= 0
         labels:
           severity: watchdog
@@ -29,8 +30,8 @@ groups:
           summary: "Engine {{ $labels.iid }} stopped answering its scrape"
           description: "Check the engine process and its metrics endpoint. Targets remain monitored while the router lists them in /narwhal/targets."
 
-      # The sidecar targets come from the fleet, so they stay listed while a host is down or
-      # after it reboots, when the router lists no engine and Prometheus scrapes none.
+      # The sidecar targets come from the fleet. They stay listed while a host is down and after
+      # it reboots, when the router lists no engine and Prometheus scrapes none.
       - alert: NarwhalHostDown
         expr: up{job="sidecars"} == 0
         for: 1m
@@ -40,9 +41,9 @@ groups:
           summary: "The engine host of sidecar {{ $labels.instance }} stopped reporting"
           description: "The attestation sidecar does not answer its scrape: the host, its engine or the sidecar is down. After a reboot, run narwhal deploy run to start them again."
 
-      # On Kubernetes, the controller reads each engine's node and gives the routers its
-      # readiness in the deployment status. A router that missed the last status still says
-      # Ready, so the rule takes the lowest value of the routers scraped in the last 30 s.
+      # On Kubernetes, the controller reads each engine's node and gives the routers its readiness
+      # in the deployment status. A router that missed the last status keeps reporting Ready, so
+      # the rule takes the lowest value among the routers scraped in the last 30 s.
       - alert: NarwhalEngineNodeNotReady
         expr: min by (fleet, iid, node) (narwhal_deployment_engine_node_ready{job="narwhal-router"} and on (fleet, instance) (timestamp(narwhal_deployment_engine_node_ready{job="narwhal-router"}) > time() - 30)) == 0
         for: 1m
@@ -80,8 +81,8 @@ groups:
           description: "The active router serves, and the pair has no standby to take over. Restart the stopped router with --standby-of set to the active router."
 
       - alert: NarwhalNoRouterReady
-        # For a fleet's only router and for a pair; NarwhalRouterDown pages for a stopped router
-        # with none active.
+        # This rule covers a fleet's only router and a pair. NarwhalRouterDown pages for a stopped
+        # router when no router is active.
         expr: (max by (fleet) (narwhal_router_ready{job="narwhal-router"} and on (fleet, instance) (timestamp(narwhal_router_ready{job="narwhal-router"}) > time() - 30)) or count by (fleet) (up{job="narwhal-router"}) * 0) < 1 and on (fleet) count by (fleet) (timestamp(up{job="narwhal-router"}) > time() - 30) >= 1 unless on (fleet) ((up{job="narwhal-router"} == 0 and on (fleet, instance) (timestamp(up{job="narwhal-router"}) > time() - 30)) unless on (fleet) (timestamp(narwhal_router_role{job="narwhal-router",role="active"}) > time() - 30 and narwhal_router_role{job="narwhal-router",role="active"} == 1))
         for: 1m
         labels:

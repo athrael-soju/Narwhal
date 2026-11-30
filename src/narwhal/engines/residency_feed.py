@@ -80,10 +80,13 @@ class ResidencyFeed:
             dealer.close()
 
     def _catch_up(self, start: int, until: int | None = None) -> bool | None:
-        """Apply the replayed batches from `start`, up to `until`. True once the replay
-        reached its end marker, or `until`, or showed that its buffer lost `start`, which the
-        index records. False for an empty buffer. None while a replay that stopped short of
-        its end leaves the history incomplete, even after some rounds applied batches."""
+        """Apply the replayed batches from `start`, up to `until`.
+
+        Return True once the replay reached its end marker or `until`, or showed that its buffer
+        lost `start`. The index records that loss. Return False for an empty buffer. Return None
+        while a replay that stopped short of its end leaves the history incomplete, even after
+        some rounds applied batches.
+        """
         expected = start
         applied = False
         for _ in range(self.max_replay_rounds):
@@ -100,7 +103,7 @@ class ResidencyFeed:
                     return None
                 return applied
             if batches[0][0] != expected:
-                # The buffer no longer holds `expected`; the index records the loss.
+                # The buffer no longer holds `expected`. The index records the loss.
                 for sequence, payload in batches:
                     self.index.apply(sequence, self._decoded(payload))
                 return True
@@ -139,7 +142,7 @@ class ResidencyFeed:
         subscriber.setsockopt(zmq.SUBSCRIBE, b"")
         try:
             subscriber.connect(self.endpoint)
-            # Live batches can arrive during replay; the index ignores repeats.
+            # Live batches can arrive during replay. The index ignores repeats.
             self.index.set_current(False)
             history = self._catch_up(0)
             if history is False and not subscriber.poll(0):

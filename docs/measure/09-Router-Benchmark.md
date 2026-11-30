@@ -46,7 +46,7 @@ With `--backend sglang`, each engine answers `POST /tokenize` and `POST /v1/comp
 
 The engine starts in the `prefill` role. A streaming completion without an integer `bootstrap_room` returns HTTP 400.
 
-With `--backend trtllm`, each engine answers `POST /v1/completions` as above, except that it returns HTTP 400 for a body with `return_token_ids`, `stream_interval`, `kv_transfer_params` or `min_tokens`, and a `context_only` request carries `disaggregated_params` in its choice. It also answers `POST /tokenize` and these routes:
+With `--backend trtllm`, each engine answers `POST /v1/completions` as above, with two exceptions. It returns HTTP 400 for a body with `return_token_ids`, `stream_interval`, `kv_transfer_params` or `min_tokens`. A `context_only` request carries `disaggregated_params` in its choice. The engine also answers `POST /tokenize` and these routes:
 
 | Route | Response |
 | --- | --- |
@@ -63,7 +63,7 @@ With `--backend llamacpp`, each engine answers `POST /v1/completions` as above, 
 | `GET /props` | `build_info` `simulated`, `total_slots` `4` and `default_generation_settings.n_ctx` `131072` |
 | `POST /tokenize` | `tokens` for the body's `content` |
 | `POST /apply-template` | `prompt` rendered from the body's messages |
-| `POST /slots/<n>?action=save`, `POST /slots/<n>?action=restore` | The slot's `id_slot`, `filename` and `n_saved`; a restore of an unsaved `filename` returns HTTP 400 |
+| `POST /slots/<n>?action=save`, `POST /slots/<n>?action=restore` | The slot's `id_slot`, `filename` and `n_saved`. A restore of an unsaved `filename` returns HTTP 400 |
 
 The simulated tokenizer maps each prompt character to one token ID, the character's Unicode code point.
 
@@ -289,7 +289,7 @@ Each rate row holds these fields:
 | `saturation_rejections` | Sum over routers of the change in `admission.rejected` from the read before the first offer to the read after the drain |
 | `refused` | Sum over routers of the change in `admission.refused` over the same reads |
 | `routers` | Each router's `index`, steady-window `cpu_s`, `busy_share`, `saturation_rejections` and `refused` |
-| `residents` | Means over the samples: the routers' summed `resident.<iid>.decode` (`mean_router_decode`), the engines' summed decode streams (`mean_engine_decode`), and the sum over engines of the absolute difference between the two (`mean_abs_gap`) |
+| `residents` | Means over the samples. `mean_router_decode` is the sum of the routers' `resident.<iid>.decode`. `mean_engine_decode` is the sum of the engines' decode streams. `mean_abs_gap` is the sum over engines of the absolute difference between the two |
 | `mean_engine_decode_streams` | Mean over samples of the engines' summed decode streams |
 | `max_engine_decode_streams` | Largest decode-stream count of one engine in any sample |
 | `role_disagreement_s` | Samples in which the routers' `pools` differ |
@@ -450,9 +450,9 @@ Each rate row in `report.json` holds these fields:
 | `foreign_cpu` | Other processes used more than 5% of the router's CPU over the steady window |
 | `incomplete` | Client rows number fewer than `offered`, or an offer ended with an outcome other than `completed` or HTTP 429 |
 | `refused` | Predictive admission refused an offer |
-| `ejected` | An engine is ejected or quarantined after the rate |
+| `ejected` | The router ejected or quarantined an engine after the rate |
 | `probation` | An engine is on probation after the rate |
-| `degraded` | Monitoring is degraded after the rate |
+| `degraded` | Monitoring reports degraded after the rate |
 | `drain_timeout` | `drain` is `timeout` or `state_error` |
 
 ## Benchmark point
@@ -523,7 +523,7 @@ Example settings with `--output-tokens 256`:
 | `comparison.json`, `comparison.txt` | Comparison document and text from `compare` |
 | `<n>-<label>/` | One `compare` run |
 
-On exit, the driver terminates each process recorded in `pids.json`.
+On exit, the driver stops each process recorded in `pids.json`.
 
 ## CPU allocation
 

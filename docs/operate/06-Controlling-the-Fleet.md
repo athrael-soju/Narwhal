@@ -12,20 +12,20 @@ narwhal fleet drain n2 --deadline 120 --wait
 narwhal fleet readmit n2
 ```
 
-On SSH hosts the command reaches each router through an SSH forward to its host, as `narwhal deploy` reaches the hosts, so the workstation needs no route to the routers and no tunnel. On a Kubernetes cluster, add `--target kubernetes` and name the namespace: the controller runs the request. [`narwhal fleet`](../cli/Fleet.md) lists the options, the exit codes and the action log.
+On SSH hosts the command reaches each router through an SSH forward to its host, as `narwhal deploy` does. The workstation needs no route to the routers and no tunnel. On a Kubernetes cluster, add `--target kubernetes` and name the namespace. The controller then runs the request. [`narwhal fleet`](../cli/Fleet.md) lists the options, the exit codes and the action log.
 
 ## Draining an engine for maintenance
 
 1. Run `narwhal fleet status` and check that the other engines of the role can take the load.
 2. Drain the engine with `--wait`. The router stops placing new requests on it and waits for its resident requests to finish, up to `--deadline` seconds. A drain past its deadline exits with code `3`, and the engine reads `deadline_exceeded`.
 3. Do the maintenance. The drain asks for no restart, so the engine may keep running. An engine whose process restarts needs its replacement profiles, as [Engine restart and process replacement](03-Restart-Engines.md) describes.
-4. Readmit it. The router readmits a drained engine only once its readmission checks pass, and they check the attestation of whichever process runs then; a refusal exits with code `1` and names the failed check.
+4. Readmit it. The router readmits a drained engine only when its readmission checks pass. The checks cover the attestation of the process that runs at that time. A refusal exits with code `1` and names the failed check.
 
 The **Engine drains** and **Engine readmissions** annotations on the Narwhal Orchestrator dashboard mark each drain and readmission, from `narwhal fleet` or from the router itself.
 
 ## Returning the fleet to its fleet file
 
-`narwhal fleet reset` readmits every drained or blocked engine and joins every engine the fleet file names that is no longer a member. It leaves a member that the file does not name, and leaves an engine that is draining, past its deadline, validating or ejected to the router, reporting it as degraded. Run `status` first to see what it will change:
+`narwhal fleet reset` readmits every drained or blocked engine. It joins every engine that the fleet file names and that is not a member. It leaves a member that the file does not name. It also leaves an engine that is draining, past its deadline, validating or ejected to the router, and reports it as degraded. Run `status` first to see what the command will change:
 
 ```bash
 narwhal fleet status
@@ -36,7 +36,7 @@ To add or remove an engine for good, edit the fleet file and run `narwhal deploy
 
 ## Changing serving settings
 
-Admission, queue, retry and recovery settings live in the fleet file's `spec.controller`, `spec.serving` and `spec.recovery`. Edit them, check the change with `narwhal deploy plan`, and apply it with `narwhal deploy run`, which reruns `fleet-limits`, `preflight`, `router-start` and `trial` and no engine stage. On Kubernetes, the controller acts on the edited spec. [Admission, queue and retry settings](07-Admission-Queue-and-Retry-Settings.md) explains how to choose each value.
+The fleet file's `spec.controller`, `spec.serving` and `spec.recovery` hold the admission, queue, retry and recovery settings. Edit them and check the change with `narwhal deploy plan`. Apply it with `narwhal deploy run`, which reruns `fleet-limits`, `preflight`, `router-start` and `trial` and no engine stage. On Kubernetes, the controller acts on the edited spec. [Admission, queue and retry settings](07-Admission-Queue-and-Retry-Settings.md) explains how to choose each value.
 
 ## Running load against the fleet
 

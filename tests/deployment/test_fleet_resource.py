@@ -1,6 +1,9 @@
-"""The NarwhalFleet resource: names derived from one API group, a schema whose every list,
-string and map is bounded, the CRD rendered from that schema, and the variables a fleet gives
-`kubernetes_target.inputs()`."""
+"""Tests for the NarwhalFleet resource.
+
+They cover the names derived from one API group, a schema whose every list, string and map is
+bounded, the CRD rendered from that schema, and the variables a fleet gives
+`kubernetes_target.inputs()`.
+"""
 
 import copy
 import hashlib
@@ -34,7 +37,7 @@ from tools.maintenance import crd_schema
 
 ROOT = Path(__file__).resolve().parents[2]
 CONTRACTS = ROOT / "src" / "narwhal" / "contracts.py"
-# The API group the fleet resource had before it moved to its own domain.
+# The retired API group of the fleet resource.
 OLD_GROUP = "narwhal.io"
 # The variables a full fleet gives that the stub's environment does not hold, with the fact
 # each one belongs to, as `inputs()` classifies them.
@@ -111,15 +114,17 @@ def nodes(node, path=""):
 
 
 def go_match(pattern, value):
-    """Whether `value` matches `pattern` as the API server's Go regexp matches it: there `$`
-    ends the text, where Python's also matches before a final newline."""
+    """Return whether `value` matches `pattern` as the API server's Go regexp matches it.
+
+    There `$` ends the text, where Python's also matches before a final newline.
+    """
     if pattern.endswith("$"):
         pattern = pattern[:-1] + r"\Z"
     return re.search(pattern, value) is not None
 
 
 def schema_path(field):
-    """A field as the API server names it, as a path of `at`: `a.b[1].c` is `a.b.[].c`."""
+    """Return a field as the API server names it, as a path of `at`: `a.b[1].c` is `a.b.[].c`."""
     return re.sub(r"\[[0-9]+\]", ".[]", field)
 
 
@@ -187,9 +192,9 @@ class Names(unittest.TestCase):
         self.assertEqual(CONTRACTS.read_text().count(GROUP), 1)
         self.assertTrue(GROUP.endswith(".example.com"))
         self.assertEqual(kubernetes_lease.RELEASED, f"{GROUP}/released-by")
-        # The charts write the group through the `narwhal.group` template, and nothing in the
-        # package, the charts, the tools or the docs names the old group. The goldens keep
-        # the chart's rendering from before the controller's builders replaced it.
+        # The charts write the group through the `narwhal.group` template. Nothing in the package,
+        # the charts, the tools or the docs names the retired group. The goldens hold the rendering
+        # that the controller's builders replaced.
         stale = []
         for top in ("src", "deploy", "tools", "docs"):
             for path in sorted((ROOT / top).rglob("*")):
@@ -247,8 +252,11 @@ class FleetTerms(unittest.TestCase):
 
 
 class Bounds(unittest.TestCase):
-    """Unbounded input would let a fleet grow without limit and push a CEL rule over the API
-    server's cost budget, which refuses the CRD."""
+    """Bounds on fleet input.
+
+    Unbounded input would let a fleet grow without limit and push a CEL rule over the API server's
+    cost budget, which refuses the CRD.
+    """
 
     def test_a_pattern_ends_at_the_end_of_the_text(self):
         schema = {"type": "string", "maxLength": 63, "pattern": "^[a-z0-9-]+$"}
@@ -400,8 +408,10 @@ class Rules(unittest.TestCase):
             self.assertNotRegex(name, pattern)
 
     def test_each_refused_case_meets_the_check_its_field_holds(self):
-        """Each case names its field and check; the check exists there, and where Python can
-        run it, it refuses the case's value and accepts the fixture's."""
+        """Each case names its field and check, and the check exists there.
+
+        Where Python can run it, it refuses the case's value and accepts the fixture's.
+        """
         for case, refusal in fleet_fixtures.REFUSED.items():
             with self.subTest(case):
                 node = at(schema_path(refusal.field))
@@ -825,7 +835,7 @@ class ChartImageTests(unittest.TestCase):
     def test_without_a_chart_host_image_the_fleet_is_refused(self) -> None:
         settings = {k: v for k, v in SETTINGS.items() if k not in ("hostImage", "haproxyImage")}
         env = self.env(None, settings)
-        # HAProxy falls back to this build's own pin; the narwhal-host image has none.
+        # HAProxy falls back to this build's own pin. The narwhal-host image has none.
         self.assertEqual(env[fleet_resource.HAPROXY_IMAGE_ENV], release_manifest.HAPROXY_IMAGE)
         self.assertNotIn(fleet_resource.FABRIC_IMAGE_ENV, env)
         with self.assertRaises(InputError) as caught:
@@ -837,8 +847,7 @@ class ChartImageTests(unittest.TestCase):
 
 
 class ControllerDefaultTests(unittest.TestCase):
-    """What the controller gives a fleet that leaves the engine image, the Secrets, the
-    checkpoint digest or the nodes out."""
+    """What the controller gives a fleet that leaves out the image, Secrets, digest or nodes."""
 
     def env(self, change, settings: dict = SETTINGS) -> dict[str, str]:
         return kubernetes_target.settings_env(fleet_fixtures.changed(change), settings)
@@ -997,8 +1006,10 @@ def optional_fields(node, path, document):
 
 
 def without(document, field):
-    """`document` without `field`, or with the schema's default in its place, as the API
-    server stores a fleet that leaves the field out."""
+    """Return `document` without `field`, or with the schema's default in its place.
+
+    The API server stores a fleet that leaves the field out the same way.
+    """
     found = copy.deepcopy(document)
     for each in (field, *TOGETHER.get(field, ())):
         *parents, last = re.findall(r"[^.\[\]]+|\[[0-9]+\]", each)
@@ -1014,7 +1025,7 @@ def without(document, field):
 
 
 def refusals(document):
-    """What the controller refuses in a fleet: `spec_env`'s and `inputs()`'s problems."""
+    """Return what the controller refuses in a fleet: `spec_env`'s and `inputs()`'s problems."""
     try:
         env = kubernetes_target.settings_env(document, SETTINGS)
         kubernetes_target.inputs(env, policy=POLICY)
@@ -1031,8 +1042,11 @@ ONE_SLO_TARGET = ["set both NARWHAL_TTFT_S and NARWHAL_TPOT_S, or neither"]
 
 
 class SchemaAgreesWithController(unittest.TestCase):
-    """The API server and the controller refuse the same fleets: every field the CRD leaves
-    optional, and every default it fills in, passes the controller's input checks."""
+    """The API server and the controller refuse the same fleets.
+
+    Every field the CRD leaves optional, and every default it fills in, passes the controller's
+    input checks.
+    """
 
     def test_the_full_fleet_passes_the_controller(self):
         self.assertEqual(refusals(fleet_fixtures.full_fleet()), [])
@@ -1053,7 +1067,7 @@ class SchemaAgreesWithController(unittest.TestCase):
         for field in walked:
             with self.subTest(field):
                 if field == "spec.routers.size":
-                    # A router claim needs its size; routers on emptyDir volumes do not.
+                    # A router claim needs its size. Routers on emptyDir volumes do not.
                     claimed = refusals(without(document, field))
                     self.assertEqual(
                         claimed,
@@ -1068,8 +1082,8 @@ class SchemaAgreesWithController(unittest.TestCase):
                 self.assertEqual(refusals(without(document, field)), [])
 
     def test_a_field_the_controller_needs_is_required_or_defaulted(self):
-        # Each was optional in the CRD while the controller refused a fleet without it. The
-        # schema now defaults the first two, and the controller the ports, by engine.
+        # The CRD leaves each optional. The schema defaults the first two. The controller defaults
+        # the ports, by engine.
         for field in ("spec.profiling.warmupRequests", "spec.calibration.samples"):
             with self.subTest(field):
                 self.assertIn("default", at(schema_path(field)))
@@ -1125,8 +1139,11 @@ MOUNTINFO = (
 
 
 class ModelVolumes(unittest.TestCase):
-    """A fleet mounts only the model volumes the cluster admin allows: a claim by default, and
-    a hostPath, NFS export or CSI volume only once the admin lists it and what it may name."""
+    """A fleet mounts only the model volumes the cluster admin allows.
+
+    A claim is allowed by default. A hostPath, NFS export or CSI volume needs the admin to list it
+    and what it may name.
+    """
 
     def check(self, source, allowed):
         fleet_resource.check_model_volume(volume(source), allowed)
@@ -1220,8 +1237,11 @@ class ModelVolumes(unittest.TestCase):
 
 
 class NfsPaths(unittest.TestCase):
-    """An NFS model export lies in one of the admin's directories, and never reaches the export
-    behind the state volume, whose salts and HMACs the engine image must not read."""
+    """An NFS model export lies in one of the admin's directories.
+
+    It never reaches the export behind the state volume, whose salts and HMACs the engine image must
+    not read.
+    """
 
     def nfs(self, path, allowed=NFS_POLICY, server="nfs.example.com"):
         fleet_resource.check_model_volume(
@@ -1314,8 +1334,10 @@ class NfsPaths(unittest.TestCase):
 
 
 class HostPaths(unittest.TestCase):
-    """hostPath stays off until the cluster admin lists prefixes, and never reaches a node's
-    system, kubelet or runtime directories."""
+    """hostPath stays off until the cluster admin lists prefixes.
+
+    It never reaches a node's system, kubelet or runtime directories.
+    """
 
     def host(self, path, prefixes):
         fleet_resource.check_model_volume(

@@ -71,7 +71,7 @@ class Load:
         self.error: BaseException | None = None
 
     def note(self) -> str | None:
-        """What the live view says about the load now."""
+        """Return what the live view says about the load now."""
         phase = self.current
         if phase is None or phase.started is None:
             return "load finished" if self.done.is_set() else None
@@ -137,8 +137,10 @@ def run(
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict:
-    """Send long replies, then long prompts, to a launched instance; in a terminal, show the
-    live view until the load ends. Return what the load sent and the roles it left.
+    """Send long replies, then long prompts, to a launched instance.
+
+    In a terminal, show the live view until the load ends. Return what the load sent and the
+    roles it left.
     """
     if not seconds > 0 or concurrency < 1:
         raise ValueError("--phase-seconds and --concurrency must be positive")

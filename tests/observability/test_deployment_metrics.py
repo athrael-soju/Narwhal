@@ -134,7 +134,7 @@ class StatusTests(unittest.TestCase):
             {"stage": "profile", "instance": "", "state": "passed", "reused_from": "s" * 32},
         )
         self.assertNotIn("reused_from", rows["calibrate"])
-        # Profiling dates from the run that measured it; the run still passed when it ended.
+        # Profiling dates from the run that measured it. The run passed when it ended.
         self.assertEqual((status["profiled_at"], status["calibrated_at"]), (5.0, 50))
         self.assertEqual(status["last_passed_at"], 60)
         lines = render_deployment(status)

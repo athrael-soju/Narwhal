@@ -1,13 +1,14 @@
-"""Synthetic Kubernetes engine launches, the engine values a fleet of them takes, and the chart
-values `make chart-check` renders the chart with.
+"""Synthetic engine launches and the chart values that `make chart-check` renders the chart with.
 
-`python -m tests.deployment.chart_fixtures <values.json> <direct-values.json>
-<cluster-values.json> <route-values.json> <pool-values.json> <defaults.json>` writes those
-values: a release for a fleet of attested engines with every optional value set, a release of
-engines that start directly, the first release with its monitoring left to the cluster's
-Prometheus Operator and Grafana, the first release behind a Gateway's HTTPRoute, the third
-registered as an InferencePool, and the release stamps alone, as the released chart installs
-with no values file.
+`python -m tests.deployment.chart_fixtures <values.json> <direct-values.json> <cluster-values.json>
+<route-values.json> <pool-values.json> <defaults.json>` writes these values, in order:
+
+- A release for a fleet of attested engines with every optional value set.
+- A release of engines that start directly.
+- The first release with its monitoring left to the cluster's Prometheus Operator and Grafana.
+- The first release behind a Gateway's HTTPRoute.
+- The third release, registered as an InferencePool.
+- The release stamps alone, as the released chart installs with no values file.
 """
 
 from __future__ import annotations
@@ -88,8 +89,11 @@ CREDENTIALS = {
 
 
 def example(root: Path, count: int = 2, backend: str = "vllm") -> tuple[list[Path], dict]:
-    """The launches of `count` engines, and what the controller builds their objects from:
-    their `engines` values, the Narwhal image their sidecars run and their API credential."""
+    """Return the launches of `count` engines and what the controller builds their objects from.
+
+    The second part holds their `engines` values, the Narwhal image their sidecars run and their API
+    credential.
+    """
     runs = [prepare_role(root / f"engine-{n}", n, backend) for n in range(1, count + 1)]
     document = {
         "images": {"narwhal": NARWHAL_IMAGE, "haproxy": HAPROXY_IMAGE, "host": FABRIC_IMAGE},
@@ -100,8 +104,10 @@ def example(root: Path, count: int = 2, backend: str = "vllm") -> tuple[list[Pat
 
 
 def values(**overrides: object) -> dict:
-    """Chart values that set the images, the state claim's class and size, and the monitoring
-    storage, resources and Grafana login, for `fleet_fixtures.fleet()` applied beside them."""
+    """Return chart values for the images, state claim, monitoring storage and Grafana login.
+
+    They apply beside `fleet_fixtures.fleet()`.
+    """
     document = {
         "images": {"narwhal": kubernetes_cluster.NARWHAL_IMAGE},
         "state": {"claimName": "narwhal-state", "storageClassName": "shared", "size": "10Gi"},
@@ -127,7 +133,7 @@ def values(**overrides: object) -> dict:
 
 
 def direct_engines(count: int = 2, **overrides: object) -> dict:
-    """The `directEngines` values of a llama.cpp fleet."""
+    """Return the `directEngines` values of a llama.cpp fleet."""
     arguments: dict = {
         "backend": "llamacpp",
         "runtime": LLAMACPP_RUNTIME,
@@ -154,8 +160,10 @@ def direct_example(count: int = 2) -> dict:
 
 
 def cluster_monitoring(**overrides: object) -> dict:
-    """Complete chart values of `values()` whose monitors, alert rules and dashboard are for
-    the cluster's Prometheus Operator and Grafana, which the chart then does not run."""
+    """Return `values()` with monitors, alert rules and dashboard set for the cluster's own stack.
+
+    The chart then does not run Prometheus or Grafana.
+    """
     document = values(**overrides)
     document["monitoring"] = {
         "enabled": True,
@@ -176,8 +184,7 @@ GATEWAY_PEERS = [
 
 
 def gateway(mode: str, base: dict | None = None, **settings: object) -> dict:
-    """Complete chart values of `base`, `values()` by default, behind the Gateway `GATEWAY` in
-    `mode`."""
+    """Return `base` (`values()` by default) behind the Gateway `GATEWAY` in `mode`."""
     document = copy.deepcopy(base) if base is not None else values()
     document["gateway"] = {"mode": mode, "parentRefs": [dict(GATEWAY)], **settings}
     if mode == "inferencePool":
@@ -186,9 +193,10 @@ def gateway(mode: str, base: dict | None = None, **settings: object) -> dict:
 
 
 def defaults() -> dict:
-    """The values that stand in for the release's stamps: the chart's defaults with only the
-    Narwhal and narwhal-host images set, as `helm install` with no values file renders the
-    released chart."""
+    """Return the release stamps alone: the chart's defaults with only the two images set.
+
+    This is what `helm install` renders with no values file.
+    """
     return {
         "images": {"narwhal": kubernetes_cluster.NARWHAL_IMAGE, "host": FABRIC_IMAGE},
     }

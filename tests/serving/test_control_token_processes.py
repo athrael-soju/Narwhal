@@ -1,9 +1,12 @@
-"""A router process over simulated engines and their attestation sidecars refuses
-unauthenticated membership and lifecycle requests before it reads their bodies, caps an
-authenticated body at 64 KiB, sends no engine key to a host that a join names before that
-host's attestation verifies, and its standby refuses a handoff the control token did not sign.
-A standby behind a primary of an earlier release names the incompatibility, and the upgrade
-that stops both routers and starts both again ends with one router serving."""
+"""A router process over simulated engines and their attestation sidecars.
+
+It refuses unauthenticated membership and lifecycle requests before it reads their bodies. It caps
+an authenticated body at 64 KiB. It sends no engine key to a host that a join names before that
+host's attestation verifies. Its standby refuses a handoff the control token did not sign.
+
+A standby behind a primary of an earlier release names the incompatibility. The upgrade that stops
+both routers and starts both again ends with one router serving.
+"""
 
 import functools
 import json
@@ -65,7 +68,7 @@ def free_port():
 
 
 def eventually(check, what, detail=str, timeout_s=TIMEOUT_S):
-    """Wait until `check()` is true; otherwise fail with `what` and `detail()`."""
+    """Wait until `check()` is true. Otherwise fail with `what` and `detail()`."""
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
         if check():
@@ -98,7 +101,7 @@ class Processes:
         return (self.folder / f"{name}.log").read_text()
 
     def wait_for(self, url, process, name):
-        """Wait until `url` answers below 500; fail at once if `process` exits first."""
+        """Wait until `url` answers below 500. Fail at once if `process` exits first."""
 
         def answers():
             if process.poll() is not None:
@@ -129,9 +132,11 @@ class Processes:
 
 
 def start_simulated_engines(processes, root, roles):
-    """Start a simulated engine and its attestation sidecar for each (iid, role) in `roles`,
-    and write a profile bound to each attestation to `root/profiles.json`. Return the fleet
-    file's engine entries and each engine's attestation payload."""
+    """Start a simulated engine and its attestation sidecar for each (iid, role) in `roles`.
+
+    Write a profile bound to each attestation to `root/profiles.json`. Return the fleet file's
+    engine entries and each engine's attestation payload.
+    """
     engines = []
     payloads = {}
     store = ProfileStore(root / "profiles.json")
@@ -179,12 +184,14 @@ def start_simulated_engines(processes, root, roles):
 
 
 class Attacker(ThreadingHTTPServer):
-    """Answers like a vLLM engine, its sidecar and a primary router, and records the method,
-    path and authorization header of every request it receives."""
+    """A fake that answers like a vLLM engine, its sidecar and a primary router.
+
+    It records the method, path and authorization header of every request it receives.
+    """
 
     def __init__(self):
         self.log = []
-        # The attestation it serves, or None for none; and the process start it reports.
+        # The attestation it serves, or None for none, and the process start it reports.
         self.attestation = None
         self.process_start = 1.0
         # Returns the handoff body and signature it serves, or None for none.
@@ -240,7 +247,7 @@ class Attacker(ThreadingHTTPServer):
 
 
 class RouterProcessTests(unittest.TestCase):
-    """Engines, sidecars and the attacker run for the class; each test starts its own router."""
+    """Engines, sidecars and the attacker run for the class. Each test starts its own router."""
 
     @classmethod
     def setUpClass(cls):
@@ -281,7 +288,7 @@ class RouterProcessTests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.dir = Path(folder.name)
         self.processes = Processes(self.dir)
-        # The router's start reads an exact profile set; a join reloads it from this copy.
+        # The router's start reads an exact profile set. A join reloads it from this copy.
         self.profiles = self.dir / "profiles.json"
         self.profiles.write_bytes((self.root / "profiles.json").read_bytes())
         self.lease = self.dir / "lease.json"
@@ -439,13 +446,13 @@ class RouterProcessTests(unittest.TestCase):
         self.assert_unchanged()
 
     def test_a_standby_refuses_a_handoff_the_token_did_not_sign(self):
-        # The standby shadows the attacker, which first relays the primary's signed handoff and
-        # then serves it with the attacker added to membership, signed under another token or
+        # The standby shadows the attacker. The attacker first relays the primary's signed handoff.
+        # It then serves the handoff with itself added to membership, signed under another token or
         # under the primary's signature of the original.
         forged = []
 
         def relay():
-            # A stopping primary answers without a signature; the attacker then serves none.
+            # A stopping primary answers without a signature. The attacker then serves none.
             try:
                 genuine = self.call("GET", "/narwhal/handoff", timeout=1.0)
             except httpx.HTTPError:
@@ -488,7 +495,7 @@ class RouterProcessTests(unittest.TestCase):
         self.assert_unchanged()
 
     def test_an_upgrade_from_an_earlier_release_stops_both_routers_and_starts_both(self):
-        # The attacker stands in for a primary of an earlier release: it serves the primary's
+        # The attacker stands in for a primary of an earlier release. It serves the primary's
         # handoff as version 1, unsigned, while the primary holds the lease.
         def earlier():
             try:
@@ -524,7 +531,7 @@ class RouterProcessTests(unittest.TestCase):
         self.assertEqual(state.json()["error"]["reason"], f"no fresh handoff: {reason}")
         self.assertEqual(self.call("GET", "/ready", router=standby).status_code, 503)
 
-        # Stop both routers; each leaves an earlier release's handoff at its state path.
+        # Stop both routers. Each leaves an earlier release's handoff at its state path.
         self.processes.stop("primary", "standby")
         saved = earlier_doc(self.dir / "primary-state.json")
         ports = {name: free_port() for name in ("router-a", "router-b")}
@@ -551,7 +558,7 @@ class RouterProcessTests(unittest.TestCase):
 
 
 def earlier_doc(path):
-    """The handoff at `path` as an earlier release wrote it: version 1."""
+    """Return the handoff at `path` as an earlier release wrote it: version 1."""
     return json.dumps({**json.loads(path.read_text()), "schema_version": 1})
 
 

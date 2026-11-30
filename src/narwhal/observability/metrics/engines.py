@@ -197,8 +197,10 @@ def _count_lines(
     *,
     zeros: Sequence[tuple[str, ...]] = (),
 ) -> list[str]:
-    """Render one counter family from the breaker's count rows, with a 0 sample for each
-    label tuple of `zeros` that no row counts."""
+    """Render one counter family from the breaker's count rows.
+
+    Each label tuple of `zeros` that no row counts gets a 0 sample.
+    """
     counts: dict[tuple[str, ...], float | int] = dict.fromkeys(zeros, 0)
     for row in breaker.get(key, []):
         counts[tuple(str(row.get(label, "")) for label in labels)] = row.get("count", 0)

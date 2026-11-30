@@ -1,6 +1,9 @@
-"""`narwhal fleet --target kubernetes`: the workstation's request annotation, the controller's
-router-check Job that runs it against fake routers, its answer in `status.fleetRequests`, the
-controller's action log, and the rate limit."""
+"""Tests of `narwhal fleet --target kubernetes`.
+
+They cover the workstation's request annotation, the controller's router-check Job that runs it
+against fake routers, its answer in `status.fleetRequests`, the controller's action log, and the
+rate limit.
+"""
 
 from __future__ import annotations
 
@@ -48,8 +51,10 @@ DOMAIN = f"narwhal-router.{NAMESPACE}.svc.cluster.local"
 
 
 class FleetRequestTest(ControllerTest):
-    """A fleet the rig's Helm release owns, a controller that runs its requests, and fake
-    routers that the router-check Job's command reaches."""
+    """A fleet the rig's Helm release owns, a controller that runs its requests, and fake routers.
+
+    The router-check Job's command reaches the fake routers.
+    """
 
     def setUp(self) -> None:
         super().setUp()
@@ -103,8 +108,11 @@ class FleetRequestTest(ControllerTest):
         self.store.settle()
 
     def router_check(self, entry: dict[str, Any]) -> Any:
-        """A fleet request's Job runs `host_http fleet` against the fake routers, with the
-        control token the Job holds; every other router-check is the rig's."""
+        """Return the outcome of a router-check Job against the fake routers.
+
+        A fleet request's Job runs `host_http fleet` with the control token the Job holds. The rig
+        runs every other router-check.
+        """
         script = entry["command"][-1]
         if "host_http fleet" not in script:
             return self.gate_outcome(entry)
@@ -348,8 +356,9 @@ class ControllerTests(FleetRequestTest):
         self.assertEqual(self.commands, [])
 
     def test_a_request_whose_job_is_interrupted_is_answered_with_why(self):
-        # The router-check Job ends unread, as when its pod is gone or the API stays down past
-        # its limit: the request is answered, not left in flight until the workstation's timeout.
+        # The router-check Job ends unread, as when its pod is gone or the API stays down past its
+        # limit. The request is answered. It does not stay in flight until the workstation's
+        # timeout.
         for verb, engines, error in (
             ("drain", ["n1"], runner.Interrupted("Job x finished and no pod of it is left")),
             ("status", [], runner.Cancelled("fleet was cancelled")),
@@ -375,8 +384,8 @@ class ControllerTests(FleetRequestTest):
                 self.assertEqual("whether the router ran" in answer["error"], verb == "drain")
 
     def test_a_request_on_a_fleet_with_a_lost_node_is_answered(self):
-        # A node loss stalled the controller's passes once; a fleet request must not wait on
-        # the lost node either, and the passes that follow keep both the loss and the answer.
+        # A node loss stalls the controller's passes. A fleet request must not wait on the lost node
+        # either. The passes that follow keep both the loss and the answer.
         node = self.store.get(NODE, None, "gpu-b")
         node["status"]["conditions"] = [{"type": "Ready", "status": "Unknown"}]
         self.store.put(node)

@@ -17,9 +17,9 @@ GROUP = "G"
 EDGE = "X"
 ROUTER = "R"
 
-# Engine capabilities, each named as the `launch_engine.backend` function that finds it on a
-# backend's launcher: engines that capture the live cache layout, and engines whose KV
-# handoffs are measured instead.
+# Engine capabilities. Each is named as the `launch_engine.backend` function that finds it on
+# a backend's launcher. They are engines that capture the live cache layout, and engines whose
+# KV handoffs are measured instead.
 CACHE_CAPTURE = "cache_capture"
 TRANSFER_MEASUREMENT = "transfer_measurement"
 # A fleet capability: a standby router, so the fleet has a lease and a load balancer.
@@ -81,9 +81,9 @@ RELATIONS = (
 )
 
 STAGES = (
-    # Stages marked concurrent run their instances at once, up to `run --concurrency`: each
+    # Stages marked concurrent run their instances at once, up to `run --concurrency`. Each
     # instance works on its own host or engine, reads no other instance's output and measures
-    # nothing another instance could disturb.
+    # nothing that another instance could disturb.
     _stage("access", HOST, _DISCOVER, _ACCESS, concurrent=True),
     # Every later host step runs from the release's host image, which this stage pulls and
     # checks, so a host needs Docker and its accelerator runtime, not Python.
@@ -157,9 +157,9 @@ STAGES = (
         capability=CACHE_CAPTURE,
         concurrent=True,
     ),
-    # An engine without a captured layout sizes its budget from measured handoffs, sent to the
-    # next engine role with the same image, model configuration and cache launch inputs. Its
-    # handoffs load that other engine, so the measurements run one at a time.
+    # An engine without a captured layout sizes its budget from measured handoffs. The engine
+    # sends them to the next engine role with the same image, model configuration and cache
+    # launch inputs. The handoffs load that other engine, so the measurements run one at a time.
     _stage(
         "transfer-measure",
         ENGINE,
@@ -178,9 +178,9 @@ STAGES = (
         "Deriving cache-equivalence groups",
         ("discover", "cache-capture", "transfer-measure"),
     ),
-    # A group's budget is one short read and a calculation from the fabric plan the deployment
-    # caches, so the groups take turns. An edge's bandwidth sample shares links with the other
-    # edges, so the edges are measured one at a time.
+    # A group's budget is one short read and a calculation from the fabric plan that the
+    # deployment caches, so the groups take turns. An edge's bandwidth sample shares links with
+    # the other edges, so the edges are measured one at a time.
     _stage("fabric-budget", GROUP, _FABRIC, "Building the source budget", ("cache-groups",)),
     _stage(
         "fabric-edge",
@@ -234,9 +234,9 @@ STAGES = (
         concurrent=True,
     ),
     # Profiling and calibration run once, from the primary router's host. They measure the
-    # engines rather than prove them, so a new run directory may reuse an earlier run's
-    # evidence while every fact that reruns them matches; fleet-limits copies it into the
-    # routers' fleet for this run.
+    # engines and do not prove them. A new run directory may therefore reuse an earlier run's
+    # evidence while every fact that reruns them matches. fleet-limits copies the evidence into
+    # the routers' fleet for this run.
     _stage(
         "profile",
         WORKSTATION,
@@ -357,8 +357,8 @@ FACTS = (
         "each engine's model directory",
         _reruns("model"),
     ),
-    # The tree a host holds can change with no stage running, so its file status is read again
-    # on every run, without reading a file.
+    # The tree a host holds can change when no stage runs, so every run reads its file status
+    # again. The read opens no file.
     Fact(
         "staged_model",
         LIVE,
@@ -385,8 +385,8 @@ FACTS = (
         "environment records as `NARWHAL_DEPLOYMENT_REVISION`",
         (_onward("images"),),
     ),
-    # A host can lose a pulled image with no stage running, so each host's images are read
-    # again on every run. The pull gives back the same image, so only the pull runs again.
+    # A host can lose a pulled image when no stage runs, so every run reads each host's images
+    # again. The pull gives back the same image, so only the pull runs again.
     Fact(
         "host_images",
         LIVE,
@@ -465,9 +465,9 @@ FACTS = (
         "The Prometheus and Grafana listen addresses, the fleet name and the Alertmanager URL",
         _reruns("monitoring"),
     ),
-    # The router role files hold these for a shell or a monitoring stack started by hand on
-    # the host. The stages that read one take it from the run's inputs, and their own facts
-    # rerun them.
+    # The router role files hold these for a shell or a monitoring stack that someone starts by
+    # hand on the host. The stages that read one take it from the run's inputs, and their own
+    # facts rerun them.
     Fact(
         "role_settings",
         INPUT,
@@ -485,9 +485,9 @@ FACTS = (
         "The SHA-256 of the `--trial` file",
         (Rerun("trial", note="from a drained router"),),
     ),
-    # A launch directory starts one recorded engine. Once that engine has stopped, the engine
-    # is prepared and checked again in a fresh one. A start the run never recorded, because it
-    # was interrupted, leaves the directory usable: `engine-start` takes it back.
+    # A launch directory starts one recorded engine. After that engine stops, the run prepares
+    # and checks the engine again in a fresh directory. An interrupted start that the run never
+    # recorded leaves the directory usable. `engine-start` takes the directory back.
     Fact(
         "launch",
         LIVE,

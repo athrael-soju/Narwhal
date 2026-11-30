@@ -33,7 +33,7 @@ from .pod_engine import PodEngine, require_identity, require_model_files
 
 # The startup log an attempt captures and its document attests.
 STARTUP_LOG = "startup.log"
-# Contract fields shared code derives for every backend; the backend supplies the rest.
+# Contract fields that shared code derives for every backend. The backend supplies the rest.
 MODEL_FIELDS = ("model_architecture", "kv_heads", "head_size", "hidden_layers")
 
 
@@ -87,8 +87,10 @@ def launch_args(args: list[str], per_launch: frozenset[str]) -> list[str]:
 def bound_dimensions(
     run: Path, attempt: Path, plan: dict, checked: dict, plan_hash: str, identity: LiveEngine
 ) -> tuple[dict, Path]:
-    """Return the attempt's bound model dimensions and their file, live ones when the backend
-    reads them from the live engine."""
+    """Return the model dimensions bound in the attempt, and their file.
+
+    The dimensions come from the live engine when the backend reads them there.
+    """
     capable = isinstance(plan_launcher(plan), LiveModelDimensions)
     source = attempt / ("model-dimensions.live.json" if capable else "model-dimensions.json")
     dimensions = read_json(source)
@@ -122,10 +124,11 @@ def bound_dimensions(
 
 
 def planned_launch(plan: dict, image: str) -> dict:
-    """The attested launch evidence a launch plan decides, before the live captures add theirs.
+    """Return the attested launch evidence that a launch plan decides.
 
-    It leaves out what differs between two prepares of one launch record, so a fresh
-    launch directory of an unchanged record attests the same launch.
+    It comes before the live captures add theirs. It leaves out what differs between two prepares
+    of one launch record, so a fresh launch directory of an unchanged record attests the
+    same launch.
     """
     engine = plan_launcher(plan)
     launch = {
@@ -147,13 +150,16 @@ def planned_launch(plan: dict, image: str) -> dict:
 
 
 def engine_document(run: Path, attempt: Path) -> dict:
-    """The attestation document of the live engine of `run` from the captures in `attempt`."""
+    """Return the attestation document of `run`'s live engine from the captures in `attempt`."""
     return attested(run, attempt)[0]
 
 
 def attested(run: Path, attempt: Path) -> tuple[dict, float | None]:
-    """The attestation document of the live engine of `run` from the captures in `attempt`,
-    and the serving process start the captures attest, for an engine that reports one."""
+    """Return the attestation document of the live engine and the serving process start it attests.
+
+    The document comes from the captures in `attempt`. The start is None for an engine that
+    reports none.
+    """
     plan, checked, plan_hash = checked_plan(run)
     engine = plan_launcher(plan)
     native = plan.get("backend") == "native"
@@ -188,7 +194,7 @@ def attested(run: Path, attempt: Path) -> tuple[dict, float | None]:
     if missing:
         raise ValueError("Derived engine contract is incomplete: " + ", ".join(missing))
     paths = {
-        # A pod reports the image it runs; the image check observes a container's.
+        # A pod reports the image it runs. The image check observes the image of a container.
         "image_digest": (
             require_identity(identity, attempt)
             if isinstance(identity, PodEngine)

@@ -11,7 +11,10 @@ PROPS_PATH = "/props"
 
 
 def context_tokens(props: Any) -> int | None:
-    """The context one slot serves: the server divides its context among its slots."""
+    """Return the context one slot serves, or None when `props` does not report it.
+
+    The server divides its context among its slots.
+    """
     settings = props.get("default_generation_settings") if isinstance(props, dict) else None
     limit = settings.get("n_ctx") if isinstance(settings, dict) else None
     return limit if type(limit) is int and limit > 0 else None

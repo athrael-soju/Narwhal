@@ -25,7 +25,7 @@ from narwhal.deployment.launch_engine.inspection import (
 from tests.deployment.fixtures import cuda_engine, launcher_inputs
 
 IMAGE = "sha256:" + "a" * 64
-# Patching inspection.os.stat replaces os.stat itself; host files keep the real one.
+# Patching inspection.os.stat replaces os.stat itself. Host files keep the real one.
 REAL_STAT = os.stat
 ROCM_GPUS = [
     {"id": "0", "name": "synthetic-gpu", "device": "/dev/dri/renderD128"},
@@ -271,8 +271,8 @@ class HostInspectionTests(unittest.TestCase):
         self.assertIn("the engine port 8000 at 0.0.0.0 is unavailable", port)
 
     def test_the_ucx_range_needs_one_free_port_per_listener(self):
-        # Ports that closed connections hold in TIME-WAIT are busy; the listeners need only
-        # one free port each: one per TP rank on each transfer device.
+        # Ports that closed connections hold in TIME-WAIT are busy. The listeners need only one free
+        # port each: one per TP rank on each transfer device.
         tp = self.record["tensor_parallel_size"]
         self.host.busy = set(range(39000, 39004 - tp))
         report = self.inspect()
@@ -358,8 +358,8 @@ class HostInspectionTests(unittest.TestCase):
         )
 
     def test_a_symbolically_linked_model_file_inside_the_directory_passes(self):
-        # Hugging Face downloads may link files to blobs inside the model directory; prepare
-        # follows such links, so the inspection does too.
+        # Hugging Face downloads may link files to blobs inside the model directory. prepare follows
+        # such links, so the inspection does too.
         model = Path(self.env["NARWHAL_MODEL_DIR"])
         (model / "blobs").mkdir()
         (model / "config.json").rename(model / "blobs" / "cfg")
@@ -461,7 +461,7 @@ class HostInspectionTests(unittest.TestCase):
 
 
 def nvidia_information(minors: dict[str, int]):
-    """A Path.read_text that serves the driver's information file for each PCI bus ID."""
+    """Return a Path.read_text that serves the driver's information file for each PCI bus ID."""
     real = Path.read_text
 
     def read_text(path, *args, **kwargs):

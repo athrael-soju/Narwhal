@@ -139,7 +139,12 @@ narwhal = ["py.typed", "fleet.example.json"]
 line-length = 100
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "UP", "B", "SIM", "C4", "PERF", "RUF", "S"]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "C4", "PERF", "RUF", "S", "D"]
+# PEP 257 docstrings. A missing docstring is allowed.
+ignore = ["D1"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "pep257"
 
 [tool.ruff.lint.per-file-ignores]
 # Standalone drivers adjust sys.path and may contain long evidence lines.
@@ -152,7 +157,7 @@ select = ["E", "F", "W", "I", "UP", "B", "SIM", "C4", "PERF", "RUF", "S"]
 "src/narwhal/backends/sglang/*.py" = ["S"]
 "src/narwhal/backends/llamacpp/*.py" = ["S"]
 "src/narwhal/backends/trtllm/*.py" = ["S"]
-# The monitoring stack keeps the baseline it had under tools/.
+# The monitoring stack uses the lint baseline of tools/.
 "src/narwhal/observability/stack/**/*.py" = ["S"]
 
 [tool.mypy]

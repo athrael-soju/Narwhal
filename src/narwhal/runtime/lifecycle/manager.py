@@ -16,8 +16,8 @@ if TYPE_CHECKING:
     from ...serving.router.routing import NarwhalRouter
 
 
-# The waits before each automatic recovery an engine that failed its recovery validation gets
-# again, from its first failure; the last repeats for as long as the engine stays held.
+# The waits before each automatic recovery of an engine that failed its recovery validation,
+# counted from its first failure. The last wait repeats while the engine stays held.
 RECOVERY_RETRY_S = (5.0, 10.0, 20.0, 40.0, 60.0)
 # The longest reason `held_out` gives for one engine.
 HELD_REASON_MAX = 300
@@ -140,8 +140,11 @@ class LifecycleManager:
         self.relaunch.discard(iid)
 
     def held_out(self) -> dict[str, str]:
-        """Each member engine the router keeps out of placement, ejected or held by a drain,
-        a restart or a recovery, with why, for the fleet controller to report."""
+        """Return each member engine the router keeps out of placement, with why.
+
+        The engines are ejected or held by a drain, a restart or a recovery. The fleet controller
+        reports them.
+        """
         held = {}
         for iid in self.router.membership.ids:
             record = self.records.get(iid)
@@ -155,8 +158,10 @@ class LifecycleManager:
         return held
 
     def recovery_held(self, iid: str) -> bool:
-        """Whether a failed automatic recovery holds the ejected engine `iid` out: its record
-        is blocked, outside a whole wave, with no restart asked for."""
+        """Return whether a failed automatic recovery holds the ejected engine `iid` out.
+
+        That holds when its record is blocked, outside a whole wave, with no restart asked for.
+        """
         record = self.records.get(iid)
         return (
             record is not None
@@ -167,15 +172,19 @@ class LifecycleManager:
         )
 
     def retry_later(self, iid: str) -> float:
-        """Schedule the next automatic recovery of `iid`, held out by a failed one, unless it
-        has one; return the seconds until it is due."""
+        """Schedule the next automatic recovery of `iid` unless it has one.
+
+        The engine is held out by a failed recovery. Return the seconds until the recovery is due.
+        """
         now = self.router._clock()
         retry = self.retries.setdefault(iid, RecoveryRetry(0, now + RECOVERY_RETRY_S[0]))
         return max(0.0, retry.due_at - now)
 
     def due_retries(self) -> list[str]:
-        """The engines held out by a failed automatic recovery whose next try is due, each
-        with its following try scheduled. Engines no longer held lose their schedule."""
+        """Return the engines held out by a failed recovery whose next try is due.
+
+        Each engine has its following try scheduled. An engine that is not held loses its schedule.
+        """
         now = self.router._clock()
         for iid in list(self.retries):
             if not self.recovery_held(iid):

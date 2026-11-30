@@ -1,9 +1,9 @@
 """The vLLM attestation inspections, which run with the Python of the engine image.
 
-A container capture runs each one in the live container or a container of its image through
-Docker. A Kubernetes engine pod runs them in its engine container before the engine starts and
-records their output for its attestation sidecar, so this module imports only the standard
-library.
+A container capture runs each inspection in the live container or in a container of its image
+through Docker. A Kubernetes engine pod runs them in its engine container before the engine
+starts and records their output for its attestation sidecar. This module therefore imports only
+the standard library.
 """
 
 from __future__ import annotations
@@ -153,6 +153,9 @@ def inspection(plan: dict, plan_sha256: str, name: str) -> list[str]:
 
 
 def inspections(plan: dict, plan_sha256: str) -> dict[str, list[str]]:
-    """Return the interpreter arguments of every inspection, which a Kubernetes engine pod runs
-    before its engine starts, by the attestation capture that reads it."""
+    """Return the interpreter arguments of every inspection.
+
+    The attestation capture that reads them runs them in a Kubernetes engine pod before the
+    engine starts.
+    """
     return {name: inspection(plan, plan_sha256, name) for name in _ARGUMENTS}

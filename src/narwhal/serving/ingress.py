@@ -26,7 +26,7 @@ COMPLETION_PATHS = frozenset(("/v1/completions", "/v1/chat/completions"))
 # Methods that change nothing. Every other request outside the completion paths is a control
 # request: membership, lifecycle and trust changes, which need the control token.
 READ_METHODS = frozenset(("GET", "HEAD", "OPTIONS"))
-# Bytes a control request's body may hold; the largest, a join, takes well under 4 KiB.
+# Bytes a control request's body may hold. The largest body, a join, takes well under 4 KiB.
 CONTROL_BODY_LIMIT = 64 * 1024
 
 
@@ -57,8 +57,10 @@ class ServingIngress:
         self.app, self.router, self.control_token = app, router, control_token
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        """Create one original owner before a completion endpoint reads its body, and check a
-        control request's token before anything reads its body."""
+        """Create one original owner before a completion endpoint reads its body.
+
+        Check a control request's token before anything reads its body.
+        """
         if scope["type"] == "http" and scope["path"] not in COMPLETION_PATHS:
             if scope["method"] in READ_METHODS:
                 await self.app(scope, receive, send)
@@ -93,7 +95,7 @@ class ServingIngress:
                 MutableHeaders(scope=message)["x-request-id"] = state.rid
                 status = message["status"]
                 if status >= 400 and state.terminal is None:
-                    # Routes settle their own refusals; this records any other early status.
+                    # Routes settle their own refusals. This records any other early status.
                     terminal = "invalid" if status in (400, 404, 413, 422) else "rejected"
                     state.finish(terminal, error=f"HTTP {status} before dispatch", status=status)
             await send(message)
@@ -124,8 +126,10 @@ class ServingIngress:
             router.ingress_inflight -= 1
 
     async def _control(self, scope: Scope, receive: Receive, send: Send) -> None:
-        """Refuse a control request without the token before reading any of its body, then read
-        at most `CONTROL_BODY_LIMIT` bytes and hand the app the body it read."""
+        """Refuse a control request without the token before reading any of its body.
+
+        Then read at most `CONTROL_BODY_LIMIT` bytes and hand the app the body it read.
+        """
         header = Headers(scope=scope).get("authorization")
         if not self.control_token or not authorized(header, self.control_token):
             # The answer says nothing of the route or the token, as the routes' own refusal.

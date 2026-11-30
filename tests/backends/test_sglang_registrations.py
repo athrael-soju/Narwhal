@@ -243,8 +243,11 @@ class MooncakeRegistrationTests(unittest.TestCase):
         self.assertEqual(set(runs), {"ran"})
 
     def serve(self, environ):
-        """`serve` with `environ`; return SGLang's argv, the environment it ran with, and the
-        argument lists of any process it started."""
+        """Run `serve` with `environ`.
+
+        Return SGLang's argv, the environment it ran with, and the argument lists of any process it
+        started.
+        """
         seen = {}
 
         def run_module(name, run_name, alter_sys):
@@ -281,8 +284,8 @@ class MooncakeRegistrationTests(unittest.TestCase):
         self.assertEqual((Path(site) / "sitecustomize.py").read_text(), runtime.SITE_HOOK)
 
     def test_the_engine_key_reaches_no_process_argument_list(self):
-        # Any local user reads a process's arguments in ps or /proc/<pid>/cmdline, so the key
-        # goes only into SGLang's argv in this process, and leaves the inherited environment.
+        # Any local user reads a process's arguments in ps or /proc/<pid>/cmdline. The key therefore
+        # goes only into SGLang's argv in this process and leaves the inherited environment.
         key = "engine-key-" + "9" * 32
         environ = {runtime.BOOTSTRAP_PORT_ENV: "5600", runtime.API_KEY_ENV: key}
         before = list(sys.orig_argv)
@@ -295,9 +298,8 @@ class MooncakeRegistrationTests(unittest.TestCase):
         self.assertNotIn(key, json.dumps(started))
 
 
-# Logs its server arguments the way SGLang does: through logging after basicConfig(force=True),
-# with print, through uvicorn's dictConfig handlers, to the unwrapped stream, and as a key split
-# across two writes.
+# Logs its server arguments as SGLang does. The paths are logging after basicConfig(force=True),
+# print, uvicorn's dictConfig handlers, the unwrapped stream, and a key split across two writes.
 LAUNCH_SERVER = """
 import logging
 import logging.config

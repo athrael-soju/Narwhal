@@ -48,7 +48,7 @@ The router failover drill passes when:
 Use `recovery.engine_restart_policy = individual` and the prerequisites in [Restarting one engine](03-Restart-Engines.md#restart-one-engine).
 
 1. Drain the engine.
-2. Replace it through the production supervisor with a launch that changes its attested [`launch_digest`](../configuration/01-Fleet-Schema.md#attestation), or with any relaunch when its sidecar reports an attestation digest only.
+2. Replace it through the production supervisor. Use a launch that changes its attested [`launch_digest`](../configuration/01-Fleet-Schema.md#attestation). When its sidecar reports an attestation digest only, any relaunch works.
 3. Save the pre-stop drain observation, both process identities, and the supervisor output.
 4. Request readmission with the previous profile loaded, through `curl` with `--fail` removed.
 5. Keep the rejection: HTTP 409, the profile generation error, and `accepts_new = false`.
@@ -161,7 +161,7 @@ Use `recovery.engine_restart_policy = whole_wave` and the setup in [Engine resta
 `whole_wave` requires a [liveness sweep](03-Restart-Engines.md#detect-process-replacement): `recovery.liveness_every` above `0`, default `10`.
 
 1. Set `recovery.engine_restart_policy = whole_wave`.
-2. Wait until every engine is admitted and idle.
+2. Wait until the router admits every engine and every engine is idle.
 3. Stop one attestation sidecar through the production supervisor.
 4. Wait for the router to withdraw readiness.
 5. Wait for the router to exclude every member.
@@ -177,25 +177,25 @@ Already-stopped-engine case:
 3. Replace that process after the drain.
 4. Record the trigger and the branch tested.
 
-If the router has ejected the stopped engine at the drain request, the drain succeeds with the last process identity the router verified. If the stopped engine is in placement at the drain request, the drain fails and names the missing identity. Retry the drain after the router ejects the engine.
+If the router ejected the stopped engine before the drain request, the drain succeeds with the last process identity the router verified. If the stopped engine is in placement at the drain request, the drain fails and names the missing identity. Retry the drain after the router ejects the engine.
 
 ### Router failover drill
 
-Run the routers as in [Starting a router pair](01-Start-Routers.md#starting-a-router-pair), with the same standby options on both routers, so that the standby takes over after the `SIGTERM`. A restarted router that reaches its failed-poll count first claims the lease instead, as [Lease behavior](01-Start-Routers.md#lease-behavior) describes.
+Run the routers as in [Starting a router pair](01-Start-Routers.md#starting-a-router-pair), with the same standby options on both. The standby then takes over after the `SIGTERM`. A restarted router that reaches its failed-poll count first claims the lease instead, as [Lease behavior](01-Start-Routers.md#lease-behavior) describes.
 
-1. Through the load balancer, start a streaming completion that runs for at least 10 seconds and ends within the router's [`serving.graceful_timeout_s`](../configuration/03-Recovery-and-Validation.md), 30 seconds by default. The stopped router ends a stream still open at that limit without its last frames.
+1. Through the load balancer, start a streaming completion. It must run for at least 10 seconds and end within the router's [`serving.graceful_timeout_s`](../configuration/03-Recovery-and-Validation.md), 30 seconds by default. The stopped router ends a stream that is still open at that limit, without its last frames.
 2. After its first chunk, save the active router's `/narwhal/state`, then stop that router with `SIGTERM` through the supervisor.
-3. Confirm that the stopped router's log reports `released the lease at epoch <n> for shutdown`, and that a new connection to its port is refused, with `curl` exiting with code 7, while the stream from step 1 continues.
+3. Confirm that the stopped router's log reports `released the lease at epoch <n> for shutdown`. Confirm that its port refuses a new connection, with `curl` exiting with code 7, while the stream from step 1 continues.
 4. Confirm that the stream completes with its final usage frame.
 5. While the stopped router drains, confirm that the standby's `/ready` returns HTTP 200 with a higher `epoch` and that the load balancer marks it up.
 6. Confirm that the new primary is the only backend returning HTTP 200 from `/ready`.
 7. Compare `/narwhal/state` on the new primary with the state saved in step 2. The roles match, and the new primary counts the open stream as offered but not served.
-8. After the supervisor restarts the stopped router with `--standby-of`, confirm that its `/ready` and its `/narwhal/engines` return HTTP 503 with reason `shadowing`. On a `narwhal deploy` fleet, Docker does not restart a router that `docker stop` or `docker kill` stopped, so run `narwhal deploy run --run <run>` to start it again. Docker restarts a router that crashed, such as one whose process got SIGKILL on its host.
+8. After the supervisor restarts the stopped router with `--standby-of`, confirm that its `/ready` and its `/narwhal/engines` return HTTP 503 with reason `shadowing`. On a `narwhal deploy` fleet, Docker does not restart a router that `docker stop` or `docker kill` stopped. Run `narwhal deploy run --run <run>` to start it again. Docker does restart a router that crashed, such as one whose process received SIGKILL on its host.
 9. At the new primary's own address, confirm that `/narwhal/engines` returns HTTP 200 with the new primary's `generation`. Through the load balancer, confirm that `/narwhal/targets` returns HTTP 200. The load balancer of a `narwhal deploy` pair answers `/narwhal/engines` with HTTP 404.
 
 ### Frozen engine drill
 
-`docker pause` freezes an engine's container without ending its process, so the engine stops answering while its process identity holds. Use it to check that the router takes an engine that stops answering out of placement, and returns it once it answers again, with no restart and no new profiles. Run it on an idle fleet, with the dashboard open:
+`docker pause` freezes an engine's container without ending its process. The engine stops answering, and its process identity does not change. Use this drill to check that the router takes an engine that stops answering out of placement. The router must return the engine when it answers again, with no restart and no new profiles. Run the drill on an idle fleet, with the dashboard open:
 
 1. Run `narwhal fleet status --fleet <fleet file> --run <run>` and save the result. It exits `0`.
 2. On the engine's host, in the deployment directory, freeze the container, whose ID is in `container.id` in the engine's newest launch directory:
@@ -211,7 +211,13 @@ Run the routers as in [Starting a router pair](01-Start-Routers.md#starting-a-ro
 
 The drill passes when the router ejects the frozen engine, keeps serving from the others, and readmits it after `docker unpause` without a restart.
 
-The freeze has a bound. On a vLLM fleet whose engines transfer KV over UCX on RDMA, freezes of up to 41 seconds recovered, and a 45-second freeze did not: as the frozen engine resumed, NIXL logged `remote agent '...' was invalidated` and `NIXL_ERR_REMOTE_DISCONNECT`, so every fabric check of the readmission failed although the engine answered health, attestation and generation checks. These engines use UCX's `rc` transport, which `UCX_UD_TIMEOUT` does not govern, and the bound is about two periods of `UCX_KEEPALIVE_INTERVAL`, 20 seconds by default. [Needs verification: whether two missed keepalives set the bound. The fleet file sets no `UCX_` variable, so the drill could not change the interval.] Past the bound, the router holds the engine `blocked` and `narwhal fleet status` reports that it needs a relaunch. Stop its container and run `narwhal deploy run --run <run>`, which starts a new engine process and readmits it, as [On a fleet that `narwhal deploy` runs](03-Restart-Engines.md#on-a-fleet-that-narwhal-deploy-runs) describes. Kubernetes has no way to freeze a container, and the admission policy refuses a privileged pod that could, so run this drill on SSH hosts.
+The freeze has a bound. On a vLLM fleet whose engines transfer KV over UCX on RDMA, freezes of up to 41 seconds recovered. A 45-second freeze did not. When the frozen engine resumed, NIXL logged `remote agent '...' was invalidated` and `NIXL_ERR_REMOTE_DISCONNECT`. Every fabric check of the readmission then failed, although the engine answered the health, attestation and generation checks.
+
+These engines use the UCX `rc` transport, which `UCX_UD_TIMEOUT` does not govern. The bound is about two periods of `UCX_KEEPALIVE_INTERVAL`, 20 seconds by default. [Needs verification: whether two missed keepalives set the bound. The fleet file sets no `UCX_` variable, so the drill could not change the interval.]
+
+Past the bound, the router holds the engine `blocked`, and `narwhal fleet status` reports that it needs a relaunch. Stop its container and run `narwhal deploy run --run <run>`. That command starts a new engine process and readmits it, as [On a fleet that `narwhal deploy` runs](03-Restart-Engines.md#on-a-fleet-that-narwhal-deploy-runs) describes.
+
+Kubernetes cannot freeze a container, and the admission policy refuses a privileged pod that could. Run this drill on SSH hosts.
 
 ### Restoring service after the drill
 
@@ -229,4 +235,6 @@ The freeze has a bound. On a vLLM fleet whose engines transfer KV over UCX on RD
 8. Match its result to the journal and the router's counters.
 9. Restore external admission.
 
-A later process replacement that changes an engine's process generation needs fresh measurements and another activation. For a later router replacement with an outstanding hold on the same fleet, follow [profile activation with resume](03-Restart-Engines.md#activating-replacement-profiles) and keep both journals and the state snapshots.
+A process replacement that changes an engine's process generation needs fresh measurements and another activation.
+
+If a hold is outstanding on the same fleet when you replace a router, follow [profile activation with resume](03-Restart-Engines.md#activating-replacement-profiles). Keep both journals and the state snapshots.

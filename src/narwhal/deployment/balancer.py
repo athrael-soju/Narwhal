@@ -24,11 +24,11 @@ def _serving_routes() -> tuple[tuple[str, str], ...]:
     return tuple((route["method"], route["path"]) for route in document["routes"])
 
 
-# The routes HAProxy forwards to the active router, on SSH hosts and in the chart: the
-# completion routes, what a client or an external load balancer reads about the fleet, and the
-# engine targets Prometheus reads. Every other route, such as /narwhal/state, /metrics or a
-# membership or lifecycle action, answers 404 there; the stages, the other router and
-# monitoring reach it at a router's own address.
+# The routes HAProxy forwards to the active router, on SSH hosts and in the chart. They are
+# the completion routes, the routes a client or an external load balancer reads about the
+# fleet, and the engine targets Prometheus reads. Every other route answers 404 there. That
+# includes /narwhal/state, /metrics and every membership or lifecycle action. The stages, the
+# other router and monitoring reach those routes at a router's own address.
 SERVING_ROUTES = _serving_routes()
 
 
@@ -37,8 +37,10 @@ def shipped() -> str:
 
 
 def route_rules() -> str:
-    """The frontend lines that refuse every request but those `SERVING_ROUTES` names, matched
-    by method and by the exact path, so no encoding or extra slash reaches another route."""
+    """Return the frontend lines that refuse every request except those `SERVING_ROUTES` names.
+
+    They match the method and the exact path, so no encoding or extra slash reaches another route.
+    """
     lines = []
     methods = sorted({method for method, _ in SERVING_ROUTES})
     for method in methods:
@@ -51,10 +53,9 @@ def route_rules() -> str:
 
 
 def render(text: str, bind: str, routers: tuple[str, str]) -> str:
-    """The configuration listening on `bind`, with router-a and router-b at `routers`, that
-    forwards only `SERVING_ROUTES`.
+    """Return the configuration that listens on `bind` and forwards only `SERVING_ROUTES`.
 
-    `bind` and each router are `host:port`.
+    It sends requests to router-a and router-b at `routers`. `bind` and each router are `host:port`.
     """
     for name, address in zip(("A", "B"), routers, strict=True):
         placeholder = f"ROUTER_{name}_ADDRESS:8000"

@@ -76,13 +76,13 @@ class TransferMeasurementTests(unittest.TestCase):
 
     def test_measure_returns_the_peer_to_its_role_on_every_path(self):
         cases = (
-            # Found in decode; the switch back to decode is refused once, then accepted.
+            # Found in decode. The switch back to decode is refused once, then accepted.
             ("decode", {"decode": 1}, "deferred releases pending", "decode"),
-            # Found in decode; the peer refuses every switch back to decode.
+            # Found in decode. The peer refuses every switch back to decode.
             ("decode", {"decode": 9}, "is left out of the decode role", "prefill"),
-            # Found in prefill; the switch to decode is refused, so the peer never left prefill.
+            # Found in prefill. The switch to decode is refused, so the peer never left prefill.
             ("prefill", {"decode": 1}, "refused the switch to decode", "prefill"),
-            # Found in prefill; the measurement fails and the peer is switched back to prefill.
+            # Found in prefill. The measurement fails and the peer is switched back to prefill.
             ("prefill", {}, "hold no sglang:kv_transfer_total_mb series", "prefill"),
         )
         for found, refusals, message, ends in cases:

@@ -19,9 +19,9 @@ from narwhal.dev import lifecycle, template
 MODULE = "tests.deployment.interruption_harness"
 ROOT = Path(__file__).resolve().parents[2]
 
-# Seconds the controller has to reach the stage under test. It starts three cold interpreters
-# first, the controller, the helper and its worker, which takes far longer than a second on a
-# loaded host; a controller that exits early fails at once.
+# Seconds the controller has to reach the stage under test. It starts three cold interpreters first:
+# the controller, the helper and its worker. That takes far longer than a second on a loaded host. A
+# controller that exits early fails at once.
 BARRIER_S = 60
 
 
@@ -87,7 +87,7 @@ class InterruptionTests(unittest.TestCase):
         }
 
     def stage_workers(self, root):
-        """The live processes that stage evidence records, the stage workers among them."""
+        """Return the live processes that stage evidence records, the stage workers among them."""
         processes = stages._processes()
         recorded = {}
         for path in root.glob("run-*/**/*.stage.json"):

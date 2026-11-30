@@ -31,7 +31,7 @@ def regular_file_digest(path: Path) -> str:
 
 
 def salt_file(path: Path, *, create: bool = True) -> bytes | None:
-    """The 32 random bytes in `path`, at mode 0600, made once when `create` allows.
+    """Return the 32 random bytes in `path`, creating the file at mode 0600 when `create` is set.
 
     Without `create`, a missing file returns None. A file of another size, owner or mode is
     refused.
@@ -72,7 +72,7 @@ def salt_file(path: Path, *, create: bool = True) -> bytes | None:
 
 
 def keyed_digest(secret: bytes, digest: str) -> str:
-    """The HMAC-SHA256 of `digest` under `secret`.
+    """Return the HMAC-SHA256 of `digest` under `secret`.
 
     A record keeps this in place of a digest that can cover a credential, so a guessed
     credential cannot be checked against the record without the salt.

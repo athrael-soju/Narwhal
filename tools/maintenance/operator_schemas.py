@@ -1,10 +1,9 @@
 """Write the Prometheus Operator schemas `make chart-check` checks the chart's monitors against.
 
 `python tools/maintenance/operator_schemas.py <directory>` downloads the CRDs of the pinned
-Prometheus Operator release, checks them against the SHA-256 pinned here, and writes each
-CRD version's schema as kubeconform reads it, to
-`<directory>/<group>/<kind>_<version>.json`. A download already in the directory is kept only
-while its SHA-256 equals the pinned one.
+Prometheus Operator release and checks them against the SHA-256 pinned here. It writes each
+CRD version's schema as kubeconform reads it, to `<directory>/<group>/<kind>_<version>.json`.
+A download already in the directory is kept only while its SHA-256 equals the pinned one.
 
 The schemas refuse a field the CRD does not name, as the API server prunes or refuses it.
 """
@@ -34,7 +33,7 @@ BUNDLE = f"prometheus-operator-{VERSION}-crds.yaml"
 
 
 class Loader(getattr(yaml, "CSafeLoader", yaml.SafeLoader)):  # type: ignore[misc]
-    """YAML 1.1 reads a bare `=`, an enum value of the CRDs, as its value tag; it is a string."""
+    """YAML 1.1 reads a bare `=`, an enum value of the CRDs, as its value tag. It is a string."""
 
 
 Loader.add_constructor("tag:yaml.org,2002:value", yaml.SafeLoader.construct_yaml_str)
@@ -45,8 +44,10 @@ def sha256(data: bytes) -> str:
 
 
 def strict(schema: Any) -> Any:
-    """`schema` with every object that lists its properties closed to others, except where the
-    CRD keeps unknown fields."""
+    """Return `schema` with every object that lists its properties closed to others.
+
+    The exception is where the CRD keeps unknown fields.
+    """
     if isinstance(schema, list):
         return [strict(item) for item in schema]
     if not isinstance(schema, dict):
@@ -62,8 +63,10 @@ def strict(schema: Any) -> Any:
 
 
 def schemas(documents: Iterable[Any]) -> dict[str, dict]:
-    """Each served version's schema of the CRDs among `documents`, by its path under the
-    schema directory."""
+    """Return each served version's schema of the CRDs among `documents`.
+
+    The keys are the schemas' paths under the schema directory.
+    """
     found = {}
     for document in documents:
         if not isinstance(document, dict) or document.get("kind") != "CustomResourceDefinition":
@@ -79,7 +82,7 @@ def schemas(documents: Iterable[Any]) -> dict[str, dict]:
 
 
 def bundle(directory: Path) -> bytes:
-    """The pinned CRDs, from the directory or downloaded."""
+    """Return the pinned CRDs, read from the directory or downloaded."""
     path = directory / BUNDLE
     if path.is_file() and not path.is_symlink():
         data = path.read_bytes()

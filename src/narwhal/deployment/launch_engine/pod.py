@@ -1,29 +1,17 @@
 """Run the steps of a Kubernetes engine pod with the Python of the unmodified engine image.
 
 The launch delivers this module to the pod in a ConfigMap, with checkpoint.py, verdict.py and
-the engine backend's probe reader as probe_reader.py, so all of them import only the standard
-library. Before it runs this module in isolated mode, the pod's bootstrap checks every delivered
-file against its SHA-256 in the launch's pod specification.
+the backend's probe reader (as probe_reader.py). All import only the standard library. The
+bootstrap checks each against its SHA-256, then runs this module in isolated mode. Each step
+takes its arguments after its name:
 
-Each step takes its arguments after its name:
+- `checkpoint <sidecar user>` gives the pod's directory to the sidecar's user and records the
+  tree digest of the model files the pod serves.
+- `runtime-check <seconds> <probe arguments>` runs the probe in that budget and records its verdict.
+- `serve <credential variables> <engine arguments>` judges the records again, then replaces
+  itself with the engine. It redacts each comma-separated credential variable from the output.
 
-- `checkpoint <sidecar user>` hands the pod's own directory, an emptyDir, to the attestation
-  sidecar's user, then hashes the model files the pod serves and records the tree digest. The
-  directory keeps its group, root, so the runtime check, which runs as root without
-  CAP_DAC_OVERRIDE, still writes its record there.
-- `runtime-check <seconds> <probe arguments>` runs the runtime probe within that budget, with
-  UCX_NET_DEVICES set to the HCA the device plugin allocated, and records its output with the
-  verdict on it that `narwhal-engine check` gives.
-- `serve <credential variables> <engine arguments>` judges the recorded probe output again,
-  and replaces itself with the engine once both records pass for this launch plan, this pod
-  and this HCA. Before it does, it opens a directory for its process in the engine volume,
-  named by the process ID and start ticks, records the backend's inspections there, and
-  copies the engine's output, with the value of each comma-separated credential variable
-  redacted, to the container's output and the directory's startup.log.
-  The attestation sidecar reads that directory.
-
-The records land in the pod's own directory, which the attestation sidecar serves to the
-engine-check Job, where `narwhal-engine check` reads them.
+The records go to the pod's own directory, which the sidecar serves to the engine-check Job.
 """
 
 from __future__ import annotations
@@ -67,11 +55,11 @@ NODE_NAME_ENV = "NARWHAL_NODE_NAME"
 
 
 class StepFailure(Exception):
-    """A pod step that cannot pass; the message names the cause."""
+    """A pod step that cannot pass. The message names the cause."""
 
 
 def local(path: Path) -> Path:
-    """Return where this process reads the pod path `path`; records keep the pod path."""
+    """Return where this process reads the pod path `path`. Records keep the pod path."""
     return ROOT / path.relative_to("/")
 
 
@@ -113,7 +101,7 @@ def record_header(plan_sha256: str) -> dict:
 
 
 def write_record(name: str, record: dict) -> None:
-    # A restarted pod sandbox runs its init containers again; the latest record replaces the
+    # A restarted pod sandbox runs its init containers again. The latest record replaces the
     # earlier one, and `narwhal-engine check` keeps each copy it reads.
     pending = local(STATE) / f".{name}.{os.getpid()}"
     pending.write_text(json.dumps(record, indent=2) + "\n")
@@ -121,8 +109,7 @@ def write_record(name: str, record: dict) -> None:
 
 
 def network_device(plan: dict) -> dict:
-    """Return the devices a ucx_tcp engine sends KV through: its node's network interface, as
-    the plan names it, and no HCA."""
+    """Return the network interface the plan names as the KV device of a ucx_tcp engine."""
     return {
         "verbs_device": None,
         "hca": None,
@@ -132,11 +119,11 @@ def network_device(plan: dict) -> dict:
 
 
 def transfer_device(plan: dict) -> dict:
-    """Return the HCA the RDMA device plugin allocated to this container, at the plan's port,
-    or for a ucx_tcp plan, which holds no HCA, its network interface.
+    """Return the HCA the RDMA device plugin allocated to this container, at the plan's port.
 
-    The fabric stages measured the HCA the plan names, so the container sends KV through no
-    other: the fleet's RDMA resource must hold that HCA alone on the node.
+    For a ucx_tcp plan, which holds no HCA, return its network interface. The container sends KV
+    through no HCA but the one the plan names, so the fleet's RDMA resource must hold that HCA
+    alone on the node.
     """
     if plan["kubernetes"]["hca"] is None:
         return network_device(plan)
@@ -195,8 +182,10 @@ def fail(message: str) -> int:
 
 
 def hand_over(user: int) -> None:
-    """Give the pod's own directory to the sidecar's user. The directory keeps its group,
-    root's as the kubelet makes it, and lets that group write."""
+    """Give the pod's own directory to the sidecar's user.
+
+    The directory keeps its group, root's as the kubelet makes it, and lets that group write.
+    """
     directory = local(STATE)
     os.chown(directory, user, -1)
     directory.chmod(0o775)
@@ -321,10 +310,9 @@ def process_name() -> str:
 
 
 def process_directory() -> Path:
-    """Open this process's directory in the engine volume, and remove earlier processes' ones.
+    """Open this process's directory in the engine volume and remove the earlier directories.
 
-    The engine's user writes the directory, and the sidecar, which runs as its own user, reads
-    it.
+    The engine's user writes the directory. The sidecar runs as its own user and reads it.
     """
     root = local(ENGINE)
     name = process_name()
@@ -421,14 +409,18 @@ emit(pending)
 
 
 def tee_command(path: Path, variables: Sequence[str]) -> list[str]:
-    """The copy's command. It names the credential variables and reads their values from the
-    environment it inherits, so its argument list holds no credential."""
+    """Return the copy's command, which reads credential values from the inherited environment.
+
+    The command names the credential variables, so its argument list holds no credential.
+    """
     return [sys.executable, "-I", "-B", "-c", TEE, str(path), *variables]
 
 
 def tee(path: Path, variables: Sequence[str]) -> None:
-    """Send this process's output, and the engine's once it replaces this process, both to
-    the container's output and to `path`, with each credential the container holds redacted."""
+    """Send the output of this process, then of the engine, to the container's output and `path`.
+
+    Each credential the container holds is redacted.
+    """
     reader, writer = os.pipe()
     subprocess.Popen(tee_command(path, variables), stdin=reader)
     os.close(reader)
@@ -450,8 +442,8 @@ def serve(variables: list[str], arguments: list[str]) -> int:
         return fail(str(error))
     if device != checked.get("transfer_device"):
         return fail("the allocated HCA differs from the HCA the runtime check recorded")
-    # The kubelet restarts this container without its init containers, so each start judges
-    # the recorded probe output again rather than trust the recorded verdict.
+    # The kubelet restarts this container without its init containers. Each start judges the
+    # recorded probe output again and does not trust the recorded verdict.
     try:
         judged = judge(plan, device, checked["stdout"])
     except ValueError as error:

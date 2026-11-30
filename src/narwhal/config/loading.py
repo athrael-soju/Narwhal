@@ -516,10 +516,10 @@ _SHARED_DEVICE_KEYS = {"group", "gpu_uuid", "device_allowance", "gpu_memory_util
 
 
 def read_engine_spec(raw: object, label: str = "engine", *, strict: bool = True) -> EngineSpec:
-    """Read one engine entry as the fleet file holds it; raise ValueError naming each problem.
+    """Read one engine entry as the fleet file holds it. Raise ValueError naming each problem.
 
-    With `strict` false, keys this release does not know are ignored, as a document a later
-    release wrote may carry them.
+    With `strict` false, the reader ignores keys that this release does not know. A document that
+    a later release wrote may carry them.
     """
     problems: list[str] = []
     spec = _read_engine(problems, label, raw, strict=strict)
@@ -670,7 +670,7 @@ def _contract_connector(engine_raw: dict[str, Any]) -> str:
 
 
 def _reject_constant(name: str) -> NoReturn:
-    # Fleet values must be finite; NaN passes every range comparison.
+    # Fleet values must be finite. NaN passes every range comparison.
     raise ValueError(f"non-finite JSON constant {name}")
 
 

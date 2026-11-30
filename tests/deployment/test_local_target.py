@@ -35,7 +35,7 @@ INSTALLED = "direct-ernie45-03b-v1.json"
 
 
 def run_cli(*argv):
-    """Run `narwhal` with JSON results; return the exit code and the result document."""
+    """Run `narwhal` with JSON results. Return the exit code and the result document."""
     with (
         contextlib.redirect_stdout(io.StringIO()) as output,
         contextlib.redirect_stderr(io.StringIO()) as errors,
@@ -226,7 +226,7 @@ class InitTests(LocalFleet):
         )
         assets = self.run_dir / "assets"
         self.assertEqual(calls, [("engine", "none", assets), ("model", assets)])
-        # The same init keeps the file; another value is refused, naming the field.
+        # The same init keeps the file. Another value is refused, naming the field.
         code, result = run_cli(
             "deploy",
             "init",
@@ -402,7 +402,7 @@ class LocalRunTests(LocalFleet):
         self.assertFalse(self.run_dir.exists())
 
     def foreign_config(self, document):
-        """A `config` directory as the SSH and Kubernetes pages have init write it."""
+        """Return a `config` directory as the SSH and Kubernetes pages have init write it."""
         config = self.folder / "config"
         config.mkdir()
         (config / target.FLEET_FILE).write_text(yaml.safe_dump(document))

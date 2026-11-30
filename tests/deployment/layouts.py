@@ -1,16 +1,16 @@
 """The reference layouts under `deploy/layouts`, one for each getting-started page.
 
-The SSH layout's `fleet.yaml` is the NarwhalFleet `narwhal deploy init` writes for two faked
-hosts, word for word: an example to read, since init writes each value from the operator's own
-hosts. init writes no engine topology, which `discover` derives; `engines` records the layout
-it derives from the faked machines.
+The SSH layout's `fleet.yaml` is the NarwhalFleet that `narwhal deploy init` writes for two faked
+hosts, word for word. It is an example to read, since init writes each value from the operator's own
+hosts. init writes no engine topology, because `discover` derives it. `engines` records the layout
+that `discover` derives from the faked machines.
 
-A Kubernetes fleet needs no init and no chart values: its page installs the narwhal chart with
-its defaults, and its `fleet.yaml` holds only the inputs the controller cannot default, derive
-or generate, each with an example value under a Set: comment.
+A Kubernetes fleet needs no init and no chart values. Its page installs the narwhal chart with its
+defaults. Its `fleet.yaml` holds only the inputs the controller cannot default, derive or generate,
+each with an example value under a Set: comment.
 
-`python -m tests.deployment.layouts` writes the layouts, and `test_reference_layouts` fails
-while a file differs from what init and this module write now.
+`python -m tests.deployment.layouts` writes the layouts. `test_reference_layouts` fails when a file
+differs from what init and this module write.
 """
 
 from __future__ import annotations
@@ -51,8 +51,11 @@ MODEL = "/srv/models/served-model"
 
 @dataclass(frozen=True)
 class Example:
-    """An input of a Kubernetes layout: its path under `spec`, or `metadata.namespace`, its
-    example value, and what the operator sets it to."""
+    """An input of a Kubernetes layout.
+
+    It holds the input's path under `spec` (or `metadata.namespace`), its example value and what the
+    operator sets it to.
+    """
 
     path: tuple[Any, ...]
     value: Any
@@ -61,8 +64,11 @@ class Example:
 
 @dataclass(frozen=True)
 class Layout:
-    """One getting-started layout: its page, the machines the faked discovery finds and each
-    engine's machine in the layout discover derives."""
+    """One getting-started layout.
+
+    It holds the layout's page, the machines the faked discovery finds and each engine's machine in
+    the layout discover derives.
+    """
 
     name: str
     page: str
@@ -111,8 +117,11 @@ def _config() -> dict[str, Any]:
 
 
 def _host(public: str, fabric: str) -> dict[str, Any]:
-    """What init's probe reports for a host with two GPUs, its default route on `public`, one
-    ACTIVE InfiniBand HCA port on an interface at `fabric`, and the model's config.json."""
+    """Return what init's probe reports for a host with two GPUs.
+
+    The host has its default route on `public`, one ACTIVE InfiniBand HCA port on an interface at
+    `fabric`, and the model's config.json.
+    """
     return {
         "hostname": "synthetic",
         "runtime": None,
@@ -179,7 +188,7 @@ KUBERNETES = tuple(layout for layout in LAYOUTS if layout.kubernetes)
 
 
 def release() -> deploy_init.Release:
-    """The release the SSH layout pins, with a tested engine image for each backend."""
+    """Return the release the SSH layout pins, with a tested engine image for each backend."""
     document = test_release_manifest.document(VERSION)
     tested = test_release_manifest.entry(ENGINE)
     document["engines"] = {"vllm": tested, "sglang": tested}
@@ -189,8 +198,10 @@ def release() -> deploy_init.Release:
 
 
 def initialize(layout: Layout) -> str:
-    """Run `narwhal deploy init` as the SSH page does, against the layout's faked hosts, in a
-    directory of its own, and return the fleet it wrote."""
+    """Run `narwhal deploy init` as the SSH page does and return the fleet it wrote.
+
+    It runs against the layout's faked hosts, in a directory of its own.
+    """
     if layout.kubernetes:
         raise ValueError(f"{layout.name} is a Kubernetes layout, which init does not write")
 
@@ -225,8 +236,7 @@ def initialize(layout: Layout) -> str:
 
 
 def engine_machines(layout: Layout) -> tuple[int, ...]:
-    """Each engine's machine in the layout discover derives from the faked machines, by the
-    machine's order in discovery."""
+    """Return each engine's machine in the layout discover derives, by order in discovery."""
     if layout.kubernetes:
         machines, _ = topology.node_machines(layout.nodes, ())
     else:
@@ -246,11 +256,12 @@ def header(layout: Layout) -> list[str]:
     if layout.kubernetes:
         paragraphs = [
             f"The reference layout for {layout.title}, which {layout.url} deploys.",
-            f"It holds the inputs a fleet needs for {layout.machines_text}, each under a Set: "
-            "comment with an example value. discover derives the engines from every Ready, "
-            "schedulable node that offers the GPU resource, the first discover pins the "
-            "checkpoint's tree digest, fleet-limits derives the SLO targets, and the controller "
-            "generates the router token and engine key Secrets, which the fleet owns.",
+            f"It holds the inputs a fleet needs for {layout.machines_text}. Each input has an "
+            "example value under a Set: comment.",
+            "discover derives the engines from every Ready, schedulable node that offers the GPU "
+            "resource. The first discover pins the checkpoint's tree digest. fleet-limits "
+            "derives the SLO targets. The controller generates the router token and engine key "
+            "Secrets, which the fleet owns.",
             "Copy it to narwhal-fleet.yaml, set each value to your cluster's, and check it with "
             "narwhal deploy plan --target kubernetes.",
             f"Every field: {deploy_init.FLEET_PAGE}",
@@ -267,8 +278,10 @@ def header(layout: Layout) -> list[str]:
 
 
 def kubernetes_text(layout: Layout) -> str:
-    """A Kubernetes layout's fleet.yaml: each input the controller cannot default, derive or
-    generate, with its example value."""
+    """Return a Kubernetes layout's fleet.yaml.
+
+    It holds each input the controller cannot default, derive or generate, with its example value.
+    """
     tree = deploy_init._Tree(("spec",))
     namespace = ""
     for example in layout.examples:
@@ -281,7 +294,7 @@ def kubernetes_text(layout: Layout) -> str:
 
 
 def fleet_text(layout: Layout) -> str:
-    """The layout's fleet.yaml as init and this module write it now."""
+    """Return the layout's fleet.yaml as init and this module write it."""
     if layout.kubernetes:
         return kubernetes_text(layout)
     machines = engine_machines(layout)
@@ -293,19 +306,21 @@ def fleet_text(layout: Layout) -> str:
 
 
 def texts(layout: Layout) -> dict[str, str]:
-    """Each file of the layout, by its name, as init and the page write it now."""
+    """Each file of the layout, by its name, as init and the page write it."""
     return {FLEET: fleet_text(layout)}
 
 
 def document(layout: Layout, name: str = FLEET) -> dict[str, Any]:
-    """A shipped file of the layout, parsed."""
+    """Return a shipped file of the layout, parsed."""
     loaded: dict[str, Any] = yaml.safe_load((DIRECTORY / layout.name / name).read_text())
     return loaded
 
 
 def replace(item: dict[str, Any], settings: Mapping[str, Any]) -> dict[str, Any]:
-    """`item` with the value at each dotted path of `settings` replaced, such as
-    `spec.ssh.hosts[0].destination` or `metadata.namespace`."""
+    """Return `item` with the value at each dotted path of `settings` replaced.
+
+    A path looks like `spec.ssh.hosts[0].destination` or `metadata.namespace`.
+    """
     found = json.loads(json.dumps(item))
     for dotted, value in settings.items():
         parts: list[Any] = []
@@ -322,7 +337,7 @@ def replace(item: dict[str, Any], settings: Mapping[str, Any]) -> dict[str, Any]
 
 
 def synthetic(layout: Layout) -> dict[str, Any]:
-    """The values of a Kubernetes layout for the tests' stub cluster."""
+    """Return the values of a Kubernetes layout for the tests' stub cluster."""
     from tests.deployment import kubernetes_cluster as stub
 
     values = {

@@ -177,8 +177,10 @@ def _child_stdout(diagnostics: _RedactedStream) -> Iterator[None]:
 
 
 def redact_secrets(text: str, extra: Iterable[str] = ()) -> str:
-    """`text` with every credential this process holds, and each value of `extra`, replaced
-    by `[REDACTED]`, as command results redact them."""
+    """Return `text` with every credential this process holds, and each value of `extra`, redacted.
+
+    Each is replaced by `[REDACTED]`, as command results redact them.
+    """
     return _redactor(extra)(text)
 
 
@@ -216,7 +218,7 @@ def _redactor(extra: Iterable[str] = ()) -> Callable[[str], str]:
 
 
 def output_arguments(argv: list[str]) -> tuple[list[str], bool]:
-    """Strip `--format` from `argv`; return the rest and whether JSON was requested."""
+    """Strip `--format` from `argv`. Return the rest and whether JSON was requested."""
     stripped: list[str] = []
     requested = False
     index = 0

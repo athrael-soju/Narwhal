@@ -34,7 +34,7 @@ REBOOT = "1x40 0x20 1x20"
 
 
 def deployment_panel(title: str, ref: str = "A") -> str:
-    """The `ref` query of the Deployment row panel `title`, as the served dashboard runs it."""
+    """Return the `ref` query of the Deployment row panel `title`, as the dashboard runs it."""
     served = artifacts.narwhal_dashboard(SHIPPED)
     [panel] = [
         element["spec"]
@@ -184,8 +184,8 @@ class DeploymentRowTests(unittest.TestCase):
         self.run_promtool(inputs, tests)
 
     def test_a_router_left_with_an_older_status_does_not_show(self):
-        # The last run's upload reached router a only; router b still exports the run before,
-        # which stopped at another stage.
+        # The last run's upload reached router a only. Router b still exports the run before, which
+        # stopped at another stage.
         inputs = []
         for router, updated, stage in (
             ("a:8000", "200x40", "monitoring"),
@@ -293,8 +293,8 @@ class DeploymentRowTests(unittest.TestCase):
         self.run_promtool(inputs, tests)
 
     def test_a_lost_engine_node_pages_once_a_router_reports_it(self):
-        # The controller's status says gpu-b went NotReady at 150 s and came back at 750 s.
-        # Router a has it at once; router b mounts the status late and still says Ready.
+        # The controller's status says gpu-b went NotReady at 150 s and came back at 750 s. Router a
+        # has it at once. Router b mounts the status late and still says Ready.
         name = "narwhal_deployment_engine_node_ready"
         inputs = []
         for router, values in (("a:8000", "1x10 0x40 1x20"), ("b:8000", "1x70")):
@@ -315,10 +315,9 @@ class DeploymentRowTests(unittest.TestCase):
         self.run_promtool(inputs, tests)
 
     def test_router_down_fires_while_the_standby_host_reboots_after_the_primary_stopped(self):
-        # Prometheus runs on the primary router's host, which stays up: the primary router has
-        # stopped, and the standby's host reboots, so no router of the pair is active. The
-        # router targets come from a file, so Prometheus keeps scraping the standby through
-        # its reboot.
+        # Prometheus runs on the primary router's host, which stays up. The primary router has
+        # stopped and the standby's host reboots, so no router of the pair is active. The router
+        # targets come from a file, so Prometheus keeps scraping the standby through its reboot.
         primary = {"job": "narwhal-router", "instance": "a:8000", "fleet": "fleet-a"}
         standby = {"job": "narwhal-router", "instance": "b:8000", "fleet": "fleet-a"}
         inputs = []

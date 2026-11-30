@@ -342,7 +342,7 @@ class NativeEngineOwnershipTests(unittest.TestCase):
 
 
 def own_gpu_run(folder: Path, number: int, gpu: str, **changes) -> Path:
-    """A checked-looking native launch directory whose engine runs on `gpu` alone."""
+    """Return a checked-looking native launch directory whose engine runs on `gpu` alone."""
     run = folder / f"engine-{number}"
     run.mkdir()
     (run / "engine.env").write_text(f"CUDA_VISIBLE_DEVICES={gpu}\nVLLM_API_KEY=\n")
@@ -435,7 +435,7 @@ class OwnGpuStartTests(unittest.TestCase):
 
     def test_each_engine_reads_and_records_its_own_gpu(self):
         runs = [own_gpu_run(self.folder, n, f"GPU-{n}") for n in (1, 2)]
-        # The second engine grows its GPU past its fraction; no allowance bounds it.
+        # The second engine grows its GPU past its fraction. No allowance bounds it.
         memory, popen = self.start(runs, {"GPU-1": [1000, 7000], "GPU-2": [0, 20000]})
         self.assertEqual(
             [call.args[0] for call in memory.call_args_list], ["GPU-1", "GPU-1", "GPU-2", "GPU-2"]

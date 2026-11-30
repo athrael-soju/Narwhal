@@ -69,8 +69,10 @@ class FleetCase(unittest.IsolatedAsyncioTestCase):
 
 class StandbyRoleTests(FleetCase):
     async def test_a_standby_reports_standby_again_once_shadowing_resumes(self):
-        """A takeover attempt that found no fresh handoff fences the standby until the
-        primary answers again, and no longer."""
+        """A takeover attempt without a fresh handoff fences the standby until the primary answers.
+
+        The fence lasts no longer than that.
+        """
         owner = FileLease(self.root / "lease.json", "primary", 30)
         self.assertTrue(owner.claim())
         self.addCleanup(owner.release)
@@ -129,8 +131,10 @@ class StandbyRoleTests(FleetCase):
 
 
 class IncompatibleReleaseTests(FleetCase):
-    """A standby behind a primary of another handoff version says so once, keeps shadowing,
-    and on a lease file never serves."""
+    """A standby behind a primary of another handoff version says so once and keeps shadowing.
+
+    On a lease file it never serves.
+    """
 
     async def asyncSetUp(self):
         await super().asyncSetUp()
@@ -242,8 +246,10 @@ class IncompatibleReleaseTests(FleetCase):
 
 
 class SignedHandoffTests(FleetCase):
-    """A standby shadows only a handoff the primary signed under the pair's control token, at
-    or after the newest one it accepted and within the handoff age."""
+    """A standby shadows only a handoff the primary signed under the pair's control token.
+
+    The handoff is at or after the newest one it accepted and within the handoff age.
+    """
 
     async def asyncSetUp(self):
         await super().asyncSetUp()
@@ -263,9 +269,10 @@ class SignedHandoffTests(FleetCase):
         return {**state.snapshot(self.primary), "at": time.time() - age_s}
 
     async def shadow(self, answers):
-        """Serve each of `answers` to one handoff read in turn, the last one from then on;
-        return whether the standby vouched for the primary after each, and the handoff it
-        saved."""
+        """Serve each of `answers` to one handoff read in turn, the last one from then on.
+
+        Return whether the standby vouched for the primary after each, and the handoff it saved.
+        """
         reads, seen = [], []
 
         def transport(request):

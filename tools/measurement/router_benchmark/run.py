@@ -88,7 +88,7 @@ class Run:
         self.ramp_s = args.output_tokens * args.token_interval
 
     async def execute(self) -> int:
-        """Run the sweep and write the report; return 1 when a client failed."""
+        """Run the sweep and write the report. Return 1 when a client failed."""
         args, out = self.args, self.out
         out.mkdir(mode=0o700, parents=True)
         probe = subprocess.run(
@@ -288,7 +288,7 @@ class Run:
         *,
         sampled: bool,
     ) -> dict:
-        """Offer `rate` for `duration` from the clients; sample the router when `sampled`."""
+        """Offer `rate` for `duration` from the clients. Sample the router when `sampled`."""
         args = self.args
         directory.mkdir(mode=0o700, parents=True)
         requests = round(rate * duration)

@@ -1,8 +1,8 @@
 """Evaluate the engine table, the role history and the Router stat over several router instances.
 
-A router whose origin changed leaves its last samples in Prometheus for the lookback window,
-and a router pair scraped directly reports two instances. The panels follow the router that
-is scraped now and ready, and list the engines it lists.
+A router whose origin changed leaves its last samples in Prometheus for the lookback window. A
+router pair scraped directly reports two instances. The panels follow the router that is scraped now
+and ready, and list the engines it lists.
 """
 
 import json
@@ -44,8 +44,10 @@ def panel_query(panel: str, ref: str) -> str:
 
 
 def at_step(expr: str, second: int) -> str:
-    """Return `expr`, a range query of the panel, as its value at `second` of a range that ends
-    at END. Evaluate it at END, so the range's later samples exist when it reads them."""
+    """Return the value of the panel's range query `expr` at `second` of a range ending at END.
+
+    Evaluate it at END, so the range's later samples exist when it reads them.
+    """
     return f"last_over_time(({expr})[1s:1s] offset {END - second}s)"
 
 
@@ -55,7 +57,7 @@ def scrapes(start: float, stop: float = LENGTH) -> list[float]:
 
 
 def router(instance: str, start: float, stop: float, roles: dict[str, str], ready: str = "1"):
-    """The series of one router scraped from `start` until `stop`, listing `roles`."""
+    """Return the series of one router scraped from `start` until `stop`, listing `roles`."""
     times = scrapes(start, stop)
     labels = f'job="narwhal-router",instance="{instance}"'
     out = {
@@ -78,8 +80,8 @@ def engines(*iids: str) -> dict[str, Samples]:
     }
 
 
-# The router moved from r0 to r1 at 40 s; r0's samples stay within the lookback window.
-# n4 left before the move, and its engine target still reads up.
+# The router moved from r0 to r1 at 40 s. r0's samples stay within the lookback window. n4 left
+# before the move, and its engine target still reads up.
 MOVED = {
     **router("r0:8000", 0, 40, {"n1": "prefill", "n2": "decode", "n4": "decode"}),
     **router("r1:8000", 42, LENGTH, {"n1": "prefill", "n2": "decode", "n3": "decode"}),
@@ -270,7 +272,7 @@ class RouterInstanceQueryTests(unittest.TestCase):
         )
 
     def test_an_engine_that_left_has_no_row_while_its_target_still_reads_up(self):
-        # n5 left; Prometheus still scrapes its target until discovery drops it.
+        # n5 left. Prometheus scrapes its target until discovery drops it.
         fleet = {**router("r1:8000", 0, LENGTH, {"n1": "prefill"}), **engines("n1", "n5")}
         self.check(
             fleet,
@@ -365,9 +367,9 @@ class RouterInstanceQueryTests(unittest.TestCase):
         mark = '{__name__="narwhal_membership_generation",instance="r2:8000",job="narwhal-router"}'
         self.marks("Membership changes", fleet, 15, {90: {mark: 4}})
         self.marks("Membership changes", fleet, 60, {120: {mark: 4}})
-        # The takeover changes the standby's generation from 0 to 3 at 60 s; only the ready
-        # condition at the previous step, which holds for the former holder alone, keeps it
-        # unmarked.
+        # The takeover changes the standby's generation from 0 to 3 at 60 s. Only the ready
+        # condition at the previous step keeps it unmarked, and that condition holds for the former
+        # holder alone.
         change, ready, _ = marker_query("Membership changes", 15).split(" and on(job, instance) ")
         held = '{__name__="narwhal_router_ready",instance="r1:8000",job="narwhal-router"}'
         self.check(fleet, [(change, 60, {mark: 3}), (ready, 60, {held: 1})])
@@ -383,8 +385,10 @@ class RouterInstanceQueryTests(unittest.TestCase):
         self.marks("Narwhal pages", fleet, 60, {120: {mark: 1}})
 
     def drained(self) -> dict[str, Samples]:
-        """n1 drains from 40 s and is readmitted at 90 s; n2 recovers from an ejection at
-        100 s. The standby r2 mirrors the drain but is not ready, so it marks nothing."""
+        """n1 drains from 40 s and is readmitted at 90 s, and n2 recovers from an ejection at 100 s.
+
+        The standby r2 mirrors the drain but is not ready, so it marks nothing.
+        """
         fleet: dict[str, Samples] = {}
         for instance, ready in (("r1:8000", "1"), ("r2:8000", "0")):
             labels = f'job="narwhal-router",instance="{instance}"'

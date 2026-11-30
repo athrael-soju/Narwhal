@@ -297,8 +297,8 @@ else:
 class CreationClock:
     """The stage clock, held at zero until the fake daemon holds the stalled container.
 
-    The stage budget then times out a client that stalled after creating its container,
-    however long the fake `docker` takes to start on a loaded machine.
+    The stage budget then times out a client that stalled after it created its container.
+    The time the fake `docker` takes to start on a loaded machine does not matter.
     """
 
     def __init__(self, state: Path):
@@ -340,7 +340,7 @@ class DockerStageTests(unittest.TestCase):
             {
                 "PATH": str(self.root) + os.pathsep + os.environ["PATH"],
                 "FAKE_DOCKER_STATE": str(state),
-                # Long enough for every fake `docker` call on a loaded machine; a reconciliation
+                # Long enough for every fake `docker` call on a loaded machine. A reconciliation
                 # that completes ends as soon as it does.
                 "NARWHAL_DOCKER_RECONCILE_SECONDS": "60",
                 **extra,
@@ -448,7 +448,7 @@ stages.run([sys.executable, "-c", helper], stage="orphan", log=folder / "orphan.
             worker = int((folder / "worker").read_text())
 
             def stop():
-                # The worker leads its own session; stop what is left of it by its ID.
+                # The worker leads its own session. Stop what is left of it by its ID.
                 with contextlib.suppress(ProcessLookupError):
                     os.killpg(worker, signal.SIGKILL)
 

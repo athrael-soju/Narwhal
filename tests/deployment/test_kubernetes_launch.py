@@ -446,9 +446,9 @@ class KubernetesLaunchTests(unittest.TestCase):
     def test_the_runtime_and_engine_containers_run_as_root_and_keep_only_ipc_lock(self):
         run, plan = self.prepared()
         engine = self.pod(run)
-        # Root, whatever the engine image's USER says: an image that ran as the sidecar's user
-        # would reach its token and evidence through the shared process namespace, and one in
-        # the controller's group would read what the sidecar shares.
+        # Root, whatever the engine image's USER says. An image that ran as the sidecar's user would
+        # reach its token and evidence through the shared process namespace. An image in the
+        # controller's group would read what the sidecar shares.
         locked = {
             "runAsUser": 0,
             "runAsGroup": 0,

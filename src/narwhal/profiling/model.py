@@ -182,8 +182,10 @@ def _check(raw: Mapping[str, Any], label: str) -> None:
 
 @dataclass(frozen=True)
 class Profile:
-    """Per-engine latency fits: quadratic prefill time by input length and
-    linear decode interval by resident KV tokens and active requests.
+    """Per-engine latency fits.
+
+    Prefill time is quadratic in input length. The decode interval is linear in resident KV
+    tokens and active requests.
     """
 
     iid: str
@@ -395,9 +397,10 @@ def nominal_profile(
     kv_capacity_tokens: int,
     max_requests: int,
 ) -> Profile:
-    """Return a profile stated from four engine figures: prefill time grows by
-    `prefill_token_s` per prompt token and the decode interval stays `token_interval_s`
-    up to `max_requests` sequences and `kv_capacity_tokens` resident tokens.
+    """Return a profile stated from four engine figures.
+
+    Prefill time grows by `prefill_token_s` per prompt token. The decode interval stays
+    `token_interval_s` up to `max_requests` sequences and `kv_capacity_tokens` resident tokens.
     """
     # A zero figure prices the engine as free or as having no decode capacity.
     for name, value in (

@@ -127,12 +127,12 @@ def takeover(
     standby_ejected: int = 0,
     count_attempts: bool = False,
 ) -> list[Router]:
-    """A SIGTERM takeover at 600 s: router a drains, stops and restarts as a standby.
+    """Return a SIGTERM takeover at 600 s: router a drains, stops and restarts as a standby.
 
     The shipped HAProxy configuration sends a standby no requests. As a safety net for a load
     balancer that does, the restarted standby refuses 5 attempts in its first 10 s, and router b
     serves each retry. With `count_attempts`, the standby counts its refusals as offered and
-    rejected requests, as routers did before they counted them apart.
+    rejected requests.
     """
     a = [
         Phase(0, 600, "active", ready=1, epoch=7, served=10, restart=(HISTORY, HISTORY)),
@@ -161,10 +161,11 @@ def takeover(
 
 
 def wave_hold() -> list[Router]:
-    """A whole-wave hold on the active router from 300 s to 400 s, then in-flight limit refusals.
+    """Return a whole-wave hold on the active router from 300 s to 400 s.
 
-    During the hold the active router refuses 2 requests a second as not ready. From 400 s it
-    serves again and rejects 0.4 requests a second at its in-flight limit.
+    In-flight limit refusals follow the hold. During the hold the active router refuses 2 requests a
+    second as not ready. From 400 s it serves again and rejects 0.4 requests a second at its in-
+    flight limit.
     """
     a = [
         Phase(0, 300, "active", ready=1, epoch=7, served=10, restart=(HISTORY, HISTORY)),
@@ -243,7 +244,7 @@ def samples_test(expr: str, at: int, expected: dict[str, float]) -> list[str]:
 
 
 def panel_query(panel: str, ref: str, window: str = "1m") -> str:
-    """The panel query as Grafana runs it over every router, with `window` for its ranges."""
+    """Return the panel query as Grafana runs it over every router, with `window` for its ranges."""
     element = artifacts.render_dashboard(SHIPPED)["spec"]["elements"][panel]["spec"]
     expr = next(
         query["spec"]["query"]["spec"]["expr"]
@@ -259,7 +260,7 @@ def panel_query(panel: str, ref: str, window: str = "1m") -> str:
 
 
 def marker_query(layer: str, step: int) -> str:
-    """The annotation layer's query as Grafana runs it at `step` seconds."""
+    """Return the annotation layer's query as Grafana runs it at `step` seconds."""
     annotations = artifacts.render_dashboard(SHIPPED)["spec"]["annotations"]
     spec = next(item["spec"] for item in annotations if item["spec"]["name"] == layer)
     return spec["query"]["spec"]["expr"].replace("$router", ".*").replace("$__interval", f"{step}s")
@@ -342,7 +343,7 @@ class CounterContinuityTests(PromtoolCase):
         self.run_promtool(takeover(count_attempts=True), tests)
 
     def test_adopted_totals_in_the_counters_would_spike_the_pair_rate(self):
-        """The counter jump a takeover made before metrics version 3, read by the same query."""
+        """The counter jump a takeover makes below metrics version 3, read by the same query."""
         tests = ["    promql_expr_test:"]
         tests += expr_test(within(self.OFFERED, 1000, 1e9), 630, 1)
         tests += expr_test(within(self.TOTAL, 100_000, 1e9), LENGTH - 5, 1)
@@ -598,7 +599,7 @@ class RouterAlertTests(PromtoolCase):
         self.run_promtool(routers, tests)
 
     def test_share_alerts_divide_the_pair_s_outcomes_by_the_pair_s_requests(self):
-        """Router b's own share is 100%; the pair's is 0.5%, below the 1% threshold."""
+        """Router b's own share is 100%. The pair's is 0.5%, below the 1% threshold."""
         routers = [
             Router(A, [Phase(0, LENGTH, "active", ready=1, epoch=7, served=200)]),
             Router(B, [Phase(0, LENGTH, "fenced", refused=1, expired=1)]),
@@ -623,7 +624,7 @@ class RouterAlertTests(PromtoolCase):
                 B,
                 [
                     Phase(0, 600, "standby"),
-                    # The lease TTL runs out 30 s after the kill; until then every request fails.
+                    # The lease TTL runs out 30 s after the kill. Until then every request fails.
                     Phase(600, 630, "standby", refused=10),
                     Phase(630, LENGTH, "active", ready=1, epoch=8, served=10),
                 ],

@@ -3,8 +3,9 @@
 `python tools/maintenance/chart_tools.py <directory>` downloads each tool's release archive for
 this machine, checks it against the SHA-256 pinned here, and writes the binary into the
 directory. A binary already there is kept only while its own SHA-256 equals the pinned one.
-With `--e2e` it also installs the kind, kubectl and istioctl that `make chart-e2e` runs, and
-with `--release` the cosign and syft that `make release-dry-run` and the release workflow run.
+With `--e2e` it also installs the kind, kubectl and istioctl that `make chart-e2e` runs. With
+`--release` it also installs the cosign and syft that `make release-dry-run` and the release
+workflow run.
 """
 
 from __future__ import annotations

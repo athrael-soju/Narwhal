@@ -28,8 +28,8 @@ def main(argv: list[str] | None = None) -> int:
     return results.invoke("narwhal-engine", argv, _main, operation="engine")
 
 
-# Optional actions: each one's description, the launch backends it runs on, and the
-# launcher capability it requires.
+# Optional actions. Each entry holds the action's description, the launch backends it runs
+# on, and the launcher capability it requires.
 CAPTURE_ACTIONS: dict[str, tuple[str, str, type]] = {
     "measure-cache": (
         "Run a temporary sizing container from a checked, unused plan; write "
@@ -123,7 +123,7 @@ def _main(argv: list[str]) -> int:
         "--pod-evidence",
         type=Path,
         help="directory with the engine pod's checkpoint.json and runtime-check.json; "
-        "required for a Kubernetes plan and refused for the others",
+        "required for a Kubernetes plan. Refused for other plans",
     )
     for command in ("check", "model-dimensions", "start", *capture_actions):
         public[command].add_argument(
@@ -138,7 +138,7 @@ def _main(argv: list[str]) -> int:
         "--replace-unrecorded",
         action="store_true",
         help="first remove the container that an interrupted start of this launch directory "
-        "left and set its start records aside; refused once a later stage used the engine. "
+        "left, and set its start records aside. Refused once a later stage used the engine. "
         "Pass it only when no deployment run recorded that container",
     )
     shared = public["start-shared"]
@@ -147,8 +147,8 @@ def _main(argv: list[str]) -> int:
         type=Path,
         action="append",
         required=True,
-        help="checked launch directory; repeat for two to eight engines on the same GPU; "
-        "sum of per-engine memory fractions must be <= device_allowance",
+        help="checked launch directory. Repeat for two to eight engines on the same GPU. The sum "
+        "of the per-engine memory fractions must not exceed device_allowance",
     )
     shared.add_argument(
         "--ready-seconds",
@@ -168,7 +168,7 @@ def _main(argv: list[str]) -> int:
         type=Path,
         action="append",
         required=True,
-        help="checked native launch directory; repeat for one to eight engines, each on its "
+        help="checked native launch directory. Repeat for one to eight engines, each on its "
         "own GPU",
     )
     own.add_argument(

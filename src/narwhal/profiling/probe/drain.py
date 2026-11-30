@@ -14,7 +14,7 @@ from ...contracts import LIFECYCLE, MEMBERSHIP, validate_document
 
 
 async def _endpoints(url: str, timeout_s: float) -> set[tuple[str, int]]:
-    """The addresses and port that `url` reaches, plus its host and port.
+    """Return the addresses and port that `url` reaches, plus its host and port.
 
     Two spellings of one host, such as `localhost` and `127.0.0.1`, share an address. A host
     that does not resolve within `timeout_s` keeps its name and port only.

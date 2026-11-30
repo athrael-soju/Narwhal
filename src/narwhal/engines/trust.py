@@ -6,17 +6,18 @@ from collections.abc import Iterable
 
 
 def endpoint(url: str) -> str:
-    """The key an engine base URL is trusted under."""
+    """Return the key under which an engine base URL is trusted."""
     return url.rstrip("/")
 
 
 class EngineTrust:
     """The engine base URLs the router sends its engine credential to.
 
-    On a fleet with an engine contract, an endpoint is trusted once its attestation verifies,
-    for the process start it attested, and only until the router sees that process end or
-    another start in its place. A fleet without a contract has no attestation to verify, and
-    trusts the engines its configuration names for as long as they are members.
+    On a fleet with an engine contract, the router trusts an endpoint once its attestation
+    verifies, for the process start that it attested. The trust ends when the router sees that
+    process end, or sees another start in its place. A fleet without a contract has no
+    attestation to verify. The router trusts the engines that its configuration names for as
+    long as they are members.
     """
 
     def __init__(self, *, attested: bool, configured: Iterable[str] = ()) -> None:
@@ -26,8 +27,10 @@ class EngineTrust:
             self.configure(url)
 
     def configure(self, url: str) -> None:
-        """Trust a member that the fleet's configuration or saved membership names, when the
-        fleet has no contract to attest it against."""
+        """Trust a member that the fleet's configuration or saved membership names.
+
+        Use it when the fleet has no contract to attest the member against.
+        """
         if not self.attested:
             self._starts[endpoint(url)] = None
 
@@ -35,7 +38,7 @@ class EngineTrust:
         return endpoint(url) in self._starts
 
     def start(self, url: str) -> float | None:
-        """The process start the endpoint's trust was granted for, or None."""
+        """Return the process start the endpoint's trust was granted for, or None."""
         return self._starts.get(endpoint(url))
 
     def grant(self, url: str, process_start: float) -> None:
@@ -48,7 +51,10 @@ class EngineTrust:
             self._starts.pop(endpoint(url), None)
 
     def observe(self, url: str, process_start: float) -> bool:
-        """Revoke the endpoint's trust when it now runs another process; return whether it holds."""
+        """Revoke the trust of the endpoint when it runs another process.
+
+        Return whether the trust holds.
+        """
         key = endpoint(url)
         if self.attested and key in self._starts and self._starts[key] != process_start:
             del self._starts[key]

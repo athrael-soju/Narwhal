@@ -42,11 +42,20 @@ Run the profiling, preflight and serving commands by hand in the [router-role sh
 
 ## Engine launch records
 
-Discovery writes the launch records to `engine-launch.local.json` in its configuration directory: `config/` of the `discover` attempt under `narwhal deploy run`, or the `--config` directory, `config` by default, when `discover` runs alone. It writes one launch record per `engine-<n>` role from the detected GPUs and their device paths, the image's package versions, the model configuration, and the [launch policy](../deploy/01-Discover.md#confirming-the-launch-policy) in the fleet's `spec.engines.launch` entries. It writes `engine-launch.sources.json` beside the file, mapping each role to its inspection file and policy source.
+Discovery writes the launch records to `engine-launch.local.json` in its configuration directory. Under `narwhal deploy run`, that is `config/` of the `discover` attempt. When `discover` runs alone, it is the `--config` directory, `config` by default.
+
+The file holds one launch record per `engine-<n>` role. Discovery builds each record from these sources:
+
+- the detected GPUs and their device paths
+- the image's package versions
+- the model configuration
+- the [launch policy](../deploy/01-Discover.md#confirming-the-launch-policy) in the fleet's `spec.engines.launch` entries
+
+Discovery also writes `engine-launch.sources.json` beside the file. That file maps each role to its inspection file and policy source.
 
 The [launch-record example](https://github.com/athrael-soju/Narwhal/blob/main/config/engine-launch.example.json) shows a complete record.
 
-To change GPU allocation or runtime policy, change the `spec.engines.launch` entry and run `narwhal deploy run` again: a changed entry reruns `discover` and every stage after it. When you run `discover` alone, move the previous generated files aside first, then rerun it with a new `--out` directory.
+To change GPU allocation or runtime policy, change the `spec.engines.launch` entry and run `narwhal deploy run` again. A changed entry reruns `discover` and every stage after it. When you run `discover` alone, move the previous generated files aside, then rerun it with a new `--out` directory.
 
 ### Allocation and transport fields
 
@@ -61,15 +70,17 @@ Each launch record holds these allocation and transport fields:
 | `accelerator_devices`  | Host device paths mapped into the container. On ROCm they include `/dev/kfd` and the DRI render device of each allocated GPU.                                                                      |
 | `network_mode`         | `host`.                                                                                                                                                                                            |
 | `transfer.transport`   | `ucx_tcp` or `ucx_rdma`.                                                                                                                                                                           |
-| `transfer.net_devices` | Ethernet interface names for `ucx_tcp`, or `HCA:port` names for `ucx_rdma`. A Kubernetes plan takes one `HCA:port` and keeps only its port; the engine pod uses the HCA it is allocated. |
+| `transfer.net_devices` | Ethernet interface names for `ucx_tcp`, or `HCA:port` names for `ucx_rdma`. A Kubernetes plan takes one `HCA:port` and keeps only its port. The engine pod uses the HCA that the RDMA device plugin allocates to it. |
 | `transfer.devices`     | Transport device paths mapped into the container, required for `ucx_rdma`.                                                                                                                         |
 | `transfer.gpu_tls`     | UCX GPU transport. For `ucx_tcp`, `cuda`, the default, or `cuda_copy` on CUDA, and `rocm` on ROCm. For `ucx_rdma`, `cuda_copy` on CUDA and `rocm_copy` on ROCm. |
 | `shared_device`        | Optional allocation that shares one GPU with other engines, with the fields of the fleet's [`shared_device`](01-Fleet-Schema.md#shared-device-allocation). It requires one CUDA GPU and TP size 1. |
-| `sources`              | Allocation, device, transfer and runtime definitions that produced the record. Discovery names the inspection file by its output folder and file name, such as `discovery/engine-1.json` in a `discover` attempt, so an unchanged fleet gets the same record in every run. `engine-launch.sources.json` gives the full path. |
+| `sources`              | Allocation, device, transfer and runtime definitions that produced the record. Discovery names the inspection file by its output folder and file name, such as `discovery/engine-1.json` in a `discover` attempt. An unchanged fleet therefore gets the same record in every run. `engine-launch.sources.json` gives the full path. |
 
 The `roles` stage adds the record's `environment`, which sets the visible GPUs and `UCX_NET_DEVICES`, and copies each engine's record into the host's deployment directory as `config/engine-launch.engine-<n>.json`.
 
-On a host with several engines whose `transfer.gpu_tls` is `cuda`, `images` lists each dedicated-GPU engine's own `gpu_ids` first in `CUDA_VISIBLE_DEVICES`, followed by the GPUs of the host's other such engines. The engine still runs on its `gpu_ids`; the extra GPUs let UCX move KV between colocated engines over CUDA IPC. A `shared_device` engine sees only its own GPU and is left out of the other engines' lists. An engine with `cuda_copy` sees only its own GPUs. Under the container backend, an engine with `cuda` that can see another engine's GPUs, or that sets `shared_device`, runs in the host PID namespace, because UCX CUDA IPC reaches a peer only from the same PID namespace.
+Take a host with several engines whose `transfer.gpu_tls` is `cuda`. For each dedicated-GPU engine, `images` lists the engine's own `gpu_ids` first in `CUDA_VISIBLE_DEVICES`. The GPUs of the host's other such engines follow. The engine runs on its own `gpu_ids`. The extra GPUs let UCX move KV between colocated engines over CUDA IPC.
+
+A `shared_device` engine sees only its own GPU, and the other engines' lists leave it out. An engine with `cuda_copy` sees only its own GPUs. Under the container backend, an engine runs in the host PID namespace when it has `cuda` and either sees another engine's GPUs or sets `shared_device`. UCX CUDA IPC reaches a peer only from the same PID namespace.
 
 With `ucx_rdma`, the launcher sets `UCX_SHM_DEVICES=none` and the GPU transport is `cuda_copy` or `rocm_copy`, which leaves GPU IPC out of `UCX_TLS`. Engines on one host then send KV to each other over their HCAs.
 
@@ -96,7 +107,7 @@ These `runtime` fields apply to every backend:
 | `environment`       | Image-local `LD_LIBRARY_PATH`, `PYTHONPATH`, and variables with one of the backend's prefixes.                |
 | `extra_args`        | Engine options from the backend's allowlist.                                                                  |
 
-Variable names in `environment` must be uppercase, and values must fit on one line. The launcher sets the model path, served model name, bind address, HTTP port, TP size, KV transfer settings, GPU visibility, advertised addresses and ports, `UCX_TLS`, `UCX_SHM_DEVICES` for `ucx_rdma`, `UCX_TCP_PORT_RANGE` and the engine credential. [Engine environment](../cli/Engine.md#engine-environment) lists the variables it writes.
+Variable names in `environment` must be uppercase, and values must fit on one line. The launcher sets the model path, served model name, bind address, HTTP port, TP size and KV transfer settings. It also sets GPU visibility, advertised addresses and ports, `UCX_TLS`, `UCX_SHM_DEVICES` for `ucx_rdma`, `UCX_TCP_PORT_RANGE` and the engine credential. [Engine environment](../cli/Engine.md#engine-environment) lists the variables it writes.
 
 When the model's `config.json` or `tokenizer_config.json` contains an `auto_map`, discovery adds `--trust-remote-code` to the engine arguments, or `--trust_remote_code` on TensorRT-LLM.
 
@@ -117,7 +128,9 @@ If you leave a field unset and the table gives no default, the engine uses its o
 
 `extra_args` rejects every flag in this table and `--kv-events-config`.
 
-Set the share of GPU memory the engine uses in `extra_args`, with `--gpu-memory-utilization` on vLLM or `--mem-fraction-static` on SGLang. With `shared_device`, set it once, to `shared_device.gpu_memory_utilization`. On TensorRT-LLM, the KV cache gets `--free_gpu_memory_fraction` of the GPU memory left after the model loads, `0.9` by default. With `shared_device` or `runtime.bound_kv_cache`, the launcher also bounds a TensorRT-LLM engine's KV cache to `--free_gpu_memory_fraction` times the GPU's total memory, less the checkpoint's weight bytes divided by `tensor_parallel_size` and less `runtime.memory_reserve_mib`.
+Set the share of GPU memory the engine uses in `extra_args`. Use `--gpu-memory-utilization` on vLLM or `--mem-fraction-static` on SGLang. With `shared_device`, set it once, to `shared_device.gpu_memory_utilization`.
+
+On TensorRT-LLM, the KV cache gets `--free_gpu_memory_fraction` of the GPU memory left after the model loads, `0.9` by default. With `shared_device` or `runtime.bound_kv_cache`, the launcher also bounds a TensorRT-LLM engine's KV cache. The bound is `--free_gpu_memory_fraction` times the GPU's total memory, less the checkpoint's weight bytes divided by `tensor_parallel_size`, and less `runtime.memory_reserve_mib`.
 
 ### vLLM runtime fields
 
@@ -144,17 +157,31 @@ With `NARWHAL_ENGINE_BACKEND=sglang`, [discovery](../deploy/01-Discover.md#confi
 
 `extra_args` accepts these options, each with a value: `--mem-fraction-static`, `--chunked-prefill-size`, `--max-total-tokens`, `--max-prefill-tokens`, `--reasoning-parser`, `--load-format`, `--disaggregation-ib-device`, `--mamba-ssm-dtype`, `--max-mamba-cache-size`, `--mamba-radix-cache-strategy` and `--decode-attention-backend`. It accepts these flags: `--trust-remote-code`, `--disable-cuda-graph`, `--enable-mixed-chunk` and `--disable-overlap-schedule`. Each option and flag may appear once.
 
-The launcher sets `--page-size 1`, `--attention-backend triton`, `--stream-interval 1`, `--enable-metrics`, `--enable-cache-report`, `--disaggregation-mode` with the launch role, and `--disaggregation-transfer-backend` with the connector. It passes `max_sequences` as `--max-running-requests`, or `256` when unset, and adds `--kv-events-config` while prefix caching and `kv_events` are on. At engine start it passes `NARWHAL_KV_SIDE_CHANNEL_PORT` as `--disaggregation-bootstrap-port` and the engine credential, if any, as `--api-key`. The launch wrapper runs SGLang's server in its own process and adds `--api-key` only to the server's in-memory arguments, so the key appears in no process's command line, which `ps` shows every user on the host. SGLang logs its arguments at startup, so the wrapper replaces the key with `[REDACTED]` in everything the server's process logs or writes to stdout and stderr, which `docker logs` and `kubectl logs` show.
+The launcher sets `--page-size 1`, `--attention-backend triton`, `--stream-interval 1`, `--enable-metrics`, `--enable-cache-report`, `--disaggregation-mode` with the launch role, and `--disaggregation-transfer-backend` with the connector. It passes `max_sequences` as `--max-running-requests`, or `256` when unset. It adds `--kv-events-config` while prefix caching and `kv_events` are on.
+
+At engine start, the launcher passes `NARWHAL_KV_SIDE_CHANNEL_PORT` as `--disaggregation-bootstrap-port`. It passes the engine credential, if any, as `--api-key`.
+
+The launch wrapper runs SGLang's server in its own process. It adds `--api-key` only to the server's in-memory arguments, so the key appears in no process's command line. `ps` shows those command lines to every user on the host.
+
+SGLang logs its arguments at startup. The wrapper replaces the key with `[REDACTED]` in everything the server's process logs or writes to stdout and stderr. `docker logs` and `kubectl logs` show that output.
 
 Prefill and decode engines must use the same page size. A decode engine that connects to a prefill engine with a different page size fails with `Page size mismatch`.
 
-Every engine launches as prefill with `--enable-pd-role-switch`, and the router switches its role at runtime through `POST /pd_role_switch`. Every switch request, including those from profiling, preflight and `narwhal dev`, allows the engine at least 60 s to reply. The launch wrapper keeps each engine's Mooncake memory registrations across role switches, and each engine process logs `narwhal: Mooncake registrations are kept across role switches`. An engine that still holds KV pages from an aborted transfer refuses a switch with `instance is not idle; deferred KV releases are pending` until it releases them. While prefix caching is on, the launcher also adds `--disaggregation-decode-enable-radix-cache`, so that a switched decode engine evicts finished requests to admit new ones.
+Every engine launches as prefill with `--enable-pd-role-switch`. The router switches its role at runtime through `POST /pd_role_switch`. Every switch request, including those from profiling, preflight and `narwhal dev`, allows the engine at least 60 s to reply.
+
+The launch wrapper keeps each engine's Mooncake memory registrations across role switches. Each engine process logs `narwhal: Mooncake registrations are kept across role switches`.
+
+An engine that holds KV pages from an aborted transfer refuses a switch with `instance is not idle; deferred KV releases are pending` until it releases them.
+
+While prefix caching is on, the launcher also adds `--disaggregation-decode-enable-radix-cache`. A switched decode engine then evicts finished requests to admit new ones.
 
 On SGLang 0.5.23 and later, discovery adds `--decode-attention-backend flashinfer` to every SGLang engine unless the engine arguments set `--decode-attention-backend`. At page size 1, FlashInfer decode attention costs less per KV token in the batch than Triton.
 
-On an earlier SGLang release, for a model with SSM state, discovery adds `--mamba-radix-cache-strategy no_buffer` and `--disable-overlap-schedule` to every SGLang engine, unless the engine arguments already set `--mamba-radix-cache-strategy` or `NARWHAL_PREFIX_CACHING` is `false`. With the overlap scheduler on, those releases use `extra_buffer` for a model that supports it, and an engine switched to decode exits under sustained load. On those releases, when your `NARWHAL_ENGINE_ARGS` sets `--mamba-radix-cache-strategy`, set it to `no_buffer` and add `--disable-overlap-schedule`.
+On an SGLang release before 0.5.23, discovery adds `--mamba-radix-cache-strategy no_buffer` and `--disable-overlap-schedule` to every SGLang engine for a model with SSM state. It does not add them when the engine arguments already set `--mamba-radix-cache-strategy` or `NARWHAL_PREFIX_CACHING` is `false`.
 
-`--disaggregation-ib-device` names the InfiniBand devices an engine uses for KV transfer. Without it, SGLang detects the devices itself. The engine arguments are cache inputs, so engines whose `--disaggregation-ib-device` differs fall into different cache groups, and [`transfer-measure`](../deploy/04-Qualify-Fabric.md#measuring-kv-handoffs) finds no peer for them: it fails with `no other engine matches it`. Leave the option unset, or give it the same value on every engine of a cache group.
+With the overlap scheduler on, those releases use `extra_buffer` for a model that supports it. An engine switched to decode then exits under sustained load. On those releases, when your `NARWHAL_ENGINE_ARGS` sets `--mamba-radix-cache-strategy`, set it to `no_buffer` and add `--disable-overlap-schedule`.
+
+`--disaggregation-ib-device` names the InfiniBand devices an engine uses for KV transfer. Without it, SGLang detects the devices itself. The engine arguments are cache inputs. Engines whose `--disaggregation-ib-device` differs fall into different cache groups. [`transfer-measure`](../deploy/04-Qualify-Fabric.md#measuring-kv-handoffs) then finds no peer for them and fails with `no other engine matches it`. Leave the option unset, or give it the same value on every engine of a cache group.
 
 `narwhal-engine prepare` rejects a native SGLang launch whose model path is a file.
 
@@ -173,7 +200,7 @@ A TensorRT-LLM record adds three optional fields:
 The launcher starts `trtllm-serve serve` with `--backend pytorch` and `--num_serve_frontends 1`, and with `--max_num_tokens 8192` unless `extra_args` sets it. It writes `engine.json` into the launch's hook directory and passes it with `--config`. That file sets:
 
 - the C++ cache transceiver, with the connector's backend and `kv_transfer_timeout_ms`
-- chunked prefill, so a prompt longer than `--max_num_tokens` is served
+- chunked prefill, so the engine serves a prompt longer than `--max_num_tokens`
 - the overlap scheduler off
 - iteration statistics and `return_perf_metrics` on, so the engine serves Prometheus metrics at `/prometheus/metrics`
 - CUDA graphs for every batch size up to `max_sequences`
@@ -192,7 +219,8 @@ Every engine serves both context and generation requests, so the router holds ea
 - the model path and model file hash, for the native backend
 - exact distribution versions
 - the cache-event endpoints that the serving arguments resolve to
-- on vLLM, KV connector configuration and import, checkpoint tokenizer construction, the convolutional-state layout of the pinned image for SSM models, and resolution of the serving arguments into vLLM's engine configuration
+- on vLLM, the KV connector configuration and import, the checkpoint tokenizer, and the resolution of the serving arguments into vLLM's engine configuration
+- on vLLM with an SSM model, the convolutional-state layout of the pinned image
 - on SGLang, parsing of the serving arguments by SGLang's server argument parser
 - on TensorRT-LLM, the `trtllm-serve` executable, the `--config` file, and block reuse as the file and any `--set` override resolve it
 
@@ -219,7 +247,7 @@ A Kubernetes plan's check runs in its engine pod, as [Kubernetes plans](../cli/E
 
 ### Transfer device
 
-`transfer_device` names the HCA that the engine pod sends KV through. The pod's runtime check reads it, the engine starts only on the same HCA, and the stages that measure an engine's KV path take the device to measure from it. The check records the device but does not measure it.
+`transfer_device` names the HCA that the engine pod sends KV through. The pod's runtime check reads it, and the engine starts only on the same HCA. The stages that measure an engine's KV path take the device to measure from it. The check records the device and does not measure it.
 
 | Key               | Value                                                                       |
 | ----------------- | --------------------------------------------------------------------------- |

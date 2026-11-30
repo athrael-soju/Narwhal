@@ -156,8 +156,8 @@ def budget(
 ) -> dict:
     """Return the budget document of one cache group from its representative's cache source.
 
-    The source is the captured `cache-layout.json`, which must describe this model and launch
-    record, or the `transfer.json` of measured handoffs.
+    The source is the captured `cache-layout.json` or the `transfer.json` of measured
+    handoffs. A `cache-layout.json` must describe this model and launch record.
     """
     if (runtime_layout is None) == (transfer is None):
         raise ValueError("size the budget from one runtime layout or one transfer record")

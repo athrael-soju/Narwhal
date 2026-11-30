@@ -20,8 +20,11 @@ TAKEN_OVER = frozenset({"drained", "deadline_exceeded", "blocked"})
 
 
 def _held_alone(router: NarwhalRouter, iid: str) -> bool:
-    """Return True when `iid` is the only held engine, outside a wave, in a state a leave
-    takes over, such as a failed readmission."""
+    """Return True when a leave takes over `iid`, the only held engine.
+
+    The engine is held outside a wave, in a state a leave takes over, such as a failed
+    readmission.
+    """
     records = router.lifecycle.records
     record = records.get(iid)
     others = [i for i, rec in records.items() if i != iid and rec.state != "active"]

@@ -52,7 +52,7 @@ class MembershipHandoffTests(FleetCase):
         self.assert_membership_metrics(router, 2)
 
     def assert_membership_metrics(self, router, generation):
-        """The generation follows the snapshot; join and leave counts start at 0 per process."""
+        """Assert the generation follows the snapshot and join and leave counts start at 0."""
         self.assertEqual(
             router.state()["membership"],
             {

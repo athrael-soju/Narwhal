@@ -25,7 +25,7 @@ BLOCK_REUSE = "kv_cache_config.enable_block_reuse"
 KV_LEASE_S = 60
 MIN_KV_LEASE_S = 6
 MAX_BATCH_SIZE = 64
-# The scheduler's token budget per iteration; chunked prefill serves longer prompts.
+# The scheduler's token budget per iteration. Chunked prefill serves longer prompts.
 MAX_NUM_TOKENS = 8192
 # MiB a bounded engine holds for activations, CUDA graphs and transfer buffers.
 MEMORY_RESERVE_MIB = 8192
@@ -111,7 +111,7 @@ def validate_runtime(runtime: dict) -> None:
 
 
 def engine_config(runtime: dict) -> dict:
-    """The server configuration the launch writes, for both leg types on every worker."""
+    """Return the server configuration that the launch writes for both leg types on every worker."""
     kv_cache = {
         # The C++ transceiver requires the version 1 KV cache manager.
         "use_kv_cache_manager_v2": False,

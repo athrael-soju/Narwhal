@@ -1,11 +1,11 @@
-"""The stage graphs of `narwhal deploy run --target local`: one for engines it launches and
-attests, one for engines that start directly. Both end with `verify`, which checks the running
-fleet with routed requests.
+"""Define the stage graphs of `narwhal deploy run --target local`.
 
-A dev stage that runs the same step as a fleet deployment takes its definition from
-`deploy_graph`: its name and the gate section that describes the step. On one workstation the
-engines start together and the router stages run once, so each stage's scope and order are
-dev's own. So are the rerun rules: a rule the deployment graph shares names only the dev stages.
+One graph covers engines that the run launches and attests, the other engines that start
+directly. Both end with `verify`, which checks the running fleet with routed requests.
+
+A dev stage that runs the same step as a fleet deployment takes its name and its gate section
+from `deploy_graph`. Dev sets each stage's scope, order and rerun rules itself, because on one
+workstation the engines start together and the router stages run once.
 
 `docs/cli/Dev.md` renders its stage and rerun tables from these graphs through
 `tools/maintenance/stage_graph_doc.py`, and a unit test fails when the two differ.
@@ -39,7 +39,7 @@ _DEPLOY_FACTS = {fact.name: fact for fact in deploy_graph.FACTS}
 def _stage(
     name: str, scope: str, after: tuple[str, ...] = (), produces: tuple[str, ...] = ()
 ) -> Stage:
-    # A local run reuses no earlier run's evidence, and runs one instance at a time: its
+    # A local run reuses no earlier run's evidence and runs one instance at a time. Its
     # engines share one workstation, and often its GPUs.
     return replace(
         _DEPLOY_STAGES[name],
@@ -52,7 +52,7 @@ def _stage(
 
 
 def _shared(name: str, stages: tuple[Stage, ...], scope: str | None = None) -> Fact:
-    """A deployment fact whose rules name only the given stages, in `scope` if given."""
+    """Return a deployment fact whose rules name only the given stages, in `scope` if given."""
     fact = _DEPLOY_FACTS[name]
     names = {stage.name for stage in stages}
     return replace(
@@ -63,7 +63,10 @@ def _shared(name: str, stages: tuple[Stage, ...], scope: str | None = None) -> F
 
 
 def _package() -> Stage:
-    """The run's fleet file and each engine's launch record, written from the instance."""
+    """Return the fact for the run's fleet file and each engine's launch record.
+
+    The instance writes them.
+    """
     return Stage("package", RUN, PACKAGE_SECTION, PACKAGE_PAGE)
 
 
@@ -72,7 +75,10 @@ def _verify() -> Stage:
 
 
 def _verified(what: str) -> Fact:
-    """The verification `verify` recorded, which holds while its router runs and is ready."""
+    """Return the fact for the verification `verify` recorded.
+
+    It holds while its router runs and is ready.
+    """
     return Fact(
         "verification",
         LIVE,
@@ -84,7 +90,10 @@ def _verified(what: str) -> Fact:
 
 
 def _router_restarted(stages: tuple[Stage, ...]) -> Fact:
-    """A router restart reruns its start, and the verification of the new router."""
+    """Return the fact for a router restart.
+
+    It reruns the router's start and the verification of the new router.
+    """
     fact = _shared("router_identity", stages, scope=RUN)
     return replace(fact, reruns=(*fact.reruns, Rerun("verify")))
 
@@ -113,8 +122,10 @@ def _inputs(files: str, *extra: Fact) -> tuple[Fact, ...]:
 
 
 def _engines_restarted(reruns: tuple[Rerun, ...]) -> Fact:
-    """Engine restarts: dev starts every engine of the fleet in one stage, so one fact covers
-    them all."""
+    """Return the fact for engine restarts.
+
+    Dev starts every engine of the fleet in one stage, so one fact covers all of them.
+    """
     return replace(
         _DEPLOY_FACTS["engine_identity"],
         scope=RUN,
@@ -152,8 +163,8 @@ LAUNCHED_FACTS = (
             (Rerun("package", onward=True),),
         ),
     ),
-    # A launch directory starts one engine once. Once its engine has stopped, or once another
-    # engine of the fleet needs a fresh directory, the engine is prepared and checked again.
+    # A launch directory starts one engine once. When its engine has stopped, or another
+    # engine of the fleet needs a fresh directory, dev prepares and checks the engine again.
     Fact(
         "launch",
         LIVE,
@@ -162,7 +173,7 @@ LAUNCHED_FACTS = (
         "The launch directory and the SHA-256 of its `launch.json`",
         (Rerun("engine-check"), Rerun("engine-start")),
     ),
-    # Readmission to a running router is a deployment step; dev reruns what it did before.
+    # Readmission to a running router is a deployment step. Dev reruns what it ran before.
     _engines_restarted(
         tuple(
             rerun
@@ -191,7 +202,7 @@ DIRECT_STAGES = (
 
 DIRECT_FACTS = (
     *_inputs("`instance.json`, `template.json` and `fleet.json`"),
-    # Nominal profiles describe the processes they measured; the router reads them at start.
+    # Nominal profiles describe the processes they measured. The router reads them at start.
     _engines_restarted((Rerun("profile"), Rerun("router-start"))),
     _router_restarted(DIRECT_STAGES),
     _verified("one routed completion that returned text"),

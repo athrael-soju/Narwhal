@@ -405,7 +405,7 @@ def main(argv=None):
             timeout=30,
         )
         assert result.returncode == 0 and "stopped" in result.stdout
-    # narwhal.fleet is no longer among these: since #549 it is narwhal fleet's package.
+    # narwhal.fleet is the package of `narwhal fleet`, so it is not among these.
     for module in ("narwhal.benchmarking", "narwhal.diagnostics.qualification"):
         assert importlib.util.find_spec(module) is None, module
     check_offline_config()

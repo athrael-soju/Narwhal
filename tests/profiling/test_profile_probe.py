@@ -696,7 +696,7 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
         cohorts = (1, 4, 16, 48, 256)
         self.assertEqual(decode_probe.decode_cells(8192, cohorts, 64, None), cohorts)
         self.assertEqual(decode_probe.decode_cells(512, cohorts, 64, 600_000), cohorts)
-        # 256 streams of 4,160 tokens exceed 600,000; 115 streams fill 80% of it.
+        # 256 streams of 4,160 tokens exceed 600,000. 115 streams fill 80% of it.
         self.assertEqual(decode_probe.decode_cells(4096, cohorts, 64, 600_000), (1, 4, 16, 48, 115))
         # The largest cohort that fits is measured only when it exceeds every cohort that fits.
         self.assertEqual(decode_probe.decode_cells(4096, (1, 4, 64, 256), 64, 70_000), (1, 4, 13))
@@ -749,8 +749,10 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
         return calls, samples
 
     async def test_engine_error_reruns_the_cohort_and_keeps_its_intervals(self):
-        """A lost KV transfer fails one cohort; its rerun supplies the cell, and a third
-        consecutive engine error stops the sweep."""
+        """A lost KV transfer fails one cohort.
+
+        Its rerun supplies the cell, and a third consecutive engine error stops the sweep.
+        """
         errors = (
             decode_probe.DecodeEngineError("decode probe returned an error"),
             httpx.ReadTimeout("timed out"),
@@ -809,7 +811,10 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(out.getvalue().count("rerun after engine error"), failures)
 
     async def test_decode_sweep_measures_the_same_cells_when_every_cohort_fits(self):
-        """A 64-sequence engine with a large KV cache measures what it measured before."""
+        """A 64-sequence engine with a large KV cache fits every cohort.
+
+        The KV bound changes no cell.
+        """
         cohorts = (1, 4, 16, 48, 64)
         warmup = [(512, c, 64) for c in cohorts]
         cells = [(n, c, 64) for n in (512, 4096, 8192) for c in cohorts]
@@ -948,7 +953,7 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
         """A dropped KV-bound cohort that leaves one cohort at its length drops the length."""
 
         async def cohort(client, url, model, prompt, input_len, size, tokens, dialect):
-            # Only the requested cohorts complete; the 2-stream KV-bound cohort never overlaps.
+            # Only the requested cohorts complete. The 2-stream KV-bound cohort never overlaps.
             if size not in (1, 4):
                 return [], {"cohort": size}
             return [(float(size), float(size * input_len), 0.01 + size * 1e-4)] * (2 * size), {
@@ -1315,8 +1320,8 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
         order: list[int] = []
 
         def monotonic():
-            # Each request reads the clock before and after; the second to fourth requests
-            # run 50 ms slow.
+            # Each request reads the clock before and after. The second to fourth requests run 50 ms
+            # slow.
             clock["calls"] += 1
             if clock["calls"] % 2 == 0:
                 request = clock["calls"] // 2
@@ -1352,8 +1357,11 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
             self.assertAlmostEqual(median, n / 10_000)
 
     async def test_a_step_in_the_engines_pace_stays_out_of_the_decode_cells(self):
-        """Each repeat is a pass over every cell, and a cell over its pass's level does not
-        carry a step that holds from the middle of a pass to the end of the sweep."""
+        """Each repeat is a pass over every cell.
+
+        A cell over its pass's level does not carry a step that holds from the middle of a pass to
+        the end of the sweep.
+        """
         calls: list[tuple[int, int]] = []
 
         def base(input_len, size):
@@ -1469,8 +1477,8 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
         self.assertAlmostEqual(samples[0][2], 0.03)
 
     async def test_a_slowdown_through_one_cohort_stays_out_of_the_cell(self):
-        # The second of three measured cohorts runs while the engine slows every stream, as a
-        # live sweep's first concurrent cell did; the warm-up cohort comes first.
+        # The second of three measured cohorts runs while the engine slows every stream, as a live
+        # sweep's first concurrent cell did. The warm-up cohort comes first.
         cohorts: list[int] = []
 
         async def slowed(client, url, model, prompt, input_len, state, observed, *_):
@@ -1497,7 +1505,7 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
             )
         self.assertEqual(len(cohorts), 4)
         self.assertAlmostEqual(samples[0][2], 0.01)
-        # Each replicate keeps its mean; only the one the cell takes keeps its raw intervals.
+        # Each replicate keeps its mean. Only the one the cell takes keeps its raw intervals.
         self.assertEqual(
             [(row["repeat"], round(row["mean_interval_s"], 3)) for row in evidence],
             [(0, 0.01), (1, 0.03), (2, 0.01)],
@@ -1533,8 +1541,10 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
             decode_probe.share_cohort(replace(row, decode_min_kv_tokens=1, decode_max_kv_tokens=40))
 
     async def test_prefill_share_step_measures_resident_intervals_beside_poisson_legs(self):
-        """A run's stall counts the legs that completed in the full cohort's window, and its
-        interval is the window over each stream's delivered tokens, bundled ones included."""
+        """A run's stall counts the legs that completed in the full cohort's window.
+
+        Its interval is the window over each stream's delivered tokens, bundled ones included.
+        """
         row = profile(ttft_a=0.0, ttft_b=0.001, ttft_c=0.0, decode_max_requests=4)
         legs, active = [], []
 
@@ -1557,8 +1567,8 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
         runs = []
 
         async def cohort(client, url, model, prompt, input_len, size, tokens, dialect):
-            # Each in-window leg costs 0.5 s of prefill, which slows decode by 0.8 s per second
-            # of stall; each stream delivers 1,000 tokens at a 10 ms base interval.
+            # Each in-window leg costs 0.5 s of prefill, which slows decode by 0.8 s per second of
+            # stall. Each stream delivers 1,000 tokens at a 10 ms base interval.
             legs_in = sum(0 <= at < 100 for at in active[0].done) if active else 0
             window = 1000 * 0.01 + 0.8 * 0.5 * legs_in
             runs.append((size, input_len, tokens))
@@ -1898,7 +1908,7 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(saved["engines"]["e0"]["max_num_seqs"], 8)
             self.assertEqual(saved["engines"]["e0"]["limits_path"], str(limits_path.resolve()))
             self.assertEqual(max(saved["engines"]["e0"]["sweep"]["prefill_lens"]), 16300)
-            # A run without warm-up writes the sidecar it wrote before the option existed.
+            # A run without warm-up writes no warmup_requests field to the sidecar.
             self.assertNotIn("warmup_requests", saved["sweep"])
             self.assertNotIn("warmup_requests", saved["engines"]["e0"]["sweep"])
 

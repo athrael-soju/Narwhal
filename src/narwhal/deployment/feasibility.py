@@ -1,32 +1,15 @@
-"""Estimate, before any GPU work, whether preflight's first-token budget can fit `slo.ttft_s`.
+"""Estimate before any GPU work whether preflight's first-token budget can fit `slo.ttft_s`.
 
-Preflight's `slo` gate adds three terms: the calibrated first-token deadline, the prefill of the
-longest calibrated input on the slowest profiled engine, and the router overhead budget. `plan`
-prices each term before any engine runs, from the model's configuration, the calibration
-lengths, the KV transport and the router overhead:
+Preflight's `slo` gate adds the calibrated first-token deadline, the prefill of the longest
+calibrated input on the slowest profiled engine, and the router overhead budget. `plan` prices
+each term from the model's configuration, the calibration lengths, the KV transport and the
+router overhead. The deadline is `P99_FACTOR` times a decode leg's first token, plus
+`CANDIDATE_PAD_S`, plus `firstTokenMarginS`. The prefill is the input's floating-point
+operations over `PREFILL_FLOPS_PER_GPU` on each of the engine's GPUs.
 
-- The first-token deadline follows calibration's own rule, `P99_FACTOR` times a decode leg's
-  first token plus `CANDIDATE_PAD_S`, plus `firstTokenMarginS`. A decode leg's first token
-  waits for the input's KV to arrive, priced as the transport's fixed latency plus the KV's
-  bytes over its rate, `TRANSFER`, or `ONE_HOST_TCP` for `ucx_tcp` between engines on one SSH
-  host. The KV counts every layer of the model.
-- The prefill is the input's floating-point operations over `PREFILL_FLOPS_PER_GPU` on each
-  of the engine's GPUs: two for each active weight per token, and the causal attention's
-  quadratic term.
-- The router overhead is the budget, `slo.routerOverheadS`.
-
-Each engine's GPUs and transport are the fleet's, or those `discover` derives for a fleet that
-leaves them out. `plan` prices the derived topology where it has it, so `settings` reads the
-deployment variables with the derived ones over them.
-
-The constants lean slow, so the estimate leans high: preflight's measured budget is expected
-between the estimate divided by `1 + MARGIN` and the estimate. `plan` fails when even the low
-end exceeds `slo.ttft_s`, and warns when the estimate does.
-
-A fleet that sets no `spec.slo.ttftS` and `spec.slo.tpotS` gets derived targets instead:
-`fleet-limits` measures the same budget from the calibration and the profiles, and
-`slo_targets` sets each target to its measured figure times `HEADROOM`. `plan` then reports
-the estimate as the target it expects `fleet-limits` to derive.
+The constants lean slow, so the estimate leans high. `plan` fails when the estimate divided by
+`1 + MARGIN` exceeds `slo.ttft_s`, and warns when the estimate exceeds it. A fleet without
+`spec.slo.ttftS` and `spec.slo.tpotS` gets derived targets from `slo_targets` instead.
 """
 
 from __future__ import annotations
@@ -160,8 +143,10 @@ class Terms:
 
 @dataclass(frozen=True)
 class Settings:
-    """What the estimate reads from the deployment's inputs. `ttft_s` is None when the fleet
-    leaves the targets to `fleet-limits`."""
+    """The estimate's inputs from the deployment's variables and topology.
+
+    `ttft_s` is None when the fleet leaves the targets to `fleet-limits`.
+    """
 
     ttft_s: float | None
     overhead_s: float
@@ -173,7 +158,7 @@ class Settings:
     path: str = NETWORK
 
     def transfer(self) -> tuple[float, float]:
-        """The transport's fixed latency and rate over this network path."""
+        """Return the transport's fixed latency and rate over this network path."""
         if self.transport == "ucx_tcp" and self.path == ONE_HOST:
             return ONE_HOST_TCP
         return TRANSFER[self.transport]
@@ -181,8 +166,11 @@ class Settings:
 
 @dataclass(frozen=True)
 class Estimate:
-    """The estimate at the longest calibration length, and its verdict: `fits`, `close` or
-    `exceeds`, or `derived` when the fleet sets no target to compare it with."""
+    """The estimate at the longest calibration length, and its verdict.
+
+    The verdict is `fits`, `close` or `exceeds`, or `derived` when the fleet sets no target to
+    compare it with.
+    """
 
     terms: Terms
     settings: Settings
@@ -215,8 +203,10 @@ def terms(shape: ModelShape, settings: Settings, tokens: int) -> Terms:
 
 
 def longest_fit(shape: ModelShape, settings: Settings) -> int | None:
-    """The longest calibration input whose estimate fits `ttft_s` within the live context, or
-    None when no input does."""
+    """Return the longest calibration input whose estimate fits `ttft_s` within the live context.
+
+    Return None when no input does.
+    """
     target = settings.ttft_s
     if target is None:
         return None
@@ -241,8 +231,10 @@ def longest_fit(shape: ModelShape, settings: Settings) -> int | None:
 def estimate(
     shape: ModelShape, settings: Settings, name: Callable[[str], str] = lambda n: n
 ) -> Estimate:
-    """The estimate at the longest calibration length, with a message that names the inputs
-    as `name` gives them, such as their fleet fields."""
+    """Return the estimate at the longest calibration length.
+
+    The message names the inputs as `name` gives them, such as their fleet fields.
+    """
     found = terms(shape, settings, max(settings.lengths))
     ttft, lengths = name("NARWHAL_TTFT_S"), name("NARWHAL_CALIBRATION_INPUT_TOKENS")
     target = settings.ttft_s
@@ -294,8 +286,10 @@ def _value(env: Mapping[str, str], node: int, field: str) -> str:
 
 
 def named(env: Mapping[str, str]) -> bool:
-    """Whether the deployment variables name every engine, its GPUs and its transport, so the
-    estimate needs nothing `discover` derives."""
+    """Return whether the deployment variables name every engine, its GPUs and its transport.
+
+    The estimate then needs nothing that `discover` derives.
+    """
     engines = _engines(env)
     return bool(engines) and all(
         (_value(env, n, "GPU_IDS") or _value(env, n, "TENSOR_PARALLEL_SIZE"))
@@ -305,10 +299,12 @@ def named(env: Mapping[str, str]) -> bool:
 
 
 def settings(env: Mapping[str, str]) -> Settings:
-    """The estimate's inputs from deployment variables that `plan` has already checked, with
-    the topology `discover` derives over them where `plan` has it: the slowest transport any
-    engine uses, the network path between the engines, and the fewest GPUs any engine has,
-    one when unknown."""
+    """Return the estimate's inputs from deployment variables that `plan` has already checked.
+
+    Where `plan` has the topology that `discover` derives, that topology overrides the variables.
+    The inputs are the slowest transport any engine uses, the network path between the engines,
+    and the fewest GPUs any engine has (one when unknown).
+    """
     engines = _engines(env)
     hosts = {_value(env, n, "SSH") or _value(env, n, "KUBERNETES_NODE") for n in engines}
     ssh = bool(engines) and all(_value(env, n, "SSH") for n in engines)
@@ -338,8 +334,10 @@ def settings(env: Mapping[str, str]) -> Settings:
 
 @dataclass(frozen=True)
 class Targets:
-    """The fleet's SLO targets and their origin, `configured` or `derived`. A derived target's
-    `basis` holds the measured figures it came from."""
+    """The fleet's SLO targets and their origin, `configured` or `derived`.
+
+    A derived target's `basis` holds the measured figures it came from.
+    """
 
     ttft_s: float
     tpot_s: float
@@ -348,7 +346,7 @@ class Targets:
     basis: Mapping[str, Any] = field(default_factory=dict)
 
     def fleet(self) -> dict[str, Any]:
-        """The routers' fleet file `slo` section."""
+        """Return the routers' fleet file `slo` section."""
         return {
             "ttft_s": self.ttft_s,
             "tpot_s": self.tpot_s,
@@ -357,8 +355,11 @@ class Targets:
         }
 
     def evidence(self) -> dict[str, Any]:
-        """What `fleet-limits` keeps as `SLO_EVIDENCE`: the targets, and for derived targets
-        the headroom and the measured figures."""
+        """Return what `fleet-limits` keeps as `SLO_EVIDENCE`.
+
+        It holds the targets. For derived targets it also holds the headroom and the measured
+        figures.
+        """
         return {**self.fleet(), **({"basis": dict(self.basis)} if self.basis else {})}
 
     def text(self) -> str:
@@ -393,20 +394,13 @@ def slo_targets(
     calibration: Mapping[str, Any],
     profiles: Path,
 ) -> Targets:
-    """The SLO targets `fleet-limits` writes into the routers' `fleet`, whose
-    `engine.first_token_timeout_s` it has already set.
+    """Return the SLO targets `fleet-limits` writes into the routers' `fleet`.
 
     A fleet that sets `ttft_s` and `tpot_s` keeps them. A fleet that sets neither gets
-    preflight's own figures times `HEADROOM`:
-
-    - `ttft_s` from the first-token budget: the deadline, the prefill of the calibration's
-      longest input on the slowest profiled engine, and `router_overhead_s`;
-    - `tpot_s` from the slowest profiled engine's token interval at the largest decode cohort
-      it measured, or at its smallest when that is slower.
-
-    Every profile of each of the fleet's engines counts, every role mix of a shared device
-    included, so each derived target is at least preflight's figure times `HEADROOM`.
-    Raises ValueError naming what is missing.
+    preflight's own figures times `HEADROOM`: `ttft_s` from the first-token budget (the deadline,
+    plus the prefill of the longest calibration input on the slowest profiled engine, plus
+    `router_overhead_s`) and `tpot_s` from the token interval of the slowest profiled engine.
+    Every profile of each engine counts. Raise ValueError naming what is missing.
     """
     if (ttft_s is None) != (tpot_s is None):
         raise ValueError("set both spec.slo.ttftS and spec.slo.tpotS, or neither")

@@ -286,8 +286,8 @@ class CapacityTrialTests(unittest.TestCase):
         )
 
     def test_the_series_window_starts_once_a_restarted_prometheus_scraped_every_target(self):
-        # `monitoring` started Prometheus again just before the trial: the window must not
-        # reach back to before its first scrapes, or every series misses scrapes it never made.
+        # `monitoring` started Prometheus again just before the trial. The window must not reach
+        # back before its first scrapes, or every series misses scrapes it never made.
         self.fleet.prometheus_start = time.time() - deploy.capacity.FIRST_SCRAPES_S - 2
         code, result = self.deploy("run", "--trial", str(self.trial))
         self.assertEqual(code, 0, result)

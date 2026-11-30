@@ -883,8 +883,9 @@ class ReactivePolicy:
         *,
         confirmation_s: float,
     ) -> None:
-        """After the first move, the lead ends when the shift ends or the best split points back
-        for one controller step.
+        """End the lead after the first move when the shift ends or the best split points back.
+
+        The best split must point back for one controller step.
         """
         margin = controller.movement_margin
         window_gain = max(

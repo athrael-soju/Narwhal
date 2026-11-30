@@ -53,7 +53,7 @@ class CheckContext:
 def check_context(
     run: Path, plan: dict, log: str, environment: dict[str, str], *, model_metadata: bool = True
 ) -> CheckContext:
-    """Return the runtime check's inputs; with `model_metadata`, check the model's custom code.
+    """Return the runtime check's inputs. With `model_metadata`, check the model's custom code.
 
     The check reads a separate tokenizer's metadata in the serving namespace.
     """

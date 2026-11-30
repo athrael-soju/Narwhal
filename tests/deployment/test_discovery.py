@@ -61,8 +61,11 @@ def observation(runtime="rocm", address="10.0.0.1"):
 
 
 def topology_observation(host_id, hcas=()):
-    """What the topology probe finds on a synthetic host: the GPUs and fabric interface of
-    `observation`, a default route through it, and the HCA ports `hcas`."""
+    """Return what the topology probe finds on a synthetic host.
+
+    That is the GPUs and fabric interface of `observation`, a default route through it, and the HCA
+    ports `hcas`.
+    """
     observed = observation(address="10.0.0." + host_id.split("-")[-1])
     return {
         "hostname": "synthetic-host",
@@ -417,8 +420,8 @@ class DiscoveryTests(unittest.TestCase):
             records()
 
     def test_four_engines_on_two_hosts_start_each_role_on_both_hosts(self):
-        # With engine 1 alone as prefill, one host held every prefill engine, and its loss
-        # left none until the routers moved one.
+        # With engine 1 alone as prefill, one host holds every prefill engine. Its loss leaves none
+        # until the routers move one.
         env = environment(Path("/synthetic"))
         for node, host, gpus in ((1, 1, "0"), (2, 1, "1"), (3, 2, "0"), (4, 2, "1")):
             env[f"NARWHAL_NODE_{node}_SSH"] = f"test@host{host}.invalid"
@@ -437,8 +440,8 @@ class DiscoveryTests(unittest.TestCase):
         )
 
     def test_rdma_engines_that_share_a_host_need_its_hca_counters(self):
-        # Preflight checks their same-host KV on the HCA's transmit counter, ten minutes in;
-        # discovery refuses first.
+        # Preflight checks their same-host KV on the HCA's transmit counter, ten minutes in.
+        # Discovery refuses first.
         env = environment(Path("/synthetic"))
         for node, host, gpus in ((1, 1, "0"), (2, 1, "1"), (3, 2, "0")):
             env[f"NARWHAL_NODE_{node}_SSH"] = f"test@host{host}.invalid"
@@ -671,7 +674,7 @@ class DiscoveryTests(unittest.TestCase):
             for run in ("uid-1/stages/discover/attempt-1", "uid-2/stages/discover/attempt-2"):
                 out = Path("/state/runs") / run / folder
                 _, launches, sources, _ = build_records(hosts, env, observations, out)
-                # The sources file keeps the full path; the launch record names no run.
+                # The sources file keeps the full path. The launch record names no run.
                 self.assertEqual(sources["engine-1"]["inspection"], str(out / "engine-1.json"))
                 self.assertEqual(
                     launches["engines"]["engine-1"]["sources"]["allocation"],

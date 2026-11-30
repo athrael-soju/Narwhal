@@ -438,7 +438,7 @@ def decode_ratio(decision: dict) -> float:
 
 
 def surge_move(decision: dict, th) -> bool:
-    """An applied source_shrink move to prefill whose decode source is above shrink."""
+    """Return whether a decision is an applied source_shrink move above shrink."""
     return (
         decision["result"] == "applied"
         and decision["prefill"] > decision["current_prefill"]

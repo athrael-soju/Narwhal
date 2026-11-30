@@ -123,7 +123,7 @@ class HardwareSpec:
 
 @dataclass(frozen=True)
 class ProfileValidationPolicy:
-    # In-sample MAPE limit; must not exceed the controller's movement margin.
+    # In-sample MAPE limit. It must not exceed the controller's movement margin.
     max_decode_fit_mape: float = 0.05
     # Leave-one-cell-out cross-validation MAPE limit.
     max_decode_cv_mape: float = 0.13
@@ -177,10 +177,10 @@ class FleetConfig:
     # Liveness sweeps detect dead engines while traffic is idle. Zero disables sweeps.
     liveness_every: int = 10
     liveness_misses: int = 2
-    # "individual" or "whole_wave"; whole_wave drains and readmits engines as one wave.
+    # "individual" or "whole_wave". whole_wave drains and readmits engines as one wave.
     engine_restart_policy: str = "individual"
     tokenize_timeout_s: float = 2.0
-    # Data-pool capacity also bounds admitted originals; phase waits hold no connection.
+    # Data-pool capacity also bounds admitted originals. Phase waits hold no connection.
     max_connections: int = 768
     serving: ServingPolicy = field(default_factory=ServingPolicy)
     # Reserved connections for health and recovery probes. Validation resolves
@@ -198,7 +198,7 @@ class FleetConfig:
     request_timeout_s: float = 600.0
     # Prefill-leg deadline, separate from `request_timeout_s`.
     prefill_timeout_s: float = 120.0
-    # Character-ratio fallback; calibrate against the served tokenizer.
+    # Character-ratio fallback. Calibrate it against the served tokenizer.
     chars_per_token: float = 3.8
     tokenize: bool = True
     # Environment variable supplying the credential attached to each engine leg.
@@ -217,7 +217,7 @@ class FleetConfig:
     admission: str = "predictive"
     admission_margin: float = 0.0
     # Drift windows compare each engine with its trailing healthy baseline.
-    # Probation adds placement cost; sustained drift requests ejection.
+    # Probation adds placement cost. Sustained drift requests ejection.
     health_window_s: float = 30.0
     health_drift_band: float = 2.0
     health_min_samples: int = 3

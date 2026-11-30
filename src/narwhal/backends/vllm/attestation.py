@@ -51,10 +51,10 @@ def parse_nixl_capture(output: str) -> dict:
 def live_inspection(
     run: Path, plan: dict, identity: LiveEngine, name: str, log: Path
 ) -> subprocess.CompletedProcess:
-    """Run an inspection in the live engine, or read the one its pod's engine container ran.
+    """Run an inspection in the live engine, or read the output of the one its pod ran.
 
-    A container runs it through `docker exec`, and a native engine with the launch's Python
-    and engine environment. Each keeps the cache capture hook off.
+    A container runs the inspection through `docker exec`. A native engine runs it with the
+    launch's Python and engine environment. Neither run enables the cache capture hook.
     """
     plan_hash = digest(run / "launch.json")
     if isinstance(identity, PodEngine):
@@ -139,9 +139,9 @@ def capture_nixl(run: Path, out: Path) -> Path:
     return destination
 
 
-# The transfer protocol of each connector class the pinned connector factory resolves. In the
-# pinned API, NixlConnector is an alias of NixlPullConnector, and the factory reports a class by
-# its own name, so a class named NixlConnector is another implementation.
+# The transfer protocol of each connector class that the pinned connector factory resolves.
+# In the pinned API, NixlConnector is an alias of NixlPullConnector. The factory reports a
+# class by its own name, so a class named NixlConnector is another implementation.
 TRANSFER_MODES = {"NixlPullConnector": "pull", "NixlPushConnector": "push"}
 
 
@@ -164,8 +164,11 @@ def resolved_connectors(log: str, plan_hash: str) -> set[str]:
 
 
 def pod_check_connectors(run: Path, checked: dict, plan_hash: str) -> tuple[set[str], dict]:
-    """Connector classes the checked pod's runtime check resolved, read from the records of
-    this plan that `narwhal-engine check` kept for the pod, and the SHA-256 of each record."""
+    """Return the connector classes that the pod's runtime check resolved, with their record hashes.
+
+    The records are those of this plan that `narwhal-engine check` kept for the pod. The second
+    value maps each record to its SHA-256.
+    """
     resolved = set()
     sources = {}
     for path in sorted((run / POD_RECORDS / checked["pod_uid"]).glob("runtime-check-*.json")):
@@ -231,8 +234,10 @@ CREATED_CONNECTOR = re.compile(r"\bCreating v1 connector with name: (\w+) and en
 
 
 def check_startup_connector(attempt: Path) -> None:
-    """Require the serving process to have created the connector class that the attempt's
-    transfer-mode.json names."""
+    """Require that the serving process created the connector class that the attempt names.
+
+    The class comes from the `transfer-mode.json` of `attempt`.
+    """
     startup_log = attempt / STARTUP_LOG
     expected = read_json(attempt / "transfer-mode.json")["resolved_connector"].rsplit(".", 1)[-1]
     created = set(CREATED_CONNECTOR.findall(startup_log.read_text(errors="replace")))
@@ -249,16 +254,20 @@ def check_startup_connector(attempt: Path) -> None:
 
 
 def transfer_binding(checked: dict, identity: LiveEngine) -> dict:
-    """The transfer mode comes from the runtime check, so it binds the image the check ran,
-    or the native process."""
+    """Bind the transfer mode to the image the runtime check ran, or to the native process.
+
+    The mode comes from that check.
+    """
     if isinstance(identity, dict):
         return {"process": identity}
     return {"image_id": engine_image(checked, identity)}
 
 
 def capture_http_identity(run: Path, out: Path) -> None:
-    """Write the live engine's /version and /metrics into `out`, checked against the checked
-    runtime and the recorded process start."""
+    """Write the live engine's /version and /metrics into `out`.
+
+    They are checked against the checked runtime and the recorded process start.
+    """
     plan, checked, _ = checked_plan(run)
     identity = live_identity(run, plan, checked)
     with httpx.Client(timeout=10, headers=launch_headers(run, plan)) as client:
@@ -277,7 +286,7 @@ def capture_http_identity(run: Path, out: Path) -> None:
 def attestation_captures(context: CaptureContext) -> list[Capture]:
     run, attempt, plan = context.run, context.attempt, context.plan
     # A pod's cache capture hook writes the layout in the engine volume, which the attempt
-    # keeps; a container's capture-cache writes it in the launch directory.
+    # keeps. A container's capture-cache writes it in the launch directory.
     layout = (
         [
             Capture(

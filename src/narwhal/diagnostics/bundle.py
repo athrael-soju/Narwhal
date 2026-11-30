@@ -32,7 +32,8 @@ SNAPSHOTS = (
     ("metrics", "/metrics"),
 )
 # A router that does not control the fleet answers the state and lifecycle reads with its own
-# documents for this header, so the bundle keeps the evidence of a standby or a blocked takeover.
+# documents for this header. The bundle therefore keeps the evidence of a standby or a blocked
+# takeover.
 DIAGNOSTIC_HEADERS = {"x-narwhal-diagnostic": "true"}
 _REQUEST_FILES = {"journal.jsonl", "completion.json"}
 _SECRET_KEY = re.compile(
@@ -146,8 +147,8 @@ class Redactor:
                 try:
                     rows.append(json.dumps(self.value(json.loads(line)), ensure_ascii=False))
                 except ValueError:
-                    # A truncated or multiline value has no reliable closing delimiter;
-                    # all text after a sensitive field start is omitted.
+                    # A truncated or multiline value has no reliable closing delimiter.
+                    # All text after the start of a sensitive field is omitted.
                     matches = [_SENSITIVE_TEXT.search(line)]
                     if not self.include_request_content:
                         matches.append(_REQUEST_TEXT.search(line))

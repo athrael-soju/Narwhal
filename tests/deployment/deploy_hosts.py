@@ -37,8 +37,11 @@ PLATFORM = "linux/amd64"
 
 
 def manifest() -> release_manifest.Manifest:
-    """The release the tests deploy: each image's digest is its ID under the containerd image
-    store, and the platform's config digest its ID under the classic one."""
+    """Return the release the tests deploy.
+
+    Each image's digest is its ID under the containerd image store, and the platform's config digest
+    is its ID under the classic one.
+    """
     references = {
         release_manifest.NARWHAL: "ghcr.io/example/narwhal@sha256:" + "1" * 64,
         release_manifest.HOST: "ghcr.io/example/narwhal-host@sha256:" + "2" * 64,
@@ -58,8 +61,10 @@ MANIFEST_SHA256 = release_manifest.sha256(manifest().encode())
 
 
 def environment(root: Path) -> dict[str, str]:
-    """Every input `narwhal deploy run` needs, for two engine hosts with the primary router and
-    the load balancer on node-1 and the standby router on node-2."""
+    """Return every input `narwhal deploy run` needs, for two engine hosts.
+
+    The primary router and the load balancer run on node-1 and the standby router on node-2.
+    """
     known = root / "known_hosts"
     known.write_text("h1 ssh-ed25519 AAAA\n")
     return {
@@ -163,8 +168,8 @@ class Fleet:
     def __init__(self, root: Path) -> None:
         self.root = root
         self.env = environment(root)
-        # The argv and stop timeout of each unit's last start, by unit name; and the argv by
-        # host and unit name, as `node-1:router`.
+        # The argv and stop timeout of each unit's last start, by unit name. The argv by host and
+        # unit name, as `node-1:router`.
         self.argv: dict[str, list[str]] = {}
         self.stop_timeouts: dict[str, int] = {}
         self.calls: Counter[str] = Counter()
@@ -172,12 +177,12 @@ class Fleet:
         self.steps: dict[str, remote.Step] = {}
         # Each engine role's running container: (container ID, start time).
         self.containers: dict[str, tuple[str, str]] = {}
-        # Containers that exited and were not removed, by ID, with their engine role; and the
-        # IDs of every container a stage or `down` removed, in order.
+        # Containers that exited and were not removed, by ID, with their engine role. The IDs of
+        # every container a stage or `down` removed, in order.
         self.exited: dict[str, str] = {}
         self.removed: list[str] = []
-        # Each unit's current invocation: unit name -> (nonce, invocation, restarts); and
-        # the units whose container exited and was not removed.
+        # Each unit's current invocation: unit name -> (nonce, invocation, restarts). The units
+        # whose container exited and was not removed.
         self.units: dict[str, tuple[str, str, int]] = {}
         self.units_exited: set[str] = set()
         # The host and run of the load balancer's container, and of the monitoring stack.
@@ -196,10 +201,10 @@ class Fleet:
         self.listening: dict[str, str] = {}
         self.running: dict[str, list[dict[str, Any]]] = {}
         self.host_network: dict[str, list[dict[str, Any]]] = {}
-        # What else that round trip reads on a host, by host ID and file name: its
-        # `addresses`, and its answer about each name, checkpoint directory and engine image
-        # `plan` asks about. A host without a file gives no answer to judge by. The scripts
-        # `plan` ran are kept by host ID.
+        # Other files that round trip reads on a host, by host ID and file name. They are the host's
+        # `addresses` and its answer about each name, checkpoint directory and engine image `plan`
+        # asks about. A host without a file gives no answer to judge by. The scripts `plan` ran are
+        # kept by host ID.
         self.host_files: dict[str, dict[str, bytes]] = {}
         self.host_scripts: dict[str, str] = {}
         # The hosts whose topology probe fails, as where Docker passes no GPU to a container.
@@ -231,15 +236,15 @@ class Fleet:
         # The container each launch directory started, as its `container.id` names it.
         self.used: dict[str, str] = {}
         # Containers an interrupted start created before it wrote `container.id`, by launch
-        # directory; and the records later stages wrote into each launch directory.
+        # directory. The records later stages wrote into each launch directory.
         self.strays: dict[str, str] = {}
         self.evidence: dict[str, list[str]] = {}
         # Where the next engine start of a role is interrupted: before Docker creates its
         # container, once created but before `container.id`, or while it waits for health.
         self.interrupt_start: dict[str, str] = {}
         self.uploads: dict[str, bytes] = {}
-        # Seconds since the pair's last lease expired, when no router runs and the witness
-        # still records it; None for a lease no router held.
+        # Seconds since the pair's last lease expired, when no router runs and the witness still
+        # records it. None for a lease no router held.
         self.lease_expired_ago: float | None = None
         # With a witness lease: the router hosts that cannot reach the witness, and the seconds
         # its start hold has left.
@@ -264,9 +269,9 @@ class Fleet:
         # rows on each router host, each router's request counters, the exit code of a rate's
         # client run, the journal rows a router lost, and the series Prometheus leaves out.
         self.load_argv: list[list[str]] = []
-        # Each forward's host, and its sockets by name with the address each reaches; an
-        # `ssh` that exits after the named phase, such as `rate-0.5`; and a failover after a
-        # rate: the router that takes control and the epoch it takes.
+        # Each forward's host, and its sockets by name with the address each reaches. An `ssh` that
+        # exits after the named phase, such as `rate-0.5`. A failover after a rate: the router that
+        # takes control and the epoch it takes.
         self.forwards: list[tuple[str, dict[str, tuple[Path, str, int]]]] = []
         self.open_forwards = 0
         self.forward_exits_after: str | None = None
@@ -285,15 +290,17 @@ class Fleet:
         self.prometheus_start = 1_700_000_000.0
 
     def witness_url(self) -> str:
-        """The address the witness last started listening at."""
+        """Return the address the witness last started listening at."""
         argv = self.argv.get("witness")
         assert argv is not None, "the lease is read through a witness that never started"
         host, port = argv[argv.index("--host") + 1], argv[argv.index("--port") + 1]
         return f"http://{host}:{port}"
 
     def lease_holder(self) -> str | None:
-        """The host whose running router holds a live lease: the active router, while its
-        router unit runs."""
+        """Return the host whose running router holds a live lease.
+
+        That is the active router while its router unit runs.
+        """
         running = any(
             name.startswith(f"{self.active_router}:") and name.endswith("-router")
             for name in self.units
@@ -400,7 +407,7 @@ class Fleet:
         self.calls[f"images[{host.id}]"] += 1
 
     def pull(self, host: Host, script: str) -> str:
-        """The images stage's pull on `host`: each image it lacks arrives by its reference."""
+        """Run the images stage's pull on `host`: each image it lacks arrives by its reference."""
         present = self.present.setdefault(host.id, {})
         lines = [f"narwhal-platform {PLATFORM}"]
         for name, reference in re.findall(r"^find (\S+) (\S+)$", script, re.M):
@@ -412,8 +419,7 @@ class Fleet:
         return "\n".join(lines)
 
     def held(self, host: Host, script: str) -> str:
-        """A read of the release images `host` holds, which pulls none: each held image's
-        ID."""
+        """Read the release images `host` holds without pulling any, and return each image's ID."""
         present = self.present.get(host.id, {})
         lines = [f"narwhal-platform {PLATFORM}"]
         for name, reference in re.findall(r"^find (\S+) (\S+)$", script, re.M):
@@ -423,13 +429,16 @@ class Fleet:
         return "\n".join(lines)
 
     def listed(self, host: Host, script: str) -> str:
-        """The live check of a host's images: each recorded ID, or `missing`."""
+        """Return the live check of a host's images: each recorded ID, or `missing`."""
         held = set(self.present.get(host.id, {}).values())
         ids = shlex.split(script.split("for id in ", 1)[1].split("; do", 1)[0])
         return "\n".join(image if image in held else "missing" for image in ids)
 
     def in_image(self, container: remote.Container, script: str) -> str:
-        """The host image's wrapper, which the stubbed hosts see through: the script alone."""
+        """Return the script alone from the host image's wrapper.
+
+        The stubbed hosts see through the wrapper.
+        """
         self.containers_run.append(container)
         return script
 
@@ -443,7 +452,7 @@ class Fleet:
         environment_file: str,
         stop_timeout_s: int,
     ) -> tuple[str, ...]:
-        """A supervised process's command, as the stubbed Docker sees it: `argv` alone."""
+        """Return `argv` alone, as the stubbed Docker sees a supervised process's command."""
         self.unit_containers[name] = container
         return tuple(argv)
 
@@ -552,8 +561,8 @@ class Fleet:
         elif stage == "engine-probe":
             files["probe/probe.json"] = b"{}"
         elif stage == "cache-capture":
-            # The layout names the launch plan it was captured from, which each launch
-            # directory changes; the geometry stays.
+            # The layout names the launch plan it was captured from, which each launch directory
+            # changes. The geometry stays.
             launch = re.search(r"--run (\S+)", step.command)
             plan = hashlib.sha256(launch.group(1).encode() if launch else b"").hexdigest()
             layout = {"plan_sha256": plan, "ranks": [{"kv_cache_layout": self.kv_layout}]}
@@ -609,12 +618,14 @@ class Fleet:
         return ""
 
     def launch_of(self, role: str, record: dict) -> str:
-        """The host path of the launch directory that `role`'s last `engine-prepare` wrote."""
+        """Return the host path of the launch directory `role`'s last `engine-prepare` wrote."""
         return record["stages"][f"engine-prepare[{role}]"]["products"]["launch"]["directory"]
 
     def replace_unrecorded(self, role: str, launch: str) -> None:
-        """`narwhal-engine start --replace-unrecorded`: remove the containers an unrecorded start
-        of `launch` left, and set its start records aside."""
+        """Run `narwhal-engine start --replace-unrecorded` for `launch`.
+
+        It removes the containers an unrecorded start left and sets the start records aside.
+        """
         assert not self.evidence.get(launch), f"{launch} holds {self.evidence[launch]}"
         self.calls[f"replace unrecorded {role}"] += 1
         stray = self.strays.pop(launch, None)
@@ -637,8 +648,11 @@ class Fleet:
     # The capacity trial's load client, router samples and Prometheus.
 
     def load_client(self, argv: list[str], log: Path, limit: float) -> int:
-        """The load client: `prepare` writes a workload, `run` offers it to the router that
-        controls the fleet, which journals and counts each offer and its warmup."""
+        """Stand in for the load client.
+
+        `prepare` writes a workload. `run` offers it to the router that controls the fleet, which
+        journals and counts each offer and its warmup.
+        """
         stage_limit({}, "trial")
         self.load_argv.append(list(argv))
         assert self.open_forwards, "the load client ran without the forwards"
@@ -694,7 +708,7 @@ class Fleet:
         return code
 
     def _forwarded(self, socket: str | Path) -> tuple[str, str]:
-        """The host and the address that a forward's socket reaches."""
+        """Return the host and the address that a forward's socket reaches."""
         for host, sockets in self.forwards:
             for path, address, remote_port in sockets.values():
                 if Path(socket) == path:
@@ -771,8 +785,10 @@ class Fleet:
         return _SSH(self, logs)
 
     def restart_unit(self, name: str) -> None:
-        """Restart a container as Docker's restart policy does after its process fails: a new
-        start of the same container."""
+        """Restart a container as Docker's restart policy does after its process fails.
+
+        The restart is a new start of the same container.
+        """
         unit = next(unit for unit in self.units if unit.endswith(f"-{name}"))
         container_id, _, restarts = self.units[unit]
         self.units[unit] = (container_id, uuid.uuid4().hex, restarts + 1)
@@ -834,8 +850,10 @@ def _document(path: Path) -> _Document:
 
 
 def inspection(gpus: int, fabric: str, interface: str = "ib0") -> dict:
-    """What the topology probe reports for a host with `gpus` GPUs and one ACTIVE InfiniBand
-    HCA port on `interface` at `fabric`."""
+    """Return what the topology probe reports for a host with `gpus` GPUs.
+
+    The host has one ACTIVE InfiniBand HCA port on `interface` at `fabric`.
+    """
     return {
         "hostname": "synthetic",
         "runtime": "cuda",
@@ -1135,7 +1153,7 @@ class _SSH:
         return ""
 
     def _local(self, remote_path: str) -> Path:
-        """The workstation attempt directory of a host directory under runs/deploy/<run ID>/."""
+        """Return the workstation attempt directory of a host directory under runs/deploy/."""
         parts = Path(remote_path).parts
         return self.fleet.run_directory / Path(*parts[3:-1])
 
@@ -1147,7 +1165,7 @@ _ROUTER_HOSTS = {"10.0.0.1:8000": "node-1", "10.0.0.2:8000": "node-2"}
 
 
 def _router_host(script: str) -> str:
-    """The host whose router a status script asks about."""
+    """Return the host whose router a status script asks about."""
     return next((host for origin, host in _ROUTER_HOSTS.items() if origin in script), "")
 
 
@@ -1194,8 +1212,11 @@ class _Units(Supervisor[DockerContainer]):
         )
 
     def _key(self, recorded: DockerContainer) -> str:
-        """This host's container of the name, or the recorded one wherever it runs: a host
-        that merged into another, as an engine moved between hosts leaves, is that host."""
+        """Return this host's container of the name, or the recorded one wherever it runs.
+
+        A host that merged into another, as an engine moved between hosts leaves, counts as that
+        host.
+        """
         unit = f"{self.host}:{recorded.container}"
         if unit in self.fleet.units:
             return unit

@@ -1,11 +1,11 @@
 """Fleet files from `.env`-style variables, for the tests.
 
-The tests describe a fleet as the variables `fleet_spec.ssh_env` gives, and these functions
-turn them into the `NarwhalFleet` that gives them back: on SSH hosts every variable becomes its
-own field verbatim, so a per-engine value equal to the shared one stays the engine's own, and
-`convert` checks that round trip. On Kubernetes `build` makes the fleet the controller would
-read the same variables from. The fleet file holds no secret: the router control token, the
-engine API key and the SSH passwords go to the secrets file only.
+The tests describe a fleet as the variables `fleet_spec.ssh_env` gives. These functions turn the
+variables into the `NarwhalFleet` that gives them back. On SSH hosts every variable becomes its own
+field verbatim, so a per-engine value equal to the shared one stays the engine's own, and `convert`
+checks that round trip. On Kubernetes `build` makes the fleet the controller would read the same
+variables from. The fleet file holds no secret: the router control token, the engine API key and the
+SSH passwords go to the secrets file only.
 """
 
 from __future__ import annotations
@@ -121,7 +121,7 @@ def _put(block: dict[str, Any], key: str, value: Any) -> None:
 
 
 def _ssh(env: Mapping[str, str]) -> Converted:
-    """The SSH fleet an `.env` describes, field for variable."""
+    """Return the SSH fleet an `.env` describes, field for variable."""
     problems: list[str] = []
     notes: list[str] = []
     used: set[str] = set()
@@ -239,7 +239,7 @@ def _ssh(env: Mapping[str, str]) -> Converted:
     _put(model, "fetch", fetch)
     _put(ssh, "modelCache", take(model_fetch.CACHE_ENV))
     if (token_env := take(model_fetch.TOKEN_ENV)) is not None:
-        # The token's variable may sit in the .env too; the token moves to the secrets file.
+        # The token's variable may sit in the .env too. The token moves to the secrets file.
         if token_env in env and not token_env.startswith("NARWHAL_"):
             secrets[fleet_spec.MODEL_TOKEN] = env[token_env]
             notes.append(f"{token_env} moved to {fleet_spec.MODEL_TOKEN} in the secrets file")
@@ -305,7 +305,7 @@ def _ssh(env: Mapping[str, str]) -> Converted:
 
 
 def _shared(env: Mapping[str, str], take: Any, problems: list[str]) -> dict[str, Any]:
-    """The fields both targets read: SLO, margin, profiling, calibration, fabric, timeouts."""
+    """Return the fields both targets read, such as SLO, margin, profiling and fabric."""
     spec: dict[str, Any] = {}
     slo: dict[str, Any] = {}
     for key, name in zip(("ttftS", "tpotS", "routerOverheadS"), SLO, strict=True):
@@ -355,7 +355,7 @@ def _shared(env: Mapping[str, str], take: Any, problems: list[str]) -> dict[str,
 
 
 def _kubernetes(env: Mapping[str, str]) -> Converted:
-    """The fleet `narwhal deploy --target kubernetes` built from the environment."""
+    """Return the fleet `narwhal deploy --target kubernetes` built from the environment."""
     built = build(env)
     fleet = built.fleet
     fleet["spec"].pop("stopped", None)
@@ -364,7 +364,7 @@ def _kubernetes(env: Mapping[str, str]) -> Converted:
 
 
 def _inputs(env: Mapping[str, str]) -> dict[str, str]:
-    """The variables of `env` that `ssh_env` should give back: every SSH deployment input."""
+    """Return the variables of `env` that `ssh_env` should give back: every SSH deployment input."""
     found = {}
     for name, value in env.items():
         if not is_input(name):
@@ -379,8 +379,10 @@ def _inputs(env: Mapping[str, str]) -> dict[str, str]:
 def convert(
     env: Mapping[str, str], *, target: str = "ssh", secrets_file: str | None = None
 ) -> Converted:
-    """The fleet and secrets `env`, an `.env`'s variables, describes for `target`. Raises
-    `InputError` naming each variable no field can hold."""
+    """Return the fleet and secrets that `env`, an `.env`'s variables, describes for `target`.
+
+    Raise `InputError` naming each variable no field can hold.
+    """
     if target == "kubernetes":
         return _kubernetes(env)
     converted = _ssh(env)
@@ -392,7 +394,7 @@ def convert(
     # Only deployment inputs are compared, so no secret reaches a note.
     given = _inputs(fleet_spec.ssh_env(converted.fleet, converted.secrets))
     before = _inputs(env)
-    # The fleet file names its hosts, which an `.env` never did.
+    # The fleet file names its hosts. An `.env` does not.
     given.pop("NARWHAL_SSH_HOST_NAMES", None)
     for name in sorted(set(before) | set(given)):
         secret = name in SECRET_KEYS.values() or name.endswith("_PASSWORD")
@@ -489,7 +491,7 @@ _PER_ENGINE = re.compile(
 )
 # How the workstation reaches the cluster and where the export Jobs read: none is a field.
 _WORKSTATION = (target.NAMESPACE, target.CONTEXT, target.KUBECTL, target.STATE_CLAIM)
-# The fields every engine shares; a per-engine value that differs cannot be a fleet's.
+# The fields every engine shares. A per-engine value that differs cannot be a fleet's.
 _SHARED = re.compile(
     r"NARWHAL_NODE_[1-9][0-9]*_(ENGINE_IMAGE|ENGINE_MODEL_NAME|MODEL_TREE_SHA256|MODEL_PATH"
     r"|MODEL_SHA256)"
@@ -501,14 +503,12 @@ _FLEET_UID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 
 
 def build(env: Mapping[str, str], *, until: str | None = None) -> Built:
-    """The `NarwhalFleet` an `.env`'s deployment variables describe, the inverse of
-    `fleet_resource.spec_env`.
+    """Return the `NarwhalFleet` an `.env`'s deployment variables describe.
 
-    Every variable a field of the fleet holds becomes that field. Any other `NARWHAL_`
-    variable the Kubernetes target reads as an input becomes an `engines.launch` entry unless
-    the fleet refuses its name, as it refuses the names of credentials; a refused one is left
-    out and named in `dropped`. Raises `InputError` naming every missing or malformed input,
-    as `kubernetes_target.inputs()` finds them in the fleet the controller would read.
+    This inverts `fleet_resource.spec_env`. Every variable that a field of the fleet holds becomes
+    that field. Any other `NARWHAL_` variable that the Kubernetes target reads as an input becomes
+    an `engines.launch` entry, unless the fleet refuses its name. A refused variable is left out and
+    named in `dropped`. Raises `InputError` naming every missing or malformed input.
     """
     problems: list[str] = []
     for check in (api_key_secret, target.control_token_secret, target.model_token_secret):

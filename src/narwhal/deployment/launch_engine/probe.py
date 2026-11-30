@@ -1,11 +1,12 @@
 """`narwhal-engine probe`: prove that a checked plan's engine serves over HTTP.
 
-The probe first requires the engine that `start` recorded to be running unchanged: the same
-container, still on its first start, or the same native process. It then reads the engine's health,
-its version, which must equal the checked version, and its model list, which must name the plan's
-served model. As the backend's `LiveProbe` declares, it reads the process start from /metrics,
-which must be the recorded engine's start, and sends one completion. Each response lands in the
-output directory as it arrives, so a failed probe keeps the responses that led to its failure.
+The probe first requires the engine that `start` recorded to run unchanged: the same container
+on its first start, or the same native process. It then reads the engine's health, its version
+and its model list. The version must equal the checked version. The model list must name the
+plan's served model. As the backend's `LiveProbe` declares, the probe reads the process start
+from /metrics, which must be the recorded engine's start, and sends one completion. Each
+response goes to the output directory as it arrives, so a failed probe keeps the responses that
+led to its failure.
 """
 
 from __future__ import annotations
@@ -34,7 +35,7 @@ COMPLETION = {"prompt": "The sea is", "max_tokens": 32, "temperature": 0}
 
 
 def responses(live: LiveProbe) -> tuple[str, ...]:
-    """The response files a probe of an engine with `live` writes, in request order."""
+    """Return the response files a probe of an engine with `live` writes, in request order."""
     return (
         "health.txt",
         "version.json",
@@ -173,7 +174,7 @@ async def _requests(
 
 
 def summary(record: Mapping[str, Any]) -> str:
-    """The pass line that text output prints."""
+    """Return the pass line that text output prints."""
     parts = ["health", "version", "model"]
     if "process_start_time_seconds" in record:
         parts.append("process start")

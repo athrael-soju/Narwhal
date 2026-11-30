@@ -36,7 +36,7 @@ from .template import (
 
 # A run that failed, or that ended without recording its end, resumes in its run directory.
 RESUMABLE = ("failed", "starting")
-# A fleet that is up: a run checks it again in its run directory, skipping what still holds.
+# A fleet that is up. A run checks it in its run directory and skips what still holds.
 UP = ("launched", "ready")
 
 
@@ -170,7 +170,7 @@ def _run(root: Path, module: str, args: list[str], log: str, default_timeout: fl
 
 @contextlib.contextmanager
 def memory_samples(run: Path, gpus: list[str], name: str) -> Iterator[None]:
-    """Sample each GPU's memory every half second; with several GPUs each row names its GPU."""
+    """Sample each GPU's memory every half second. With several GPUs, each row names its GPU."""
     stopped = threading.Event()
 
     def sample() -> None:
@@ -207,11 +207,11 @@ def _helper_records(run: Path) -> list[tuple[Path, dict]]:
 
 
 def _engine_records(run: Path, *, every_attempt: bool) -> list[dict]:
-    """The engines of a launched instance, as their launch directories record them.
+    """Return the engines of a launched instance, as their launch directories record them.
 
-    The native launcher records each engine before its health checks, failures included. An
-    engine's newest launch directory names its current process; `every_attempt` adds the
-    processes of its earlier launch directories in the run. A run that 0.13.0 started has no
+    The native launcher records each engine before its health checks, failures included. The
+    newest launch directory of an engine names its current process. `every_attempt` adds the
+    processes of its earlier launch directories in the run. A run from release 0.13.0 has no
     launch directories and records each engine in `engine-<n>/native-process.json`.
     """
     from . import launch
@@ -266,9 +266,9 @@ def _mark(root: Path) -> str:
 
 
 def _started_elsewhere(root: Path, record: bool) -> list[Path]:
-    """The user's other instances with a fleet up, read from the user's record directory.
+    """Return the user's other instances with a fleet up, read from the user's record directory.
 
-    Each `up` leaves a mark there naming its instance; a mark whose instance is stopped or
+    Each `up` leaves a mark there that names its instance. A mark whose instance is stopped or
     gone is removed. With `record`, this instance's mark is written.
     """
     try:
@@ -392,7 +392,7 @@ def up(root: Path, alongside: bool = False) -> dict:
 
 
 def _launch_checks(root: Path, config: dict, spec: dict) -> set[int]:
-    """Check the engine runtime and the model files against the instance; return its ports."""
+    """Check the engine runtime and the model files against the instance. Return its ports."""
     if starts_directly(config):
         from . import direct
 
@@ -413,7 +413,7 @@ def _launch_checks(root: Path, config: dict, spec: dict) -> set[int]:
 
 
 def _remove_earlier_runs(root: Path, previous: dict | None) -> None:
-    """Keep the last run's logs for a look after a restart; earlier runs leave."""
+    """Keep the logs of the last run for review after a restart. Remove earlier runs."""
     kept = Path(previous["run"]).name if previous is not None else None
     for earlier in root.glob("run-*"):
         if earlier.name == kept:

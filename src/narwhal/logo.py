@@ -1,10 +1,10 @@
 """The Narwhal logo as terminal art, for the views that head themselves with it.
 
-Each row is its characters, in braille, eight dots to a character, and for each character
-whether it belongs to the tusk (t) or the body (b). Both sizes are drawn from
-docs/assets/narwhal.png. `SMALL` is 8 rows, for a view short of room such as `narwhal dev
-watch`. `LARGE` is 12 rows and shows the tusk's stripes, the eye, the mouth, the tail and the
-flipper.
+Each row holds its characters in braille, eight dots to a character. It records for each
+character whether the character belongs to the tusk (t) or the body (b). Both sizes are drawn
+from docs/assets/narwhal.png. `SMALL` has 8 rows, for a view short of room such as `narwhal dev
+watch`. `LARGE` has 12 rows and shows the stripes of the tusk, the eye, the mouth, the tail and
+the flipper.
 """
 
 from __future__ import annotations
@@ -41,7 +41,7 @@ STYLES = {"t": "bright_cyan", "b": "bright_white"}
 
 
 def art(rows: tuple[tuple[str, str], ...] = LARGE) -> Text:
-    """The logo `rows` hold, the tusk in cyan and the body in white."""
+    """Return the logo `rows` hold, the tusk in cyan and the body in white."""
     drawn = Text(no_wrap=True)
     for row, (characters, parts) in enumerate(rows):
         if row:

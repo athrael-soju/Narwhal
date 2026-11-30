@@ -199,8 +199,11 @@ class RouterSampleTests(unittest.TestCase):
 
 @contextmanager
 def unix_server(routes: dict[str, tuple[str, str]]) -> Iterator[tuple[Path, list[tuple]]]:
-    """Serve `routes`, each path's content type and body, on a Unix socket; yield the socket and
-    each request's path, query and diagnostic header."""
+    """Serve `routes` on a Unix socket.
+
+    Each route maps a path to its content type and body. Yield the socket and each request's
+    path, query and diagnostic header.
+    """
     seen: list[tuple] = []
 
     class Handler(http.server.BaseHTTPRequestHandler):
@@ -277,7 +280,7 @@ class UnixSocketTests(unittest.TestCase):
 
 
 def sample(router: str, ha: dict | None, after: dict | None = None) -> dict:
-    """A router sample whose two state reads report `ha` and then `after`."""
+    """Build a router sample whose two state reads report `ha` and then `after`."""
     state = {"journal_run": "j1", **({"ha": ha} if ha is not None else {})}
     return {"router": router, "state": state, "ha_after": (ha or {}) if after is None else after}
 

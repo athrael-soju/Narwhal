@@ -1,13 +1,13 @@
 """Steps that `narwhal deploy run` runs on a host, in the release's `narwhal-host` image.
 
-A step runs one command in a container of the host image, in the deployment directory the
-`images` stage filled, with the role file loaded. The container sees the host's network, its
-Docker daemon through the socket, its `/dev` read-only, and the deployment directory and each
-engine's model and run directory at their host paths, so a path the step hands the daemon
-names the same file on the host. Its output goes to the host log, and the files it names come
-back to the stage's attempt directory on the workstation, the evidence of a failed step
-included. `SSHRunner` lets a supervisor run its commands on the host itself, and `ImageShell`
-runs any host script in the image, as the fabric stages need.
+A step runs one command in a container of the host image, in the deployment directory the `images`
+stage filled, with the role file loaded. The container sees the host's network, its Docker daemon
+through the socket, its `/dev` read-only, and the deployment directory and each engine's model and
+run directory at their host paths, so a path the step hands the daemon names the same file on the
+host. The step's output goes to the host log, and the files it names come back to the stage's
+attempt directory on the workstation, including the evidence of a failed step. `SSHRunner` lets a
+supervisor run its commands on the host itself, and `ImageShell` runs any host script in the image,
+as the fabric stages need.
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ FILE = "narwhal-file "
 # A file returned gzip-compressed, as a Kubernetes gate Job returns its files, so evidence that
 # grows with the engines, such as a first-token calibration, fits the Job's log.
 FILE_GZ = "narwhal-file-gz "
-# The most a compressed file may expand to; a returned file is evidence, not a model.
+# The most a compressed file may expand to. A returned file is evidence, not a model.
 FILE_GZ_LIMIT = 1024 * 1024 * 1024
 STATUS = "narwhal-status "
 LAST = "narwhal-last "
@@ -42,7 +42,7 @@ _RELATIVE = re.compile(r"(?:[A-Za-z0-9_.+-]+/)*[A-Za-z0-9_.+-]+")
 
 
 class StepFailed(RuntimeError):
-    """A command of a step exited non-zero; the files it left are in the attempt directory."""
+    """A command of a step exited non-zero. The files it left are in the attempt directory."""
 
     def __init__(self, host: str, operation: str, status: int, cause: str, log: Path) -> None:
         self.host = host
@@ -70,14 +70,13 @@ _NO_SOCKET = (
 class Container:
     """How one host runs a step in the host image.
 
-    `image` is the image ID the `images` stage found on the host, and `remote_dir` the
-    deployment directory below the SSH user's home. `paths` are host directories the step
-    reads at their own path, such as each engine's model and run directory, and `writable`
-    the ones it also writes, such as the lease directory. `events` binds the user's KV event
-    root, `gpus` passes the host's accelerators (`cuda`, `rocm`, or `auto` for whichever the
-    host has), `rdma` its verbs devices
-    with locked memory, and `pid_host` the host's process namespace, so a diagnostic can name
-    the process that holds a port.
+    `image` is the image ID the `images` stage found on the host. `remote_dir` is the deployment
+    directory below the SSH user's home. `paths` are host directories the step reads at their own
+    path, such as each engine's model and run directory. `writable` are the ones it also writes,
+    such as the lease directory. `events` binds the user's KV event root. `gpus` passes the host's
+    accelerators (`cuda`, `rocm`, or `auto` for whichever the host has). `rdma` passes its verbs
+    devices with locked memory. `pid_host` shares the host's process namespace, so a diagnostic can
+    name the process that holds a port.
     """
 
     image: str
@@ -102,12 +101,12 @@ class Container:
 
 
 def options(container: Container, *, home: str | None = None) -> str:
-    """Shell text that checks the host and sets the positional parameters to the `docker run`
-    options of `container`, with `$root` the deployment directory's absolute path.
+    """Return shell text that checks the host and sets the `docker run` options of `container`.
 
-    `home` is the SSH user's home, `$HOME` by default. Every bind has the same path inside as
-    on the host, and a read-only path the host lacks is left out, so the step's own check
-    names it as it would on the host."""
+    The options become the positional parameters, and `$root` is the deployment directory's absolute
+    path. `home` is the SSH user's home, `$HOME` by default. Every bind has the same path inside as
+    on the host. A read-only path the host lacks is left out, so the step's own check names it.
+    """
     base = shlex.quote(home) if home else '"$HOME"'
     socket = shlex.quote(DOCKER_SOCKET)
     lines = [
@@ -165,11 +164,12 @@ def options(container: Container, *, home: str | None = None) -> str:
 
 
 def in_image(container: Container, script: str) -> str:
-    """A host script that runs `script` in a container of the host image and exits with its
-    status, from the user's home, with the script's standard input.
+    """Return a host script that runs `script` in a container of the host image.
 
-    A signal that stops the host script, such as its time limit, removes the container, which
-    would otherwise outlive its `docker run` client."""
+    The script exits with the container's status, runs from the user's home and passes its standard
+    input on. A signal that stops the host script, such as its time limit, removes the container,
+    which would otherwise outlive its `docker run` client.
+    """
     name = f"narwhal-step-{uuid.uuid4().hex[:16]}"
     return f"""set -eu
 umask 077
@@ -188,8 +188,11 @@ exit "$status"
 
 
 def detached(container: Container, name: str, argv: Sequence[str]) -> str:
-    """Host shell text that starts `argv` in a detached container `name` of the host image,
-    from the deployment directory, after removing an earlier container of that name."""
+    """Return host shell text that starts `argv` in a detached container `name` of the host image.
+
+    The container starts in the deployment directory, after any earlier container of that name is
+    removed.
+    """
     if not re.fullmatch(r"narwhal-[a-z0-9][a-z0-9_.-]*", name):
         raise ValueError(f"container name {name!r} must start with narwhal-")
     return (
@@ -210,13 +213,13 @@ def supervised_argv(
     environment_file: str,
     stop_timeout_s: int,
 ) -> tuple[str, ...]:
-    """The host command that runs `argv` as the supervised container `name` of the host image:
-    detached, from the deployment directory, restarted by Docker's `on-failure` policy, with
-    `--init` so a stop's SIGTERM reaches `argv`. It prints the new container's ID.
+    """Return the host command that runs `argv` as the supervised container `name`.
 
-    The container reads its environment from `environment_file`, so no value appears in an
-    argument list. The container of the name stops and is removed first: the name carries the
-    run ID, so it is this run's, an earlier attempt's or one a start left unrecorded.
+    The container is detached, starts in the deployment directory, restarts under Docker's
+    `on-failure` policy, and runs with `--init` so a stop's SIGTERM reaches `argv`. It reads its
+    environment from `environment_file`, so no value appears in an argument list. A container of the
+    name stops and is removed first, as the name carries the run ID. The command prints the new
+    container's ID.
     """
     from .supervision import RUN_LABEL
 
@@ -234,8 +237,10 @@ def supervised_argv(
 
 
 def shell_script(container: Container, role: str) -> str:
-    """A host command that opens an interactive shell in the host image, in the deployment
-    directory, with `role`'s environment loaded."""
+    """Return a host command that opens an interactive shell in the host image.
+
+    The shell starts in the deployment directory with `role`'s environment loaded.
+    """
     inner = f"set +x; . ./runs/deployment/.env.{role} && exec bash --noprofile --norc -i"
     return (
         f"fail() {{ printf '{HOST_CAUSE}%s\\n' \"$1\" >&2; exit 4; }}\n"
@@ -272,7 +277,7 @@ cd {shlex.quote(remote_dir)}
 
 
 def _gunzip(data: bytes) -> bytes:
-    """`data` decompressed, refused past FILE_GZ_LIMIT or with anything after its stream."""
+    """Return `data` decompressed, refusing more than FILE_GZ_LIMIT or data after its stream."""
     inflater = zlib.decompressobj(wbits=31)
     found = inflater.decompress(data, FILE_GZ_LIMIT + 1)
     if len(found) > FILE_GZ_LIMIT or inflater.unconsumed_tail:
@@ -283,8 +288,10 @@ def _gunzip(data: bytes) -> bytes:
 
 
 def files(output: str) -> dict[str, bytes]:
-    """The files a step returned, by their path relative to the attempt directory, from
-    FILE lines and gzip-compressed FILE_GZ lines."""
+    """Return the files a step returned, by path relative to the attempt directory.
+
+    They come from the FILE lines and the gzip-compressed FILE_GZ lines of `output`.
+    """
     found = {}
     for line in output.splitlines():
         prefix = next((p for p in (FILE, FILE_GZ) if line.startswith(p)), None)
@@ -313,10 +320,10 @@ def write(directory: Path, returned: Mapping[str, bytes]) -> None:
 class Step:
     """One command on one host, in a fresh working directory of the deployment directory.
 
-    `workdir` is created first, and must not exist yet. `command` is shell text; quote its
-    arguments with `shlex`. `returns` maps each name in the attempt directory to a path on
-    the host, a directory's files included, returned whether the command passed or not.
-    `container` runs the whole step in the host image; without it the step runs on the host.
+    `workdir` is created first, and must not exist yet. `command` is shell text, so quote its
+    arguments with `shlex`. `returns` maps each name in the attempt directory to a path on the host,
+    a directory's files included, returned whether the command passed or not. `container` runs the
+    whole step in the host image. Without it the step runs on the host.
     """
 
     host: Host
@@ -405,8 +412,10 @@ ln "$temporary" {path} || fail {shlex.quote(f"{target} already exists")}
 
 
 def replace(ssh: SSH, host: Host, stage: str, source: Path, target: str) -> None:
-    """Copy `source` over `target` on `host`, checked against the source's SHA-256 and renamed
-    into place, so a reader sees the old file or the new one."""
+    """Copy `source` over `target` on `host`, checked against its SHA-256.
+
+    The file is renamed into place, so a reader sees the old file or the new one.
+    """
     expected = hashlib.sha256(source.read_bytes()).hexdigest()
     path = shlex.quote(target)
     temporary = shlex.quote(f"{target}.part-{expected[:16]}")

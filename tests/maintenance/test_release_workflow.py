@@ -1,5 +1,7 @@
-"""The release workflow publishes only on a release, signs only in one job, pins every action,
-and signs as the identity the Kubernetes deployment page verifies."""
+"""The release workflow publishes only on a release and signs only in one job.
+
+It pins every action and signs as the identity the Kubernetes deployment page verifies.
+"""
 
 import copy
 import re
@@ -67,9 +69,9 @@ def publishes(job: dict) -> bool:
 def gated(jobs: dict, name: str) -> bool:
     """Whether job `name` runs only after inspect found a release commit.
 
-    A job is skipped when a job it needs was skipped, unless its condition calls a status
-    function, so the gate holds either in the job's own condition or through every path of its
-    needs."""
+    A job is skipped when a job it needs was skipped, unless its condition calls a status function.
+    The gate therefore holds in the job's own condition or through every path of its needs.
+    """
     job = jobs[name]
     condition = str(job.get("if", ""))
     if RELEASE_GATE in condition and "inspect" in needs(job):
@@ -93,7 +95,7 @@ def id_token_jobs(workflow: dict) -> set[str]:
 
 
 def documented_cosign_verify() -> list[str]:
-    """The `cosign verify` command of the Kubernetes page, as arguments."""
+    """Return the `cosign verify` command of the Kubernetes page, as arguments."""
     text = KUBERNETES.read_text()
     commands = re.findall(r"(?m)^cosign verify (?:[^\n]*\\\n)*[^\n]*$", text)
     if len(commands) != 1:
@@ -102,7 +104,7 @@ def documented_cosign_verify() -> list[str]:
 
 
 def section(text: str, heading: str, level: int = 3) -> str:
-    """The body of the `heading` section at `level`, up to the next heading of any level."""
+    """Return the body of the `heading` section at `level`, up to the next heading of any level."""
     found = re.search(rf"(?ms)^{'#' * level} {re.escape(heading)}\n(.*?)(?=^#{{1,3}} )", text)
     if found is None:
         raise AssertionError(f"no section {heading!r}")
@@ -259,8 +261,8 @@ class ReleasePermissionTests(unittest.TestCase):
         self.assertEqual(self.workflow["permissions"], {"contents": "read"})
 
     def test_only_the_signing_job_and_pypi_request_an_oidc_token(self) -> None:
-        # PyPI's trusted publishing needs its own token; the image and charts get theirs only
-        # in the sign job.
+        # PyPI's trusted publishing needs its own token. The image and charts get theirs only in the
+        # sign job.
         self.assertEqual(id_token_jobs(self.workflow), {"sign", "pypi"})
         self.assertEqual(self.jobs["pypi"]["permissions"], {"id-token": "write"})
         for name, job in self.jobs.items():

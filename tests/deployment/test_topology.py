@@ -1,6 +1,8 @@
-"""The topology `discover` derives: one layout rule for any number of hosts or nodes, the
-override precedence of the fleet's own values, the node probe's parsing, and the derivation
-over the discovery fixtures."""
+"""Tests for the topology `discover` derives.
+
+They cover the layout rule for any number of hosts or nodes, the override precedence of the
+fleet's own values, the node probe's parsing, and the derivation over the discovery fixtures.
+"""
 
 from __future__ import annotations
 
@@ -215,7 +217,7 @@ class DerivationTests(unittest.TestCase):
         self.assertEqual(record[0]["engine_port"], "8100")
 
     def test_a_named_hca_port_gives_the_engine_its_device_interface_and_gid(self):
-        # Two HCAs on each host: discovery chooses mlx5_0 on fabric0; the fleet names mlx5_1.
+        # Two HCAs on each host. Discovery chooses mlx5_0 on fabric0. The fleet names mlx5_1.
         machines = []
         for index, address in enumerate(("10.0.0.1", "10.0.0.2")):
             hcas = [hca_port(), hca_port("fabric1", device="mlx5_1", gid=5)]
@@ -375,11 +377,11 @@ def gpu_node(name: str, *taints: dict, resource: str = "nvidia.com/gpu") -> dict
 
 
 class NodeSelectionTests(unittest.TestCase):
-    """The nodes a fleet that names none takes: those the engine pods can be scheduled on."""
+    """The nodes a fleet that names none takes are those the engine pods can be scheduled on."""
 
     def test_a_node_whose_taint_keeps_the_engine_pods_off_is_skipped(self):
-        # Discovery's Jobs name their node, so they ran on a tainted node the scheduler then
-        # refused the engine pod for, and the fleet failed only at engine-start.
+        # A discovery Job names its node. It can run on a tainted node that the scheduler
+        # refuses for the engine pod, and the fleet then fails at engine-start.
         nodes = [
             gpu_node("gpu-a"),
             gpu_node("gpu-b", {"key": "dedicated", "value": "training", "effect": "NoSchedule"}),
@@ -489,8 +491,10 @@ DERIVED = {
 
 
 class OverrideTests(unittest.TestCase):
-    """A GID index or RoCE mode the fleet sets after a `discover` outranks the one it derived:
-    the change reruns `fabric-edge` alone, which measures the fleet's value."""
+    """A GID index or RoCE mode the fleet sets after a `discover` outranks the one it derived.
+
+    The change reruns `fabric-edge` alone, which measures the fleet's value.
+    """
 
     def test_the_fleets_value_outranks_the_derived_one(self):
         for fleet, index, mode in (

@@ -33,8 +33,8 @@ def private_path(name: str) -> bool:
             and name.endswith(".json")
             and name != "config/hosts.example.json"
         )
-        # The retired fleet control service's private configurations, which name hosts and
-        # hooks, stay unpublishable on a checkout that still holds one.
+        # The fleet control service's private configurations name hosts and hooks. They stay
+        # unpublishable on any checkout that holds one.
         or (name.startswith("config/fleet-control.") and name.endswith(".json"))
         or (
             name.startswith("config/fleet.")

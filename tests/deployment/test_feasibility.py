@@ -47,7 +47,7 @@ CONFIG = {
 def one_node(
     lengths: tuple[int, ...], context: int, transport: str = "ucx_tcp", ttft: float = 2.0
 ) -> Settings:
-    """The walkthrough's one-node fleet: a 2 s TTFT, 0.1 s margin and 0.05 s overhead."""
+    """Return the walkthrough's one-node fleet: a 2 s TTFT, 0.1 s margin and 0.05 s overhead."""
     return Settings(ttft, 0.05, 0.1, lengths, transport, 1, context)
 
 
@@ -82,8 +82,10 @@ class ShapeTests(unittest.TestCase):
 
 
 class WalkthroughTests(unittest.TestCase):
-    """The one-node walkthrough's fleet: lengths up to 8,190 tokens over ucx_tcp, or up to
-    16,382 with a context of 16,384."""
+    """The one-node walkthrough's fleet.
+
+    Lengths reach 8,190 tokens over ucx_tcp, or 16,382 with a context of 16,384.
+    """
 
     def test_long_tcp_lengths_fail_a_short_target_naming_the_deadline_and_the_longest_fit(self):
         found = estimate(ModelShape.of(CONFIG), one_node((256, 8192, 16382), 16384, ttft=1.75))
@@ -162,7 +164,7 @@ TCP_LENGTHS, RDMA_LENGTHS = (256, 4096, 8190), (256, 8192, 16382)
 
 
 def qualified(root: Path) -> Path:
-    """A model directory with the qualification model's config.json."""
+    """Return a model directory with the qualification model's config.json."""
     directory = root / "qualified-model"
     directory.mkdir()
     (directory / "config.json").write_text(json.dumps(QUALIFIED))
@@ -170,9 +172,12 @@ def qualified(root: Path) -> Path:
 
 
 class MeasuredBandTests(unittest.TestCase):
-    """Preflight's measured budget on each layout lies between the estimate divided by
-    1 + MARGIN and the estimate, with a 2 s TTFT, 0.1 s margin and 0.05 s overhead: engine
-    pods on Kubernetes nodes with two GPUs an engine, and engines on SSH hosts."""
+    """Preflight's measured budget on each layout lies between the estimate and its fraction.
+
+    The fraction is the estimate divided by 1 + MARGIN. The tests use a 2 s TTFT, 0.1 s margin and
+    0.05 s overhead. The layouts are engine pods on Kubernetes nodes with two GPUs an engine, and
+    engines on SSH hosts.
+    """
 
     NET, HOST = feasibility.NETWORK, feasibility.ONE_HOST
     MEASURED = (
@@ -309,8 +314,10 @@ class SshPlanTests(unittest.TestCase):
 
 
 class DerivedTopologyPlanTests(unittest.TestCase):
-    """`plan --model` on SSH hosts whose fleet leaves the engines' GPUs and transport to
-    `discover` prices the topology `discover` will derive from the hosts."""
+    """`plan --model` prices the topology `discover` will derive.
+
+    The SSH hosts' fleet leaves the engines' GPUs and transport to `discover`.
+    """
 
     deploy = test_deploy.DeployTests.deploy
     PROBE = "inspect GPUs, interfaces and HCAs"
@@ -328,8 +335,10 @@ class DerivedTopologyPlanTests(unittest.TestCase):
         )
 
     def hosts(self, gpus: int, *, without_image: str = "") -> None:
-        """Each engine host holds the release's host image, but `without_image`, and the
-        probe finds `gpus` GPUs and an ACTIVE HCA port on each."""
+        """Give each engine host the release's host image, except `without_image`.
+
+        The probe finds `gpus` GPUs and an ACTIVE HCA port on each.
+        """
         release = self.fleet.release
         for n, host in enumerate(("node-1", "node-2"), start=1):
             if host != without_image:
@@ -337,8 +346,8 @@ class DerivedTopologyPlanTests(unittest.TestCase):
             self.fleet.inspected[host] = inspection(gpus, f"198.51.100.{n}")
 
     def test_the_estimate_prices_the_gpus_and_transport_discover_derives(self):
-        # A one-GPU count puts even the low end of the estimate above this target; the four
-        # GPUs discover gives each engine fit it.
+        # A one-GPU count puts even the low end of the estimate above this target. The four GPUs
+        # discover gives each engine fit it.
         os.environ["NARWHAL_TTFT_S"] = "0.95"
         self.hosts(4)
         code, result = self.deploy("plan", "--model", str(self.model))
@@ -378,8 +387,10 @@ class DerivedTopologyPlanTests(unittest.TestCase):
 
 
 class _Hosts:
-    """SSH hosts that hold the release's host image and report `observed` to the topology
-    probe, recording each operation and wrapped script."""
+    """SSH hosts that hold the release's host image and report `observed` to the topology probe.
+
+    They record each operation and wrapped script.
+    """
 
     def __init__(self, observed: dict) -> None:
         self.release = deploy_hosts.manifest()
@@ -444,8 +455,10 @@ class PlannedTopologyTests(unittest.TestCase):
 
 
 class RecordedTopologyTests(unittest.TestCase):
-    """On Kubernetes, the controller derives the topology from nodes the workstation does not
-    read, so `plan` prices the topology the run's last `discover` derived."""
+    """`plan` prices the topology the run's last `discover` derived.
+
+    On Kubernetes, the controller derives the topology from nodes the workstation does not read.
+    """
 
     ENV: ClassVar[dict[str, str]] = {
         "NARWHAL_CALIBRATION_INPUT_TOKENS": "256,4096",
@@ -537,7 +550,7 @@ class DerivedTargetTests(unittest.TestCase):
         self.cfg.first_token_timeout_s = self.DEADLINE
         self.first, self.second = (spec.iid for spec in self.cfg.engines)
         store = ProfileStore(self.cfg.profiles_path)
-        # The second engine prefills and decodes slower; each target must price it.
+        # The second engine prefills and decodes slower. Each target must price it.
         store.put(fixtures.profile(self.second, ttft_c=0.5, tpot_intercept=0.004))
         self.store = store
         self.fleet = {

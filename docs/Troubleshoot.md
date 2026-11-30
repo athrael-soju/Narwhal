@@ -27,9 +27,9 @@ Start from the router's health and readiness:
 
 - If a request to `/health` fails, query the peer's `/ready` to identify the lease holder. Inspect the router process, host, and network path.
 - If `/health` reports `standby`, send traffic and lifecycle actions to the active lease holder.
-- If `/health` reports `fenced`, identify the current lease holder and remove the fenced router from the load balancer. A fenced router whose `/health` answers HTTP 503 lost its own lease: it exits once it can reach the lease store, and its supervisor starts it again as the standby. If it keeps answering 503, it cannot reach the lease store: check its path to the API server, the witness or the lease file's storage.
+- If `/health` reports `fenced`, identify the current lease holder and remove the fenced router from the load balancer. A fenced router whose `/health` answers HTTP 503 lost its own lease. It exits when it can reach the lease store, and its supervisor restarts it as the standby. If it keeps answering 503, it cannot reach the lease store. Check its path to the API server, the witness or the lease file's storage.
 - If `/health` reports `maintenance`, follow `/narwhal/lifecycle` through the engine wave until readiness returns.
-- If `/health` reports `degraded`, read `reason` in `/ready`. It names degraded monitoring, a lease that expired, pending engine identity validation, or no available engines.
+- If `/health` reports `degraded`, read `reason` in `/ready`. It names degraded monitoring, an expired lease, pending engine identity validation, or no available engines.
 - If both routers return HTTP 503 from `/ready`, compare their refusal reasons. Inspect backend health, lifecycle holds, engine monitoring, the lease holder, and state handoff freshness.
 
 For rising client errors:
@@ -67,7 +67,7 @@ Procedures by path:
 
 ## Fleet overload with healthy engines
 
-Use this procedure when HTTP 429, 503, or 504 responses rise while engines pass health checks. If the router has ejected or held engines, follow [Engine and whole-wave recovery](troubleshoot/01-Engine-Recovery.md) first.
+Use this procedure when HTTP 429, 503, or 504 responses rise while engines pass health checks. If the router ejected or held engines, follow [Engine and whole-wave recovery](troubleshoot/01-Engine-Recovery.md) first.
 
 ### Classify outcomes by reason
 
@@ -130,7 +130,7 @@ Check: read `admission_price` on the refused journal rows. Its [parts](telemetry
 
 | `cause`              | Cause                                                                                                                                                                                                                         | Action                                                                                                                                                                                                              |
 | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `queue`              | `backlog_s` (prefill work resident on the cheapest prefill engine), `elapsed_s` (time the request already waited) and `handoff_s` (wait for the first decode token after prefill) push `price_s` past the TTFT budget. | Reduce the offered rate. Add prefill capacity when `backlog_s` dominates, or decode capacity when `handoff_s` dominates. Clients can retry after `Retry-After`, which excludes the time the request already waited. |
+| `queue`              | `backlog_s` is the prefill work resident on the cheapest prefill engine. `elapsed_s` is the time the request already waited. `handoff_s` is the wait for the first decode token after prefill. Together they push `price_s` past the TTFT budget. | Reduce the offered rate. Add prefill capacity when `backlog_s` dominates, or decode capacity when `handoff_s` dominates. Clients can retry after `Retry-After`. It excludes the time the request already waited. |
 | `prompt`             | The prompt's own prefill, `own_prefill_s`, exceeds the TTFT budget.                                                                                                                                                           | Shorten the prompt, or raise `slo.ttft_s`. Draining the prefill backlog does not clear this cause.                                                                                                                  |
 | `aggregate_unpriced` | Zero prefill engines are live, and every candidate engine carries decode work.                                                                                                                                                | Check `pools.prefill` and `ejected` in `/narwhal/state`, then restore a live prefill engine. `controller.min_prefill` sets the [prefill role floor](configuration/02-Serving-and-Role-Control.md#role-floors).      |
 
@@ -179,10 +179,10 @@ Action: reduce the offered rate, or add capacity. In `open` mode, compare a run 
 3. Compare completed throughput and the share of requests meeting the service-level objective, from `narwhal_served_total` and `narwhal_slo_met_total`.
 4. Reduce ingress traffic, or add a fleet that passed deployment validation, before raising a limit.
 
-The fix has worked when the counter you matched in the table above stops rising at the same offered rate.
+The fix works when the counter you matched in the table above stops rising at the same offered rate.
 
 Before you change an admission, queue, retry or in-flight setting, read [Choosing admission, queue and retry settings](operate/07-Admission-Queue-and-Retry-Settings.md) for the client outcomes of each value.
 
 ## Validating recovery
 
-Run the [release validation drills](operate/05-Release-Drills.md#validating-every-release). To reproduce an engine that stops answering without ending its process, freeze its container with `docker pause`, as the [frozen engine drill](operate/05-Release-Drills.md#frozen-engine-drill) describes, and check the recovery with `narwhal fleet status`.
+Run the [release validation drills](operate/05-Release-Drills.md#validating-every-release). To reproduce an engine that stops answering without ending its process, freeze its container with `docker pause`, as the [frozen engine drill](operate/05-Release-Drills.md#frozen-engine-drill) describes. Check the recovery with `narwhal fleet status`.

@@ -1,18 +1,13 @@
-"""What a gate Job of `narwhal deploy --target kubernetes` runs around its command.
+"""The command a gate Job of `narwhal deploy --target kubernetes` runs.
 
-`run` unpacks the inputs the runner sent in the Job's ConfigMap, runs one command, and prints
-the files it names as `narwhal-file-gz <name> <base64 of the gzip-compressed file>` lines, then
-one `narwhal-manifest` line with each uncompressed file's SHA-256 and size. Compression keeps
-evidence that grows with the engines, such as a calibration of every directed engine pair, inside
-the log the runner reads. The runner reads them from the Job's log and refuses a log
-whose files differ from the manifest, so a truncated log fails loudly. The command's own
-output goes to standard error, so only this module writes those lines.
+`run` unpacks the inputs from the Job's ConfigMap and runs one command. It prints each file the
+command names as a `narwhal-file-gz` line, then one `narwhal-manifest` line with each uncompressed
+file's SHA-256 and size. The command's own output goes to standard error, so only this module writes
+those lines. With `NARWHAL_GATE_KEEP` set, `run` also writes the returned files under `files/` in
+that directory of the state volume.
 
-With `NARWHAL_GATE_KEEP` set, `run` also writes the returned files beneath that directory of the
-state volume, under `files/`.
-
-The module uses the standard library only: a discovery Job runs it in the engine image, from
-its ConfigMap, where Narwhal is not installed.
+The module uses the standard library only, because a discovery Job runs it in the engine image,
+where Narwhal is not installed.
 """
 
 from __future__ import annotations
@@ -62,10 +57,11 @@ def unpack(archive: Path, into: Path) -> None:
 
 
 def pack(files: dict[str, bytes], modes: dict[str, int] | None = None) -> bytes:
-    """A gzip tar of `files`, by their relative paths, for a gate's inputs ConfigMap.
+    """Return a gzip tar of `files`, by their relative paths, for a gate's inputs ConfigMap.
 
     The same files give the same bytes, the gzip header's time included, so a Job built again
-    after a restart has the digest of the one it adopts."""
+    after a restart has the digest of the one it adopts.
+    """
     buffer = io.BytesIO()
     with (
         gzip.GzipFile(fileobj=buffer, mode="wb", mtime=0) as zipped,
@@ -81,7 +77,10 @@ def pack(files: dict[str, bytes], modes: dict[str, int] | None = None) -> bytes:
 
 
 def returned(names: list[str]) -> dict[str, Path]:
-    """The files each `NAME=PATH` names; a NAME ending in / returns PATH's files beneath it."""
+    """Return the files each `NAME=PATH` names.
+
+    A NAME ending in `/` returns the files beneath PATH.
+    """
     found: dict[str, Path] = {}
     for item in names:
         name, _, path = item.partition("=")

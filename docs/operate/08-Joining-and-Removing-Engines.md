@@ -16,7 +16,9 @@ Prerequisites:
 - the same Narwhal release on both routers, so the standby can [adopt the membership](../http-api/07-Handoff-and-Lifecycle.md#membership-in-the-handoff) after a join or removal
 - a shell on the router host, in the environment and working directory of the router's launch, with `curl` and Python 3. That environment holds the router's [control token](../HTTP-API.md#control-token) in `NARWHAL_ROUTER_TOKEN`, which every join, removal, drain and readmission sends
 
-The commands below use the fleet file `runs/deployment/fleet.json`, the profile store `runs/profiles.json` at its `profiles.path`, the calibration artifact `runs/deployment/first-token-calibration.json` at its `engine.first_token_calibration_path`, and the limits file `runs/deployment/profiling-limits.json`. Replace them with your paths. Before each join or removal, set `ROUTER_URL` to the router that holds the lease, at its own address and not the load balancer's, as in [Engine restart and process replacement](03-Restart-Engines.md). The load balancer answers the membership and lifecycle routes with HTTP 404, and the standby answers them with HTTP 503. Set `IID` to the engine ID, and create a private run directory:
+The commands below use the fleet file `runs/deployment/fleet.json`, the profile store `runs/profiles.json` at its `profiles.path`, the calibration artifact `runs/deployment/first-token-calibration.json` at its `engine.first_token_calibration_path`, and the limits file `runs/deployment/profiling-limits.json`. Replace them with your paths.
+
+Before each join or removal, set `ROUTER_URL` to the router that holds the lease, as in [Engine restart and process replacement](03-Restart-Engines.md). Use the router's own address, not the load balancer's. The load balancer answers the membership and lifecycle routes with HTTP 404, and the standby answers them with HTTP 503. Set `IID` to the engine ID, and create a private run directory:
 
 ```bash
 for url in http://router-a:8000 http://router-b:8000; do
@@ -30,21 +32,21 @@ umask 077
 mkdir -p "$RUN_DIR"
 ```
 
-The router reads the profile store when an engine joins, at startup, and when a resumed restart or a standby takeover applies the state handoff. The steps below write each new store in `runs/` under a name that carries `$STAMP`, such as `runs/profiles-before-$STAMP.json`, and copy it over `runs/profiles.json`. Keep every store and sidecar they write, because the installed store's sidecar refers to each source store by its path and SHA-256 hash, as [Selection, refitting, and output](../cli/Profile.md#selection-refitting-and-output) describes.
+The router reads the profile store when an engine joins, at startup, and when a resumed restart or a standby takeover applies the state handoff. The steps below write each new store in `runs/` under a name that carries `$STAMP`, such as `runs/profiles-before-$STAMP.json`, and copy it over `runs/profiles.json`. Keep every store and sidecar that the steps write. The installed store's sidecar refers to each source store by its path and SHA-256 hash, as [Selection, refitting, and output](../cli/Profile.md#selection-refitting-and-output) describes.
 
 ## On a fleet that `narwhal deploy` runs
 
-On a `narwhal deploy` fleet, the inventory decides the engines. Each router container reads the fleet file and profile store that the run's `fleet-limits` stage wrote, `runs/deploy/<run-id>/stages/fleet-limits/attempt-<n>/fleet.json` and the files beside it, not `runs/deployment/fleet.json`, and runs without resume. A join or removal made with the steps below lasts only while the routers pass it on in their handoff: a router that starts without a handoff that carries the membership, as after both routers stopped or on a fleet with one router, serves the inventory's engines again. The next run that reruns `fleet-limits` writes the file from the inventory, and a removed engine that is still in the inventory starts again.
+On a `narwhal deploy` fleet, the inventory decides the engines. Each router container runs without resume. It reads the fleet file and profile store that the run's `fleet-limits` stage wrote, `runs/deploy/<run-id>/stages/fleet-limits/attempt-<n>/fleet.json` and the files beside it. It does not read `runs/deployment/fleet.json`. A join or removal made with the steps below lasts only while the routers pass it on in their handoff. A router that starts without a handoff that carries the membership serves the inventory's engines again. This happens after both routers stop, and on a fleet with one router. The next run that reruns `fleet-limits` writes the file from the inventory, and a removed engine that is still in the inventory starts again.
 
-To add or remove an engine for good, add or remove its host's `NARWHAL_NODE_<n>_*` inputs, then run `narwhal deploy run --run <run>`. A change to the hosts or their roles reruns `access`, `discover` and every stage after it, so the run restarts every engine and the fleet serves nothing until `router-start` passes, as [Rerunning after a change](../Deploy.md#rerunning-after-a-change) lists. Keep the steps below for an engine you add to a running pair for a while, or for a fleet whose routers you run yourself.
+To add or remove an engine for good, add or remove its host's `NARWHAL_NODE_<n>_*` inputs, then run `narwhal deploy run --run <run>`. A change to the hosts or their roles reruns `access`, `discover` and every stage after it. The run restarts every engine, and the fleet serves nothing until `router-start` passes, as [Rerunning after a change](../Deploy.md#rerunning-after-a-change) lists. Keep the steps below for an engine you add to a running pair for a while, or for a fleet whose routers you run yourself.
 
 ## Join an engine
 
 ### Start the engine
 
-1. Start the engine and its attestation sidecar from the members' checkpoint, under the fleet's engine contract, as in [Preparing, checking, and starting each engine](../deploy/03-Validate-Engines.md#preparing-checking-and-starting-each-engine) and [Starting the sidecar](../deploy/05-Attest.md#starting-the-sidecar).
+1. Start the engine and its attestation sidecar from the members' checkpoint. Use the fleet's engine contract, as in [Preparing, checking, and starting each engine](../deploy/03-Validate-Engines.md#preparing-checking-and-starting-each-engine) and [Starting the sidecar](../deploy/05-Attest.md#starting-the-sidecar).
 
-    A native vLLM engine must also load the model from the members' path. Set `NARWHAL_MODEL_DIR`, and `NARWHAL_MODEL_PATH` when the members set it, to the members' values. vLLM's NIXL handshake compares a hash that covers the `--model` path, so an engine that loads identical files from another directory passes `model identity` and then fails the fabric check with `NIXL compatibility hash mismatch` in a member's engine log. A container engine loads a checkpoint directory at `/model` on every host, so its host directory can differ.
+    A native vLLM engine must also load the model from the members' path. Set `NARWHAL_MODEL_DIR`, and `NARWHAL_MODEL_PATH` when the members set it, to the members' values. vLLM's NIXL handshake compares a hash that covers the `--model` path. An engine that loads identical files from another directory passes `model identity`. It then fails the fabric check, and a member's engine log shows `NIXL compatibility hash mismatch`. A container engine loads a checkpoint directory at `/model` on every host, so its host directory can differ.
 
 2. Check that the engine's `/health` returns HTTP 200 and that `/v1/models` lists the configured model.
 
@@ -83,7 +85,7 @@ PY
 
 ### Profile the engine
 
-The join requires a store with a profile for each member and the new engine. A removal leaves the engine's rows in the store. A merge whose `--fleet` file omits the engine drops them, as the [store update after a removal](#update-the-fleet-file-and-the-profile-store) does, and as step 6 below does for another engine's join once the fleet file omits it. An engine that rejoins while the store still holds its rows, with the [process generation](../configuration/01-Fleet-Schema.md#attestation) of its stored profile, needs no new profile, so skip this section.
+The join requires a store with a profile for each member and the new engine. A removal leaves the engine's rows in the store. A merge whose `--fleet` file omits the engine drops those rows. The [store update after a removal](#update-the-fleet-file-and-the-profile-store) does this, and so does step 6 below for the join of another engine. An engine that rejoins while the store still holds its rows needs no new profile if it has the [process generation](../configuration/01-Fleet-Schema.md#attestation) of its stored profile. In that case, skip this section.
 
 Copy the profile of a member in place of steps 1 to 4 when the new engine meets two conditions:
 
@@ -97,7 +99,7 @@ Replace `e0` with the member:
   --copy-from e0 --only "$IID" --out "runs/profiles-$IID-$STAMP.json"
 ```
 
-The copy needs no drained peer. It refuses an engine whose launch evidence or KV capacity differs from the member's profile, as [Copying a member's profile](../cli/Profile.md#copying-a-members-profile) describes. Profile that engine with steps 1 to 4. Then continue at step 5.
+The copy needs no drained peer. It refuses an engine whose launch evidence or KV capacity differs from the member's profile, as [Copying a member's profile](../cli/Profile.md#copying-a-members-profile) describes. Profile that engine with steps 1 to 4, then continue at step 5.
 
 1. The profiler requires the limits file to name exactly the candidate fleet's engines. Add the new engine's sequence limit to a copy, replacing `256` with its `runtime.max_sequences`, as [Profiling idle engines](../deploy/06-Profile-and-Preflight.md#profiling-idle-engines) describes:
 
@@ -114,7 +116,7 @@ The copy needs no drained peer. It refuses an engine whose launch evidence or KV
     PY
     ```
 
-2. On an SGLang fleet, the sweep also switches and loads a peer engine, as [SGLang pairs](../cli/Profile.md#sglang-pairs) describes. With `--only`, the peer is the engine after the new one in the candidate fleet file, or the first engine when the new one is last, as the script above writes it. To choose another peer, sweep with a copy of the candidate fleet file that moves that engine to the front and keeps the new engine last. The merge and the join do not depend on engine order. [Drain the peer](03-Restart-Engines.md#drain-the-engine) until it reports `ready to stop`, and keep it running until the sweep ends. With `--router-url`, the profiler stops before it contacts any engine while the router has not drained the peer, as [Router drain check](../cli/Profile.md#router-drain-check) describes.
+2. On an SGLang fleet, the sweep also switches and loads a peer engine, as [SGLang pairs](../cli/Profile.md#sglang-pairs) describes. With `--only`, the peer is the engine after the new one in the candidate fleet file. When the new engine is last, as the script above writes it, the peer is the first engine. To choose another peer, sweep with a copy of the candidate fleet file. In the copy, move the peer to the front and keep the new engine last. The merge and the join do not depend on engine order. [Drain the peer](03-Restart-Engines.md#drain-the-engine) until it reports `ready to stop`. Keep it running until the sweep ends. With `--router-url`, the profiler stops before it contacts any engine if the router has not drained the peer, as [Router drain check](../cli/Profile.md#router-drain-check) describes.
 
 3. Profile the new engine alone, with the sweep options of the current profiles:
 
@@ -154,7 +156,7 @@ The copy needs no drained peer. It refuses an engine whose launch evidence or KV
 
 ### Calibrate the first-token deadline
 
-When `engine.first_token_calibration_path` is set, the join requires a calibration that covers every directed pair of the candidate fleet. Calibrate against the candidate fleet file, with the current artifact as the base:
+When `engine.first_token_calibration_path` is set, the join requires a calibration that covers every directed pair of the candidate fleet. Calibrate against the candidate fleet file. Use the current artifact as the base:
 
 ```bash
 .venv/bin/narwhal-check --fleet "$RUN_DIR/fleet-with-$IID.json" \
@@ -166,11 +168,15 @@ When `engine.first_token_calibration_path` is set, the join requires a calibrati
 
 Use the `--input-tokens` and `--samples` that the current artifact records in `input_tokens` and `samples_per_group`. When a recorded length leaves room for fewer than two output tokens, run the command without `--calibration-base`, with `--input-tokens` chosen as in [Calibrating the first-token deadline](../deploy/06-Profile-and-Preflight.md#calibrating-the-first-token-deadline). Set `--observation-timeout-s` above `engine.first_token_timeout_s` and at most `serving.request_timeout_s`.
 
-With `--calibration-base`, the run reuses each complete group of the current artifact whose two engines keep their URL and process generation. It measures the rest: every directed pair that includes the new engine, and the pairs of any member whose URL or process generation changed. On SGLang, the run switches each measured pair's engines into the roles its probes need. It does this on the engines themselves, outside the router's role control, and returns each engine it measured to its starting role at the end. Run it while the members carry no client traffic. Alternatively, calibrate one member at a time, as [Calibrate under client traffic](#calibrate-under-client-traffic) describes. The pairs that include the new engine run one at a time on SGLang and at most two at a time on other backends, so the run's length grows with the number of members and input lengths.
+With `--calibration-base`, the run reuses each complete group of the current artifact whose two engines keep their URL and process generation. It measures the rest: every directed pair that includes the new engine, and the pairs of any member whose URL or process generation changed.
+
+On SGLang, the run switches each measured pair's engines into the roles its probes need. It does this on the engines themselves, outside the router's role control. At the end, it returns each measured engine to its starting role.
+
+Run the calibration while the members carry no client traffic. Alternatively, calibrate one member at a time, as [Calibrate under client traffic](#calibrate-under-client-traffic) describes. The pairs that include the new engine run one at a time on SGLang and at most two at a time on other backends. The run's length grows with the number of members and input lengths.
 
 #### Calibrate under client traffic
 
-To keep the fleet serving, calibrate the new engine against one member at a time. The router holds that member out of placement while the run measures it, and the other members serve client requests. The remaining members must carry the client load, and the fleet must keep a live prefill and decode engine without the held member. Under `recovery.engine_restart_policy: whole_wave` the router drains only whole waves, so calibrate with the fleet idle instead.
+To keep the fleet serving, calibrate the new engine against one member at a time. The router holds that member out of placement while the run measures it, and the other members serve client requests. The remaining members must carry the client load. The fleet must keep a live prefill engine and a live decode engine without the held member. Under `recovery.engine_restart_policy: whole_wave` the router drains only whole waves, so calibrate with the fleet idle instead.
 
 For each member:
 
@@ -205,7 +211,9 @@ done
 cp "$BASE" "$RUN_DIR/first-token-calibration.json"
 ```
 
-Each run but the last exits 1 and writes an `incomplete` artifact, because `unmeasured_groups` lists the pairs of the members still to come. The last run reuses every earlier group and writes a `complete` artifact when every group passed. A pair between two members whose URL or process generation changed needs both members drained. The run that reaches such a pair stops with the message of the router drain check. When a readmission fails, fix the cause that `GET /narwhal/lifecycle` reports and readmit the member again before you continue.
+Each run but the last exits 1 and writes an `incomplete` artifact, because `unmeasured_groups` lists the pairs of the members still to come. The last run reuses every earlier group. It writes a `complete` artifact when every group passed.
+
+A pair between two members whose URL or process generation changed needs both members drained. The run that reaches such a pair stops with the message of the router drain check. When a readmission fails, fix the cause that `GET /narwhal/lifecycle` reports and readmit the member again before you continue.
 
 Check and install `$RUN_DIR/first-token-calibration.json` as below.
 
@@ -258,11 +266,11 @@ cp "runs/profiles-before-$STAMP.json" runs/profiles.json
 cp "runs/profiles-before-$STAMP.samples.json" runs/profiles.samples.json
 ```
 
-Without the pre-join store, a router that starts with resume off, or resumes a handoff at generation 0, fails with `stale profiles for unconfigured engines`. If you installed a new calibration artifact, also copy `$RUN_DIR/first-token-calibration-before.json` back over `runs/deployment/first-token-calibration.json`.
+Without the pre-join store, a router that starts with resume off, or resumes a handoff at generation 0, fails with `stale profiles for unconfigured engines`. If you installed a new calibration artifact, also copy `$RUN_DIR/first-token-calibration-before.json` over `runs/deployment/first-token-calibration.json`.
 
 ### Keep the engine across restarts
 
-Once the join succeeds, install `$RUN_DIR/fleet-with-$IID.json` as the fleet file of both routers' launch commands, so that every restart keeps the engine. On a `narwhal deploy` fleet, no file you install keeps it, as [On a fleet that `narwhal deploy` runs](#on-a-fleet-that-narwhal-deploy-runs) describes. After an engine rejoins under the same ID with a different entry, install the new fleet file on each router host before the next restart or failover.
+After the join succeeds, install `$RUN_DIR/fleet-with-$IID.json` as the fleet file of both routers' launch commands. Every restart then keeps the engine. On a `narwhal deploy` fleet, no installed file keeps it. [On a fleet that `narwhal deploy` runs](#on-a-fleet-that-narwhal-deploy-runs) describes why. When an engine rejoins under the same ID with a different entry, install the new fleet file on each router host before the next restart or failover.
 
 ## Remove an engine
 

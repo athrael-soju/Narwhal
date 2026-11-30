@@ -28,7 +28,7 @@ def child_env(pythonpath: str | None) -> dict[str, str]:
     return env
 
 
-# The control token every router this run starts takes; the measurements send none.
+# The control token every router this run starts takes. The measurements send none.
 ROUTER_TOKEN = secrets.token_hex(32)
 
 

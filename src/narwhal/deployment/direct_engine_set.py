@@ -8,7 +8,7 @@ shares one directory with every other engine for the backend's KV handoff files.
 The engines take no launch plan and no attestation, so the fleet that routes over them has no
 `engine_contract`. The router admits them as it admits the engines of `narwhal dev`. Every
 production fleet runs attested engines, which the fleet controller builds from
-`engine_set.statefulset_values`. `tools/maintenance/chart_e2e.py` runs these direct engines
+`engine_set.statefulset_values`. `tools/maintenance/chart_e2e.py` runs the direct engines
 because kind has no GPUs.
 """
 
@@ -35,7 +35,7 @@ _CPUS = re.compile(r"([1-9][0-9]*)")
 
 
 def _cpus(limit: Any) -> int:
-    """Whole CPUs of a limit such as 2 or "4"; the engine runs one thread on each."""
+    """Whole CPUs of a limit such as 2 or "4". The engine runs one thread on each."""
     found = _CPUS.fullmatch(str(limit))
     if found is None:
         raise ValueError(f"give the CPU limit as whole CPUs, not {limit!r}")
@@ -58,13 +58,12 @@ def direct_values(
     service: str = "engines",
     state_claim: str = "narwhal-state",
 ) -> dict[str, Any]:
-    """The `directEngines` values of `count` engines of `backend`.
+    """Return the `directEngines` values of `count` engines of `backend`.
 
-    `binary` is the engine server's path in `image`, `model_file` the model's path inside the
-    model volume, and `runtime` the backend's runtime section, as a `narwhal dev` template
-    holds it. `resources` gives each engine's CPU and memory requests and limits. The
-    environment the direct start adds is the engine's, in place of the image's variables of the
-    same name.
+    `binary` is the engine server's path in `image`. `model_file` is the model's path inside the
+    model volume. `runtime` is the backend's runtime section, as a `narwhal dev` template holds
+    it. `resources` gives each engine's CPU and memory requests and limits. The environment that
+    the direct start adds replaces the image's variables of the same name.
     """
     if count < 2:
         raise ValueError("a disaggregated fleet needs at least two engines")
@@ -106,7 +105,10 @@ def direct_values(
 
 
 def fleet_engines(values: Mapping[str, Any], cluster_domain: str = "cluster.local") -> list[dict]:
-    """The fleet file's engine entries for direct engines: the first half prefill, as dev does."""
+    """Return the fleet file's engine entries for direct engines, with the first half prefill.
+
+    Dev splits the engines the same way.
+    """
     count = values["count"]
     domain = f"{values['serviceName']}.{values['namespace']}.svc.{cluster_domain}"
     return [

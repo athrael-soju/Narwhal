@@ -84,8 +84,11 @@ class TokenTests(unittest.TestCase):
 
 
 def assert_unauthenticated(case, response, sent):
-    """`response` is the 401 of a control route: one JSON body for every route, which names the
-    control token's setting and holds no token, key or header value."""
+    """Assert `response` is the 401 of a control route.
+
+    One JSON body serves every route. It names the control token's setting and holds no token, key
+    or header value.
+    """
     case.assertEqual(response.status_code, 401, response.text)
     case.assertEqual(response.headers["www-authenticate"], "Bearer")
     case.assertEqual(response.headers["content-type"], "application/json")
@@ -99,8 +102,10 @@ def assert_unauthenticated(case, response, sent):
 
 
 class ControlRouteTests(unittest.IsolatedAsyncioTestCase):
-    """A primary and a standby both refuse a control request without the token before acting,
-    and name only the token's setting."""
+    """A primary and a standby both refuse a control request without the token before acting.
+
+    They name only the token's setting.
+    """
 
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -156,7 +161,7 @@ class ControlRouteTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(response.status_code, 503, response.text)
 
     async def send_body(self, path, headers, size, chunk=1024 * 1024):
-        """Stream a `size`-byte body to `path`; return the status and the bytes read."""
+        """Stream a `size`-byte body to `path`. Return the status and the bytes read."""
         read = 0
         status = {}
 
@@ -212,7 +217,7 @@ class ControlRouteTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual((await client.get(path)).status_code, 200)
 
     async def test_a_route_refuses_with_the_same_body_as_the_router(self):
-        # The router's own check answers first; a route's token dependency answers alike.
+        # The router's own check answers first. A route's token dependency answers alike.
         response = await serving_app._unauthenticated(None, serving_app.Unauthenticated())
         self.assertEqual(response.status_code, 401)
         middleware = (await self.requests(FORGED["another token"]))[0][1]
@@ -230,8 +235,10 @@ class ControlRouteTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ForgedJoinTests(unittest.IsolatedAsyncioTestCase):
-    """A host that serves a copy of a member's attestation cannot join without the token, so
-    the router never sends it the engine key, whatever route the backend reads identity from."""
+    """A host that serves a copy of a member's attestation cannot join without the token.
+
+    The router never sends it the engine key, whatever route the backend reads identity from.
+    """
 
     async def test_a_forged_join_never_receives_the_engine_key(self):
         connectors = {

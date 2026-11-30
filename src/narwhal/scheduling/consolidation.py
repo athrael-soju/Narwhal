@@ -170,8 +170,9 @@ class ConsolidationSafety:
         )
 
     def consolidation_evidence_snapshot(self) -> dict[str, object]:
-        """Snapshots within one demand bucket and risk window reuse the first capture, so frequent
-        scrapes price the demand window once per bucket.
+        """Return the evidence, reusing the first capture within one demand bucket and risk window.
+
+        Frequent scrapes price the demand window once per bucket.
         """
         now = self._clock()
         key = (math.floor(now / self.demand.arrivals.bucket_s), self._risk_since)
@@ -185,7 +186,10 @@ class ConsolidationSafety:
         return out
 
     def risk_handoff(self) -> dict[str, object] | None:
-        """The receiver collects fresh arrivals to close its evidence window."""
+        """Return the risk kind, age and event counts, or None without a risk.
+
+        The receiver collects fresh arrivals to close its evidence window.
+        """
         if self._risk_since is None:
             return None
         return {

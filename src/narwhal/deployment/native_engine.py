@@ -41,7 +41,7 @@ from .launch_engine.start import (
 
 
 def process_identity(pid: int) -> dict[str, int | str]:
-    """The pid, boot ID and start ticks of a live process group leader."""
+    """Return the pid, boot ID and start ticks of a live process group leader."""
     boot_id = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
     stat = Path(f"/proc/{pid}/stat").read_text()
     fields = stat.rsplit(")", 1)[1].split()
@@ -64,7 +64,7 @@ def native_identity(run: Path, plan: dict, pid: int | str) -> EngineIdentity:
 
 
 def owns_process(identity: dict) -> bool:
-    """Whether the leader that `identity` records is still alive as that leader."""
+    """Return whether the leader that `identity` records is still alive as that leader."""
     try:
         return process_identity(identity["pid"]) == identity
     except (FileNotFoundError, ProcessLookupError, ValueError):
@@ -77,10 +77,10 @@ def _process_stat(pid: int) -> tuple[str, int, int, int]:
 
 
 def group_members(identity: dict) -> dict[int, int]:
-    """Live members of the recorded leader's session, by pid and start ticks.
+    """Return the live members of the recorded leader's session, by pid and start ticks.
 
-    The members stay visible after the leader exits. A leader pid that now names another
-    process yields none.
+    The members stay visible after the leader exits. A leader pid that names another process
+    yields none.
     """
     if Path("/proc/sys/kernel/random/boot_id").read_text().strip() != identity["boot_id"]:
         return {}
@@ -267,7 +267,7 @@ STARTUP_RECORDS = ("shared-start.json", "native-start.json", "container.id", "na
 
 
 def own_gpu(run: Path, plan: dict) -> str:
-    """The one GPU UUID that a plan's CUDA_VISIBLE_DEVICES selects."""
+    """Return the one GPU UUID that a plan's CUDA_VISIBLE_DEVICES selects."""
     selected = read_env(run / "engine.env").get("CUDA_VISIBLE_DEVICES", "")
     if not re.fullmatch(r"GPU-[0-9A-Za-z-]+", selected):
         raise ValueError(

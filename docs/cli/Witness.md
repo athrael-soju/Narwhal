@@ -4,14 +4,14 @@ description: narwhal-witness holds the lease a router pair on SSH hosts elects i
 
 # `narwhal-witness`
 
-`narwhal-witness` holds one lease for a router pair: the holder, the epoch that fences it, and the expiry. Run it on a third host, such as the load balancer host, and start both routers with `--lease-url` pointing at it, as [Electing the primary through a witness](../operate/01-Start-Routers.md#electing-the-primary-through-a-witness) describes. It needs no shared storage.
+`narwhal-witness` holds one lease for a router pair: the holder, the epoch that fences it, and the expiry. Run it on a third host, such as the load balancer host. Start both routers with `--lease-url` pointing at it, as [Electing the primary through a witness](../operate/01-Start-Routers.md#electing-the-primary-through-a-witness) describes. It needs no shared storage.
 
 ```bash
 export NARWHAL_ROUTER_TOKEN="$(cat <token-file>)"
 narwhal-witness --state /var/lib/narwhal/witness.json --host <private-address> --port 8470
 ```
 
-The witness decides every claim itself and compares no clock with another host's. It counts each lease's TTL on its own `CLOCK_BOOTTIME` from when it grants the request, and the router stops serving `--lease-safety-margin` seconds before that TTL ends, counted from when it sent the request.
+The witness decides every claim itself and compares no clock with another host's. It counts each lease's TTL on its own `CLOCK_BOOTTIME` from when it grants the request. The router stops serving `--lease-safety-margin` seconds before that TTL ends, counted from when it sent the request.
 
 ## Routes
 
@@ -34,25 +34,35 @@ The token never crosses the network. Each request carries three headers:
 
 - `X-Narwhal-Witness-Time`: the sender's Unix time, with six decimal places.
 - `X-Narwhal-Witness-Nonce`: 32 random hex digits.
-- `X-Narwhal-Witness-Signature`: `sha256=` and the HMAC-SHA256, under the token, of these lines joined by newlines: `narwhal.witness-request`, the method, the path, the SHA-256 of the body in hex, the time and the nonce.
+- `X-Narwhal-Witness-Signature`: `sha256=` and the HMAC-SHA256, under the token, of six lines joined by newlines. The lines are `narwhal.witness-request`, the method, the path, the SHA-256 of the body in hex, the time and the nonce.
 
-The witness refuses a request with HTTP 401 when the signature does not match, when its time is more than 30 seconds from the witness's own clock, or when it repeats a nonce the witness has seen. Every answer to a lease route, a refusal too, carries `X-Narwhal-Witness-Signature` over `narwhal.witness-answer`, the status, the SHA-256 of the body and the request's nonce. The router ignores an answer without that signature, so a forged or replayed grant cannot make it serve.
+The witness refuses a request with HTTP 401 in three cases:
 
-The 30-second window and the start time are the only places the witness reads a wall clock, and they decide only whether a request is heard. A router whose clock drifts past the window cannot renew, so it fences, and cannot claim. Keep the hosts' clocks synchronised, such as with chrony or systemd-timesyncd. The witness forgets the nonces it saw when it restarts, so it refuses with HTTP 401 an acquire, renew or release signed before it started. That signed refusal gives the witness's start as `started_at`, in Unix seconds, and a router whose clock runs behind the witness's signs its requests from that time until its own clock passes it, so it renews at once instead of fencing. A request captured before a restart can be replayed after it only when the router that signed it runs ahead of the witness's clock by more than the time the witness was down. Even then, a replay can only repeat what a router asked for: it can delay a takeover by one TTL, but not grant the lease to a router that did not ask for it. Reads stay open, as a replayed read changes nothing.
+- The signature does not match.
+- The request's time is more than 30 seconds from the witness's own clock.
+- The request repeats a nonce the witness has seen.
+
+Every answer to a lease route, a refusal too, carries `X-Narwhal-Witness-Signature` over `narwhal.witness-answer`, the status, the SHA-256 of the body and the request's nonce. The router ignores an answer without that signature, so a forged or replayed grant cannot make it serve.
+
+The witness reads a wall clock in two places only: the 30-second window and its start time. They decide only whether a request is heard. A router whose clock drifts past the window cannot renew, so it fences, and it cannot claim. Keep the hosts' clocks synchronised, such as with chrony or systemd-timesyncd.
+
+The witness forgets the nonces it saw when it restarts. It therefore refuses with HTTP 401 an acquire, renew or release signed before it started. That signed refusal gives the witness's start as `started_at`, in Unix seconds. A router whose clock runs behind the witness's signs its requests with that time until its own clock passes it. It then renews at once instead of fencing.
+
+A request captured before a restart can be replayed after it only when the signing router's clock runs ahead of the witness's clock. The lead must exceed the time the witness was down. Even then, a replay can only repeat what a router asked for. It can delay a takeover by one TTL, but it cannot grant the lease to a router that did not ask for it. Reads stay open, because a replayed read changes nothing.
 
 ## State and restarts
 
-The witness writes the lease to `--state` before it answers a grant to a new holder or a release: a temporary file beside it, `fsync`, rename, and `fsync` of the directory. It does not write renewals, which change neither the holder nor the epoch. When the write fails, the request gets HTTP 503 and nothing changes.
+The witness writes the lease to `--state` before it answers a grant to a new holder or a release. It writes a temporary file beside it, runs `fsync`, renames the file, and runs `fsync` on the directory. It does not write renewals, which change neither the holder nor the epoch. When the write fails, the request gets HTTP 503 and nothing changes.
 
-After a restart, a state file that names an unreleased holder keeps that lease for its TTL from the restart, and its holder may renew it at once with a request signed after the start. A primary therefore keeps serving through a witness restart that ends inside its deadline, `--lease-ttl` less `--lease-safety-margin` after its last renewal. A released lease is free at once.
+After a restart, a state file that names an unreleased holder keeps that lease for its TTL from the restart. Its holder may renew it at once with a request signed after the start. A primary therefore keeps serving through a witness restart that ends inside its deadline, `--lease-ttl` less `--lease-safety-margin` after its last renewal. A released lease is free at once.
 
-When the state file is missing, the witness cannot tell whether it granted a lease before the file was lost, so it grants none for `--max-ttl` seconds. `GET /lease` reports that hold as `hold_s`. The first grant after it writes a new state file, and its epoch follows the highest epoch the claiming router has seen, so epochs never go back while a router remembers one. A first start on a new host waits out the same hold.
+When the state file is missing, the witness cannot tell whether it granted a lease before the file was lost. It grants none for `--max-ttl` seconds. `GET /lease` reports that hold as `hold_s`. The first grant after the hold writes a new state file. Its epoch follows the highest epoch the claiming router has seen, so epochs never go back while a router remembers one. A first start on a new host waits out the same hold.
 
-The witness refuses to start, with exit status 2, without a valid `NARWHAL_ROUTER_TOKEN` or with a state file it cannot read, and with exit status 1 when it cannot bind its address.
+The witness refuses to start in two cases. It exits with status 2 without a valid `NARWHAL_ROUTER_TOKEN` or with a state file it cannot read. It exits with status 1 when it cannot bind its address.
 
 ## Security
 
-Bind the witness to a private address that both router hosts reach, and allow only those hosts to reach its port. The witness speaks plain HTTP: signatures keep a host on the network from forging, altering or replaying a lease request or answer, but it can read the holder and epoch, and it can stop the pair from serving by dropping the witness's traffic. Whoever holds the token can take or release the lease. Keep it in a mode 0600 file, as [Starting a router pair](../operate/01-Start-Routers.md#starting-a-router-pair) describes.
+Bind the witness to a private address that both router hosts reach, and allow only those hosts to reach its port. The witness speaks plain HTTP. Signatures keep a host on the network from forging, changing or replaying a lease request or answer. A host on the network can still read the holder and epoch, and can stop the pair from serving by dropping the witness's traffic. Whoever holds the token can take or release the lease. Keep the token in a mode 0600 file, as [Starting a router pair](../operate/01-Start-Routers.md#starting-a-router-pair) describes.
 
 ## Options
 

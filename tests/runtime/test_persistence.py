@@ -48,8 +48,8 @@ class HandoffTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(list(self.root.glob(".*.tmp")), [])
 
     async def test_a_slow_disk_never_stalls_the_event_loop_or_reorders_handoffs(self):
-        # A new primary answered 429 "router saturated: loop lag 1.49s" while it wrote its
-        # handoff, with an fsync, on the event loop several times a second.
+        # A new primary writes its handoff, with an fsync, several times a second. The write must
+        # not saturate the event loop, which would answer 429 "router saturated: loop lag 1.49s".
         written = []
         real = state.write
 

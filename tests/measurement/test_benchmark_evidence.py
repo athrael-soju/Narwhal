@@ -242,8 +242,8 @@ class EvidenceTests(unittest.TestCase):
         outer = self
 
         def sampled_after_change():
-            # The sample in flight may have read the router before the change; the next one
-            # reads it all after. Holding the reply gives every run its own samples.
+            # The sample in flight may have read the router before the change. The next one reads it
+            # all after. Holding the reply gives every run its own samples.
             with outer.scraped:
                 target = outer.scrapes + 2
                 outer.scraped.wait_for(lambda: outer.scrapes >= target, timeout=30)

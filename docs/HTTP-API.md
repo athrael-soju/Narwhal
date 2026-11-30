@@ -7,7 +7,7 @@ description: Reference for the OpenAI-compatible completion routes and the healt
 | To | Call |
 | --- | --- |
 | Send a completion request | [`POST /v1/completions`, `POST /v1/chat/completions`](http-api/01-Requests.md) |
-| See which model is configured | [`GET /v1/models`](http-api/04-Inspection.md#get-v1models) |
+| See the model that the fleet file configures | [`GET /v1/models`](http-api/04-Inspection.md#get-v1models) |
 | Confirm the router is alive | [`GET /health`](http-api/04-Inspection.md#get-health) |
 | Check readiness for client traffic | [`GET /ready`](http-api/04-Inspection.md#get-ready) |
 | Scrape metrics | [`GET /metrics`](http-api/04-Inspection.md#get-metrics) |
@@ -33,7 +33,7 @@ The routes that change membership, trust or lifecycle need the router's control 
 - `POST /narwhal/engines` and `DELETE /narwhal/engines/{iid}`
 - `POST /narwhal/lifecycle/drain` and `POST /narwhal/lifecycle/readmit`
 
-A request without the token, or with another one, gets HTTP `401` with `WWW-Authenticate: Bearer`, before the router checks whether it controls the fleet or reads the body. Every control route answers with the same body, which names the token's setting and holds nothing of the request or the token:
+A request without the token, or with another one, gets HTTP `401` with `WWW-Authenticate: Bearer`. The router answers before it checks whether it controls the fleet or reads the body. Every control route answers with the same body. The body names the token's setting and holds nothing of the request or the token:
 
 ```json
 {
@@ -45,9 +45,9 @@ A request without the token, or with another one, gets HTTP `401` with `WWW-Auth
 }
 ```
 
-The router compares the token in constant time. Every request other than a `GET`, `HEAD` or `OPTIONS` outside the completion routes is a control request and needs the token, so an unknown control path without it also gets `401`. With the token, a control request's body may hold at most 64 KiB; a longer one gets HTTP `413` once the router has read past that limit. Reads, completions, `/health`, `/ready` and `/metrics` need no token.
+The router compares the token in constant time. Every request outside the completion routes, other than a `GET`, `HEAD` or `OPTIONS`, is a control request and needs the token. An unknown control path without the token also gets `401`. With the token, a control request's body may hold at most 64 KiB. A longer body gets HTTP `413` when the router reads past that limit. Reads, completions, `/health`, `/ready` and `/metrics` need no token.
 
-The router reads the token from `NARWHAL_ROUTER_TOKEN` and refuses to start without one that holds at least 32 random bytes: 64 hex digits or 43 base64url characters. It also refuses a token equal to the engine API key, which every engine holds. Generate one with:
+The router reads the token from `NARWHAL_ROUTER_TOKEN`. It refuses to start without a token of at least 32 random bytes: 64 hex digits or 43 base64url characters. It also refuses a token equal to the engine API key, which every engine holds. Generate one with:
 
 ```bash
 python -c 'import secrets; print(secrets.token_hex(32))'

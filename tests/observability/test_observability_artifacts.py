@@ -41,8 +41,8 @@ class MonitoringArtifactTests(unittest.TestCase):
                 self.assertEqual(
                     {str(p.relative_to(root)) for p in root.rglob("*") if p.is_file()}, expected
                 )
-                # Container UIDs need search/read on each mount root and its contents;
-                # host ancestors retain the deployment account's access.
+                # Container UIDs need search and read on each mount root and its contents. Host
+                # ancestors retain the deployment account's access.
                 for mount in root.iterdir():
                     for path in [mount, *mount.rglob("*")]:
                         mode = path.stat().st_mode
@@ -182,10 +182,10 @@ class OrchestratorDashboardTests(unittest.TestCase):
     def test_a_pair_discovers_engines_from_one_source_that_reaches_the_active_router(self):
         """Prometheus keeps a failed discovery source's last list, one list per source.
 
-        A router without the lease answers /narwhal/targets with HTTP 503, so a discovery
-        source per router would keep the former active router's final list: an engine that
-        leaves after a takeover would stay a target. The pair reads one source, the load
-        balancer, and Prometheus scrapes each router's /metrics directly.
+        A router without the lease answers /narwhal/targets with HTTP 503. A discovery source per
+        router would then keep the former active router's final list, and an engine that leaves
+        after a takeover would stay a target. The pair reads one source, the load balancer, and
+        Prometheus scrapes each router's /metrics directly.
         """
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / "mounts"

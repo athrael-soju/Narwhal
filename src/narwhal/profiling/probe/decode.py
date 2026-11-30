@@ -193,7 +193,7 @@ class PrefillLegs:
         return self
 
     async def __aexit__(self, kind: object, error: BaseException | None, trace: object) -> None:
-        """Cancel the legs in flight; raise a finished leg's failure when the cohort succeeded."""
+        """Cancel the legs in flight. Raise a finished leg's failure when the cohort succeeded."""
         failed = next(
             (
                 failure
@@ -266,11 +266,11 @@ async def _retried_cohort(
     dialect: EngineDialect,
     beside: PrefillLegs | None = None,
 ) -> tuple[list[tuple[float, float, float]], dict[str, float]]:
-    """Run a cohort, rerunning it whole when an engine reports a request error or a stream
-    times out or drops.
+    """Run a cohort, rerunning it whole on an engine request error or a stream failure.
 
-    `beside` sends its prefill legs while each run lasts. A rerun discards the failed attempt's
-    intervals. The last error propagates after `ENGINE_ERROR_RETRIES` reruns.
+    A stream failure is a timeout or a drop. `beside` sends its prefill legs while each run lasts. A
+    rerun discards the failed attempt's intervals. The last error propagates after
+    `ENGINE_ERROR_RETRIES` reruns.
     """
     for attempt in range(ENGINE_ERROR_RETRIES + 1):
         try:
@@ -315,9 +315,9 @@ def decode_cells(
 ) -> tuple[int, ...]:
     """Return the cohorts measured at `input_len`.
 
-    Cohorts whose streams exceed the KV cache are skipped, and the largest cohort that fills at
-    most `LARGEST_FIT_KV_SHARE` of it is measured after the ones that fit. An input length
-    where fewer than two cohorts fit is skipped whole.
+    The function skips cohorts whose streams exceed the KV cache. It measures the largest cohort
+    that fills at most `LARGEST_FIT_KV_SHARE` of the cache after the cohorts that fit. It skips a
+    whole input length where fewer than two cohorts fit.
     """
     if kv_capacity_tokens is None:
         return concurrency
@@ -387,19 +387,18 @@ def _overlapping_tokens(state: dict[str, float], tokens: int, limit: int | None)
     return sized
 
 
-# Cells each pass must measure before its level is taken from them; with fewer, one disturbed
-# cell would set its pass's level.
+# The number of cells each pass must measure before its level is taken from them. With fewer, one
+# disturbed cell would set the level of its pass.
 LEVEL_MIN_CELLS = 3
 
 
 def pass_levels(gaps: dict[tuple[int, int], list[float]]) -> list[float]:
-    """Each decode pass's level: the median, over the cells, of the cell's gap in that pass over
-    the cell's median gap across passes.
+    """Return the level of each decode pass.
 
-    An engine's token interval can step by 5 to 10% and hold there for seconds, even with no
-    other engine busy, so the cells measured after a step all read high or low. The level of
-    each pass carries such a step, and a cell over its pass's level does not. A sweep with too
-    few cells has every level at 1.
+    The level is the median, over the cells, of the ratio of the cell's gap in that pass to the
+    cell's median gap across passes. It carries a step in an engine's token interval, which can hold
+    for seconds, and a cell's gap relative to it does not. A sweep with too few cells has every
+    level at 1.
     """
     counts = {len(values) for values in gaps.values()}
     if len(counts) > 1:
@@ -419,11 +418,11 @@ def _median_evidence(
     replicates: list[tuple[float, float, float]],
     levels: list[float],
 ) -> list[dict[str, object]]:
-    """Each replicate's evidence with its mean token interval and its pass's level, keeping the
-    raw intervals only of the replicate the cell's gap comes from.
+    """Return each replicate's evidence with its mean token interval and its pass's level.
 
-    Keeping one replicate's intervals holds the sample sidecar, which preflight's profile check
-    reads, at one replicate's size whatever the repeat count.
+    Keep the raw intervals only for the replicate that the cell's gap comes from. The sample
+    sidecar, which the profile check of preflight reads, stays at the size of one replicate for any
+    repeat count.
     """
     kept = sorted(range(len(replicates)), key=lambda i: replicates[i][2] / levels[i])[
         (len(replicates) - 1) // 2
@@ -458,12 +457,11 @@ async def probe_decode(
     block_tokens: int | None = None,
     skipped: list[dict[str, object]] | None = None,
 ) -> list[tuple[float, float, float]]:
-    """Measure the decode cells in `repeats` passes over every cell, and take each cell's gap
-    as the median of its passes, each over its pass's level (`pass_levels`).
+    """Measure the decode cells in `repeats` passes over every cell.
 
-    A slowdown through one cohort and a step that holds through the rest of a pass both stay
-    out of the cells: the first moves one pass of one cell, and the second moves its pass's
-    level.
+    Each cell's gap is the median of its passes, each relative to its pass's level (`pass_levels`).
+    A slowdown through one cohort moves one pass of one cell. A step that holds through the rest of
+    a pass moves the level of that pass. Neither reaches the cells.
     """
     reserved = dialect.decode_reserved_tokens
     reserved_blocks = dialect.kv_reserved_blocks
@@ -743,11 +741,11 @@ async def probe_prefill_share(
 ) -> list[tuple[float, float, float]]:
     """Return (prefill stall s, window s, mean resident token interval) for each offered share.
 
-    The `share_cohort` streams decode while prefill legs of `prefill_len` prompt tokens arrive
-    at Poisson times, at the offered share of the engine's time priced with the profile's
-    prefill fit. The window runs from the full cohort's first token to its first stream's
-    end. The stall prices the legs that completed in the window, and the interval is the
-    window over the tokens each stream delivered in it.
+    The `share_cohort` streams decode while prefill legs of `prefill_len` prompt tokens arrive at
+    Poisson times. The arrival rate gives the offered share of the engine's time, priced with the
+    profile's prefill fit. The window runs from the full cohort's first token to its first
+    stream's end. The stall prices the legs that completed in the window. The interval is the
+    window divided by the tokens each stream delivered in it.
     """
     cohort, target, tokens = share_cohort(profile, max_model_len)
     timeout = observation_timeout_s or 30.0

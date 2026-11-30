@@ -14,7 +14,10 @@ from pathlib import Path
 
 
 def _descendants() -> dict[int, int]:
-    """This worker's live descendants by start tick; as a subreaper it adopts their orphans."""
+    """Return this worker's live descendants by start tick.
+
+    As a subreaper, the worker adopts their orphans.
+    """
     rows = {}
     for path in Path("/proc").iterdir():
         if path.name.isdecimal():
@@ -65,7 +68,7 @@ def _stop(grace: float, kill: float) -> None:
         deadline = time.monotonic() + budget
         signalled: set[int] = set()
         while (live := _descendants()) and time.monotonic() < deadline:
-            # A process adopted after the first pass still gets the signal.
+            # A process adopted after the first pass gets the signal too.
             _signal({pid: ticks for pid, ticks in live.items() if pid not in signalled}, sig)
             signalled.update(live)
             _reap()
@@ -76,15 +79,11 @@ def _stop(grace: float, kill: float) -> None:
 def main() -> None:
     """Run the helper while keeping forked workers attached after their leader exits.
 
-    The helper starts only once the controller has recorded this worker in the stage's
-    evidence and written the start file. A worker whose controller is gone before then exits
-    without starting it, so no helper runs that recovery could not find.
-
-    SIGTERM stops the helper and every descendant within the cleanup and kill budgets, and the
-    worker then dies by SIGTERM. So does the removal of the stage's directory. A helper whose
-    controller dies keeps running, so status, down or the next runner can find and stop it, but
-    the worker no longer waits for a release that no controller can write: once the helper has
-    exited, it stops what the helper left and exits.
+    The helper starts only after the controller records this worker in the stage's evidence and
+    writes the start file. A worker whose controller is gone before then exits. SIGTERM or the
+    removal of the stage's directory stops the helper and every descendant within the cleanup
+    and kill budgets, and the worker then dies by SIGTERM. A helper whose controller dies keeps
+    running. Once the helper exits, the worker stops what it left and exits.
     """
     result = Path(sys.argv[1])
     release = Path(sys.argv[2])

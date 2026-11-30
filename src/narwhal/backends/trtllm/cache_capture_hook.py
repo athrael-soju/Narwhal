@@ -44,7 +44,7 @@ def state_bytes(manager: Any) -> int:
 
 
 def rank_layout(creator: Any, manager: Any) -> dict:
-    """The pages one sequence of a complete prompt occupies on this rank."""
+    """Return the pages one sequence of a complete prompt occupies on this rank."""
     tokens = int(manager.tokens_per_block)
     layers = [
         {
@@ -126,7 +126,7 @@ def patch(module: Any) -> None:
 
     def build_managers(self: Any, resources: dict, estimating_kv_cache: bool = False) -> Any:
         result = original(self, resources, estimating_kv_cache)
-        # The estimation pass builds throwaway managers; the serving pass follows it.
+        # The estimation pass builds throwaway managers. The serving pass follows it.
         if not estimating_kv_cache:
             record(self, resources)
         return result
@@ -143,7 +143,7 @@ class CreatorFinder(MetaPathFinder):
     def find_spec(self, name: str, path: Any, target: Any = None) -> Any:
         if name != CREATOR_MODULE or self.searching:
             return None
-        # The other finders locate the module; this one only wraps its loader.
+        # The other finders locate the module. This one only wraps its loader.
         self.searching = True
         try:
             spec = importlib.util.find_spec(name)

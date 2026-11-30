@@ -51,13 +51,13 @@ ATTESTATION_PATH = "/v1/attestation"
 PROCESS_PATH = "/v1/process"
 RESIDENCY_PATH = "/v1/residency"
 HCA_PATH = "/v1/hca"
-# A Kubernetes engine pod's records and published attestation, which its sidecar serves to the
-# gate Jobs, since the pod keeps them in an emptyDir no Job mounts.
+# A Kubernetes engine pod's records and published attestation. Its sidecar serves them to the
+# gate Jobs, because the pod keeps them in an emptyDir that no Job mounts.
 EVIDENCE_PATH = "/v1/pod-evidence"
 # The kernel's RDMA device tree, and the file that identifies the running host boot.
 INFINIBAND = Path("/sys/class/infiniband")
 BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
-# Socket names inside the launch plan's cache-event directory; the launcher uses the same.
+# Socket names inside the launch plan's cache-event directory. The launcher uses the same.
 EVENTS_SOCKET = "events.sock"
 REPLAY_SOCKET = "replay.sock"
 
@@ -69,11 +69,11 @@ class EngineIdentity:
 
 
 class EngineIdentityReader(ABC):
-    # False when the engine publishes no process start; its sidecar measures it on the host.
+    # False when the engine publishes no process start. Its sidecar measures it on the host.
     reports_process_start: ClassVar[bool] = True
-    # The contract fields the backend attests; None means every field.
+    # The contract fields that the backend attests. None means every field.
     contract_fields: ClassVar[frozenset[str] | None] = None
-    # The launch flag that carries the sequence limit; None means the backend attests none.
+    # The launch flag that carries the sequence limit. None means the backend attests none.
     sequence_flag: ClassVar[str | None] = None
     # True when the engine serves its version only to a caller holding the engine credential.
     identity_needs_key: ClassVar[bool] = False
@@ -224,7 +224,7 @@ async def fetch_engine_identity(
     start = None
     if not reader.reports_process_start:
         if process is not None:
-            # A host process read can run docker; it stays off the event loop.
+            # A host process read can run docker, so it stays off the event loop.
             start = await asyncio.to_thread(process)
         elif attestation_url:
             start = await read_process_start(
@@ -244,7 +244,7 @@ async def fetch_spec_identity(
     transport: httpx.AsyncBaseTransport | None = None,
     headers: dict[str, str] | None = None,
 ) -> EngineIdentity:
-    # None takes the fleet's health timeout and engine key headers; {} sends no headers.
+    # None takes the health timeout and engine key headers of the fleet. {} sends no headers.
     return await fetch_engine_identity(
         spec.url,
         timeout_s=cfg.health_timeout_s if timeout_s is None else timeout_s,
@@ -273,7 +273,7 @@ async def read_attestation(
     timeout_s: float,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> Any:
-    """The attestation `spec`'s sidecar serves, read with no credential."""
+    """Read the attestation that the sidecar of `spec` serves, with no credential."""
     if not spec.attestation_url:
         raise ValueError(f"{spec.iid}: attestation_url is not configured")
     async with httpx.AsyncClient(timeout=timeout_s, transport=transport) as client:
@@ -293,15 +293,13 @@ async def attest_identity(
     trusted_start: float | None = None,
     identify: IdentityRead | None = None,
 ) -> AttestedIdentity:
-    """Read `spec`'s live identity and verify `payload`, its attestation, against it.
+    """Read the live identity of `spec` and verify its attestation, `payload`, against it.
 
-    The engine's version and process start are read with no credential where the engine serves
-    them without one. An engine that serves its version only with the credential gets
-    `headers`, the fleet's engine headers by default, only after `payload` verifies against
-    the contract and the process start its sidecar reads, and, with `trusted_start`, only while
-    that start is the one the caller trusted the engine for. `identify` reads the identity, as
-    `fetch_spec_identity` does by default. Unreadable evidence raises `httpx.HTTPError` or
-    `ValueError`.
+    The version and process start are read with no credential where the engine serves them
+    without one. Otherwise the engine gets `headers`, the fleet's engine headers by default. The
+    check holds when `payload` verifies against the contract and the sidecar's process start and,
+    with `trusted_start`, that start is the one the caller trusted. `identify` reads the identity.
+    Unreadable evidence raises `httpx.HTTPError` or `ValueError`.
     """
     contract = cfg.engine_contract
     if contract is None:
@@ -367,7 +365,7 @@ async def read_process_start_of(
     transport: httpx.AsyncBaseTransport | None = None,
     identify: IdentityRead | None = None,
 ) -> float:
-    """The engine's live process start, read with no credential, from the engine or its sidecar.
+    """Read the engine's live process start with no credential, from the engine or its sidecar.
 
     `identify` reads an engine that publishes its process start, as `fetch_spec_identity` does
     by default.
@@ -406,7 +404,7 @@ async def read_hca_counters(
     timeout_s: float = 5.0,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> dict[str, Any] | None:
-    """The engine's HCA port counters from its sidecar, or None when it sends KV through none.
+    """Read the engine's HCA port counters from its sidecar, or None when it sends KV through none.
 
     A reading whose counter the sidecar could not read has a null `port_xmit_data` and its
     `counter_error`.
@@ -451,10 +449,11 @@ def attested_launch(payload: Any) -> dict[str, Any]:
     return launch if isinstance(launch, dict) else {}
 
 
-# The attested launch fields that must match across the fleet: the SHA-256 of the checkpoint's
-# config.json, the digest of every model file the launch reads, and the SHA-256 of a model
-# file the launch names. A launch that names no model file attests no model_sha256, and the
-# absent field compares as None. model_revision is a label, so it stays out of the comparison.
+# The attested launch fields that must match across the fleet: the SHA-256 of the config.json
+# of the checkpoint, the digest of every model file that the launch reads, and the SHA-256 of
+# a model file that the launch names. A launch that names no model file attests no
+# model_sha256, and the absent field compares as None. model_revision is a label, so the
+# comparison leaves it out.
 MODEL_IDENTITY_FIELDS = ("model_config_sha256", "model_tree_sha256", "model_sha256")
 
 
@@ -609,8 +608,8 @@ def verify_attestation(
 class HcaPort:
     """The RDMA device port that an engine sends its KV through, and the host it is on.
 
-    `host` names the engine's host where the deployment knows it, such as a Kubernetes engine
-    pod's node; an engine without one is told apart by its kernel's boot ID.
+    `host` names the host of the engine where the deployment knows it, such as the node of a
+    Kubernetes engine pod. The boot ID of the kernel tells apart engines that have no `host`.
     """
 
     device: str
@@ -625,12 +624,12 @@ class HcaPort:
         return cls(match[1], int(match[2]))
 
     def counters(self) -> dict[str, Any]:
-        """The port's transmit counter, in the kernel's 4-octet words, the host's boot ID, and
-        the host's name when it has one.
+        """Return the port's transmit counter, the host's boot ID and its name when it has one.
 
-        A counter that cannot be read leaves `port_xmit_data` null and names the reason in
-        `counter_error`; the port and the host still tell which engines share the host. An RDMA
-        device that a network namespace other than the host's sees has no port counters.
+        The counter is in the 4-octet words of the kernel. A counter that cannot be read leaves
+        `port_xmit_data` null and names the reason in `counter_error`. The port and the host
+        still tell which engines share the host. An RDMA device that a network namespace other
+        than the host's sees has no port counters.
         """
         boot_id = BOOT_ID.read_text().strip()
         if not boot_id:
@@ -687,10 +686,12 @@ def build_app(
     headers: Mapping[str, str] | None = None,
     evidence: Callable[[], dict[str, Any]] | None = None,
 ) -> FastAPI:
-    """Return the sidecar app. `headers`, the engine's authorization header, goes with every
-    request the sidecar sends the engine, and never to a sidecar. With `evidence`, a pod's
-    sidecar serves the pod's evidence on EVIDENCE_PATH, to a caller that sends `headers` when
-    the engine has a key."""
+    """Return the sidecar app.
+
+    `headers` is the engine's authorization header. It goes with every request that the sidecar
+    sends the engine, and never to a sidecar. With `evidence`, a pod's sidecar serves the evidence
+    of the pod on EVIDENCE_PATH to a caller that sends `headers` when the engine has a key.
+    """
     app = FastAPI(title="narwhal-engine-attestation")
     # Each sidecar process serves its own epoch.
     epoch = uuid4().hex
@@ -800,7 +801,7 @@ def build_app(
 
 
 def _kubelet(pod: str | None) -> Callable[[], dict[str, int]] | None:
-    """The kubelet restart count of each container of `pod`, read from the pod status."""
+    """Return the kubelet restart count of each container of `pod`, read from the pod status."""
     if pod is None:
         return None
     namespace, name = pod.split("/")
@@ -837,10 +838,13 @@ def main(
     engine_headers: Mapping[str, str] | None = None,
     evidence: Callable[[], dict[str, Any]] | None = None,
 ) -> int:
-    """Run the sidecar. `engine_headers`, the engine's authorization header, goes with every
-    request to the engine; the contract tool passes its launch's. Without it, the header holds
-    the key in the variable `--engine-key-env` names. `evidence` is a pod sidecar's evidence,
-    which `build_app` serves."""
+    """Run the sidecar.
+
+    `engine_headers` is the engine's authorization header. It goes with every request to the
+    engine, and the contract tool passes the headers of its launch. Without it, the header holds
+    the key in the variable that `--engine-key-env` names. `evidence` is the evidence of a pod
+    sidecar, which `build_app` serves.
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     add_version_argument(parser)
     parser.add_argument("--document", required=True, help="attestation document JSON")
@@ -868,19 +872,19 @@ def main(
     parser.add_argument(
         "--kv-events",
         type=Path,
-        help="directory holding the engine's cache-event sockets; enables residency routes",
+        help="directory holding the engine's cache-event sockets. It enables residency routes",
     )
     parser.add_argument("--model", help="served model name; required with --kv-events")
     parser.add_argument(
         "--hca",
         metavar="DEVICE:PORT",
-        help="HCA port the engine sends KV through, even to engines on its own host; "
+        help="HCA port the engine sends KV through, even to engines on its own host. It "
         "enables the HCA counter route",
     )
     parser.add_argument(
         "--hca-host",
-        help="the engine's host by name, such as its Kubernetes node, which the HCA counter "
-        "route reports so engines whose hosts share a kernel are told apart",
+        help="the engine's host by name, such as its Kubernetes node. The HCA counter route "
+        "reports it, so that engines whose hosts share a kernel are told apart",
     )
     process_owner = parser.add_mutually_exclusive_group()
     process_owner.add_argument(
@@ -891,8 +895,8 @@ def main(
     )
     process_owner.add_argument(
         "--engine-pod-container",
-        help="engine container of this pod, by runtime container ID, whose first process in the "
-        "shared process namespace identifies the engine; the sidecar exits once it ends",
+        help="engine container of this pod, by runtime container ID. Its first process in the "
+        "shared process namespace identifies the engine. The sidecar exits once it ends",
     )
     parser.add_argument(
         "--pod",

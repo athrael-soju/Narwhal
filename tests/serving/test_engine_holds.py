@@ -200,8 +200,8 @@ class ProducerSelectionTests(HeldEngineTests):
         """Engines held after a producer kill return through another live producer."""
         router = self.router(readmit_every=3)
 
-        # The killed producer's transfers fail on both decode engines; their first
-        # probes wait out the control pool, so both holds outlive them.
+        # The killed producer's transfers fail on both decode engines. Their first probes wait out
+        # the control pool, so both holds outlive them.
         with self.probes(router, {"e0": POOL_TIMEOUT}):
             await self.stream_failure(router, "e3", "e0")
             await self.stream_failure(router, "e4", "e0")

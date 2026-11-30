@@ -162,7 +162,7 @@ class DemandModel:
         *,
         at: float | None = None,
     ) -> None:
-        """The server calls this once after the stream closes."""
+        """Record the observed decode length once, after the stream closes."""
         self.observed_decode.add((input_len, max(0, wanted_len), max(0, observed_len)), at=at)
 
     def sample(self) -> None:
@@ -240,8 +240,10 @@ class DemandModel:
         prefill_iids: Collection[str] | None = None,
         resident_s: float | None = None,
     ) -> Demand:
-        """Unsized offers take the mean price of the span's parsed offers. Cached arrivals take
-        warm prices from engines in `prefill_iids`, or from every engine when it is None.
+        """Return the demand, pricing unsized offers at the mean price of the span's parsed offers.
+
+        Cached arrivals take warm prices from engines in `prefill_iids`, or from every engine
+        when it is None.
         """
         window = horizon_s if horizon_s is not None else window_s
         span = min(window, max(step_s, now - self.started_at))
@@ -433,7 +435,7 @@ class DemandModel:
         return self._estimates
 
     def output_estimator(self) -> Callable[[Request], int]:
-        """The returned function gives expected output tokens, 0 when unknown."""
+        """Return a function that gives the expected output tokens, 0 when unknown."""
         _, estimates, fleet = self._current_snapshot()
         estimated = self._estimated
 
@@ -462,8 +464,10 @@ class DemandModel:
         wanted_len: int,
         estimates: OutputEstimates | None = None,
     ) -> int:
-        """The requested cap applies until three matching requests finish; then the
-        median delivered fraction applies.
+        """Return the expected output tokens of a request shape.
+
+        The requested cap applies until three matching requests finish. Then the median
+        delivered fraction applies.
         """
         input_bucket = self._shape_bucket(input_len)
         ratios, outputs = self._output_estimates() if estimates is None else estimates

@@ -4,11 +4,19 @@ description: Read the Narwhal Orchestrator dashboard from the service-level head
 
 # Reading the dashboard
 
-Use the **Narwhal Orchestrator** dashboard to find where a problem starts. Start at the headline row, which shows whether requests meet their SLOs. The engine, outcome and pool panels below it show how the fleet carries the load and why requests drop. The latency, admission, queue, retry and router event-loop panels at the bottom show where delays and failures start. Selecting a row title hides or shows its panels. The **Headline** row matches [Headline row](#headline-row), the **Engines** row matches [Engines and engine role history](#engines-and-engine-role-history), and every other row title is the title of the section that describes it.
+Use the **Narwhal Orchestrator** dashboard to find where a problem starts. The headline row shows whether requests meet their SLOs. The engine, outcome and pool panels below it show how the fleet carries the load and why requests drop. The latency, admission, queue, retry and router event-loop panels at the bottom show where delays and failures start.
+
+Select a row title to hide or show its panels. [Headline row](#headline-row) describes the **Headline** row. [Engines and engine role history](#engines-and-engine-role-history) describes the **Engines** row. The section with the same title describes every other row.
 
 Open the dashboard through the tunnel in [Accessing the dashboard from a workstation](02-Access.md#accessing-the-dashboard-from-a-workstation).
 
-The dashboard is about 3,900 pixels tall with every row open. Grafana's image renderer caps a render at 3,000 pixels, its `BROWSER_MAX_HEIGHT` default, so a render of `/render/d/narwhal-router/narwhal-orchestrator` with a larger `height` stops at the **Deployment** row. Ask for `height=-1`, a full-page capture, which the cap does not apply to, raise `BROWSER_MAX_HEIGHT` on the renderer, or render the rows below as single panels. [Needs verification: a full-page render with `height=-1` through Grafana 13]
+The dashboard is about 3,900 pixels tall with every row open. Grafana's image renderer caps a render at 3,000 pixels, its `BROWSER_MAX_HEIGHT` default. A render of `/render/d/narwhal-router/narwhal-orchestrator` with a larger `height` stops at the **Deployment** row. To render the rows below it, use one of these:
+
+- `height=-1`, a full-page capture that the cap does not apply to
+- a higher `BROWSER_MAX_HEIGHT` on the renderer
+- single-panel renders of those rows
+
+[Needs verification: a full-page render with `height=-1` through Grafana 13]
 
 ## Walkthrough
 
@@ -37,11 +45,24 @@ The dashboard is about 3,900 pixels tall with every row open. Grafana's image re
 
 ## Selectors
 
-**Fleet** picks the one fleet whose series every panel and marker reads, by the `fleet` label that Prometheus gives each series, and defaults to the first fleet. The engines' own series are scoped too, so two fleets that share an engine ID never add up. It offers no All, since the panels that follow the active router and count each series once expect one router pair. The **Router** selector scopes every panel built from router metrics. **Engine detail** narrows the engine table and **Engine role history** to the engines you pick. Both default to All.
+**Fleet** picks the one fleet whose series every panel and marker reads. It selects by the `fleet` label that Prometheus gives each series, and it defaults to the first fleet. It scopes the engines' own series too, so two fleets that share an engine ID never add up. It has no All option, because the panels that follow the active router and count each series once expect one router pair.
 
-With a [router pair](01-Start-and-Verify.md#monitoring-a-router-pair) selected, the panels that show router state read the [active router](#engines-and-engine-role-history): **Router**, the engine table, **Engine role history**, **Pool assignments**, **Pool pressure**, **Admission in-flight**, **Queue depth** and **Retry credits**. The panels that count requests, including **Requests**, **Latency** and the latency percentiles, add the counts of every selected router. Each router counts only the requests it handled, so the sum counts no request twice across a takeover. What the old router counts after its last successful scrape, as it finishes its open streams, never reaches Prometheus, and the sum leaves it out.
+The **Router** selector scopes every panel built from router metrics. **Engine detail** narrows the engine table and **Engine role history** to the engines you pick. Both default to All.
 
-When two routers report ready at once, the panels follow both: **Router** shows each as Ready, and the router-state charts draw one series for each router. `NarwhalMultipleRoutersReady` pages for this state.
+With a [router pair](01-Start-and-Verify.md#monitoring-a-router-pair) selected, these panels read the [active router](#engines-and-engine-role-history):
+
+- **Router**
+- the engine table
+- **Engine role history**
+- **Pool assignments**
+- **Pool pressure**
+- **Admission in-flight**
+- **Queue depth**
+- **Retry credits**
+
+The panels that count requests add the counts of every selected router. These include **Requests**, **Latency** and the latency percentiles. Each router counts only the requests it handled, so the sum counts no request twice across a takeover. The former router finishes its open streams after its last successful scrape. Prometheus never receives those counts, so the sum leaves them out.
+
+When two routers report ready at once, the panels follow both. **Router** shows each as Ready. The router-state charts draw one series for each router. `NarwhalMultipleRoutersReady` pages for this state.
 
 ## Colours
 
@@ -91,23 +112,25 @@ The charts and the headline row colour request outcomes, alerts, status values a
 
 ## Headline row
 
-The **Requests** and **Latency** tables summarise the displayed interval. **Router** shows whether the active router admits traffic, named by its instance, and how many Narwhal page and warning alerts are firing now, so a healthy fleet shows 0. The count leaves out `NarwhalWatchdog`, which always fires, as [Monitor](../operate/02-Monitor.md) describes. When no selected router answered its scrape in the last 15 seconds, **Router** shows each one as Offline.
+The **Requests** and **Latency** tables summarise the selected time range.
+
+**Router** shows two things. It shows whether the active router admits traffic, named by its instance. It also shows how many Narwhal page and warning alerts are firing now, so a healthy fleet shows 0. The count leaves out `NarwhalWatchdog`, which always fires, as [Monitor](../operate/02-Monitor.md) describes. When no selected router answered its scrape in the last 15 seconds, **Router** shows each one as Offline.
 
 | Requests column                    | Shows                                                                          |
 | ---------------------------------- | ------------------------------------------------------------------------------ |
 | Within SLO                         | Share of ended requests that met both the TTFT and TPOT SLOs                   |
 | Offered, Completed, Cancelled      | Requests clients sent, requests completed and requests their clients abandoned |
-| Dropped                            | Share of ended requests that were refused, rejected, failed or expired         |
+| Dropped                            | Share of ended requests with outcome refused, rejected, failed or expired         |
 | Refused, Rejected, Failed, Expired | The count of each dropped outcome                                              |
 
-Ended requests are completed, failed, refused, rejected, expired and cancelled requests.
+Ended requests are those with outcome completed, failed, refused, rejected, expired or cancelled.
 
 | Latency column         | Shows                                                                                                   |
 | ---------------------- | ------------------------------------------------------------------------------------------------------- |
 | TTFT / SLO, TPOT / SLO | 95th-percentile time to first token and time per output token as a share of the SLO the router ran with |
 | TTFT p95, TPOT p95     | The same percentiles as times                                                                           |
 
-The router's time to first token runs from its arrival to the end of prefill, as in [Latency and token throughput](#latency-and-token-throughput). A client's first token also waits for the KV handoff and the first decode step, so a client measures a longer time.
+The router's time to first token runs from request arrival to the end of prefill, as in [Latency and token throughput](#latency-and-token-throughput). A client's first token also waits for the KV handoff and the first decode step, so a client measures a longer time.
 
 Status colours:
 
@@ -119,15 +142,23 @@ Status colours:
 | Admission                 | Ready       |             | Not ready or Offline |
 | Alerts                    | 0           |             | 1 or more            |
 
-**Router roles**, below the tables, gives each selected router a lane with its lease role over the displayed interval, from [`narwhal_router_role`](../telemetry/03-Metrics-and-Control.md#reading-router-lease-gauges): Active in green, Standby in grey, Fenced in maroon, and Down in red while its scrape fails. A second lane for each router shows its `narwhal_router_lease_epoch`. In a takeover, the router that held the lease turns Fenced while it finishes its open streams, then Down, and Standby once it restarts. The other router turns Active at a higher epoch.
+**Router roles**, below the tables, gives each selected router a lane. The lane shows the router's lease role over the selected time range, from [`narwhal_router_role`](../telemetry/03-Metrics-and-Control.md#reading-router-lease-gauges). The lane colours are green for Active, grey for Standby, maroon for Fenced, and red for Down while the router's scrape fails. A second lane for each router shows its `narwhal_router_lease_epoch`.
+
+In a takeover, the router that held the lease turns Fenced while it finishes its open streams. It then turns Down, and Standby once it restarts. The other router turns Active at a higher epoch.
 
 **Lease witness**, below it, shows the [`narwhal-witness`](../telemetry/03-Metrics-and-Control.md#reading-the-lease-witness) of a pair started with `--lease-url`. Each router gets a green lane while the witness counts its lease unexpired, and the Witness lane turns red while the witness's scrape fails. The lanes below give the lease epoch, the claims the witness refused in the last minute and the seconds left of a start hold. A fleet without a witness shows `No witness scraped`.
 
 ## Engines and engine role history
 
-The engine table shows each engine the active router lists, with its backend, current role, state and load, 8 engines per page. The active router is the selected router that Prometheus scraped in the last 15 seconds and that reports ready. When no such router reports ready, as during a whole-wave drain, the panels follow the scraped router with the highest `narwhal_router_lease_epoch`, which is the router that holds or last held the lease. Routers that tie, such as routers without fencing, are all followed. When no router was scraped, the table lists the engines Prometheus scrapes.
+The engine table shows each engine the active router lists, 8 engines per page. A row gives the engine's backend, current role, state and load.
 
-**Engine role history** beside it lists the same engines in the same order, each lane level with its row in the table, and shows how their roles changed over the selected time range, following the router active at each moment. Each panel has its own page controls, and page *n* of one lists the same engines as page *n* of the other. Engines that left during the selected time range follow the current engines, each labelled with its ID and `(left)`, and each lane ends at the engine's last sample.
+The active router is the selected router that reports ready and that Prometheus scraped in the last 15 seconds. When no such router reports ready, as during a whole-wave drain, the panels follow the scraped router with the highest `narwhal_router_lease_epoch`. That router holds the lease, or held it last. The panels follow all routers that tie, such as routers without fencing. When Prometheus scraped no router, the table lists the engines Prometheus scrapes.
+
+**Engine role history** beside it lists the same engines in the same order. Each lane is level with its row in the table. The panel shows how the roles changed over the selected time range, following the router active at each moment.
+
+Each panel has its own page controls. Page *n* of one panel lists the same engines as page *n* of the other.
+
+Engines that left during the selected time range follow the current engines. Each carries its ID and `(left)` as its label, and its lane ends at the engine's last sample.
 
 **Role** and **State** tell you what the engine does and whether it takes placements. The **Resident** and **Engine running** bars scale to the busiest engine.
 
@@ -143,35 +174,51 @@ The engine table shows each engine the active router lists, with its backend, cu
 | Prefix hits    | Share of prompt tokens served from the engine's prefix cache: `vllm:prefix_cache_hits_total` over `vllm:prefix_cache_queries_total`, `sglang:cached_tokens_total` over `sglang:prompt_tokens_total`, or `trtllm_prompt_cached_tokens_total` over `trtllm_prompt_tokens_total` |
 | Tokens/s       | Prompt tokens prefilled per second on prefill engines, and output tokens per second on decode and colocated engines                                                                                    |
 
-In **Engine role history**, teal is Prefill, blue is Decode and violet is Colocated. A change between roles is a role flip. While an engine is out of service, its row takes the colour of its **State** cell in the engine table.
+In **Engine role history**, teal means Prefill, blue means Decode and violet means Colocated. A change between roles is a role flip. While an engine is out of service, its row takes the colour of its **State** cell in the engine table.
 
 ## Request outcomes and fleet events
 
-**Request outcomes** plots client requests per second by outcome. In a healthy fleet, **completed** follows **offered** and the other series stay near zero. When a gap opens between those two lines, the series that rises inside it shows where the missing requests went.
+**Request outcomes** plots client requests per second by outcome. In a healthy fleet, **completed** follows **offered** and the other series stay near zero. When a gap opens between those two lines, the series that rises in the gap shows where the missing requests went.
 
 | Series               | Requests per second                                                                                                                |
 | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
 | offered              | Original completion requests received, including early refusals                                                                    |
 | completed            | Requests completed successfully                                                                                                    |
 | failed               | Requests that ended in an error                                                                                                    |
-| refused (predictive) | Requests the predictive admission checks refused with HTTP 429, for any [refusal cause](../telemetry/01-Journal.md#refusal-causes) |
+| refused (predictive) | Requests that predictive admission refused with HTTP 429, for any [refusal cause](../telemetry/01-Journal.md#refusal-causes) |
 | rejected (capacity)  | Requests refused with HTTP 429 at the router in-flight limit or under router saturation                                            |
 | rejected (not ready) | Requests refused with HTTP 503 for router readiness, such as during a whole-wave hold (reason `not_ready`)                         |
-| expired              | Requests terminated by their admission or total deadline                                                                           |
+| expired              | Requests that their admission or total deadline stopped                                                                           |
 | cancelled            | Requests their client abandoned before completion                                                                                  |
 | invalid              | Requests rejected with HTTP 400 as invalid                                                                                         |
 
-A standby whose last probe found its primary controlling the fleet counts the requests it refuses apart, in `narwhal_standby_refusals_total`, and no series or headline column shows them. The [shipped HAProxy configuration](../operate/01-Start-Routers.md#configuring-the-client-path) sends a standby no requests, so this count rises only for requests that reach the standby another way. Every other router counts its refusals as **rejected (not ready)**. Thus the refusals of a fenced router, or of a standby that waits for the lease of a killed primary to expire, raise **Dropped**.
+A standby whose last probe found its primary controlling the fleet counts its refused requests apart, in `narwhal_standby_refusals_total`. No series or headline column shows them.
 
-Alerts appear on both panels. When a Narwhal alert starts firing, a red (page) or yellow (warning) dashed marker appears on **Request outcomes**. Hover over a marker for its severity and, for `NarwhalEngineDown`, the engine. **Fleet events** gives each alert its own row, with one row per engine for `NarwhalEngineDown`, and a red or yellow bar marks the time the alert fires. Compare the two panels to see which alert fired while a series rose. When no alert fired in the displayed interval, **Fleet events** shows one empty row labelled **No alerts in this window**.
+The [shipped HAProxy configuration](../operate/01-Start-Routers.md#configuring-the-client-path) sends a standby no requests. This count rises only for requests that reach the standby another way.
 
-A cyan marker on every chart marks a membership change. The dashboard compares each router's [membership generation](../telemetry/03-Metrics-and-Control.md#reading-membership-changes) at each point of the chart with the point before, and marks a change only on a router that reported ready at that earlier point and reports ready at this one. A join, a removal, and a router restart that returns to the fleet file's engines each change the generation. A standby that takes over is not marked, because it was not ready before, and a router that restarts as a standby is not marked, because it is not ready after. The marker appears at the first point after the change: up to 15 seconds later on short ranges, and up to one point later on long ranges, where one marker can cover several changes. Hover over a marker for the router instance.
+Every other router counts its refusals as **rejected (not ready)**. The refusals of a fenced router raise **Dropped**. So do the refusals of a standby that waits for the lease of a killed primary to expire.
 
-A grey marker on every chart marks the start of an engine drain, when the active router's `narwhal_engine_draining` for the engine turns from `0` to `1`. A green marker marks a readmission: the gauge turning back to `0`, as after `narwhal fleet readmit`, or a rise in `narwhal_engine_readmissions_total`, when the router returns an ejected engine to placement itself. Both come from the router, so they mark a drain or readmission from any source: `narwhal fleet`, a script that calls the lifecycle API, or the router's own recovery. Hover over a marker for the engine and, for a readmission, its evidence.
+Alerts appear on both panels. When a Narwhal alert starts firing, a red (page) or yellow (warning) dashed marker appears on **Request outcomes**. Hover over a marker for its severity and, for `NarwhalEngineDown`, the engine.
 
-A light green marker on every chart marks a router takeover: a router whose `narwhal_router_lease_epoch` is above `0` and differs from its value at the point before. A standby that claims the lease is marked, and so is a single router that restarts and claims a new epoch between two points. A router without a sample at the point before is not marked. Hover over a marker for the router that claimed the lease.
+**Fleet events** gives each alert its own row. `NarwhalEngineDown` gets one row per engine. A red or yellow bar marks the time the alert fires. Compare the two panels to see which alert fired while a series rose.
 
-**Engine joins and leaves**, below **Fleet events**, counts the joins and removals in the displayed interval, in a **Join** row and a **Leave** row. **Completed** counts engines that joined or left. **Refused** counts refused requests and turns yellow from 1. **Cancelled** counts leaves that a readmission or a whole-wave hold ended before the engine left. A join cannot be cancelled, so the **Join** row shows `N/A` there.
+When no alert fired in the selected time range, **Fleet events** shows one empty row labelled **No alerts in this window**.
+
+A cyan marker on every chart marks a membership change. The dashboard compares each router's [membership generation](../telemetry/03-Metrics-and-Control.md#reading-membership-changes) at each point of the chart with the point before. It marks a change only on a router that reported ready at the earlier point and reports ready at this one.
+
+A join, a removal, and a router restart that returns to the fleet file's engines each change the generation. The dashboard does not mark a standby that takes over, because it was not ready before. It does not mark a router that restarts as a standby, because it is not ready after.
+
+The marker appears at the first point after the change. On short ranges that is up to 15 seconds later. On long ranges it is up to one point later, and one marker can cover several changes. Hover over a marker for the router instance.
+
+A grey marker on every chart marks the start of an engine drain. It appears when the active router's `narwhal_engine_draining` for the engine turns from `0` to `1`.
+
+A green marker marks a readmission. It appears when the gauge turns back to `0`, as after `narwhal fleet readmit`. It also appears when `narwhal_engine_readmissions_total` rises, which happens when the router returns an ejected engine to placement itself.
+
+Both markers come from the router. They mark a drain or readmission from any source: `narwhal fleet`, a script that calls the lifecycle API, or the router's own recovery. Hover over a marker for the engine and, for a readmission, its evidence.
+
+A light green marker on every chart marks a router takeover. A takeover is a router whose `narwhal_router_lease_epoch` is above `0` and differs from its value at the point before. The dashboard marks a standby that claims the lease. It also marks a single router that restarts and claims a new epoch between two points. It does not mark a router without a sample at the point before. Hover over a marker for the router that claimed the lease.
+
+**Engine joins and leaves**, below **Fleet events**, counts the joins and removals in the selected time range, in a **Join** row and a **Leave** row. **Completed** counts engines that joined or left. **Refused** counts refused requests and turns yellow from 1. **Cancelled** counts leaves that a readmission or a whole-wave hold ended before the engine left. A join cannot be cancelled, so the **Join** row shows `N/A` there.
 
 ## Pool assignments
 
@@ -216,19 +263,23 @@ The teal line counts prefill engines, the blue line counts decode engines and th
 
 ## Deployment
 
-The **Deployment** row reads the status of the last `narwhal deploy run`, or on Kubernetes the fleet controller's last pass, which each router exports from the [deployment status](../telemetry/06-Deployment-Runs.md#deployment-status) the run gives it:
+The **Deployment** row reads the status of the last `narwhal deploy run`. On Kubernetes it reads the status of the fleet controller's last pass. Each router exports that status from the [deployment status](../telemetry/06-Deployment-Runs.md#deployment-status) the run gives it:
 
 | Panel | Shows |
 | --- | --- |
 | **Stages not passed** | Stage instances of the last run that did not pass, red from 1. A fleet stuck on a failed stage keeps this red until a run passes. N/A while no router exports a status |
 | **Stage table** | Each of those stage instances with its state: `failed`, `timeout`, `cancelled`, `interrupted`, `invalidated` or `running` |
-| **Deployment age** | Time since the last run that passed every stage, since preflight last qualified the fleet, and since the engines were profiled and the first-token deadline calibrated. Profiles and a calibration a run [reused from an earlier run](../Deploy.md#reusing-profiles-and-calibration) keep the time that run measured them |
+| **Deployment age** | Time since the last run that passed every stage. Time since preflight last qualified the fleet. Time since the profiling of the engines and the calibration of the first-token deadline. Profiles and a calibration that a run [reused from an earlier run](../Deploy.md#reusing-profiles-and-calibration) keep the time of the run that measured them |
 | **Fabric edges** | Each directed edge's bandwidth from fabric qualification, against the bandwidth its sources' KV handoffs need |
-| **Engine attestation** | Each engine's attested binding digest. A new digest means the engine was attested again |
+| **Engine attestation** | Each engine's attested binding digest. A new digest means the engine attested again |
 | **Supervisor restarts** | How often Docker restarted each router and attestation sidecar, and on Kubernetes the kubelet restart count of each engine pod container |
 | **Reused evidence** | Each stage instance whose evidence the run copied from an earlier run instead of measuring it again, with that run's ID |
 
-Each panel reads the router whose status has the newest `narwhal_deployment_updated_timestamp_seconds`, so a router that missed the last upload and still exports the run before does not show. Both routers of a pair normally export the same status, and each panel takes the maximum over them and counts each series once. The row stays empty for routers that `narwhal deploy` did not start, which have no status to export. On Kubernetes the controller hands the status to the routers through a ConfigMap and serves no metrics itself, so while no router runs, as when a new fleet's first pass fails before `router-start`, the row shows N/A. Read that failure from the fleet's [stage conditions](../deploy/Kubernetes.md#reading-the-status) or `narwhal deploy status --target kubernetes`.
+Each panel reads the router whose status has the newest `narwhal_deployment_updated_timestamp_seconds`. A router that missed the last upload and still exports the previous run does not show. Both routers of a pair normally export the same status. Each panel takes the maximum over them and counts each series once.
+
+The row stays empty for routers that `narwhal deploy` did not start, because they have no status to export.
+
+On Kubernetes the controller hands the status to the routers through a ConfigMap and serves no metrics itself. While no router runs, the row shows N/A. This happens when a new fleet's first pass fails before `router-start`. Read that failure from the fleet's [stage conditions](../deploy/Kubernetes.md#reading-the-status) or `narwhal deploy status --target kubernetes`.
 
 ## Router event loop
 
@@ -258,13 +309,22 @@ The **State** column shows the most serious state that applies to an engine. The
 | Draining    | An operator drain holds the engine out of placement                                                                | Out of service |
 | Leaving     | A removal drains the engine before it leaves the membership                                                        | Out of service |
 | Ejected     | The breaker removed the engine from placement                                                                      | Out of service |
-| Validating  | Readmission checks run against the engine                                                                          | Out of service |
+| Validating  | Readmission probes run against the engine                                                                          | Out of service |
 | Blocked     | The engine waits for an operator, for example after a failed readmission check or during a whole-wave restart hold | Out of service |
 | Unreachable | The engine's metrics endpoint fails to answer Prometheus                                                           | Out of service |
 | Restarting  | The engine is unreachable while a drain holds it                                                                   | Out of service |
 
-Probing marks work from another client, such as a direct request or a Narwhal tool that Prometheus does not [scrape](01-Start-and-Verify.md#scraping-narwhal-tools). It appears 8 to 14 seconds after the work starts, or at the next scrape when the engine worked in the previous 23 seconds, and clears 5 to 10 seconds after the work ends. On SGLang 0.5.21, a prefill engine's work ends with its last KV transfer. A request that starts and ends between two of the engine's 5-second scrapes shows only when the engine also worked 8 to 23 seconds earlier.
+Probing marks work from another client, such as a direct request or a Narwhal tool that Prometheus does not [scrape](01-Start-and-Verify.md#scraping-narwhal-tools). It appears 8 to 14 seconds after the work starts. When the engine worked in the previous 23 seconds, it appears at the next scrape. It clears 5 to 10 seconds after the work ends.
 
-Probing stays off during an engine's first 23 seconds of scrapes, for 32 to 37 seconds after a router's last request to the engine, and for 37 seconds after a router last held work on it or a scraped tool last reported it. On every engine, it stays off from a router's first scrape after the router starts or stops, 0 to 5 seconds after the change, until 32 to 37 seconds after it. An engine that a scraped tool reports reads Calibrating, Profiling or Preflight, and returns to Serving 0 to 5 seconds after the tool exits.
+On SGLang 0.5.21, a prefill engine's work ends with its last KV transfer. A request that starts and ends between two of the engine's 5-second scrapes shows only when the engine also worked 8 to 23 seconds earlier.
+
+Probing stays off in these cases:
+
+- during an engine's first 23 seconds of scrapes
+- for 32 to 37 seconds after a router's last request to the engine
+- for 37 seconds after a router last held work on the engine or a scraped tool last reported it
+- on every engine, from a router's first scrape after the router starts or stops until 32 to 37 seconds after the change. That scrape comes 0 to 5 seconds after the change
+
+An engine that a scraped tool reports reads Calibrating, Profiling or Preflight. It returns to Serving 0 to 5 seconds after the tool exits.
 
 [Alerts, troubleshooting and captures](03-Telemetry-and-Recovery.md)

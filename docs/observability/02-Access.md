@@ -18,13 +18,15 @@ The tunnel reaches the primary router's host, as the run's record names it.
 
 On Kubernetes, reach Grafana and Prometheus with `kubectl port-forward`, as [Kubernetes monitoring](../deploy/Kubernetes.md#monitoring) describes.
 
-The dashboard opens at `http://127.0.0.1:13000/d/narwhal-router/narwhal-orchestrator`, and Prometheus opens at `http://127.0.0.1:19090`. Grafana grants anonymous Viewer access through the local tunnel. To edit dashboards or settings, sign in as `admin` with the password in `runs/observability/grafana-admin-password`, a random password that the stack writes at mode 0600 on its first start, beside the stack's other state on the host that runs it. Each start resets Grafana's admin password to that file, so a stack from an earlier release no longer keeps the default `admin` password. Grafana reads a copy under the stack's private `runs/observability/mounts/` directory.
+The dashboard opens at `http://127.0.0.1:13000/d/narwhal-router/narwhal-orchestrator`, and Prometheus opens at `http://127.0.0.1:19090`. Grafana grants anonymous Viewer access through the local tunnel.
+
+To edit dashboards or settings, sign in as `admin`. The password is in `runs/observability/grafana-admin-password`. The stack writes a random password there at mode 0600 on its first start, beside its other state on the host that runs it. Each start sets Grafana's admin password to the contents of that file, so Grafana never keeps the default `admin` password. Grafana reads a copy under the stack's private `runs/observability/mounts/` directory.
 
 ## Isolating a second monitoring stack
 
-Grafana listens on port 3000 at `NARWHAL_GRAFANA_BIND_ADDRESS`, default `127.0.0.1`. The port is fixed, so give the address alone: `make observe` and `narwhal deploy plan` refuse an address with a port, such as `127.0.0.1:13000`. Prometheus listens on `NARWHAL_PROMETHEUS_LISTEN_ADDRESS`, default `127.0.0.1:9090`.
+Grafana listens on port 3000 at `NARWHAL_GRAFANA_BIND_ADDRESS`, default `127.0.0.1`. Give the address alone, because the port is fixed. `make observe` and `narwhal deploy plan` refuse an address with a port, such as `127.0.0.1:13000`. Prometheus listens on `NARWHAL_PROMETHEUS_LISTEN_ADDRESS`, default `127.0.0.1:9090`.
 
-When another monitoring deployment shares the router host, run `make observe` from its own directory with its own fleet name, which names its Compose project, and distinct loopback listeners:
+When another monitoring deployment shares the router host, run `make observe` from its own directory. Give it its own fleet name, which names its Compose project, and distinct loopback listeners:
 
 ```bash
 NARWHAL_FLEET_NAME=second-fleet \

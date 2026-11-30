@@ -1,19 +1,13 @@
 """Fleet requests: `narwhal fleet` on a Kubernetes fleet.
 
-The workstation sets the fleet's `FLEET_REQUEST` annotation to a `Request`: a nonce, the
-verb, the engines it names and, for a drain, the router's drain deadline. It never writes the
-spec, so a fleet that Helm, Argo CD or Flux owns takes requests too. The fleet controller
-runs the request in a router-check Job, which reaches the router that controls the fleet with
-the routers' control token from their Secret, and answers in `status.fleetRequests` by the
-request's nonce: first the Job's name, then the outcome and the result document, or why the
-request failed. The controller also appends each drain, readmit and reset to the action log in
-the fleet's run directory on the state volume.
+The workstation sets the fleet's `FLEET_REQUEST` annotation to a `Request`: a nonce, the verb, the
+engines it names and, for a drain, the router's drain deadline. The fleet controller runs it in a
+router-check Job and answers in `status.fleetRequests` by the nonce. It also appends each drain,
+readmit and reset to the action log in the fleet's run directory.
 
-Anyone who may patch the fleet may set the annotation, so the controller bounds what a loop of
-requests costs, as it does for export requests: it takes one request per fleet every
-`REQUEST_INTERVAL_SECONDS`, the newest value waiting for the next turn, and runs one fleet
-request at a time. A request that arrives while one runs is answered `RUNNING`, and the
-workstation asks again.
+Anyone who may patch the fleet may set the annotation, so the controller takes one request per fleet
+every `REQUEST_INTERVAL_SECONDS`, runs one at a time, and answers `RUNNING` to one that arrives
+while another runs.
 """
 
 from __future__ import annotations
@@ -48,8 +42,10 @@ MAX_DEADLINE_SECONDS = 86400.0
 
 @dataclass(frozen=True)
 class Request:
-    """One fleet request: `deadline_s` is the router's drain deadline, or None for its
-    default."""
+    """One fleet request.
+
+    `deadline_s` is the router's drain deadline, or None for its default.
+    """
 
     nonce: str
     verb: str
@@ -64,7 +60,7 @@ class Request:
             raise ValueError(f"{FLEET_REQUEST}: " + "; ".join(problems))
 
     def value(self) -> str:
-        """The annotation's value."""
+        """Return the annotation's value."""
         return json.dumps(
             {
                 "nonce": self.nonce,
@@ -78,7 +74,10 @@ class Request:
 
     @classmethod
     def parse(cls, text: object) -> Request:
-        """The request an annotation holds; raises ValueError for one the controller refuses."""
+        """Return the request an annotation holds.
+
+        Raise ValueError for an annotation the controller refuses.
+        """
         if not isinstance(text, str) or len(text.encode()) > REQUEST_MAX_BYTES:
             raise ValueError(f"{FLEET_REQUEST} must be JSON of at most {REQUEST_MAX_BYTES} bytes")
         try:
@@ -134,8 +133,10 @@ def in_flight(answer: Mapping[str, Any]) -> bool:
 
 
 def kept(answers: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """The newest `KEPT_ANSWERS` answers; one in flight is dropped last, so the workstation
-    that waits on it still finds it."""
+    """Return the newest `KEPT_ANSWERS` answers, keeping an answer in flight until last.
+
+    The workstation that waits on an answer in flight still finds it.
+    """
     found = [dict(answer) for answer in answers]
     while len(found) > KEPT_ANSWERS:
         index = next((n for n, answer in enumerate(found) if not in_flight(answer)), 0)
@@ -144,7 +145,7 @@ def kept(answers: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
 
 
 def answer(request: Request, document: Mapping[str, Any], job: str) -> dict[str, Any]:
-    """The answer that carries a request's result document, or why it is too large."""
+    """Return the answer that carries a request's result document, or why it is too large."""
     text = json.dumps(document, sort_keys=True, separators=(",", ":"), allow_nan=False)
     found: dict[str, Any] = {"nonce": request.nonce, "verb": request.verb, "job": job}
     if len(text.encode()) > RESULT_MAX_BYTES:
@@ -157,6 +158,6 @@ def answer(request: Request, document: Mapping[str, Any], job: str) -> dict[str,
 
 
 def refused(nonce: str, verb: str, message: str) -> dict[str, Any]:
-    """The answer to a request the controller did not run."""
+    """Return the answer to a request the controller did not run."""
     found = {"nonce": nonce, "error": message[:ERROR_MAX_BYTES]}
     return {**found, "verb": verb} if verb in VERBS else found

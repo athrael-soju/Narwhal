@@ -1,27 +1,14 @@
 """`narwhal-witness`: the lease a router pair elects its primary through, from a third host.
 
 The witness holds one lease record: its holder, its epoch, which is the fencing token, and its
-expiry on this host's own `CLOCK_BOOTTIME`. One lock orders every request, so two acquisitions
-never both win. It compares no other host's clock:
+expiry on this host's own `CLOCK_BOOTTIME`. One lock orders every request. It compares no other
+host's clock. `acquire` grants a free or expired lease, or the lease its holder already holds. A new
+holder gets `max(epoch, after_epoch) + 1`, written to the state file before the reply. `renew`
+extends the unexpired lease in memory only. `release` expires the lease, written before the reply.
 
-- `acquire` grants a free or expired lease, or the lease its holder already holds. A new holder
-  gets `max(epoch, after_epoch) + 1`, written to the state file before the reply.
-- `renew` extends the unexpired lease of the holder and epoch it names, in memory only: a
-  renewal changes neither, so a restart loses nothing a holder relies on.
-- `release` expires the holder's lease, written before the reply.
-
-At start, a state file naming an unreleased holder keeps that lease for its TTL, which the holder
-may renew at once. Without a state file the witness cannot know whether it granted a lease
-before the file was lost, so it grants nothing for `--max-ttl` seconds.
-
-Every lease request and its answer are signed with HMAC-SHA256 under the router control token,
-which never crosses the network: a request over its method, path, body digest, time and nonce,
-and the answer over its status, body digest and the request's nonce. The witness refuses a
-request whose time is more than `SIGNATURE_WINDOW_S` from its own clock, or whose nonce it has
-seen. It forgets the nonces when it restarts, so it also refuses a lease change signed before
-it started, and names its start in that signed refusal so that a router whose clock runs behind
-signs its next request at the start instead. `/health` and `/metrics` are unsigned. This module
-needs only the standard library.
+Every lease request and its answer carry an HMAC-SHA256 signature under the router control token,
+which never crosses the network. `/health` and `/metrics` are unsigned. This module needs only the
+standard library.
 """
 
 from __future__ import annotations
@@ -87,13 +74,13 @@ def _mac(token: str, *parts: str) -> str:
 
 
 def request_signature(token: str, method: str, path: str, body: bytes, at: str, nonce: str) -> str:
-    """The signature of one lease request, as `SIGNATURE_HEADER` carries it."""
+    """Return the signature of one lease request, as `SIGNATURE_HEADER` carries it."""
     digest = hashlib.sha256(body).hexdigest()
     return _mac(token, "narwhal.witness-request", method, path, digest, at, nonce)
 
 
 def answer_signature(token: str, status: int, body: bytes, nonce: str) -> str:
-    """The signature of the witness's answer to the request that carried `nonce`."""
+    """Return the signature of the witness's answer to the request that carried `nonce`."""
     digest = hashlib.sha256(body).hexdigest()
     return _mac(token, "narwhal.witness-answer", str(status), digest, nonce)
 
@@ -101,7 +88,7 @@ def answer_signature(token: str, status: int, body: bytes, nonce: str) -> str:
 def signed_headers(
     token: str, method: str, path: str, body: bytes, *, at: float | None = None
 ) -> dict[str, str]:
-    """The headers that sign a request, with a fresh nonce."""
+    """Return the headers that sign a request, with a fresh nonce."""
     stamp = f"{time.time() if at is None else at:.6f}"
     nonce = secrets.token_hex(16)
     return {
@@ -156,7 +143,7 @@ class Gate:
         return None
 
     def sign(self, status: int, body: bytes, headers: Mapping[str, str]) -> dict[str, str]:
-        """The header that signs an answer to the request with `headers`."""
+        """Return the header that signs an answer to the request with `headers`."""
         nonce = headers.get(NONCE_HEADER, "")
         return {SIGNATURE_HEADER: answer_signature(self.token, status, body, nonce)}
 
@@ -172,7 +159,7 @@ class StateFile:
         self.path = path
 
     def load(self) -> dict[str, Any] | None:
-        """The stored record, or None when there is no state file."""
+        """Return the stored record, or None when there is no state file."""
         try:
             raw = json.loads(self.path.read_text())
         except FileNotFoundError:
@@ -471,7 +458,7 @@ ROUTES = {
 def respond(
     witness: Witness, gate: Gate, method: str, path: str, headers: Mapping[str, str], body: bytes
 ) -> tuple[int, bytes, dict[str, str]]:
-    """The status, JSON payload and signature header of a lease route's answer."""
+    """Return the status, JSON payload and signature header of a lease route's answer."""
     operation = ROUTES[(method, path)]
     if why := gate.problem(method, path, headers, body):
         answer = witness.unauthenticated(operation, why)
@@ -579,8 +566,8 @@ def main(argv: list[str] | None = None) -> int:
         "--max-ttl",
         type=float,
         default=DEFAULT_MAX_TTL_S,
-        help="longest lease TTL a router may ask for, in seconds, and how long a witness that "
-        "starts without its state file grants none (default: %(default)s)",
+        help="longest lease TTL, in seconds, that a router may ask for. A witness that starts "
+        "without its state file grants no lease for this many seconds (default: %(default)s)",
     )
     parser.add_argument(
         "--log-level",

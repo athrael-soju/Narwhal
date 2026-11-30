@@ -50,13 +50,15 @@ class DirectStart(ABC):
     def environment(
         self, binary: Path, inherited: Mapping[str, str] | None = None
     ) -> dict[str, str]:
-        """Variables the engine process needs beyond `inherited`, the caller's environment
-        by default."""
+        """Return the variables the engine process needs in addition to `inherited`.
+
+        `inherited` defaults to the caller's environment.
+        """
         return {}
 
     @abstractmethod
     def probe(self, served_name: str) -> tuple[str, dict[str, Any]]:
-        """The endpoint and body of a short request that measures an engine."""
+        """Return the endpoint and body of a short request that measures an engine."""
 
     def probe_requests(self, runtime: dict[str, Any]) -> int:
         """How many probe requests one engine serves at once when the fleet is measured."""
@@ -64,7 +66,7 @@ class DirectStart(ABC):
 
     @abstractmethod
     def figures(self, reply: dict[str, Any], runtime: dict[str, Any]) -> NominalFigures:
-        """The engine's nominal profile figures from its reply to `probe`."""
+        """Return the engine's nominal profile figures from its reply to `probe`."""
 
 
 def measure(start: DirectStart, fleet: dict, runtime: dict) -> dict[str, NominalFigures]:

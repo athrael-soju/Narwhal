@@ -73,7 +73,7 @@ class Inputs(NamedTuple):
 def load_inputs(env: Mapping[str, str], backend: str, out: Path) -> Inputs:
     """Read the launch record and build the plan that `prepare` would, without writing it.
 
-    `out` stands in for the launch directory, which does not exist yet; the inspection reads
+    `out` stands in for the launch directory, which does not exist yet. The inspection reads
     only the plan's addresses, ports and devices.
     """
     source = Path(env["NARWHAL_ENGINE_LAUNCH_CONFIG"])
@@ -82,8 +82,8 @@ def load_inputs(env: Mapping[str, str], backend: str, out: Path) -> Inputs:
         raise ValueError(f"{source}: expected a JSON object")
     plan, values = build(record, dict(env), out, backend=backend)
     inputs = Inputs(source, record, plan, values, env, backend)
-    # The checks read these inputs; a missing or malformed one is an input error, not a failed
-    # check, so it stops the inspection before any check runs.
+    # The checks read these inputs. A missing or malformed input is an input error and not a
+    # failed check, so it stops the inspection before any check runs.
     for name in ("NARWHAL_FABRIC_INTERFACE", f"NARWHAL_NODE_{inputs.node}_IP", "NARWHAL_RUN_DIR"):
         if not env.get(name):
             raise KeyError(name)
@@ -93,7 +93,7 @@ def load_inputs(env: Mapping[str, str], backend: str, out: Path) -> Inputs:
 
 
 def attestation_address(env: Mapping[str, str], node: str) -> tuple[str, int]:
-    """The host and port of the engine's attestation URL."""
+    """Return the host and port of the engine's attestation URL."""
     name = f"NARWHAL_NODE_{node}_ATTESTATION_URL"
     url = env.get(name)
     if not url:
@@ -110,9 +110,9 @@ def can_read_write(info: os.stat_result, uid: int, gid: int, groups: list[int]) 
 
     Root may. Otherwise the owner bits apply to the owner, the group bits to a member of the
     file's group, and the other bits to everyone else, as the kernel's mode check applies them.
-    The IDs must be those of the inspection's user namespace, and the file must carry no access
-    control list, whose mask
-    replaces the group bits. The inspection refuses the other cases before it calls this.
+    The IDs must be those of the inspection's user namespace. The file must carry no access
+    control list, because the mask of a list replaces the group bits. The inspection refuses
+    the other cases before it calls this function.
     """
     if uid == 0:
         return True
@@ -143,8 +143,8 @@ def same_ids(credentials: Mapping[str, object]) -> list[str]:
     """Why the engine user's IDs differ from those this inspection reads device owners in.
 
     The inspection reads each device's owner and group in its own user namespace. Those match
-    the engine user's IDs only when the engine runs in the same namespace, as a native engine
-    does, and as a container does unless rootless Docker or userns-remap gives it its own.
+    the engine user's IDs only when the engine runs in the same namespace. A native engine
+    does. A container does, unless rootless Docker or userns-remap gives it its own namespace.
     """
     problems = []
     for name in ("uid_map", "gid_map"):
@@ -417,10 +417,11 @@ class _Inspection:
     def ucx_ports(self, observed: dict) -> list[str]:
         """UCX over TCP listens on a free port of NARWHAL_UCX_TCP_PORT_RANGE at the fabric address.
 
-        Each TP rank opens one listener on each transfer device and takes a port of the range
-        that it can bind, so the range needs that many free ports, not every port. A port that
-        a recently closed outgoing connection holds in TIME-WAIT cannot be bound until the
-        kernel releases it, which is why other ports of the range may be busy.
+        Each TP rank opens one listener on each transfer device. It takes a port of the range
+        that it can bind. The range therefore needs that many free ports, not every port.
+
+        A port that a recently closed outgoing connection holds in TIME-WAIT cannot be bound
+        until the kernel releases it. That is why other ports of the range may be busy.
         """
         value = self.inputs.values["UCX_TCP_PORT_RANGE"]
         source = self.inputs.env[f"NARWHAL_NODE_{self.inputs.node}_IP"]

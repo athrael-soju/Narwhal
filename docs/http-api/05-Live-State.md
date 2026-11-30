@@ -69,7 +69,11 @@ The state document carries these top-level fields:
 | `flips_refused`           | The 20 most recent refused role changes                                                                       |
 | `flips`                   | The most recent role changes, up to `flip_history`                                                            |
 
-After a resume or takeover, the new router process restores `offered`, `unsized_offered`, `served`, `slo_met`, `failed`, `expired`, `cancelled`, `invalid_requests`, `unserved`, `admission.rejected`, `admission.refused`, and `outcome_reasons` from the state handoff. Its other counters start at zero. Its [Prometheus counters](../telemetry/03-Metrics-and-Control.md#prometheus-metrics) leave the restored totals out.
+After a resume or takeover, the new router process restores these fields from the state handoff:
+
+- `offered`, `unsized_offered`, `served`, `slo_met`, `failed`, `expired`, `cancelled`, `invalid_requests`, `unserved`, `admission.rejected`, `admission.refused`, `outcome_reasons`
+
+Its other counters start at zero. Its [Prometheus counters](../telemetry/03-Metrics-and-Control.md#prometheus-metrics) leave the restored totals out.
 
 - [`GET /narwhal/lifecycle`](07-Handoff-and-Lifecycle.md#get-narwhallifecycle): the drain state, resident work and lifecycle events in `lifecycle`.
 - [SLO attainment and demand accounting](06-SLO-and-Demand.md): the `attainment`, `demand_history` and `demand_evidence` objects.
@@ -164,7 +168,7 @@ The remaining `breaker` fields count transitions since process start. Each is a 
 | -------------------- | -------------------------------------------------------------------------------- |
 | `iid`                | Engine                                                                           |
 | `held_s`             | Seconds since the hold started                                                   |
-| `recorded_producers` | Producers whose KV transfers to this engine failed, empty when none was recorded |
+| `recorded_producers` | Producers whose KV transfers to this engine failed, empty when the router recorded none |
 
 The probe tries producers in the order given in [Inference probe producers](../telemetry/04-Failures.md#inference-probe-producers).
 
@@ -191,7 +195,7 @@ Each engine's `residency` entry reports the router's view of the engine's reside
 | `sequence`        | Last engine event batch the router applied                                   |
 | `block_size`      | Tokens per cache block                                                       |
 | `resident_blocks` | Resident blocks in each KV cache group                                       |
-| `resyncs`         | Snapshots the router has taken since it started                              |
+| `resyncs`         | Snapshots the router took since it started                                   |
 
 The router reports `known: false` in these cases:
 
@@ -264,7 +268,7 @@ When the router readmits an engine after a relaunch, `engines` reports `reused` 
 
 | Field                          | Meaning                                                                                                                                   |
 | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `mean_input_len`               | Mean sized input length that sets prefill seats, `null` before a request is sized in the window                                           |
+| `mean_input_len`               | Mean sized input length that sets prefill seats, `null` before the router sizes a request in the window                                           |
 | `engines.<iid>.prefill`        | [Prefill seats](../configuration/02-Serving-and-Role-Control.md#engine-seats), `0` for no limit                                           |
 | `engines.<iid>.decode`         | Decode seats, `0` for no limit                                                                                                            |
 | `engines.<iid>.sequence_limit` | The engine's sequence limit from its verified attestation: vLLM `--max-num-seqs`, SGLang `--max-running-requests` or TensorRT-LLM `--max_batch_size`. `null` when the launch arguments omit it, and always on llama.cpp |
@@ -405,7 +409,7 @@ These decisions add fields to `control.last_decision`:
 | `steady_demand`           | [Steady-demand](../concepts/02-Role-Control.md#steady-demand) move with projected source load above `shrink` and at or below `expand` |
 | `source_shrink`           | Ordinary consolidation, and a leading departure's later confirmation-span moves                                                       |
 
-While an SGLang engine [drains](../concepts/02-Role-Control.md#guards-on-role-changes) for an approved move to decode, each decision that asks for the move again, and the applied move, records the approving rule and sets `confirmations` to the approval's `required_confirmations`. Their pricing fields and `source_pressure_safe` come from the evaluation that records them, so an applied `source_shrink` move can show `source_pressure_safe` as `false`.
+An SGLang engine [drains](../concepts/02-Role-Control.md#guards-on-role-changes) for an approved move to decode. During the drain, each decision that asks for the move again, and the applied move, records the approving rule. It sets `confirmations` to the approval's `required_confirmations`. Their pricing fields and `source_pressure_safe` come from the evaluation that records them. An applied `source_shrink` move can therefore show `source_pressure_safe` as `false`.
 
 #### Demand spans
 

@@ -21,11 +21,11 @@ process_guard.install()
 def _fsync(descriptor):
     """`os.fsync` without the wait for the disk, for this test process.
 
-    Run records and evidence are written durably, with an fsync of the file and of its
-    directory, and the suite writes thousands of them: on a busy disk each fsync takes
-    milliseconds. A test cannot observe durability, so it gets the call without the flush, and a
-    descriptor that is not open still fails. Tests that check the order of the fsyncs patch
-    `os.fsync` themselves; processes a test starts keep the real one.
+    The product writes run records and evidence durably, with an fsync of the file and of its
+    directory. The suite writes thousands of them, and on a busy disk each fsync takes milliseconds.
+    A test cannot observe durability, so it gets the call without the flush. A descriptor that is
+    not open still fails. Tests that check the order of the fsyncs patch `os.fsync` themselves.
+    Processes a test starts keep the real one.
     """
     os.fstat(descriptor if isinstance(descriptor, int) else descriptor.fileno())
 
@@ -50,7 +50,7 @@ os.environ[ROUTER_TOKEN_ENV] = CONTROL_TOKEN
 
 
 def handoff_response(document, token=CONTROL_TOKEN):
-    """A primary's `/narwhal/handoff` answer with `document`, signed under `token`."""
+    """Return a primary's `/narwhal/handoff` answer with `document`, signed under `token`."""
     import httpx
 
     body = json.dumps(document).encode()

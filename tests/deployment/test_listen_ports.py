@@ -256,8 +256,10 @@ ADDRESSES = (
 
 
 class HeldAddressTests(unittest.TestCase):
-    """Each address a router, the load balancer, Prometheus or Grafana binds is one the host
-    holds; a bind to any other once failed in the last stages of a run."""
+    """Each address a router, the load balancer, Prometheus or Grafana binds is one the host holds.
+
+    `plan` refuses a bind to any other address, before the last stages of a run.
+    """
 
     def check(self, env: dict[str, str], files: dict[str, bytes]) -> list[str]:
         ports = listen_ports.wanted(env, [ROUTER_HOST])["node-1"]
@@ -439,7 +441,7 @@ class CheckHostTests(unittest.TestCase):
         running = [{"ID": "d" * 64}, {"ID": "e" * 64}, {"ID": "f" * 64}]
         own = {"engine-1": {"d" * 64}, "router": {"e" * 64}, "monitoring": {"f" * 12}}
         self.assertEqual(self.check(answer(listeners, running), own), [])
-        # A recorded container that no longer runs holds nothing; the run reports the holder.
+        # A recorded container that does not run holds nothing. The run reports the holder.
         problems = self.check(answer(listeners, running[1:]), own)
         self.assertEqual(len(problems), 1)
         self.assertTrue(problems[0].startswith("port 8001, where engine-1's HTTP server"))

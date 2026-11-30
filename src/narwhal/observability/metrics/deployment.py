@@ -1,8 +1,8 @@
 """Render the deployment status document and this process's restart count on `/metrics`.
 
 `narwhal deploy run` writes the document, `narwhal.deployment-status`, to each router host.
-Every router of a pair exports the same document, so the dashboard counts each of its
-series once per fleet.
+Every router of a pair exports the same document, so the dashboard counts each of its series
+once for each fleet.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ STATES = ("passed", "failed", "running", "cancelled", "timeout", "invalidated", 
 
 
 def read_status(path: Path) -> dict[str, Any] | None:
-    """The document at `path`, or None when there is none or it is unreadable."""
+    """Read the document at `path`, or None when there is none or it is unreadable."""
     try:
         document = json.loads(path.read_text())
         validate_document(document, DEPLOYMENT_STATUS)
@@ -34,9 +34,11 @@ def _time(value: Any) -> TypeGuard[int | float]:
 
 
 def render_deployment(status: dict[str, Any] | None) -> list[str]:
-    """The run's stage states, the stages whose evidence came from an earlier run, its times,
-    the fabric edges, the attested engines and, on Kubernetes, the readiness of each engine's
-    node."""
+    """Render the run's stage states, evidence origins, times, fabric edges and attested engines.
+
+    Evidence origins are the stages whose evidence came from an earlier run. On Kubernetes the
+    output also holds the readiness of each engine's node.
+    """
     if status is None:
         return []
     out = metric_lines(

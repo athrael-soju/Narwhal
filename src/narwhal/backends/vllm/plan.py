@@ -29,11 +29,11 @@ FLAG_OPTIONS = {
     "--no-disable-hybrid-kv-cache-manager",
     "--disable-hybrid-kv-cache-manager",
 }
-# NIXL engine_ttl for CUDA IPC peers with the UCX IPC cache off; the router's first peer
+# NIXL engine_ttl for CUDA IPC peers with the UCX IPC cache off. The router's first peer
 # release round follows it.
 ENGINE_TTL_S = 60
-# vLLM's default NIXL producer lease, set explicitly so the attested launch arguments record
-# it. A consumer renews it every lease // 6 seconds.
+# vLLM's default NIXL producer lease. The plan sets it explicitly so the attested launch
+# arguments record it. A consumer renews it every lease // 6 seconds.
 KV_LEASE_S = 30
 MIN_KV_LEASE_S = 6
 MANAGED_ENV = {
@@ -59,8 +59,8 @@ ENV_PREFIXES = (
     "PYTORCH_",
     "SAFETENSORS_",
 )
-# Runtime fields that pin the GGUF plugin's Python sources and CUDA extension; the runtime check
-# compares them with the plugin in the serving namespace.
+# Runtime fields that pin the GGUF plugin's Python sources and CUDA extension. The runtime
+# check compares them with the plugin in the serving namespace.
 GGUF_PLUGIN_PINS = ("gguf_plugin_python_sha256", "gguf_plugin_extension_sha256")
 KV_EVENTS_OFF = ("--kv-events-config", json.dumps({"enable_kv_cache_events": False}))
 SETTINGS = LaunchSettings(

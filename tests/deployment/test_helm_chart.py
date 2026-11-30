@@ -1,9 +1,11 @@
-"""The Helm chart: the fleet controller with only the access it uses, the admission policy that
-bounds what a fleet can run, and what stays in the chart. The engine StatefulSet the
-controller builds runs the pod each plan rendered.
+"""Tests of the Helm chart.
 
-The tests that render the chart need helm: HELM naming it, `helm` on PATH, or the one
-`make chart-tools` installs. They skip without it.
+The chart gives the fleet controller only the access it uses, adds the admission policy that bounds
+what a fleet can run, and leaves the rest to the chart. The engine StatefulSet the controller builds
+runs the pod each plan rendered.
+
+The tests that render the chart need helm: HELM naming it, `helm` on PATH, or the one `make
+chart-tools` installs. They skip without it.
 """
 
 import copy
@@ -57,7 +59,7 @@ SIDECARS = [f"engine-{n}.engines.{chart_fixtures.NAMESPACE}.svc:{9000 + n}" for 
 # The release the tests install, and the accounts the chart names after it.
 CONTROLLER = "fleet-controller"
 ENGINE_ACCOUNT = "fleet-engine"
-# The namespace's admission policy for pods and workloads; the Secret policy is apart.
+# The namespace's admission policy for pods and workloads. The Secret policy is separate.
 POD_POLICY = f"{chart_fixtures.NAMESPACE}-narwhal"
 
 
@@ -71,7 +73,7 @@ def field(path: str, role: str) -> str:
 
 
 def defined(container: dict, role: str) -> dict[str, str]:
-    """A container's variables as the kubelet sets them, in their order."""
+    """Return a container's variables as the kubelet sets them, in their order."""
     values: dict[str, str] = {}
     for item in container.get("env", []):
         if "valueFrom" in item:
@@ -88,10 +90,10 @@ def defined(container: dict, role: str) -> dict[str, str]:
 
 
 def started(container: dict, role: str, specs: Path | None) -> tuple[list[str], dict]:
-    """The argv and environment of the process a container ends up running.
+    """Return the argv and environment of the process a container ends up running.
 
-    A step container of the chart runs the launcher, which replaces itself with its role's
-    command; `specs` holds the role's spec files there.
+    A step container of the chart runs the launcher, which replaces itself with its role's command.
+    `specs` holds the role's spec files there.
     """
     variables = defined(container, role)
     argv = [expand(part, variables) for part in container["command"]]
@@ -197,7 +199,7 @@ class Comparison:
 
 
 def filled(engines: dict) -> dict:
-    """The generator's pod template with the image, limits and model volume the chart sets."""
+    """Return the generator's pod template with the chart's image, limits and model volume."""
     spec = copy.deepcopy(engines["podTemplate"])
     limits = {engines["gpuResource"]: str(engines["gpus"]), engines["rdmaResource"]: "1"}
     for container in [*spec["initContainers"], *spec["containers"]]:
@@ -315,7 +317,7 @@ class Rendering:
 
 
 def rules(role: dict) -> set[tuple[str, str, str, str]]:
-    """A Role's grants, one (API group, resource, verb, resource name or "") each."""
+    """Return a Role's grants, one (API group, resource, verb, resource name or "") each."""
     found = set()
     for rule in role["rules"]:
         for group in rule["apiGroups"]:
@@ -336,8 +338,10 @@ def pod_templates(documents: list[dict]) -> list[tuple[str, dict]]:
 
 @unittest.skipUnless(HELM, "helm is not installed")
 class ChartTests(Rendering, unittest.TestCase):
-    """A release that installs a fleet, with monitoring: the controller, its RBAC and the
-    admission policy, and what stays in the chart."""
+    """A release that installs a fleet with monitoring.
+
+    It covers the controller, its RBAC and the admission policy, and what stays in the chart.
+    """
 
     @classmethod
     def setUpClass(cls):
@@ -737,9 +741,9 @@ class ChartTests(Rendering, unittest.TestCase):
                 },
             ],
         )
-        # The chart makes the Lease, so the routers need no create: RBAC cannot limit one by
-        # name, and a router that could create any Lease could take the controller's name
-        # while that Lease is missing.
+        # The chart makes the Lease, so the routers need no create right. RBAC cannot limit create
+        # by name. A router that could create any Lease could take the controller's name while that
+        # Lease is missing.
         lease = self.find("Lease", "narwhal-router")
         self.assertNotIn("spec", lease)
         # `helm uninstall` leaves it, as it leaves the state claim, so its epoch never goes back.
@@ -906,8 +910,8 @@ class ChartTests(Rendering, unittest.TestCase):
 
     def test_only_the_controller_sets_the_annotations_its_pods_are_read_by(self):
         # The cluster's Prometheus scrapes each engine pod's sidecar at the port its
-        # attestation-port annotation names, on a node's host network, and the sidecar waits
-        # for the checked-launch annotation. The policy reserved only the second.
+        # attestation-port annotation names, on a node's host network. The sidecar waits for the
+        # checked-launch annotation. The policy reserves both annotations.
         document = self.find("ValidatingAdmissionPolicy", POD_POLICY)
         variables = {v["name"]: v["expression"] for v in document["spec"]["variables"]}
         validations = document["spec"]["validations"]
@@ -935,8 +939,8 @@ class ChartTests(Rendering, unittest.TestCase):
                 self.assertEqual(rule["reason"], "Forbidden")
 
     def test_the_readme_states_the_secret_grant_the_chart_makes(self):
-        # The row once said the controller may create Secrets only while Grafana takes the
-        # generated login; the Role always grants create, and get on the two fleet Secrets.
+        # The Role always grants the controller create, and get on the two fleet Secrets. The grant
+        # does not depend on Grafana taking the generated login.
         role = self.find("Role", f"{CONTROLLER}-secrets")
         names = sorted(name for _, _, verb, name in rules(role) if verb == "get")
         row = "| `secrets` | create; get on " + " and ".join(f"`{n}`" for n in reversed(names))
@@ -964,8 +968,8 @@ class ChartTests(Rendering, unittest.TestCase):
         self.assertIn("variables.oldComponent in variables.kinds", ephemeral)
 
     def test_helm_applies_no_workload_whose_label_the_policy_reserves(self):
-        # Helm applies the chart's workloads as the installing user, whom the policy does not
-        # trust, so a chart workload with a reserved label would fail every install and upgrade.
+        # Helm applies the chart's workloads as the installing user, whom the policy does not trust.
+        # A chart workload with a reserved label would fail every install and upgrade.
         document = self.find("ValidatingAdmissionPolicy", POD_POLICY)
         variables = {v["name"]: v["expression"] for v in document["spec"]["variables"]}
         reserved = set(re.findall(r"'([a-z-]+)': \[", variables["kinds"]))
@@ -1108,7 +1112,7 @@ class ChartTests(Rendering, unittest.TestCase):
         self.assertIn("/images/narwhal", self.helm(defaults).stderr)
 
     def sources(self, deployment: str, volume: str) -> list[dict]:
-        """The ConfigMaps a Deployment's ConfigMap or projected volume holds."""
+        """Return the ConfigMaps a Deployment's ConfigMap or projected volume holds."""
         spec = self.find("Deployment", deployment)["spec"]["template"]["spec"]
         [found] = [v for v in spec["volumes"] if v["name"] == volume]
         if "projected" in found:
@@ -1116,8 +1120,10 @@ class ChartTests(Rendering, unittest.TestCase):
         return [found["configMap"]]
 
     def mounted(self, deployment: str, volume: str) -> dict[str, str]:
-        """The files the chart's own ConfigMaps give a Deployment's volume, by their path in
-        the volume. A ConfigMap the chart does not render must be optional."""
+        """Return the files the chart's ConfigMaps give a Deployment's volume, by their path there.
+
+        A ConfigMap the chart does not render must be optional.
+        """
         files = {}
         names = {d["metadata"]["name"] for d in self.documents if d["kind"] == "ConfigMap"}
         for source in self.sources(deployment, volume):
@@ -1232,8 +1238,8 @@ class ChartTests(Rendering, unittest.TestCase):
         )
 
     def test_prometheus_keeps_off_the_routers_nodes_unless_placed(self):
-        # A node lost with the active router took the chart's Prometheus too, so the alerts
-        # about the loss came only after Prometheus moved.
+        # A node lost with the active router takes the chart's Prometheus too, so the alerts about
+        # the loss come only after Prometheus moves.
         spec = self.find("Deployment", "prometheus")["spec"]["template"]["spec"]
         [term] = spec["affinity"]["podAntiAffinity"][
             "preferredDuringSchedulingIgnoredDuringExecution"
@@ -1351,8 +1357,11 @@ class ChartTests(Rendering, unittest.TestCase):
 
 @unittest.skipUnless(HELM, "helm is not installed")
 class DefaultsTests(Rendering, unittest.TestCase):
-    """The released chart with no values file: only the release's stamps of the Narwhal and
-    narwhal-host images on the chart's defaults."""
+    """The released chart with no values file.
+
+    Only the release's stamps of the Narwhal and narwhal-host images are set on the chart's
+    defaults.
+    """
 
     @classmethod
     def setUpClass(cls):
@@ -1481,8 +1490,9 @@ class DefaultsTests(Rendering, unittest.TestCase):
         }
         self.assertEqual(self.settings()["grafanaAdmin"], admin)
         self.assertEqual(Settings.of(self.settings()).grafana_admin, admin)
-        # The controller's own Role holds no Secret verb; the Secret admission policy lets its
-        # create make Grafana's login, Opaque, immutable and owned by the Deployment grafana.
+        # The controller's own Role holds no Secret verb. The Secret admission policy lets its
+        # create make Grafana's login when the Secret is Opaque, immutable and owned by the
+        # Deployment grafana.
         self.assertEqual(self.secret_rules(), set())
         names, owner = self.secret_policy()
         self.assertIn('"grafana-admin"', names)
@@ -1490,7 +1500,7 @@ class DefaultsTests(Rendering, unittest.TestCase):
         self.assertIn("r.name == 'grafana'", owner)
 
     def secret_policy(self, documents: list[dict] | None = None) -> tuple[str, str]:
-        """The Secret admission policy's name rule and owner rule."""
+        """Return the Secret admission policy's name rule and owner rule."""
         [policy] = [
             d
             for d in documents or self.documents
@@ -1544,8 +1554,11 @@ OPERATOR_LABELS = ("namespace", "service", "pod", "container", "endpoint")
 
 
 def relabel(labels: dict[str, str], relabelings: list[dict]) -> dict[str, str] | None:
-    """A target's labels after Prometheus applies `relabelings`, the Prometheus Operator form,
-    or None for a dropped target. Covers the actions the chart's monitors use."""
+    """Return a target's labels after Prometheus applies `relabelings`, or None if dropped.
+
+    `relabelings` is in the Prometheus Operator form. It covers the actions the chart's monitors
+    use.
+    """
     labels = dict(labels)
     for step in relabelings:
         action = step.get("action", "replace").lower()
@@ -1572,9 +1585,11 @@ def relabel(labels: dict[str, str], relabelings: list[dict]) -> dict[str, str] |
 
 @unittest.skipUnless(HELM, "helm is not installed")
 class ClusterMonitoringTests(Rendering, unittest.TestCase):
-    """A release that leaves Prometheus and Grafana to the cluster: monitors, alert rules and a
-    dashboard ConfigMap from the files the bundled stack reads, selecting what the controller
-    builds by its labels and ports."""
+    """A release that leaves Prometheus and Grafana to the cluster.
+
+    It renders monitors, alert rules and a dashboard ConfigMap from the files the bundled stack
+    reads, selecting what the controller builds by its labels and ports.
+    """
 
     @classmethod
     def setUpClass(cls):
@@ -1630,7 +1645,7 @@ class ClusterMonitoringTests(Rendering, unittest.TestCase):
         }
         self.assertEqual(len(chart_stack), 8)
         self.assertFalse(chart_stack & kinds)
-        # The chart runs no Prometheus, so the routers admit no pod by the Prometheus label;
+        # The chart runs no Prometheus, so the routers admit no pod by the Prometheus label.
         # networkPolicy.monitoring admits the cluster's.
         policy = self.of("NetworkPolicy")
         components = [
@@ -1739,8 +1754,10 @@ class ClusterMonitoringTests(Rendering, unittest.TestCase):
         self.assertIn(("GET", "/narwhal/targets"), objects.SERVING_ROUTES)
 
     def test_each_target_gets_the_bundled_job_address_and_fleet(self):
-        """Relabelled as Prometheus does, each target carries the job, address and fleet label
-        of the bundled Prometheus, and the namespace Prometheus Operator adds."""
+        """Relabelled as Prometheus does, each target gets the bundled job, address and fleet label.
+
+        It also carries the namespace Prometheus Operator adds.
+        """
         router_endpoint = self.of("ServiceMonitor")["spec"]["endpoints"][0]
         for n, address in enumerate(ROUTERS):
             discovered = {
@@ -1759,8 +1776,8 @@ class ClusterMonitoringTests(Rendering, unittest.TestCase):
                     "namespace": chart_fixtures.NAMESPACE,
                 },
             )
-        # Each sidecar at the port the controller annotated its pod with, at the address its
-        # engine's attestation URL names; the other containers, and a pod not yet pinned, give
+        # Each sidecar is a target at the port the controller annotated its pod with, at the address
+        # its engine's attestation URL names. The other containers, and a pod not yet pinned, give
         # no target.
         sidecar_endpoint = self.of("PodMonitor")["spec"]["podMetricsEndpoints"][0]
         annotation = "__meta_kubernetes_pod_annotation_" + re.sub(
@@ -1877,7 +1894,7 @@ class ClusterMonitoringTests(Rendering, unittest.TestCase):
         result = self.helm(values)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("set monitoring.dashboardConfigMap.enabled as well", result.stderr)
-        # The cluster's Grafana with the chart's Prometheus, which still needs its image.
+        # The cluster's Grafana with the chart's Prometheus, which needs its image.
         values = chart_fixtures.values()
         values["monitoring"]["dashboardConfigMap"] = {"enabled": True}
         del values["monitoring"]["grafana"]["image"], values["monitoring"]["grafana"]["admin"]
@@ -1912,9 +1929,9 @@ class ClusterMonitoringTests(Rendering, unittest.TestCase):
                 self.assertIn(message, result.stderr)
 
 
-# The long-running pods that keep a ReadWriteMany claim, and why: the controller holds every
-# run directory on the state claim, and direct engines hand KV over through slot files on their
-# shared claim. docs/deploy/Kubernetes.md#storage-on-a-lost-node says to mount both soft.
+# The long-running pods that keep a ReadWriteMany claim, with the reason. The controller holds every
+# run directory on the state claim. Direct engines hand KV over through slot files on their shared
+# claim. docs/deploy/Kubernetes.md#storage-on-a-lost-node says to mount both soft.
 KEPT_RWX = {
     ("Deployment", f"{CONTROLLER}"): "narwhal-state",
     ("StatefulSet", "engine"): "narwhal-engine-shared",
@@ -1925,9 +1942,11 @@ PICKER = "fleet-endpoint-picker"
 
 @unittest.skipUnless(HELM, "helm is not installed")
 class LongRunningPodTests(Rendering, unittest.TestCase):
-    """A pod that runs on a node for as long as the fleet mounts no ReadWriteMany claim unless
-    it must. A node cut off from an NFS server mounted `hard` cannot shut down while any pod's
-    last unmount of the share waits for the server, as a router's did in the node loss rerun."""
+    """A long-running pod mounts no ReadWriteMany claim unless it must.
+
+    A node cut off from an NFS server mounted `hard` cannot shut down while any pod's last unmount
+    of the share waits for the server.
+    """
 
     def held(self, documents: list[dict]) -> dict[tuple[str, str], set[str]]:
         """Each long-running workload, and the ReadWriteMany or state claims it mounts."""

@@ -1,15 +1,13 @@
 """The stage graph of `narwhal deploy --target kubernetes`.
 
-A Kubernetes stage that runs the same gate as an SSH deployment takes its definition from
-`deploy_graph`: its name and the recovery section that describes the gate. The cluster runs
-the engines, so each stage's scope and order are this graph's own. The kubelet starts an
-engine pod before anything checks it, so `engine-check` follows `engine-start`; the pod's
-sidecar captures its attestation once the check writes the launch directory, so
-`attest-capture` reads that capture instead of running it.
+A Kubernetes stage that runs the same gate as an SSH deployment takes its name and recovery section
+from `deploy_graph`. The cluster runs the engines, so this graph sets each stage's scope and order.
+The kubelet starts an engine pod before anything checks it, so `engine-check` follows
+`engine-start`. The pod's sidecar captures its attestation once the check writes the launch
+directory, so `attest-capture` reads that capture instead of running it.
 
-The stages that have no SSH counterpart, and the Kubernetes versions of access, discovery and
-install, recover from `docs/deploy/Kubernetes.md`. That page renders its stage and
-rerun tables from this graph through `tools/maintenance/stage_graph_doc.py`.
+`docs/deploy/Kubernetes.md` renders its stage and rerun tables from this graph through
+`tools/maintenance/stage_graph_doc.py`.
 """
 
 from __future__ import annotations
@@ -136,7 +134,7 @@ def _reruns(*names: str) -> tuple[Rerun, ...]:
 
 
 def _shared_fact(name: str, scope: str | None = None) -> Fact:
-    """A deployment fact whose rules name only this graph's stages."""
+    """Return a deployment fact whose rules name only this graph's stages."""
     fact = _DEPLOY_FACTS[name]
     return replace(
         fact,
@@ -193,9 +191,9 @@ FACTS = (
         "The SHA-256 of the installed package's Python files, which build every object",
         (Rerun("discover", onward=True),),
     ),
-    # The Secret holding the engine API key. Rotating the key is an edit of this reference to a
-    # new, immutable Secret; a key-check Job's HMAC of the key also catches an edit in place.
-    # Either restarts the engines on the key and gives the routers it.
+    # The Secret holding the engine API key. To rotate the key, edit this reference to point to a
+    # new, immutable Secret. A key-check Job's HMAC of the key also catches an edit in place. Either
+    # change restarts the engines on the key and gives the routers the key.
     Fact(
         "credential",
         INPUT,

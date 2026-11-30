@@ -20,26 +20,28 @@ A live sweep measures engines on separate devices at the same time. Engines in o
 
 ## SGLang pairs
 
-On an SGLang fleet, the sweep measures each engine in both roles while a peer engine serves the other leg of each request. The fleet needs `engine.connector` `mooncake`, at least two engines and an attestation sidecar for each engine. Before each of an engine's sweeps, the sweep switches the engine and its peer into opposite roles with `POST /pd_role_switch` and empties both caches with `POST /flush_cache`. When the sweep ends, even after a failure, the profiler returns each switched engine to its earlier role. It prints `role restore failed: <error>` for an engine it cannot switch back, restores the rest, and exits with code `1`. It prints `role unreadable, not restored: <url>` for an engine whose role it could not read beforehand.
+On an SGLang fleet, the sweep measures each engine in both roles while a peer engine serves the other leg of each request. The fleet needs `engine.connector` `mooncake`, at least two engines and an attestation sidecar for each engine. Before each of an engine's sweeps, the sweep switches the engine and its peer into opposite roles with `POST /pd_role_switch`. It then empties both caches with `POST /flush_cache`.
 
-The selected engines pair up in fleet order, and the pairs run at the same time. With an odd count, the last three engines form a ring in which each engine's peer is the next. A single selected engine pairs with the next engine in the fleet. When any selected engine sets `shared_device`, the engines run one at a time, each paired with the next selected engine, or under `--colocated` with an engine from its [group](#shared-gpu-neighbour-traffic).
+When the sweep ends, even after a failure, the profiler returns each switched engine to its earlier role. For an engine it cannot switch back, it prints `role restore failed: <error>`, restores the rest, and exits with code `1`. For an engine whose role it could not read beforehand, it prints `role unreadable, not restored: <url>`.
+
+The selected engines pair up in fleet order, and the pairs run at the same time. With an odd count, the last three engines form a ring in which each engine's peer is the next. A single selected engine pairs with the next engine in the fleet. When any selected engine sets `shared_device`, the engines run one at a time. Each pairs with the next selected engine. Under `--colocated`, each pairs with an engine from its [group](#shared-gpu-neighbour-traffic).
 
 ### Router drain check
 
-A role switch fails the requests an engine holds, and a router keeps sending requests to an engine it has not drained. An SGLang sweep with `--only` therefore requires `--router-url` with the active router's URL, or `--no-router` when no router serves the fleet's engines. Without either, the profiler exits with code `2` before it contacts any engine. A sweep of every engine requires neither. vLLM and TensorRT-LLM sweeps switch no engine roles and ignore both options.
+A role switch fails the requests that an engine holds, and a router keeps sending requests to an engine it has not drained. An SGLang sweep with `--only` therefore requires `--router-url` with the active router's URL, or `--no-router` when no router serves the fleet's engines. Without either, the profiler exits with code `2` before it contacts any engine. A sweep of every engine requires neither. vLLM and TensorRT-LLM sweeps switch no engine roles and ignore both options.
 
-With `--router-url`, before it contacts any engine, the profiler reads [`GET /narwhal/engines`](../http-api/08-Engine-Membership.md#get-narwhalengines) and [`GET /narwhal/lifecycle`](../http-api/07-Handoff-and-Lifecycle.md#get-narwhallifecycle) from the router. It checks each engine the sweep uses: the selected engines, their peers and, under `--colocated`, their group neighbours. A router member matches an engine when it has the same `iid`, or a URL with the same port and either the same host name or a host that resolves to a shared address, so `localhost` matches `127.0.0.1`. A matching member must have one of these lifecycle records:
+With `--router-url`, the profiler reads [`GET /narwhal/engines`](../http-api/08-Engine-Membership.md#get-narwhalengines) and [`GET /narwhal/lifecycle`](../http-api/07-Handoff-and-Lifecycle.md#get-narwhallifecycle) from the router before it contacts any engine. It checks each engine that the sweep uses: the selected engines, their peers and, under `--colocated`, their group neighbours. A router member matches an engine when it has the same `iid`. A member also matches when its URL has the same port and the same host name. It matches too when the host resolves to a shared address, so `localhost` matches `127.0.0.1`. A matching member must have one of these lifecycle records:
 
 - `state` `drained` and `ready_to_stop` `true`
 - `state` `blocked`, `accepts_new` `false`, no `resident` requests and `pending_handoffs` `0`
 
-An ejected engine reads `active` and fails the check, because the router's automatic recovery can return it to placement during the sweep. The profiler exits with code `1` when the router is not the active router, when it cannot read either document, or when a member fails the check. The error names each failing engine, as `peer <iid>` when it is not selected, with its lifecycle `state`:
+An ejected engine reads `active` and fails the check, because the router's automatic recovery can return it to placement during the sweep. The profiler exits with code `1` in three cases. The router is not the active router. The profiler cannot read either document. A member fails the check. The error names each failing engine, as `peer <iid>` when the engine is not selected, with its lifecycle `state`:
 
 ```text
 refusing to switch engines that the router at http://router:8000 has not drained: peer e1 is active. Drain each one with POST /narwhal/lifecycle/drain and wait until GET /narwhal/lifecycle reports it ready_to_stop, as in Joining and removing engines. To pair a selected engine with an engine outside the router's fleet instead, sweep with a fleet file that lists that engine right after it
 ```
 
-The router holds one engine at a time outside a whole-wave drain. When the router holds the selected engine and its peer is a member, pair the selected engine with a spare engine outside the router's fleet, or hold both through a whole-wave drain, as [Refresh profiles](../operate/03-Restart-Engines.md#refresh-profiles) describes. Under `--colocated`, the peers come from the selected engine's `shared_device` group, so only the whole-wave drain applies, and the error leaves out the spare-engine sentence.
+The router holds one engine at a time outside a whole-wave drain. When the router holds the selected engine and its peer is a member, you have two options. You can pair the selected engine with a spare engine outside the router's fleet. You can also hold both engines through a whole-wave drain, as [Refresh profiles](../operate/03-Restart-Engines.md#refresh-profiles) describes. Under `--colocated`, the peers come from the selected engine's `shared_device` group, so only the whole-wave drain applies, and the error leaves out the spare-engine sentence.
 
 An engine outside the router's membership passes, and the profiler prints `router <url> has no member with the ID or URL of: <iid>` for it.
 
@@ -94,10 +96,10 @@ narwhal-profile --fleet fleet.json --copy-from e0 --only e4 --out copied.json
 
 ### Copying a member's profile
 
-`--copy-from` gives a new engine the measured profile of a member without a sweep. Thus the new engine needs no drained peer and no idle time. The copy reads the member's row at `profiles.path` and the matching evidence in its sample sidecar. Then it checks the `--only` engine, which must be in the `--fleet` file:
+`--copy-from` gives a new engine the measured profile of a member without a sweep. The new engine needs no drained peer and no idle time. The copy reads the member's row at `profiles.path` and the matching evidence in its sample sidecar. It then checks the `--only` engine, which must be in the `--fleet` file:
 
 - The fleet sets a complete `engine_contract`.
-- The engine's attestation matches the contract. Its launch evidence matches the generation evidence of the member's profile. The check compares the launch arguments other than per-engine flags such as ports, the image, the expected packages and the launcher code. It also compares the model file digests `model_config_sha256`, `model_tree_sha256` and `model_sha256`. The check leaves out `launch_sha256`, the digest of each engine's whole launch file, because ports and devices make it differ between engines. Thus the check does not compare the environment variables of the engines. Give the new engine the runtime environment of the member.
+- The engine's attestation matches the contract. Its launch evidence matches the generation evidence of the member's profile. The check compares the launch arguments other than per-engine flags such as ports, the image, the expected packages and the launcher code. It also compares the model file digests `model_config_sha256`, `model_tree_sha256` and `model_sha256`. It leaves out `launch_sha256`, the digest of each engine's whole launch file, because ports and devices make it differ between engines. So the check does not compare the environment variables of the engines. Give the new engine the runtime environment of the member.
 - The engine reports the same KV capacity, in tokens, as the member's `kv_capacity_tokens`.
 - The member's profile is measured, not nominal, and outside a shared-device group.
 
@@ -116,8 +118,8 @@ Every mode validates these options:
 | `--cached-prefix-lens LIST` | `2048,4096,8192` | Comma-separated cached prefix lengths for the warm prefill sweep. | Positive, with at least two distinct values. The number of distinct prefix lengths times the number of distinct `--cached-suffix-lens` lengths must be at least 5. |
 | `--cached-suffix-lens LIST` | `700,1300,2600` | Comma-separated uncached suffix lengths for the warm prefill sweep. | Positive, with at least two distinct values |
 | `--prefill-repeats N` | `3` | Passes over the prefill lengths, one request of each length per pass. The fit takes each length's median. | At least 3 |
-| `--decode-repeats N` | `3` | Passes over the decode cells, one cohort of each input length and concurrency per pass. A cell takes the median of its passes, each over its pass's level, so neither a slowdown through one cohort nor a step in the engine's pace reaches the fit. | At least 1 |
-| `--warmup-requests N` | `0` | Requests each engine serves before its sweep. An SGLang engine serves `N` in the prefill role and then `N` in the decode role. A vLLM or TensorRT-LLM engine serves `2N` in its configured role. Each request takes at most the shortest prefill length as input, shortened to leave room for `--decode-tokens` within the context limit, and asks for `--decode-tokens` output tokens. When `N` is above 0, the sample sidecar's `sweep` record holds it as `warmup_requests`. | At least 0 |
+| `--decode-repeats N` | `3` | Passes over the decode cells, one cohort of each input length and concurrency per pass. A cell takes the median of its passes, each over its pass's level. Neither a slowdown through one cohort nor a step in the engine's pace reaches the fit. | At least 1 |
+| `--warmup-requests N` | `0` | Requests each engine serves before its sweep. An SGLang engine serves `N` in the prefill role and then `N` in the decode role. A vLLM or TensorRT-LLM engine serves `2N` in its configured role. Each request takes at most the shortest prefill length as input. The input is shorter when it must leave room for `--decode-tokens` within the context limit. Each request asks for `--decode-tokens` output tokens. When `N` is above 0, the sample sidecar's `sweep` record holds it as `warmup_requests`. | At least 0 |
 
 The live context limit comes from `/tokenize` on vLLM. On SGLang, it is the lower of `context_length` and `max_req_input_len` on `/server_info`. On TensorRT-LLM, it is `--max_seq_len` in the engine's attested launch.
 
@@ -127,7 +129,7 @@ When the fleet file sets `serving.prefill_on_decode`, each engine's sweep ends w
 
 ## Shared-GPU neighbour traffic
 
-With `--colocated`, each target needs at least one neighbour in its `shared_device.group`, and the sweep measures the target while its neighbours serve paced traffic in their configured roles. On an SGLang fleet, each target pairs with the first engine in its group that has the other configured role, and the group keeps its configured prefill and decode counts while the target measures both roles.
+With `--colocated`, each target needs at least one neighbour in its `shared_device.group`. The sweep measures the target while its neighbours serve paced traffic in their configured roles. On an SGLang fleet, each target pairs with the first engine in its group that has the other configured role. The group keeps its configured prefill and decode counts while the target measures both roles.
 
 | Option | Default | Description | Valid values |
 | --- | --- | --- | --- |
@@ -162,7 +164,7 @@ A live sweep writes the profile store and sample sidecar after each engine compl
 - an engine's `/health` returns a status other than 200
 - a probe, including the context-limit probe, fails or returns an incomplete response
 - a warm-up request returns a status other than 200
-- an engine serves prompt tokens from its prefix cache during the prefill sweep, the decode sweep, or a cold control of the warm prefill sweep
+- an engine serves prompt tokens from its prefix cache during a sweep that must not use it: the prefill sweep, the decode sweep or a cold control
 - the decode fit error exceeds `profiles.max_decode_fit_mape`, its leave-one-cell-out error exceeds `profiles.max_decode_cv_mape`, or its measured domain is a single point on either axis
 - a neighbour fails a request or completes zero requests during the target's measurement
 - on SGLang, neighbour requests still run `--observation-timeout-s` seconds, 300 by default, after neighbour traffic pauses
