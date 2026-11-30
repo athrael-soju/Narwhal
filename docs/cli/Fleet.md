@@ -21,9 +21,11 @@ Each subcommand reads state from either router of a pair, finds the lease holder
 
 The workstation calls the routers itself. `--fleet` is the same [NarwhalFleet](../deploy/NarwhalFleet.md) file `narwhal deploy` reads: it names the routers in `spec.ssh.router.url` and `spec.ssh.standby.url`, and its secrets file holds `routerToken`, the control token every action carries. `status` needs no token.
 
+The command reaches each of those routers through an SSH forward to the router's own host, which it opens for the command and closes after it. The forward goes the way `narwhal deploy` reaches the hosts, with `spec.ssh.knownHosts`, `spec.ssh.jump` and each host's login, so the workstation needs no route to a router's address and no tunnel. The SSH log is in `live/fleet/` in the run directory, or in `runs/access-<id>/` without one. When SSH cannot open a forward, the command exits 4 and names the cause and that log, such as `cannot reach the router on host-a over SSH: ssh: connect to host 192.0.2.10 port 22: Connection refused; ssh exited 255; inspect .narwhal/runs/first-fleet/live/fleet/host-a.log`.
+
 `--run` is the run directory of `narwhal deploy run`. `status` compares the routers' membership with the engines of the fleet file its `fleet-limits` stage wrote, which the routers loaded, and `reset` returns the fleet to it, so `reset` needs `--run`. An action takes the run's lock, so it never interleaves with a `narwhal deploy run` of the same run.
 
-`--router URL` replaces the routers the fleet file names, such as a tunnel's local address. Give it once for each router of a pair. When the workstation cannot reach the routers' addresses, as on a private network, open one tunnel to each router with `narwhal deploy tunnel --fleet config/fleet.yaml --remote-address <router address> --forward <port>:8000`, each on its own local port, and pass each tunnel's local address as `--router`, as below. For routers you started yourself, give only `--router`. Without a fleet file, actions read the token from `NARWHAL_ROUTER_TOKEN`:
+`--router URL` calls a router directly at that URL, in place of reaching those the fleet file names over SSH. Give it once for each router of a pair. It is for a router you started yourself, for which you give only `--router`, and for the local end of a tunnel you already hold. Without a fleet file, actions read the token from `NARWHAL_ROUTER_TOKEN`:
 
 ```bash
 narwhal fleet status --router http://127.0.0.1:18000 --router http://127.0.0.1:18001
@@ -68,7 +70,7 @@ In text mode, stdout carries the report, and a failure writes one stderr line, `
 | A router refused an action, such as a drain of an engine it does not hold, a readmission whose checks failed, or a router that lost the lease before the action | `failed_gate` | `1` | `router_refused` |
 | Invalid arguments, a fleet file `narwhal deploy` would refuse, a run directory of another target, or a missing control token | `invalid_input` | `2` | `invalid_input` |
 | An engine still differs from the fleet file, such as one drained, blocked, ejected or quarantined, a drain passed its deadline, the lease holder is not ready, or no other router stands by | `degraded` | `3` | `fleet_differs` |
-| No router controls the fleet, a router could not be reached, another runner holds the run, or the controller did not answer within `--timeout` | `error` | `4` | `no_controller`, `operation_failed` or `follow_timeout` |
+| No router controls the fleet, a router did not answer, SSH could not open the forward to a router's host, another runner holds the run, or the controller did not answer within `--timeout` | `error` | `4` | `no_controller`, `operation_failed` or `follow_timeout` |
 
 ## Options
 
@@ -77,10 +79,10 @@ Every subcommand takes `--format`, `--target`, `--fleet`, `--run`, `--router`, `
 | Option | Default | Description | Valid values |
 | --- | --- | --- | --- |
 | `--format` | `text` | Output format, either `text` or `json` for [versioned command results](../Command-Results.md). | |
-| `--target` | `ssh` | Where the fleet runs: on SSH hosts, whose routers the command calls, or on a Kubernetes cluster, whose controller runs the request. | `ssh` or `kubernetes` |
+| `--target` | `ssh` | Where the fleet runs: on SSH hosts, whose routers the command calls over SSH, or on a Kubernetes cluster, whose controller runs the request. | `ssh` or `kubernetes` |
 | `--fleet` | None | The NarwhalFleet file. On SSH hosts it names the routers and its secrets file holds the control token; on Kubernetes its `metadata.namespace` names the fleet. On SSH hosts, required unless `--router` is given. | A file `narwhal deploy` accepts |
 | `--run` | None | The run directory of `narwhal deploy run`: the fleet file its routers loaded, which `status` compares and `reset` returns to, and where the action log goes. On SSH hosts it needs `--fleet`, and `reset` needs it. | A run directory you own, mode 0700 |
-| `--router` | The fleet file's routers | On SSH hosts, a router URL to call in place of those the fleet file names. Repeatable, once for each router of a pair. | `http://HOST:PORT` or `https://HOST:PORT` |
+| `--router` | The fleet file's routers, each through an SSH forward to its host | On SSH hosts, a router URL to call directly, in place of those the fleet file names: a router you started yourself, or a tunnel's local end. Repeatable, once for each router of a pair. | `http://HOST:PORT` or `https://HOST:PORT` |
 | `--namespace` | The one the run directory follows | On Kubernetes without `--fleet`, the namespace whose fleet to act on. | A DNS label |
 | `--deadline` | The router's `300` | Seconds the router lets each engine drain before it reads `deadline_exceeded`. | A positive number up to `86400` |
 | `--wait` | Off | On SSH hosts, follow each drained engine until it reads `drained` or passes its deadline. | |

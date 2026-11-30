@@ -12,7 +12,7 @@ narwhal fleet drain n2 --deadline 120 --wait
 narwhal fleet readmit n2
 ```
 
-On a Kubernetes cluster, add `--target kubernetes` and name the namespace. The controller runs the request, so the workstation needs no route to the routers. [`narwhal fleet`](../cli/Fleet.md) lists the options, the exit codes and the action log.
+On SSH hosts the command reaches each router through an SSH forward to its host, as `narwhal deploy` reaches the hosts, so the workstation needs no route to the routers and no tunnel. On a Kubernetes cluster, add `--target kubernetes` and name the namespace: the controller runs the request. [`narwhal fleet`](../cli/Fleet.md) lists the options, the exit codes and the action log.
 
 ## Draining an engine for maintenance
 
