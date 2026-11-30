@@ -3148,6 +3148,18 @@ class KubernetesDeployment:
                 problems.append(f"node {name} of {role} offers no {resource}")
             if rdma and not str(allocatable.get(rdma, "0")).strip("0"):
                 problems.append(f"node {name} of {role} offers no {rdma}")
+            # A taint Kubernetes sets for a node's condition passes, or the node is lost and
+            # the stages that run there wait for it.
+            taints = [
+                taint
+                for taint in topology.untolerated(node, [resource, rdma])
+                if not taint.startswith(topology.CONDITION_TAINTS)
+            ]
+            if taints:
+                problems.append(
+                    f"node {name} of {role} {topology.tainted(taints)}: remove the "
+                    f"{'taint' if len(taints) == 1 else 'taints'}, or place {role} on another node"
+                )
         if not named:
             # The inventory discover derives the engines from: every Ready, schedulable node
             # that offers the GPU resource and matches the selector, or the first of them.

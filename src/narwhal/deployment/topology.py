@@ -395,11 +395,43 @@ def _rdma(name: str) -> bool:
     return "rdma" in name or "hca" in name
 
 
+# The taint effects that keep a pod without a matching toleration off a node.
+_EXCLUDING = ("NoSchedule", "NoExecute")
+# Taints Kubernetes sets itself for a node's condition, such as one that is not Ready.
+CONDITION_TAINTS = "node.kubernetes.io/"
+
+
+def untolerated(node: Mapping[str, Any], resources: Sequence[str] = ()) -> list[str]:
+    """Each taint of `node` that keeps the engine pods off it, as `key[=value]:effect`.
+
+    Engine pods carry no toleration of their own, so every NoSchedule and NoExecute taint
+    counts, apart from one whose key is one of `resources`, the extended resources the pods
+    request: clusters that taint a GPU node by its resource name, such as `nvidia.com/gpu`,
+    add the toleration to each pod that requests the resource."""
+    found = []
+    for taint in (node.get("spec") or {}).get("taints") or []:
+        key, effect = str(taint.get("key") or ""), str(taint.get("effect") or "")
+        if effect in _EXCLUDING and key not in resources:
+            value = f"={taint['value']}" if taint.get("value") else ""
+            found.append(f"{key}{value}:{effect}")
+    return found
+
+
+def tainted(taints: Sequence[str]) -> str:
+    """Why a node that carries `taints` takes no engine pod."""
+    one = len(taints) == 1
+    return (
+        f"carries the {'taint' if one else 'taints'} {', '.join(taints)}, which the engine "
+        f"pods do not tolerate"
+    )
+
+
 def node_machines(
     nodes: Sequence[Mapping[str, Any]], chosen: Sequence[str], gpu_resource: str = ""
 ) -> tuple[list[Machine], list[str]]:
     """The Ready, schedulable GPU nodes, or the ones `chosen` names, and the nodes skipped.
-    `gpu_resource`, when the fleet names it, is the GPU resource each node must offer."""
+    `gpu_resource`, when the fleet names it, is the GPU resource each node must offer. A node
+    whose taints keep the engine pods off it is not schedulable for them."""
     machines, skipped = [], []
     by_name = {str(node["metadata"]["name"]): node for node in nodes}
     missing = [name for name in chosen if name not in by_name]
@@ -414,13 +446,15 @@ def node_machines(
             why = "is cordoned"
         if not gpus:
             why = why or f"offers no {gpu_resource or 'GPU resource'}"
+        rdma = _resource(allocatable, _rdma)
+        if not why and (taints := untolerated(node, [*gpus, *rdma])):
+            why = tainted(taints)
         if why:
             if chosen:
                 raise ValueError(f"node {name} {why}")
             skipped.append(f"node {name} {why}")
             continue
         resource, count = sorted(gpus.items())[0]
-        rdma = _resource(allocatable, _rdma)
         machines.append(
             Machine(
                 name,

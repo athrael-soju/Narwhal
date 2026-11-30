@@ -2773,6 +2773,41 @@ class DerivedTopologyTests(KubernetesTest):
             self.assertEqual(result["data"]["ran"], [])
             self.assertEqual(self.record()["stages"]["access"]["attempt"], 2)
 
+    def taint(self, name: str, **taint: str) -> None:
+        found = copy.deepcopy(self.rig.store.get(cluster_kinds.NODE, None, name))
+        found.setdefault("spec", {})["taints"] = [taint]
+        self.rig.store.put(found)
+
+    def test_a_tainted_gpu_node_runs_no_engine_of_a_fleet_that_names_no_nodes(self):
+        self.taint("gpu-c", key="dedicated", value="training", effect="NoSchedule")
+        self.without_nodes()
+        code, result = self.deploy("run", "--until", "discover")
+        self.assertEqual(code, 0, result)
+        inventory = json.loads(self.record_file("access", "access.json"))["inventory"]
+        self.assertEqual([entry["node"] for entry in inventory], ["gpu-a", "gpu-b"])
+        # No discovery or probe Job ran on the node the admin keeps workloads off.
+        self.assertEqual(
+            sorted({job["entry"].get("node") for job in self.rig.jobs.values()} - {None}),
+            ["gpu-a", "gpu-b"],
+        )
+
+    def test_a_named_node_with_a_taint_fails_access_and_names_it(self):
+        self.taint("gpu-b", key="dedicated", value="training", effect="NoSchedule")
+        code, result = self.deploy("run", "--until", "discover")
+        self.assertEqual(code, 1, result)
+        self.assertEqual(self.record()["stages"]["access"]["status"], "failed")
+        self.assertIn(
+            "node gpu-b of engine-2 carries the taint dedicated=training:NoSchedule, which the "
+            "engine pods do not tolerate: remove the taint, or place engine-2 on another node",
+            result["errors"][0]["message"],
+        )
+        self.assertEqual(self.entries("discovery"), [])
+
+    def test_a_condition_taint_on_a_named_node_is_left_to_the_stages_that_wait_for_it(self):
+        self.taint("gpu-b", key="node.kubernetes.io/unreachable", effect="NoSchedule")
+        code, result = self.deploy("run", "--until", "access")
+        self.assertEqual(code, 0, result)
+
     def test_a_node_selector_takes_the_gpu_nodes_with_its_labels(self):
         for name in ("gpu-b", "gpu-c", "cpu-a"):
             self.label(name, pool="serving")
