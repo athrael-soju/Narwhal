@@ -171,6 +171,38 @@ class ReleaseTriggerTests(unittest.TestCase):
             self.assertEqual(env["HOST_DIGEST"], "${{ needs.image.outputs.host-digest }}", name)
             self.assertEqual(env["VERSION"], "${{ needs.inspect.outputs.version }}", name)
 
+    def test_each_job_that_writes_the_manifest_installs_the_package_first(self) -> None:
+        # The manifest's engine images come from the backends the installed package registers.
+        # The runner's own Python has none, and would write a manifest that names no engine.
+        writers = []
+        for name, job in self.jobs.items():
+            steps = job["steps"]
+            wrote = [
+                index
+                for index, step in enumerate(steps)
+                if "release_artifacts.py manifest" in step.get("run", "")
+            ]
+            if not wrote:
+                continue
+            writers.append(name)
+            before = steps[: wrote[0]]
+            python = [
+                index
+                for index, step in enumerate(before)
+                if step.get("uses", "").startswith("actions/setup-python@")
+            ]
+            self.assertTrue(python, name)
+            installed = [
+                index
+                for index, step in enumerate(before)
+                if step.get("run", "").strip() == "pip install . -c constraints-dev.txt"
+            ]
+            self.assertTrue(installed, name)
+            self.assertLess(python[0], installed[0], name)
+            # Nothing in the install step holds a credential.
+            self.assertNotIn("env", before[installed[0]], name)
+        self.assertEqual(writers, ["charts", "manifest"])
+
     def test_the_image_job_builds_both_targets(self) -> None:
         build = "\n".join(step.get("run", "") for step in self.jobs["image"]["steps"])
         self.assertIn("for target in narwhal host; do", build)

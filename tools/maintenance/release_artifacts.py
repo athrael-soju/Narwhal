@@ -19,7 +19,9 @@ the same manifest, packaging and stamping that a release publishes:
 - `verify --manifest FILE DIR` checks that package.
 - `push-chart <package> oci://<registry>/<path>` pushes one package and prints its digest.
 
-Every command uses only the standard library, docker (with buildx) and helm.
+Every command but `manifest` uses only the standard library, docker (with buildx) and helm.
+`manifest` reads each backend's tested engine image from the backends the installed package
+registers, so it needs `narwhal-inference` installed in the Python that runs it.
 """
 
 from __future__ import annotations
@@ -32,6 +34,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import tomllib
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
@@ -39,6 +42,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT / "src") not in sys.path:
     sys.path.insert(0, str(ROOT / "src"))
 
+from narwhal import backends
 from narwhal.deployment import release_manifest
 from narwhal.deployment.release_manifest import Chart, Image, Manifest, Platform
 
@@ -320,6 +324,28 @@ def inspect_image(reference: str, fetch: Callable[[str, bool], dict]) -> Image:
     return Image(reference, digest, platforms)
 
 
+def tested_engines() -> dict[str, str]:
+    """Each backend's tested engine image, from the backends the installed package registers.
+
+    A Python that runs this tool from a checkout alone registers no backend, and one with an
+    older package registers an older set. Either would write a manifest that names too few
+    engine images, which a fleet that pins the release is then refused for, so both stop here.
+    """
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
+    declared = set(project["entry-points"][backends.GROUP])
+    missing = sorted(declared - set(backends.names()))
+    if missing:
+        raise ValueError(
+            f"the Python that runs this registers no engine backend {', '.join(missing)}, so "
+            "the manifest would name too few engine images: install the release's package "
+            "first, with pip install ."
+        )
+    engines = release_manifest.tested_engines()
+    if not engines:
+        raise ValueError("no engine backend names a tested engine image for the manifest")
+    return engines
+
+
 def write_manifest(
     version: str,
     built: Mapping[str, str],
@@ -339,8 +365,7 @@ def write_manifest(
         reference, _, digest = value.rpartition("@")
         found[name] = Chart(reference, digest)
     engines = {
-        name: inspect_image(reference, fetch)
-        for name, reference in release_manifest.tested_engines().items()
+        name: inspect_image(reference, fetch) for name, reference in tested_engines().items()
     }
     manifest = Manifest(version, images, found, engines)
     # Parse what is written, so a release never attaches a manifest a deploy refuses.

@@ -233,6 +233,13 @@ jobs:
         with:
           ref: ${{ needs.inspect.outputs.sha }}
           persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      # The manifest pins each backend's tested engine image, which the release tool reads from
+      # the backends the installed package registers. Without the package it finds none.
+      - name: Install the package
+        run: pip install . -c constraints-dev.txt
       - name: Install the pinned helm
         run: |
           python3 tools/maintenance/chart_tools.py "$RUNNER_TEMP/tools"
@@ -310,6 +317,13 @@ jobs:
         with:
           ref: ${{ needs.inspect.outputs.sha }}
           persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      # The manifest pins each backend's tested engine image, which the release tool reads from
+      # the backends the installed package registers. Without the package it finds none.
+      - name: Install the package
+        run: pip install . -c constraints-dev.txt
       - name: Write the release manifest
         env:
           GH_TOKEN: ${{ github.token }}
