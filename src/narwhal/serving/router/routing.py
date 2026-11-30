@@ -762,7 +762,11 @@ class NarwhalRouter:
                 "dwell_s": self.cfg.thresholds.dwell_s,
                 "panic_ratio": self.cfg.thresholds.panic_ratio,
             },
-            "slo": {"ttft_s": self.cfg.slo.ttft_s, "tpot_s": self.cfg.slo.tpot_s},
+            "slo": {
+                "ttft_s": self.cfg.slo.ttft_s,
+                "tpot_s": self.cfg.slo.tpot_s,
+                "origin": self.cfg.slo.origin,
+            },
             "first_token_timeout_s": self.cfg.first_token_timeout_s,
             "first_token_calibration": self.first_token_calibration.at_starts(
                 self.lifecycle.process_starts

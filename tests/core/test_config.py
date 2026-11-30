@@ -67,6 +67,17 @@ class ConfigTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "slo.router_overhead_s"):
             replace(cfg, slo=replace(cfg.slo, router_overhead_s=-1)).validate()
 
+    def test_slo_origin_defaults_to_configured_and_a_derived_one_round_trips(self):
+        self.assertEqual(self.load(self.raw).slo.origin, "configured")
+        self.assertNotIn("origin", document(self.load(self.raw))["slo"])
+        cfg = self.load(self.changed(("slo", "origin"), "derived"))
+        self.assertEqual(cfg.slo.origin, "derived")
+        self.assertEqual(document(cfg)["slo"]["origin"], "derived")
+        cfg.save(self.path)
+        self.assertEqual(FleetConfig.load(self.path), cfg)
+        with self.assertRaisesRegex(ValueError, "slo.origin must be 'configured' or 'derived'"):
+            self.load(self.changed(("slo", "origin"), "guessed"))
+
     def test_packaged_example_matches_the_canonical_document(self):
         packaged = ROOT / "src/narwhal/fleet.example.json"
         canonical = ROOT / "config/fleet.example.json"

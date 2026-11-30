@@ -32,7 +32,7 @@ To chart GPU sensor metrics, add a scrape job for your GPU exporter to `promethe
 
 The headline **Requests** and **Latency** tables sum `increase()` over the displayed interval and over the selected routers. **Latency** divides each SLO configuration's p95 by that SLO and shows the largest share.
 
-**Time to first token** and **Time per output token** calculate p50, p95 and p99 from bucket rates grouped by `slo` and `le`, which adds the buckets of a router pair. **Request waiting time** uses the same `slo` and `le` grouping to calculate seat-time p95, and one queue-wait p95 for each `stage` it selects. Each restart begins a fresh histogram. `narwhal_slo_seconds` supplies the configured TTFT and TPOT lines, one per SLO configuration.
+**Time to first token** and **Time per output token** calculate p50, p95 and p99 from bucket rates grouped by `slo` and `le`, which adds the buckets of a router pair. **Request waiting time** uses the same `slo` and `le` grouping to calculate seat-time p95, and one queue-wait p95 for each `stage` it selects. Each restart begins a fresh histogram. `narwhal_slo_seconds` supplies the TTFT and TPOT lines, one per SLO configuration, each named `SLO (configured)` or `SLO (derived)` from its `origin` label.
 
 Panels that show router state, such as pools, admission, queues and retry credits, read the active router: the selected router that answered its last scrape and reports ready, or else the scraped router with the highest `narwhal_router_lease_epoch`.
 

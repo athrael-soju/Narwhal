@@ -7,7 +7,7 @@ metadata:
     "app.kubernetes.io/name": "narwhal"
     "app.kubernetes.io/part-of": "narwhal"
   annotations:
-    "narwhal.example.com/schema-sha256": "dd1ab06689812fcbbf1d5bffa6bae1f90e9b00e154b10a24c73dad7c353e14b9"
+    "narwhal.example.com/schema-sha256": "6d2ad24c6d4cb5dff2a8c3d8ae824c22b7c77fd8415582171a0d1b3fef2443ea"
 spec:
   group: "narwhal.example.com"
   names:
@@ -467,7 +467,7 @@ spec:
                     - "model"
                 slo:
                   type: "object"
-                  description: "The fleet's service-level objective, in seconds"
+                  description: "The fleet's service-level objective, in seconds. Without ttftS and tpotS, fleet-limits derives both from the profiles and calibration and marks them derived"
                   properties:
                     ttftS:
                       type: "string"
@@ -491,9 +491,10 @@ spec:
                       maxLength: 16
                       pattern: "^(0|[1-9][0-9]{0,6})(\\.[0-9]{1,6})?$"
                       default: "0.05"
-                  required:
-                    - "ttftS"
-                    - "tpotS"
+                  x-kubernetes-validations:
+                    - rule: "has(self.ttftS) == has(self.tpotS)"
+                      message: "set both spec.slo.ttftS and spec.slo.tpotS, or neither"
+                  default: {}
                 firstTokenMarginS:
                   type: "string"
                   description: "Seconds the first-token deadline adds to the calibrated candidate"
@@ -1502,7 +1503,6 @@ spec:
                   pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
               required:
                 - "engines"
-                - "slo"
               x-kubernetes-validations:
                 - rule: "has(self.engines.modelVolume)"
                   message: "spec.engines.modelVolume is required on Kubernetes"

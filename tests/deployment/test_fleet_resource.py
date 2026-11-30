@@ -730,6 +730,8 @@ class Variables(unittest.TestCase):
             policy=POLICY,
         )
         defaults = {
+            # spec.slo defaults to an empty object, so its router overhead takes its default.
+            "NARWHAL_ROUTER_OVERHEAD_S": "0.05",
             "NARWHAL_FIRST_TOKEN_MARGIN_S": "0.1",
             "NARWHAL_PROFILE_PREFILL_LENS": "1024,1300,2300,4096,4300,8192,8300,12300",
             "NARWHAL_PROFILE_DECODE_INPUT_LENS": "512,4096,8192",
@@ -851,11 +853,13 @@ def without(document, field):
     for each in (field, *TOGETHER.get(field, ())):
         *parents, last = re.findall(r"[^.\[\]]+|\[[0-9]+\]", each)
         holder = value_at(found, "".join(p if p.startswith("[") else f".{p}" for p in parents)[1:])
-        default = at(schema_path(each)).get("default")
+        node = at(schema_path(each))
+        default = node.get("default")
         if default is None:
             del holder[last]
         else:
-            holder[last] = default
+            # The API server fills in the defaults of an object a default creates.
+            holder[last] = fleet_resource.with_defaults(default, node)
     return found
 
 
@@ -869,6 +873,16 @@ def refusals(document):
     except ValueError as error:
         return [str(error)]
     return []
+
+
+_TTFT = "set NARWHAL_TTFT_S to a finite number of at least 0"
+_TPOT = "set NARWHAL_TPOT_S to a finite number of at least 0"
+# The SLO fields the schema leaves optional before the deployment inputs accept them.
+UNWIRED_SLO = {
+    "spec.slo": [_TTFT, _TPOT],
+    "spec.slo.ttftS": [_TTFT],
+    "spec.slo.tpotS": [_TPOT],
+}
 
 
 class SchemaAgreesWithController(unittest.TestCase):
@@ -902,6 +916,13 @@ class SchemaAgreesWithController(unittest.TestCase):
                     )
                     unclaimed = without(document, "spec.routers.storageClassName")
                     self.assertEqual(refusals(without(unclaimed, field)), [])
+                    continue
+                if field in UNWIRED_SLO:
+                    # Until fleet-limits derives the targets (task 45 wires
+                    # feasibility.slo_targets into deploy.settings and both fleet-limits
+                    # stages), the inputs still refuse them, before any stage runs. This
+                    # fails once they no longer do, so the exception goes with the wiring.
+                    self.assertEqual(refusals(without(document, field)), UNWIRED_SLO[field])
                     continue
                 self.assertEqual(refusals(without(document, field)), [])
 

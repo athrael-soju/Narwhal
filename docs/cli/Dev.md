@@ -81,7 +81,7 @@ spec:
 | `spec.local.gpus` | The only GPU `nvidia-smi` lists | Launched engines only. Physical GPU UUIDs. One entry is the GPU every engine shares; with several, engine `n` runs on the `n`th, as in [One GPU per engine](#one-gpu-per-engine). |
 | `spec.local.interface` | `eth0` | Launched engines only. The KV transfer interface, which needs exactly one IPv4 address. |
 | `spec.local.memory` | The template's | Launched engines only. `engineMiB` and `deviceMiB`, or `engineFraction` and `deviceFraction`, as the [memory budget](#memory) below. |
-| `spec.slo` | The template's | `ttftS` and `tpotS`, and `routerOverheadS`, as the [SLO fields](../deploy/NarwhalFleet.md). |
+| `spec.slo` | The template's | `ttftS` and `tpotS`, and `routerOverheadS`, as the [SLO fields](../deploy/NarwhalFleet.md). Without `ttftS` and `tpotS`, the template's targets hold. |
 | `spec.controller`, `spec.serving`, `spec.recovery` | The template's | The router's settings, with the keys of a deployed fleet. |
 | `spec.profiling` | The template's | Launched engines only. `prefillLens`, `decodeInputLens`, `decodeConcurrency` and `warmupRequests` of the profiling sweep. |
 

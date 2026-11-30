@@ -75,7 +75,7 @@ Discovery reads these, and each engine's role environment carries the engine val
 | `spec.engines.ports.ucxTcpPortRange` | `LOW-HIGH`, the ports UCX TCP listeners take |
 | `spec.ssh.engines[].address`, `url`, `attestationUrl` | Optional overrides of one engine's fabric address and service URLs, as [Writing the fleet file](../deploy/01-Discover.md#writing-the-fleet-file) lists |
 | `spec.engines.launch` | The optional launch policy, one entry each for `NARWHAL_ENGINE_BACKEND`, `NARWHAL_ENGINE_CONNECTOR`, `NARWHAL_DECODE_CUDA_GRAPH_MEMORY_GB`, `NARWHAL_GPU_IDS`, `NARWHAL_TENSOR_PARALLEL_SIZE`, `NARWHAL_MODEL_DTYPE`, `NARWHAL_BLOCK_SIZE`, `NARWHAL_CONTEXT_LENGTH`, `NARWHAL_MAX_SEQUENCES`, `NARWHAL_PREFIX_CACHING`, `NARWHAL_KV_EVENTS`, `NARWHAL_TOKENIZER`, `NARWHAL_LANGUAGE_MODEL_ONLY`, `NARWHAL_ENGINE_ARGS`, `NARWHAL_ENGINE_ENV`, `NARWHAL_TRANSFER_TRANSPORT`, `NARWHAL_TRANSFER_NET_DEVICES`, `NARWHAL_TRANSFER_DEVICES`, `NARWHAL_GGUF_PLUGIN_PYTHON_SHA256` and `NARWHAL_GGUF_PLUGIN_EXTENSION_SHA256`, each also as `NARWHAL_NODE_<n>_<name>` for engine `<n>`, as [Confirming the launch policy](../deploy/01-Discover.md#confirming-the-launch-policy) lists |
-| `spec.slo.ttftS`, `spec.slo.tpotS` | The fleet's initial latency targets, which `fleet-limits` later sets as the SLO |
+| `spec.slo.ttftS`, `spec.slo.tpotS` | Optional. The fleet's initial latency targets, which `fleet-limits` later sets as the SLO |
 
 Engine `n` without ports of its own or shared takes engine port `8000+n`, attestation port `9000+n`, side-channel port `5600+n` and the UCX TCP ports from `20000+100(n-1)`.
 
@@ -278,7 +278,7 @@ Choose another HCA when the node is missing. The engines need no `/dev/infiniban
 
 | Field | Read by | Default | Value |
 | --- | --- | --- | --- |
-| `spec.slo.ttftS`, `spec.slo.tpotS` | `fleet-limits` | Required | The fleet's `slo.ttft_s` and `slo.tpot_s`, positive seconds |
+| `spec.slo.ttftS`, `spec.slo.tpotS` | `fleet-limits` | Derived | The fleet's `slo.ttft_s` and `slo.tpot_s`, positive seconds. Set both or neither: without them, `fleet-limits` [derives both](../deploy/06-Profile-and-Preflight.md#deriving-the-targets) from the profiles and calibration and marks them `derived` |
 | `spec.slo.routerOverheadS` | `fleet-limits` | `"0.05"` | The fleet's [`slo.router_overhead_s`](01-Fleet-Schema.md#minimal-fleet-definition), seconds of at least 0 |
 | `spec.firstTokenMarginS` | `fleet-limits` | `"0.1"` | Positive seconds that `engine.first_token_timeout_s` adds to the calibrated candidate deadline |
 | `spec.controller`, `spec.serving`, `spec.recovery` | `fleet-limits` | The router's own | The router fleet file's [`controller`](02-Serving-and-Role-Control.md#role-control), `serving` and `recovery` settings, with the fleet file's keys in camelCase, as [Admission queue and retry settings](../operate/07-Admission-Queue-and-Retry-Settings.md) shows |

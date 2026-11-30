@@ -9,12 +9,14 @@ description: Set production TTFT and TPOT SLOs and freeze the Narwhal deployment
 `slo.ttft_s` sets the time to first token (TTFT) target, and `slo.tpot_s` sets the time per output token (TPOT) target.
 
 1. Run light traffic with accepted profiles.
-2. Set both targets from the service requirement and the latency distribution measured in step 1.
+2. Set both targets from the service requirement and the latency distribution measured in step 1. On a deployed fleet, set `spec.slo.ttftS` and `spec.slo.tpotS`, which rerun `fleet-limits` and preflight.
 3. Validate the config:
 
     ```bash
     narwhal-check --fleet config/fleet.production.json
     ```
+
+A deployed fleet that sets neither target runs on targets that `fleet-limits` derives from its profiles and calibration, 1.25 times the measured figures, as [Deriving the targets](../deploy/06-Profile-and-Preflight.md#deriving-the-targets) describes. `narwhal deploy status`, the `origin` label of `narwhal_slo_seconds` and the dashboard's `SLO (derived)` line mark them. They describe the fleet as measured rather than the service requirement, so set both before the load test.
 
 A TPOT target below the engine's measured per-token time gives zero feasible decode capacity.
 
@@ -41,7 +43,7 @@ The offered-rate sweep holds these fixed:
 - model
 - runtime
 - profiles
-- router targets
+- router targets, and whether they are configured or derived
 - workload shape
 - cache policy
 - both latency targets

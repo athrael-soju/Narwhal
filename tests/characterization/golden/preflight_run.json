@@ -183,7 +183,7 @@
   "exit_code": 0,
   "output": [
     "fleet: 2 engines, model test-model",
-    "slo:   ttft <= <seconds>, tpot <= <seconds>",
+    "slo:   ttft <= <seconds>, tpot <= <seconds>, configured",
     "reach",
     "  ok    e0 /health",
     "  ok    e3 /health",

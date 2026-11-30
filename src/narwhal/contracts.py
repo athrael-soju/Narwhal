@@ -63,7 +63,8 @@ CONTRACTS: dict[str, Contract] = {
     MEMBERSHIP: Contract("narwhal.membership"),
     JOURNAL: Contract("narwhal.journal"),
     STATE: Contract("narwhal.state"),
-    METRICS: Contract("narwhal.metrics", 3),
+    # Version 4 adds the `origin` label to `narwhal_slo_seconds`.
+    METRICS: Contract("narwhal.metrics", 4),
     ATTESTATION: Contract("narwhal.attestation"),
     CLI: Contract("narwhal.contract-manifest"),
     COMMAND_RESULT: Contract("narwhal.command-result"),

@@ -36,6 +36,9 @@ class SLO:
     # Time the router adds before a request reaches its prefill engine. Preflight fits it,
     # the first-token deadline and the longest calibrated prefill within `ttft_s`.
     router_overhead_s: float = 0.0
+    # `configured` for targets the fleet set, `derived` for targets `fleet-limits` derived
+    # from the profiles and calibration.
+    origin: str = "configured"
 
     def __post_init__(self) -> None:
         for name in ("ttft_s", "tpot_s", "router_overhead_s"):

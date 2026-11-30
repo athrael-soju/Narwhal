@@ -212,7 +212,7 @@ These series appear after the controller records its first decision:
 
 ## Reading latency histograms
 
-`narwhal_slo_seconds` exports the configured `ttft` and `tpot` budgets through the `metric` label. Its `slo` label, and the `slo` label on each latency histogram, carry the target that scaled the histogram's bucket edges.
+`narwhal_slo_seconds` exports the `ttft` and `tpot` budgets through the `metric` label. Its `origin` label is `configured` for a target the fleet sets and `derived` for one that `fleet-limits` derived from the profiles and calibration, as [Deriving the targets](../deploy/06-Profile-and-Preflight.md#deriving-the-targets) describes. Its `slo` label, and the `slo` label on each latency histogram, carry the target that scaled the histogram's bucket edges.
 
 | Histogram | Measures | Bucket scale |
 | --- | --- | --- |

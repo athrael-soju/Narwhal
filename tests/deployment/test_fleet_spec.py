@@ -383,6 +383,35 @@ class Files(unittest.TestCase):
         kubernetes = fleet_spec.check_document(document, target="kubernetes")
         self.assertFalse(any("reuseFrom" in p for p in kubernetes), kubernetes)
 
+    def test_a_fleet_may_leave_both_slo_targets_to_fleet_limits_but_not_one(self):
+        document = copy.deepcopy(self.document)
+        del document["spec"]["slo"]
+        for target in ("ssh", "kubernetes"):
+            problems = fleet_spec.check_document(document, target=target)
+            self.assertFalse(any("slo" in p for p in problems), problems)
+        document["spec"]["slo"] = {"routerOverheadS": "0.1"}
+        self.assertFalse(any("slo" in p for p in fleet_spec.check_document(document, target="ssh")))
+        for kept in ("ttftS", "tpotS"):
+            with self.subTest(kept=kept):
+                document["spec"]["slo"] = {kept: "1"}
+                self.assertIn(
+                    "set both spec.slo.ttftS and spec.slo.tpotS, or neither",
+                    fleet_spec.check_document(document, target="ssh"),
+                )
+        # The API server applies the same rule to a cluster's fleet.
+        rule = fleet_resource.SCHEMA["properties"]["spec"]["properties"]["slo"][
+            "x-kubernetes-validations"
+        ]
+        self.assertEqual(
+            rule,
+            [
+                {
+                    "rule": "has(self.ttftS) == has(self.tpotS)",
+                    "message": "set both spec.slo.ttftS and spec.slo.tpotS, or neither",
+                }
+            ],
+        )
+
     def test_the_secrets_file_must_be_private_and_hold_only_secrets(self):
         secrets = Path(self.document["spec"]["ssh"]["secretsFile"])
         self.assertEqual(fleet_spec.read_secrets(secrets)["routerToken"], CONTROL_TOKEN)

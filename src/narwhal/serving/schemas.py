@@ -154,10 +154,12 @@ class ThresholdsOut(BaseModel):
 
 
 class SLOOut(BaseModel):
-    """Latency targets used by placement and control."""
+    """Latency targets used by placement and control, and where they came from: the fleet's
+    own targets, or targets `fleet-limits` derived from the profiles and calibration."""
 
     ttft_s: float
     tpot_s: float
+    origin: Literal["configured", "derived"] = "configured"
 
 
 class ResidentOut(BaseModel):

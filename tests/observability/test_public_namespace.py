@@ -187,16 +187,22 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual({group["labels"]["backend"] for group in response.json()}, {"vllm"})
 
-    async def test_metrics_use_narwhal_prefix_and_contract_version_three(self):
+    async def test_metrics_use_narwhal_prefix_and_contract_version_four(self):
         self.router.served = 7
         response = await self.client.get("/metrics")
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(current(METRICS), 3)
-        self.assertIn('narwhal_contract_info{contract="metrics",version="3"} 1', response.text)
+        self.assertEqual(current(METRICS), 4)
+        self.assertIn('narwhal_contract_info{contract="metrics",version="4"} 1', response.text)
         self.assertIn("narwhal_served_total 7", response.text)
         self.assertIn('narwhal_instance_role{iid="p",role="prefill"} 1', response.text)
-        self.assertIn('narwhal_slo_seconds{metric="ttft",slo="1"} 1.0', response.text)
-        self.assertIn('narwhal_slo_seconds{metric="tpot",slo="0.02"} 0.02', response.text)
+        # The fleet set these targets, so they are configured, not derived.
+        self.assertIn(
+            'narwhal_slo_seconds{metric="ttft",slo="1",origin="configured"} 1.0', response.text
+        )
+        self.assertIn(
+            'narwhal_slo_seconds{metric="tpot",slo="0.02",origin="configured"} 0.02',
+            response.text,
+        )
         # Latency histograms carry the target that scaled their bucket edges.
         self.assertIn('narwhal_ttft_seconds_bucket{slo="1",le="0.025"}', response.text)
         self.assertIn('narwhal_tpot_seconds_count{slo="0.02"}', response.text)
@@ -588,10 +594,21 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
         ttft_queries = panels["Time to first token"]["spec"]["data"]["spec"]["queries"]
         self.assertEqual(
             [query["spec"]["query"]["spec"]["legendFormat"] for query in ttft_queries],
-            ["p50", "p95", "p99", "SLO"],
+            ["p50", "p95", "p99", "SLO ({{origin}})"],
         )
         self.assertIn('metric="ttft"', panel_queries(panels["Time to first token"])[-1])
         self.assertIn('metric="tpot"', panel_queries(panels["Time per output token"])[-1])
+        for title in ("Time to first token", "Time per output token"):
+            with self.subTest(title=title):
+                # Each SLO line names whether the fleet set the target or fleet-limits
+                # derived it, and keeps the SLO line's dashed style under either name.
+                panel = panels[title]
+                self.assertIn("max by (metric, slo, origin)", panel_queries(panel)[-1])
+                matchers = [
+                    override["matcher"]
+                    for override in panel["spec"]["vizConfig"]["spec"]["fieldConfig"]["overrides"]
+                ]
+                self.assertIn({"id": "byRegexp", "options": "^SLO \\("}, matchers)
         waiting = " ".join(panel_queries(panels["Request waiting time"]))
         self.assertIn("narwhal_queue_wait_seconds_bucket", waiting)
         self.assertIn("narwhal_seat_seconds_bucket", waiting)

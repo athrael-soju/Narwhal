@@ -2,17 +2,28 @@
 
 from __future__ import annotations
 
+import io
 import os
+import tempfile
 import unittest
+from contextlib import redirect_stdout
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
 import yaml
 
+from narwhal.config import SLO
 from narwhal.deployment import deploy, feasibility
-from narwhal.deployment.feasibility import ModelShape, Settings, estimate
+from narwhal.deployment.feasibility import ModelShape, Settings, estimate, slo_targets
+from narwhal.diagnostics.check.profiles import gate_slo
+from narwhal.diagnostics.check.report import Report
 from narwhal.profiling import calibration
+from narwhal.profiling.calibration import CalibrationCheck
+from narwhal.profiling.fitting import MAX_PREFILL_FIT_MAPE
+from narwhal.profiling.store import ProfileStore
+from tests import fixtures
 from tests.deployment import test_deploy, test_deploy_init
 from tests.deployment.kubernetes_cluster import NODES
 from tests.deployment.test_deploy_init import SETTINGS, fill, model_dir, node
@@ -309,6 +320,126 @@ class KubernetesPlanTests(test_deploy_init.InitRig):
         self.assertIn("crosses ucx_tcp", message)
         self.assertIn("end spec.calibration.inputTokens there, or raise spec.slo.ttftS", message)
         self.assertIsNone(self.live())
+
+
+class DerivedTargetTests(unittest.TestCase):
+    """`fleet-limits` derives the SLO targets a fleet leaves out from its own measurements."""
+
+    DEADLINE, OVERHEAD, LONGEST = 1.0, 0.05, 8192
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.cfg = fixtures.fleet(Path(folder.name))
+        self.cfg.first_token_timeout_s = self.DEADLINE
+        self.first, self.second = (spec.iid for spec in self.cfg.engines)
+        store = ProfileStore(self.cfg.profiles_path)
+        # The second engine prefills and decodes slower; each target must price it.
+        store.put(fixtures.profile(self.second, ttft_c=0.5, tpot_intercept=0.004))
+        self.store = store
+        self.fleet = {
+            "engine": {"first_token_timeout_s": self.DEADLINE},
+            "engines": [{"iid": spec.iid} for spec in self.cfg.engines],
+        }
+        self.calibration = {"input_tokens": [256, self.LONGEST]}
+
+    def targets(self, ttft=None, tpot=None, **changes):
+        arguments = {
+            "ttft_s": ttft,
+            "tpot_s": tpot,
+            "router_overhead_s": self.OVERHEAD,
+            "calibration": self.calibration,
+            "profiles": self.cfg.profiles_path,
+            **changes,
+        }
+        return slo_targets(self.fleet, **arguments)
+
+    def gate(self, targets):
+        cfg = replace(
+            self.cfg,
+            slo=SLO(targets.ttft_s, targets.tpot_s, targets.router_overhead_s, targets.origin),
+        )
+        report = Report()
+        with redirect_stdout(io.StringIO()):
+            gate_slo(
+                cfg, self.store, report, CalibrationCheck("measured", longest_input_tokens=8192)
+            )
+        return report
+
+    def test_the_headroom_covers_the_largest_prefill_fit_error_profiling_accepts(self):
+        self.assertEqual(feasibility.HEADROOM, 1.25)
+        self.assertAlmostEqual(feasibility.HEADROOM * (1 - MAX_PREFILL_FIT_MAPE), 1.0)
+
+    def test_derived_targets_are_the_slowest_measured_figures_times_the_headroom(self):
+        slow = self.store.get(self.second)
+        assert slow is not None
+        budget = self.DEADLINE + slow.prefill_time(self.LONGEST) + self.OVERHEAD
+        # Its largest measured cohort: 16 requests holding 100,000 KV tokens.
+        interval = slow.token_interval(100_000, 16)
+        found = self.targets()
+        self.assertEqual(found.origin, feasibility.DERIVED)
+        self.assertEqual(found.ttft_s, round(budget * feasibility.HEADROOM, 6))
+        self.assertEqual(found.tpot_s, round(interval * feasibility.HEADROOM, 6))
+        self.assertEqual(
+            found.fleet(),
+            {
+                "ttft_s": found.ttft_s,
+                "tpot_s": found.tpot_s,
+                "router_overhead_s": self.OVERHEAD,
+                "origin": "derived",
+            },
+        )
+        basis = found.evidence()["basis"]
+        self.assertEqual((basis["prefill_engine"], basis["decode_engine"]), (self.second,) * 2)
+        self.assertEqual(
+            (basis["input_tokens"], basis["decode_requests"], basis["decode_kv_tokens"]),
+            (self.LONGEST, 16, 100_000),
+        )
+        self.assertEqual(basis["first_token_budget_s"], round(budget, 6))
+        self.assertIn("derived: 1.25 times the first-token budget", found.text())
+
+    def test_derived_targets_pass_preflights_slo_gate(self):
+        self.assertEqual(self.gate(self.targets()).failed, [])
+
+    def test_an_explicit_target_is_kept_and_still_fails_the_gate(self):
+        found = self.targets(ttft=1.5, tpot=0.001)
+        self.assertEqual(found.fleet()["origin"], feasibility.CONFIGURED)
+        self.assertEqual((found.ttft_s, found.tpot_s), (1.5, 0.001))
+        self.assertEqual(found.evidence(), found.fleet())
+        failed = self.gate(found).failed
+        self.assertTrue(any("exceeds slo.ttft_s 1.500s" in line for line in failed), failed)
+        self.assertTrue(any("exceeds the 1.0 ms target" in line for line in failed), failed)
+
+    def test_one_target_without_the_other_is_refused(self):
+        for ttft, tpot in ((2.0, None), (None, 0.1)):
+            with (
+                self.subTest(ttft=ttft, tpot=tpot),
+                self.assertRaisesRegex(ValueError, "both spec.slo.ttftS and spec.slo.tpotS"),
+            ):
+                self.targets(ttft, tpot)
+
+    def test_a_derivation_names_what_it_lacks(self):
+        self.fleet["engines"].append({"iid": "e9"})
+        with self.assertRaisesRegex(ValueError, "no profile for e9; set spec.slo"):
+            self.targets()
+        self.fleet["engines"].pop()
+        with self.assertRaisesRegex(ValueError, "names no input lengths"):
+            self.targets(calibration={"input_tokens": []})
+        self.fleet["engine"] = {}
+        with self.assertRaisesRegex(ValueError, "no first-token deadline"):
+            self.targets()
+
+    def test_plan_reports_the_target_it_expects_fleet_limits_to_derive(self):
+        env = {"NARWHAL_CALIBRATION_INPUT_TOKENS": "256,8190", "NARWHAL_NODE_1_SSH": "deploy@h1"}
+        settings = feasibility.settings(env)
+        self.assertIsNone(settings.ttft_s)
+        found = estimate(ModelShape.of(CONFIG), settings, lambda name: f"<{name}>")
+        self.assertEqual(found.verdict, feasibility.DERIVED)
+        self.assertIsNone(found.longest_fit)
+        self.assertIsNone(found.data()["ttft_s"])
+        expected = found.terms.total_s * feasibility.HEADROOM
+        self.assertIn("<NARWHAL_TTFT_S> is not set, so fleet-limits derives", found.message)
+        self.assertIn(f"about {expected:.3f}s", found.message)
 
 
 if __name__ == "__main__":

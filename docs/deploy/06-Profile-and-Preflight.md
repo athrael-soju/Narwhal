@@ -75,7 +75,7 @@ Preflight warns when an engine's profile measures decode below its sequence limi
 
 Preflight fails and router startup stops when the profile engine IDs differ from the configured fleet. A standby router also starts when its store has profiles for engines outside the fleet. When a live engine's process generation differs from its saved profile, preflight and router startup require a [new profile](#reusing-or-repeating-profiles). The role controller holds a role change whose projected decode point falls outside the measured profile range.
 
-Set `spec.slo.ttftS` and `spec.slo.tpotS`, which `fleet-limits` writes as `slo.ttft_s` and `slo.tpot_s`, from the service requirement and the measured engine curves, as [Setting production SLOs](../measure/02-Targets-and-Freeze.md#setting-production-slos) describes. Keep the time per output token (TPOT) target above the measured per-token floor.
+Set `spec.slo.ttftS` and `spec.slo.tpotS`, which `fleet-limits` writes as `slo.ttft_s` and `slo.tpot_s`, from the service requirement and the measured engine curves, as [Setting production SLOs](../measure/02-Targets-and-Freeze.md#setting-production-slos) describes. Keep the time per output token (TPOT) target above the measured per-token floor. Leave both out and `fleet-limits` [derives them](#deriving-the-targets) from the profiles and calibration.
 
 ### Reusing or repeating profiles
 
@@ -182,7 +182,7 @@ Each rate leans slow, so the estimate leans high, and preflight's measured budge
 narwhal: deploy plan: the first-token budget cannot fit slo.ttft_s 1.750s: the estimate first-token deadline 1.564s + prefill of 16382 tokens 0.618s + router overhead 0.050s = 2.232s is above it by more than its 25% margin. The first-token deadline does not fit: the KV of 16382 tokens crosses ucx_tcp before the first token. The longest calibration length the estimate fits is 10717; end spec.calibration.inputTokens there, or raise spec.slo.ttftS
 ```
 
-When the estimate exceeds the target but its lower end does not, `plan` warns and goes on. Without `--model`, `plan` prints a note that it made no estimate. The prefill term is small on these layouts. A fast GPU prefills well above 100 TFLOP/s, so with a large model, whose prefill dominates, the estimate can lie more than 25% above the measured budget.
+When the estimate exceeds the target but its lower end does not, `plan` warns and goes on. A fleet without `spec.slo.ttftS` has no target to compare, so `plan` prints the TTFT target it expects `fleet-limits` to derive, 1.25 times the estimate, and the result's `data.estimate` has `verdict` `derived`. Without `--model`, `plan` prints a note that it made no estimate. The prefill term is small on these layouts. A fast GPU prefills well above 100 TFLOP/s, so with a large model, whose prefill dominates, the estimate can lie more than 25% above the measured budget.
 
 ### When the first-token budget fails
 
@@ -194,16 +194,29 @@ The failure line shows which term is too large. The deadline is the calibrated c
 
 A new context length reruns `discover` and every stage after it, new calibration lengths rerun `calibrate`, and a new TTFT target reruns `fleet-limits`, `preflight` and the stages after them.
 
+### Deriving the targets
+
+A fleet that sets neither `spec.slo.ttftS` nor `spec.slo.tpotS` gets both from `fleet-limits`, each 1.25 times the figure the run measured:
+
+- `slo.ttft_s` is 1.25 times the first-token budget that preflight's `slo` gate adds up: the deadline, the slowest profiled engine's prefill of the longest calibrated input, and `spec.slo.routerOverheadS`.
+- `slo.tpot_s` is 1.25 times the slowest profiled engine's token interval at the largest decode cohort it measured, or at its smallest when that is slower.
+
+Profiling accepts a prefill fit with up to 20% mean error, so a prefill can take up to 1 / (1 - 0.2) = 1.25 times its fitted time. The decode fit must stay within 5%, and 13% cross-validated, so the same headroom covers it. Setting only one of the two targets is refused.
+
+`fleet-limits` sets `slo.origin` to `derived` in the routers' fleet and keeps the measured figures and the headroom in `slo-targets.json` in its attempt. `narwhal deploy status` then prints a line such as `slo: ttft 2.871s, tpot 0.0275s, derived`, `narwhal_slo_seconds` carries `origin="derived"`, and the dashboard names the SLO line `SLO (derived)`. A target the fleet sets is `configured` everywhere.
+
+Derived targets pass the `slo` gate by construction, since they hold preflight's own figures with headroom. They describe the fleet as measured, not what the service needs. Before a load test or production traffic, set both targets from the service requirement, as [Setting production SLOs](../measure/02-Targets-and-Freeze.md#setting-production-slos) describes; preflight then fails a target the fleet cannot hold. A new profile or calibration reruns `fleet-limits`, which derives the targets again.
+
 ### Reusing or repeating the calibration
 
 `fleet-limits` runs on the workstation after `calibrate`. It writes into the primary router's fleet:
 
-- `slo.ttft_s`, `slo.tpot_s` and `slo.router_overhead_s` from `spec.slo.ttftS`, `tpotS` and `routerOverheadS`
+- `slo.ttft_s`, `slo.tpot_s` and `slo.router_overhead_s` from `spec.slo.ttftS`, `tpotS` and `routerOverheadS`, with `slo.origin` `configured`, or the [derived targets](#deriving-the-targets) with `slo.origin` `derived`
 - `engine.first_token_timeout_s`, the calibrated candidate plus `spec.firstTokenMarginS`
 - the `controller`, `serving` and `recovery` keys that `spec.controller`, `spec.serving` and `spec.recovery` set
 - `engine.first_token_calibration_path`, `profiles.path` and `recovery.state_path`, in its attempt directory
 
-It then copies that fleet, the calibration and the profiles to the same path on every router host, and prints the deadline it chose. A calibration without a candidate deadline fails the stage. The stage has no command of its own: `narwhal deploy run --until fleet-limits` runs it once the stages before it hold. A changed SLO or margin repeats `fleet-limits` and what follows, without profiling or calibrating again.
+It then copies that fleet, the calibration and the profiles to the same path on every router host, and prints the deadline and the SLO targets it chose. A calibration without a candidate deadline fails the stage. The stage has no command of its own: `narwhal deploy run --until fleet-limits` runs it once the stages before it hold. A changed SLO or margin repeats `fleet-limits` and what follows, without profiling or calibrating again.
 
 A run calibrates again when the calibration inputs, the profiles, a fabric route or an engine's binding digest change. On a fleet in service, run preflight after a change to the fleet or its engines. When the `calibration` gate fails, apply the fix its message names, or recalibrate when it names none. Also recalibrate when either of these changes:
 
@@ -248,7 +261,7 @@ The full preflight runs these gates:
 | `hca`         | Every sidecar of an engine that sends KV through its HCA, even on its own host, publishes that HCA, and its transmit counter when the engine has a peer on its host |
 | `produce`     | Every tested vLLM producer can export a KV handoff; an SGLang producer passes here, and its consume pairs check the transfer                                 |
 | `consume`     | Every tested peer can consume that KV handoff                                                                                                                |
-| `slo`         | The configured TTFT and TPOT targets are feasible against the measured profiles                                                                              |
+| `slo`         | The TTFT and TPOT targets, configured or derived, are feasible against the measured profiles                                                                 |
 
 Preflight and router startup report the first-token calibration:
 

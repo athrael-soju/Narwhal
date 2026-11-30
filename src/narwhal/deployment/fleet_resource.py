@@ -785,7 +785,8 @@ _RELEASE = _object(
 )
 
 _SLO = _object(
-    "The fleet's service-level objective, in seconds",
+    "The fleet's service-level objective, in seconds. Without ttftS and tpotS, fleet-limits "
+    "derives both from the profiles and calibration and marks them derived",
     {
         "ttftS": _decimal("The time-to-first-token target"),
         "tpotS": _decimal("The time-per-output-token target"),
@@ -795,7 +796,12 @@ _SLO = _object(
             default="0.05",
         ),
     },
-    required=["ttftS", "tpotS"],
+    rules=[
+        _rule(
+            "has(self.ttftS) == has(self.tpotS)",
+            "set both spec.slo.ttftS and spec.slo.tpotS, or neither",
+        )
+    ],
 )
 
 _PROFILING = _object(
@@ -1270,7 +1276,8 @@ _SPEC = _object(
         "release": _RELEASE,
         "images": _IMAGES,
         "engines": _ENGINES,
-        "slo": _SLO,
+        # An empty object, so the router overhead takes its default without targets.
+        "slo": {**_SLO, "default": {}},
         "firstTokenMarginS": _decimal(
             "Seconds the first-token deadline adds to the calibrated candidate", default="0.1"
         ),
@@ -1320,7 +1327,7 @@ _SPEC = _object(
             pattern=_UID,
         ),
     },
-    required=["engines", "slo"],
+    required=["engines"],
     rules=[
         *(_rule(rule, message) for rule, message in KUBERNETES_REQUIRED),
         _rule(

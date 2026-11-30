@@ -69,7 +69,7 @@ async def run(
         else None
     )
     print(f"fleet: {len(cfg.engines)} engines, model {cfg.model}")
-    print(f"slo:   ttft <= {cfg.slo.ttft_s}s, tpot <= {cfg.slo.tpot_s}s")
+    print(f"slo:   ttft <= {cfg.slo.ttft_s}s, tpot <= {cfg.slo.tpot_s}s, {cfg.slo.origin}")
     rep = report or Report()
     client = EngineClient(**client_options(cfg))
     # The gates switch engines to place each pair; a running router keeps the roles it set.

@@ -15,6 +15,7 @@ import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import yaml
@@ -25,6 +26,7 @@ from narwhal.deployment.deploy import InputError
 from narwhal.dev import direct, downloads, launch, lifecycle, target
 from narwhal.dev.cli import RETIRED, main
 from narwhal.dev.template import _read_template
+from tests.fixtures import ROOT
 
 from . import fleet_fixtures
 from .test_dev_direct import MODEL_BYTES, Simulated, free_port_base
@@ -469,6 +471,20 @@ class LocalRunTests(LocalFleet):
         with self.assertRaisesRegex(ValueError, "it sets spec.ssh"):
             target.down(self.run_dir, delete=True)
         self.assertTrue((self.run_dir / "instance.json").is_file())
+
+
+class RouterFieldsTests(unittest.TestCase):
+    def test_a_fleet_without_slo_targets_keeps_the_templates_and_sets_its_overhead(self):
+        router = json.loads((ROOT / "tests/data/fleet.json").read_text())
+        fleet = SimpleNamespace(spec={"slo": {"routerOverheadS": "0.2"}})
+        found = target._router_fields(fleet, router)  # type: ignore[arg-type]
+        self.assertEqual(
+            found["slo"],
+            {**router["slo"], "router_overhead_s": 0.2},
+        )
+        fleet = SimpleNamespace(spec={"slo": {"ttftS": "4.5", "tpotS": "0.25"}})
+        found = target._router_fields(fleet, router)  # type: ignore[arg-type]
+        self.assertEqual(found["slo"], {"ttft_s": 4.5, "tpot_s": 0.25})
 
 
 class RetiredDevCommandTests(unittest.TestCase):
