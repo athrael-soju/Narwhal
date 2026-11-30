@@ -110,6 +110,21 @@ class CommandResultTests(unittest.TestCase):
         self.assertEqual(document["errors"][0]["code"], "runtime_package_missing")
         self.assertIn("runtime package missing", stderr)
 
+    def test_an_interrupted_local_run_names_how_to_resume(self):
+        document, stderr = self.local_run(KeyboardInterrupt())
+        self.assertEqual(document["status"], "interrupted")
+        self.assertEqual(document["exit_code"], 130)
+        # As text, Ctrl+C ends the command with the next step, not a traceback.
+        stderr = io.StringIO()
+        with (
+            patch.object(local_target, "load", return_value=object()),
+            patch.object(local_target, "run", side_effect=KeyboardInterrupt()),
+            redirect_stderr(stderr),
+        ):
+            self.assertEqual(dev.main(["deploy", "run", "--target", "local"]), 130)
+        self.assertIn("run narwhal deploy run --target local to resume", stderr.getvalue())
+        self.assertNotIn("Traceback", stderr.getvalue())
+
     def test_local_run_timeout_retains_stage_context(self):
         context = {
             "budget_seconds": 0.1,
