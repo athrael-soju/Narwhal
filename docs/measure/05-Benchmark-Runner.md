@@ -22,6 +22,8 @@ Prerequisites:
 
 For a plan with an `evidence` object, run the runner on a host that reads the router's append-only JSONL journal as a local file and reaches the router and every engine metrics endpoint. Run other plans from the workstation repository root, through the private router tunnel.
 
+A fleet that `narwhal deploy run` started keeps each router's journal in `router-start`'s attempt directory on that router's host, and its hosts hold the release images, not this repository. An evidence plan for such a fleet needs a repository checkout on the router's host.
+
 The drain checks and the evidence collector read `/narwhal/state`, and the collector also reads the router's `/metrics`. Only the router that holds the lease answers the state read: a standby answers it with 503, and the load balancer of a router pair answers both with 404, so a run through the load balancer alone ends its first point with `initial_drain_state_error`. `--base` takes the URL the client offers load to and the runner probes, which can be the load balancer. `--state-base` takes the lease holder's own URL, the router whose `/narwhal/lifecycle` reports `router.controls_fleet: true`, for those reads, and defaults to `--base`. A takeover during the run moves the lease to the other router, so the reads at `--state-base` then fail too.
 
 ## Running a plan
