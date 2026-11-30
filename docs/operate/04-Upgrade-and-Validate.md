@@ -45,7 +45,7 @@ Each variable maps to one field:
 | `NARWHAL_ROUTER_URL` | `spec.ssh.router.url` |
 | `NARWHAL_STANDBY_ROUTER_URL` | `spec.ssh.standby.url` |
 | `NARWHAL_LOAD_BALANCER_URL` | `spec.ssh.loadBalancer.url` |
-| `NARWHAL_LEASE_PATH`, `NARWHAL_ROUTER_LEASE` | Nothing. A router pair elects its primary through narwhal-witness only. Name its host in `spec.ssh.lease.witnessHost` |
+| `NARWHAL_LEASE_PATH`, `NARWHAL_ROUTER_LEASE` | Nothing: a router pair elects its primary through narwhal-witness only; name its host in `spec.ssh.lease.witnessHost` |
 | `NARWHAL_WITNESS_SSH` | `spec.ssh.lease.witnessHost` |
 | `NARWHAL_SSH_HOST_NAMES` | `spec.ssh.hosts[].name` |
 | `NARWHAL_WITNESS_URL` | `spec.ssh.lease.witnessHost`, whose address the witness listens on at port 8470 |
@@ -65,9 +65,9 @@ Each variable maps to one field:
 | `NARWHAL_GRAFANA_BIND_ADDRESS` | `spec.ssh.monitoring.grafanaBindAddress` |
 | `NARWHAL_PROMETHEUS_LISTEN_ADDRESS` | `spec.ssh.monitoring.prometheusListenAddress` |
 | `NARWHAL_TARGETS_URL` | `spec.ssh.monitoring.targetsUrl` |
-| `NARWHAL_ROUTER_TOKEN` | `routerToken` in the secrets file, or `spec.controlTokenSecret` on Kubernetes |
-| `NARWHAL_ENGINE_KEY` | `engineKey` in the secrets file, or `spec.engines.apiKeySecret` on Kubernetes |
-| `NARWHAL_CONTROL_METRICS_URL`, `NARWHAL_CONTROL_CONSOLE_URL`, `NARWHAL_CONTROL_TOKEN` | Nothing. The fleet control service is gone. `narwhal fleet` drains, readmits and resets engines |
+| `NARWHAL_ROUTER_TOKEN` | `routerToken` in the secrets file; `spec.controlTokenSecret` on Kubernetes |
+| `NARWHAL_ENGINE_KEY` | `engineKey` in the secrets file; `spec.engines.apiKeySecret` on Kubernetes |
+| `NARWHAL_CONTROL_METRICS_URL`, `NARWHAL_CONTROL_CONSOLE_URL`, `NARWHAL_CONTROL_TOKEN` | Nothing: the fleet control service is retired; narwhal fleet drains, readmits and resets engines |
 | `NARWHAL_ENGINE_IMAGE` | `spec.engines.image` |
 | `NARWHAL_ENGINE_MODEL_NAME` | `spec.engines.model.name` |
 | `NARWHAL_MODEL_TREE_SHA256` | `spec.engines.model.treeSha256` |
