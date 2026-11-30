@@ -1,5 +1,5 @@
 ---
-description: Take a new Narwhal fleet from bare hosts to serving with narwhal deploy, on SSH hosts or a Kubernetes cluster of one node or several.
+description: Take a new Narwhal fleet from bare hosts to serving with narwhal deploy, on SSH hosts or a Kubernetes cluster.
 ---
 
 # Getting started
@@ -9,8 +9,7 @@ This page takes a fleet from hosts with nothing of Narwhal's on them to a servin
 | Layout | Engines | Routers |
 | --- | --- | --- |
 | [SSH hosts](getting-started/SSH.md) | Engines on every host you list: two on one host with two GPUs or more, one on each of several | One router on engine 1's host, with no failover |
-| [One Kubernetes node](getting-started/Kubernetes-One-Node.md) | Two engine pods on one node, each with its own GPUs and ports, sending KV over TCP | A router pair, both on that node |
-| [Two or more Kubernetes nodes](getting-started/Kubernetes-Two-Nodes.md) | Engine pods on two or more nodes, sending KV over RDMA | A router pair on two different nodes |
+| [Kubernetes](getting-started/Kubernetes.md) | Engine pods on every GPU node of the cluster, sending KV over TCP, or over RDMA where the fleet names an RDMA resource | A router pair behind HAProxy, on different nodes where the cluster has more than one |
 
 The SSH page starts from `narwhal deploy init`, which writes the whole fleet from the hosts, inspected from the release's host image, and from the model. A Kubernetes page needs no `init`: the controller derives the nodes and generates the Secrets, so the page starts from its layout's fleet. Each page links its reference layout under [`deploy/layouts`](https://github.com/athrael-soju/Narwhal/tree/main/deploy/layouts): for SSH hosts a file `init` wrote, and for Kubernetes only the inputs the controller cannot default, with example values. The sections below cover the SSH hosts: preparing the workstation and the hosts, the fleet file `init` writes, which you can also write by hand, and running and watching the fleet.
 

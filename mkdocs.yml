@@ -79,8 +79,7 @@ nav:
       - Getting started:
           - Overview and SSH hosts: deploy/Getting-Started.md
           - SSH hosts: deploy/getting-started/SSH.md
-          - One Kubernetes node: deploy/getting-started/Kubernetes-One-Node.md
-          - Two or more Kubernetes nodes: deploy/getting-started/Kubernetes-Two-Nodes.md
+          - Kubernetes: deploy/getting-started/Kubernetes.md
       - Command reference: cli/Deploy.md
       - Discovering the deployment: deploy/01-Discover.md
       - Pulling the release images: deploy/02-Install.md

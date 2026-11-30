@@ -716,6 +716,21 @@ class DeployDefaultsTests(unittest.TestCase):
         self.assertIn("narwhal deploy init", message)
         self.assertFalse(Path(".narwhal").exists())
 
+    def test_every_subcommand_that_reads_the_fleet_defaults_to_narwhal_fleet_yaml(self):
+        for argv in (
+            ["access"],
+            ["discover", "--out", "runs/discovery"],
+            ["shell", "--role", "router"],
+            ["transfer-measure", "--out", "runs/transfer"],
+        ):
+            with self.subTest(argv=argv):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                    code = cli.main(["deploy", *argv, "--format", "json"])
+                self.assertEqual(code, 2)
+                message = json.loads(out.getvalue())["errors"][0]["message"]
+                self.assertIn("narwhal-fleet.yaml, which does not exist", message)
+
 
 class HostConfigTests(unittest.TestCase):
     """plan reads the model's config.json on engine 1's host for its estimate."""

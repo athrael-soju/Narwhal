@@ -10,7 +10,7 @@ Before the first `narwhal deploy run`, write the fleet file, its secrets file an
 
 ## Writing the fleet file
 
-`narwhal deploy` reads its inputs from one [NarwhalFleet](NarwhalFleet.md) file, which every subcommand takes with `--fleet`, and its secrets from the file that `spec.ssh.secretsFile` names. Keep both in the ignored `config/` directory, such as `config/fleet.yaml` and `config/fleet-secrets.yaml`. A source checkout holds `config/fleet.example.yaml` and its secrets, `config/fleet-secrets.example.yaml`, to start from, and [Getting started](Getting-Started.md#writing-the-fleet-file) walks through one.
+`narwhal deploy` reads its inputs from one [NarwhalFleet](NarwhalFleet.md) file, `narwhal-fleet.yaml` unless `--fleet` names another, and its secrets from the file that `spec.ssh.secretsFile` names, `narwhal-fleet-secrets.yaml` as `init` writes them. A source checkout ignores both, and holds `config/fleet.example.yaml` and its secrets, `config/fleet-secrets.example.yaml`, to start from by hand; [Getting started](Getting-Started.md#writing-the-fleet-file) walks through one.
 
 `discover` derives the engines from `spec.ssh.hosts`: every host runs the fewest engines that give the fleet two, each with an equal share of the host's GPUs, as [Engine topology](../configuration/04-Deployment-Inputs.md#engine-topology) describes. To place the engines yourself, give each one an entry of `spec.engines.nodes` whose `node` names a host of `spec.ssh.hosts`; engine `<n>` is the `<n>`-th entry, starting at 1. Discovery requires at least two engines with the same GPU product, GPU count and TP size. The primary router runs on `spec.ssh.router.host`, which defaults to engine 1's host.
 
@@ -207,8 +207,8 @@ Each host runs every command under coreutils `timeout` and needs a writable `~/.
 To run the stages alone, from the workstation:
 
 ```bash
-narwhal deploy discover --fleet config/fleet.yaml --out runs/discovery/first-deploy
-narwhal deploy access --fleet config/fleet.yaml
+narwhal deploy discover --out runs/discovery/first-fleet
+narwhal deploy access
 ```
 
 Alone, `discover` writes the generated configuration to the directory `--config` names, `config` by default, and its inspection records to `--out`. It prints `Generated private configuration in config; the subcommands read config/deployment.env from there`: the subcommands run alone after it read `deployment.env` from `--config` themselves. `access` reads the inventory discovery wrote, logs in once per physical host, prints each host ID with its roles, and saves the `hostname` output under `runs/access-<id>/`.

@@ -99,13 +99,11 @@ A stack you start by hand is not in the run record, so `down` leaves it running.
 The router and HAProxy listen on the addresses in `spec.ssh.router.url` and `spec.ssh.loadBalancer.url`, and Prometheus and Grafana on `127.0.0.1` of the primary router's host. A tunnel forwards to one remote address, so open one for each, each in its own terminal:
 
 ```bash
-H=runs/deploy/first-deploy/stages/discover/attempt-<n>/config/hosts.local.json
-narwhal deploy tunnel --fleet config/fleet.yaml --hosts "$H" --forward 19090:9090 --forward 13000:3000
-narwhal deploy tunnel --fleet config/fleet.yaml --hosts "$H" --remote-address <router host address> \
-  --forward 18000:8000 --forward 18080:8080
+narwhal deploy tunnel --forward 19090:9090 --forward 13000:3000
+narwhal deploy tunnel --remote-address <router host address> --forward 18000:8000 --forward 18080:8080
 ```
 
-`--hosts` names `config/hosts.local.json` in the attempt directory of the run's last passed `discover`. `narwhal deploy status` prints that attempt and directory in the line `discover: passed, attempt <n>, <directory>`. Replace the remote ports with the router's, the load balancer's and the monitoring stack's listen ports, and leave out `18080:8080` on a fleet with one router. Ctrl+C, SIGTERM or SIGHUP closes a tunnel and its forwards. From another workstation shell:
+Each tunnel reaches the primary router's host, as the run's record names it. Replace the remote ports with the router's, the load balancer's and the monitoring stack's listen ports, and leave out `18080:8080` on a fleet with one router. Ctrl+C, SIGTERM or SIGHUP closes a tunnel and its forwards. From another workstation shell:
 
 ```bash
 curl -fsS http://127.0.0.1:18000/health
@@ -129,7 +127,7 @@ If a forwarded request fails after SSH connects, check that the tunnel's `--remo
 `narwhal deploy run --trial <workload>` runs the capacity trial after the monitoring stack, as the `trial` stage. `<workload>` is a trial file that holds the [synthetic load trial](../measure/03-Load-Trial.md)'s workload, its offered rates and the thresholds each rate must meet:
 
 ```bash
-narwhal deploy run --fleet config/fleet.yaml --run runs/deploy/first-deploy --trial config/capacity-trial.json
+narwhal deploy run --trial config/capacity-trial.json
 ```
 
 ```json

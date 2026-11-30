@@ -181,15 +181,16 @@ def add_commands(commands: Any) -> None:
             action.add_argument(
                 "--fleet",
                 type=Path,
-                required=name not in (*STAGE_ACTIONS, "tunnel"),
                 metavar="FILE",
                 help=f"the fleet file: a {fleet_resource.KIND} manifest in YAML, such as "
                 "init writes"
                 + (
-                    f" ({deploy_init.FLEET_FILE} by default, except for status and down with "
-                    "--target kubernetes)"
-                    if name in (*STAGE_ACTIONS, "tunnel")
-                    else ""
+                    f" ({deploy_init.FLEET_FILE} by default"
+                    + (
+                        ", except for status and down with --target kubernetes)"
+                        if name in STAGE_ACTIONS
+                        else ")"
+                    )
                 )
                 + (
                     "; with --target kubernetes, optional, since the cluster holds the fleet"
@@ -351,8 +352,8 @@ def add_commands(commands: Any) -> None:
             action.add_argument(
                 "--run",
                 type=Path,
-                required=True,
-                help="run directory whose roles stage passed on every host",
+                help="run directory whose roles stage passed on every host (default: "
+                f"{RUNS}/ and the fleet's spec.ssh.monitoring.fleetName)",
             )
         if name == "fabric":
             action.add_argument(
@@ -374,7 +375,8 @@ def add_commands(commands: Any) -> None:
                 "--run",
                 type=Path,
                 help="run directory whose roles stage passed: open the shell in the host "
-                "image with the role environment loaded",
+                "image with the role environment loaded (default: the fleet's run directory "
+                f"under {RUNS}, where its record exists)",
             )
         if name == "tunnel":
             action.add_argument("--role", default="router", help="role whose host to forward to")
@@ -1985,9 +1987,14 @@ def _check_options(args: argparse.Namespace) -> None:
         args.fleet = Path(deploy_init.FLEET_FILE)
         if not args.fleet.exists():
             where = "on SSH hosts, " if args.target == "ssh" else ""
+            write = (
+                "write it with narwhal deploy init"
+                if args.target == "ssh"
+                else "copy deploy/layouts/kubernetes/fleet.yaml there"
+            )
             raise ValueError(
                 f"--fleet: {where}{args.action} reads the fleet from {args.fleet}, which does "
-                "not exist; write it with narwhal deploy init, or name the fleet file"
+                f"not exist; {write}, or name the fleet file"
             )
     if args.run is None:
         args.run = _default_run(args)
@@ -2077,8 +2084,15 @@ def _environment(args: argparse.Namespace, environ: Mapping[str, str]) -> dict[s
     # --config.
     if args.action in FILE_ACTIONS and not (args.action == "tunnel" and args.fleet is None):
         if args.fleet is None:
-            _invalid([f"--fleet: name the fleet file, a {fleet_resource.KIND} in YAML"])
-            return None
+            args.fleet = Path(deploy_init.FLEET_FILE)
+            if not args.fleet.is_file():
+                _invalid(
+                    [
+                        f"--fleet: {args.action} reads the fleet from {args.fleet}, which does "
+                        "not exist; write it with narwhal deploy init, or name the fleet file"
+                    ]
+                )
+                return None
         try:
             loaded = fleet_spec.load(
                 args.fleet,
@@ -2150,6 +2164,13 @@ def _dispatch(args: argparse.Namespace, environ: Mapping[str, str]) -> int:
         return _discover(args, env)
     if args.action == "cache-groups":
         return _cache_groups(args, env)
+    if args.action in ("transfer-measure", "fabric") and args.run is None:
+        args.run = _default_run(args)
+    if args.action == "shell" and args.run is None and args.fleet is not None:
+        # The fleet's run, where it has one, loads the role environment in the shell.
+        run = _default_run(args)
+        if (run / run_record.RECORD).is_file():
+            args.run = run
     if args.action == "tunnel" and args.hosts is None and args.fleet is not None:
         # A run's record names each role's host, as its discover found them; without one,
         # the inventory in --config does.

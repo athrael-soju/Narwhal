@@ -1428,7 +1428,6 @@ def layout_document(layout: reference_layouts.Layout, image: str, cluster: Clust
         "spec.engines.image": image,
         "spec.engines.model.name": template["model"]["served_name"],
         "spec.engines.modelVolume.persistentVolumeClaim.claimName": FLEET_MODEL_CLAIM,
-        "spec.engines.resources.gpu": GPU,
     }
     if any(example.path == ("engines", "resources", "rdma") for example in layout.examples):
         settings["spec.engines.resources.rdma"] = RDMA

@@ -147,12 +147,6 @@ CLAIM = Example(
     "models",
     "the PersistentVolumeClaim that serves the staged checkpoint",
 )
-GPU = Example(
-    ("engines", "resources", "gpu"),
-    GPU_RESOURCE,
-    "the extended resource the nodes' GPU device plugin offers, the same on every engine node",
-)
-
 LAYOUTS = (
     Layout(
         name="ssh",
@@ -167,37 +161,14 @@ LAYOUTS = (
         },
     ),
     Layout(
-        name="kubernetes-one-node",
-        page="Kubernetes-One-Node",
+        name="kubernetes",
+        page="Kubernetes",
         target="kubernetes",
-        title="one Kubernetes node",
-        machines_text="a cluster with one GPU node that offers two GPUs",
-        engines=(0, 0),
-        nodes=(_node("gpu-a", 2),),
-        examples=(NAMESPACE, MODEL_NAME, CLAIM, GPU),
-    ),
-    Layout(
-        name="kubernetes-two-nodes",
-        page="Kubernetes-Two-Nodes",
-        target="kubernetes",
-        title="two Kubernetes nodes that survive the loss of one",
-        machines_text=(
-            "a cluster with two GPU nodes that offer two GPUs and an RDMA resource each"
-        ),
+        title="a Kubernetes cluster",
+        machines_text="a cluster of GPU nodes, written for two nodes with two GPUs each",
         engines=(0, 1, 0, 1),
-        nodes=(_node("gpu-a", 2, rdma=2), _node("gpu-b", 2, rdma=2)),
-        examples=(
-            NAMESPACE,
-            MODEL_NAME,
-            CLAIM,
-            GPU,
-            Example(
-                ("engines", "resources", "rdma"),
-                RDMA_RESOURCE,
-                "the RDMA resource every engine node offers, which must hold only the HCA the "
-                "engines send KV through",
-            ),
-        ),
+        nodes=(_node("gpu-a", 2), _node("gpu-b", 2)),
+        examples=(NAMESPACE, MODEL_NAME, CLAIM),
     ),
 )
 BY_NAME = {layout.name: layout for layout in LAYOUTS}
@@ -358,7 +329,6 @@ def synthetic(layout: Layout) -> dict[str, Any]:
         "metadata.namespace": stub.NAMESPACE,
         "spec.engines.image": stub.IMAGE,
         "spec.engines.modelVolume.persistentVolumeClaim.claimName": "model",
-        "spec.engines.resources.gpu": stub.GPU,
     }
     if any(example.path == ("engines", "resources", "rdma") for example in layout.examples):
         values["spec.engines.resources.rdma"] = stub.RDMA

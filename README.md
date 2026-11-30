@@ -149,7 +149,7 @@ The wheel installs `narwhal`, `narwhal-engine`, `narwhal-serve`, `narwhal-attest
 
 ## Bringing up a fleet
 
-`narwhal deploy run --fleet config/fleet.yaml --run runs/deploy/first-deploy` takes engine hosts with a staged checkpoint and engine image to a serving fleet, from a management workstation, with every input in one NarwhalFleet file that Kubernetes takes unchanged. [Getting started](https://athrael-soju.github.io/Narwhal/deploy/Getting-Started/) walks through it on one host or several, and the [documentation site](https://athrael-soju.github.io/Narwhal/) has the rest.
+On SSH hosts, `narwhal deploy init` writes a NarwhalFleet file from the hosts and the model, and `narwhal deploy run` takes the hosts to a serving fleet from a management workstation, running every process in the release's pinned containers. On Kubernetes, the narwhal chart's controller runs the same stages from one NarwhalFleet resource. [Getting started](https://athrael-soju.github.io/Narwhal/deploy/Getting-Started/) walks through both, and the [documentation site](https://athrael-soju.github.io/Narwhal/) has the rest.
 
 ## Contributing
 

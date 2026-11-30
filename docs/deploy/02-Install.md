@@ -82,7 +82,7 @@ A step that needs more opts into it: discovery gets whichever GPUs the host has,
 `narwhal deploy shell --run` opens a shell in the host image on a role's host, in the run's deployment directory, with the role environment loaded. The commands that run a stage alone run there:
 
 ```bash
-narwhal deploy shell --fleet config/fleet.yaml --run runs/deploy/first-deploy --role engine-1
+narwhal deploy shell --role engine-1
 ```
 
 `--run` names a run directory whose `roles` stage passed; the shell finds the host and the deployment directory from its record. The router shell takes `--role router`. Without `--run`, `shell` opens a login shell on the host itself.

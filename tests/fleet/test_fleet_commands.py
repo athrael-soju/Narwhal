@@ -595,6 +595,33 @@ class ResetTests(FleetCommandTest):
         self.assertEqual(result["data"]["differences"], [])
 
 
+class DefaultTests(FleetCommandTest):
+    def test_the_fleet_file_and_run_directory_default_to_those_narwhal_deploy_keeps(self):
+        import argparse
+        import shutil
+
+        from narwhal.deployment import cli as deploy_cli
+
+        work = self.root / "workstation"
+        work.mkdir()
+        shutil.copy(self.fleet_file, work / "narwhal-fleet.yaml")
+        previous = Path.cwd()
+        os.chdir(work)
+        self.addCleanup(os.chdir, previous)
+        run = deploy_cli._default_run(
+            argparse.Namespace(fleet=Path("narwhal-fleet.yaml"), target="ssh")
+        )
+        # Without the run directory, status still reads the default fleet file.
+        code, result, _ = self._bare("status")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(self.logged(), [])
+        shutil.copytree(self.run_dir, run)
+        code, result, _ = self._bare("drain", "e1")
+        self.assertEqual((code, result["status"]), (0, "success"), result)
+        self.run_dir = work / run
+        self.assertEqual([entry["action"] for entry in self.logged()], ["drain"])
+
+
 class OptionTests(FleetCommandTest):
     def test_options_that_do_not_go_together_are_refused(self):
         run = str(self.run_dir)

@@ -6,21 +6,21 @@ description: Deploy a Narwhal fleet of vLLM, SGLang or TensorRT-LLM engines on S
 
 `narwhal deploy run` takes engine hosts that hold a staged checkpoint and engine image to a serving fleet: the engines checked, started and attested, the fabric qualified, the engines profiled and calibrated, preflight passed, and one router, or a router pair behind HAProxy, with the monitoring stack running. It runs from a management workstation, needs no shell on a host and asks no questions. [Getting started](deploy/Getting-Started.md) takes a first fleet through it on one host or several.
 
-With the inputs in the environment, from the directory that holds the run directories:
+From the directory that holds `narwhal-fleet.yaml`, which [`narwhal deploy init`](deploy/getting-started/SSH.md#writing-the-fleet-with-init) writes:
 
 ```bash
-narwhal deploy plan --fleet config/fleet.yaml --run runs/deploy/first-deploy
-narwhal deploy run --fleet config/fleet.yaml --run runs/deploy/first-deploy
-narwhal deploy status --fleet config/fleet.yaml --run runs/deploy/first-deploy
-narwhal deploy down --fleet config/fleet.yaml --run runs/deploy/first-deploy
+narwhal deploy plan
+narwhal deploy run
+narwhal deploy status
+narwhal deploy down
 ```
 
-`plan` checks every input before it touches a host, then checks that each host's SSH user reaches a rootful Docker daemon. It prints each stage with whether `run` would run it and why. `run` runs every stage of the [stage table](#rerunning-after-a-change) in order, records each attempt in the run directory, and stops at the first stage that fails, printing its cause, its recovery section and its evidence directory. Fix the cause and run `run` again: it resumes at that stage and skips every stage whose inputs, outputs and live processes still verify. `status` reports each stage and checks every process the run started, and `down` stops only those processes. [`narwhal deploy`](cli/Deploy.md) lists every option and exit code.
+`plan` checks every input before it touches a host, then checks that each host's SSH user reaches a rootful Docker daemon. It prints each stage with whether `run` would run it and why. `run` runs every stage of the [stage table](#rerunning-after-a-change) in order, records each attempt in the run directory, and stops at the first stage that fails, printing its cause, its recovery section and its evidence directory. Fix the cause and run `run` again: it resumes at that stage and skips every stage whose inputs, outputs and live processes still verify. `status` reports each stage and checks every process the run started, and `down` stops only those processes. Each keeps the run in `.narwhal/runs/<fleet name>`; `--fleet` and `--run` name another fleet file or run directory. [`narwhal deploy`](cli/Deploy.md) lists every option and exit code.
 
 With `--trial`, `run` continues past the monitoring stack with the [capacity trial](deploy/07-Serve-and-Measure.md#running-the-initial-capacity-trial) of the workload and thresholds in the trial file:
 
 ```bash
-narwhal deploy run --fleet config/fleet.yaml --run runs/deploy/first-deploy --trial config/capacity-trial.json
+narwhal deploy run --trial config/capacity-trial.json
 ```
 
 On Kubernetes, a `NarwhalFleet` resource holds the inputs and a fleet controller in the cluster runs the stages, as [Deploying on Kubernetes](deploy/Kubernetes.md) describes. `narwhal deploy --target kubernetes` applies that resource server-side from the workstation, unless another field manager owns its spec, follows its status, and copies the evidence back through export Jobs the controller makes on the workstation's request.
@@ -180,9 +180,9 @@ An engine whose container stopped or restarted also spends its launch directory,
 A redeploy into a new run directory can copy `profile` and `calibrate` from an earlier run instead of measuring the engines again. Stop the old fleet, then name its run directory with `--reuse-from`:
 
 ```bash
-narwhal deploy down --fleet config/fleet.yaml --run runs/deploy/first-deploy
-narwhal deploy plan --fleet config/fleet.yaml --run runs/deploy/second-deploy --reuse-from runs/deploy/first-deploy
-narwhal deploy run --fleet config/fleet.yaml --run runs/deploy/second-deploy --reuse-from runs/deploy/first-deploy
+narwhal deploy down
+narwhal deploy plan --run .narwhal/runs/second-fleet --reuse-from .narwhal/runs/first-fleet
+narwhal deploy run --run .narwhal/runs/second-fleet --reuse-from .narwhal/runs/first-fleet
 ```
 
 Only the stages marked `Yes` under `Reusable` in the stage table are copied. Everything that proves the live fleet runs again in the new directory: discovery, the engine checks, fabric qualification, attestation, preflight and the routers. When `profile` or `calibrate` comes up, the runner compares the digests that would rerun it, as listed in the rerun table, with the earlier run's record of the stage:
