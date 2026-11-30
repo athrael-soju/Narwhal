@@ -241,7 +241,9 @@ def _main(argv: list[str]) -> int:
         if results.json_mode():
             raise
         return failure("narwhal-check", f"check fleet {args.fleet}", exc, 2)
-    except (OSError, httpx.HTTPError) as exc:
+    except (OSError, RuntimeError, httpx.HTTPError) as exc:
+        # A refused read, such as a router's state through a load balancer, ends the check
+        # with its reason, as the JSON result does.
         if results.json_mode():
             raise
         return failure("narwhal-check", f"check fleet {args.fleet}", exc, 1)
