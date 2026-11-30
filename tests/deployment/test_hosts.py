@@ -492,6 +492,57 @@ class SshTests(unittest.TestCase):
             ssh.run(self.hosts[1], "access", "management access", "true")
             self.assertEqual(popen.call_count, 1)
 
+    def test_host_commands_share_the_connection_limit_across_threads(self):
+        # sshd drops connections past its MaxStartups, so the commands of every thread, such as
+        # stage instances and their live checks, hold at most the limit of connections at once.
+        live, peaks = self.root / "live", self.root / "peaks"
+        live.mkdir()
+        script = f'touch {live}/"$$"; ls {live} | wc -l >> {peaks}; sleep 0.3; rm {live}/"$$"'
+        hosts.limit_connections(2)
+        self.addCleanup(hosts.limit_connections, None)
+        with self.sshd_like():
+            ssh = SSH(self.env, self.root / "logs")
+            threads = [
+                threading.Thread(
+                    target=ssh.run, args=(self.hosts[0], "access", f"check {n}", script)
+                )
+                for n in range(6)
+            ]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(30)
+        counts = [int(line) for line in peaks.read_text().split()]
+        self.assertEqual(len(counts), 6)
+        self.assertLessEqual(max(counts), 2)
+
+    def test_a_command_waiting_for_a_connection_is_cancelled_by_an_interrupt(self):
+        hosts.limit_connections(1)
+        self.addCleanup(hosts.limit_connections, None)
+        interruption = hosts.Interruption()
+        waiting = threading.Event()
+        errors: list[BaseException] = []
+
+        def run():
+            try:
+                with hosts.interruptible(interruption):
+                    waiting.set()
+                    ssh.run(self.hosts[0], "access", "waits", "true")
+            except BaseException as error:
+                errors.append(error)
+
+        with self.sshd_like(), hosts._connection(None, "holder", "held"):
+            ssh = SSH(self.env, self.root / "logs")
+            thread = threading.Thread(target=run)
+            thread.start()
+            waiting.wait(5)
+            time.sleep(0.3)
+            interruption.interrupt()
+            thread.join(5)
+        self.assertEqual(len(errors), 1)
+        self.assertIsInstance(errors[0], hosts.CommandCancelled)
+        self.assertIn("waits was interrupted before it started", str(errors[0]))
+
     def test_parallel_calls_run_under_the_caller_s_interruption(self):
         interruption = hosts.Interruption()
         with hosts.interruptible(interruption):

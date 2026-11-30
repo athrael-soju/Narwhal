@@ -79,6 +79,7 @@ from .hosts import (
     Host,
     RemoteError,
     RemoteTimeout,
+    limit_connections,
     load_hosts,
     parallel,
     stage_limit,
@@ -740,6 +741,9 @@ class Deployment:
         self.env = dict(env)
         # How many instances of a concurrent stage, and of their live checks, run at once.
         self.concurrency = concurrency
+        # Instances and checks run in threads of their own, so the connections they open are
+        # capped together, under the hosts' MaxStartups.
+        limit_connections(concurrency)
         # The release manifest spec.release pins, which the images stage pulls and checks the
         # images of. Only `run` reads it; the other subcommands start no stage.
         self.release = release

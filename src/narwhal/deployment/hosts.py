@@ -514,6 +514,51 @@ def _feed(feed: Callable[[IO[bytes]], None], sink: IO[bytes], errors: list[BaseE
             sink.close()
 
 
+# The most host commands that hold an SSH connection at once, across every `SSH` of this
+# process, or None for no limit. `deploy run` sets it from `--concurrency`.
+_connections: threading.BoundedSemaphore | None = None
+
+
+def limit_connections(count: int | None) -> None:
+    """Let at most `count` host commands hold an SSH connection at once; None lifts the limit.
+
+    Each command opens a connection of its own, through the jump host when there is one, and
+    sshd drops new connections past its MaxStartups. The limit spans every thread, so stage
+    instances and their live checks share it.
+    """
+    global _connections
+    _connections = None if count is None else threading.BoundedSemaphore(count)
+
+
+@contextmanager
+def _connection(interruption: Interruption | None, token: str, message: str) -> Iterator[None]:
+    """Hold one of the process's SSH connections for the block, waiting for one if needed.
+
+    A command waiting for a connection counts as running for `interruption`, so an interrupt
+    cancels it before it starts.
+    """
+    limit = _connections
+    if limit is None:
+        yield
+        return
+    if interruption is not None:
+        interruption._enter(token)
+    try:
+        while not limit.acquire(timeout=0.1):
+            if interruption is not None and interruption._interrupted(token):
+                raise CommandCancelled(message)
+        if interruption is not None and interruption._interrupted(token):
+            limit.release()
+            raise CommandCancelled(message)
+    finally:
+        if interruption is not None:
+            interruption._leave(token)
+    try:
+        yield
+    finally:
+        limit.release()
+
+
 class SSH:
     """OpenSSH access that accepts only host keys from the supplied known-hosts file."""
 
@@ -643,7 +688,13 @@ class SSH:
         # An interrupted or unanswered command may still run on the host, since sshd signals
         # no command that has no terminal. A second connection stops it before this one is
         # read to its end.
-        with self._record(host, f"{stage}: {operation}") as log, self._client(host) as client:
+        with (
+            _connection(
+                interruption, token, f"{host.id}: {operation} was interrupted before it started"
+            ),
+            self._record(host, f"{stage}: {operation}") as log,
+            self._client(host) as client,
+        ):
             log.write(script + "\n")
             log.flush()
             args = [*self._arguments(host, ["-T", "-o", "ClearAllForwardings=yes"]), command]
