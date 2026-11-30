@@ -8,14 +8,14 @@ description: Read each figure of narwhal dev watch and send concurrent requests 
 
 ```text
 ╭─────────────────────────────────────── narwhal dev watch ────────────────────────────────────────╮
-│  ▗▖                                                                                              │
-│   ▝▐▖▖      ▄▖                                                                                   │
-│      ▀▐▌▄▟▛▀▀▀▜█▄        Narwhal                                                                 │
-│        ▘▜█▄▖ █  ▀█▄▖     ERNIE-4.5-0.3B   http://127.0.0.1:18000   /home/you/runs/dev            │
-│    ▗▄    ▗▖      ▐██▙     6 prefill  2 decode    2 slots per engine   figures cover the last 30… │
-│  ▝███▌   ▟▌    ▗▖▟█▀▀▘                                                                           │
-│     ▜▙▄▝▀▀   ▄▟██▛▘                                                                              │
-│       ▀▀██████▛▀▘                                                                                │
+│ ⠑⢦⡄                                                                                              │
+│   ⠙⢿⢠⡄    ⢀⣀⣀                                                                                    │
+│     ⠘⠷⣿⣦⡰⠿⠛⠋⠙⠛⢷⣤       Narwhal                                                                   │
+│       ⠘⠻⣿⣶⡆ ⣶⠄ ⠙⣷⣀     ERNIE-4.5-0.3B   http://127.0.0.1:18000   /home/you/runs/dev              │
+│    ⢠⣄   ⠈⡉⠁     ⢹⣿⣿⣄    6 prefill  2 decode    2 slots per engine   figures cover the last 30 s  │
+│  ⠰⣶⣿⣿   ⢀⡿    ⢰⡄⣼⡟⠉⠙                                                                             │
+│   ⠈⠉⢷⣄⠐⠒⠋⠁  ⢀⣴⣿⣷⠟                                                                                │
+│      ⠉⠻⠶⣶⣶⣶⣿⣿⠿⠛⠁                                                                                 │
 │                                                                                                  │
 │  engine   role      requests         state   role, last 50 s                                     │
 │  ──────────────────────────────────────────────────────────────────────────────────────────────  │

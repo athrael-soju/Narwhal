@@ -246,7 +246,7 @@ class HeldAddressTests(unittest.TestCase):
     def check(self, env: dict[str, str], files: dict[str, bytes]) -> list[str]:
         ports = listen_ports.wanted(env, [ROUTER_HOST])["node-1"]
         asks = listen_ports.asked(env, ROUTER_HOST, ports)
-        return listen_ports.check_host(FakeSSH(files), ROUTER_HOST, ports, {}, asks)  # type: ignore[arg-type]
+        return listen_ports.inspect_host(FakeSSH(files), ROUTER_HOST, ports, {}, asks).problems  # type: ignore[arg-type]
 
     def test_an_address_the_host_does_not_hold_is_a_problem(self):
         env = {**ENV, "NARWHAL_ROUTER_URL": "http://192.0.2.9:8000"}
@@ -330,7 +330,7 @@ class StagedTests(unittest.TestCase):
         env = env or STAGED_ENV
         ports = listen_ports.wanted(env, [self.HOST])["node-1"]
         asks = listen_ports.asked(env, self.HOST, ports)
-        return listen_ports.check_host(FakeSSH(files), self.HOST, ports, {}, asks)  # type: ignore[arg-type]
+        return listen_ports.inspect_host(FakeSSH(files), self.HOST, ports, {}, asks).problems  # type: ignore[arg-type]
 
     def test_a_host_that_holds_both_passes(self):
         self.assertEqual(
@@ -375,7 +375,7 @@ class CheckHostTests(unittest.TestCase):
     def check(self, files: dict[str, bytes], own: dict[str, set[str]] | None = None) -> list[str]:
         ports = listen_ports.wanted(ENV, [ROUTER_HOST])["node-1"]
         ssh = FakeSSH(files)
-        problems = listen_ports.check_host(ssh, ROUTER_HOST, ports, own or {})  # type: ignore[arg-type]
+        problems = listen_ports.inspect_host(ssh, ROUTER_HOST, ports, own or {}).problems  # type: ignore[arg-type]
         # Docker and the ports are read in one round trip.
         self.assertEqual(ssh.scripts, [("node-1", listen_ports.OPERATION)])
         return problems

@@ -50,7 +50,3 @@ def art(rows: tuple[tuple[str, str], ...] = LARGE) -> Text:
         for part, run in itertools.groupby(zip(characters, parts, strict=True), lambda c: c[1]):
             drawn.append("".join(character for character, _ in run), STYLES.get(part, ""))
     return drawn
-
-
-def width(rows: tuple[tuple[str, str], ...]) -> int:
-    return max(len(characters) for characters, _ in rows)
