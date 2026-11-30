@@ -74,41 +74,42 @@ RUN_STAGES = DEPLOY_GRAPH.order()[: DEPLOY_GRAPH.order().index(stage_run.TRIAL_S
 TARGETS: dict[str, Any] = {"ssh": stage_run}
 
 DESCRIPTIONS = {
-    "init": "Pull the release's host image on each SSH host and inspect the host from it, "
-    "read the model's config.json and checkpoint digest there, or fetch a hf:// or s3:// model "
-    "once to learn its digest, and write a commented NarwhalFleet, ready for plan as written, "
-    "with a generated router token, and engine key with --engine-key, in a secrets file beside "
-    "it. With --target local, write a NarwhalFleet that names a dev template into the run "
-    "directory and download the engine build, model and tokenizer files the template pins. A "
-    "Kubernetes fleet needs no init.",
-    "plan": "Check every deployment input and each host's Docker daemon, then print "
-    "each stage up to the monitoring stack, or the capacity trial with --trial, and whether run "
-    "would run or skip it, and why.",
-    "run": "On SSH hosts with no fleet file yet, write it from --hosts, --known-hosts and "
-    "--model, as init does. Check each host as plan does, then run the stages from host access "
-    "to a ready router pair in the run directory, and "
-    "with --trial the capacity trial, skipping each stage whose recorded result still holds, and "
-    "stop at the first stage that fails.",
-    "status": "Print each stage's state and evidence from the run record, and check whether "
-    "each engine, sidecar, router and container the run started still runs or has stopped.",
-    "down": "Stop the monitoring stack, load balancer, routers, sidecars and engines the run "
-    "started, each only while its recorded identity still matches, and print each as stopped "
-    "or not running.",
-    "discover": "Log in to every host named in the loaded environment with its pinned host key, "
-    "inspect GPUs, the engine image and the checkpoint, and write the host inventory, launch "
-    "records, fleet and deployment.env.",
-    "access": "Check the inventory, then log in once to each host with its pinned host key and "
+    "init": "On each SSH host, pull the release's host image and inspect the host from it. "
+    "Read the model's config.json and checkpoint digest there. For a hf:// or s3:// model, "
+    "fetch it once to learn its digest. Write a commented NarwhalFleet, ready for plan as "
+    "written. Write a secrets file beside it with a generated router token, and with an "
+    "engine key when --engine-key is set. With --target local, write a NarwhalFleet that "
+    "names a dev template into the run directory. Download the engine build, model and "
+    "tokenizer files that the template pins. A Kubernetes fleet needs no init.",
+    "plan": "Check every deployment input and each host's Docker daemon. Print each stage up "
+    "to the monitoring stack, or up to the capacity trial with --trial. For each stage, say "
+    "whether run would run or skip it, and why.",
+    "run": "On SSH hosts with no fleet file yet, write one from --hosts, --known-hosts and "
+    "--model, as init does. Check each host as plan does. Then run the stages from host "
+    "access to a ready router pair in the run directory. With --trial, also run the capacity "
+    "trial. Skip each stage whose recorded result still holds. Stop at the first stage that "
+    "fails.",
+    "status": "Print each stage's state and evidence from the run record. Check whether each "
+    "engine, sidecar, router and container that the run started still runs or has stopped.",
+    "down": "Stop the monitoring stack, load balancer, routers, sidecars and engines that the "
+    "run started. Stop each one only while its recorded identity still matches. Print each "
+    "as stopped or not running.",
+    "discover": "Log in to every host named in the loaded environment, with its pinned host "
+    "key. Inspect the GPUs, the engine image and the checkpoint. Write the host inventory, "
+    "launch records, fleet and deployment.env.",
+    "access": "Check the inventory. Then log in once to each host with its pinned host key and "
     "record its hostname in a private log.",
     "transfer-measure": "Measure the KV handoffs of every engine whose backend sizes its "
-    "fabric budget from them, each to the next idle engine with the same launch inputs.",
+    "fabric budget from them. Measure each handoff to the next idle engine with the same "
+    "launch inputs.",
     "cache-groups": "Group the engine roles of the launch records into cache-equivalence "
-    "groups by image, model, allocation, runtime and transport, and by each engine's captured "
-    "cache layout or measured KV handoff, and write cache-groups.json.",
-    "fabric": "Size each cache group's KV budget and qualify every directed edge between "
-    "engine hosts against it with iperf3 or ib_write_bw, reusing a retained sample whose link "
-    "record is unchanged.",
-    "shell": "Open an interactive shell on a role's host, or with --run a shell in the host "
-    "image in the run's deployment directory with the role environment loaded.",
+    "groups. Group them by image, model, allocation, runtime and transport, and by each "
+    "engine's captured cache layout or measured KV handoff. Write cache-groups.json.",
+    "fabric": "Size each cache group's KV budget. Qualify every directed edge between engine "
+    "hosts against it with iperf3 or ib_write_bw. Reuse a retained sample whose link record "
+    "is unchanged.",
+    "shell": "Open an interactive shell on a role's host. With --run, open a shell in the host "
+    "image in the run's deployment directory, with the role environment loaded.",
     "tunnel": "Forward workstation loopback ports to a role's host until interrupted.",
 }
 # The subcommands that read the fleet file.
@@ -189,14 +190,14 @@ def add_commands(commands: Any) -> None:
         "deploy",
         help="Deploy a fleet on SSH hosts or a Kubernetes cluster, or run one of its stages alone",
         description="Deploy a fleet on SSH hosts, or on a Kubernetes cluster with --target "
-        "kubernetes. plan checks the inputs and prints what run would do, run takes the fleet "
-        "to a ready router pair and resumes at the stage that did not pass, status reports the "
-        "run and down stops what it started. On SSH hosts, discover inspects the "
-        "hosts and writes the generated configuration, access checks every login, and, from "
-        "a run directory whose roles stage passed, transfer-measure measures KV handoffs, "
-        "cache-groups groups the engines that share a fabric budget, fabric qualifies every "
-        "directed edge between engine hosts and shell opens a role shell, while tunnel "
-        "forwards router ports to the workstation.",
+        "kubernetes. plan checks the inputs and prints what run would do. run takes the fleet "
+        "to a ready router pair and resumes at the stage that did not pass. status reports the "
+        "run. down stops what the run started. On SSH hosts, discover inspects the hosts and "
+        "writes the generated configuration. access checks every login. From a run directory "
+        "whose roles stage passed, transfer-measure measures KV handoffs. cache-groups groups "
+        "the engines that share a fabric budget. fabric qualifies every directed edge between "
+        "engine hosts. shell opens a role shell. tunnel forwards router ports to the "
+        "workstation.",
         epilog="Documentation: https://athrael-soju.github.io/Narwhal/cli/Deploy/",
     )
     actions = deploy.add_subparsers(dest="action", required=True)
@@ -213,10 +214,10 @@ def add_commands(commands: Any) -> None:
                 "--fleet",
                 type=Path,
                 metavar="FILE",
-                help=f"the fleet file: a {fleet_resource.KIND} manifest in YAML, such as "
+                help=f"the fleet file, a {fleet_resource.KIND} manifest in YAML such as "
                 "init writes"
                 + (
-                    f" ({deploy_init.FLEET_FILE} by default"
+                    f" (default: {deploy_init.FLEET_FILE}"
                     + (
                         ", except for status and down with --target kubernetes)"
                         if name in STAGE_ACTIONS
@@ -224,12 +225,13 @@ def add_commands(commands: Any) -> None:
                     )
                 )
                 + (
-                    "; with --target kubernetes, optional, since the cluster holds the fleet"
+                    ". With --target kubernetes, it is optional, because the cluster holds "
+                    "the fleet"
                     if attaches
                     else ""
                 )
                 + (
-                    f"; with --target local, {LOCAL_FLEET} in the run directory by default"
+                    f". With --target local, the default is {LOCAL_FLEET} in the run directory"
                     if name in STAGE_ACTIONS
                     else ""
                 ),
@@ -254,24 +256,25 @@ def add_commands(commands: Any) -> None:
             action.add_argument(
                 "--run",
                 type=Path,
-                help="run directory that holds the run record; run creates it (default: "
-                f"{RUNS}/ and the fleet's spec.ssh.monitoring.fleetName on SSH hosts or its "
-                f"metadata.namespace on Kubernetes, and {LOCAL_RUN} with --target local)",
+                help="run directory that holds the run record. run creates it (default: "
+                f"{RUNS}/NAME, where NAME is the fleet's spec.ssh.monitoring.fleetName on SSH "
+                "hosts or its metadata.namespace on Kubernetes. With --target local, the "
+                f"default is {LOCAL_RUN})",
             )
             action.add_argument(
                 "--target",
                 choices=("ssh", "kubernetes", "local"),
                 default="ssh",
-                help="where the fleet runs: SSH hosts, a Kubernetes cluster, whose "
-                "NarwhalFleet the run applies and whose controller it follows, or this "
-                "workstation, from a dev template (default: %(default)s)",
+                help="where the fleet runs: on SSH hosts, on a Kubernetes cluster, or on this "
+                "workstation from a dev template. On Kubernetes, the run applies the "
+                "NarwhalFleet and follows its controller (default: %(default)s)",
             )
             if name == "run":
                 action.add_argument(
                     "--alongside",
                     action="store_true",
                     help="with --target local, start this fleet while another local fleet is "
-                    "up; each fleet takes its own memory",
+                    "up. Each fleet takes its own memory",
                 )
                 _first_run_options(action)
             if name in ("run", "down"):
@@ -279,24 +282,26 @@ def add_commands(commands: Any) -> None:
                     "--timeout",
                     type=_seconds,
                     metavar="SECONDS",
-                    help="with --target kubernetes, how long to follow the fleet until it is "
-                    f"ready, or for down stopped (default: {kubernetes_cli.FOLLOW_SECONDS} for "
-                    f"run, {kubernetes_cli.STOP_SECONDS} for down)",
+                    help="with --target kubernetes, how long run follows the fleet until it is "
+                    "ready, and how long down waits until it stops (default: "
+                    f"{kubernetes_cli.FOLLOW_SECONDS} for run, {kubernetes_cli.STOP_SECONDS} "
+                    "for down)",
                 )
             if name == "down":
                 action.add_argument(
                     "--delete",
                     action="store_true",
-                    help="with --target kubernetes, delete the NarwhalFleet once it stopped; "
-                    "with --target local, delete the run directory with its downloads and logs",
+                    help="with --target kubernetes, delete the NarwhalFleet after it stops. "
+                    "With --target local, delete the run directory with its downloads and logs",
                 )
             if name == "plan":
                 action.add_argument(
                     "--model",
                     metavar="PATH",
-                    help="the model directory, or its config.json, on the workstation: estimate "
-                    "from it whether the first-token budget can fit slo.ttft_s before any GPU "
-                    "work (default: on SSH hosts, the config.json engine 1's host holds)",
+                    help="the model directory, or its config.json, on the workstation. plan "
+                    "estimates from it, before any GPU work, whether the first-token budget can "
+                    "fit slo.ttft_s (default: on SSH hosts, the config.json that engine 1's "
+                    "host holds)",
                 )
             if name in ("plan", "run"):
                 release = action.add_mutually_exclusive_group()
@@ -304,16 +309,16 @@ def add_commands(commands: Any) -> None:
                     "--release",
                     metavar="VERSION",
                     help="the Narwhal release whose manifest to read from its GitHub release "
-                    "over HTTPS; it must equal spec.release.version (default: "
+                    "over HTTPS. It must equal spec.release.version (default: "
                     "spec.release.version)",
                 )
                 release.add_argument(
                     "--release-manifest",
                     type=Path,
                     metavar="FILE",
-                    help=f"read the release manifest from FILE, a {release_manifest.FILE_NAME} "
-                    "copied for an air-gapped or pre-release deploy, instead of the GitHub "
-                    "release; its SHA-256 must equal spec.release.manifestSha256",
+                    help="read the release manifest from FILE instead of the GitHub release. "
+                    f"FILE is a {release_manifest.FILE_NAME} copied for an air-gapped or "
+                    "pre-release deploy. Its SHA-256 must equal spec.release.manifestSha256",
                 )
                 action.add_argument(
                     "--until",
@@ -327,24 +332,24 @@ def add_commands(commands: Any) -> None:
                     "--trial",
                     type=Path,
                     metavar="WORKLOAD",
-                    help="narwhal.capacity-trial file: run the capacity trial of this workload "
-                    "against its thresholds after the monitoring stack, on SSH hosts",
+                    help="narwhal.capacity-trial file. On SSH hosts, run the capacity trial of "
+                    "this workload against its thresholds after the monitoring stack",
                 )
                 action.add_argument(
                     "--concurrency",
                     type=_concurrency,
                     metavar="N",
                     help="on SSH hosts, how many instances of a concurrent stage run at once, "
-                    "such as one per engine, and how many of their live checks; 1 runs them "
-                    f"one at a time (default: {stage_run.CONCURRENCY})",
+                    "such as one per engine. The same number applies to their live checks. 1 "
+                    f"runs them one at a time (default: {stage_run.CONCURRENCY})",
                 )
                 action.add_argument(
                     "--reuse-from",
                     metavar="RUN",
                     help="earlier run whose profiles and calibration to copy while every input "
-                    "they depend on matches: its run directory on SSH hosts, or with --target "
-                    f"kubernetes an earlier fleet's UID from status.previousRuns, which sets "
-                    f"the {fleet_resource.KIND}'s spec.reuseFrom",
+                    "they depend on matches. On SSH hosts, give its run directory. With "
+                    "--target kubernetes, give an earlier fleet's UID from status.previousRuns. "
+                    f"The UID sets the {fleet_resource.KIND}'s spec.reuseFrom",
                 )
             continue
         if name not in ("discover", "cache-groups"):
@@ -362,7 +367,7 @@ def add_commands(commands: Any) -> None:
                 "--out",
                 type=Path,
                 required=True,
-                help="evidence directory for cache-groups.json, created when absent",
+                help="evidence directory for cache-groups.json. The command creates it when absent",
             )
             action.add_argument(
                 "--run",
@@ -393,7 +398,7 @@ def add_commands(commands: Any) -> None:
                 "--run",
                 type=Path,
                 help="run directory whose roles stage passed on every host (default: "
-                f"{RUNS}/ and the fleet's spec.ssh.monitoring.fleetName)",
+                f"{RUNS}/NAME, where NAME is the fleet's spec.ssh.monitoring.fleetName)",
             )
         if name == "fabric":
             action.add_argument(
@@ -414,9 +419,9 @@ def add_commands(commands: Any) -> None:
             action.add_argument(
                 "--run",
                 type=Path,
-                help="run directory whose roles stage passed: open the shell in the host "
-                "image with the role environment loaded (default: the fleet's run directory "
-                f"under {RUNS}, where its record exists)",
+                help="run directory whose roles stage passed. With it, open the shell in the "
+                "host image with the role environment loaded (default: the fleet's run "
+                f"directory under {RUNS}, where its record exists)",
             )
         if name == "tunnel":
             action.add_argument("--role", default="router", help="role whose host to forward to")
@@ -424,7 +429,7 @@ def add_commands(commands: Any) -> None:
                 "--run",
                 type=Path,
                 help="without --hosts, the run directory whose record names the role's host "
-                f"(default: {RUNS}/ and the fleet's spec.ssh.monitoring.fleetName)",
+                f"(default: {RUNS}/NAME, where NAME is the fleet's spec.ssh.monitoring.fleetName)",
             )
             action.add_argument(
                 "--forward",
@@ -463,8 +468,8 @@ def _first_run_options(action: argparse.ArgumentParser) -> None:
     first = action.add_argument_group(
         "a first run",
         f"On SSH hosts with no fleet file yet, run writes {deploy_init.FLEET_FILE} and its "
-        "secrets file from these options, as init does, then checks and deploys it. With a "
-        "fleet file, run deploys it as written and refuses them.",
+        "secrets file from these options, as init does. Then run checks and deploys the fleet. "
+        "With a fleet file, run deploys it as written and refuses these options.",
     )
     first.add_argument(
         "--hosts",
@@ -509,8 +514,9 @@ def _first_run_options(action: argparse.ArgumentParser) -> None:
     first.add_argument(
         "--router-pair",
         action="store_true",
-        help="run a standby router on the second host, and HAProxy and the witness on the "
-        "third; needs three hosts or more (default: one router, with no failover)",
+        help="run a standby router on the second host. Run HAProxy and the witness that "
+        "grants the pair's lease on the third. The fleet then survives the loss of any one "
+        "host. This needs three hosts or more (default: one router, with no failover)",
     )
     first.add_argument(
         "--model-token-env",
@@ -521,10 +527,10 @@ def _first_run_options(action: argparse.ArgumentParser) -> None:
         "--gpus-per-engine",
         type=_gpus_per_engine,
         metavar="N",
-        help="how many GPUs each engine takes: every host then runs as many engines as "
-        "its GPUs hold, and the fleet names each one in spec.engines.nodes; N must divide "
-        "each host's GPUs (default: discover derives two engines on one host, and one on each "
-        "of several, each with an equal share of its host's GPUs)",
+        help="how many GPUs each engine takes. Every host then runs as many engines as its "
+        "GPUs hold. The fleet names each engine in spec.engines.nodes. N must divide each "
+        "host's GPUs (default: discover derives the engines. It derives two on one host, or "
+        "one on each of several hosts. Each gets an equal share of its host's GPUs)",
     )
 
 
@@ -533,14 +539,15 @@ def _init_options(action: argparse.ArgumentParser) -> None:
         "--target",
         choices=("ssh", "local"),
         default="ssh",
-        help="where the fleet runs: SSH hosts, which init inspects from the release's host "
-        "image, or this workstation. A Kubernetes fleet needs no init (default: %(default)s)",
+        help="where the fleet runs: on SSH hosts or on this workstation. On SSH hosts, init "
+        "inspects each host from the release's host image. A Kubernetes fleet needs no init "
+        "(default: %(default)s)",
     )
     action.add_argument(
         "--out",
         type=Path,
         help="with --target ssh, the NarwhalFleet file to write. init also writes FILE's "
-        "-secrets file beside it, and refuses to overwrite either (default: "
+        "-secrets file beside it. init refuses to overwrite either file (default: "
         f"{deploy_init.FLEET_FILE})",
     )
     release = action.add_mutually_exclusive_group()
@@ -548,27 +555,28 @@ def _init_options(action: argparse.ArgumentParser) -> None:
         "--release",
         metavar="VERSION",
         help="with --target ssh, the Narwhal release whose manifest to read from its GitHub "
-        "release over HTTPS; it must be this Narwhal's (default: this Narwhal's version)",
+        "release over HTTPS. It must be this Narwhal's (default: this Narwhal's version)",
     )
     release.add_argument(
         "--release-manifest",
         type=Path,
         metavar="FILE",
-        help=f"with --target ssh, read the release manifest from FILE, a "
+        help="with --target ssh, read the release manifest from FILE. FILE is a "
         f"{release_manifest.FILE_NAME} copied for an air-gapped or pre-release deploy",
     )
     action.add_argument(
         "--name",
-        help="with --target ssh, the fleet's name, written as spec.ssh.monitoring.fleetName: "
-        "the fleet label of its series and the name of its run directory (default: "
+        help="with --target ssh, the fleet's name, written as spec.ssh.monitoring.fleetName. "
+        "The name is the fleet label of its series and the name of its run directory (default: "
         f"{deploy_init.FLEET_NAME})",
     )
     action.add_argument(
         "--router-pair",
         action="store_true",
-        help="with --target ssh, run a standby router on the second host, and HAProxy and the "
-        "witness that grants the pair's lease on the third, so the fleet survives the loss of "
-        "any one host; needs three hosts or more (default: one router, with no failover)",
+        help="with --target ssh, run a standby router on the second host. Run HAProxy and the "
+        "witness that grants the pair's lease on the third. The fleet then survives the loss "
+        "of any one host. This needs three hosts or more (default: one router, with no "
+        "failover)",
     )
     action.add_argument(
         "--model-token-env",
@@ -581,10 +589,11 @@ def _init_options(action: argparse.ArgumentParser) -> None:
         "--gpus-per-engine",
         type=_gpus_per_engine,
         metavar="N",
-        help="with --target ssh, how many GPUs each engine takes: every host then runs as many "
-        "engines as its GPUs hold, and the fleet names each one in spec.engines.nodes; N must "
-        "divide each host's GPUs (default: discover derives two engines on one host, and one on "
-        "each of several, each with an equal share of its host's GPUs)",
+        help="with --target ssh, how many GPUs each engine takes. Every host then runs as "
+        "many engines as its GPUs hold. The fleet names each engine in spec.engines.nodes. N "
+        "must divide each host's GPUs (default: discover derives the engines. It derives two "
+        "on one host, or one on each of several hosts. Each gets an equal share of its "
+        "host's GPUs)",
     )
     action.add_argument(
         "--run",
@@ -602,8 +611,8 @@ def _init_options(action: argparse.ArgumentParser) -> None:
         "--engine-count",
         type=int,
         metavar="N",
-        help="with --target local, engines, 2 to 8, written as spec.local.engineCount "
-        "(default: the template's)",
+        help="with --target local, the number of engines, 2 to 8, written as "
+        "spec.local.engineCount (default: the template's)",
     )
     action.add_argument(
         "--port-base",
@@ -629,8 +638,8 @@ def _init_options(action: argparse.ArgumentParser) -> None:
     action.add_argument(
         "--known-hosts",
         metavar="FILE",
-        help="with --target ssh, the known-hosts file that holds each host's key, which init "
-        "checks the hosts against and writes as spec.ssh.knownHosts",
+        help="with --target ssh, the known-hosts file that holds each host's key. init checks "
+        "the hosts against it and writes it as spec.ssh.knownHosts",
     )
     action.add_argument(
         "--jump",
@@ -642,7 +651,7 @@ def _init_options(action: argparse.ArgumentParser) -> None:
         "--model",
         metavar="PATH",
         help="with --target ssh, the checkpoint directory every engine host holds, at one "
-        "absolute path, or the hf://OWNER/NAME or s3://BUCKET/PREFIX source to fetch; init "
+        "absolute path, or the hf://OWNER/NAME or s3://BUCKET/PREFIX source to fetch. init "
         "reads config.json and the tree digest from it and names the served model after it. "
         "With --target local, the GGUF file or checkpoint directory matching the template's "
         "checksums, written as spec.local.model",
@@ -661,11 +670,11 @@ def _init_options(action: argparse.ArgumentParser) -> None:
     action.add_argument(
         "--transport",
         choices=(deploy_init.TCP, deploy_init.RDMA),
-        help="how the engines send KV, which init writes as the launch entry "
-        f"NARWHAL_TRANSFER_TRANSPORT; with {deploy_init.TCP} it caps the context at "
-        f"{deploy_init.TCP_CONTEXT} tokens (default: none written, and discover derives "
-        f"{deploy_init.RDMA} when the engines span machines that each have an HCA, else "
-        f"{deploy_init.TCP})",
+        help="how the engines send KV. init writes it as the launch entry "
+        f"NARWHAL_TRANSFER_TRANSPORT. {deploy_init.TCP} caps the context at "
+        f"{deploy_init.TCP_CONTEXT} tokens (default: none written. discover then derives "
+        f"{deploy_init.RDMA} when the engines span machines that each have an HCA, and "
+        f"{deploy_init.TCP} otherwise)",
     )
 
 

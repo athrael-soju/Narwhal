@@ -975,10 +975,10 @@ def _run_settings(tree: _Tree, derived: Derivation) -> None:
     context = derived.context
     tree.note(
         ("slo",),
-        "fleet-limits derives slo.ttftS and slo.tpotS from the measured fleet; set both to fix "
+        "fleet-limits derives slo.ttftS and slo.tpotS from the measured fleet. Set both to fix "
         "them instead.",
     )
-    tree.put(("slo", "routerOverheadS"), "0.05", STARTING + "; router-start measures it")
+    tree.put(("slo", "routerOverheadS"), "0.05", STARTING + ". router-start measures it")
     tree.put(("firstTokenMarginS",), "0.1", STARTING)
     lengths = f"the documented starting lengths below the context of {context} tokens"
     half = f"half the context of {context} tokens, which no documented starting length is below"

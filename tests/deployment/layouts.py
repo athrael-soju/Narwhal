@@ -256,11 +256,12 @@ def header(layout: Layout) -> list[str]:
     if layout.kubernetes:
         paragraphs = [
             f"The reference layout for {layout.title}, which {layout.url} deploys.",
-            f"It holds the inputs a fleet needs for {layout.machines_text}, each under a Set: "
-            "comment with an example value. discover derives the engines from every Ready, "
-            "schedulable node that offers the GPU resource, the first discover pins the "
-            "checkpoint's tree digest, fleet-limits derives the SLO targets, and the controller "
-            "generates the router token and engine key Secrets, which the fleet owns.",
+            f"It holds the inputs a fleet needs for {layout.machines_text}. Each input has an "
+            "example value under a Set: comment.",
+            "discover derives the engines from every Ready, schedulable node that offers the GPU "
+            "resource. The first discover pins the checkpoint's tree digest. fleet-limits "
+            "derives the SLO targets. The controller generates the router token and engine key "
+            "Secrets, which the fleet owns.",
             "Copy it to narwhal-fleet.yaml, set each value to your cluster's, and check it with "
             "narwhal deploy plan --target kubernetes.",
             f"Every field: {deploy_init.FLEET_PAGE}",

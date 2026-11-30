@@ -166,7 +166,7 @@ MAPPING: tuple[Row, ...] = (
     Row(
         r"NARWHAL_(LEASE_PATH|ROUTER_LEASE)",
         "NARWHAL_LEASE_PATH, NARWHAL_ROUTER_LEASE",
-        "none: a router pair elects its primary through narwhal-witness only; name its host in "
+        "none: a router pair elects its primary through narwhal-witness only. Name its host in "
         "spec.ssh.lease.witnessHost",
         "ssh",
     ),
@@ -252,18 +252,17 @@ MAPPING: tuple[Row, ...] = (
     Row(
         ROUTER_TOKEN_ENV,
         ROUTER_TOKEN_ENV,
-        "routerToken in the secrets file; spec.controlTokenSecret on Kubernetes",
+        "routerToken in the secrets file. On Kubernetes, spec.controlTokenSecret",
     ),
     Row(
         API_KEY_ENV,
         API_KEY_ENV,
-        "engineKey in the secrets file; spec.engines.apiKeySecret on Kubernetes",
+        "engineKey in the secrets file. On Kubernetes, spec.engines.apiKeySecret",
     ),
     Row(
         r"NARWHAL_CONTROL_(METRICS_URL|CONSOLE_URL|TOKEN)",
         "NARWHAL_CONTROL_METRICS_URL, NARWHAL_CONTROL_CONSOLE_URL, NARWHAL_CONTROL_TOKEN",
-        "none: the fleet control service is retired; narwhal fleet drains, readmits and resets "
-        "engines",
+        "none: narwhal fleet drains, readmits and resets engines",
     ),
     Row("NARWHAL_ENGINE_IMAGE", "NARWHAL_ENGINE_IMAGE", "spec.engines.image"),
     Row("NARWHAL_ENGINE_MODEL_NAME", "NARWHAL_ENGINE_MODEL_NAME", "spec.engines.model.name"),
@@ -281,8 +280,8 @@ MAPPING: tuple[Row, ...] = (
     Row(
         model_fetch.TOKEN_ENV,
         model_fetch.TOKEN_ENV,
-        f"none: put the token itself in {MODEL_TOKEN} in the secrets file, or name its Secret "
-        "in spec.engines.model.fetch.tokenSecret on Kubernetes",
+        f"none: put the token itself in {MODEL_TOKEN} in the secrets file. On Kubernetes, name its "
+        "Secret in spec.engines.model.fetch.tokenSecret",
     ),
     Row(model_fetch.CACHE_ENV, model_fetch.CACHE_ENV, "spec.ssh.modelCache", "ssh"),
     *(
@@ -341,7 +340,7 @@ MAPPING: tuple[Row, ...] = (
         _node("(ENGINE_IMAGE|ENGINE_MODEL_NAME|MODEL_TREE_SHA256|MODEL_PATH|MODEL_SHA256)"),
         "NARWHAL_NODE_<n>_ENGINE_IMAGE, _ENGINE_MODEL_NAME, _MODEL_TREE_SHA256, _MODEL_PATH, "
         "_MODEL_SHA256",
-        "none: every engine of a fleet serves one image and model, so set spec.engines.image "
+        "none: every engine of a fleet serves one image and model. Set spec.engines.image "
         "and spec.engines.model",
     ),
     Row("NARWHAL_KUBERNETES_NAMESPACE", "NARWHAL_KUBERNETES_NAMESPACE", "metadata.namespace"),
@@ -448,7 +447,7 @@ MAPPING: tuple[Row, ...] = (
     Row(
         "|".join(GENERATED),
         ", ".join(GENERATED),
-        "none: run names the files each stage generates, and the subcommands run alone read "
+        "none: run names the files each stage generates. The subcommands run alone read "
         "them from --config",
         "ssh",
     ),
@@ -522,7 +521,7 @@ def terms(message: str) -> str:
         found = replacement(match[0])
         if found is None or found.startswith(_FIELDLESS):
             return match[0]
-        return found.split(";")[0].split(", ")[0]
+        return found.split(". ")[0].split(", ")[0]
 
     return fleet_resource.VARIABLE.sub(one, message)
 

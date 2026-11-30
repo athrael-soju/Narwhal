@@ -45,7 +45,7 @@ Each variable maps to one field:
 | `NARWHAL_ROUTER_URL` | `spec.ssh.router.url` |
 | `NARWHAL_STANDBY_ROUTER_URL` | `spec.ssh.standby.url` |
 | `NARWHAL_LOAD_BALANCER_URL` | `spec.ssh.loadBalancer.url` |
-| `NARWHAL_LEASE_PATH`, `NARWHAL_ROUTER_LEASE` | Nothing: a router pair elects its primary through narwhal-witness only; name its host in `spec.ssh.lease.witnessHost` |
+| `NARWHAL_LEASE_PATH`, `NARWHAL_ROUTER_LEASE` | Nothing: a router pair elects its primary through narwhal-witness only. Name its host in `spec.ssh.lease.witnessHost` |
 | `NARWHAL_WITNESS_SSH` | `spec.ssh.lease.witnessHost` |
 | `NARWHAL_SSH_HOST_NAMES` | `spec.ssh.hosts[].name` |
 | `NARWHAL_WITNESS_URL` | `spec.ssh.lease.witnessHost`, whose address the witness listens on at port 8470 |
@@ -65,9 +65,9 @@ Each variable maps to one field:
 | `NARWHAL_GRAFANA_BIND_ADDRESS` | `spec.ssh.monitoring.grafanaBindAddress` |
 | `NARWHAL_PROMETHEUS_LISTEN_ADDRESS` | `spec.ssh.monitoring.prometheusListenAddress` |
 | `NARWHAL_TARGETS_URL` | `spec.ssh.monitoring.targetsUrl` |
-| `NARWHAL_ROUTER_TOKEN` | `routerToken` in the secrets file; `spec.controlTokenSecret` on Kubernetes |
-| `NARWHAL_ENGINE_KEY` | `engineKey` in the secrets file; `spec.engines.apiKeySecret` on Kubernetes |
-| `NARWHAL_CONTROL_METRICS_URL`, `NARWHAL_CONTROL_CONSOLE_URL`, `NARWHAL_CONTROL_TOKEN` | Nothing: the fleet control service is retired; narwhal fleet drains, readmits and resets engines |
+| `NARWHAL_ROUTER_TOKEN` | `routerToken` in the secrets file. On Kubernetes, `spec.controlTokenSecret` |
+| `NARWHAL_ENGINE_KEY` | `engineKey` in the secrets file. On Kubernetes, `spec.engines.apiKeySecret` |
+| `NARWHAL_CONTROL_METRICS_URL`, `NARWHAL_CONTROL_CONSOLE_URL`, `NARWHAL_CONTROL_TOKEN` | Nothing: narwhal fleet drains, readmits and resets engines |
 | `NARWHAL_ENGINE_IMAGE` | `spec.engines.image` |
 | `NARWHAL_ENGINE_MODEL_NAME` | `spec.engines.model.name` |
 | `NARWHAL_MODEL_TREE_SHA256` | `spec.engines.model.treeSha256` |
@@ -77,7 +77,7 @@ Each variable maps to one field:
 | `NARWHAL_MODEL_SOURCE_REVISION` | `spec.engines.model.fetch.revision` |
 | `NARWHAL_MODEL_SOURCE_ENDPOINT` | `spec.engines.model.fetch.endpoint` |
 | `NARWHAL_MODEL_SOURCE_REGION` | `spec.engines.model.fetch.region` |
-| `NARWHAL_MODEL_SOURCE_TOKEN_ENV` | Nothing: put the token itself in `modelToken` in the secrets file, or name its Secret in `spec.engines.model.fetch.tokenSecret` on Kubernetes |
+| `NARWHAL_MODEL_SOURCE_TOKEN_ENV` | Nothing: put the token itself in `modelToken` in the secrets file. On Kubernetes, name its Secret in `spec.engines.model.fetch.tokenSecret` |
 | `NARWHAL_MODEL_SOURCE_CACHE` | `spec.ssh.modelCache` |
 | `NARWHAL_ENGINE_PORT` | `spec.engines.ports.engine` |
 | `NARWHAL_ATTEST_PORT` | `spec.engines.ports.attestation` |
@@ -96,7 +96,7 @@ Each variable maps to one field:
 | `NARWHAL_NODE_<n>_RDMA_GID_INDEX` | `spec.engines.nodes[<n-1>].rdma.gidIndex` |
 | `NARWHAL_NODE_<n>_RDMA_ROCE_MODE` | `spec.engines.nodes[<n-1>].rdma.roceMode` |
 | `NARWHAL_NODE_<n>_KUBERNETES_NODE` | `spec.engines.nodes[<n-1>].node` |
-| `NARWHAL_NODE_<n>_ENGINE_IMAGE`, `_ENGINE_MODEL_NAME`, `_MODEL_TREE_SHA256`, `_MODEL_PATH`, `_MODEL_SHA256` | Nothing: every engine of a fleet serves one image and model, so set `spec.engines.image` and `spec.engines.model` |
+| `NARWHAL_NODE_<n>_ENGINE_IMAGE`, `_ENGINE_MODEL_NAME`, `_MODEL_TREE_SHA256`, `_MODEL_PATH`, `_MODEL_SHA256` | Nothing: every engine of a fleet serves one image and model. Set `spec.engines.image` and `spec.engines.model` |
 | `NARWHAL_KUBERNETES_NAMESPACE` | `metadata.namespace` |
 | `NARWHAL_KUBERNETES_HAPROXY_IMAGE` | `spec.images.haproxy` |
 | `NARWHAL_KUBERNETES_FABRIC_IMAGE` | `spec.images.host` |
@@ -129,7 +129,7 @@ Each variable maps to one field:
 | `NARWHAL_FABRIC_TEST_PORT` | `spec.fabric.testPort` |
 | `NARWHAL_STAGE_TIMEOUT_SECONDS` | `spec.timeouts.defaultSeconds` |
 | `NARWHAL_STAGE_<STAGE>_TIMEOUT_SECONDS` | `spec.timeouts.stages.<stage>` |
-| `NARWHAL_HOSTS`, `NARWHAL_FLEET`, `NARWHAL_LAUNCH_CONFIG` | Nothing: run names the files each stage generates, and the subcommands run alone read them from `--config` |
+| `NARWHAL_HOSTS`, `NARWHAL_FLEET`, `NARWHAL_LAUNCH_CONFIG` | Nothing: run names the files each stage generates. The subcommands run alone read them from `--config` |
 | `NARWHAL_DEPLOYMENT_REVISION` | Nothing: images writes `spec.release.manifestSha256` into each role environment |
 | `NARWHAL_ENGINE_BACKEND`, `NARWHAL_GPU_IDS`, `NARWHAL_TRANSFER_TRANSPORT` and the rest of the launch policy, each also as `NARWHAL_NODE_<n>_<name>` | One `spec.engines.launch` entry each, with the variable's name and value |
 | Fleet-control overlays of the router fleet file's `controller`, `serving` and `recovery` sections | `spec.controller`, `spec.serving` and `spec.recovery`, with the same keys in camelCase |
