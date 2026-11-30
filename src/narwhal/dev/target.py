@@ -259,13 +259,17 @@ def _overridden(spec: dict[str, Any], fields: dict[str, Any]) -> dict[str, Any]:
 
 def _router_fields(fleet: Fleet, document: dict[str, Any]) -> dict[str, Any]:
     """The router fleet file with the fleet file's SLO and router settings over the
-    template's."""
+    template's. A fleet file without SLO targets keeps the template's."""
     document = copy.deepcopy(document)
     slo = fleet.spec.get("slo")
     if slo is not None:
+        targets = (
+            {"ttft_s": float(slo["ttftS"]), "tpot_s": float(slo["tpotS"])}
+            if "ttftS" in slo
+            else dict(document.get("slo", {}))
+        )
         document["slo"] = {
-            "ttft_s": float(slo["ttftS"]),
-            "tpot_s": float(slo["tpotS"]),
+            **targets,
             **(
                 {"router_overhead_s": float(slo["routerOverheadS"])}
                 if "routerOverheadS" in slo

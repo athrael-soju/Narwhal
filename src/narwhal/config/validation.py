@@ -87,6 +87,8 @@ def validate(config: FleetConfig, source: str = "config") -> None:
     elif config.control_connections == 0:
         config.control_connections = config.resolved_control_connections()
 
+    if config.slo.origin not in ("configured", "derived"):
+        problems.append(f"slo.origin must be 'configured' or 'derived', got {config.slo.origin!r}")
     if config.admission not in ("predictive", "open"):
         problems.append(
             f"serving.admission must be 'predictive' or 'open', got {config.admission!r}"

@@ -13,6 +13,7 @@ from narwhal.contracts import DEPLOYMENT_STATUS, versioned
 from narwhal.deployment import deployment_status, run_record
 from narwhal.observability import restarts
 from narwhal.observability.metrics.deployment import STATES, read_status, render_deployment
+from narwhal.observability.metrics.traffic import render_slo
 from narwhal.serving.app import create_app
 from narwhal.types import Role
 
@@ -62,6 +63,26 @@ class StatusTests(unittest.TestCase):
         return deployment_status.build(
             record, self.root, ORDER, "preflight", "fleet-a", "ssh", previous
         )
+
+    def test_status_names_the_routers_slo_targets_and_their_origin(self):
+        record = self.record()
+        self.assertIsNone(deployment_status.slo(record, self.root))
+        limits = entry("fleet-limits", ended=55)
+        record["stages"]["fleet-limits"] = limits
+        attempt = self.root / limits["directory"]
+        attempt.mkdir(parents=True)
+        slo = {"ttft_s": 2.87, "tpot_s": 0.0275, "router_overhead_s": 0.05, "origin": "derived"}
+        (attempt / "fleet.json").write_text(json.dumps({"slo": slo}))
+        self.assertEqual(
+            deployment_status.slo(record, self.root),
+            {"ttft_s": 2.87, "tpot_s": 0.0275, "origin": "derived"},
+        )
+        # A fleet that fleet-limits wrote without an origin holds the fleet's own targets.
+        del slo["origin"]
+        (attempt / "fleet.json").write_text(json.dumps({"slo": slo}))
+        self.assertEqual(deployment_status.slo(record, self.root)["origin"], "configured")
+        limits["status"] = "failed"
+        self.assertIsNone(deployment_status.slo(record, self.root))
 
     def test_a_passed_run_records_its_times_edges_and_engines(self):
         status = self.build(self.record())
@@ -164,6 +185,36 @@ class RouterExportTests(unittest.TestCase):
                 text = TestClient(app).get("/metrics").text
         self.assertIn('narwhal_deployment_info{run_id="r",target="ssh"} 1', text)
         self.assertIn('narwhal_supervisor_restarts{process="router"} 3', text)
+
+
+class SLOSeriesTests(unittest.TestCase):
+    def test_each_slo_series_names_its_origin(self):
+        derived = render_slo({"slo": {"ttft_s": 2.5, "tpot_s": 0.05, "origin": "derived"}})
+        self.assertIn('narwhal_slo_seconds{metric="ttft",slo="2.5",origin="derived"} 2.5', derived)
+        self.assertIn(
+            'narwhal_slo_seconds{metric="tpot",slo="0.05",origin="derived"} 0.05', derived
+        )
+        # A state without an origin, as a router before it wrote one, is configured.
+        configured = render_slo({"slo": {"ttft_s": 1.0, "tpot_s": 0.02}})
+        self.assertIn(
+            'narwhal_slo_seconds{metric="ttft",slo="1",origin="configured"} 1.0', configured
+        )
+
+    def test_the_router_exports_the_origin_of_its_fleets_targets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cfg = FleetConfig(
+                model="stub",
+                slo=SLO(ttft_s=2.5, tpot_s=0.05, origin="derived"),
+                engines=[EngineSpec("p", "http://prefill", Role.PREFILL)],
+                profiles_path=root / "profiles.json",
+                monitor_interval_s=60,
+            )
+            client = TestClient(create_app(cfg))
+            text = client.get("/metrics").text
+            state = client.get("/narwhal/state").json()
+        self.assertIn('narwhal_slo_seconds{metric="tpot",slo="0.05",origin="derived"} 0.05', text)
+        self.assertEqual(state["slo"], {"ttft_s": 2.5, "tpot_s": 0.05, "origin": "derived"})
 
 
 class RestartTests(unittest.TestCase):

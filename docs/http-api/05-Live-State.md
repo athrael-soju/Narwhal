@@ -308,7 +308,7 @@ These objects carry the pool, load, SLO, and floor state:
 | `http_pools`     | `data_connections`, `control_connections`, `pool_timeout_s`                       |
 | `load`           | `prefill` and `decode` load as floats relative to the SLO                         |
 | `thresholds`     | `expand`, `shrink`, `cooldown_s`, `sustained_intervals`, `dwell_s`, `panic_ratio` |
-| `slo`            | `ttft_s`, `tpot_s`                                                                |
+| `slo`            | `ttft_s`, `tpot_s`, and `origin`: `configured` or `derived`                       |
 | `resident.<iid>` | `prefill` and `decode` in-flight counts                                           |
 | `below_floor`    | `active`, `live_prefill`, `since`, `breaches`, `cumulative_s`                     |
 | `decode_floor`   | `min_decode`, `live_decode`, `below_floor`, `restoration_moves`                   |

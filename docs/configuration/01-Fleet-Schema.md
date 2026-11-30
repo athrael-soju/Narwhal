@@ -75,6 +75,8 @@ A fleet needs six fields:
 
 Set both targets from measurements on the deployed engine shape.
 
+`slo.origin`, default `configured`, records where the targets came from: `configured` when the fleet's operator set them, or `derived` when [`fleet-limits` derived them](../deploy/06-Profile-and-Preflight.md#deriving-the-targets) from the profiles and calibration. The router exports it as the `origin` label of `narwhal_slo_seconds` and in the `slo` object of [`GET /narwhal/state`](../http-api/05-Live-State.md#pool-and-slo-fields). It changes no decision the router makes.
+
 `slo.router_overhead_s`, default `0`, is the time in seconds that the router adds to a request before its first token. Preflight's [`slo` gate](../cli/Check.md#the-slo-gate) checks that the first-token deadline, the slowest engine's prefill of the longest calibrated input and this overhead fit within `slo.ttft_s`.
 
 Each engine entry takes these fields:

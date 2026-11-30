@@ -1894,8 +1894,8 @@
                     "query": {
                       "kind": "prometheus",
                       "spec": {
-                        "expr": "max by (metric, slo) (narwhal_slo_seconds{fleet=~\"$fleet\",job=\"narwhal-router\",instance=~\"$router\",metric=\"ttft\"})",
-                        "legendFormat": "SLO"
+                        "expr": "max by (metric, slo, origin) (narwhal_slo_seconds{fleet=~\"$fleet\",job=\"narwhal-router\",instance=~\"$router\",metric=\"ttft\"})",
+                        "legendFormat": "SLO ({{origin}})"
                       }
                     },
                     "datasource": {
@@ -1933,8 +1933,8 @@
                 "overrides": [
                   {
                     "matcher": {
-                      "id": "byName",
-                      "options": "SLO"
+                      "id": "byRegexp",
+                      "options": "^SLO \\("
                     },
                     "properties": [
                       {
@@ -2078,8 +2078,8 @@
                     "query": {
                       "kind": "prometheus",
                       "spec": {
-                        "expr": "max by (metric, slo) (narwhal_slo_seconds{fleet=~\"$fleet\",job=\"narwhal-router\",instance=~\"$router\",metric=\"tpot\"})",
-                        "legendFormat": "SLO"
+                        "expr": "max by (metric, slo, origin) (narwhal_slo_seconds{fleet=~\"$fleet\",job=\"narwhal-router\",instance=~\"$router\",metric=\"tpot\"})",
+                        "legendFormat": "SLO ({{origin}})"
                       }
                     },
                     "datasource": {
@@ -2117,8 +2117,8 @@
                 "overrides": [
                   {
                     "matcher": {
-                      "id": "byName",
-                      "options": "SLO"
+                      "id": "byRegexp",
+                      "options": "^SLO \\("
                     },
                     "properties": [
                       {

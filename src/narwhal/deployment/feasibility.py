@@ -18,16 +18,25 @@ lengths, the KV transport and the router overhead:
 The constants lean slow, so the estimate leans high: preflight's measured budget is expected
 between the estimate divided by `1 + MARGIN` and the estimate. `plan` fails when even the low
 end exceeds `slo.ttft_s`, and warns when the estimate does.
+
+A fleet that sets no `spec.slo.ttftS` and `spec.slo.tpotS` gets derived targets instead:
+`fleet-limits` measures the same budget from the calibration and the profiles, and
+`slo_targets` sets each target to its measured figure times `HEADROOM`. `plan` then reports
+the estimate as the target it expects `fleet-limits` to derive.
 """
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from ..profiling.calibration import CANDIDATE_PAD_S, MIN_OUTPUT_TOKENS, P99_FACTOR
+from ..profiling.fitting import MAX_PREFILL_FIT_MAPE
+from ..profiling.store import ProfileStore
 from .launch_engine.plan import MAX_DISCOVERED_CONTEXT, model_context_length
 
 # Seconds before the first KV byte arrives, and bytes per second after, for each transport,
@@ -52,6 +61,15 @@ ONE_HOST, NETWORK = "one host", "network"
 PREFILL_FLOPS_PER_GPU = 100e12
 # The measured budget is expected between estimate / (1 + MARGIN) and the estimate.
 MARGIN = 0.25
+# A derived SLO target is its measured figure times this headroom. Profiling accepts a prefill
+# fit whose mean error reaches MAX_PREFILL_FIT_MAPE, so a prefill can take up to
+# 1 / (1 - MAX_PREFILL_FIT_MAPE) = 1.25 times its fitted time. The decode fit's limits are
+# tighter, so the same headroom covers it.
+HEADROOM = round(1 / (1 - MAX_PREFILL_FIT_MAPE), 6)
+# Where a fleet's SLO targets came from: `spec.slo`, or the measurements of `fleet-limits`.
+CONFIGURED, DERIVED = "configured", "derived"
+# The derivation's evidence that `fleet-limits` keeps in its attempt directory.
+SLO_EVIDENCE = "slo-targets.json"
 _DTYPE_BYTES = {"float32": 4, "float": 4, "bfloat16": 2, "float16": 2, "half": 2}
 
 
@@ -138,9 +156,10 @@ class Terms:
 
 @dataclass(frozen=True)
 class Settings:
-    """What the estimate reads from the deployment's inputs."""
+    """What the estimate reads from the deployment's inputs. `ttft_s` is None when the fleet
+    leaves the targets to `fleet-limits`."""
 
-    ttft_s: float
+    ttft_s: float | None
     overhead_s: float
     margin_s: float
     lengths: tuple[int, ...]
@@ -159,7 +178,7 @@ class Settings:
 @dataclass(frozen=True)
 class Estimate:
     """The estimate at the longest calibration length, and its verdict: `fits`, `close` or
-    `exceeds`."""
+    `exceeds`, or `derived` when the fleet sets no target to compare it with."""
 
     terms: Terms
     settings: Settings
@@ -193,11 +212,14 @@ def terms(shape: ModelShape, settings: Settings, tokens: int) -> Terms:
 def longest_fit(shape: ModelShape, settings: Settings) -> int | None:
     """The longest calibration input whose estimate fits `ttft_s` within the live context, or
     None when no input does."""
+    target = settings.ttft_s
+    if target is None:
+        return None
     context = min(settings.context or shape.context, shape.context)
     high = context - MIN_OUTPUT_TOKENS
 
     def fits(tokens: int) -> bool:
-        return terms(shape, settings, tokens).total_s <= settings.ttft_s
+        return terms(shape, settings, tokens).total_s <= target
 
     if high < 1 or not fits(1):
         return None
@@ -217,8 +239,16 @@ def estimate(
     """The estimate at the longest calibration length, with a message that names the inputs
     as `name` gives them, such as their fleet fields."""
     found = terms(shape, settings, max(settings.lengths))
-    fit = longest_fit(shape, settings)
     ttft, lengths = name("NARWHAL_TTFT_S"), name("NARWHAL_CALIBRATION_INPUT_TOKENS")
+    target = settings.ttft_s
+    if target is None:
+        message = (
+            f"{ttft} is not set, so fleet-limits derives slo.ttft_s as the measured first-token "
+            f"budget times {HEADROOM:g}: about {found.total_s * HEADROOM:.3f}s from the "
+            f"estimate {found.text()}"
+        )
+        return Estimate(found, settings, DERIVED, None, message)
+    fit = longest_fit(shape, settings)
     advice = (
         f"The longest calibration length the estimate fits is {fit}; end {lengths} there, or "
         f"raise {ttft}"
@@ -226,7 +256,7 @@ def estimate(
         else f"No calibration length fits; raise {ttft}"
     )
     low = found.total_s / (1 + MARGIN)
-    if low > settings.ttft_s:
+    if low > target:
         if found.deadline_s - settings.margin_s - CANDIDATE_PAD_S >= found.prefill_s:
             term = (
                 f"The first-token deadline does not fit: the KV of {found.tokens} tokens "
@@ -235,19 +265,17 @@ def estimate(
         else:
             term = f"The prefill of {found.tokens} tokens does not fit"
         message = (
-            f"the first-token budget cannot fit slo.ttft_s {settings.ttft_s:.3f}s: the estimate "
+            f"the first-token budget cannot fit slo.ttft_s {target:.3f}s: the estimate "
             f"{found.text()} is above it by more than its {MARGIN:.0%} margin. {term}. {advice}"
         )
         return Estimate(found, settings, "exceeds", fit, message)
-    if found.total_s > settings.ttft_s:
+    if found.total_s > target:
         message = (
-            f"the first-token budget may not fit slo.ttft_s {settings.ttft_s:.3f}s: the estimate "
+            f"the first-token budget may not fit slo.ttft_s {target:.3f}s: the estimate "
             f"{found.text()} is within its {MARGIN:.0%} margin of it. {advice}"
         )
         return Estimate(found, settings, "close", fit, message)
-    message = (
-        f"the first-token budget estimate {found.text()} fits slo.ttft_s {settings.ttft_s:.3f}s"
-    )
+    message = f"the first-token budget estimate {found.text()} fits slo.ttft_s {target:.3f}s"
     return Estimate(found, settings, "fits", fit, message)
 
 
@@ -278,8 +306,9 @@ def settings(env: Mapping[str, str]) -> Settings:
         tp = value(n, "TENSOR_PARALLEL_SIZE")
         counts.append(int(tp) if tp.isdigit() else len(ids.split(",")) if ids else 1)
     context = env.get("NARWHAL_CONTEXT_LENGTH", "")
+    ttft = env.get("NARWHAL_TTFT_S")
     return Settings(
-        float(env["NARWHAL_TTFT_S"]),
+        float(ttft) if ttft else None,
         float(env.get("NARWHAL_ROUTER_OVERHEAD_S") or 0),
         float(env.get("NARWHAL_FIRST_TOKEN_MARGIN_S") or 0),
         tuple(int(part) for part in env["NARWHAL_CALIBRATION_INPUT_TOKENS"].split(",")),
@@ -287,4 +316,140 @@ def settings(env: Mapping[str, str]) -> Settings:
         max(1, min(counts, default=1)),
         int(context) if context.isdigit() else None,
         ONE_HOST if ssh and len(hosts) == 1 else NETWORK,
+    )
+
+
+@dataclass(frozen=True)
+class Targets:
+    """The fleet's SLO targets and their origin, `configured` or `derived`. A derived target's
+    `basis` holds the measured figures it came from."""
+
+    ttft_s: float
+    tpot_s: float
+    router_overhead_s: float
+    origin: str
+    basis: Mapping[str, Any] = field(default_factory=dict)
+
+    def fleet(self) -> dict[str, Any]:
+        """The routers' fleet file `slo` section."""
+        return {
+            "ttft_s": self.ttft_s,
+            "tpot_s": self.tpot_s,
+            "router_overhead_s": self.router_overhead_s,
+            "origin": self.origin,
+        }
+
+    def evidence(self) -> dict[str, Any]:
+        """What `fleet-limits` keeps as `SLO_EVIDENCE`: the targets, and for derived targets
+        the headroom and the measured figures."""
+        return {**self.fleet(), **({"basis": dict(self.basis)} if self.basis else {})}
+
+    def text(self) -> str:
+        line = f"slo.ttft_s {self.ttft_s:g}s, slo.tpot_s {self.tpot_s:g}s, {self.origin}"
+        if self.origin != DERIVED:
+            return line
+        basis = self.basis
+        return (
+            f"{line}: {HEADROOM:g} times the first-token budget {basis['first_token_budget_s']:g}s "
+            f"and {HEADROOM:g} times {basis['decode_engine']}'s token interval "
+            f"{basis['token_interval_s']:g}s"
+        )
+
+
+def _longest_input(calibration: Mapping[str, Any]) -> int:
+    lengths = calibration.get("input_tokens")
+    if (
+        not isinstance(lengths, list)
+        or not lengths
+        or not all(isinstance(n, int) and not isinstance(n, bool) and n > 0 for n in lengths)
+    ):
+        raise ValueError("the first-token calibration names no input lengths")
+    return max(lengths)
+
+
+def slo_targets(
+    fleet: Mapping[str, Any],
+    *,
+    ttft_s: float | None,
+    tpot_s: float | None,
+    router_overhead_s: float,
+    calibration: Mapping[str, Any],
+    profiles: Path,
+) -> Targets:
+    """The SLO targets `fleet-limits` writes into the routers' `fleet`, whose
+    `engine.first_token_timeout_s` it has already set.
+
+    A fleet that sets `ttft_s` and `tpot_s` keeps them. A fleet that sets neither gets
+    preflight's own figures times `HEADROOM`:
+
+    - `ttft_s` from the first-token budget: the deadline, the prefill of the calibration's
+      longest input on the slowest profiled engine, and `router_overhead_s`;
+    - `tpot_s` from the slowest profiled engine's token interval at the largest decode cohort
+      it measured, or at its smallest when that is slower.
+
+    Every profile of each of the fleet's engines counts, every role mix of a shared device
+    included, so each derived target is at least preflight's figure times `HEADROOM`.
+    Raises ValueError naming what is missing.
+    """
+    if (ttft_s is None) != (tpot_s is None):
+        raise ValueError("set both spec.slo.ttftS and spec.slo.tpotS, or neither")
+    if ttft_s is not None and tpot_s is not None:
+        return Targets(ttft_s, tpot_s, router_overhead_s, CONFIGURED)
+    deadline = fleet.get("engine", {}).get("first_token_timeout_s")
+    if not isinstance(deadline, (int, float)) or not math.isfinite(deadline):
+        raise ValueError("the routers' fleet names no first-token deadline")
+    longest = _longest_input(calibration)
+    engines = {str(engine["iid"]) for engine in fleet.get("engines", [])}
+    rows = [row for row in ProfileStore(profiles).all_profiles() if row.iid in engines]
+    if missing := sorted(engines - {row.iid for row in rows}):
+        raise ValueError(
+            f"cannot derive the SLO targets: no profile for {', '.join(missing)}; "
+            "set spec.slo.ttftS and spec.slo.tpotS"
+        )
+    prefill = max(rows, key=lambda row: row.prefill_time(longest))
+    prefill_s = prefill.prefill_time(longest)
+    budget = deadline + prefill_s + router_overhead_s
+    cohorts: list[tuple[float, str, int, int]] = []
+    for row in rows:
+        bounds = (
+            row.decode_min_kv_tokens,
+            row.decode_min_requests,
+            row.decode_max_kv_tokens,
+            row.decode_max_requests,
+        )
+        if any(bound is None for bound in bounds):
+            raise ValueError(
+                f"cannot derive slo.tpot_s: {row.iid}'s profile has no measured decode "
+                "bounds; set spec.slo.ttftS and spec.slo.tpotS"
+            )
+        low_tokens, low_requests, high_tokens, high_requests = (int(b or 0) for b in bounds)
+        cohorts += [
+            (row.token_interval(low_tokens, low_requests), row.iid, low_requests, low_tokens),
+            (row.token_interval(high_tokens, high_requests), row.iid, high_requests, high_tokens),
+        ]
+    interval, decode_engine, requests, tokens = max(cohorts)
+    if interval <= 0:
+        raise ValueError(
+            f"cannot derive slo.tpot_s: {decode_engine}'s profiled token interval is not "
+            "positive; set spec.slo.ttftS and spec.slo.tpotS"
+        )
+    basis = {
+        "headroom": HEADROOM,
+        "first_token_budget_s": round(budget, 6),
+        "deadline_s": round(float(deadline), 6),
+        "prefill_engine": prefill.iid,
+        "input_tokens": longest,
+        "prefill_s": round(prefill_s, 6),
+        "router_overhead_s": router_overhead_s,
+        "decode_engine": decode_engine,
+        "decode_requests": requests,
+        "decode_kv_tokens": tokens,
+        "token_interval_s": round(interval, 6),
+    }
+    return Targets(
+        round(budget * HEADROOM, 6),
+        round(interval * HEADROOM, 6),
+        router_overhead_s,
+        DERIVED,
+        basis,
     )

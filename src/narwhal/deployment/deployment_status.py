@@ -39,6 +39,34 @@ def _measured(entry: Mapping[str, Any]) -> float | None:
     return _ended(entry)
 
 
+def slo(record: Mapping[str, Any], directory: Path) -> dict[str, Any] | None:
+    """The SLO targets that the passed `fleet-limits` attempt of the run in `directory` wrote
+    into the routers' fleet, with their origin: `configured` from `spec.slo`, or `derived`.
+    None until `fleet-limits` passes, or when its fleet file is unreadable."""
+    entry = next(
+        (
+            entry
+            for entry in record["stages"].values()
+            if entry["stage"] == "fleet-limits" and entry["status"] == PASSED
+        ),
+        None,
+    )
+    if entry is None:
+        return None
+    try:
+        found = json.loads((directory / entry["directory"] / "fleet.json").read_text())
+    except (OSError, ValueError):
+        return None
+    targets = found.get("slo") if isinstance(found, dict) else None
+    if not isinstance(targets, dict):
+        return None
+    return {
+        "ttft_s": targets.get("ttft_s"),
+        "tpot_s": targets.get("tpot_s"),
+        "origin": targets.get("origin", "configured"),
+    }
+
+
 def build(
     record: Mapping[str, Any],
     directory: Path,

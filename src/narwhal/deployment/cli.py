@@ -23,6 +23,7 @@ from ..observability.stack.start.stack import compose_problem
 from . import (
     cache_groups,
     deploy_init,
+    deployment_status,
     discovery,
     fabric,
     feasibility,
@@ -1094,6 +1095,15 @@ def _stage_rows(
     return rows, stopped
 
 
+def _slo_row(record: Mapping[str, Any], directory: Path) -> dict[str, Any] | None:
+    """Print the SLO targets the routers' fleet holds and whether `spec.slo` set them or
+    `fleet-limits` derived them; return them for the result data."""
+    targets = deployment_status.slo(record, directory)
+    if targets is not None:
+        print(f"slo: ttft {targets['ttft_s']}s, tpot {targets['tpot_s']}s, {targets['origin']}")
+    return targets
+
+
 def _live_rows(checks: Any) -> list[dict[str, Any]]:
     for check in checks:
         print(f"{check.key}: {check.state}{': ' + check.detail if check.detail else ''}")
@@ -1133,6 +1143,7 @@ def _status(args: argparse.Namespace, env: dict[str, str]) -> int:
         deployment = target.Deployment(directory, env, dry=True)
         record, checks = deployment.runner().inspect(refresh=False)
     rows, stopped = _stage_rows(record, directory, target)
+    slo = _slo_row(record, directory)
     live = _live_rows(checks)
     results.set_data(
         {
@@ -1140,6 +1151,7 @@ def _status(args: argparse.Namespace, env: dict[str, str]) -> int:
             "run_id": record["run_id"],
             "locked": locked,
             "stages": rows,
+            "slo": slo,
             "live": live,
         }
     )
@@ -1751,10 +1763,12 @@ def _cluster_status(args: argparse.Namespace, env: dict[str, str]) -> int:
     stopped: list[dict[str, Any]] = []
     checks: Any = ()
     run_id = None
+    slo = None
     if (directory / run_record.RECORD).is_file():
         record, checks = session.deployment(live).runner().inspect(refresh=False)
         run_id = record["run_id"]
         rows, stopped = _stage_rows(record, directory, kubernetes_target)
+        slo = _slo_row(record, directory)
     live_rows = _live_rows(checks)
     results.set_data(
         {
@@ -1762,6 +1776,7 @@ def _cluster_status(args: argparse.Namespace, env: dict[str, str]) -> int:
             "run_id": run_id,
             "locked": locked,
             "stages": rows,
+            "slo": slo,
             "live": live_rows,
             "fleet": kubernetes_cli.summary(live),
             "evidence": evidence,

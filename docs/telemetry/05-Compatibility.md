@@ -37,7 +37,7 @@ Interface versions in this release:
 | Engine membership | `narwhal.membership` | 1 | `membership` |
 | Request journal | `narwhal.journal` | 1 | `journal` |
 | Live state | `narwhal.state` | 1 | `state` |
-| Prometheus metrics | `narwhal.metrics` | 3 | `metrics` |
+| Prometheus metrics | `narwhal.metrics` | 4 | `metrics` |
 | Command result | `narwhal.command-result` | 1 | `command_result` |
 | Contract manifest | `narwhal.contract-manifest` | 1 | `cli` |
 | Diagnostic bundle | `narwhal.diagnostic-bundle` | 1 | `diagnostic_bundle` |
@@ -79,6 +79,8 @@ Deployment run record version `3` keeps the digests of inputs and output files a
 Deployment run record version `4` adds each stage's `reused`, which names the earlier run whose evidence the stage copied. The change is additive: a version `4` runner reads a version `3` record with `reused` set to `null` and reruns nothing. A release that writes version `3` refuses a version `4` record as newer than its build, so restore the run directory from before the upgrade to roll back.
 
 Deployment run record version `5` adds each stage's `job_uids`, the uid of each Kubernetes Job the attempt created, which a resumed attempt checks before it adopts a Job. A version `5` runner reads a version `4` record with `job_uids` empty, so an attempt interrupted across the upgrade deletes its Jobs and creates them again instead of adopting them. A release that writes version `4` refuses a version `5` record as newer than its build; restore the run directory from before the upgrade to roll back.
+
+Metrics version `4` adds the `origin` label to `narwhal_slo_seconds`: `configured` for a target the fleet sets, `derived` for one that `fleet-limits` derives from the profiles and calibration. See [Prometheus metrics](03-Metrics-and-Control.md#prometheus-metrics).
 
 Metrics version `3` leaves the request totals a router adopts from a state handoff out of its counters, so each counter counts the requests of one router process. It also adds the `narwhal_router_role` gauge, and `narwhal_standby_refusals_total`, which counts the requests a standby shadowing a live primary refuses in place of `narwhal_offered_total` and `narwhal_rejected_total`. See [Prometheus metrics](03-Metrics-and-Control.md#prometheus-metrics).
 

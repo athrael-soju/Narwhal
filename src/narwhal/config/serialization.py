@@ -34,6 +34,7 @@ def document(config: FleetConfig) -> dict[str, Any]:
                 if config.slo.router_overhead_s
                 else {}
             ),
+            **({"origin": config.slo.origin} if config.slo.origin != "configured" else {}),
         },
         "controller": {
             "monitor_interval_s": config.monitor_interval_s,

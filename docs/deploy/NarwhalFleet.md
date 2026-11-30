@@ -260,9 +260,9 @@ Target names which target reads a field: SSH hosts, Kubernetes, or both. A field
 | `spec.engines.launch` | list of objects | Both |  | More launch inputs of the engine backend, as the variables discovery reads, such as NARWHAL_ENGINE_BACKEND or NARWHAL_TRANSFER_NET_DEVICES. A name another field of the fleet sets, or that names a credential, is refused. At most 64 items. Each item's `name` is unique. |
 | `spec.engines.launch[].name` | string | Both | Yes | The variable's name. At most 128 characters. API server rule: another field of the fleet sets this variable, or it names a credential, which belongs in engines.apiKeySecret or controlTokenSecret. |
 | `spec.engines.launch[].value` | string | Both | Yes | The variable's value. At most 4096 characters. |
-| `spec.slo` | object | Both | Yes | The fleet's service-level objective, in seconds. |
-| `spec.slo.ttftS` | string | Both | Yes | The time-to-first-token target. At most 16 characters. API server rule: must be greater than 0. |
-| `spec.slo.tpotS` | string | Both | Yes | The time-per-output-token target. At most 16 characters. API server rule: must be greater than 0. |
+| `spec.slo` | object | Both |  | The fleet's service-level objective, in seconds. Without ttftS and tpotS, fleet-limits derives both from the profiles and calibration and marks them derived. Default `{}`. API server rule: set both spec.slo.ttftS and spec.slo.tpotS, or neither. |
+| `spec.slo.ttftS` | string | Both |  | The time-to-first-token target. At most 16 characters. API server rule: must be greater than 0. |
+| `spec.slo.tpotS` | string | Both |  | The time-per-output-token target. At most 16 characters. API server rule: must be greater than 0. |
 | `spec.slo.routerOverheadS` | string | Both |  | The router's own share of each request, which router-start measures. At most 16 characters. Default `0.05`. |
 | `spec.firstTokenMarginS` | string | Both |  | Seconds the first-token deadline adds to the calibrated candidate. At most 16 characters. Default `0.1`. API server rule: must be greater than 0. |
 | `spec.controller` | object | Both |  | The role controller of the routers. A field left out keeps the router's default. |

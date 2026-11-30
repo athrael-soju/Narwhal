@@ -480,6 +480,10 @@ class DeployTests(unittest.TestCase):
         self.assertEqual(live["sidecar_identity[engine-2]"], "restarted and checked")
         self.assertEqual(live["router_identity[node-1]"], "holds")
         self.assertEqual(len(self.fleet.verified), 1)
+        # The fleet sets its targets, so the routers' fleet holds them as configured.
+        slo = result["data"]["slo"]
+        self.assertEqual(slo["origin"], "configured")
+        self.assertEqual(slo["ttft_s"], float(os.environ["NARWHAL_TTFT_S"]))
         entry = run_record.read(self.run)["stages"]["sidecar-start[engine-2]"]
         self.assertEqual(entry["products"]["sidecar_identity"]["restarts"], 1)
 
@@ -965,7 +969,8 @@ class DeployTests(unittest.TestCase):
         code, result = self.deploy("plan", "--fleet", str(path))
         self.assertEqual((code, result["status"]), (2, "invalid_input"))
         messages = [error["message"] for error in result["errors"]]
-        self.assertIn("set spec.slo.ttftS", messages)
+        # A fleet sets both targets or leaves both to fleet-limits.
+        self.assertIn("set both spec.slo.ttftS and spec.slo.tpotS, or neither", messages)
         self.assertIn("spec.profiling.prefillLens[1] must be an integer", messages)
         self.assertEqual(sum(self.fleet.calls.values()), 0)
         self.assertFalse(self.run.exists())

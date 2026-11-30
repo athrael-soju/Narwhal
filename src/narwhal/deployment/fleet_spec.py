@@ -583,6 +583,10 @@ def check_document(document: Mapping[str, Any], *, target: str) -> list[str]:
         problems.append("a fleet file holds no status; the controller writes it")
     problems.extend(structural_problems({k: v for k, v in document.items() if k != "status"}))
     spec = document.get("spec")
+    slo = spec.get("slo") if isinstance(spec, dict) else None
+    # The API server's rule of spec.slo: fleet-limits derives both targets or neither.
+    if isinstance(slo, dict) and ("ttftS" in slo) != ("tpotS" in slo):
+        problems.append("set both spec.slo.ttftS and spec.slo.tpotS, or neither")
     if target == "ssh" and isinstance(spec, dict) and "ssh" not in spec:
         problems.append("set spec.ssh: the hosts, the router and the release they install")
     if target == "ssh" and isinstance(spec, dict) and "reuseFrom" in spec:

@@ -229,6 +229,8 @@ The `slo` gate checks each engine's profile against the SLO targets. An engine w
 | TTFT | `slo.ttft_s` is at or below the profile's single-token prefill time. |
 | First-token budget | With a `measured` or `reused` calibration, `engine.first_token_timeout_s` plus the slowest profiled engine's prefill of the longest calibrated input plus `slo.router_overhead_s` exceeds `slo.ttft_s`. |
 
+Preflight prints the targets at the start of its output with their [`slo.origin`](../configuration/01-Fleet-Schema.md#minimal-fleet-definition), such as `slo:   ttft <= 2.5s, tpot <= 0.1s, configured`. Targets that `fleet-limits` [derived](../deploy/06-Profile-and-Preflight.md#deriving-the-targets) hold these figures with headroom, so they pass.
+
 ## Exit codes
 
 Text mode uses the [text-mode exit codes](../CLI-Reference.md#text-mode-exit-codes):
