@@ -227,7 +227,7 @@ rules:
     verbs: [get, create]
 ```
 
-`kubectl port-forward svc/<service>` gets the Service, lists its pods and opens the forward to one of them. The Role reads no Secret. A forward skips the NetworkPolicy, and the kubelet connects it to the port on the pod's loopback address, so it reaches whatever a pod in the namespace serves there. The routers listen only on the pod's own address, so a forward to a router pod is refused with `connect: connection refused`. An engine pod runs on its node's host network, so a forward to it reaches what listens on the node's loopback address. [Needs verification: a forward to a host-network engine pod] Keep this Role apart from the workstation's, and give it only to people who may reach those.
+`kubectl port-forward svc/<service>` gets the Service, lists its pods and opens the forward to one of them. The Role reads no Secret. A forward skips the NetworkPolicy, and the kubelet connects it to the port on the pod's loopback address, so it reaches whatever a pod in the namespace serves there. The routers listen only on the pod's own address, so a forward to a router pod is refused with `connect: connection refused`. An engine pod runs on its node's host network, so a forward to it reaches what listens on the node's loopback address, including services of the node that are not Narwhal's. Keep this Role apart from the workstation's, and give it only to people who may reach those.
 
 ## Host keys and time limits
 
