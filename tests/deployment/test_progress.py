@@ -8,6 +8,7 @@ import os
 import re
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -543,6 +544,41 @@ class ReporterTests(unittest.TestCase):
                 "node-1: stopped monitoring, the router, 8 sidecars and 7 engines; "
                 "found stopped: the engine; removed 2 exited containers",
                 "node-2: found stopped: the standby-router",
+            ],
+        )
+
+    def test_down_s_status_line_counts_stops_that_arrive_from_several_threads(self):
+        stopping = progress.Stopping(Console(file=io.StringIO()))
+        shown: list[str] = []
+        first_updating, second_done = threading.Event(), threading.Event()
+
+        class Status:
+            def update(self, text: object) -> None:
+                # The first line waits until the second stop has had the time to report.
+                if not first_updating.is_set():
+                    first_updating.set()
+                    second_done.wait(1)
+                shown.append(str(text))
+
+        stopping._status = Status()  # type: ignore[assignment]
+
+        def second() -> None:
+            stopping.stopped("engine-2", "node-2")
+            second_done.set()
+
+        first = threading.Thread(target=stopping.stopped, args=("engine-1", "node-1"))
+        first.start()
+        first_updating.wait(5)
+        late = threading.Thread(target=second)
+        late.start()
+        first.join(5)
+        late.join(5)
+        self.assertEqual(stopping.count, 2)
+        self.assertEqual(
+            shown,
+            [
+                "Stopping what the run started: 1 done, last engine-1 on node-1",
+                "Stopping what the run started: 2 done, last engine-2 on node-2",
             ],
         )
 

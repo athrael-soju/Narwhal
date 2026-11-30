@@ -4,14 +4,17 @@ import contextlib
 import dataclasses
 import hashlib
 import io
+import itertools
 import json
 import os
+import re
 import secrets
 import shlex
 import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import uuid
@@ -2265,6 +2268,141 @@ class WitnessPairTests(unittest.TestCase):
         names = [name for name, _ in stopped]
         self.assertLess(names.index("router"), names.index("witness"))
         self.assertFalse(any(name.endswith("-witness") for name in self.fleet.units))
+
+    def stops(self) -> Any:
+        """Record when each stop of `down` starts and ends, by the kind of process it stops."""
+        events: list[tuple[str, str]] = []
+        run, terminate = deploy_hosts._SSH.run, deploy_hosts._Units._terminate
+        kinds = {
+            "remove the monitoring containers": "monitoring",
+            "remove the HAProxy container": "load-balancer",
+            "list the run's containers": "unrecorded",
+        }
+
+        def kind_of(operation: str) -> str:
+            if operation.startswith("remove the run's engine-"):
+                return "launched"
+            if operation.startswith("remove the engine-"):
+                return "engine"
+            return kinds.get(operation, "")
+
+        def recorded(kind: str, call: Any) -> Any:
+            events.append(("start", kind))
+            try:
+                return call()
+            finally:
+                events.append(("end", kind))
+
+        def ssh_run(ssh: Any, host: Any, stage: str, operation: str, *args: Any, **kw: Any) -> Any:
+            kind = kind_of(operation) if stage == "down" else ""
+            if not kind:
+                return run(ssh, host, stage, operation, *args, **kw)
+            return recorded(kind, lambda: run(ssh, host, stage, operation, *args, **kw))
+
+        def units_terminate(units: Any, container: Any) -> None:
+            kind = container.container.split("-")[2]
+            recorded(kind, lambda: terminate(units, container))
+
+        stack = contextlib.ExitStack()
+        stack.enter_context(patch.object(deploy_hosts._SSH, "run", ssh_run))
+        stack.enter_context(patch.object(deploy_hosts._Units, "_terminate", units_terminate))
+        return stack, events
+
+    def test_down_stops_each_kind_after_the_kinds_before_it(self):
+        self.deploy("run")
+        stack, events = self.stops()
+        with stack:
+            code, result = self.deploy("down")
+        self.assertEqual(code, 0, result)
+        order = (
+            "monitoring",
+            "load-balancer",
+            "router",
+            "witness",
+            "sidecar",
+            "unrecorded",
+            "engine",
+            "launched",
+        )
+        self.assertEqual({kind for _, kind in events}, set(order))
+        for earlier, later in itertools.pairwise(order):
+            last_end = max(i for i, event in enumerate(events) if event == ("end", earlier))
+            first_start = min(i for i, event in enumerate(events) if event == ("start", later))
+            self.assertLess(last_end, first_start, (earlier, later, events))
+
+    def test_down_stops_the_processes_of_one_kind_at_once(self):
+        self.deploy("run")
+        # Each stop of a sidecar or an engine, and each host's search, waits until another of
+        # its kind is under way. One stop at a time, the first waits out the barrier and fails.
+        together = {kind: threading.Barrier(2, timeout=20) for kind in ("sidecar", "engine")}
+        hosts = deploy.discovery.derive_hosts(self.fleet.env)
+        together["unrecorded"] = threading.Barrier(len(hosts), timeout=20)
+        run, terminate = deploy_hosts._SSH.run, deploy_hosts._Units._terminate
+
+        def ssh_run(ssh: Any, host: Any, stage: str, operation: str, *args: Any, **kw: Any) -> Any:
+            if re.fullmatch(r"remove the engine-\d+ container", operation):
+                together["engine"].wait()
+            if operation == "list the run's containers":
+                together["unrecorded"].wait()
+            return run(ssh, host, stage, operation, *args, **kw)
+
+        def units_terminate(units: Any, container: Any) -> None:
+            if "-sidecar-" in container.container:
+                together["sidecar"].wait()
+            terminate(units, container)
+
+        with (
+            patch.object(deploy_hosts._SSH, "run", ssh_run),
+            patch.object(deploy_hosts._Units, "_terminate", units_terminate),
+        ):
+            code, result = self.deploy("down")
+        self.assertEqual(code, 0, result)
+        self.assertTrue(all(p["stopped"] for p in result["data"]["processes"]), result)
+        self.assertEqual(
+            [p["name"] for p in result["data"]["processes"]],
+            [
+                "monitoring",
+                "load-balancer",
+                "router",
+                "router",
+                "witness",
+                "sidecar-1",
+                "sidecar-2",
+                "engine-1",
+                "engine-2",
+            ],
+        )
+        # With --concurrency 1, the stops of one kind go one after another.
+        self.deploy("run")
+        stack, events = self.stops()
+        with stack:
+            code, result = self.deploy("down", "--concurrency", "1")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(
+            events,
+            [event for _, kind in events[::2] for event in (("start", kind), ("end", kind))],
+        )
+
+    def test_down_stops_at_the_kind_whose_host_does_not_answer(self):
+        self.deploy("run")
+        run = deploy_hosts._SSH.run
+        tried: list[str] = []
+
+        def ssh_run(ssh: Any, host: Any, stage: str, operation: str, *args: Any, **kw: Any) -> Any:
+            if stage == "down" and host.id == "node-2":
+                tried.append(operation)
+                raise deploy.RemoteError(host.id, stage, operation, ssh.log(host), ": timed out")
+            return run(ssh, host, stage, operation, *args, **kw)
+
+        with patch.object(deploy_hosts._SSH, "run", ssh_run):
+            code, result = self.deploy("down")
+        self.assertNotEqual(code, 0, result)
+        self.assertIn("node-2", json.dumps(result["errors"]))
+        # The search of the hosts for unrecorded containers stopped at node-2, after the
+        # supervised processes. No engine was stopped.
+        self.assertEqual(tried, ["list the run's containers"])
+        self.assertEqual(self.fleet.units, {})
+        self.assertLessEqual({"engine-1", "engine-2"}, set(self.fleet.containers))
 
     def test_plan_says_which_host_loss_the_layout_survives(self):
         code, result = self.deploy("plan")

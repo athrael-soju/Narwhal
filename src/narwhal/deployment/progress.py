@@ -1233,19 +1233,25 @@ def _kinds(kinds: Mapping[str, int]) -> str:
 
 
 class Stopping(Reporter):
-    """`down` in a terminal: a status line that names each process as it stops."""
+    """`down` in a terminal: a status line that names each process as it stops.
+
+    `down` stops several processes at once, so `stopped` takes a lock: the line counts each one
+    and names the last.
+    """
 
     def __init__(self, console: Console) -> None:
         super().__init__(lambda line: None)
         self.console = console
         self.count = 0
         self._status = console.status(Text("Stopping what the run started"))
+        self._lock = threading.Lock()
 
     def stopped(self, name: str, host: str) -> None:
-        self.count += 1
-        self._status.update(
-            Text(f"Stopping what the run started: {self.count} done, last {name} on {host}")
-        )
+        with self._lock:
+            self.count += 1
+            self._status.update(
+                Text(f"Stopping what the run started: {self.count} done, last {name} on {host}")
+            )
 
     @contextmanager
     def shown(self) -> Iterator[Stopping]:

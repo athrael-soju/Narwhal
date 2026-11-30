@@ -291,6 +291,14 @@ def add_commands(commands: Any) -> None:
                 )
             if name == "down":
                 action.add_argument(
+                    "--concurrency",
+                    type=_concurrency,
+                    metavar="N",
+                    help="on SSH hosts, how many processes of one kind down stops at once, such "
+                    "as one per engine, or 1 to stop them one at a time (default: "
+                    f"{stage_run.CONCURRENCY})",
+                )
+                action.add_argument(
                     "--delete",
                     action="store_true",
                     help="with --target kubernetes, delete the NarwhalFleet after it stops. "
@@ -1867,7 +1875,11 @@ def _status(args: argparse.Namespace, env: dict[str, str]) -> int:
 
 def _down(args: argparse.Namespace, env: dict[str, str]) -> int:
     directory = args.run.resolve()
-    deployment = TARGETS[args.target].Deployment(directory, env)
+    # Only SSH hosts take --concurrency.
+    options = (
+        {"concurrency": args.concurrency or stage_run.CONCURRENCY} if args.target == "ssh" else {}
+    )
+    deployment = TARGETS[args.target].Deployment(directory, env, **options)
     if (console := _console(args)) is not None:
         # In a terminal: a status line while it stops them, then a line for each host.
         deployment.reporter = stopping = progress.Stopping(console)
@@ -2714,6 +2726,10 @@ def _check_options(args: argparse.Namespace) -> None:
             )
     if args.run is None:
         args.run = _default_run(args)
+    if args.action == "down" and args.concurrency is not None and args.target != "ssh":
+        raise ValueError(
+            "--concurrency applies on SSH hosts only: the controller stops a Kubernetes fleet"
+        )
     if getattr(args, "alongside", False):
         raise ValueError("--alongside starts a fleet beside another; use it with --target local")
     if args.action in ("plan", "run"):
