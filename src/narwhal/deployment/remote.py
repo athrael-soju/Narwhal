@@ -120,6 +120,9 @@ def options(container: Container, *, home: str | None = None) -> str:
         'set -- --network host --userns host --user "$uid:$gid" '
         f'--group-add "$(stat -c %g {socket})" -e HOME="$home" '
         f'-v {socket}:{socket} -v /dev:/dev:ro -v "$root:$root"',
+        # The host's /dev device number, which the image's entry point checks the bind against
+        # where the host's /dev is no devtmpfs.
+        'set -- "$@" -e NARWHAL_HOST_DEV="$(stat -c %Hd:%Ld /dev 2>/dev/null || true)"',
     ]
     if container.events:
         lines += [
