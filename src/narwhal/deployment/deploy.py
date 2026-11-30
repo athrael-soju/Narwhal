@@ -3661,7 +3661,7 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
         point leaves its container findable by the label. The recorded engine is removed before
         this, so a container that still runs here is one such unrecorded start.
         """
-        launches = f"runs/deploy/{record['run_id']}/stages/engine-prepare/{role}"
+        launches = images.launches(record["run_id"], role)
         output = ssh.run(
             host,
             "down",

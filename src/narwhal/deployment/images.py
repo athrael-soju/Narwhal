@@ -51,6 +51,14 @@ def remote_dir(run_id: str) -> str:
     return f"{DEPLOY_ROOT}/{run_id}"
 
 
+def launches(run_id: str, role: str) -> str:
+    """Return where the run's launch directories of `role` are, relative to `remote_dir`.
+
+    Each `engine-prepare` attempt writes one, as `attempt-<n>/launch` below it.
+    """
+    return f"runs/deploy/{run_id}/stages/engine-prepare/{role}"
+
+
 def required(env: Mapping[str, str], name: str, value: str) -> str:
     if not env.get(name):
         raise ValueError(f"Set {name} to {value}")
