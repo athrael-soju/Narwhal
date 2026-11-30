@@ -670,6 +670,9 @@ class _Launch:
                         SUPERVISOR.stop(
                             process_group(lifecycle._read_identity(run / "native-process.json"))
                         )
+            # Their sidecars hold the attestation ports that the new engines bind.
+            for number in range(1, len(self.engines) + 1):
+                self._forget(f"sidecar-{number}")
             # An engine that compiles kernels on its first start needs a longer window.
             ready = self.spec["runtime"].get("ready_seconds", READY_SECONDS)
             # Engines on one GPU start as its shared group. Engines on their own GPUs start one

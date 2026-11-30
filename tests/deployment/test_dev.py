@@ -690,6 +690,39 @@ class DevTests(unittest.TestCase):
         self.assertEqual(record["stages"]["engine-start"]["attempt"], 1)
         self.assertEqual(lifecycle.read(self.root / "lifecycle.json")["phase"], "ready")
 
+    def test_a_rerun_after_an_engine_exits_stops_the_sidecars_before_engines_start(self):
+        self.initialize()
+        command = MagicMock()
+        recorded_at_start = []
+
+        def exited_engine_2(group):
+            state = "exited" if group.pid == 2 else "running"
+            return supervision.Observation(state, state)
+
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
+            stack.enter_context(routed())
+            stubbed_launch(stack, command)
+            self.assertEqual(lifecycle.up(self.root)["status"], "ready")
+            helper = command.side_effect
+
+            def inspect_start(root, module, args, log, default_timeout=300):
+                if log.startswith("native-start"):
+                    processes = lifecycle.read(self.root / "lifecycle.json")["processes"]
+                    recorded_at_start.append([record["name"] for record in processes])
+                helper(root, module, args, log, default_timeout)
+
+            command.side_effect = inspect_start
+            stack.enter_context(
+                patch.object(launch.SUPERVISOR, "check", side_effect=exited_engine_2)
+            )
+            stop = stack.enter_context(patch.object(launch.SUPERVISOR, "stop"))
+            self.assertEqual(lifecycle.up(self.root)["status"], "ready")
+        # The old sidecars hold the attestation ports that the new engines bind.
+        self.assertEqual(len(recorded_at_start), 1)
+        self.assertFalse([n for n in recorded_at_start[0] if n.startswith("sidecar-")])
+        self.assertGreaterEqual(stop.call_count, 4)
+
     def test_reference_sweep_fits_engine_context_and_concurrency(self):
         profile = self.spec["profile"]
         sweep = Sweep(

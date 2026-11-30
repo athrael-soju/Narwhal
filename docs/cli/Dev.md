@@ -243,7 +243,7 @@ To recover:
 
 To start afresh instead, run `narwhal deploy down --target local` first. It stops every process of the run, and the next `run` writes a new run directory.
 
-A change reruns the stages that its row lists. A changed output file reruns its stage and every stage after it. A launch directory starts its engine once. When an engine of the fleet has stopped, every engine is prepared, checked and started again in fresh launch directories. For launched engines:
+A change reruns the stages that its row lists. A changed output file reruns its stage and every stage after it. A launch directory starts its engine once. When an engine of the fleet has stopped, every engine is prepared, checked and started again in fresh launch directories. `engine-start` stops the engines that still run and their attestation sidecars before it starts the new engines. For launched engines:
 
 <!-- Generated from LAUNCHED_GRAPH in src/narwhal/deployment/dev_graph.py by tools/maintenance/stage_graph_doc.py. Edit the graph, then run the tool. -->
 
