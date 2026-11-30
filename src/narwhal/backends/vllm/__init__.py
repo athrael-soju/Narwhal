@@ -47,4 +47,8 @@ def backend() -> EngineBackend:
         launcher=_launcher,
         role_switch=RouterRoleSwitch(),
         icon=resources.files(__name__).joinpath("icon.png").read_bytes(),
+        tested_image=(
+            "vllm/vllm-openai:v0.30.0"
+            "@sha256:8a69ffad015f138d7170c4ddc429e230a3bc1c1719f67e14324749df200a4b90"
+        ),
     )

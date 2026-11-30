@@ -46,13 +46,13 @@ def write_package(directory: Path, name: str, version: str, values: str | None =
             archive.addfile(info, io.BytesIO(data))
 
 
+def entry(reference: str) -> Image:
+    digest = reference.rsplit("@", 1)[1]
+    return Image(reference, digest, {"linux/amd64": Platform(digest, "sha256:" + "f" * 64)})
+
+
 def manifest(narwhal: str = IMAGE, version: str = "1.2.3") -> Manifest:
     """A manifest naming `narwhal`, a host image and the upstream pins, with no charts."""
-
-    def entry(reference: str) -> Image:
-        digest = reference.rsplit("@", 1)[1]
-        return Image(reference, digest, {"linux/amd64": Platform(digest, "sha256:" + "f" * 64)})
-
     built = {"narwhal": narwhal, "narwhal-host": HOST}
     references = {**built, **release_manifest.UPSTREAM}
     return Manifest(version, {name: entry(references[name]) for name in release_manifest.IMAGES})
@@ -78,9 +78,20 @@ class StampTests(unittest.TestCase):
                 release_artifacts.stamped_image(stamped, path),
                 self.manifest.reference(release_artifacts.STAMPS[path]),
             )
+
         after["images"]["narwhal"] = after["images"]["host"] = ""
         self.assertEqual(after, before)
         self.assertEqual(len(stamped.splitlines()), len(self.text.splitlines()))
+
+    def test_the_chart_defaults_each_engine_image_to_the_pin_and_the_stamp_to_the_manifest(self):
+        before = yaml.safe_load(self.text)
+        self.assertEqual(before["images"]["engines"], release_manifest.tested_engines())
+        other = "registry.example.com/vllm@sha256:" + "e" * 64
+        pinned = Manifest(
+            self.manifest.version, self.manifest.images, engines={"vllm": entry(other)}
+        )
+        stamped = release_artifacts.stamp_values(self.text, release_artifacts.stamps(pinned))
+        self.assertEqual(yaml.safe_load(stamped)["images"]["engines"]["vllm"], other)
 
     def test_the_source_chart_defaults_the_upstream_images_to_the_release_pins(self) -> None:
         # Packaging re-stamps them from the manifest, which takes them from the same pins.
@@ -281,6 +292,17 @@ class ManifestWriterTests(unittest.TestCase):
         again = release_manifest.parse(found.encode())
         self.assertEqual(again, found)
         self.assertEqual(again.charts["narwhal"].digest, digest)
+
+    def test_the_manifest_pins_each_backend_s_tested_engine_image(self) -> None:
+        stub, _ = self.registry()
+        found = release_artifacts.write_manifest(
+            "1.2.3", {"narwhal": IMAGE, "narwhal-host": HOST}, stub["fetch"]
+        )
+        self.assertEqual(sorted(found.engines), sorted(release_manifest.tested_engines()))
+        for name, reference in release_manifest.tested_engines().items():
+            self.assertEqual(found.engines[name].reference, reference)
+        # init writes the default backend's into the fleet, so the release must name it.
+        self.assertIn("vllm", found.engines)
 
     def test_both_built_images_are_required(self) -> None:
         stub, _ = self.registry()

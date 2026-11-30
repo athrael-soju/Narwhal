@@ -22,6 +22,17 @@
           "type": "string",
           "pattern": "^[^\\s@]+@sha256:[0-9a-f]{64}$",
           "description": "HAProxy image by registry digest, for a fleet that names none"
+        },
+        "engines": {
+          "type": "object",
+          "description": "Each backend's tested engine image by registry digest, for a fleet that names no spec.engines.image",
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9-]{0,62}$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^[^\\s@]+@sha256:[0-9a-f]{64}$"
+          }
         }
       },
       "required": [

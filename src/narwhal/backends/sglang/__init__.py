@@ -43,4 +43,8 @@ def backend() -> EngineBackend:
         role_switch=SglangRoleSwitch(),
         icon=resources.files(__name__).joinpath("icon.png").read_bytes(),
         context_shortfall=6,
+        tested_image=(
+            "lmsysorg/sglang:v0.5.23"
+            "@sha256:f832b5c39559c9caa900b22ad37c76fcce66470676855c42052102c537812f1f"
+        ),
     )

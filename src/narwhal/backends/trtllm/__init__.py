@@ -41,4 +41,8 @@ def backend() -> EngineBackend:
         # alone holds each engine's role.
         role_switch=RouterRoleSwitch(),
         icon=resources.files(__name__).joinpath("icon.png").read_bytes(),
+        tested_image=(
+            "nvcr.io/nvidia/tensorrt-llm/release:1.4.0rc3"
+            "@sha256:aa9c10c5f547dc5924682c89c87fe2b7ce52503e259844f717b54ac8299347e0"
+        ),
     )

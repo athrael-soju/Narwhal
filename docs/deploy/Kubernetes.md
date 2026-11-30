@@ -124,7 +124,7 @@ cosign verify-blob narwhal-release-manifest.json \
 sha256sum narwhal-release-manifest.json
 ```
 
-The manifest holds the version, and under `images` the entries `narwhal`, `narwhal-host`, `haproxy`, `prometheus`, `grafana` and `grafana-image-renderer`. Each entry has the `reference` that nodes and hosts pull, `<repository>@sha256:<digest>`, the `digest` itself, and for each platform the platform `manifest` digest and the `image_id`, the image's config digest. `charts` holds the narwhal chart's `oci://` reference and manifest digest. `engines`, empty until a release names one, holds a tested engine image for a backend in the same shape.
+The manifest holds the version, and under `images` the entries `narwhal`, `narwhal-host`, `haproxy`, `prometheus`, `grafana` and `grafana-image-renderer`. Each entry has the `reference` that nodes and hosts pull, `<repository>@sha256:<digest>`, the `digest` itself, and for each platform the platform `manifest` digest and the `image_id`, the image's config digest. `charts` holds the narwhal chart's `oci://` reference and manifest digest. `engines` holds, in the same shape, the engine image each backend's release qualification ran: vLLM, SGLang and TensorRT-LLM. `narwhal deploy init` writes the backend's into `spec.engines.image`, and the released chart's `images.engines` names the same images for a fleet that names none.
 
 A pulled image is the manifest's when its ID is the `digest`, as Docker's containerd image store and `RepoDigests` show it, or the host platform's `image_id`, as the classic image store and the kubelet's `imageID` show it. Any other ID is another image.
 

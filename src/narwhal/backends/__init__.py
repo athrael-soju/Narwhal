@@ -42,6 +42,9 @@ class EngineBackend:
     direct: Callable[[], DirectStart] | None = field(default=None, repr=False)
     # Tokens the engine's live context falls below the context it is launched with.
     context_shortfall: int = 0
+    # The engine image the backend's release qualification ran, by tag and registry digest,
+    # which a release pins in its manifest; "" for a backend a release pins none for.
+    tested_image: str = ""
 
     def role_switcher(self, connector: str) -> RoleSwitcher:
         from ..runtime.role_switch import FixedRoles
