@@ -161,7 +161,7 @@ first-token deadline 2.100s + n3 prefill of 4096 tokens 0.412s + router overhead
 - The prefill is the input's floating-point operations, two for each active weight per token plus the causal attention, at 100 TFLOP/s on each GPU of the engine with the fewest. An engine's GPUs are its GPU IDs, or its tensor parallel size. `init` writes the IDs for every engine, also one that takes every GPU of its host. An engine with neither counts as one GPU.
 - The router overhead is `spec.slo.routerOverheadS`.
 
-Each rate leans slow, so the estimate leans high, and preflight's measured budget is expected to fall between the estimate divided by 1.25 and the estimate. On the getting-started layouts, with a small model, a 2 s TTFT and a 0.1 s margin, it fell there:
+Each rate leans slow, so the estimate leans high, and preflight's measured budget is expected to fall between the estimate divided by 1.25 and the estimate when the fleet file names its engines. A fleet that leaves them to `discover` gives `plan` no GPU count or transport to price: it counts one GPU an engine, and prices `ucx_tcp` unless the fleet names engines on several hosts, so the estimate leans higher still. With a small model and a 0.1 s margin, the measured budgets were:
 
 | Layout | GPUs an engine | Longest length | Estimate | Measured | Measured / estimate |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -175,6 +175,8 @@ Each rate leans slow, so the estimate leans high, and preflight's measured budge
 | Pods, two nodes, two engines, `ucx_rdma` | 2 | 16,382 | 1.002 s | 0.840 s | 0.84 |
 | One SSH host, two engines, `ucx_tcp` | 2 | 8,190 | 0.936 s | 0.857 s | 0.92 |
 | Two SSH hosts, two engines, `ucx_rdma` | 4 | 16,382 | 0.905 s | 0.861 s | 0.95 |
+| Two SSH hosts, engines left to `discover`: one on each, `ucx_rdma` | 4, 1 counted | 16,382 | 1.198 s | 0.847 s | 0.71 |
+| Pods, two nodes, one engine on each by `engines.nodes` alone, `ucx_rdma` | 4, 1 counted | 4,096 | 1.209 s | 0.818 s | 0.68 |
 
 `plan` exits 1 when even that lower end exceeds `spec.slo.ttftS`. The message names the term that does not fit, the deadline or the prefill, and the longest calibration length the estimate fits:
 
