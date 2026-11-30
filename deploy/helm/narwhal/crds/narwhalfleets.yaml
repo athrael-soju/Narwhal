@@ -7,7 +7,7 @@ metadata:
     "app.kubernetes.io/name": "narwhal"
     "app.kubernetes.io/part-of": "narwhal"
   annotations:
-    "narwhal.example.com/schema-sha256": "0c0a70b6b66e1e0f552c0a4c92f64f18baf295fcf0c381047f5bf4f2e54bcbfb"
+    "narwhal.example.com/schema-sha256": "156165e89871f80a17a9fd7fd4852f7958dbfb412bbe146c4ae7d09775290473"
 spec:
   group: "narwhal.example.com"
   names:
@@ -276,10 +276,9 @@ spec:
                       properties:
                         gpu:
                           type: "string"
-                          description: "The GPU device plugin's extended resource name, <domain>/<name>"
+                          description: "The GPU device plugin's extended resource name, <domain>/<name>. Without it, access takes the one <domain>/gpu resource the engine nodes offer"
                           maxLength: 316
                           pattern: "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?/[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$"
-                          default: "nvidia.com/gpu"
                           x-kubernetes-validations:
                             - rule: "!self.matches(r'^([^/]*\\.)?(kubernetes|k8s)\\.io/')"
                               message: "the kubernetes.io and k8s.io domains are reserved"

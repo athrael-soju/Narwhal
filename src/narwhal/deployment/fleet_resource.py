@@ -653,7 +653,6 @@ _NODE = _object(
 # The digest forms an SSH host's engine image may take: an image ID, or a registry digest. A
 # cluster pulls the image, so it needs a registry digest.
 _ENGINE_IMAGE = r"^(sha256:[0-9a-f]{64}|[^\s@\x00-\x1f\x7f-\x9f]+@sha256:[0-9a-f]{64})$"
-GPU_RESOURCE = "nvidia.com/gpu"
 
 _ENGINES = _object(
     "The engines",
@@ -703,10 +702,10 @@ _ENGINES = _object(
             "The device plugins' extended resources, and the engine pods' RuntimeClass",
             {
                 "gpu": _string(
-                    "The GPU device plugin's extended resource name, <domain>/<name>",
+                    "The GPU device plugin's extended resource name, <domain>/<name>. Without "
+                    "it, access takes the one <domain>/gpu resource the engine nodes offer",
                     316,
                     pattern=_RESOURCE,
-                    default=GPU_RESOURCE,
                     rules=[_UNRESERVED],
                 ),
                 "rdma": _string(

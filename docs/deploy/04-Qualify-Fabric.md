@@ -21,7 +21,7 @@ Their inputs are the [fabric qualification inputs](../configuration/04-Deploymen
 An SGLang engine reports no cache layout, so its budget comes from the KV it moves in real handoffs. `transfer-measure` runs once for each SGLang engine after its probe, and before `cache-groups`, because engines of one group must match in their measured handoffs. Its input is `spec.fabric.workload.promptTokens`. To run it for every engine alone:
 
 ```bash
-narwhal deploy transfer-measure --fleet config/fleet.yaml --run runs/deploy/first-deploy \
+narwhal deploy transfer-measure \
   --out runs/transfer-measure/first-deploy
 ```
 
@@ -41,7 +41,7 @@ Before the first run:
 `fabric-budget` and `fabric-edge` run after `cache-groups`, with the engines from [Validate the engines](03-Validate-Engines.md) running and idle. To run both alone, pass the `cache-groups.json` that [Deriving cache-equivalence groups](03-Validate-Engines.md#deriving-cache-equivalence-groups) wrote from the same run directory, and keep the cache layouts or transfer records it read where they are:
 
 ```bash
-narwhal deploy fabric --fleet config/fleet.yaml --run runs/deploy/first-deploy \
+narwhal deploy fabric \
   --groups runs/cache-groups/first-deploy/cache-groups.json --out runs/fabric/first-deploy
 ```
 

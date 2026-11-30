@@ -7,10 +7,10 @@ description: Subcommands, options, action log and exit codes of narwhal fleet on
 `narwhal fleet` reads and changes a deployed fleet at the router that holds the lease. `status` reports the fleet against the fleet file its routers loaded, `drain` and `readmit` take engines out of placement and back, and `reset` returns the fleet to that file:
 
 ```bash
-narwhal fleet status --fleet config/fleet.yaml --run runs/deploy/first-deploy
-narwhal fleet drain n2 --fleet config/fleet.yaml --run runs/deploy/first-deploy --wait
-narwhal fleet readmit n2 --fleet config/fleet.yaml --run runs/deploy/first-deploy
-narwhal fleet reset --fleet config/fleet.yaml --run runs/deploy/first-deploy
+narwhal fleet status
+narwhal fleet drain n2 --wait
+narwhal fleet readmit n2
+narwhal fleet reset
 ```
 
 `drain` and `readmit` take engine IDs as the routers know them and `status` lists them: `n1`, `n2` and so on, for the fleet file's roles `engine-1`, `engine-2`, which also name the engine pods on Kubernetes. A router refuses a name the fleet does not hold, and the refusal lists the IDs it does.
@@ -36,7 +36,7 @@ With `--target kubernetes`, the workstation never reaches a router. It sets the 
 
 ```bash
 narwhal fleet status --target kubernetes --namespace <namespace>
-narwhal fleet drain n2 --target kubernetes --fleet config/helm/fleet.yaml
+narwhal fleet drain n2 --target kubernetes
 ```
 
 Name the fleet with `--fleet`, whose `metadata.namespace` gives the namespace, with `--namespace`, or with a `--run` directory that `narwhal deploy run --target kubernetes` made. The controller takes one request per fleet every 5 seconds and runs one at a time. A request that arrives while another runs is answered `a fleet request is running; retry`, and the workstation asks again under a new nonce until `--timeout`. `status.fleetRequests` keeps the last four answers. A result larger than 32 KiB is replaced by an error that points at the action log.
@@ -72,7 +72,7 @@ In text mode, stdout carries the report, and a failure writes one stderr line, `
 
 ## Options
 
-Every subcommand takes `--format`, `--target`, `--fleet`, `--run`, `--router`, `--namespace` and `--timeout`. `drain` adds `--deadline` and `--wait`.
+Every subcommand takes `--format`, `--target`, `--fleet`, `--run`, `--router`, `--namespace` and `--timeout`. `drain` adds `--deadline` and `--wait`. Without `--fleet`, `--router`, `--namespace` and `--run`, a subcommand reads `narwhal-fleet.yaml` where it exists, and the run directory `narwhal deploy` keeps for that fleet under `.narwhal/runs/` where that exists.
 
 | Option | Default | Description | Valid values |
 | --- | --- | --- | --- |

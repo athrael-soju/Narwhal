@@ -301,10 +301,10 @@ class PlanRig(test_kubernetes_cli.WorkstationTest):
 
 
 class KubernetesPlanTests(PlanRig):
-    """`plan --target kubernetes --model` on the one-node reference layout."""
+    """`plan --target kubernetes --model` on the Kubernetes reference layout."""
 
     def one_node(self, *, ttft: str, context: int, lengths: list[int]) -> Path:
-        layout = layouts.BY_NAME["kubernetes-one-node"]
+        layout = layouts.BY_NAME["kubernetes"]
         filled = layouts.replace(layouts.document(layout), layouts.synthetic(layout))
         filled["spec"]["slo"] = {"ttftS": ttft, "tpotS": "0.1"}
         engines = filled["spec"]["engines"]

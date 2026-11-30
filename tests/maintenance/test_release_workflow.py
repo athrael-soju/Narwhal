@@ -14,7 +14,7 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 RELEASE = WORKFLOWS / "release.yml"
 KUBERNETES = ROOT / "docs" / "deploy" / "Kubernetes.md"
 # The getting-started pages, one per Kubernetes layout, each installing the released charts.
-LAYOUTS = sorted((ROOT / "docs" / "deploy" / "getting-started").glob("Kubernetes-*.md"))
+LAYOUTS = [ROOT / "docs" / "deploy" / "getting-started" / "Kubernetes.md"]
 RELEASE_GATE = "needs.inspect.outputs.release == 'true'"
 # A step that writes to a registry, a package index or a release, or that signs.
 PUBLISHING_RUN = re.compile(
@@ -382,7 +382,7 @@ class KeylessIdentityTests(unittest.TestCase):
         self.assertTrue(verified[0].startswith(f"{image}@sha256:"), verified)
         self.assertTrue(verified[1].startswith(f"{host}@sha256:"), verified)
         self.assertEqual(verified[2].rsplit(":", 1)[0], f"{charts}/narwhal")
-        self.assertEqual(len(LAYOUTS), 2, LAYOUTS)
+        self.assertTrue(all(page.is_file() for page in LAYOUTS), LAYOUTS)
         for page in LAYOUTS:
             install = section(page.read_text(), "Installing the chart", level=2)
             with self.subTest(page=page.name):

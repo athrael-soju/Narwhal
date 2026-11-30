@@ -177,7 +177,7 @@ The group's representative is its lowest-numbered role.
 To run it alone, copy each engine's `cache-layout.json` to the workstation and pass one file for every engine role and the run directory. It reads the launch records from the `--config` directory:
 
 ```bash
-narwhal deploy cache-groups --run runs/deploy/first-deploy --out runs/cache-groups/first-deploy \
+narwhal deploy cache-groups --run .narwhal/runs/first-fleet --out runs/cache-groups/first-fleet \
   --cache-layout engine-1=runs/cache-layouts/engine-1.json \
   --cache-layout engine-2=runs/cache-layouts/engine-2.json
 ```

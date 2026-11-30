@@ -177,7 +177,7 @@ A fleet needs no Secret of its own. For a fleet that names no `controlTokenSecre
 
 Give the controller the fleet in one of these ways. Each holds the same `spec`.
 
-- **With `kubectl apply`.** Apply a `NarwhalFleet` named `fleet`, such as a [reference layout](getting-started/Kubernetes-One-Node.md#writing-the-fleet) with its values set to the cluster's. The API server checks it against the CRD's schema and CEL rules:
+- **With `kubectl apply`.** Apply a `NarwhalFleet` named `fleet`, such as a [reference layout](getting-started/Kubernetes.md#writing-the-fleet) with its values set to the cluster's. The API server checks it against the CRD's schema and CEL rules:
 
   ```yaml
   apiVersion: narwhal.example.com/v1alpha1
@@ -203,7 +203,7 @@ Give the controller the fleet in one of these ways. Each holds the same `spec`.
   ```
 
   ```bash
-  kubectl apply --server-side --namespace <namespace> -f config/helm/fleet.yaml
+  kubectl apply --server-side --namespace <namespace> -f narwhal-fleet.yaml
   kubectl wait --namespace <namespace> --for=condition=Ready narwhalfleet/fleet --timeout=4h
   ```
 
@@ -214,7 +214,7 @@ A namespace holds one fleet, and the API server refuses a fleet with another nam
 
 ### Choosing the engine nodes
 
-Without `spec.engines.nodes`, `access` takes every Ready, schedulable node that offers `spec.engines.resources.gpu`, and `discover` lays the engines out on them. `spec.engines.nodeSelector` keeps only the nodes that carry each of its labels, and `spec.engines.nodeCount` takes that many of the remaining nodes, the first by name. `access` fails when fewer nodes match than `nodeCount` asks for, naming those that do. `spec.engines.nodes` places every engine itself, so the API server refuses it together with either field. A new count or selector reruns `access` and every stage after it.
+Without `spec.engines.nodes`, `access` takes every Ready, schedulable node that offers the GPU resource, and `discover` lays the engines out on them. The GPU resource is `spec.engines.resources.gpu`, or without it the one `<domain>/gpu` resource the nodes offer, such as `nvidia.com/gpu` or `amd.com/gpu`; `access` fails when they offer more than one and names them. `spec.engines.nodeSelector` keeps only the nodes that carry each of its labels, and `spec.engines.nodeCount` takes that many of the remaining nodes, the first by name. `access` fails when fewer nodes match than `nodeCount` asks for, naming those that do. `spec.engines.nodes` places every engine itself, so the API server refuses it together with either field. A new count or selector reruns `access` and every stage after it.
 
 ### Credentials
 
@@ -655,7 +655,7 @@ spec:
   reuseFrom: 0f5c7f0e-7d1a-4f0a-9a43-1b2c3d4e5f60
 ```
 
-`narwhal deploy run --target kubernetes --fleet config/fleet.yaml --reuse-from <uid>` sets the field when it applies the fleet, and refuses a UID that differs from the one the file names. The controller compares the same digests and engine node fingerprints as on SSH hosts, which [Reusing profiles and calibration](../Deploy.md#reusing-profiles-and-calibration) lists, except the fleet's namespace and uid, which name the run. Discovery, the engine checks, fabric qualification, the attestations, preflight and the routers run again. The controller writes each copy into the new run directory and into the new attempt's work directory on the state volume, `/narwhal-state/deploy/<run-id>/stages/<stage>/attempt-<n>/`, where the gate of `fleet-limits` reads the calibration and profiles. A copy that stopped part way is never finished: the next pass copies into a new attempt. Pruning keeps the run directory `spec.reuseFrom` names, and `status.previousRuns` lists it. When a digest differs, the stage runs and its condition names the mismatch, as in `reuse of run <uid> blocked: binding[engine-1] differs`. When that directory is gone, the pass logs a warning and runs both stages. The cluster keeps the salt the digests are keyed under, so `narwhal deploy plan` only notes that the controller decides it.
+`narwhal deploy run --target kubernetes --reuse-from <uid>` sets the field when it applies the fleet, and refuses a UID that differs from the one the file names. The controller compares the same digests and engine node fingerprints as on SSH hosts, which [Reusing profiles and calibration](../Deploy.md#reusing-profiles-and-calibration) lists, except the fleet's namespace and uid, which name the run. Discovery, the engine checks, fabric qualification, the attestations, preflight and the routers run again. The controller writes each copy into the new run directory and into the new attempt's work directory on the state volume, `/narwhal-state/deploy/<run-id>/stages/<stage>/attempt-<n>/`, where the gate of `fleet-limits` reads the calibration and profiles. A copy that stopped part way is never finished: the next pass copies into a new attempt. Pruning keeps the run directory `spec.reuseFrom` names, and `status.previousRuns` lists it. When a digest differs, the stage runs and its condition names the mismatch, as in `reuse of run <uid> blocked: binding[engine-1] differs`. When that directory is gone, the pass logs a warning and runs both stages. The cluster keeps the salt the digests are keyed under, so `narwhal deploy plan` only notes that the controller decides it.
 
 ## Rerunning after a change
 
@@ -721,7 +721,7 @@ A Job or pod that cannot run fails its stage at once: a container whose configur
 
 ### Checking cluster access
 
-`access` checks that the namespace holds the fleet the pass runs for, by uid. When `spec.engines.nodes` names the engines' nodes, it checks that each exists and offers at least one GPU and one HCA under the fleet's resource names, and fails naming each missing node or resource. Otherwise it takes the Ready, schedulable nodes that offer `spec.engines.resources.gpu`, as [Choosing the engine nodes](#choosing-the-engine-nodes) describes, and fails when there is none. `access.json` holds the namespace, the fleet and, under `inventory`, each of these nodes with its allocatable resources: the inventory `discover` derives the [engine topology](../configuration/04-Deployment-Inputs.md#engine-topology) from.
+`access` checks that the namespace holds the fleet the pass runs for, by uid. When `spec.engines.nodes` names the engines' nodes, it checks that each exists and offers at least one GPU and one HCA under the fleet's resource names, and fails naming each missing node or resource. Otherwise it takes the Ready, schedulable nodes that offer the GPU resource, as [Choosing the engine nodes](#choosing-the-engine-nodes) describes, and fails when there is none. `access.json` holds the namespace, the fleet, the GPU resource in `gpu_resource` and, under `inventory`, each of these nodes with its allocatable resources: the inventory `discover` derives the [engine topology](../configuration/04-Deployment-Inputs.md#engine-topology) from.
 
 ### Fetching the checkpoint into the model volume
 

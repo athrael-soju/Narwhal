@@ -2758,6 +2758,40 @@ class DerivedTopologyTests(KubernetesTest):
             json.dumps(result),
         )
 
+    def without_gpu_resource(self) -> None:
+        self.without_nodes()
+        fleet = copy.deepcopy(self.rig.fleet)
+        fleet["spec"]["engines"]["resources"].pop("gpu")
+        self.rig.fleet = self.rig.store.put(fleet)
+        self.rig.env = kubernetes_target.settings_env(self.rig.fleet, self.rig.settings)
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(patch.dict(os.environ, self.rig.env, clear=True))
+
+    def test_a_fleet_without_a_gpu_resource_takes_the_one_the_nodes_offer(self):
+        self.without_gpu_resource()
+        code, result = self.deploy("run", "--until", "discover")
+        self.assertEqual(code, 0, result)
+        access = json.loads(self.record_file("access", "access.json"))
+        self.assertEqual(access["gpu_resource"], GPU)
+        # discover hands it to the later stages, whose engine pods request it.
+        derived = self.record_file("discover", f"config/{kubernetes_target.TOPOLOGY_ENV}")
+        self.assertIn(f"{kubernetes_target.GPU_RESOURCE}={GPU}", derived)
+
+    def test_nodes_that_offer_two_gpu_resources_need_the_fleet_to_name_one(self):
+        found = copy.deepcopy(self.rig.store.get(cluster_kinds.NODE, None, "gpu-c"))
+        allocatable = found["status"]["allocatable"]
+        allocatable["accelerator.example.com/gpu"] = allocatable.pop(GPU)
+        self.rig.store.put(found)
+        self.without_gpu_resource()
+        code, result = self.deploy("run", "--until", "discover")
+        self.assertNotEqual(code, 0)
+        self.assertIn(
+            f"the nodes offer the GPU resources accelerator.example.com/gpu, {GPU}; set "
+            "spec.engines.resources.gpu",
+            json.dumps(result),
+        )
+
     def test_a_node_selector_no_gpu_node_matches_fails_access(self):
         self.without_nodes(nodeSelector={"pool": "none"})
         code, result = self.deploy("run", "--until", "discover")

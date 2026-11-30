@@ -107,13 +107,15 @@ def add_commands(commands: Any) -> None:
             metavar="FILE",
             help="the fleet file narwhal deploy reads: on SSH hosts it names the routers and its "
             "secrets file holds the control token; on Kubernetes its metadata.namespace names "
-            "the fleet",
+            "the fleet (default: narwhal-fleet.yaml, where it exists and neither --router, "
+            "--namespace nor --run is given)",
         )
         verb.add_argument(
             "--run",
             type=Path,
             help="run directory of narwhal deploy run: the fleet file its routers loaded, which "
-            "status compares and reset returns to, and where the action log goes",
+            "status compares and reset returns to, and where the action log goes (default: the "
+            "one narwhal deploy keeps for the fleet, where it exists)",
         )
         verb.add_argument(
             "--router",
@@ -151,8 +153,25 @@ def add_commands(commands: Any) -> None:
         )
 
 
+def _defaults(args: argparse.Namespace) -> None:
+    """The fleet file and run directory narwhal deploy uses by default, where they exist and
+    nothing else names the fleet: `narwhal-fleet.yaml`, and the run directory under
+    `.narwhal/runs` that deploy keeps for it."""
+    from ..deployment import cli as deploy_cli
+    from ..deployment import deploy_init
+
+    named = args.router or getattr(args, "namespace", None) or args.run is not None
+    if args.fleet is None and not named and Path(deploy_init.FLEET_FILE).is_file():
+        args.fleet = Path(deploy_init.FLEET_FILE)
+    if args.run is None and args.fleet is not None and args.fleet.is_file():
+        run = deploy_cli._default_run(args)
+        if run.is_dir():
+            args.run = run
+
+
 def _check(args: argparse.Namespace) -> None:
     """Refuse options that do not go together."""
+    _defaults(args)
     if args.target == "kubernetes":
         if args.router:
             raise ValueError(

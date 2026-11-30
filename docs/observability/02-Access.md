@@ -8,19 +8,13 @@ description: Open the Narwhal Grafana dashboard from a workstation and isolate a
 
 An open [deployment tunnel](../deploy/07-Serve-and-Measure.md#tunnelling-router-prometheus-and-grafana-to-the-workstation) already forwards both monitoring ports.
 
-To open a monitoring tunnel:
+To open a monitoring tunnel, run this from the directory that holds `narwhal-fleet.yaml`, and keep its terminal open:
 
-1. Open a terminal in the management checkout, the directory that holds `config/`.
-2. Open the tunnel, with `--hosts` naming `config/hosts.local.json` in the attempt directory of the run's last passed `discover`. `narwhal deploy status` prints that attempt and directory in the line `discover: passed, attempt <n>, <directory>`:
+```bash
+narwhal deploy tunnel --forward 13000:3000 --forward 19090:9090
+```
 
-    ```bash
-    H=runs/deploy/first-deploy/stages/discover/attempt-<n>/config/hosts.local.json
-    narwhal deploy tunnel --fleet config/fleet.yaml --hosts "$H" --forward 13000:3000 --forward 19090:9090
-    ```
-
-    Without `--hosts`, the command reads `hosts.local.json` in the `--config` directory, `config` by default.
-
-3. Keep the tunnel terminal open.
+The tunnel reaches the primary router's host, as the run's record names it.
 
 On Kubernetes, reach Grafana and Prometheus with `kubectl port-forward`, as [Kubernetes monitoring](../deploy/Kubernetes.md#monitoring) describes.
 
@@ -46,8 +40,7 @@ The Grafana `Prometheus` datasource and the readiness probes use the Prometheus 
 Tunnel to the `127.0.0.2` listeners:
 
 ```bash
-narwhal deploy tunnel --fleet config/fleet.yaml --hosts "$H" --remote-address 127.0.0.2 \
-  --forward 13000:3000 --forward 19090:19090
+narwhal deploy tunnel --remote-address 127.0.0.2 --forward 13000:3000 --forward 19090:19090
 ```
 
 [Read the dashboard](05-Dashboard.md)

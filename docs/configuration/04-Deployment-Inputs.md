@@ -77,7 +77,7 @@ Engine `n` without ports of its own or shared takes engine port `8000+n`, attest
 
 ### Engine topology
 
-`discover` derives the fleet's engine topology from the inventory on every run: on SSH hosts from a read-only inspection of each engine host, and on Kubernetes from the Ready, schedulable nodes that offer `spec.engines.resources.gpu`, narrowed by `spec.engines.nodeSelector` and `spec.engines.nodeCount`, and the interface probe Job it runs on each. A value the fleet sets takes precedence over the derived one, whether `spec.engines.nodes[]`, a field of `spec.engines` that every engine shares, or a `NARWHAL_NODE_<n>_<name>` or `NARWHAL_<name>` entry of `spec.engines.launch`. So leave these out unless a derived value is wrong.
+`discover` derives the fleet's engine topology from the inventory on every run: on SSH hosts from a read-only inspection of each engine host, and on Kubernetes from the Ready, schedulable nodes that offer the GPU resource, `spec.engines.resources.gpu` or the one the nodes offer, narrowed by `spec.engines.nodeSelector` and `spec.engines.nodeCount`, and the interface probe Job it runs on each. A value the fleet sets takes precedence over the derived one, whether `spec.engines.nodes[]`, a field of `spec.engines` that every engine shares, or a `NARWHAL_NODE_<n>_<name>` or `NARWHAL_<name>` entry of `spec.engines.launch`. So leave these out unless a derived value is wrong.
 
 | Value | Derived as |
 | --- | --- |
@@ -339,7 +339,7 @@ narwhal-profile --fleet runs/deployment/fleet.json --limits runs/deployment/prof
 Open a shell for a role on its host. With `--run`, the shell starts in the host image, in the run's deployment directory, with the role environment loaded, as [Opening a role shell](../deploy/02-Install.md#opening-a-role-shell) shows:
 
 ```bash
-narwhal deploy shell --fleet config/fleet.yaml --run <run directory> --role <role>
+narwhal deploy shell --role <role>
 ```
 
 A host with both roles holds both role files in one deployment directory.
@@ -347,7 +347,7 @@ A host with both roles holds both role files in one deployment directory.
 
 ## Host inventory and SSH trust
 
-`narwhal deploy access`, `shell` and `tunnel` read the physical-host inventory from `--hosts PATH`, else from `hosts.local.json` in the `--config` directory, as in `narwhal deploy access --fleet config/fleet.yaml --hosts <path>`.
+`narwhal deploy access`, `shell` and `tunnel` read the physical-host inventory from `--hosts PATH`, else from `hosts.local.json` in the `--config` directory, as in `narwhal deploy access --hosts <path>`.
 
 Roles that name the same host of `spec.ssh.hosts` share one physical-host record.
 
@@ -378,7 +378,7 @@ With `password_env` omitted, SSH connections use OpenSSH key or agent authentica
 Every command that reads the inventory checks it first: unique host IDs, one host per role, a `router` role, at least one engine role, distinct destination entries, and set access variables. Check the inventory and every login:
 
 ```bash
-narwhal deploy access --fleet config/fleet.yaml
+narwhal deploy access
 ```
 
 `access` prints each host ID with its roles once its login succeeds. `shell --role <role>` and `tunnel --role <role>` resolve the role's host from the inventory.

@@ -7,9 +7,9 @@ description: Drain, readmit and reset engines of a deployed fleet with narwhal f
 `narwhal fleet` changes a running fleet at the router that holds the lease. It drains and readmits engines, reports how the fleet differs from the fleet file its routers loaded, and returns the fleet to that file. Each action is one command with a command result and a line in the run's action log:
 
 ```bash
-narwhal fleet status --fleet config/fleet.yaml --run runs/deploy/first-deploy
-narwhal fleet drain n2 --fleet config/fleet.yaml --run runs/deploy/first-deploy --deadline 120 --wait
-narwhal fleet readmit n2 --fleet config/fleet.yaml --run runs/deploy/first-deploy
+narwhal fleet status
+narwhal fleet drain n2 --deadline 120 --wait
+narwhal fleet readmit n2
 ```
 
 On a Kubernetes cluster, add `--target kubernetes` and name the namespace. The controller runs the request, so the workstation needs no route to the routers. [`narwhal fleet`](../cli/Fleet.md) lists the options, the exit codes and the action log.
@@ -28,8 +28,8 @@ The **Engine drains** and **Engine readmissions** annotations on the Narwhal Orc
 `narwhal fleet reset` readmits every drained or blocked engine and joins every engine the fleet file names that is no longer a member. It leaves a member that the file does not name, and leaves an engine that is draining, past its deadline, validating or ejected to the router, reporting it as degraded. Run `status` first to see what it will change:
 
 ```bash
-narwhal fleet status --fleet config/fleet.yaml --run runs/deploy/first-deploy
-narwhal fleet reset --fleet config/fleet.yaml --run runs/deploy/first-deploy
+narwhal fleet status
+narwhal fleet reset
 ```
 
 To add or remove an engine for good, edit the fleet file and run `narwhal deploy run`, as [Joining and removing engines](08-Joining-and-Removing-Engines.md) describes.

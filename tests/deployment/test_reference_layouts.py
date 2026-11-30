@@ -99,9 +99,12 @@ class LayoutFileTests(unittest.TestCase):
                 self.assertNotIn("nodes", engines)
                 self.assertNotIn("ports", engines)
         # Engines alternate between the nodes, so each node keeps two through the other's loss.
-        self.assertEqual(layouts.BY_NAME["kubernetes-two-nodes"].engines, (0, 1, 0, 1))
-        one_node = layouts.document(layouts.BY_NAME["kubernetes-one-node"])["spec"]["engines"]
-        self.assertNotIn("rdma", one_node["resources"])
+        self.assertEqual(layouts.BY_NAME["kubernetes"].engines, (0, 1, 0, 1))
+        # The layout names no device plugin resource, so it fits any cluster: access takes
+        # the GPU resource the nodes offer, and the engines send KV over ucx_tcp until the
+        # fleet names an RDMA resource.
+        engines = layouts.document(layouts.BY_NAME["kubernetes"])["spec"]["engines"]
+        self.assertNotIn("resources", engines)
 
 
 class GettingStartedTests(unittest.TestCase):
@@ -197,10 +200,6 @@ class SshLayoutTests(unittest.TestCase):
         self.assertEqual(code, 0, (result, self.stderr.getvalue()))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class ChartEndToEndLayoutTests(unittest.TestCase):
     """chart-e2e applies each Kubernetes layout with the kind cluster's values; the unit suite
     builds the same documents, since chart-e2e runs outside it."""
@@ -217,3 +216,7 @@ class ChartEndToEndLayoutTests(unittest.TestCase):
                 self.assertEqual(
                     fleet_spec.check_document(document, target="kubernetes"), [], document
                 )
+
+
+if __name__ == "__main__":
+    unittest.main()

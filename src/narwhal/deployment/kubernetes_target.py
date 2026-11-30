@@ -1543,6 +1543,26 @@ def node_choice(env: Mapping[str, str]) -> tuple[int | None, dict[str, str]]:
     return (int(count) if count is not None else None), dict(selector)
 
 
+def offered_gpu(nodes: Sequence[Mapping[str, Any]]) -> tuple[str, str]:
+    """The one `<domain>/gpu` extended resource the `nodes` offer, for a fleet that names
+    none, and a problem when they offer several. With none, the resource is empty and the
+    node checks name what is missing."""
+    offered = sorted(
+        {
+            name
+            for node in nodes
+            for name, amount in ((node.get("status") or {}).get("allocatable") or {}).items()
+            if name.endswith("/gpu") and str(amount).isdigit() and int(amount) > 0
+        }
+    )
+    if len(offered) > 1:
+        return "", (
+            f"the nodes offer the GPU resources {', '.join(offered)}; set "
+            "spec.engines.resources.gpu to the one the engines request"
+        )
+    return (offered[0] if offered else ""), ""
+
+
 def selected_nodes(
     listed: Sequence[Mapping[str, Any]], selector: Mapping[str, str]
 ) -> tuple[list[Mapping[str, Any]], list[str]]:
@@ -1750,11 +1770,8 @@ def inputs(env: Mapping[str, str], *, policy: VolumePolicy | None = None) -> dic
         )
     problems.extend(port_problems(env, nodes))
     problems.extend(transport_problems(env, nodes))
-    problems.extend(
-        f"set {name}; the engine pods read it"
-        for name in (GPU_RESOURCE, MODEL_VOLUME)
-        if not env.get(name)
-    )
+    if not env.get(MODEL_VOLUME):
+        problems.append(f"set {MODEL_VOLUME}; the engine pods read it")
     if not env.get(STATE_CLAIM):
         problems.append(f"set {STATE_CLAIM}; the controller and its gate Jobs mount it")
     if env.get(MODEL_VOLUME):
@@ -3031,10 +3048,20 @@ class KubernetesDeployment:
                 f"{self.env[FLEET_UID]}; the fleet was deleted and made again, so start a new run"
             )
         nodes = {}
-        resource = self.env[GPU_RESOURCE]
         rdma = self.env.get(RDMA_RESOURCE, "")
         inventory: list[dict[str, Any]] = []
         named = engine_nodes(self.env)
+        resource = self.env.get(GPU_RESOURCE) or ""
+        if not resource:
+            offering: list[Mapping[str, Any]]
+            if named:
+                got = [cluster.get(NODE, name) for name in dict.fromkeys(named.values())]
+                offering = [entry for entry in got if entry is not None]
+            else:
+                offering, _ = selected_nodes(cluster.list(NODE), node_choice(self.env)[1])
+            resource, problem = offered_gpu(offering)
+            if problem:
+                problems.append(problem)
         for role, name in named.items():
             node = cluster.get(NODE, name)
             if node is None:
@@ -3093,6 +3120,7 @@ class KubernetesDeployment:
                 "fleet": {"name": fleet_resource.NAME, "uid": uid},
                 "nodes": nodes,
                 "inventory": inventory,
+                "gpu_resource": resource,
             },
         )
         if problems:
@@ -3189,7 +3217,7 @@ class KubernetesDeployment:
             "packages": packages,
         }
         # Discovery inspects every GPU the node offers, as an SSH host shows them all.
-        count = str(self.inventory()[node][env[GPU_RESOURCE]])
+        count = str(self.inventory()[node][self.gpu_resource()])
         script = (
             "mkdir -p /tmp/narwhal-out\n"
             f"python3 {INPUT}/probe.py < {INPUT}/inputs.json > /tmp/narwhal-out/observed.json\n"
@@ -3221,7 +3249,7 @@ class KubernetesDeployment:
             command,
             node=node,
             files=files,
-            resources={env[GPU_RESOURCE]: count},
+            resources={self.gpu_resource(): count},
             image=str(selected["image"]),
             runtime_class=env.get(RUNTIME_CLASS) or None,
             model_volume=json.loads(env[MODEL_VOLUME]),
@@ -3293,6 +3321,13 @@ class KubernetesDeployment:
                 raise
             raise EnginesStopped(error) from error
 
+    def gpu_resource(self) -> str:
+        """The GPU resource the engine pods request: the fleet's, or the one the nodes offered
+        when `access` ran."""
+        return self.env.get(GPU_RESOURCE) or str(
+            _json(self.recorded("access") / "access.json")["gpu_resource"]
+        )
+
     def inventory(self) -> dict[str, dict[str, Any]]:
         """Each node of the inventory `access` recorded, with what it can allocate."""
         recorded = _json(self.recorded("access") / "access.json")
@@ -3307,7 +3342,7 @@ class KubernetesDeployment:
         fleet places, or the layout that keeps the fleet serving through a node loss where
         the GPUs allow."""
         env = self.env
-        resource = env[GPU_RESOURCE]
+        resource = self.gpu_resource()
         machines = [
             topology.Machine(
                 name,
@@ -3515,7 +3550,11 @@ class KubernetesDeployment:
             _private(context.directory / "inspection" / f"{role}.json", observed)
             _private(context.directory / "inspection" / f"{role}-checkpoint.json", checkpoint)
         self._write_records(context, observations)
-        write_environment(context.directory / "config" / TOPOLOGY_ENV, derived.values)
+        values = dict(derived.values)
+        if not self.env.get(GPU_RESOURCE):
+            # The resource the nodes offered, which the engine pods then request.
+            values[GPU_RESOURCE] = self.gpu_resource()
+        write_environment(context.directory / "config" / TOPOLOGY_ENV, values)
         return Outcome({"topology": derived.product()})
 
     def pinned_tree(self) -> str | None:
@@ -3585,7 +3624,7 @@ class KubernetesDeployment:
         try:
             return self.finish_gate(context, gate, name)
         except GateFailed as error:
-            resource = self.env[GPU_RESOURCE]
+            resource = self.gpu_resource()
             if gate.kind != "discovery" or f"OutOf{resource}" not in str(error):
                 raise
             # The fleet's own engines are gone, so another workload holds the node's GPUs.
