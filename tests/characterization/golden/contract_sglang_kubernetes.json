@@ -660,6 +660,7 @@
                 "type": "RuntimeDefault"
               }
             },
+            "terminationMessagePolicy": "FallbackToLogsOnError",
             "volumeMounts": [
               {
                 "mountPath": "/narwhal-hooks",

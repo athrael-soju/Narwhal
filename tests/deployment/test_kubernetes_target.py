@@ -3578,6 +3578,28 @@ class GateTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "unsafe"):
                 kubernetes_gate.unpack(archive, Path(folder) / "in")
 
+    def test_a_refused_runtime_check_ends_engine_start_with_its_reason(self):
+        refused = kubernetes_target.refused_check
+        message = "the RDMA device plugin allocated HCA mlx5_4 to this container"
+        checking = {"name": "runtime-check", "state": {"running": {}}}
+        self.assertIsNone(refused({"status": {"initContainerStatuses": [checking]}}))
+        passed = {"name": "runtime-check", "state": {"terminated": {"exitCode": 0}}}
+        self.assertIsNone(refused({"status": {"initContainerStatuses": [passed]}}))
+        # Restarted after a refusal, it waits in CrashLoopBackOff with the reason last time.
+        looping = {
+            "name": "runtime-check",
+            "state": {"waiting": {"reason": "CrashLoopBackOff"}},
+            "lastState": {"terminated": {"exitCode": 1, "message": f"narwhal: {message}\n"}},
+        }
+        self.assertEqual(
+            refused({"status": {"initContainerStatuses": [looping]}}),
+            f"the engine pod's runtime check refused: narwhal: {message}",
+        )
+        silent = {"name": "runtime-check", "state": {"terminated": {"exitCode": 3}}}
+        self.assertIn("exit 3", refused({"status": {"initContainerStatuses": [silent]}}) or "")
+        other = {"name": "checkpoint", "state": {"terminated": {"exitCode": 1}}}
+        self.assertIsNone(refused({"status": {"initContainerStatuses": [other]}}))
+
     def test_a_pod_that_can_never_run_says_why(self):
         never = kubernetes_target.never_runs
         self.assertIsNone(never({"status": {"phase": "Running"}}, scheduled=True))
