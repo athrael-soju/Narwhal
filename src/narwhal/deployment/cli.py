@@ -17,6 +17,7 @@ import sys
 import uuid
 from collections.abc import Mapping, Sequence
 from contextlib import nullcontext
+from functools import partial
 from importlib import metadata
 from pathlib import Path
 from typing import Any, cast
@@ -51,6 +52,7 @@ from .deploy_graph import DEPLOY_GRAPH
 from .hosts import SSH, Host, RemoteError, RemoteTimeout, SignalStop, load_hosts
 from .kubernetes_graph import KUBERNETES_GRAPH
 from .launch_engine.evidence import CheckFailed
+from .launch_engine.plan import launch_dtype, unloadable_dtype
 from .role_env import read_environment
 from .runner import (
     HelpersSurvived,
@@ -288,6 +290,14 @@ def add_commands(commands: Any) -> None:
                     "for down)",
                 )
             if name == "down":
+                action.add_argument(
+                    "--concurrency",
+                    type=_concurrency,
+                    metavar="N",
+                    help="on SSH hosts, how many processes of one kind down stops at once, such "
+                    "as one per engine, or 1 to stop them one at a time (default: "
+                    f"{stage_run.CONCURRENCY})",
+                )
                 action.add_argument(
                     "--delete",
                     action="store_true",
@@ -1142,6 +1152,26 @@ def _estimate(
     return _Estimated(found.data(), [found.message, *basis_notes])
 
 
+def _dtype_refusal(env: Mapping[str, str], config: Mapping[str, Any] | None) -> str:
+    """Return the refusal `discover` would make of the model's dtype, or nothing.
+
+    Each engine takes its own launch entry, else the fleet's, as in `discover`. Without the model's
+    configuration, `discover` decides.
+    """
+    found = None if config is None else unloadable_dtype(config)
+    if found is None:
+        return ""
+    for number in feasibility.engines(env) or [0]:
+        try:
+            launch_dtype(found, partial(discovery.value, env, number))
+        except ValueError as error:
+            return (
+                f"discover would refuse the model's dtype {found}, which the engines do not "
+                f"load: {error}"
+            )
+    return ""
+
+
 # What an estimate without the derived topology assumes.
 _UNDERIVED = (
     "it counts one GPU for each engine whose GPUs the fleet does not name, so it can lean high"
@@ -1308,6 +1338,8 @@ def _host_checks(
                 "plan did not check that Docker passes each engine host's GPUs to a "
                 f"container, or the layout discover derives: {inspected.unchecked}"
             )
+    if refusal := _dtype_refusal(env, config):
+        refused.append(refusal)
     if estimated is None:
         estimated = _estimate(args, priced, config, missing, _estimate_field, basis, action)
     return _Checked(problems, estimated, refused, unchecked)
@@ -1843,7 +1875,11 @@ def _status(args: argparse.Namespace, env: dict[str, str]) -> int:
 
 def _down(args: argparse.Namespace, env: dict[str, str]) -> int:
     directory = args.run.resolve()
-    deployment = TARGETS[args.target].Deployment(directory, env)
+    # Only SSH hosts take --concurrency.
+    options = (
+        {"concurrency": args.concurrency or stage_run.CONCURRENCY} if args.target == "ssh" else {}
+    )
+    deployment = TARGETS[args.target].Deployment(directory, env, **options)
     if (console := _console(args)) is not None:
         # In a terminal: a status line while it stops them, then a line for each host.
         deployment.reporter = stopping = progress.Stopping(console)
@@ -2690,6 +2726,10 @@ def _check_options(args: argparse.Namespace) -> None:
             )
     if args.run is None:
         args.run = _default_run(args)
+    if args.action == "down" and args.concurrency is not None and args.target != "ssh":
+        raise ValueError(
+            "--concurrency applies on SSH hosts only: the controller stops a Kubernetes fleet"
+        )
     if getattr(args, "alongside", False):
         raise ValueError("--alongside starts a fleet beside another; use it with --target local")
     if args.action in ("plan", "run"):

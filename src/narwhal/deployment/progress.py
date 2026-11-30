@@ -60,10 +60,13 @@ PENDING, HOLDS, REUSED, ACTIVE, DONE, STOPPED = (
     "stopped",
 )
 _SETTLED = (HOLDS, REUSED, DONE)
+# A gate between its stages whose next stage waits for a stage of another gate.
+WAITING = "waiting"
 # The colour of what is under way and of what a bar or a lane has filled: the tusk's.
 _ACCENT = "bright_cyan"
 _STYLES = {
     PENDING: "dim",
+    WAITING: "dim",
     HOLDS: "green",
     REUSED: "green",
     ACTIVE: "cyan",
@@ -73,6 +76,7 @@ _STYLES = {
 # A stage's or gate's name: plain while it runs or has stopped, dim once settled or not begun.
 _NAME_STYLES = {
     PENDING: "dim",
+    WAITING: "",
     HOLDS: "",
     REUSED: "",
     ACTIVE: "bold",
@@ -82,6 +86,7 @@ _NAME_STYLES = {
 # Each state's mark, and its spelling for a terminal that cannot show the first.
 _MARKS = {
     PENDING: ("·", "."),
+    WAITING: ("·", "."),
     HOLDS: ("✓", "="),
     REUSED: ("✓", "="),
     ACTIVE: ("●", ">"),
@@ -590,17 +595,23 @@ class View(Reporter):
     ) -> tuple[tuple[RenderableType, ...], str]:
         """Return one gate's line and its state.
 
-        The state is stopped with a stopped stage, running until every stage is settled, and
-        otherwise what its stages did.
+        The state is stopped with a stopped stage, and running while one of its stages runs or
+        until every stage is settled. A gate whose next stage runs after an unsettled stage of
+        another gate is waiting instead, as `Install` waits for `discover` of `Discover`.
+        Otherwise the state is what its stages did.
         """
         shown = [row for row in rows if row.instances or not row.reached]
         states = {row.state for row in shown} or {HOLDS}
+        others = ""
         if STOPPED in states:
             state = STOPPED
+        elif ACTIVE in states:
+            state = ACTIVE
         elif states <= {PENDING}:
             state = PENDING
-        elif states & {ACTIVE, PENDING}:
-            state = ACTIVE
+        elif PENDING in states:
+            others = self._waits_for(shown)
+            state = WAITING if others else ACTIVE
         else:
             state = DONE if DONE in states else REUSED if REUSED in states else HOLDS
         ran = [row for row in shown if row.count(DONE)]
@@ -616,6 +627,8 @@ class View(Reporter):
         else:
             done = sum(row.state in _SETTLED for row in shown)
             detail = "" if state == PENDING else f"{done} of {counted(len(shown), 'stage')}"
+            if state == WAITING:
+                detail += f", waits for {others}"
         times = [took for row in shown if (took := row.elapsed(now)) is not None]
         cells = (
             Text(title, style=_NAME_STYLES[state]),
@@ -624,6 +637,21 @@ class View(Reporter):
             Text(clock(sum(times)) if times else "", style="dim"),
         )
         return cells, state
+
+    def _waits_for(self, shown: Sequence[_Row]) -> str:
+        """Return the unsettled stages of other gates that the gate's next stage runs after."""
+        own = {row.stage.name for row in shown}
+        following = next((row for row in shown if row.state == PENDING), None)
+        if following is None:
+            return ""
+        return ", ".join(
+            name
+            for name in following.stage.after
+            if name not in own
+            and (other := self.rows.get(name)) is not None
+            and (other.instances or not other.reached)
+            and other.state not in _SETTLED
+        )
 
     def table(self, *, final: bool = False) -> Table:
         """Return the gates, each on one line, with the stages of a gate that is running or stopped.
@@ -1233,19 +1261,25 @@ def _kinds(kinds: Mapping[str, int]) -> str:
 
 
 class Stopping(Reporter):
-    """`down` in a terminal: a status line that names each process as it stops."""
+    """`down` in a terminal: a status line that names each process as it stops.
+
+    `down` stops several processes at once, so `stopped` takes a lock: the line counts each one
+    and names the last.
+    """
 
     def __init__(self, console: Console) -> None:
         super().__init__(lambda line: None)
         self.console = console
         self.count = 0
         self._status = console.status(Text("Stopping what the run started"))
+        self._lock = threading.Lock()
 
     def stopped(self, name: str, host: str) -> None:
-        self.count += 1
-        self._status.update(
-            Text(f"Stopping what the run started: {self.count} done, last {name} on {host}")
-        )
+        with self._lock:
+            self.count += 1
+            self._status.update(
+                Text(f"Stopping what the run started: {self.count} done, last {name} on {host}")
+            )
 
     @contextmanager
     def shown(self) -> Iterator[Stopping]:

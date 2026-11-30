@@ -23,7 +23,7 @@ from .hosts import SSH, Host, load_hosts, parallel, write_private
 from .launch_engine import checkpoint as checkpoint_manifest
 from .launch_engine.accelerators import driver_identity, gpu_inventory, hca_counter_errors
 from .launch_engine.backend import ModelFormats, engine_backend
-from .launch_engine.plan import conv_state_layers, model_context_length
+from .launch_engine.plan import checkpoint_dtype, conv_state_layers, model_context_length
 from .role_env import select_values, write_environment
 from .topology import PROBE as TOPOLOGY_PROBE
 
@@ -31,6 +31,7 @@ from .topology import PROBE as TOPOLOGY_PROBE
 PROBE = (
     inspect.getsource(conv_state_layers)
     + inspect.getsource(model_context_length)
+    + inspect.getsource(checkpoint_dtype)
     + inspect.getsource(gpu_inventory)
     + inspect.getsource(driver_identity)
     + inspect.getsource(hca_counter_errors)
@@ -107,7 +108,6 @@ for entry in image.get("Config", {}).get("Env", []) or []:
             for word in ("PASSWORD", "TOKEN", "SECRET", "API_KEY", "SSH", "SKIP_COMPAT")
         ):
             environment[name] = value
-text_model = model.get("text_config", model)
 print(
     json.dumps(
         {
@@ -117,9 +117,7 @@ print(
             "requires_trust_remote_code": requires_trust_remote_code,
             "conv_state_layers": conv_state_layers(model),
             "multimodal": any(key in model for key in ("vision_config", "audio_config")),
-            "model_dtype": text_model.get(
-                "dtype", text_model.get("torch_dtype", model.get("torch_dtype"))
-            ),
+            "model_dtype": checkpoint_dtype(model),
             "max_model_len": model_context_length(model),
             "packages": packages,
             "runtime": runtime,

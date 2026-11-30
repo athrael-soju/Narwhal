@@ -1386,6 +1386,12 @@ class DownTests(WorkstationTest):
         super().setUp()
         self.assertEqual(self.deploy("run")[0], 0)
 
+    def test_down_refuses_concurrency_which_only_ssh_hosts_take(self):
+        code, result, err = self.deploy("down", "--concurrency", "2")
+        self.assertEqual((code, result["status"]), (2, "invalid_input"), (result, err))
+        self.assertIn("--concurrency applies on SSH hosts only", result["errors"][0]["message"])
+        self.assertFalse(self.live()["spec"].get("stopped"))
+
     def test_down_stops_the_fleet_and_keeps_it(self):
         code, result, err = self.deploy("down")
         self.assertEqual(code, 0, (result, err))

@@ -52,6 +52,10 @@ KV_EVENTS_SOCKETS = {"endpoint": "events.sock", "replay_endpoint": "replay.sock"
 MAX_SOCKET_PATH_BYTES = 107
 SECRET_WORDS = ("PASSWORD", "TOKEN", "SECRET", "API_KEY", "SSH")
 MAX_DISCOVERED_CONTEXT = 16384
+# The model dtypes an engine loads, and the one a launch takes for a checkpoint that names none.
+MODEL_DTYPES = ("bfloat16", "float16")
+DEFAULT_MODEL_DTYPE = "bfloat16"
+MODEL_DTYPE_ADVICE = "set the spec.engines.launch entry NARWHAL_MODEL_DTYPE to bfloat16 or float16"
 # Files the launch itself writes into the hook directory.
 HOOK_FILES = frozenset({"launch_engine.py", "launch.json", "sitecustomize.py"})
 
@@ -110,14 +114,37 @@ def option(args: list[str], name: str) -> str | None:
     return args[positions[0] + 1]
 
 
+def checkpoint_dtype(model: dict) -> object:
+    # The dtype a model's configuration names, or None.
+    # Discovery runs this function's source in the remote probe, so it stays self-contained.
+    text_model = model.get("text_config", model)
+    return text_model.get("dtype", text_model.get("torch_dtype", model.get("torch_dtype")))
+
+
+def launch_dtype(found: object, setting: Callable[[str, str], str]) -> str:
+    """Return the dtype an engine launches with, from its launch policy or its checkpoint.
+
+    `found` is the dtype the checkpoint's configuration names. Raise ValueError when the engine
+    cannot load the result.
+    """
+    dtype = setting("MODEL_DTYPE", str(found or DEFAULT_MODEL_DTYPE))
+    if dtype not in MODEL_DTYPES:
+        raise ValueError(MODEL_DTYPE_ADVICE)
+    return dtype
+
+
+def unloadable_dtype(model: Mapping) -> str | None:
+    """Return the dtype a model's configuration names when no engine loads it, else None."""
+    found = checkpoint_dtype(dict(model))
+    if not found or found in MODEL_DTYPES:
+        return None
+    return str(found)
+
+
 def discovered_settings(
     observed: dict, setting: Callable[[str, str], str], default_args: list[str]
 ) -> tuple[str, int, list, dict, dict]:
-    dtype = setting("MODEL_DTYPE", observed.get("model_dtype") or "bfloat16")
-    if dtype not in {"bfloat16", "float16"}:
-        raise ValueError(
-            "set the spec.engines.launch entry NARWHAL_MODEL_DTYPE to bfloat16 or float16"
-        )
+    dtype = launch_dtype(observed.get("model_dtype"), setting)
     max_len = min(
         int(observed.get("max_model_len") or MAX_DISCOVERED_CONTEXT), MAX_DISCOVERED_CONTEXT
     )

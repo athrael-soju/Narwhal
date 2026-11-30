@@ -312,6 +312,46 @@ class SshPlanTests(unittest.TestCase):
         self.assertIsNone(result["data"]["estimate"])
         self.assertTrue(any("give --model" in n for n in result["data"]["notes"]))
 
+    def test_plan_refuses_a_model_dtype_the_engines_do_not_load_until_the_fleet_names_one(self):
+        config = json.loads((self.model / "config.json").read_text())
+        for dtype in ("float32", "float64", "int8"):
+            with self.subTest(dtype=dtype):
+                os.environ.pop("NARWHAL_MODEL_DTYPE", None)
+                (self.model / "config.json").write_text(
+                    json.dumps({**config, "torch_dtype": dtype})
+                )
+                code, result = self.deploy("plan", "--model", str(self.model))
+                self.assertEqual((code, result["status"]), (1, "failed_gate"), result)
+                self.assertEqual(
+                    [error["message"] for error in result["errors"]],
+                    [
+                        f"discover would refuse the model's dtype {dtype}, which the engines do "
+                        "not load: set the spec.engines.launch entry NARWHAL_MODEL_DTYPE to "
+                        "bfloat16 or float16"
+                    ],
+                )
+                os.environ["NARWHAL_MODEL_DTYPE"] = "float16"
+                code, result = self.deploy("plan", "--model", str(self.model))
+                self.assertEqual(code, 0, result)
+        # The dtype of a multimodal model's language model counts, as in discover.
+        (self.model / "config.json").write_text(
+            json.dumps({**config, "text_config": {**config, "dtype": "float32"}})
+        )
+        os.environ.pop("NARWHAL_MODEL_DTYPE")
+        code, result = self.deploy("plan", "--model", str(self.model))
+        self.assertEqual((code, result["status"]), (1, "failed_gate"), result)
+
+    def test_plan_reads_the_dtype_engine_1_s_host_holds(self):
+        config = {**CONFIG, "torch_dtype": "float32"}
+        with patch.object(deploy_cli, "_host_config", lambda env, hosts: (config, "")):
+            code, result = self.deploy("plan")
+            self.assertEqual((code, result["status"]), (1, "failed_gate"), result)
+            self.assertIn("the model's dtype float32", result["errors"][0]["message"])
+        # A host that holds no configuration yet leaves the dtype to discover.
+        with patch.object(deploy_cli, "_host_config", lambda env, hosts: (None, "none yet")):
+            code, result = self.deploy("plan")
+        self.assertEqual(code, 0, result)
+
 
 class DerivedTopologyPlanTests(unittest.TestCase):
     """`plan --model` prices the topology `discover` will derive.

@@ -129,7 +129,7 @@ from .launch_engine.kubernetes import (
     run_as,
     sidecar_user,
 )
-from .launch_engine.plan import API_KEY_ENV, conv_state_layers, gpu_transport
+from .launch_engine.plan import API_KEY_ENV, checkpoint_dtype, conv_state_layers, gpu_transport
 from .reuse import Read, host_fingerprint
 from .role_env import HELPER_DIRECTORY, helpers, read_environment, select_values, write_environment
 from .run_record import PASSED, key
@@ -1083,6 +1083,7 @@ def unschedulable(pod: Mapping[str, Any]) -> str | None:
 
 POD_PROBE = (
     inspect.getsource(conv_state_layers)
+    + inspect.getsource(checkpoint_dtype)
     + inspect.getsource(gpu_inventory)
     + inspect.getsource(driver_identity)
     + r"""
@@ -1142,9 +1143,7 @@ print(
             "requires_trust_remote_code": has_custom_code(model) or has_custom_code(tokenizer),
             "conv_state_layers": conv_state_layers(model),
             "multimodal": any(key in model for key in ("vision_config", "audio_config")),
-            "model_dtype": text_model.get(
-                "dtype", text_model.get("torch_dtype", model.get("torch_dtype"))
-            ),
+            "model_dtype": checkpoint_dtype(model),
             "max_model_len": text_model.get("max_position_embeddings", 16384),
             "packages": packages,
             "runtime": runtime,

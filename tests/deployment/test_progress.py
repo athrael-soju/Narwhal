@@ -8,6 +8,7 @@ import os
 import re
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -155,6 +156,41 @@ class ViewTests(unittest.TestCase):
         self.assertRegex(lines[11], r"^· 4 Qualify fabric$")
         self.assertEqual(len(lines), 15)
         self.assertNotIn("attempt", frame)
+
+    def test_a_gate_between_its_stages_waits_while_another_gate_runs(self):
+        # The stages of Discover and Install alternate: access, images, model, discover, roles.
+        replay = Replay()
+        replay.run(stage("access"))
+        images = stage("images")
+        replay.view.stage(images.name, ("node-1",))
+        replay.view.decided(Decision(key(images.name, "node-1"), True, ("no attempt yet",)))
+        replay.view.started(images.name, "node-1", 1)
+        lines = [line.rstrip() for line in replay.frame().splitlines()]
+        self.assertRegex(lines[1], r"^· 1 Discover +1 of 3 stages, waits for images +0:01$")
+        self.assertRegex(lines[2], r"^● 2 Install +0 of 2 stages +0:00$")
+        self.assertRegex(lines[3], r"^  ● images +node-1 +0:00$")
+        self.assertEqual(sum(line.startswith("● ") for line in lines), 1, lines)
+        replay.clock.at += 1
+        replay.view.passed(images.name, "node-1")
+        replay.run(stage("model"))
+        discover = stage("discover")
+        replay.view.stage(discover.name, ("",))
+        replay.view.decided(Decision(discover.name, True, ("no attempt yet",)))
+        replay.view.started(discover.name, "", 1)
+        lines = [line.rstrip() for line in replay.frame().splitlines()]
+        self.assertRegex(lines[1], r"^● 1 Discover +1 of 2 stages +0:01$")
+        self.assertRegex(lines[2], r"^  ✓ access +0:01$")
+        self.assertRegex(lines[3], r"^  ● discover +0:00$")
+        self.assertRegex(lines[4], r"^· 2 Install +1 of 2 stages, waits for discover +0:01$")
+        self.assertEqual(sum(line.startswith("● ") for line in lines), 1, lines)
+        # Between two stages of one gate, the gate stays in progress.
+        replay.clock.at += 1
+        replay.view.passed(discover.name, "")
+        replay.run(stage("roles"))
+        replay.run(stage("engine-inspect"))
+        lines = [line.rstrip() for line in replay.frame().splitlines()]
+        self.assertRegex(lines[2], r"^✓ 2 Install +ran 2 stages +0:02$")
+        self.assertRegex(lines[3], r"^● 3 Validate engines +1 of 7 stages +0:08$")
 
     def test_a_finished_run_leaves_seven_gate_lines_its_findings_and_where_the_fleet_answers(self):
         replay = Replay()
@@ -543,6 +579,41 @@ class ReporterTests(unittest.TestCase):
                 "node-1: stopped monitoring, the router, 8 sidecars and 7 engines; "
                 "found stopped: the engine; removed 2 exited containers",
                 "node-2: found stopped: the standby-router",
+            ],
+        )
+
+    def test_down_s_status_line_counts_stops_that_arrive_from_several_threads(self):
+        stopping = progress.Stopping(Console(file=io.StringIO()))
+        shown: list[str] = []
+        first_updating, second_done = threading.Event(), threading.Event()
+
+        class Status:
+            def update(self, text: object) -> None:
+                # The first line waits until the second stop has had the time to report.
+                if not first_updating.is_set():
+                    first_updating.set()
+                    second_done.wait(1)
+                shown.append(str(text))
+
+        stopping._status = Status()  # type: ignore[assignment]
+
+        def second() -> None:
+            stopping.stopped("engine-2", "node-2")
+            second_done.set()
+
+        first = threading.Thread(target=stopping.stopped, args=("engine-1", "node-1"))
+        first.start()
+        first_updating.wait(5)
+        late = threading.Thread(target=second)
+        late.start()
+        first.join(5)
+        late.join(5)
+        self.assertEqual(stopping.count, 2)
+        self.assertEqual(
+            shown,
+            [
+                "Stopping what the run started: 1 done, last engine-1 on node-1",
+                "Stopping what the run started: 2 done, last engine-2 on node-2",
             ],
         )
 
