@@ -1,7 +1,7 @@
 """A router process over simulated engine processes keeps serving when an engine process dies.
 
-The engine dies before it answers. Each request whose leg finds the dead engine retries once on the
-engines left. The breaker ejects the dead engine.
+The engine dies before it answers. The request whose leg finds the dead engine retries once on the
+engines left, and the refused connection holds the dead engine out of placement.
 """
 
 import json
@@ -15,7 +15,7 @@ from pathlib import Path
 import httpx
 
 from narwhal.serving.control_token import ROUTER_TOKEN_ENV
-from tests import CONTROL_HEADERS, CONTROL_TOKEN
+from tests import CONTROL_TOKEN
 from tests.serving import test_control_token_processes as harness
 
 # Consecutive connection failures that eject an engine, the router's default.
@@ -83,9 +83,11 @@ class EngineLossTests(unittest.TestCase):
             json={"model": "simulated", "prompt": f"request {n} " * 8, "max_tokens": 8},
         )
 
+    def journal(self):
+        return list(map(json.loads, (self.root / "journal.jsonl").read_text().splitlines()))
+
     def terminal_rows(self):
-        lines = (self.root / "journal.jsonl").read_text().splitlines()
-        return [row for row in map(json.loads, lines) if "terminal" in row and "rid" in row]
+        return [row for row in self.journal() if "terminal" in row and "rid" in row]
 
     def test_a_request_whose_engine_died_before_the_first_byte_retries_once_elsewhere(self):
         os.killpg(self.decode.pid, signal.SIGKILL)
@@ -97,18 +99,17 @@ class EngineLossTests(unittest.TestCase):
                 self.assertTrue(response.json()["choices"][0]["text"])
         rows = self.terminal_rows()
         self.assertEqual([row["terminal"] for row in rows], ["completed"] * (EJECT_AFTER + 1))
-        # Each request that met the dead engine retried once, on the engine left.
-        for row in rows[:EJECT_AFTER]:
-            [failure] = row["attempt_failures"]
-            self.assertEqual(
-                (failure["phase"], failure["decode_iid"], failure["retry_reason"]),
-                ("decode", "e1", "allowed"),
-            )
-            self.assertEqual(row["attempts"], 2)
-        # The breaker ejected the dead engine, so the next request never tried it.
-        self.assertEqual(rows[EJECT_AFTER]["attempt_failures"], [])
-        state = self.call("GET", "/narwhal/state", headers=CONTROL_HEADERS).json()
-        self.assertIn("e1", state["ejected"])
+        # The request that met the dead engine retried once, on the engine left.
+        [failure] = rows[0]["attempt_failures"]
+        self.assertEqual(
+            (failure["phase"], failure["decode_iid"], failure["retry_reason"]),
+            ("decode", "e1", "allowed"),
+        )
+        self.assertEqual(rows[0]["attempts"], 2)
+        # The refused connection held the dead engine out, so no later request tried it.
+        self.assertEqual([row["attempt_failures"] for row in rows[1:]], [[]] * EJECT_AFTER)
+        excluded = [row for row in self.journal() if row.get("action") == "process_excluded"]
+        self.assertEqual([row["iid"] for row in excluded], ["e1"])
 
 
 if __name__ == "__main__":
