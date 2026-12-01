@@ -1297,6 +1297,24 @@ def _derived_env(
     return priced, _priced(priced, "discover derives from the engine hosts")
 
 
+def _tcp_engines(env: Mapping[str, str], hosts: Sequence[Host]) -> list[str]:
+    """Return the engines whose KV goes over ucx_tcp, as the fleet or `discover` sets it.
+
+    Where neither sets it, engines that share one host take ucx_tcp, and engines on several hosts
+    take what their HCAs allow, which only the inspection tells.
+    """
+    engine_hosts = [host for host in hosts if any(r.startswith("engine-") for r in host.roles)]
+    found = []
+    for host in engine_hosts:
+        for role in host.roles:
+            if not role.startswith("engine-"):
+                continue
+            transport = discovery.value(env, int(role.split("-")[1]), "TRANSFER_TRANSPORT")
+            if transport == topology.TCP or (not transport and len(engine_hosts) == 1):
+                found.append(role)
+    return found
+
+
 @dataclasses.dataclass
 class _Checked:
     """What `plan` checks before any stage: each host's problems and the first-token estimate.
@@ -1360,11 +1378,14 @@ def _host_checks(
         for name, problem in stage_run.refused_images(env, hosts, release).items():
             problems[name] = [fleet_spec.terms(problem)]
         usable = True
+        # The ports outgoing connections take on each host, which no UCX listener can count on.
+        local: dict[str, frozenset[int]] = {}
         for host in hosts:
             asks = listen_ports.asked(env, host, ports[host.id], pulled[host.id], run_id, monitored)
             checked = listen_ports.inspect_host(
                 ssh, host, ports[host.id], own.get(host.id, {}), asks
             )
+            local[host.id] = checked.local
             problems.setdefault(host.id, []).extend(
                 fleet_spec.terms(problem) for problem in checked.problems
             )
@@ -1384,6 +1405,13 @@ def _host_checks(
                 problems.setdefault(name, []).append(problem)
             if inspected.fleet:
                 refused.append(fleet_spec.terms(inspected.fleet))
+        derived = inspected.derived if inspected is not None else None
+        values = topology.overlay(env, derived.values) if derived is not None else env
+        tcp = _tcp_engines(values, hosts)
+        for host in hosts:
+            found = listen_ports.ucx_problems(values, host, ports[host.id], local[host.id], tcp)
+            if found:
+                problems.setdefault(host.id, []).extend(map(fleet_spec.terms, found))
         if derives and config is not None:
             priced, basis = _derived_env(env, inspected)
         elif inspected is not None and inspected.unchecked:

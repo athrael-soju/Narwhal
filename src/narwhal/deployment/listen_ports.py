@@ -9,7 +9,8 @@ or the command or environment of a host-network container names it.
 
 The same round trip reads what a stage needs of the host, and the stage fails without it: the
 addresses the host holds and the names it resolves, each engine's checkpoint directory when no
-model source stages it, and each engine image the release does not pull.
+model source stages it, each engine image the release does not pull, and the local port range
+that each ucx_tcp engine's UCX TCP port range must keep clear of.
 """
 
 from __future__ import annotations
@@ -66,8 +67,9 @@ _OWNER = re.compile(r'"label": "([0-9a-f]{32})"')
 
 # One round trip: the Docker daemon's security options, the TCP listeners from `ss`, or from
 # /proc where the host has no `ss`, the control group of each process `ss` names, which holds
-# its container's ID, the running containers, and the addresses the host holds, from `ip` or
-# `hostname -I`. Each comes back as a file. `script` adds what a host is asked
+# its container's ID, the running containers, the addresses the host holds, from `ip` or
+# `hostname -I`, and the local port range outgoing connections take their source ports from,
+# with the ports reserved from it. Each comes back as a file. `script` adds what a host is asked
 # besides, before the files are printed.
 _READ = r"""set -u
 d=$(mktemp -d) || exit 4
@@ -92,6 +94,8 @@ if command -v ip > /dev/null 2>&1; then
 else
   hostname -I > "$d/addresses" 2> /dev/null
 fi
+cat /proc/sys/net/ipv4/ip_local_port_range > "$d/ephemeral" 2> /dev/null
+cat /proc/sys/net/ipv4/ip_local_reserved_ports > "$d/reserved" 2> /dev/null
 """
 _PRINT = r"""for f in "$d"/*; do
   printf 'narwhal-file %s %s\n' "${f##*/}" "$(base64 -w 0 < "$f")"
@@ -672,11 +676,92 @@ def _roles(roles: Sequence[str]) -> str:
 class Checked:
     """What `plan` found on one host: its problems, and whether its Docker daemon answered.
 
-    No step in the host image can run there without the daemon.
+    No step in the host image can run there without the daemon. `local` holds the ports outgoing
+    connections take their source ports from, which is empty where the host did not say.
     """
 
     problems: list[str]
     docker: bool
+    local: frozenset[int] = frozenset()
+
+
+def local_ports(span: str, reserved: str) -> frozenset[int]:
+    """Return the ports of `ip_local_port_range` less those of `ip_local_reserved_ports`.
+
+    The result is empty for a range that is not two port numbers.
+    """
+    bounds = span.split()
+    if len(bounds) != 2 or not all(bound.isdecimal() for bound in bounds):
+        return frozenset()
+    kept = set(range(int(bounds[0]), int(bounds[1]) + 1))
+    for part in reserved.strip().split(","):
+        low, _, high = part.strip().partition("-")
+        if low.isdecimal() and (high or low).isdecimal():
+            kept -= set(range(int(low), int(high or low) + 1))
+    return frozenset(kept)
+
+
+def _span(ports: Sequence[int]) -> str:
+    """Return sorted ports as runs, such as `20000-20049, 20060`."""
+    runs: list[list[int]] = []
+    for port in sorted(ports):
+        if runs and port == runs[-1][-1] + 1:
+            runs[-1].append(port)
+        else:
+            runs.append([port])
+    return ", ".join(f"{run[0]}-{run[-1]}" if len(run) > 1 else str(run[0]) for run in runs)
+
+
+def ucx_problems(
+    env: Mapping[str, str],
+    host: Host,
+    ports: Sequence[Port],
+    local: frozenset[int],
+    tcp: Sequence[str],
+) -> list[str]:
+    """Return what keeps the UCX TCP listeners of the engines `tcp` names on `host` from a port.
+
+    Each listener takes a port of its engine's range at the engine's address. A port that
+    another of the fleet's processes on the host listens on, another engine's range, or a port
+    that outgoing connections take as their source port can hold it. `local` holds those.
+    """
+    problems: list[str] = []
+    spans: list[tuple[str, str, range]] = []
+    for role in host.roles:
+        if role not in tcp:
+            continue
+        n = int(role.split("-")[1])
+        name = f"NARWHAL_NODE_{n}_UCX_TCP_PORT_RANGE"
+        text = value(env, n, "UCX_TCP_PORT_RANGE", default_ports(n)["UCX_TCP_PORT_RANGE"])
+        low, _, high = text.partition("-")
+        if not (low.isdecimal() and high.isdecimal()):
+            # `deploy.inputs` refuses a range that is not LOW-HIGH.
+            continue
+        span = range(int(low), int(high) + 1)
+        address = value(env, n, "IP") or "*"
+        problems.extend(
+            f"port {port.number}, where {port.what} will listen, lies in {role}'s UCX TCP port "
+            f"range {text}, where its UCX listeners take ports; set {name} to a range without "
+            f"it, or give {port.what} {port.move}"
+            for port in ports
+            if port.number in span and _overlaps(port.address, address)
+        )
+        for other, other_text, other_span in spans:
+            if span.start < other_span.stop and other_span.start < span.stop:
+                problems.append(
+                    f"{role}'s UCX TCP port range {text} overlaps {other}'s, {other_text}; set "
+                    f"{name} to a range of its own on this host"
+                )
+        spans.append((role, text, span))
+        shared = sorted(local.intersection(span))
+        if shared:
+            problems.append(
+                f"{role}'s UCX TCP port range {text} shares {_span(shared)} with the host's "
+                "net.ipv4.ip_local_port_range, from which outgoing connections take their "
+                f"source ports and hold them in TIME-WAIT; set {name} to a range outside it, or "
+                "reserve the range with net.ipv4.ip_local_reserved_ports"
+            )
+    return problems
 
 
 def inspect_host(
@@ -766,7 +851,7 @@ def inspect_host(
                 "and the release does not pull it; pull or load it there, or set "
                 "NARWHAL_ENGINE_IMAGE to an image the host holds"
             )
-    return Checked(problems, docker)
+    return Checked(problems, docker, local_ports(text("ephemeral"), text("reserved")))
 
 
 def recorded_in(directory: Path) -> dict[str, dict[str, set[str]]]:

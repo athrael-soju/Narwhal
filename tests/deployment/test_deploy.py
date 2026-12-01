@@ -1302,6 +1302,26 @@ class DeployTests(unittest.TestCase):
         )
         self.assertFalse(self.run.exists())
 
+    def test_plan_names_a_ucx_tcp_range_outgoing_connections_take_ports_from(self):
+        self.fleet.host_files["node-2"] = {"ephemeral": b"20000\t60999\n", "reserved": b"\n"}
+        # Engines on two hosts take ucx_rdma where every host has an HCA: no TCP listener.
+        self.assertEqual(self.deploy("plan")[0], 0)
+        os.environ["NARWHAL_TRANSFER_TRANSPORT"] = "ucx_tcp"
+        code, result = self.deploy("plan")
+        self.assertEqual((code, result["status"]), (1, "failed_gate"), result)
+        self.assertEqual(
+            [error["message"] for error in result["errors"]],
+            [
+                "node-2: engine-2's UCX TCP port range 20000-20099 shares 20000-20099 with the "
+                "host's net.ipv4.ip_local_port_range, from which outgoing connections take their "
+                "source ports and hold them in TIME-WAIT; set "
+                "spec.engines.nodes[1].ports.ucxTcpPortRange to a range outside it, or reserve "
+                "the range with net.ipv4.ip_local_reserved_ports"
+            ],
+        )
+        self.fleet.host_files["node-2"]["reserved"] = b"20000-20099\n"
+        self.assertEqual(self.deploy("plan")[0], 0)
+
     def test_plan_names_an_address_a_host_does_not_hold(self):
         # A router at an address of another host fails in `plan`, before router-start, profiling and
         # calibration.
@@ -2653,6 +2673,7 @@ SECOND_ENGINE_PORTS = {
     "NARWHAL_NODE_2_ENGINE_PORT": "8002",
     "NARWHAL_NODE_2_ATTEST_PORT": "9002",
     "NARWHAL_NODE_2_KV_SIDE_CHANNEL_PORT": "5602",
+    "NARWHAL_NODE_2_UCX_TCP_PORT_RANGE": "20100-20199",
 }
 
 
