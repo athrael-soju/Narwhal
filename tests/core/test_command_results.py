@@ -218,6 +218,43 @@ class CommandResultTests(unittest.TestCase):
             self.assertNotIn(value, rendered)
         self.assertIn("REDACTED", rendered)
 
+    def test_results_redact_every_credential_form_a_diagnostic_bundle_redacts(self):
+        environment = {
+            "SITE_PASSWD": "passwd-value",
+            "SITE_AUTHORIZATION": "authorization-value",
+            "ENGINE_SECRET_FILE": "referenced-value",
+        }
+
+        def operation(argv):
+            results.set_data(
+                {
+                    "engineKey": "field-value",
+                    "secret_env": "ENGINE_SECRET_FILE",
+                    "argv": ["serve", "--api-key", "argument-value"],
+                    "header": "Authorization: Basic basic-value",
+                    "url": "https://example.org/x?credential=query-value",
+                    "line": "NARWHAL_ENGINE_API_KEY='assigned-value' started",
+                }
+            )
+            return 0
+
+        with patch.dict(os.environ, environment):
+            document, _ = call(lambda argv: results.invoke("test", argv, operation), [])
+        rendered = json.dumps(document)
+        for value in (
+            "passwd-value",
+            "authorization-value",
+            "referenced-value",
+            "field-value",
+            "argument-value",
+            "basic-value",
+            "query-value",
+            "assigned-value",
+        ):
+            self.assertNotIn(value, rendered)
+        self.assertEqual(document["data"]["secret_env"], "ENGINE_SECRET_FILE")
+        self.assertEqual(document["data"]["argv"][:2], ["serve", "--api-key"])
+
     def test_redaction_preserves_wire_identifiers_and_nested_contracts(self):
         from narwhal.contracts import EFFECTIVE_CONFIG, versioned
 

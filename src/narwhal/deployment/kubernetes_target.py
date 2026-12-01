@@ -48,7 +48,7 @@ from narwhal.runtime.kubernetes_api import (
 )
 from narwhal.runtime.lease import holder_router
 
-from ..command_results import redact_secrets
+from ..redaction import redact_secrets
 from ..serving.control_token import BASE64URL_CHARACTERS, GENERATE, HEX_DIGITS, ROUTER_TOKEN_ENV
 from . import (
     cache_groups,
@@ -914,7 +914,6 @@ TOOL_ERROR = re.compile(
     re.IGNORECASE,
 )
 PROTOCOL = re.compile(r"narwhal(?:-[a-z]+)* .*|narwhal(?:-[a-z]+)*")
-ASSIGNED_SECRET = re.compile(r"(?i)\b(\w*(?:KEY|TOKEN|PASSWORD|SECRET|CREDENTIAL)\w*=)\S+")
 TOOL_LINE_CHARS = 300
 
 
@@ -948,7 +947,7 @@ def _tool_line(line: str) -> str:
     The line is printable, has credentials redacted and is at most `TOOL_LINE_CHARS` long.
     """
     text = "".join(ch if ch.isprintable() else "?" for ch in line)
-    text = ASSIGNED_SECRET.sub(r"\1[REDACTED]", redact_secrets(text))
+    text = redact_secrets(text)
     if len(text) > TOOL_LINE_CHARS:
         text = text[: TOOL_LINE_CHARS - 3] + "..."
     return text

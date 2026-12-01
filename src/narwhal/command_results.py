@@ -10,7 +10,7 @@ import re
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager, nullcontext, redirect_stderr, redirect_stdout
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -20,6 +20,7 @@ from typing import Any, TextIO
 import httpx
 
 from .contracts import COMMAND_RESULT, CONTRACTS, versioned
+from .redaction import Redactor
 
 EXIT_CODES = {
     "success": 0,
@@ -180,47 +181,6 @@ def _child_stdout(diagnostics: _RedactedStream) -> Iterator[None]:
             diagnostics.flush()
 
 
-def redact_secrets(text: str, extra: Iterable[str] = ()) -> str:
-    """Return `text` with every credential this process holds, and each value of `extra`, redacted.
-
-    Each is replaced by `[REDACTED]`.
-    """
-    return _redactor(extra)(text)
-
-
-def _redactor(extra: Iterable[str] = ()) -> Callable[[str], str]:
-    secrets = sorted(
-        {
-            value
-            for name, value in os.environ.items()
-            if value and re.search(r"KEY|TOKEN|PASSWORD|SECRET|CREDENTIAL", name, re.I)
-        }
-        | {value for value in extra if value},
-        key=len,
-        reverse=True,
-    )
-
-    def redact(value: str) -> str:
-        configured = _active.get()
-        private = set(secrets) | (configured.secrets if configured is not None else set())
-        for secret in sorted(private, key=len, reverse=True):
-            if len(secret) < 4:
-                value = re.sub(
-                    r"(?<![\w-])" + re.escape(secret) + r"(?![\w-])", "[REDACTED]", value
-                )
-            else:
-                value = value.replace(secret, "[REDACTED]")
-        value = re.sub(r"(?i)(https?://)[^/@\s]+@", r"\1[REDACTED]@", value)
-        value = re.sub(r"(?i)(bearer\s+)[^\s\"']+", r"\1[REDACTED]", value)
-        return re.sub(
-            r"(?i)([?&](?:api[_-]?key|token|password|secret)=)[^&\s\"']+",
-            r"\1[REDACTED]",
-            value,
-        )
-
-    return redact
-
-
 def output_arguments(argv: list[str]) -> tuple[list[str], bool]:
     """Strip `--format` from `argv`. Return the rest and whether JSON was requested."""
     stripped: list[str] = []
@@ -277,7 +237,11 @@ def invoke(
     result = _Result(command, operation)
     token = _active.set(result)
     stdout = sys.stdout
-    redact = _redactor()
+    redactor = Redactor()
+
+    def redact(value: str) -> str:
+        return redactor.text(value, result.secrets)
+
     diagnostics = _RedactedStream(sys.stderr, redact)
     try:
         children = _child_stdout(diagnostics) if capture_child_stdout else nullcontext()
@@ -350,20 +314,20 @@ def invoke(
 
         schemas = {contract.schema for contract in CONTRACTS.values()}
 
-        def clean(value: Any, key: str = "") -> Any:
-            if isinstance(value, str):
-                if key == "schema" and value in schemas:
-                    return value
-                if key.endswith(("sha256", "digest", "fingerprint")) and re.fullmatch(
-                    r"(?:sha256:)?[0-9a-fA-F]{40,128}", value
-                ):
-                    return value
-                return redact(value)
-            if isinstance(value, dict):
-                return {name: clean(item, name) for name, item in value.items()}
-            if isinstance(value, (tuple, list)):
-                return [clean(item) for item in value]
-            return value
+        def identifier(key: str, value: str) -> bool:
+            if key == "schema" and value in schemas:
+                return True
+            return key.endswith(("sha256", "digest", "fingerprint")) and bool(
+                re.fullmatch(r"(?:sha256:)?[0-9a-fA-F]{40,128}", value)
+            )
+
+        redactor.secrets |= result.secrets
+        redactor.references(result.data)
+        for row in result.errors:
+            redactor.references(row.get("context"))
+
+        def clean(value: Any) -> Any:
+            return redactor.value(value, identifier)
 
         payload["data"] = clean(result.data)
         payload["artifacts"] = [{**row, "path": redact(row["path"])} for row in artifacts]

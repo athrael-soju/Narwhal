@@ -14,9 +14,9 @@ from urllib.request import urlopen
 
 import httpx
 
-from narwhal.command_results import redact_secrets
 from narwhal.engines.attestation import EngineIdentity, fetch_engine_identity
 from narwhal.engines.host_process import process_clock
+from narwhal.redaction import redact_secrets
 from narwhal.runtime.listeners import check_http_bind
 
 from . import stages

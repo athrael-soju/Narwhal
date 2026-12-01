@@ -73,12 +73,15 @@ Text mode uses the [text-mode exit codes](CLI-Reference.md#text-mode-exit-codes)
 
 ## Redaction
 
-JSON results and diagnostics redact:
+JSON results and diagnostics redact the same credentials as a [diagnostic bundle](Diagnostic-Bundles.md#content-policy):
 
-- credential environment values
+- the values of environment variables whose names hold `KEY`, `TOKEN`, `PASSWORD`, `PASSWD`, `SECRET`, `CREDENTIAL` or `AUTHORIZATION`
+- credential fields in snake case or camel case, such as `engine_key` and `engineKey`, and the values that `*_env` fields name
+- the argument after a credential option, such as `--api-key`
 - HTTP URL credentials
-- bearer values
+- bearer and basic authorization values
 - credential query parameters
+- credential assignments, such as `NARWHAL_ENGINE_API_KEY=<value>`
 
 ## Validating a result
 

@@ -9,7 +9,7 @@ import time
 import uuid
 from pathlib import Path
 
-from ...command_results import redact_secrets
+from ...redaction import redact_secrets
 from .. import stages
 from .plan import container_options, credentials, read_env
 from .runtime import write_private
