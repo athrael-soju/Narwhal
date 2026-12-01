@@ -14,8 +14,8 @@ CONFIG = "haproxy.cfg"
 # The container's configuration path in the official HAProxy image.
 CONTAINER_CONFIG = "/usr/local/etc/haproxy/haproxy.cfg"
 # The file that lists SERVING_ROUTES. The chart links it as files/serving-routes.json and
-# renders the Gateway API HTTPRoute's matches from it, so HAProxy and a Gateway forward the
-# same routes.
+# renders the Gateway API HTTPRoute's matches from it, without the routes marked
+# "gateway": false. HAProxy forwards those for monitoring, and the Gateway answers them 404.
 ROUTES = "serving-routes.json"
 
 
