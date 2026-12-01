@@ -1499,12 +1499,11 @@ def fact_of(name: str) -> str | None:
 def settings_env(fleet: Mapping[str, Any], settings: Mapping[str, Any]) -> dict[str, str]:
     """Return the variables `inputs()` reads, from a NarwhalFleet and the controller's settings.
 
-    The narwhal chart writes the settings to controller.json: the state claim, the engines'
-    ServiceAccount, the sidecars' and the controller's user and group, the controller's own image
-    and the cluster admin's model volume allow-lists. The routers, sidecars and most Jobs run that
-    image. The fabric and discovery Jobs run the fleet's images and write only their own
-    directories of the state volume. The chart's images stand in for the fleet's own when it
-    leaves them out, and a `spec.release` supplies them instead.
+    The chart writes the settings to controller.json: the state claim, the engines' ServiceAccount,
+    the sidecars' and the controller's user and group, the controller's image and the cluster
+    admin's model volume allow-lists. The routers, sidecars and most Jobs run that image. The fabric
+    and discovery Jobs run the fleet's images and write only their own state volume directories. The
+    chart's images fill in the images the fleet leaves out, unless `spec.release` supplies them.
     """
     policy = VolumePolicy.from_values(settings)
     picker = settings.get("pickerLeaseSafetyMargin")

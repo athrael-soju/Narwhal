@@ -835,15 +835,9 @@ class SSH:
 
         The host stops the script at the limit with coreutils `timeout`, and the workstation kills
         `ssh` when the host has not answered `HOST_GRACE_S` later. A failure quotes the last error
-        line that starts with `HOST_CAUSE` or with `reason`.
-
-        A connection that fails before the host reports the command's start ran nothing there, so it
-        is tried again after each of `CONNECT_RETRY_S`, unless a retry could not change the failure.
-        A connection lost after the report fails the command.
-
-        `feed`, in place of `payload`, writes the script's standard input from a thread, for input
-        too large to hold, such as a tree of files. The script may stop reading early. An error of
-        `feed` fails the command only when the script succeeded.
+        line that starts with `HOST_CAUSE` or with `reason`. A connection that fails before the host
+        reports the command's start is tried again after each of `CONNECT_RETRY_S`. `feed`, in place
+        of `payload`, writes the script's input from a thread. An error of `feed` fails the command.
         """
         limit = stage_limit(self.env, stage)
         log_path = self.log(host)
@@ -879,7 +873,8 @@ class SSH:
                         if output:
                             log.write(output.decode(errors="replace"))
                     lines = attempt.stderr.decode(errors="replace").splitlines()
-                    # The command ran nothing on the host: the connection failed first.
+                    # The command ran nothing on the host: the connection failed first. A retry
+                    # that could not change the failure, a REFUSALS line, ends the loop below.
                     unstarted = (
                         attempt.returncode == SSH_FAILED
                         and not attempt.started
@@ -924,6 +919,8 @@ class SSH:
                 causes.append(f"the SSH connection failed before the command started{times}{last}")
             cause = f": {causes[-1]}" if causes else ""
             raise RemoteError(host.id, stage, operation, log_path, cause)
+        # The script may stop reading early, so a BrokenPipeError of `feed` is no failure.
+        # `feed` takes the place of `payload` for input too large to hold, such as a tree of files.
         failures = [error for error in attempt.fed if not isinstance(error, BrokenPipeError)]
         if failures:
             raise RemoteError(host.id, stage, operation, log_path, f": {failures[0]}")

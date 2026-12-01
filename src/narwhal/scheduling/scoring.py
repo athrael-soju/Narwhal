@@ -273,10 +273,9 @@ class SplitScorer:
 
         Decode legs waiting for a seat, waiting decode requests and requests in prefill with no
         decode leg placed take the pool's slots in handoff order. A request past its TTFT deadline
-        at handoff adds nothing. The requests admission refused for their slot wait follow with
-        their whole TTFT budget: those of the `refused_s` interval with the most refusals within the
-        last `refused_span_s` seconds. The measured handoff delay, scaled to each count, floors the
-        TTFT target.
+        at handoff adds nothing. Requests refused for slot wait follow with their whole TTFT budget:
+        those of the `refused_s` interval with the most refusals in the last `refused_span_s`
+        seconds. The measured handoff delay, scaled to each count, floors the TTFT target.
         """
         current = len(self.monitor.pool(Role.DECODE))
         handoff = self.scheduler.handoff_s() * current / self.scheduler.slo.ttft_s
