@@ -354,7 +354,7 @@ def verify(data: bytes, bundle: bytes, version: str) -> None:
         )
 
 
-def _bundle(path: Path | None, version: str, fetcher: Callable[[str], bytes]) -> bytes:
+def read_bundle(path: Path | None, version: str, fetcher: Callable[[str], bytes]) -> bytes:
     """Return the bundle beside the manifest file `path`, or release `version`'s."""
     if path is None:
         return fetcher(version)
@@ -419,7 +419,7 @@ def resolve(
             f"the release manifest is for {found.version}, not spec.release.version {wanted}"
         )
     if signed:
-        verify(data, _bundle(path, wanted, bundle_fetcher), wanted)
+        verify(data, read_bundle(path, wanted, bundle_fetcher), wanted)
     return found
 
 

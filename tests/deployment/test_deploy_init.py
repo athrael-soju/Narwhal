@@ -28,7 +28,7 @@ from narwhal.deployment.deploy_init import Model
 from narwhal.deployment.hosts import Host, RemoteError
 from narwhal.dev import cli
 from narwhal.serving.control_token import token_problem
-from tests.deployment import deploy_hosts, fleet_files, test_deploy
+from tests.deployment import deploy_hosts, fleet_files, test_deploy, test_release_manifest
 from tests.deployment.kubernetes_cluster import GPU, RDMA
 from tests.deployment.test_release_manifest import document as test_manifest
 
@@ -38,6 +38,10 @@ VERSION = "1.2.3"
 ENGINE = "ghcr.io/example/engine@sha256:" + "3" * 64
 TREE = "f" * 64
 HOME = "/home/deploy"
+
+
+# The real manifest read, which the init tests replace with the deployment tests' manifest.
+RESOLVE_RELEASE = deploy_init.resolve_release
 
 
 def release() -> deploy_init.Release:
@@ -700,6 +704,105 @@ class SshInitTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("none of --hosts has a GPU for an engine: node-1 show no GPU device", err)
 
+    def signed_manifest(self, status: int) -> Path:
+        """Write this Narwhal's manifest beside its bundle, and put a cosign exiting `status` first.
+
+        Init then reads the manifest for real. Return the manifest file.
+        """
+        manifest = self.root / "release" / release_manifest.FILE_NAME
+        manifest.parent.mkdir()
+        document = test_manifest(VERSION)
+        document["engines"] = {name: test_release_manifest.entry(ENGINE) for name in ("vllm",)}
+        manifest.write_bytes(test_release_manifest.encode(document))
+        manifest.with_name(release_manifest.BUNDLE_NAME).write_text("{}")
+        cosign = test_release_manifest.fake_cosign(
+            self.root / "bin", status, "Error: none of the expected identities matched\n"
+        )
+        for patcher in (
+            patch.dict(os.environ, {"PATH": str(cosign)}),
+            patch.object(deploy_init, "resolve_release", RESOLVE_RELEASE),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        return manifest
+
+    def test_init_and_a_first_run_refuse_a_refused_signature_before_any_host(self):
+        manifest = self.signed_manifest(1)
+        self.observations = {"deploy@h1": host("10.0.0.1", "192.0.2.10", model=self.config)}
+        self.probed = None
+        out = self.root / "narwhal-fleet.yaml"
+        given = ["--hosts", "deploy@h1", "--model", "/models/checkpoint"]
+        code, _, err = self.init(*given, "--out", str(out), "--release-manifest", str(manifest))
+        self.assertEqual(code, 2, err)
+        self.assertIn("cosign refused the release manifest's signature: Error: none of", err)
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            code = fleet_files.main(
+                [
+                    "deploy", "run", *given, "--known-hosts", self.known, "--fleet", str(out),
+                    "--run", str(self.run), "--release-manifest", str(manifest),
+                ]
+            )  # fmt: skip
+        self.assertEqual(code, 2, stderr.getvalue())
+        self.assertIn("cosign refused the release manifest's signature", stderr.getvalue())
+        self.assertEqual(len(test_release_manifest.cosign_calls(self.root / "bin")), 2)
+        self.assertIsNone(self.probed)
+        self.assertEqual(sum(self.fleet.calls.values()), 0)
+        self.assertFalse(out.exists())
+        self.assertFalse(self.run.exists())
+
+    def test_a_first_run_checks_the_signature_once_in_init(self):
+        manifest = self.signed_manifest(0)
+        self.observations = {"deploy@h1": host("10.0.0.1", "192.0.2.10", model=self.config)}
+        signed: list[bool] = []
+
+        def resolve(document: dict, **options: Any) -> release_manifest.Manifest:
+            signed.append(options["signed"])
+            return self.fleet.release
+
+        out = self.root / "narwhal-fleet.yaml"
+        stdout = io.StringIO()
+        with (
+            patch.object(release_manifest, "resolve", resolve),
+            contextlib.redirect_stdout(stdout),
+            contextlib.redirect_stderr(stdout),
+        ):
+            fleet_files.main(
+                [
+                    "deploy", "run", "--hosts", "deploy@h1", "--model", "/models/checkpoint",
+                    "--known-hosts", self.known, "--fleet", str(out), "--run", str(self.run),
+                    "--release-manifest", str(manifest), "--until", "access",
+                ]
+            )  # fmt: skip
+        self.assertTrue(out.exists(), stdout.getvalue())
+        self.assertEqual(len(test_release_manifest.cosign_calls(self.root / "bin")), 1)
+        self.assertEqual(signed, [False])
+
+    def test_init_skips_the_check_with_a_note_and_names_the_plan_that_skips_it(self):
+        manifest = self.signed_manifest(1)
+        observed = {"deploy@h1": host("10.0.0.1", "192.0.2.10", model=self.config)}
+        out, _, stdout = self.layout(
+            observed, "--release-manifest", str(manifest), "--skip-signature-check"
+        )
+        note = (
+            f"Note: --skip-signature-check: the release manifest {manifest} deploys without a "
+            "check of its signature, as a manifest built locally"
+        )
+        self.assertEqual(stdout.count(note), 1, stdout)
+        self.assertIn(
+            f"narwhal deploy plan --fleet {out} --release-manifest {manifest} "
+            "--skip-signature-check",
+            stdout,
+        )
+        self.assertEqual(test_release_manifest.cosign_calls(self.root / "bin"), [])
+        out.unlink()
+        (self.root / "fleet-secrets.yaml").unlink()
+        code, _, err = self.init(
+            "--hosts", "deploy@h1", "--model", "/models/checkpoint", "--skip-signature-check"
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("--skip-signature-check needs --release-manifest FILE", err)
+
     def test_a_router_pair_on_fewer_than_three_hosts_is_refused_before_any_host(self):
         self.observations = {"deploy@h1": host("10.0.0.1", "192.0.2.10", model=self.config)}
         self.probed = None
@@ -1062,6 +1165,10 @@ class NextPlanTests(unittest.TestCase):
         self.assertEqual(
             deploy_init.next_plan(Path("narwhal-fleet.yaml"), Path("rel/manifest.json")),
             "narwhal deploy plan --release-manifest rel/manifest.json",
+        )
+        self.assertEqual(
+            deploy_init.next_plan(Path("narwhal-fleet.yaml"), Path("m.json"), unsigned=True),
+            "narwhal deploy plan --release-manifest m.json --skip-signature-check",
         )
 
 

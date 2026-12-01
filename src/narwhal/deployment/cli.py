@@ -584,7 +584,14 @@ def _init_options(action: argparse.ArgumentParser) -> None:
         type=Path,
         metavar="FILE",
         help="with --target ssh, read the release manifest from FILE. FILE is a "
-        f"{release_manifest.FILE_NAME} copied for an air-gapped or pre-release deploy",
+        f"{release_manifest.FILE_NAME} copied for an air-gapped or pre-release deploy. cosign "
+        "checks its signature with the bundle FILE.sigstore.json beside it",
+    )
+    action.add_argument(
+        "--skip-signature-check",
+        action="store_true",
+        help="with --target ssh, write the fleet from the --release-manifest FILE without "
+        "checking its signature, for a manifest a maintainer built locally. init prints a note",
     )
     action.add_argument(
         "--name",
@@ -741,9 +748,13 @@ def _write_fleet(
             "--model: name the checkpoint directory every engine host holds, or the hf:// or "
             "s3:// source to fetch"
         )
+    if args.skip_signature_check and args.release_manifest is None:
+        refused.append(_NEEDS_FILE)
     if refused:
         _invalid(refused)
         return None
+    if args.skip_signature_check:
+        print(f"Note: {_unsigned(args)}")
     with progress.working(console, "Reading the hosts") as step:
         written = deploy_init.ssh_init(
             out,
@@ -760,6 +771,7 @@ def _write_fleet(
             name=args.name,
             router_pair=args.router_pair,
             gpus_per_engine=args.gpus_per_engine,
+            signed=not args.skip_signature_check,
             step=step,
         )
     results.add_artifact("fleet", written.out)
@@ -976,6 +988,12 @@ def _check_trial(args: argparse.Namespace) -> None:
         )
 
 
+_NEEDS_FILE = (
+    "--skip-signature-check needs --release-manifest FILE: only a manifest built locally has no "
+    "release signature, and the GitHub release's manifest has one"
+)
+
+
 def _check_signature(args: argparse.Namespace) -> None:
     """Refuse `--skip-signature-check` off SSH hosts or without `--release-manifest`."""
     if not args.skip_signature_check:
@@ -986,10 +1004,7 @@ def _check_signature(args: argparse.Namespace) -> None:
             "manifest signature on the other targets"
         )
     if args.release_manifest is None:
-        raise ValueError(
-            "--skip-signature-check needs --release-manifest FILE: only a manifest built "
-            "locally has no release signature, and the GitHub release's manifest has one"
-        )
+        raise ValueError(_NEEDS_FILE)
 
 
 def _deployment(args: argparse.Namespace, env: dict[str, str], *, dry: bool = False) -> Any:
@@ -2128,6 +2143,7 @@ def _local_init(args: argparse.Namespace, directory: Path) -> int:
             "transport",
             "release",
             "release_manifest",
+            "skip_signature_check",
             "model_token_env",
             "router_pair",
         )
@@ -3014,6 +3030,8 @@ def _environment(args: argparse.Namespace, environ: Mapping[str, str]) -> dict[s
         try:
             planned = args.action in ("plan", "run")
             skipped = bool(getattr(args, "skip_signature_check", False))
+            # A first run checked the manifest in init, and the pin holds those bytes.
+            written = bool(getattr(args, "fleet_written", None))
             loaded = fleet_spec.load(
                 args.fleet,
                 target=target,
@@ -3021,12 +3039,12 @@ def _environment(args: argparse.Namespace, environ: Mapping[str, str]) -> dict[s
                 manifest=planned,
                 release=getattr(args, "release", None),
                 release_file=getattr(args, "release_manifest", None),
-                signed=planned and target == "ssh" and not skipped,
+                signed=planned and target == "ssh" and not skipped and not written,
             )
             args.fleet_document = loaded.document
             args.release_loaded = loaded.release
             env.update(loaded.env)
-            if skipped:
+            if skipped and not written:
                 print(f"Note: {_unsigned(args)}")
         except fleet_spec.EnvFileRefused as error:
             _invalid(error.problems)

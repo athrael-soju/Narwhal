@@ -229,11 +229,14 @@ def resolve_release(
     path: Path | None,
     *,
     fetcher: Callable[[str], bytes] = release_manifest.fetch,
+    signed: bool = False,
+    bundle_fetcher: Callable[[str], bytes] = release_manifest.fetch_bundle,
 ) -> Release:
     """Return the manifest of release `version`, from its GitHub release or from `path`.
 
     `version` is the installed Narwhal's by default. The function refuses any other release, because
-    the workstation and the hosts run one release.
+    the workstation and the hosts run one release. With `signed`, `release_manifest.verify` checks
+    the bytes with the bundle beside `path`, or the release's bundle.
     """
     installed = narwhal.__version__
     if path is not None:
@@ -249,6 +252,9 @@ def resolve_release(
             f"install Narwhal {manifest.version} on this workstation, or deploy release "
             f"{installed}"
         )
+    if signed:
+        bundle = release_manifest.read_bundle(path, manifest.version, bundle_fetcher)
+        release_manifest.verify(data, bundle, manifest.version)
     return Release(manifest, release_manifest.sha256(data), source)
 
 
@@ -1081,17 +1087,19 @@ def fleet_text(tree: _Tree, namespace: str, header: Sequence[str]) -> str:
 # The secrets.
 
 
-def next_plan(out: Path, release_file: Path | None = None) -> str:
+def next_plan(out: Path, release_file: Path | None = None, unsigned: bool = False) -> str:
     """Return the plan command that checks the file init wrote.
 
     `plan` alone reads the default fleet file, and a release that is not on GitHub needs its
-    manifest again.
+    manifest again, with `--skip-signature-check` when init skipped the check (`unsigned`).
     """
     command = "narwhal deploy plan"
     if out != Path(FLEET_FILE):
         command += f" --fleet {shlex.quote(str(out))}"
     if release_file is not None:
         command += f" --release-manifest {shlex.quote(str(release_file))}"
+        if unsigned:
+            command += " --skip-signature-check"
     return command
 
 
@@ -1142,12 +1150,14 @@ def ssh_init(
     router_pair: bool = False,
     gpus_per_engine: int | None = None,
     fetcher: Callable[[str], bytes] = release_manifest.fetch,
+    signed: bool = False,
     step: Callable[[str], None] = lambda _: None,
 ) -> Written:
     """Derive a fleet from the SSH hosts and write it at `out`, with the secrets file beside it.
 
-    The fleet holds `spec.ssh` and every value plan needs. Both files have mode 0600. `step` hears
-    what is under way, for a terminal that shows it.
+    The fleet holds `spec.ssh` and every value plan needs. Both files have mode 0600. With
+    `signed`, the manifest's signature is checked before any host is reached. `step` hears what is
+    under way, for a terminal that shows it.
     """
     secrets_file = secrets_path(out)
     _check_out(out, secrets_file)
@@ -1170,7 +1180,7 @@ def ssh_init(
         if not token:
             raise ValueError(f"--model-token-env {model_token_env} is unset or empty")
     step("Reading the release manifest")
-    resolved = resolve_release(release, release_file, fetcher=fetcher)
+    resolved = resolve_release(release, release_file, fetcher=fetcher, signed=signed)
     logs = Path("runs") / f"init-{uuid.uuid4().hex}"
     derived = derive_ssh(
         hosts,
@@ -1197,7 +1207,7 @@ def ssh_init(
             "The engines run without an API key; give --engine-key to generate one in the "
             "secrets file"
         )
-    plan = next_plan(out, release_file)
+    plan = next_plan(out, release_file, unsigned=release_file is not None and not signed)
     header = [
         "narwhal deploy init wrote this NarwhalFleet from the SSH hosts, inspected from the",
         f"release's host image. Check it with {plan}.",

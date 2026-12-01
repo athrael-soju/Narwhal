@@ -23,16 +23,16 @@ Compare each fingerprint with one from a source you trust, such as the provider 
 
 ## Verifying the release manifest
 
-`init` downloads the release manifest over HTTPS and pins its SHA-256 in `spec.release`. `plan` and `run` check the manifest's signature on the workstation before the first stage. They run `cosign verify-blob` on the pinned bytes with the manifest's keyless bundle, `narwhal-release-manifest.json.sigstore.json`, and accept only a certificate that names Narwhal's release workflow running on `main`, issued by GitHub Actions. A first `run` that writes the fleet file pulls the host image as `init` does before this check. Install [cosign v3](https://docs.sigstore.dev/cosign/system_config/installation/) on the workstation first.
+`init` downloads the release manifest over HTTPS and pins its SHA-256 in `spec.release`. `init` checks the manifest's signature on the workstation before it reaches a host, and `plan` and `run` check it again before the first stage. A first `run` that writes the fleet file checks it once, in `init`. Each check runs `cosign verify-blob` on the manifest's bytes with its keyless bundle, `narwhal-release-manifest.json.sigstore.json`, and accepts only a certificate that names Narwhal's release workflow running on `main`, issued by GitHub Actions. Install [cosign v3](https://docs.sigstore.dev/cosign/system_config/installation/) on the workstation first.
 
-Without `--release-manifest`, `plan` and `run` download the bundle from the same GitHub release as the manifest. With `--release-manifest FILE`, they read it from `FILE.sigstore.json` beside the file. For an air-gapped deploy, download both into one directory:
+Without `--release-manifest`, `init`, `plan` and `run` download the bundle from the same GitHub release as the manifest. With `--release-manifest FILE`, they read it from `FILE.sigstore.json` beside the file. For an air-gapped deploy, download both into one directory:
 
 ```bash
 gh release download v<version> --repo athrael-soju/Narwhal \
   --pattern 'narwhal-release-manifest.json*'
 ```
 
-`plan` and `run` refuse with exit code `2` before the first stage when cosign is not on PATH, when the bundle is missing or when cosign refuses the signature. They also refuse a manifest whose SHA-256 differs from the pin. The error names what is missing or what cosign said, and the command or page that fixes it. [The release manifest](../Kubernetes.md#the-release-manifest) describes the file.
+`init`, `plan` and `run` refuse with exit code `2`, before `init` reaches a host and before the first stage, when cosign is not on PATH, when the bundle is missing or when cosign refuses the signature. `plan` and `run` also refuse a manifest whose SHA-256 differs from the pin. The error names what is missing or what cosign said, and the command or page that fixes it. [The release manifest](../Kubernetes.md#the-release-manifest) describes the file.
 
 ## Deploying in one command
 

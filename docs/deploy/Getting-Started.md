@@ -31,7 +31,7 @@ python3 -m venv .venv
 python -m pip install 'narwhal-inference==<version>'
 ```
 
-The hosts run the images of the same release. `init` reads the release manifest from its GitHub release and pins its SHA-256 in `spec.release`, as [The release manifest](Kubernetes.md#the-release-manifest) describes. On SSH hosts, `plan` and `run` also check its signature, as [Verifying the release manifest](getting-started/SSH.md#verifying-the-release-manifest) describes. For a pre-release or an air-gapped deploy, copy the manifest and its bundle into one directory and give the manifest to `init`, `plan` and `run` with `--release-manifest FILE`.
+The hosts run the images of the same release. `init` reads the release manifest from its GitHub release and pins its SHA-256 in `spec.release`, as [The release manifest](Kubernetes.md#the-release-manifest) describes. On SSH hosts, `init`, `plan` and `run` also check its signature, as [Verifying the release manifest](getting-started/SSH.md#verifying-the-release-manifest) describes. For a pre-release or an air-gapped deploy, copy the manifest and its bundle into one directory and give the manifest to `init`, `plan` and `run` with `--release-manifest FILE`.
 
 Write the known-hosts file before anything connects. One way is to scan each host, then compare every fingerprint with one from a source you trust, such as the provider console:
 
