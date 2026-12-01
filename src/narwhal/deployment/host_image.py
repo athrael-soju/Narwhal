@@ -32,7 +32,10 @@ def device_number(value: str) -> str:
     """Return `value`, a device number in decimal or as `<major>:<minor>`, as `<major>:<minor>`."""
     if value.isdigit():
         number = int(value)
-        return f"{os.major(number)}:{os.minor(number)}"
+        try:
+            return f"{os.major(number)}:{os.minor(number)}"
+        except OverflowError:
+            return value
     return value
 
 

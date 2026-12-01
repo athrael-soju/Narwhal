@@ -87,7 +87,7 @@ class DeviceTests(unittest.TestCase):
         ):
             with patch.dict("os.environ", {host_image.HOST_DEV_ENV: value}):
                 self.assertEqual(host_image.problems(proc(dev=mountinfo)), [], value)
-        for value in ("62", "?d:?d", "0:62"):
+        for value in ("62", "?d:?d", "0:62", "9" * 30):
             with patch.dict("os.environ", {host_image.HOST_DEV_ENV: value}):
                 self.assertEqual(len(host_image.problems(proc(dev=CONTAINER_HOST_DEV_RO))), 1)
 
