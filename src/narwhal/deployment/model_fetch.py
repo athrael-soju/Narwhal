@@ -721,6 +721,21 @@ def _fetched(directory: Path, expected: str | None) -> dict[str, Any] | None:
     return None
 
 
+def cached(found: Source, cache: Path, expected: str | None) -> Path | None:
+    """Return the workstation tree that `fetch` would return for `found`, without fetching.
+
+    It is a workstation path source's directory, or the tree a hub or object storage source last
+    fetched into `cache` whose digest matched `expected`, any digest when it is None. Return None
+    for a source on the engine hosts, or when `cache` holds no such tree.
+    """
+    if found.kind == PATH:
+        return Path(found.location)
+    directory = cache / found.key()
+    if found.kind in (HUB, OBJECT) and _fetched(directory, expected) is not None:
+        return directory / "tree"
+    return None
+
+
 @contextmanager
 def _locked(directory: Path) -> Iterator[None]:
     fd = os.open(directory / "lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)

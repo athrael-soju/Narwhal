@@ -38,6 +38,7 @@ from . import (
     kubernetes_cli,
     kubernetes_target,
     listen_ports,
+    model_fetch,
     progress,
     release_manifest,
     remote,
@@ -1093,6 +1094,30 @@ def _workstation_config(argument: str) -> dict[str, Any]:
     return config
 
 
+def _fetched_config(env: Mapping[str, str]) -> dict[str, Any] | None:
+    """Return the config.json of the checkpoint tree the fleet's model source fetched here.
+
+    It is the tree the `model` stage stages, which `init` or an earlier run fetched into the
+    workstation cache. Return None when the fleet fetches nothing, or nothing was fetched yet.
+    """
+    try:
+        found = model_fetch.source(env)
+    except ValueError:
+        return None
+    if found is None:
+        return None
+    engines = feasibility.engines(env)
+    expected = discovery.value(env, engines[0] if engines else 1, "MODEL_TREE_SHA256")
+    cache = Path(env.get(model_fetch.CACHE_ENV) or model_fetch.DEFAULT_CACHE).resolve()
+    pinned = expected if re.fullmatch(r"[0-9a-f]{64}", expected) else None
+    tree = model_fetch.cached(found, cache, pinned)
+    try:
+        config = json.loads((tree / "config.json").read_text()) if tree is not None else None
+    except (OSError, ValueError):
+        return None
+    return config if isinstance(config, dict) else None
+
+
 def _host_config(env: Mapping[str, str], hosts: Sequence[Host]) -> tuple[dict | None, str]:
     """Return the model configuration engine 1's host holds in its model directory, read over SSH.
 
@@ -1276,19 +1301,19 @@ def _host_checks(
     `plan` does this and `run` repeats it before its first stage. `model` is the workstation copy of
     the model's configuration that `plan --model` names.
     """
-    config: Mapping[str, Any] | None = None
     missing = "no first-token budget estimate: give --model with the model's config.json"
     estimated: _Estimated | None = None
     # On SSH hosts the estimate prices the GPUs and transport discover derives for a fleet that
     # leaves them out, which needs the hosts.
     derives = args.target == "ssh" and not feasibility.named(env)
-    if model is not None:
-        config = _workstation_config(model)
-        if not derives:
-            # A copy on the workstation is judged before any host is reached.
-            estimated = _estimate(args, env, config, missing, _estimate_field, action=action)
-            if estimated.code is not None:
-                return _Checked({}, estimated)
+    # Without --model, a fleet that fetches its checkpoint gives the tree that `init` or an
+    # earlier run fetched to this workstation, once there is one.
+    config = _workstation_config(model) if model is not None else _fetched_config(env)
+    if config is not None and not derives:
+        # A copy on the workstation is judged before any host is reached.
+        estimated = _estimate(args, env, config, missing, _estimate_field, action=action)
+        if estimated.code is not None:
+            return _Checked({}, estimated)
     problems: dict[str, list[str]] = {}
     # What `discover` would refuse of the fleet as a whole.
     refused: list[str] = []

@@ -190,7 +190,7 @@ spec:
 narwhal deploy plan
 ```
 
-`plan`, `run`, `status` and `down` read `narwhal-fleet.yaml`, or the file that `--fleet` names. They keep the run in `.narwhal/runs/<fleet name>`, named after `spec.ssh.monitoring.fleetName`, or in the directory that `--run` names. `plan` reads `config.json` in `spec.ssh.modelDir` on engine 1's host, or the copy that `--model` names on the workstation. From that file it [estimates the first-token budget](06-Profile-and-Preflight.md#estimating-the-budget-before-the-run). It exits 1 when the budget cannot fit `spec.slo.ttftS`.
+`plan`, `run`, `status` and `down` read `narwhal-fleet.yaml`, or the file that `--fleet` names. They keep the run in `.narwhal/runs/<fleet name>`, named after `spec.ssh.monitoring.fleetName`, or in the directory that `--run` names. `plan` reads `config.json` in `spec.ssh.modelDir` on engine 1's host, or a copy on the workstation: the one `--model` names, or the tree that `init` fetched from `spec.engines.model.fetch`. From that file it [estimates the first-token budget](06-Profile-and-Preflight.md#estimating-the-budget-before-the-run). It exits 1 when the budget cannot fit `spec.slo.ttftS`.
 
 `plan` names every missing or malformed field and exits 2 before it touches a host. It also exits 2 when the environment sets a deployment variable such as `NARWHAL_TTFT_S`. The message names the field to use instead, so unset the variables of any `.env` file that you loaded.
 
