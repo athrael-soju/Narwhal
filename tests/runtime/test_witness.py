@@ -1,8 +1,3 @@
-"""Tests of `narwhal-witness`.
-
-They cover its compare-and-swap, its state file, its start holds, its limits and its HTTP routes.
-"""
-
 import json
 import os
 import tempfile
@@ -29,8 +24,6 @@ class Clock:
 
 
 class CountingState(StateFile):
-    """A state file that counts its writes and can be made to fail them."""
-
     def __init__(self, path: Path) -> None:
         super().__init__(path)
         self.saves = 0
@@ -57,7 +50,6 @@ class WitnessTests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.path = Path(folder.name) / "witness.json"
         self.clock = Clock()
-        # A witness that ran before, with no lease granted, starts without a hold.
         StateFile(self.path).save({"epoch": 0, "holder": "", "ttl_s": 0.0, "released": True})
         self.state = CountingState(self.path)
         self.witness = Witness(self.state, clock=self.clock)
@@ -192,13 +184,10 @@ class WitnessTests(unittest.TestCase):
         self.path.unlink()
         witness = self.restart()
         self.assertEqual(witness.read().body["hold_s"], w.DEFAULT_MAX_TTL_S)
-        # The holder's renewal is refused too, because the restarted witness does not know its
-        # epoch.
         self.assertEqual(witness.renew(renew("a:1", 5)).status, 409)
         held = witness.acquire(acquire("b:1", after=5))
         self.assertEqual(held.status, 409)
         self.assertIn("without its state", held.body["error"])
-        # A restart during the hold holds again: nothing was written.
         self.assertFalse(self.path.exists())
         self.clock.now += w.DEFAULT_MAX_TTL_S - 1
         witness = self.restart()
@@ -252,8 +241,6 @@ class WitnessTests(unittest.TestCase):
 
 
 class WitnessHttpTests(unittest.TestCase):
-    """The routes over a real socket."""
-
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -287,7 +274,6 @@ class WitnessHttpTests(unittest.TestCase):
                 unsigned = httpx.request(method, self.url + path, content=body)
                 self.assertEqual(unsigned.status_code, 401)
                 self.assertEqual(self.call(method, path, body, token="0" * 64).status_code, 401)
-        # The token itself never travels: a bearer token is not a signature.
         bearer = {"Authorization": f"Bearer {CONTROL_TOKEN}"}
         self.assertEqual(
             httpx.post(self.url + "/lease/acquire", headers=bearer, content=body).status_code, 401

@@ -1,5 +1,3 @@
-"""Check the Kubernetes API client, informer and workqueue against stubbed API servers."""
-
 import http.server
 import json
 import os
@@ -26,14 +24,12 @@ QUICK = k.Backoff(base_s=0.5, cap_s=8.0, attempts=5, jitter=0.0)
 
 
 def status(code, reason, message="refused"):
-    """Return a Kubernetes `Status` failure response."""
     body = {"kind": "Status", "apiVersion": "v1", "status": "Failure"}
     body |= {"code": code, "reason": reason, "message": message}
     return httpx2.Response(code, json=body)
 
 
 def stream(*events):
-    """Return a watch response holding one JSON event per line."""
     return httpx2.Response(200, content="\n".join(json.dumps(e) for e in events).encode())
 
 
@@ -50,8 +46,6 @@ def bookmark(version):
 
 
 class Rig:
-    """An `ApiClient` whose requests reach `handler`, with recorded sleeps."""
-
     def __init__(self, handler, *, token=None, backoff=QUICK, field_manager="narwhal-controller"):
         self.requests = []
         self.sleeps = []
@@ -70,8 +64,6 @@ class Rig:
 
 
 class FakeLeases:
-    """An object store for Leases with resourceVersions and optimistic concurrency."""
-
     def __init__(self):
         self.objects = {}
         self.version = 0
@@ -180,8 +172,7 @@ class WatchTests(unittest.TestCase):
         self.assertNotIn("fieldSelector", params)
 
     def test_a_watch_that_goes_silent_ends_after_its_read_timeout(self):
-        # A half-open connection: the server sends one event, then nothing, and never ends
-        # the watch. Only the read timeout ends it.
+        # A half-open connection: one event, then nothing; only the read timeout ends the watch.
         release = threading.Event()
         self.addCleanup(release.set)
 
@@ -258,8 +249,6 @@ class WatchTests(unittest.TestCase):
 
 
 class ScriptedApi:
-    """Answers lists and watches from separate scripts, in order."""
-
     def __init__(self, lists, watches):
         self.lists = list(lists)
         self.watches = list(watches)
@@ -866,7 +855,6 @@ class InClusterTests(unittest.TestCase):
                 k.in_cluster(self.account, env)
 
     def serve(self):
-        """Serve over HTTPS with a certificate the cluster CA signed, recording each token."""
         tokens = []
 
         class Handler(http.server.BaseHTTPRequestHandler):

@@ -132,7 +132,6 @@ class ToolMetricsServerTests(unittest.TestCase):
 
 class ToolMetricsCliTests(unittest.TestCase):
     def serve_during(self, operation: str, scraped: list[str], url: str):
-        """Return an operation stand-in that scrapes the tool endpoint while it runs."""
 
         async def stand_in(*args, **kwargs) -> int:
             self.assertEqual(kwargs["activity"].operation, operation)
@@ -147,7 +146,6 @@ class ToolMetricsCliTests(unittest.TestCase):
             *("--calibrate-first-token", "--input-tokens", "16", "--observation-timeout-s", "5"),
             *("--calibration-out", "unused.json", "--metrics-url", url),
         ]
-        # Calibration takes the flag URL over the environment's.
         for command, target, operation, env_url, flags in (
             (check_cli, "run", "preflight", url, []),
             (check_cli, "calibrate", "calibration", "http://127.0.0.1:1", calibration),

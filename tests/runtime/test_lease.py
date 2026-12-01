@@ -1,5 +1,3 @@
-"""Check lease contention, clock boundaries and persisted fencing epochs."""
-
 import fcntl
 import json
 import os
@@ -14,8 +12,6 @@ from narwhal.runtime.lease import FileLease, LeaseError
 
 
 class LeaseTests(unittest.TestCase):
-    """Two holders share a real lock file and independently controlled clocks."""
-
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -26,8 +22,7 @@ class LeaseTests(unittest.TestCase):
         self.b = self.lease("b")
 
     def test_orphaned_temporary_files_of_this_lease_alone_are_removed(self):
-        # The storage's clock, not the host's, ages the files: this host's wall clock reads
-        # far in the future, which would make every file look orphaned.
+        # The storage's clock ages the files; this host's wall clock reads far in the future.
         self.wall = 1e12
         now = time.time()
         old = now - 10 * 10 - 60
@@ -35,13 +30,11 @@ class LeaseTests(unittest.TestCase):
         token = "0123456789abcdef" * 2
         orphans = [
             directory / f".router.lease.4242.{token}.tmp",
-            # A storage clock probe that its writer left.
             directory / f".router.lease.4242.{token}.now",
         ]
         kept = [
             # A write in progress, younger than 10 TTLs by the storage's clock.
             directory / f".router.lease.4243.{token}.tmp",
-            # Old, but not this lease's temporary file name.
             directory / f".other.lease.4242.{token}.tmp",
             directory / f".router.lease.4242.{token.upper()}.tmp",
             directory / f".router.lease.4242.{token}.tmp.keep",
@@ -55,7 +48,6 @@ class LeaseTests(unittest.TestCase):
             path.write_text("{}")
             os.utime(path, (old, old))
         os.utime(kept[0], (now - 30, now - 30))
-        # Old, matching names that are not regular files.
         linked = directory / f".router.lease.4244.{token}.tmp"
         linked.symlink_to(self.path)
         os.utime(linked, (old, old), follow_symlinks=False)
@@ -67,7 +59,6 @@ class LeaseTests(unittest.TestCase):
             self.assertFalse(path.exists(), path)
         for path in (*kept, linked, folder):
             self.assertTrue(path.exists() or path.is_symlink(), path)
-        # The clock probe is gone too.
         self.assertEqual(sorted(directory.glob("*.now")), [])
 
     def test_orphan_removal_waits_for_the_lease_lock(self):
@@ -88,7 +79,6 @@ class LeaseTests(unittest.TestCase):
         self.assertFalse(missing.path.parent.exists())
 
     def lease(self, holder):
-        """Give a holder the shared file and the current test clocks."""
         return FileLease(
             self.path,
             holder,
@@ -100,14 +90,12 @@ class LeaseTests(unittest.TestCase):
         )
 
     def wait(self, seconds):
-        """Advance the monotonic clock, as a held lock makes a holder wait."""
         self.mono += seconds
         self.waits += 1
         if self.waits == self.release_after:
             self.holder_lock.close()
 
     def hold_lock(self, release_after=None):
-        """Hold the coordination lock from another open file, as another router does."""
         self.waits = 0
         self.release_after = release_after
         self.holder_lock = self.a.lock_path.open("a+")
@@ -135,13 +123,11 @@ class LeaseTests(unittest.TestCase):
         self.assertTrue(lease.claim())
 
     def test_constructor_checks_lease_parameters(self):
-        """Holder, TTL and safety margin failures identify the invalid setting."""
         for holder, ttl, margin in (("", 10, 0), ("a", 0, 0), ("a", 10, -1), ("a", 10, 10)):
             with self.subTest(holder=holder, ttl=ttl, margin=margin), self.assertRaises(ValueError):
                 FileLease(self.path, holder, ttl, safety_margin_s=margin)
 
     def test_constructor_rejects_nonfinite_timings_before_creating_files(self):
-        """Each timing must be finite before a holder can touch shared state."""
         for value in (float("nan"), float("inf"), float("-inf")):
             for field in ("ttl_s", "safety_margin_s"):
                 options = {"ttl_s": 10, "safety_margin_s": 2, field: value}
@@ -153,14 +139,12 @@ class LeaseTests(unittest.TestCase):
         self.assertEqual(list(self.path.parent.iterdir()), [])
 
     def test_a_held_lock_delays_a_claim_until_it_is_released(self):
-        """Attempts repeat while another holder has the lock, then the claim proceeds."""
         self.hold_lock(release_after=3)
         self.assertTrue(self.b.claim())
         self.assertEqual(self.waits, 3)
         self.assertEqual(self.b.read().holder, "b")
 
     def test_a_lock_held_past_the_wait_deadline_fails_the_claim(self):
-        """A claim waits one validity period at most and reports the held lock."""
         self.hold_lock()
         with self.assertRaisesRegex(LeaseError, "stayed held past the wait deadline"):
             self.b.claim()
@@ -169,7 +153,6 @@ class LeaseTests(unittest.TestCase):
         self.assertLess(self.mono, 58.1)
 
     def test_a_renewal_that_cannot_lock_before_its_deadline_fences(self):
-        """The holder's own deadline bounds the wait, so a stalled lock fences it in time."""
         self.assertTrue(self.a.claim())
         self.mono = 55
         self.hold_lock()
@@ -179,7 +162,6 @@ class LeaseTests(unittest.TestCase):
         self.assertLess(self.mono, 58.1)
 
     def test_competing_holder_waits_until_expiry_and_advances_epoch(self):
-        """Takeover at the expiry boundary fences renewal by the previous holder."""
         self.assertIsNone(self.a.read())
         self.assertTrue(self.a.claim())
         self.assertFalse(self.b.claim())
@@ -193,7 +175,6 @@ class LeaseTests(unittest.TestCase):
         self.assertEqual(self.b.read().holder, "b")
 
     def test_same_holder_reclaim_retains_epoch_until_expiry(self):
-        """Reclaiming an expired lease increments the epoch."""
         self.assertTrue(self.a.claim())
         self.assertTrue(self.a.claim())
         self.assertEqual(self.a.epoch, 1)
@@ -202,7 +183,6 @@ class LeaseTests(unittest.TestCase):
         self.assertEqual(self.a.epoch, 2)
 
     def test_monotonic_deadline_fences_despite_wall_clock_rollback(self):
-        """A wall-clock adjustment leaves the local safety deadline unchanged."""
         self.a.claim()
         self.wall = 1
         self.mono = 57.999
@@ -211,7 +191,6 @@ class LeaseTests(unittest.TestCase):
         self.assertFalse(self.a.valid())
 
     def test_renewal_extends_deadline_after_successful_write(self):
-        """A persisted renewal buys a fresh local TTL minus the safety margin."""
         self.assertFalse(self.a.renew())
         self.a.claim()
         self.wall = 104
@@ -224,7 +203,6 @@ class LeaseTests(unittest.TestCase):
         self.assertFalse(self.a.valid())
 
     def test_failed_renewal_preserves_the_last_successful_deadline(self):
-        """A storage failure consumes the existing lease time budget."""
         self.a.claim()
         with patch("narwhal.runtime.lease.os.replace", side_effect=OSError("disk")):
             self.assertFalse(self.a.renew())
@@ -234,7 +212,6 @@ class LeaseTests(unittest.TestCase):
         self.assertEqual(list(self.path.parent.glob("*.tmp")), [])
 
     def test_release_expires_own_epoch_and_preserves_replacement(self):
-        """Releasing a stale holder leaves the replacement record intact."""
         self.a.claim()
         self.a.release()
         self.assertFalse(self.a.owned)
@@ -245,7 +222,6 @@ class LeaseTests(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(), before)
 
     def test_renewal_rejects_lost_record_and_changed_epoch(self):
-        """Missing ownership evidence and a replaced epoch fence the local holder."""
         for replacement in (
             None,
             versioned(
@@ -268,7 +244,6 @@ class LeaseTests(unittest.TestCase):
                 self.assertFalse(self.a.owned)
 
     def test_malformed_records_and_field_types_fail_closed(self):
-        """Corrupt lease documents prevent a new ownership claim."""
         body = {"epoch": 1, "holder": "a", "expires_at": 110, "updated_at": 100}
         for field, value in (
             ("epoch", True),
@@ -289,7 +264,6 @@ class LeaseTests(unittest.TestCase):
                 self.a.read()
 
     def test_claim_write_failure_and_release_failure_clear_ownership(self):
-        """Failed ownership writes preserve the previous bytes and clear local ownership."""
         self.a.claim()
         previous = self.path.read_bytes()
         with patch("narwhal.runtime.lease.os.replace", side_effect=OSError("disk")):
@@ -303,7 +277,6 @@ class LeaseTests(unittest.TestCase):
         self.assertFalse(self.a.valid())
 
     def test_nonfinite_timestamps_fail_read_claim_and_renew(self):
-        """Invalid persisted timestamps preserve the shared record and block renewal."""
         for field in ("expires_at", "updated_at"):
             for value in (float("nan"), float("inf"), float("-inf")):
                 with self.subTest(field=field, value=value):

@@ -1,5 +1,3 @@
-"""The router sends the engine credential only to engines whose attestation verified."""
-
 import os
 import tempfile
 import unittest
@@ -34,20 +32,15 @@ CANDIDATE = EngineSpec(
 
 
 class StubEngine:
-    """One engine and its sidecar; records every request with its generation and credential."""
-
     def __init__(self, spec, contract, start, *, honest=True, guarded=False):
         self.spec = spec
         self.contract = contract
         self.start = start
-        # An honest engine attests the fleet's contract; another attests a different engine.
         self.honest = honest
         # A guarded engine answers its version route only with the credential, as SGLang does.
         self.guarded = guarded
         self.down = False
-        # (path, keyed, generation) for every request, in order.
         self.log = []
-        # Whether the attestation each generation served verifies.
         self.honesty = {}
 
     def owns(self, url):
@@ -95,8 +88,6 @@ class StubEngine:
 
 
 class Fleet:
-    """Stub engines behind one transport."""
-
     def __init__(self, engines):
         self.engines = {engine.spec.iid: engine for engine in engines}
         self.transport = httpx.MockTransport(self.route)
@@ -129,7 +120,6 @@ class CredentialOrderHarness(unittest.IsolatedAsyncioTestCase):
         )
         self.addAsyncCleanup(self.router.engines.aclose)
         self.router.lifecycle.process_starts = {"e0": 100.0, "e3": 100.0}
-        # The fabric legs run on the data connections. Record whether each carried the key.
         self.legs = []
         self.router.engines.prefill = AsyncMock(side_effect=self.prefill)
         self.router.engines.decode = self.decode
@@ -158,10 +148,7 @@ class CredentialOrderHarness(unittest.IsolatedAsyncioTestCase):
         yield [parse_event('data: {"choices":[{"token_ids":[1,2],"text":"ok"}]}')]
 
     def assert_key_follows_verification(self, iid):
-        """Assert every request with the key came after the attestation of its generation.
-
-        That attestation verifies.
-        """
+        """Assert every request with the key came after the attestation of its generation."""
         engine = self.stub(iid)
         for index, (path, keyed, start) in enumerate(engine.log):
             if not keyed:
@@ -228,7 +215,6 @@ class JoinCredentialTests(CredentialOrderHarness):
         await self.verify_members()
         outcome = await self.join()
         self.assertTrue(outcome.joined, outcome.error)
-        # The candidate's model list, generation check and fabric leg carry the key.
         self.assertTrue(self.stub("e6").keyed(), self.stub("e6").log)
         for iid in ("e0", "e3", "e6"):
             self.assert_key_follows_verification(iid)
@@ -238,13 +224,10 @@ class JoinCredentialTests(CredentialOrderHarness):
         await self.verify_members()
         self.assertTrue((await self.join()).joined)
         engine = self.stub("e6")
-        # The engine stops: the liveness sweep finds nothing listening, drops its trust and
-        # holds it out of placement.
         engine.down = True
         self.assertEqual(await sweep_liveness(self.router), [])
         self.assertFalse(self.router.trust.allows(CANDIDATE.url))
         self.assertNotIn("e6", [inst.iid for inst in self.router.scheduler.live_instances()])
-        # A new process starts on the same address, attesting another engine.
         engine.down, engine.start, engine.honest = False, 300.0, False
         self.assertNotIn("authorization", self.router.engines._auth({}, CANDIDATE.url))
         self.assertIn("e6", await sweep_liveness(self.router))
@@ -307,14 +290,11 @@ class RefusedHealthTests(CredentialOrderHarness):
     async def test_a_refused_health_probe_takes_the_engine_out_of_placement_until_it_attests(self):
         await self.verify_members()
         url = self.stub("e0").spec.url
-        # One refused connection drops the engine's trust, and with it its place, but is one
-        # liveness miss, not an ejection.
         await self.refuse_once("e0")
         self.assertFalse(self.router.trust.allows(url))
         self.assertNotIn("e0", self.live())
         self.assertEqual(self.router.scheduler.ejected, {})
         self.assertEqual(self.router.scheduler.liveness_misses, {"e0": 1})
-        # The next health 200 attests it again before it takes work with the key.
         self.assertEqual(await sweep_liveness(self.router), [])
         self.assertTrue(self.router.trust.allows(url))
         self.assertIn("e0", self.live())
@@ -344,7 +324,6 @@ class RefusedHealthTests(CredentialOrderHarness):
         ejections = self.router.scheduler.availability.ejections
         self.assertEqual(ejections[("e0", "liveness")], 1)
         self.assertNotIn("e0", self.router.scheduler.availability.unattested)
-        # Readmission attests it before it returns.
         engine.down = False
         self.assertEqual(await readmit(self.router, 0.0), ["e0"])
         self.assertTrue(self.router.trust.allows(engine.spec.url))
@@ -354,8 +333,6 @@ class RefusedHealthTests(CredentialOrderHarness):
     async def test_a_suspect_whose_health_connection_is_refused_leaves_placement(self):
         await self.verify_members()
         engine = self.stub("e0")
-        # With both engines pinned, e0 alone serves its role, and still leaves: it gets no key
-        # until it attests.
         self.router.scheduler.availability.pinned = frozenset({"e0", "e3"})
         self.assertFalse(self.router.scheduler.role_covered_without("e0"))
         engine.down = True
@@ -365,8 +342,6 @@ class RefusedHealthTests(CredentialOrderHarness):
 
 
 class LivenessOffTests(CredentialOrderHarness):
-    """A contracted fleet with `recovery.liveness_every: 0` still checks process identities."""
-
     def setUp(self):
         super().setUp()
         self.cfg.liveness_every = 0
@@ -390,7 +365,6 @@ class LivenessOffTests(CredentialOrderHarness):
         await self.verify_members()
         engine = self.stub("e0")
         engine.down = True
-        # A refused request leg holds the engine out, and a silent health route ejects nothing.
         probe = await self.router.engines.probe_inference(engine.spec.url, deadline_s=1)
         self.assertEqual(probe.prefill.failed, "connection")
         await monitor_once(self.router)
@@ -425,7 +399,6 @@ class ProbeAndHealthCredentialTests(CredentialOrderHarness):
         self.assert_key_follows_verification("e0")
 
     async def test_the_identity_sweep_of_a_router_taking_over_keys_only_verified_engines(self):
-        # A router that takes over trusts no engine until its own sweep verifies it.
         self.assertFalse(self.router.trust.allows(self.cfg.engines[0].url))
         self.stub("e3").honest = False
         self.assertEqual(await check_process_identities(self.router), ["e3"])
@@ -446,8 +419,6 @@ class ProbeAndHealthCredentialTests(CredentialOrderHarness):
 
 
 class GuardedIdentityTests(unittest.IsolatedAsyncioTestCase):
-    """An engine whose version route needs the key gets it only after its attestation."""
-
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
