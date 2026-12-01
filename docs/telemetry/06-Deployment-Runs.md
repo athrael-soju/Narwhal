@@ -87,6 +87,8 @@ The runner skips a stage when all of these hold:
 
 When an output changes, the runner marks every later passed stage `invalidated` before it reruns anything. Those stages rerun even if the run stops first.
 
+A stage instance that the fleet no longer runs keeps its record until the run stops what it started. On SSH hosts these are the stages of a router host that left the pair, and the `witness-start` and `load-balancer` of a pair that the fleet file dropped. The run then removes their records from `stages`.
+
 ## Deployment status
 
 After each `narwhal deploy run`, whether it passed, failed or was interrupted, the command builds a summary of the run, `narwhal.deployment-status` version 1. It copies the summary to `runs/deployment/deployment-status.json` in the run's deployment directory on each router host. The routers export it as [deployment metrics](03-Metrics-and-Control.md#deployment-and-restart-metrics).

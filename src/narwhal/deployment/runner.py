@@ -534,6 +534,15 @@ class StageContext:
         """
         return self._run.record["stages"].get(key(self.stage, instance))
 
+    def forget(self, stage: str, instance: str = "") -> None:
+        """Drop the record of a stage instance that the stage no longer runs for.
+
+        An instance that left the topology, such as a router host that left the pair, or a stage
+        that lost its capability, never runs again. The action calls this once it has stopped
+        what that instance started.
+        """
+        self._run.forget(stage, instance)
+
     def product(self, fact: str, instance: str = "") -> Any:
         """Return the current value of a fact that a stage before this one produced."""
         producer = self._run.graph.producer(fact)
@@ -2258,6 +2267,14 @@ class _Run:
         }
         products = json.loads(json.dumps(source["products"]))
         self._passed(spec, instance, previous, entry, outputs, frozenset(), products, reused)
+
+    def forget(self, stage: str, instance: str) -> None:
+        """Drop the record entry of `stage` for `instance`, which the stage no longer runs for."""
+        if instance in self._stage_instances(self.graph.stages[stage]):
+            raise ValueError(f"{key(stage, instance)} still runs, so its record stays")
+        with self._writing():
+            if self.record["stages"].pop(key(stage, instance), None) is not None:
+                run_record.write(self.directory, self.record)
 
     def record_jobs(self, name: str, jobs: Sequence[str]) -> None:
         """Add Job names to a running attempt's record, and write it before any is created."""

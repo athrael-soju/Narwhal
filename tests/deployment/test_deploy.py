@@ -681,11 +681,44 @@ class DeployTests(unittest.TestCase):
                 [u for u in self.units() if u.endswith(":router")],
                 ["node-1:router", "standby-router:router"],
             )
-            # Its record stays, since no stage runs for that host's router again; status
-            # does not count what it left as a fault of the fleet that runs.
+            # The run drops each stage of node-2's router from its record, so status and later
+            # runs no longer see it.
+            stages = run_record.read(self.run)["stages"]
+            self.assertEqual(
+                [name for name in stages if name.endswith("[node-2]")],
+                ["access[node-2]", "images[node-2]", "roles[node-2]"],
+            )
             code, result = self.deploy("status")
             self.assertEqual(code, 0, result["data"]["live"])
             self.assertNotIn("router_identity[node-2]", [r["key"] for r in result["data"]["live"]])
+            code, result = self.deploy("down")
+            self.assertEqual(code, 0, result)
+            self.assertNotIn(
+                ("router", "node-2"), [(p["name"], p["host"]) for p in result["data"]["processes"]]
+            )
+
+    def test_a_router_pair_the_fleet_drops_stops_with_its_load_balancer_and_witness(self):
+        code, result = self.deploy("run")
+        self.assertEqual(code, 0, result)
+        balancer = self.fleet.containers["load-balancer"][0]
+        for name in (
+            "NARWHAL_STANDBY_ROUTER_SSH",
+            "NARWHAL_STANDBY_ROUTER_URL",
+            "NARWHAL_LOAD_BALANCER_URL",
+            "NARWHAL_WITNESS_URL",
+        ):
+            del os.environ[name]
+        code, result = self.deploy("run")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(self.units(), ["node-1:1", "node-1:router", "node-2:2"])
+        self.assertIn(balancer, self.fleet.removed)
+        stages = run_record.read(self.run)["stages"]
+        self.assertEqual(
+            [name for name in stages if name.startswith(("router-start", "witness", "load"))],
+            ["router-start[node-1]"],
+        )
+        code, result = self.deploy("status")
+        self.assertEqual(code, 0, result)
 
     def test_a_load_balancer_moved_to_another_host_stops_on_the_first(self):
         code, result = self.deploy("run")

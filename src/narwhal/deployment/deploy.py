@@ -2000,25 +2000,49 @@ class Deployment:
     def _stop_former_routers(self, context: StageContext, ssh: SSH) -> None:
         """Stop the router an earlier pass started on a host that is no longer a router host.
 
-        A router's instance is its host, so a router role that moved leaves the earlier
-        instance's record passed and its router running, still a member of the pair's lease.
-        No stage runs for that instance again, so the primary's start stops it first.
+        A router's instance is its host, so a router role that moved, or a router the fleet
+        dropped, leaves the earlier instance's router running, still a member of the pair's lease.
+        No stage runs for that instance again, so the primary's start stops it first and drops the
+        instance's stages from the record. A fleet that drops the pair also drops its load balancer
+        and witness, which stop the same way. A process on a host the fleet file no longer names is
+        out of reach, so its record stays for `plan` and `down` to name.
         """
         from . import run_record
 
         routers = {
             host.id for host in self.hosts() if any(role in ROUTER_ROLES for role in host.roles)
         }
-        hosts = {host.id: host for host in self.hosts()}
+        paired_now = paired(self.env)
+        left: dict[str, list[tuple[str, str]]] = {}
+        processes: dict[str, list[Mapping[str, Any]]] = {}
         for entry in run_record.read(self.directory)["stages"].values():
-            if entry["stage"] != context.stage or entry["instance"] in routers:
+            if entry["scope"] == ROUTER and entry["instance"] not in routers:
+                group = f"router {entry['instance']}"
+            elif entry["stage"] in ("load-balancer", "witness-start") and not paired_now:
+                group = entry["stage"]
+            else:
                 continue
-            for record in entry.get("processes", []):
-                former = hosts.get(str(record.get("host", "")))
-                if former is not None and former.id not in routers:
-                    self._stop_recorded(
-                        context, ssh, former, record, "which is no longer a router host"
-                    )
+            left.setdefault(group, []).append((entry["stage"], entry["instance"]))
+            if entry["stage"] in (context.stage, "load-balancer", "witness-start"):
+                processes.setdefault(group, []).extend(entry.get("processes", []))
+        hosts = {host.id: host for host in self.hosts()}
+        # The load balancer first, so it sends nothing to a router that stops.
+        for group in sorted(left, key=lambda name: name != "load-balancer"):
+            reached = True
+            for record in processes.get(group, []):
+                host = hosts.get(str(record.get("host", "")))
+                if host is None:
+                    reached = False
+                    continue
+                why = (
+                    "which is no longer a router host"
+                    if group.startswith("router")
+                    else "which the fleet no longer runs"
+                )
+                self._stop_recorded(context, ssh, host, record, why)
+            if reached:
+                for stage, instance in left[group]:
+                    context.forget(stage, instance)
 
     @staticmethod
     def _stop_earlier(context: StageContext, units: supervision.Containers, name: str) -> bool:
