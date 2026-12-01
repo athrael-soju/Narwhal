@@ -23,7 +23,7 @@ from ...observability.metrics.exposition import Histogram, buckets_for, slo_hist
 from ...observability.metrics.traffic import AdoptedCounts
 from ...profiling.calibration import CalibrationCheck
 from ...profiling.store import ProfileStore
-from ...runtime.lifecycle.identity import exclude_refused
+from ...runtime.lifecycle.identity import exclude_refused, live_process_start
 from ...runtime.lifecycle.manager import LifecycleManager
 from ...runtime.monitoring import MonitoringLedger
 from ...runtime.release import PeerRelease
@@ -199,12 +199,17 @@ class NarwhalRouter:
             attested=cfg.engine_contract is not None,
             configured=(spec.url for spec in self.membership),
         )
+        # The engine entry each attested endpoint was checked under, by endpoint.
+        self.attested_specs: dict[str, EngineSpec] = {}
+        # A new connection carries the credential once the engine's process start is the
+        # attested one.
         self.engines = EngineClient(
             **client_options(cfg),
             transport=transport,
             dial=dial,
             trust=self.trust,
             on_refused=lambda url: exclude_refused(self, url),
+            process_start=lambda url: live_process_start(self, url),
         )
         self.verifier = SuspectVerifier(self)
         self.peer_release = PeerRelease(self._clock, self.backend.fabric)
@@ -510,6 +515,7 @@ class NarwhalRouter:
                 timeout=ROLE_SWITCH_TIMEOUT_S,
                 headers=self.engines._auth(None, url),
                 transport=self.lifecycle_transport,
+                event_hooks={"request": [self.engines.request_hook(url)]},
             ) as client:
                 change = switcher.refresh if refresh else switcher.switch
                 await change(client, url, role, self.launches.get(iid))

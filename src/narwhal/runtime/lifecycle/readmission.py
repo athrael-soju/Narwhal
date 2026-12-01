@@ -198,8 +198,11 @@ async def validate_readmission(
                 outcome.fail(spec.iid, "engine is not attested for its current process")
                 continue
             try:
+                headers = router.engines._auth(None, spec.url)
                 models = await client.get(
-                    f"{spec.url}/v1/models", headers=router.engines._auth(None, spec.url)
+                    f"{spec.url}/v1/models",
+                    headers=headers,
+                    extensions=router.engines.guard(spec.url, headers),
                 )
                 models.raise_for_status()
                 names = [entry["id"] for entry in models.json().get("data", [])]
@@ -252,9 +255,11 @@ async def validate_readmission(
                 continue
             router.monitor.sent(spec.iid)
             try:
+                headers = router.engines._auth(None, spec.url)
                 response = await client.post(
                     f"{spec.url}/v1/completions",
-                    headers=router.engines._auth(None, spec.url),
+                    headers=headers,
+                    extensions=router.engines.guard(spec.url, headers),
                     json={
                         "model": cfg.model,
                         "prompt": "narwhal lifecycle generation check",

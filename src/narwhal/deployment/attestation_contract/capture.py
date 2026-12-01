@@ -19,7 +19,6 @@ from pathlib import Path
 import httpx
 
 from ...command_results import redact_secrets
-from ...serving.control_token import ROUTER_TOKEN_ENV
 from ..launch_engine import pod as pod_steps
 from ..launch_engine.backend import (
     CacheRegistration,
@@ -27,7 +26,8 @@ from ..launch_engine.backend import (
     engine_backend,
     plan_launcher,
 )
-from ..launch_engine.plan import API_KEY_ENV, launch_headers
+from ..launch_engine.docker import container_output
+from ..launch_engine.plan import credentials
 from ..launch_engine.runtime import digest
 from .document import STARTUP_LOG, generate
 from .evidence import (
@@ -57,7 +57,6 @@ FAILURE = "capture-failure.json"
 REFUSED = "capture-refused.json"
 # An attempt's name: its UTC creation time and a random suffix.
 ATTEMPT_NAME = re.compile(r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}")
-DOCKER_LOGS_SECONDS = 120
 
 
 @dataclass(frozen=True)
@@ -109,19 +108,8 @@ def save_startup_log(run: Path, attempt: Path) -> Path:
     elif isinstance(identity, str):
         # `docker logs` also returns earlier runs of the container. Keep only this run.
         since = container_start(run)["started_at"]
-        result = subprocess.run(
-            ["docker", "logs", "--since", since, identity],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            timeout=DOCKER_LOGS_SECONDS,
-            check=False,
-        )
-        if result.returncode:
-            lines = result.stdout.decode(errors="replace").strip().splitlines()
-            raise ValueError(
-                f"docker logs exited {result.returncode}: {lines[-1] if lines else 'no output'}"
-            )
-        data = result.stdout
+        output = container_output(run, plan, identity, "--since", since)
+        data = output.encode("utf-8", errors="surrogateescape")
     else:
         # The engine keeps appending to its startup.log. The document attests a fixed copy.
         data = (run / "startup.log").read_bytes()
@@ -133,18 +121,6 @@ def save_startup_log(run: Path, attempt: Path) -> Path:
     with os.fdopen(descriptor, "wb") as stream:
         stream.write(data)
     return destination
-
-
-def credentials(run: Path, plan: dict) -> set[str]:
-    """Return the engine's key and the routers' control token that this process holds."""
-    found = {os.environ.get(API_KEY_ENV, ""), os.environ.get(ROUTER_TOKEN_ENV, "")}
-    try:
-        headers = launch_headers(run, plan) or {}
-    except (OSError, ValueError):
-        # A launch with no environment file holds no key of its own to redact.
-        headers = {}
-    found.add(headers.get("Authorization", "").removeprefix("Bearer "))
-    return {value for value in found if value}
 
 
 def live_cache_layout(run: Path, plan: dict, checked: dict) -> Path:

@@ -85,6 +85,7 @@ A TensorRT-LLM engine gets `NARWHAL_TRTLLM_TRANSFER_HOST`, set to `NARWHAL_NODE_
 | `measure-cache` | container, vLLM | Checked plan with no started container | `cache-layout.json` from a sizing container, removed once it succeeds |
 | `model-dimensions` | container | Checked plan | `model-dimensions.json` |
 | `start` | container | Checked plan | One serving container, `container.id` and `container-start.json`. With `--ready-seconds`, an engine that answers `/health`. With `--replace-unrecorded`, the earlier start's records in `released-starts/<container ID>/` |
+| `logs` | container | Launch directory with `container.id` | The last 200 lines of the container's output on standard output, with the engine key and the routers' control token replaced by `[REDACTED]` |
 | `probe` | container, native | Launch directory of a running engine | The engine's HTTP responses and `probe.json` in `--out` |
 | `capture-cache` | container on vLLM, and container and native on TensorRT-LLM | Running container of a checked plan, or the launch directory of a started native TensorRT-LLM engine | `cache-layout.json` with the live cache pages |
 | `start-shared` | container, native | Two to eight checked plans on one GPU | Running engines and one `shared-start.json` per engine |
@@ -117,7 +118,7 @@ With text output, `prepare` exits 2 when it fails and 1 when its `--out` directo
 | `--pod-evidence` | | Directory with an engine pod's `checkpoint.json` and `runtime-check.json`, read by `check`. Required for a Kubernetes plan and refused for the others. |
 | `--out` | required | New launch directory for `prepare`. Evidence directory for `inspect-host` and `probe`, created at mode 0700 when absent. The action refuses a directory that already holds its evidence. |
 | `--run` | required | Launch directory for every action except `inspect-host` and `prepare`. Give it two to eight times for `start-shared` and one to eight times for `start-native`. |
-| `--ready-seconds` | 180, or none for `start` | Positive integer seconds each engine has to answer `/health` during `start-shared` or `start-native`. `start` waits only when you pass it, and fails when the container exits or `/health` does not answer in time. An answer counts only while the container runs. On an engine that publishes its process start in `/metrics`, such as vLLM, an answer also counts only when that start is the container's. An engine left on the port from an earlier start therefore does not pass. |
+| `--ready-seconds` | 180, or none for `start` | Positive integer seconds each engine has to answer `/health` during `start-shared` or `start-native`. `start` waits only when you pass it, and fails when the container exits or `/health` does not answer in time. The failure of an exited container quotes the end of its output, with the engine key and the routers' control token redacted. An answer counts only while the container runs. On an engine that publishes its process start in `/metrics`, such as vLLM, an answer also counts only when that start is the container's. An engine left on the port from an earlier start therefore does not pass. |
 | `--replace-unrecorded` | off | For `start`. First it removes the container that an unrecorded start of the launch directory left: the one in `container.id`, or one with the plan's container name. Then it moves `container.id` and `container-start.json` to `released-starts/<container ID>/`. Refused once the directory holds `cache-layout.json`, `cache-layout.pending.json`, `cache-probe.id`, `attestation/` or `published-attestation.json`, which name its engine. Pass it only when no deployment run recorded that container. `narwhal deploy run` passes it after it checks its run record. |
 
 ## Kubernetes plans
@@ -239,6 +240,8 @@ A native engine records `process` with its PID, boot ID and start tick, the engi
 ### Startup failures
 
 When a container start fails, `start-shared` removes every container it created, newest first. It sets each one's `shared-start.json` to `failed` with the cause and a `cleanup_status` of `removed` or `failed`. A failed removal adds `cleanup_error` to the record and to the command error.
+
+A failure of an engine that exited quotes the end of its output: `docker logs` for a container, `startup.log` for a native engine. The quote has the engine key and the routers' control token replaced by `[REDACTED]`, as [`logs`](#actions) prints them.
 
 When a native start fails, `start-shared` stops the failing engine's process group and then stops each engine already running, which writes their `native-stop.json`. The failing engine's `shared-start.json` holds the cause, any `cleanup_error`, and `gpu_after_cleanup`. The running engines' `shared-start.json` files keep `status` `running`.
 

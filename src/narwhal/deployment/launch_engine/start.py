@@ -15,7 +15,7 @@ from ...engines.host_process import started_at_seconds
 from .. import stages
 from .backend import cache_capture, plan_launcher
 from .check import read_checked, require_checked
-from .docker import _docker_owner, docker, run_runtime_script
+from .docker import _docker_owner, container_output, docker, run_runtime_script
 from .plan import (
     check_model_files,
     config_files_changed,
@@ -31,6 +31,8 @@ from .runtime import digest, write_private
 
 # Readiness budget for each engine of a shared start.
 READY_SECONDS = 180
+# The last lines of a container's output that a failed start keeps.
+FAILURE_LOG_LINES = 200
 # Docker options that enable the cache capture hook in a serving container.
 CONTAINER_CAPTURE_ENV = (
     "--env",
@@ -172,6 +174,17 @@ def start(
         return
     wait_ready(run, plan, cid, ready_seconds)
     print(f"{plan['role']}: container started and its health endpoint answered.")
+
+
+def print_output(run: Path, plan: dict) -> None:
+    """Print the last FAILURE_LOG_LINES lines of the output of the container `start` recorded.
+
+    The launch's credentials are redacted.
+    """
+    cid = (run / "container.id").read_text().strip()
+    if not re.fullmatch(r"[0-9a-f]{64}", cid):
+        raise ValueError("container.id does not hold a container ID")
+    print(container_output(run, plan, cid, "--tail", str(FAILURE_LOG_LINES)), end="")
 
 
 def gpu_memory(gpu_uuid: str) -> dict[str, int]:
@@ -359,7 +372,7 @@ def wait_ready(run: Path, plan: dict, cid: str, seconds: int) -> None:
             docker(["inspect", "--format", "{{json .State}}", cid], run, "launch.log")
         )
         if not state.get("Running"):
-            logs = docker(["logs", "--tail", "200", cid], run, "launch.log", include_stderr=True)
+            logs = container_output(run, plan, cid, "--tail", str(FAILURE_LOG_LINES))
             message = f"{plan['role']}: container exited {state.get('ExitCode')}: {logs[-2000:]}"
             cause = exit_cause(logs)
             raise ValueError(f"{message}\n{plan['role']}: {cause}" if cause else message)

@@ -526,6 +526,9 @@ class Fleet:
             started = f"2026-01-01T00:00:{sum(self.calls.values()):04d}Z"
             launch = re.search(r"start --run (\S+) --ready-seconds", step.command)
             assert launch is not None
+            # A failed start keeps the container's output through the redacting reader.
+            assert f"narwhal-engine logs --run {launch.group(1)} " in step.on_failure
+            assert "docker logs" not in step.on_failure, step.on_failure
             if "--replace-unrecorded" in step.command:
                 self.replace_unrecorded(role, launch.group(1))
             if launch.group(1) in self.used or launch.group(1) in self.strays:

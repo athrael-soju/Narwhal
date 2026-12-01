@@ -1627,9 +1627,10 @@ class Deployment:
         command = (
             f"narwhal-engine start --run {launch} --ready-seconds {ready} --replace-unrecorded"
         )
+        # The kept output has the engine's credentials redacted on the host.
         cleanup = (
             f"if test -e {launch}/container.id; then cid=$(cat {launch}/container.id); "
-            f'docker logs --tail 200 "$cid" > {shlex.quote(work)}/engine.log 2>&1 || true; '
+            f"narwhal-engine logs --run {launch} > {shlex.quote(work)}/engine.log 2>&1 || true; "
             f'docker rm --force "$cid" > /dev/null 2>&1 || true; fi'
         )
         self.step(

@@ -46,6 +46,7 @@ from .host_process import process_clock
 from .pod_identity import pod_clock, read_pod
 from .residency import ResidencyIndex
 from .residency_feed import ResidencyFeed
+from .trust import connection_hooks
 
 ATTESTATION_PATH = "/v1/attestation"
 PROCESS_PATH = "/v1/process"
@@ -54,6 +55,9 @@ HCA_PATH = "/v1/hca"
 # A Kubernetes engine pod's records and published attestation. Its sidecar serves them to the
 # gate Jobs, because the pod keeps them in an emptyDir that no Job mounts.
 EVIDENCE_PATH = "/v1/pod-evidence"
+# The engine's own metrics, which the sidecar reads with the engine's key where the engine
+# guards its routes.
+ENGINE_METRICS_PATH = "/v1/engine-metrics"
 # The kernel's RDMA device tree, and the file that identifies the running host boot.
 INFINIBAND = Path("/sys/class/infiniband")
 BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
@@ -218,6 +222,7 @@ async def fetch_engine_identity(
     reader: EngineIdentityReader | None = None,
     attestation_url: str | None = None,
     process: Callable[[], float] | None = None,
+    event_hooks: Mapping[str, list[Callable[[httpx.Request], Awaitable[None]]]] | None = None,
 ) -> EngineIdentity:
     if reader is None:
         reader = load_backend(DEFAULT_BACKEND).identity
@@ -232,7 +237,9 @@ async def fetch_engine_identity(
             )
         else:
             raise ValueError("the engine publishes no process start; read it through its sidecar")
-    async with httpx.AsyncClient(timeout=timeout_s, transport=transport, headers=headers) as client:
+    async with httpx.AsyncClient(
+        timeout=timeout_s, transport=transport, headers=headers, event_hooks=event_hooks
+    ) as client:
         return await reader.read(client, engine_base, process_start=start)
 
 
@@ -685,36 +692,58 @@ def build_app(
     kubelet: Callable[[], dict[str, int]] | None = None,
     headers: Mapping[str, str] | None = None,
     evidence: Callable[[], dict[str, Any]] | None = None,
+    metrics_path: str | None = None,
 ) -> FastAPI:
     """Return the sidecar app.
 
-    `headers` is the engine's authorization header. It goes with every request that the sidecar
-    sends the engine, and never to a sidecar. With `evidence`, a pod's sidecar serves the evidence
-    of the pod on EVIDENCE_PATH to a caller that sends `headers` when the engine has a key.
+    `headers` is the engine's authorization header. It goes only to an engine that guards its
+    routes, on a connection whose engine process start the sidecar found to be the bound one.
+    With `evidence`, a pod's sidecar serves the pod's evidence on EVIDENCE_PATH to a caller that
+    sends `headers` when the engine has a key. With `metrics_path`, it serves the engine's
+    metrics from that route on ENGINE_METRICS_PATH.
     """
     app = FastAPI(title="narwhal-engine-attestation")
     # Each sidecar process serves its own epoch.
     epoch = uuid4().hex
+    identity_reader = reader or load_backend(DEFAULT_BACKEND).identity
+    guarded = identity_reader.identity_needs_key and bool(headers)
+
+    def changed() -> HTTPException:
+        return HTTPException(
+            status_code=503, detail="engine process changed; restart the attestation sidecar"
+        )
+
+    async def bound_process() -> None:
+        if process is None:
+            raise ValueError("an engine that guards its routes needs a process clock")
+        if await asyncio.to_thread(process) != bound_identity.process_start_time_seconds:
+            raise changed()
+
+    # Each connection that carries the key opens to the bound process.
+    keyed_hooks = connection_hooks(bound_process)
 
     async def current_identity() -> EngineIdentity:
+        keyed, clock, hooks = None, process, None
         try:
+            if guarded:
+                await bound_process()
+                start = bound_identity.process_start_time_seconds
+                keyed, clock, hooks = headers, lambda: start, keyed_hooks
             current = await fetch_engine_identity(
                 engine_base,
                 timeout_s=timeout_s,
                 transport=transport,
-                headers=headers,
-                reader=reader,
-                process=process,
+                headers=keyed,
+                reader=identity_reader,
+                process=clock,
+                event_hooks=hooks,
             )
         except (httpx.HTTPError, OSError, ValueError, subprocess.SubprocessError) as exc:
             raise HTTPException(
                 status_code=503, detail=f"engine identity unreadable: {exc}"
             ) from exc
         if current != bound_identity:
-            raise HTTPException(
-                status_code=503,
-                detail="engine process changed; restart the attestation sidecar",
-            )
+            raise changed()
         return current
 
     @app.get("/health")
@@ -739,6 +768,31 @@ def build_app(
         pod = await asyncio.to_thread(kubelet) if kubelet is not None else None
         text = "".join(line + "\n" for line in render_restarts(counts, pod))
         return Response(content=text, media_type=CONTENT_TYPE)
+
+    if metrics_path is not None:
+
+        @app.get(ENGINE_METRICS_PATH, summary="The engine's metrics, read with its key")
+        async def engine_metrics() -> Response:
+            try:
+                if guarded:
+                    await bound_process()
+                async with httpx.AsyncClient(
+                    timeout=timeout_s,
+                    transport=transport,
+                    headers=headers if guarded else None,
+                    event_hooks=keyed_hooks if guarded else None,
+                ) as client:
+                    response = await client.get(engine_base.rstrip("/") + metrics_path)
+            except (httpx.HTTPError, OSError, ValueError, subprocess.SubprocessError) as exc:
+                raise HTTPException(
+                    status_code=503, detail=f"engine metrics unreadable: {exc}"
+                ) from exc
+            if response.status_code != 200:
+                raise HTTPException(
+                    status_code=503, detail=f"engine metrics returned HTTP {response.status_code}"
+                )
+            media = response.headers.get("content-type", CONTENT_TYPE)
+            return Response(content=response.content, media_type=media)
 
     @app.get(ATTESTATION_PATH)
     async def attestation() -> dict[str, Any]:
@@ -841,8 +895,8 @@ def main(
 ) -> int:
     """Run the sidecar.
 
-    `engine_headers` is the engine's authorization header. It goes with every request to the
-    engine, and the contract tool passes the headers of its launch. Without it, the header holds
+    `engine_headers` is the engine's authorization header, for the identity reads that need it.
+    The contract tool passes the headers of its launch. Without it, the header holds
     the key in the variable that `--engine-key-env` names. `evidence` is the evidence of a pod
     sidecar, which `build_app` serves.
     """
@@ -867,8 +921,8 @@ def main(
     parser.add_argument(
         "--engine-key-env",
         metavar="NAME",
-        help="environment variable holding the engine API key, sent as a bearer token on "
-        "every request to the engine",
+        help="environment variable holding the engine API key, sent as a bearer token on the "
+        "identity reads that need it",
     )
     parser.add_argument(
         "--kv-events",
@@ -993,6 +1047,7 @@ def main(
                 kubelet=_kubelet(args.pod),
                 headers=headers,
                 evidence=evidence,
+                metrics_path=backend.metrics.path,
             ),
             host=args.host,
             port=args.port,

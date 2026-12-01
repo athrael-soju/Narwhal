@@ -33,6 +33,7 @@ from narwhal.deployment.attestation_contract.capture import (
     save_startup_log,
 )
 from narwhal.deployment.attestation_contract.document import engine_document
+from narwhal.deployment.launch_engine import docker as launch_docker
 from narwhal.deployment.launch_engine.check import read_checked
 from narwhal.engines.attestation import AttestationDocument, EngineIdentity, make_attestation
 from tests.backends.contract import (
@@ -372,7 +373,7 @@ class StartupLogTests(unittest.TestCase):
             failed = subprocess.CompletedProcess([], 1, stdout=b"Error: No such container\n")
             with (
                 patch.object(capture_module, "live_identity", return_value=CONTAINER),
-                patch.object(capture_module.subprocess, "run", return_value=failed) as docker,
+                patch.object(launch_docker.subprocess, "run", return_value=failed) as docker,
                 self.assertRaisesRegex(
                     ValueError, "^docker logs exited 1: Error: No such container$"
                 ),
@@ -383,7 +384,7 @@ class StartupLogTests(unittest.TestCase):
                 (["docker", "logs", "--since", "2026-01-01T00:00:00Z", CONTAINER],),
             )
             self.assertEqual(docker.call_args.kwargs["stderr"], subprocess.STDOUT)
-            self.assertEqual(docker.call_args.kwargs["timeout"], capture_module.DOCKER_LOGS_SECONDS)
+            self.assertEqual(docker.call_args.kwargs["timeout"], launch_docker.DOCKER_LOGS_SECONDS)
             self.assertEqual(list(attempt.iterdir()), [])
 
     def test_a_native_engine_attests_a_copy_of_its_growing_log(self):
