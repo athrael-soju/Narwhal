@@ -746,6 +746,7 @@ class RefreshDigestTests(unittest.TestCase):
             release_dry_run.REGISTRY_IMAGE,
         ):
             self.assertIn(image.split("@")[0], found)
+        source_tree.checkout_file("Dockerfile")
         self.assertIn("python:3.15-slim-trixie", found)
 
 
