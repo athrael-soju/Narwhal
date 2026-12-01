@@ -32,7 +32,7 @@ Run the local checks:
 make check
 ```
 
-To add or change a pin, write it as a bare `name==version` line, with an optional `; marker`, and write its hashes with `python tools/maintenance/hash_constraints.py`. An install fails when it needs a package that the file does not pin. After any change to `pyproject.toml` or `constraints-dev.txt`, reinstall against the pins with:
+To add or change a pin, write it as a bare `name==version` line, with an optional `; marker`, and write its hashes with `python tools/maintenance/hash_constraints.py`. An install fails when it needs a package that the file does not pin, or a package with no wheel for the interpreter. After any change to `pyproject.toml` or `constraints-dev.txt`, reinstall against the pins with:
 
 ```bash
 make sync
@@ -44,7 +44,7 @@ To use an existing virtual environment, set `VENV_PYTHON`. It applies to `make s
 make sync VENV_PYTHON=/path/to/venv/bin/python
 ```
 
-A venv made with `uv venv` has no pip. `make sync` and `make docs-setup` install into it with `uv pip install`, which needs `uv` on `PATH` and checks the same hashes.
+A venv made with `uv venv` has no pip. `install_pinned.py` takes the same steps in it with `uv pip`, which needs `uv` on `PATH`.
 
 These targets run the checks:
 
@@ -464,7 +464,7 @@ Before the `publish` job creates the GitHub release, the same workflow publishes
 
 The jobs use no secret. GHCR makes a new package private. On the first publish, while `pypi` waits for approval, set `narwhal`, `narwhal-host` and `charts/narwhal` to public in the package settings. Connect each to this repository if GHCR has not.
 
-Every Monday, `.github/workflows/digests.yml` runs `tools/maintenance/refresh_digests.py`. The script moves each image that a tracked file pins by tag and digest to the digest its tag names that day, in every file that holds the old digest, and keeps the tag. When a digest moved, the workflow force-pushes the change to `automation/image-digests`, opens or updates its pull request to `main`, and runs CI on it. An image pinned by digest alone keeps its digest. Dependabot proposes the action pins and the Python pins weekly.
+Every Monday, `.github/workflows/digests.yml` runs `tools/maintenance/refresh_digests.py`. The script moves each image that a tracked file pins by tag and digest to the digest its tag names that day, in every file that holds the old digest, and keeps the tag. When a digest moved, the workflow force-pushes the change to `automation/image-digests`, opens or updates its pull request to `main`, and runs CI on it. An image pinned by digest alone has no tag to follow: it moves only when it holds the old digest of a tag pin, as `HAPROXY_IMAGE` in `tools/maintenance/chart_e2e.py` holds `haproxy:3.4-alpine`'s. Dependabot proposes the action pins and the Python pins weekly, except `pymdown-extensions`, which has one pin per Python range: update both by hand and rewrite their hashes with `python tools/maintenance/hash_constraints.py`.
 
 To bump an upstream image to a new tag, change its pin in `release_manifest.py`, and the narwhal chart's default in `values.yaml`. For the monitoring images, change the pin in `src/narwhal/observability/stack/start/services.py` and `compose.yml`. The unit suite fails while they differ.
 

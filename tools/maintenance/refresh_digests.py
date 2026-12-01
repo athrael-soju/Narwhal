@@ -4,7 +4,8 @@
 digest, asks the registry for the tag's digest with `docker buildx imagetools inspect`, and
 replaces each old digest in every tracked file that holds it, so the copies of a pin stay equal.
 It keeps each tag: a new upstream version is a reviewed change. An image pinned by digest alone
-has no tag to follow and is listed, not changed. `--summary FILE` writes the changes as Markdown
+has no tag to follow: it moves only when it holds the digest of a tag pin that moves, as a copy
+of that pin does. `--summary FILE` writes the changes as Markdown
 for the pull request that `.github/workflows/digests.yml` opens.
 """
 
@@ -24,6 +25,7 @@ PINNED = re.compile(
     r"(?<![\w./:-])(?P<image>(?:[a-z0-9.-]+(?::[0-9]+)?/)?[a-z0-9][a-z0-9._/-]*)"
     r":(?P<tag>[A-Za-z0-9_][A-Za-z0-9._-]{0,127})@sha256:(?P<digest>[0-9a-f]{64})"
 )
+REGISTRY_DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 DIGEST_ONLY = re.compile(r"(?<![\w./:-])(?P<image>[a-z0-9][a-z0-9._/:-]*)@sha256:[0-9a-f]{64}")
 # A Python constant may split a reference into adjacent string literals across lines.
 ADJACENT_LITERALS = re.compile(r'"\s*\n\s*"')
@@ -93,6 +95,8 @@ def refresh(root: Path, resolve: Callable[[str], str] = registry_digest) -> Refr
     for reference, digests in sorted(found.items()):
         try:
             current = resolve(reference)
+            if not REGISTRY_DIGEST.fullmatch(current):
+                raise ValueError(f"the registry named {current!r}, not a sha256 digest")
         except (subprocess.SubprocessError, KeyError, ValueError) as error:
             outcome.failed[reference] = str(error).strip().splitlines()[-1] if str(error) else ""
             continue
@@ -136,7 +140,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     for reference, error in sorted(outcome.failed.items()):
         print(f"::warning::{reference}: the registry did not answer: {error}")
     for image in sorted(outcome.digest_only):
-        print(f"{image} is pinned by digest alone and keeps its digest")
+        print(f"{image} is pinned by digest alone: it moves only with a tag pin's digest")
     if arguments.summary is not None:
         arguments.summary.write_text(summary(outcome))
 

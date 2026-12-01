@@ -5,7 +5,9 @@ project's build and runtime requirements and the extras against the pins, instal
 resolved packages in pip's hash-checking mode, then installs the project with `--no-deps
 --no-build-isolation` and runs `pip check`. A positional wheel, with optional `[extras]`, is
 installed the same way, and a positional name such as `build` installs that pin. The script
-fails when the resolution needs a package that the constraints do not pin.
+fails when the resolution needs a package that the constraints do not pin, and takes only wheels
+from the index, since building a source archive would fetch unhashed build dependencies. An
+interpreter without pip, such as one in a `uv venv`, gets the same steps through `uv pip`.
 
 pip turns hash-checking mode on for an install whose constraints carry a hash, and that mode
 refuses the unpinned project itself, so one `pip install -c` cannot install against hashed pins.
@@ -17,6 +19,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -122,29 +125,79 @@ def project_requirements(project: Path, extras: Sequence[str]) -> list[str]:
     return requirements
 
 
+ONLY_WHEELS = "--only-binary=:all:"
+
+
+@dataclass(frozen=True)
+class Installer:
+    """The commands of pip, or of uv for an environment without pip, against one interpreter."""
+
+    python: str
+    uv: bool
+    no_cache: bool = False
+
+    def pip(self, *arguments: str) -> list[str]:
+        if self.uv:
+            return ["uv", "pip", arguments[0], "--python", self.python, *arguments[1:]]
+        return [self.python, "-m", "pip", *arguments]
+
+    def install(self, *arguments: str) -> list[str]:
+        cache = (["--no-cache"] if self.uv else ["--no-cache-dir"]) if self.no_cache else []
+        return self.pip("install", *cache, *arguments)
+
+    def resolved(self, plain: Path, targets: Sequence[str], scratch: Path) -> list[tuple[str, str]]:
+        """Return `(name, version)` of each index package an install of `targets` takes."""
+        if self.uv:
+            wanted = scratch / "requirements.in"
+            wanted.write_text("".join(f"{target}\n" for target in targets))
+            locked = scratch / "requirements.txt"
+            command = [
+                "uv", "pip", "compile", str(wanted), "--python", self.python, "--quiet",
+                "--no-header", "--no-annotate", ONLY_WHEELS, "-c", str(plain), "-o", str(locked),
+            ]  # fmt: skip
+            subprocess.run(command, check=True)
+            found = (PIN.match(line.strip()) for line in locked.read_text().splitlines())
+            return [(pin[1], pin[2]) for pin in found if pin is not None]
+        report = scratch / "report.json"
+        command = self.pip(
+            "install", "--dry-run", "--ignore-installed", "--quiet", ONLY_WHEELS,
+            "--report", str(report), "-c", str(plain), *targets,
+        )  # fmt: skip
+        subprocess.run(command, check=True)
+        return [
+            (item["metadata"]["name"], item["metadata"]["version"])
+            for item in json.loads(report.read_text())["install"]
+            if not item["download_info"]["url"].startswith("file:")
+        ]
+
+
+def installer(python: str, choice: str, no_cache: bool) -> Installer:
+    """Use pip when `python` has it, and uv otherwise, unless `choice` names one."""
+    if choice == "auto":
+        probe = subprocess.run([python, "-m", "pip", "--version"], check=False, capture_output=True)
+        if probe.returncode == 0:
+            choice = "pip"
+        elif shutil.which("uv"):
+            choice = "uv"
+        else:
+            raise SystemExit(f"{python} has no pip and uv is not on PATH")
+    return Installer(python, choice == "uv", no_cache)
+
+
 def resolve(
-    python: str, constraints: Path, pins: Sequence[Pin], targets: Sequence[str]
+    tool: Installer, constraints: Path, pins: Sequence[Pin], targets: Sequence[str]
 ) -> list[Pin]:
-    """Return the pins of every package pip would install for `targets` with `python`."""
+    """Return the pins of every package an install of `targets` takes from the index."""
     by_key = {pin.key: pin for pin in pins}
     with tempfile.TemporaryDirectory() as scratch:
         plain = Path(scratch) / "constraints.txt"
         plain.write_text("".join(f"{pin.requirement()}\n" for pin in pins))
-        report = Path(scratch) / "report.json"
-        command = [
-            python, "-m", "pip", "install", "--dry-run", "--ignore-installed", "--quiet",
-            "--report", str(report), "-c", str(plain), *targets,
-        ]  # fmt: skip
-        subprocess.run(command, check=True)
-        installs = json.loads(report.read_text())["install"]
+        found = tool.resolved(plain, targets, Path(scratch))
     resolved, missing = [], []
-    for item in installs:
-        if item["download_info"]["url"].startswith("file:"):
-            continue
-        metadata = item["metadata"]
-        pin = by_key.get((canonical(metadata["name"]), metadata["version"]))
+    for name, version in found:
+        pin = by_key.get((canonical(name), version))
         if pin is None:
-            missing.append(f"{metadata['name']}=={metadata['version']}")
+            missing.append(f"{name}=={version}")
         else:
             resolved.append(pin)
     if missing:
@@ -167,18 +220,13 @@ def install(arguments: argparse.Namespace) -> None:
         targets += project_requirements(arguments.project, arguments.extras)
     if not targets:
         raise SystemExit("name --project or a wheel to install")
-    pip = [
-        arguments.python,
-        "-m",
-        "pip",
-        "install",
-        *(["--no-cache-dir"] if arguments.no_cache else []),
-    ]
-    resolved = resolve(arguments.python, constraints, pins, targets)
+    tool = installer(arguments.python, arguments.installer, arguments.no_cache)
+    resolved = resolve(tool, constraints, pins, targets)
     with tempfile.TemporaryDirectory() as scratch:
         hashed = Path(scratch) / "requirements.txt"
         hashed.write_text(render([], [Pin(p.name, p.version, None, p.hashes) for p in resolved]))
-        subprocess.run([*pip, "--require-hashes", "--no-deps", "-r", str(hashed)], check=True)
+        command = tool.install(ONLY_WHEELS, "--require-hashes", "--no-deps", "-r", str(hashed))
+        subprocess.run(command, check=True)
     # A named requirement is installed by the hashed step. Only a local file is left.
     local = [
         path
@@ -189,8 +237,8 @@ def install(arguments: argparse.Namespace) -> None:
         project = str(arguments.project)
         local.extend(["-e", project] if arguments.editable else [project])
     if local:
-        subprocess.run([*pip, "--no-deps", "--no-build-isolation", *local], check=True)
-    subprocess.run([arguments.python, "-m", "pip", "check"], check=True)
+        subprocess.run(tool.install("--no-deps", "--no-build-isolation", *local), check=True)
+    subprocess.run(tool.pip("check"), check=True)
 
 
 def main(argv: Sequence[str] | None = None) -> None:
@@ -203,7 +251,13 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--editable", action="store_true", help="install --project editable")
     parser.add_argument("--python", default=sys.executable, help="interpreter to install into")
     parser.add_argument("--constraints", type=Path, default=CONSTRAINTS)
-    parser.add_argument("--no-cache", action="store_true", help="pass --no-cache-dir to pip")
+    parser.add_argument("--no-cache", action="store_true", help="install without the cache")
+    parser.add_argument(
+        "--installer",
+        choices=("auto", "pip", "uv"),
+        default="auto",
+        help="pip when the interpreter has it and uv otherwise (auto), or the one named",
+    )
     arguments = parser.parse_args(argv)
     arguments.extras = [extra for extra in arguments.extras.split(",") if extra]
     if arguments.editable and arguments.project is None:

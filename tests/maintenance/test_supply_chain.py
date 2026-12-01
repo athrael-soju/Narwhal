@@ -298,14 +298,23 @@ class HashedConstraintTests(unittest.TestCase):
             [],
         )
 
-    def test_the_documentation_pins_resolve_on_every_supported_python(self) -> None:
-        versions = {
-            pin.version
+    def test_each_supported_python_takes_exactly_one_pymdown_pin(self) -> None:
+        markers = [
+            Marker(pin.marker or "python_version >= '0'")
             for pin in install_pinned.parse(CONSTRAINTS)
             if pin.name == "pymdown-extensions"
-        }
-        self.assertEqual(len(versions), 2)
-        self.assertIn("mkdocs-material", constraint_pins())
+        ]
+        self.assertEqual(len(markers), 2)
+        project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
+        lowest = int(re.fullmatch(r">=3\.(\d+)", project["requires-python"])[1])  # type: ignore[index]
+        highest = max(
+            int(found)
+            for found in re.findall(r"Python :: 3\.(\d+)$", "\n".join(project["classifiers"]), re.M)
+        )
+        for minor in range(lowest, highest + 1):
+            environment = {"python_version": f"3.{minor}", "python_full_version": f"3.{minor}.0"}
+            taken = [marker for marker in markers if marker.evaluate(environment)]
+            self.assertEqual(len(taken), 1, f"Python 3.{minor} takes {len(taken)} pins")
 
 
 class InstallPinnedTests(unittest.TestCase):
@@ -351,9 +360,9 @@ class InstallPinnedTests(unittest.TestCase):
             unittest.mock.patch.object(subprocess, "run", self.report(installs)),
             self.assertRaisesRegex(SystemExit, "does not pin beta==2.0"),
         ):
-            install_pinned.resolve("python", ROOT / "c.txt", pins, ["x"])
+            install_pinned.resolve(PIP, ROOT / "c.txt", pins, ["x"])
         with unittest.mock.patch.object(subprocess, "run", self.report(installs[:2])):
-            resolved = install_pinned.resolve("python", ROOT / "c.txt", pins, ["x"])
+            resolved = install_pinned.resolve(PIP, ROOT / "c.txt", pins, ["x"])
         self.assertEqual([pin.name for pin in resolved], ["alpha"])
 
     def test_resolve_refuses_another_version_of_a_pinned_package(self) -> None:
@@ -363,7 +372,7 @@ class InstallPinnedTests(unittest.TestCase):
             unittest.mock.patch.object(subprocess, "run", self.report(installs)),
             self.assertRaisesRegex(SystemExit, "does not pin alpha==1.1"),
         ):
-            install_pinned.resolve("python", ROOT / "c.txt", pins, ["x"])
+            install_pinned.resolve(PIP, ROOT / "c.txt", pins, ["x"])
 
     def test_install_takes_hashed_pins_then_the_project_without_dependencies(self) -> None:
         commands: list[list[str]] = []
@@ -380,12 +389,33 @@ class InstallPinnedTests(unittest.TestCase):
 
         with unittest.mock.patch.object(subprocess, "run", run):
             install_pinned.main(
-                ["--project", ".", "--extras", "dev", "--editable", "--python", "py"]
+                [
+                    "--project",
+                    ".",
+                    "--extras",
+                    "dev",
+                    "--editable",
+                    "--python",
+                    "py",
+                    "--installer",
+                    "pip",
+                ]
             )
         self.assertIn("--dry-run", commands[0])
+        self.assertIn("--only-binary=:all:", commands[0])
         self.assertNotIn("--hash", Path(commands[0][commands[0].index("-c") + 1]).name)
         self.assertEqual(
-            commands[1][:7], ["py", "-m", "pip", "install", "--require-hashes", "--no-deps", "-r"]
+            commands[1][:8],
+            [
+                "py",
+                "-m",
+                "pip",
+                "install",
+                "--only-binary=:all:",
+                "--require-hashes",
+                "--no-deps",
+                "-r",
+            ],
         )
         self.assertEqual(
             commands[2],
@@ -412,11 +442,109 @@ class InstallPinnedTests(unittest.TestCase):
                 )  # type: ignore[operator]
 
             with unittest.mock.patch.object(subprocess, "run", run):
-                install_pinned.main([f"{wheel}[gateway]", "build", "--python", "py", "--no-cache"])
+                install_pinned.main(
+                    [
+                        f"{wheel}[gateway]",
+                        "build",
+                        "--python",
+                        "py",
+                        "--no-cache",
+                        "--installer",
+                        "pip",
+                    ]
+                )
         self.assertEqual(commands[0][-2:], [f"{wheel}[gateway]", "build"])
         self.assertIn("--no-cache-dir", commands[1])
         self.assertEqual(commands[2][-1], str(wheel))
         self.assertNotIn("build", commands[2][4:])
+
+    def compiled(self, lines: list[str], commands: list[list[str]]) -> object:
+        def run(command: list[str], check: bool) -> subprocess.CompletedProcess[str]:
+            commands.append(command)
+            if command[:3] == ["uv", "pip", "compile"]:
+                Path(command[command.index("-o") + 1]).write_text("\n".join(lines) + "\n")
+            return subprocess.CompletedProcess(command, 0)
+
+        return run
+
+    def test_an_interpreter_without_pip_installs_the_same_steps_with_uv(self) -> None:
+        def probe(command: list[str], **options: object) -> subprocess.CompletedProcess[str]:
+            return subprocess.CompletedProcess(command, 1)
+
+        with (
+            unittest.mock.patch.object(subprocess, "run", probe),
+            unittest.mock.patch.object(install_pinned.shutil, "which", return_value="/bin/uv"),
+        ):
+            self.assertTrue(install_pinned.installer("py", "auto", False).uv)
+        with (
+            unittest.mock.patch.object(subprocess, "run", probe),
+            unittest.mock.patch.object(install_pinned.shutil, "which", return_value=None),
+            self.assertRaisesRegex(SystemExit, "has no pip and uv is not on PATH"),
+        ):
+            install_pinned.installer("py", "auto", False)
+        commands: list[list[str]] = []
+        version = constraint_pins()["pyyaml"]
+        lines = [f"pyyaml=={version}", "narwhal-inference @ file:///src"]
+        with unittest.mock.patch.object(subprocess, "run", self.compiled(lines, commands)):
+            install_pinned.main(
+                [
+                    "--project",
+                    ".",
+                    "--extras",
+                    "dev",
+                    "--editable",
+                    "--python",
+                    "py",
+                    "--installer",
+                    "uv",
+                ]
+            )
+        self.assertEqual(commands[0][:5], ["uv", "pip", "compile", commands[0][3], "--python"])
+        self.assertIn("--only-binary=:all:", commands[0])
+        self.assertEqual(
+            commands[1][:9],
+            [
+                "uv",
+                "pip",
+                "install",
+                "--python",
+                "py",
+                "--only-binary=:all:",
+                "--require-hashes",
+                "--no-deps",
+                "-r",
+            ],
+        )
+        self.assertEqual(
+            commands[2],
+            [
+                "uv",
+                "pip",
+                "install",
+                "--python",
+                "py",
+                "--no-deps",
+                "--no-build-isolation",
+                "-e",
+                ".",
+            ],
+        )
+        self.assertEqual(commands[3], ["uv", "pip", "check", "--python", "py"])
+
+    def test_the_uv_path_refuses_a_package_the_constraints_do_not_pin(self) -> None:
+        pins = install_pinned.parse("alpha==1.0 \\\n    --hash=sha256:" + fake_hash("a") + "\n")
+        commands: list[list[str]] = []
+        lines = ["alpha==1.0", "annotated-doc==0.0.5"]
+        with (
+            unittest.mock.patch.object(subprocess, "run", self.compiled(lines, commands)),
+            self.assertRaisesRegex(SystemExit, "does not pin annotated-doc==0.0.5"),
+        ):
+            install_pinned.resolve(
+                install_pinned.Installer("py", uv=True), ROOT / "c.txt", pins, ["x"]
+            )
+
+
+PIP = install_pinned.Installer("python", uv=False)
 
 
 class InstallCommandTests(unittest.TestCase):
@@ -430,12 +558,31 @@ class InstallCommandTests(unittest.TestCase):
                 for install in self.INSTALL.findall(text):
                     self.assertRegex(install, r"pip install dist/\*\.whl$", install)
 
+    def test_every_workflow_build_uses_the_installed_build_dependencies(self) -> None:
+        builds = []
+        for path in sorted(WORKFLOWS.glob("*.yml")):
+            for build in re.findall(r"python -m build\b[^\n]*", path.read_text()):
+                builds.append(build)
+                with self.subTest(workflow=path.name, build=build):
+                    self.assertIn("--no-isolation", build.split())
+        self.assertEqual(len(builds), 2)
+
+    def test_each_smoke_install_says_it_installs_unpinned(self) -> None:
+        for name in ("ci.yml", "release.yml"):
+            text = (WORKFLOWS / name).read_text()
+            self.assertIn(
+                "# Installs as a user does, unpinned, so the check sees what PyPI's resolver picks."
+                "\n          python -m pip install dist/*.whl\n",
+                text,
+                name,
+            )
+
     def test_each_workflow_install_of_the_checkout_uses_the_hashed_pins(self) -> None:
         expected = {
             "ci.yml": [
                 "python tools/maintenance/install_pinned.py --project . --extras dev --editable",
                 "python tools/maintenance/install_pinned.py --project . --extras dev --editable",
-                "python tools/maintenance/install_pinned.py build twine",
+                "python tools/maintenance/install_pinned.py build twine setuptools",
                 "python tools/maintenance/install_pinned.py --project . --extras dev,docs",
             ],
             "docs.yml": ["python tools/maintenance/install_pinned.py --project . --extras docs"],
@@ -454,43 +601,46 @@ class InstallCommandTests(unittest.TestCase):
             self.assertEqual(found, installs, name)
 
 
-class SchemaPinTests(unittest.TestCase):
-    def chart_check(self) -> str:
-        text = (ROOT / "Makefile").read_text()
-        return text.split("\nchart-check:", 1)[1].split("\n\n", 1)[0]
+PINNED_SCHEMAS = re.compile(
+    r"^https://raw\.githubusercontent\.com/yannh/kubernetes-json-schema/[0-9a-f]{40}/"
+)
+LOCAL_SCHEMAS = "{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
 
+
+def chart_check(makefile: str) -> str:
+    return makefile.split("\nchart-check:", 1)[1].split("\n\n", 1)[0]
+
+
+def unpinned_schema_locations(makefile: str) -> list[str]:
+    """Return each chart-check schema location that is neither a pinned commit nor the checkout."""
+    variables = dict(re.findall(r"(?m)^([A-Z_]+) :?= (.+)$", makefile))
+    unpinned = []
+    for location in re.findall(r"-schema-location '?([^'\s]+)'?", chart_check(makefile)):
+        value = re.sub(r"\$\(([A-Z_]+)\)", lambda found: variables[found[1]], location)
+        local = value == f"{variables['CHART_SCHEMAS']}/{LOCAL_SCHEMAS}"
+        if not local and not PINNED_SCHEMAS.match(value):
+            unpinned.append(value)
+    return unpinned
+
+
+class SchemaPinTests(unittest.TestCase):
     def test_every_kubeconform_schema_location_is_local_or_a_pinned_commit(self) -> None:
         makefile = (ROOT / "Makefile").read_text()
-        variables = dict(re.findall(r"(?m)^([A-Z_]+) :?= (.+)$", makefile))
-        locations = re.findall(r"-schema-location '?([^'\s]+)'?", self.chart_check())
-        self.assertEqual(len(locations), 2, locations)
-        for location in locations:
-            value = re.sub(r"\$\(([A-Z_]+)\)", lambda m: variables[m[1]], location)
-            with self.subTest(location=location):
-                self.assertNotEqual(value, "default")
-                if value.startswith("https://"):
-                    self.assertRegex(
-                        value,
-                        r"^https://raw\.githubusercontent\.com/yannh/kubernetes-json-schema/[0-9a-f]{40}/",
-                    )
-                else:
-                    self.assertEqual(
-                        value,
-                        variables["CHART_SCHEMAS"]
-                        + "/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json",
-                    )
+        self.assertEqual(len(re.findall(r"-schema-location ", chart_check(makefile))), 2)
+        self.assertEqual(unpinned_schema_locations(makefile), [])
 
     def test_the_check_refuses_an_unpinned_schema_location(self) -> None:
-        for value in (
+        makefile = (ROOT / "Makefile").read_text()
+        pinned = re.search(r"(?m)^KUBERNETES_SCHEMAS := (\S+)$", makefile)
+        assert pinned is not None
+        for location in (
             "default",
             "https://raw.githubusercontent.com/yannh/kubernetes-json-schema/master/x.json",
+            "https://example.com/schemas/{{.ResourceKind}}.json",
         ):
-            self.assertIsNone(
-                re.match(
-                    r"^https://raw\.githubusercontent\.com/yannh/kubernetes-json-schema/[0-9a-f]{40}/",
-                    value,
-                )
-            )
+            with self.subTest(location=location):
+                doctored = makefile.replace(pinned[0], f"KUBERNETES_SCHEMAS := {location}")
+                self.assertEqual(unpinned_schema_locations(doctored), [location])
 
     def test_every_downloaded_crd_bundle_has_a_sha256(self) -> None:
         from tools.maintenance import gateway_crds, operator_schemas
@@ -560,6 +710,27 @@ class RefreshDigestTests(unittest.TestCase):
         self.assertIn(self.OLD, (root / "values.yaml").read_text())
         self.assertIn("haproxy:3.4-alpine", refresh_digests.summary(outcome))
 
+    def test_a_registry_answer_that_is_not_a_digest_leaves_the_pin(self) -> None:
+        for answer in ("latest", "sha256:abc", f"sha512:{self.NEW}", f"sha256:{self.NEW}\n"):
+            with self.subTest(answer=answer):
+                root = self.repository()
+                outcome = refresh_digests.refresh(root, lambda reference, answer=answer: answer)
+                self.assertEqual(outcome.moved, {})
+                self.assertIn("haproxy:3.4-alpine", outcome.failed)
+                self.assertIn("not a sha256 digest", outcome.failed["haproxy:3.4-alpine"])
+                self.assertIn(self.OLD, (root / "values.yaml").read_text())
+
+    def test_a_digest_only_copy_moves_with_its_tag_pin(self) -> None:
+        root = self.repository()
+        resolved = {
+            "haproxy:3.4-alpine": f"sha256:{self.NEW}",
+            "prom/prometheus:v3.16.0": f"sha256:{self.STAY}",
+        }
+        refresh_digests.refresh(root, resolved.__getitem__)
+        self.assertEqual(
+            (root / "e2e.py").read_text(), f'COPY = "docker.io/library/haproxy@sha256:{self.NEW}"\n'
+        )
+
     def test_the_repository_pins_are_found(self) -> None:
         found = {
             reference
@@ -591,6 +762,7 @@ class AutomationTests(unittest.TestCase):
             self.assertIn(update["commit-message"]["prefix"], types)
             [group] = update["groups"].values()
             self.assertEqual(group["patterns"], ["*"])
+        self.assertEqual(updates["pip"]["ignore"], [{"dependency-name": "pymdown-extensions"}])
 
     def test_ci_runs_on_a_dependabot_pull_request_without_the_box(self) -> None:
         text = (WORKFLOWS / "ci.yml").read_text()

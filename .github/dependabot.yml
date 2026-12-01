@@ -22,3 +22,7 @@ updates:
     groups:
       python:
         patterns: ['*']
+    # Two pins with different markers, one per Python range. Updated by hand with
+    # tools/maintenance/hash_constraints.py.
+    ignore:
+      - dependency-name: pymdown-extensions
