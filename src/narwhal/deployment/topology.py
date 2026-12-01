@@ -263,6 +263,15 @@ def _one_address(
     return same[0] if len(same) == 1 else ""
 
 
+def interface_address(observed: Mapping[str, Any], name: str) -> str:
+    """Return the global address of interface `name` that `observed` shows, or "".
+
+    On a dual-stack interface it is the address of the first default route's IP version.
+    """
+    routes = _routes(observed)
+    return _one_address(observed.get("interfaces") or [], name, _family(routes[0]) if routes else 4)
+
+
 def _active(port: Mapping[str, Any]) -> bool:
     return str(port.get("state", "")).endswith("ACTIVE") and bool(port.get("verbs"))
 
@@ -860,12 +869,7 @@ def derive(
         if node_variable is None and chosen:
             if chosen != interface or not address:
                 # The interface the fleet names, by the default route's IP version.
-                routes = _routes(machine.observed)
-                address = _one_address(
-                    machine.observed.get("interfaces") or [],
-                    chosen,
-                    _family(routes[0]) if routes else 4,
-                )
+                address = interface_address(machine.observed, chosen)
                 interface_source = f"discovery: {chosen} on {machine.label}, {address}"
             if address:
                 found.put(env, n, "IP", address, interface_source)
