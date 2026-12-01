@@ -28,6 +28,7 @@ import shlex
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -146,6 +147,7 @@ from .runner import (
     Unobserved,
     check_directory,
 )
+from .stages import StageTimeout
 from .topology import GONE, SERVING_ENGINES, node_not_ready
 
 TARGET = "kubernetes"
@@ -286,6 +288,9 @@ WRITE_TRIES = 3
 NEVER_STARTS = ("CreateContainerConfigError", "InvalidImageName")
 # An engine pod that waits for its image this way runs no other image.
 IMAGE_FAILURES = ("ErrImagePull", "ImagePullBackOff")
+# The reasons the kubelet gives a pod it ends for its node's sake: an eviction for node pressure,
+# a node shutdown, and the preemption of a critical pod. The pod could run on that node later.
+DISRUPTIONS = ("Evicted", "Terminated", "Shutdown", "NodeShutdown", "Preempting")
 
 _COMPLETION_PROMPT = "Return one sentence about narwhals."
 _FABRIC_TEST = re.compile(r"NARWHAL_(FABRIC_TEST_PORT|(NODE_[1-9][0-9]*_)?RDMA_.*)")
@@ -513,6 +518,22 @@ def stage_seconds(env: Mapping[str, str], stage: str) -> float | None:
         if value.isdecimal():
             return float(value)
     return None
+
+
+@dataclass(frozen=True)
+class _Limit:
+    """The spec.timeouts limit of the stage attempt a thread runs, and when it ends."""
+
+    where: str
+    seconds: float
+    deadline: float
+    evidence: Path
+
+
+TIMEOUT_RECOVERY = (
+    "raise the stage's limit in spec.timeouts, or fix what held it, then set the fleet's "
+    "requested-at annotation"
+)
 
 
 # What the runner may do in the fleet's namespace and in the cluster. Each entry is a verb a
@@ -1017,15 +1038,39 @@ def _conditions(obj: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
     return {c.get("type"): c for c in (obj.get("status") or {}).get("conditions") or []}
 
 
+def disrupted(pod: Mapping[str, Any]) -> str | None:
+    """Return why the cluster ended the pod for its own reasons, or None.
+
+    Kubernetes gives the DisruptionTarget condition to a pod it evicts, preempts or ends for a
+    node shutdown. A failed pod with one of DISRUPTIONS as its reason counts too.
+    """
+    status = pod.get("status") or {}
+    condition = _conditions(pod).get("DisruptionTarget") or {}
+    if condition.get("status") == "True":
+        reason, message = condition.get("reason"), condition.get("message")
+    elif status.get("phase") == "Failed" and status.get("reason") in DISRUPTIONS:
+        reason, message = status["reason"], status.get("message")
+    else:
+        return None
+    node = (pod.get("spec") or {}).get("nodeName") or "its node"
+    name = (pod.get("metadata") or {}).get("name")
+    return f"the cluster ended pod {name} on {node}: {reason}: {message or 'no message'}"
+
+
+def _other_pod(uid: str, pod: Mapping[str, Any]) -> bool:
+    return (pod.get("metadata") or {}).get("uid") != uid
+
+
 def never_runs(pod: Mapping[str, Any], *, scheduled: bool) -> str | None:
     """Return why a pod will never run by itself, or None.
 
     The causes are a container whose configuration the kubelet cannot build and a pod the kubelet
     refused at admission, such as `OutOfnvidia.com/gpu` on a node a Job is pinned to. With
-    `scheduled`, a pod no node can schedule is a cause too.
+    `scheduled`, a pod no node can schedule is a cause too. A pod the cluster ended for its own
+    reasons, as `disrupted` says, is no cause: another pod takes its place.
     """
     status = pod.get("status") or {}
-    if status.get("phase") == "Failed" and status.get("reason"):
+    if status.get("phase") == "Failed" and status.get("reason") and not disrupted(pod):
         node = (pod.get("spec") or {}).get("nodeName") or "its node"
         return f"the kubelet on {node} refused the pod: {status['reason']}: " + str(
             status.get("message") or "no message"
@@ -1456,9 +1501,10 @@ def settings_env(fleet: Mapping[str, Any], settings: Mapping[str, Any]) -> dict[
 
     The narwhal chart writes the settings to controller.json: the state claim, the engines'
     ServiceAccount, the sidecars' and the controller's user and group, the controller's own image
-    and the cluster admin's model volume allow-lists. Every Job and sidecar runs that image, so a
-    fleet's editor never chooses the code that writes the state volume. The chart's images stand
-    in for the fleet's own when it leaves them out, and a `spec.release` supplies them instead.
+    and the cluster admin's model volume allow-lists. The routers, sidecars and most Jobs run that
+    image. The fabric and discovery Jobs run the fleet's images and write only their own
+    directories of the state volume. The chart's images stand in for the fleet's own when it
+    leaves them out, and a `spec.release` supplies them instead.
     """
     policy = VolumePolicy.from_values(settings)
     picker = settings.get("pickerLeaseSafetyMargin")
@@ -2123,18 +2169,26 @@ class _Action:
         where = key(self.name, context.instance)
         resumed = " (resumed)" if context.resumed else ""
         deployment.announce(f"{where}: attempt {context.attempt}{resumed}")
-        deployment.begin(context)
-        deployment.save_credential()
-        if context.resumed:
-            _empty(context.directory)
-        else:
-            deployment.remove_stale(context)
+        seconds = stage_seconds(deployment.env, self.name)
+        if seconds is not None:
+            evidence = context.directory / "logs"
+            limit = _Limit(where, seconds, deployment.clock() + seconds, evidence)
+            deployment.limits.current = limit
         try:
-            outcome = self.action(context)
-        except Exception as error:
-            name_fields(error)
-            raise
-        deployment.clean_up(context)
+            deployment.begin(context)
+            deployment.save_credential()
+            if context.resumed:
+                _empty(context.directory)
+            else:
+                deployment.remove_stale(context)
+            try:
+                outcome = self.action(context)
+            except Exception as error:
+                name_fields(error)
+                raise
+            deployment.clean_up(context)
+        finally:
+            deployment.limits.current = None
         deployment.announce(f"{where}: passed")
         return outcome
 
@@ -2230,6 +2284,8 @@ class KubernetesDeployment:
         self.key_checked_at: float | None = None
         # The variables of the topology discover derived, once read or derived.
         self._topology: dict[str, str] | None = None
+        # The spec.timeouts limit of the stage attempt each thread runs, as `current`.
+        self.limits = threading.local()
 
     # The runner.
 
@@ -2737,13 +2793,21 @@ class KubernetesDeployment:
 
         A background delete removes the Job first. Its pod holds its node's resources, such as the
         GPUs a discovery Job takes, until the kubelet ends it, and a Job started on that node before
-        then is refused at admission.
+        then is refused at admission. A pod being deleted on a node that is not Ready stays until
+        the node returns, and holds nothing a Job can use meanwhile, so the wait leaves it out.
         """
+
+        def held(pod: Mapping[str, Any]) -> bool:
+            node = (pod.get("spec") or {}).get("nodeName")
+            if not node or not pod["metadata"].get("deletionTimestamp"):
+                return True
+            return not self.node_lost(cluster, node)
+
         self._wait_gone(
             f"Job {name}",
             lambda: (
                 cluster.get(JOB, name) is not None
-                or bool(cluster.list(POD, {JOB_NAME_LABEL: name}))
+                or any(held(pod) for pod in cluster.list(POD, {JOB_NAME_LABEL: name}))
             ),
         )
 
@@ -2753,7 +2817,36 @@ class KubernetesDeployment:
         while left():
             if self.clock() > deadline:
                 raise ValueError(f"{what} was not deleted within {GONE_SECONDS}s")
-            self.sleep(POLL_SECONDS)
+            self.pause(POLL_SECONDS)
+
+    def pause(self, seconds: float) -> None:
+        """Wait `seconds` between two reads of a wait, unless the stage attempt ran out of time."""
+        self.check_limit()
+        self.sleep(seconds)
+
+    def check_limit(self) -> None:
+        """Raise `StageTimeout` once the stage attempt this thread runs is past its limit.
+
+        spec.timeouts sets the limit. An attempt of a stage it sets none for runs on.
+        """
+        limit: _Limit | None = getattr(self.limits, "current", None)
+        if limit is not None and self.clock() >= limit.deadline:
+            raise StageTimeout(
+                limit.where,
+                {
+                    "budget_seconds": limit.seconds,
+                    "evidence": str(limit.evidence),
+                    "recovery": TIMEOUT_RECOVERY,
+                },
+            )
+
+    def limited(self, seconds: float) -> float:
+        """Return how long a wait or Job of the running stage attempt may take.
+
+        That is the limit spec.timeouts sets for the stage, else `seconds`, the wait's own.
+        """
+        limit: _Limit | None = getattr(self.limits, "current", None)
+        return seconds if limit is None else limit.seconds
 
     # Jobs across restarts.
 
@@ -2858,15 +2951,18 @@ class KubernetesDeployment:
 
     def _gate_job(self, context: StageContext, gate: Gate, name: str) -> GateJob:
         keep = self.state_dir(context).removeprefix(f"{STATE}/") + f"/jobs/{name}"
-        return self._gate_job_at(gate, name, keep, context.run_id)
+        seconds = int(self.limited(JOB_SECONDS[gate.kind]))
+        return self._gate_job_at(gate, name, keep, context.run_id, seconds)
 
     @staticmethod
-    def _gate_job_at(gate: Gate, name: str, keep: str, run: str | None) -> GateJob:
+    def _gate_job_at(
+        gate: Gate, name: str, keep: str, run: str | None, seconds: int | None = None
+    ) -> GateJob:
         return GateJob(
             name=name,
             kind=gate.kind,
             command=["sh", "-c", _KEEP, "sh", *gate.command],
-            deadline_seconds=JOB_SECONDS[gate.kind],
+            deadline_seconds=seconds or JOB_SECONDS[gate.kind],
             keep=keep,
             node=gate.node,
             env=dict(gate.env),
@@ -2974,7 +3070,7 @@ class KubernetesDeployment:
                         f"Job {name}: its log could not be read ({error}); the next pass "
                         "adopts the Job and reads it again"
                     ) from error
-                self.sleep(backoff)
+                self.pause(backoff)
                 backoff = min(backoff * 2, BACKOFF_SECONDS)
         raise AssertionError("unreachable")
 
@@ -2994,7 +3090,7 @@ class KubernetesDeployment:
                         f"Job {name}: the API was unavailable for {self.clock() - started:.0f}s; "
                         "the next pass adopts the Job"
                     ) from error
-                self.sleep(backoff)
+                self.pause(backoff)
                 backoff = min(backoff * 2, BACKOFF_SECONDS)
 
     def _cancel(self, context: StageContext, cluster: Cluster) -> None:
@@ -3022,7 +3118,7 @@ class KubernetesDeployment:
         """
         cluster = self.cluster(context)
         here = where or gate.node or "cluster"
-        limit = JOB_SECONDS[gate.kind] + GRACE_SECONDS
+        limit = self.limited(JOB_SECONDS[gate.kind]) + GRACE_SECONDS
         deadline = self.clock() + limit
         while True:
             if getattr(context, "cancelled", False):
@@ -3055,10 +3151,15 @@ class KubernetesDeployment:
                 if gate.files:
                     self.remove(cluster, CONFIG_MAP, name)
                 raise NodeLost(
-                    f"Job {name} cannot run: node {gate.node} {why}; the controller tries again "
-                    + ("at the next pass" if why == GONE else "once the node is Ready")
+                    f"Job {name} cannot run: node {gate.node} {why}; "
+                    + (
+                        self.node_gone(gate.node)
+                        if why == GONE
+                        else "the controller tries again once the node is Ready"
+                    )
                 )
             if self.clock() > deadline:
+                self.check_limit()
                 raise GateFailed(
                     here,
                     f"Job {name}",
@@ -3066,11 +3167,13 @@ class KubernetesDeployment:
                     "did not finish within its time limit",
                     context.directory / "logs",
                 )
-            self.sleep(POLL_SECONDS)
+            self.pause(POLL_SECONDS)
         failed = conditions.get("Failed", {}).get("status") == "True"
         if failed and conditions["Failed"].get("reason") == "DeadlineExceeded":
             # The Job controller ended its pods at the Job's deadline and left no log to read.
-            # The Job ran out of time, as one whose image never pulled does.
+            # The Job ran out of time, as one whose image never pulled does. A Job started
+            # within its stage's attempt with the stage's limit takes the stage past it too.
+            self.check_limit()
             raise GateFailed(
                 here,
                 f"Job {name}",
@@ -3080,6 +3183,13 @@ class KubernetesDeployment:
             )
         pods = self._patient(name, limit, lambda: self.job_pods(cluster, job))
         pod = pods[-1] if pods else {}
+        if failed and pod and (why := disrupted(pod)):
+            # The Job starts another pod for a disruption its pod failure policy names. The Job
+            # failed, so the cluster ended this pod in a way that policy does not name.
+            self.remove(cluster, JOB, name)
+            if gate.files:
+                self._patient(name, limit, lambda: self.remove(cluster, CONFIG_MAP, name))
+            raise Interrupted(f"Job {name}: {why}; the next pass runs the gate again")
         if failed and pod and never_runs(pod, scheduled=False):
             # A pod the kubelet refused ran nothing, so it has no log to read.
             output = ""
@@ -3474,18 +3584,12 @@ class KubernetesDeployment:
         gone = sorted(name for name, node in found.items() if node is None)
         named = bool(engine_nodes(self.env))
         if gone:
-            access = self.recorded("access").relative_to(self.directory).as_posix()
-            _private(self.directory / STALE_INVENTORY_FILE, {"access": access, "gone": gone})
+            self.inventory_stale(gone)
             one = len(gone) == 1
             raise NodeLost(
                 f"discover cannot run: {'node' if one else 'nodes'} {', '.join(gone)} "
                 f"{'is' if one else 'are'} gone from the cluster. It stopped no engine, and "
-                "the next pass runs access again, which "
-                + (
-                    "fails until spec.engines.nodes names only nodes the cluster has"
-                    if named
-                    else "takes the Ready GPU nodes the cluster has now"
-                )
+                + self.access_again()
             )
         lost = {name: why for name, node in found.items() if (why := node_not_ready(node))}
         # An engine pod on a lost node stays Terminating until the node returns or its Node
@@ -3511,6 +3615,39 @@ class KubernetesDeployment:
                 "controller tries again once every node is Ready. For a node that will not "
                 f"return, {leave}"
             )
+
+    def inventory_stale(self, gone: Sequence[str]) -> None:
+        """Record that the nodes `gone` left the inventory `access` took, so it runs again.
+
+        The record joins the `cluster` input of the next pass. Nodes an earlier record of the same
+        inventory names stay in it.
+        """
+        access = self.recorded("access").relative_to(self.directory).as_posix()
+        recorded = stale_inventory(self.directory) or {}
+        if recorded.get("access") == access and isinstance(recorded.get("gone"), list):
+            gone = [*gone, *map(str, recorded["gone"])]
+        record = {"access": access, "gone": sorted(set(gone))}
+        if record != recorded:
+            _private(self.directory / STALE_INVENTORY_FILE, record)
+
+    def access_again(self) -> str:
+        """Return what the pass after a node left the cluster does, as the end of a message."""
+        return "the next pass runs access again, which " + (
+            "fails until spec.engines.nodes names only nodes the cluster has"
+            if engine_nodes(self.env)
+            else "takes the Ready GPU nodes the cluster has now"
+        )
+
+    def node_gone(self, node: str) -> str:
+        """Record that `node` left the cluster, and return what the next pass does about it.
+
+        Before `access` passed there is no inventory to mark, and the next pass runs it anyway.
+        """
+        try:
+            self.inventory_stale([node])
+        except ValueError:
+            return "the next pass runs access"
+        return self.access_again()
 
     def gpu_resource(self) -> str:
         """Return the GPU resource the engine pods request."""
@@ -4089,7 +4226,8 @@ class KubernetesDeployment:
                 pod = self._wait_pod(context, role, lambda p: p["metadata"].get("uid") != old)
         self._pin(cluster, self._wait_pod(context, role, lambda p: True), role)
         identity = None
-        deadline = self.clock() + START_SECONDS
+        seconds = self.limited(START_SECONDS)
+        deadline = self.clock() + seconds
         while identity is None:
             pod = cluster.get(POD, role)
             if pod is not None:
@@ -4100,11 +4238,25 @@ class KubernetesDeployment:
                     break
                 waiting = status.get("state", {}).get("waiting") or {}
                 if why := self.node_lost(cluster, self.node(role)):
-                    # Its pod is pinned to that node, which runs nothing new while it is lost.
+                    # Its pod is pinned to that node, which runs nothing new while it is lost. A
+                    # node gone from the cluster never returns, so access runs again.
                     raise NodeLost(
-                        f"{role} cannot start: node {self.node(role)} {why}; the controller "
-                        "tries again once the node is Ready"
+                        f"{role} cannot start: node {self.node(role)} {why}; "
+                        + (
+                            self.node_gone(self.node(role))
+                            if why == GONE
+                            else "the controller tries again once the node is Ready"
+                        )
                     )
+                if ended := disrupted(pod):
+                    # The StatefulSet makes the pod again, held at the placement gate.
+                    self.announce(f"engine-start[{role}]: {ended}; pinning its replacement")
+                    self.remove(cluster, POD, role)
+                    pod = self._wait_pod(
+                        context, role, functools.partial(_other_pod, pod["metadata"]["uid"])
+                    )
+                    self._pin(cluster, pod, role)
+                    continue
                 cause = never_runs(pod, scheduled=True) or refused_check(pod)
                 if cause is None and waiting.get("reason") in IMAGE_FAILURES:
                     cause = waiting.get("message", waiting["reason"])
@@ -4117,10 +4269,10 @@ class KubernetesDeployment:
                     self.node(role),
                     f"{role} start",
                     124,
-                    f"the engine container did not become ready within {START_SECONDS}s",
+                    f"the engine container did not become ready within {seconds:g}s",
                     context.directory / "logs",
                 )
-            self.sleep(POLL_SECONDS)
+            self.pause(POLL_SECONDS)
         assert pod is not None
         node = pod.get("spec", {}).get("nodeName", "")
         _private(
@@ -4235,7 +4387,7 @@ class KubernetesDeployment:
                     why,
                     context.directory / "logs",
                 )
-            self.sleep(POLL_SECONDS)
+            self.pause(POLL_SECONDS)
         assert statefulset is not None
         return statefulset
 
@@ -4252,7 +4404,7 @@ class KubernetesDeployment:
                 raise GateFailed(
                     "cluster", f"pod {name}", 124, "no new pod started", context.directory / "logs"
                 )
-            self.sleep(POLL_SECONDS)
+            self.pause(POLL_SECONDS)
 
     # engine-check
 
@@ -4552,7 +4704,7 @@ class KubernetesDeployment:
         role = context.instance
         engine = context.product("engine_identity", role)
         cluster = self.cluster(context)
-        deadline = self.clock() + START_SECONDS
+        deadline = self.clock() + self.limited(START_SECONDS)
         while True:
             pod = cluster.get(POD, role) or {}
             if pod.get("metadata", {}).get("uid") != engine["pod_uid"]:
@@ -4574,7 +4726,7 @@ class KubernetesDeployment:
                     "the attestation sidecar did not become ready",
                     context.directory / "logs",
                 )
-            self.sleep(POLL_SECONDS)
+            self.pause(POLL_SECONDS)
         value = {"pod": role, "pod_uid": engine["pod_uid"], "node": engine["node"], **identity}
         return Outcome(
             {"sidecar_identity": value},
@@ -4864,7 +5016,8 @@ class KubernetesDeployment:
         _private(context.directory / "objects.json", _redacted(objects))
         for document in objects:
             self.apply(cluster, document)
-        deadline = self.clock() + ROUTER_SECONDS
+        seconds = self.limited(ROUTER_SECONDS)
+        deadline = self.clock() + seconds
         # When each router pod, by uid, was first found with no node to run on.
         waiting: dict[str, float] = {}
         while True:
@@ -4892,10 +5045,10 @@ class KubernetesDeployment:
                     "cluster",
                     "router pair",
                     124,
-                    f"the router pair did not roll out within {ROUTER_SECONDS}s: {pending}",
+                    f"the router pair did not roll out within {seconds:g}s: {pending}",
                     context.directory / "logs",
                 )
-            self.sleep(POLL_SECONDS)
+            self.pause(POLL_SECONDS)
         _private(context.directory / "router.json", state)
         self._prune_router_files(cluster, objects)
         self._router_responses(context, completion=True)
@@ -5397,7 +5550,7 @@ test "$status" -eq 0 ||
         )
         [server_name] = deployment.start_gates(context, [server_gate])
         cluster = deployment.cluster(context)
-        deadline = deployment.clock() + JOB_SECONDS["fabric-server"]
+        deadline = deployment.clock() + deployment.limited(JOB_SECONDS["fabric-server"])
         while True:
             job = cluster.get(JOB, server_name) or {}
             replaced = bool(job) and bool(deployment.replaced(server_name, job))
@@ -5421,7 +5574,7 @@ test "$status" -eq 0 ||
                     "the server did not listen",
                     context.directory / "logs",
                 )
-            deployment.sleep(POLL_SECONDS)
+            deployment.pause(POLL_SECONDS)
         if getattr(context, "resumed", False) and _finished(cluster.get(JOB, server_name)):
             following = deployment.next_job_name(context, "fabric-client")
             if cluster.get(JOB, following) is None:

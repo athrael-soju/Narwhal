@@ -162,7 +162,7 @@ The engine steps run in the unmodified engine image, and the attestation sidecar
 Before the `engine` step starts the engine, it opens a directory for its own process in the engine volume: `/narwhal-engine/<process ID>-<start ticks>/`. It removes the directories of earlier processes. In that directory it does three things:
 
 - It runs the backend's attestation inspections and records their output in `inspections.json`.
-- It sends the engine's output to `startup.log` as well as the container's output. It replaces the value of each credential variable it holds with `[REDACTED]`. The variables are the backend's API key variable and `NARWHAL_ROUTER_TOKEN`, which the pod specification names in the step's command.
+- It sends the engine's output to the container's output, and its first 16 MiB to `startup.log`. That is the start the attestation reads. A full `startup.log` ends with a line that says the container's output holds the rest. It replaces the value of each credential variable it holds with `[REDACTED]`. The variables are the backend's API key variable and `NARWHAL_ROUTER_TOKEN`, which the pod specification names in the step's command.
 - On vLLM, it points the cache capture hook at `cache-layout.json`.
 
 The sidecar reads that directory.
@@ -178,7 +178,7 @@ The specification sets:
 | Service account | `NARWHAL_KUBERNETES_SERVICE_ACCOUNT`, with `automountServiceAccountToken: false`. Only the sidecar mounts a token, projected with the cluster CA and the pod's namespace |
 | Runtime class | `NARWHAL_KUBERNETES_RUNTIME_CLASS` as `runtimeClassName`, when set |
 | Devices | The GPU and HCA requests in `runtime-check` and `engine` |
-| Volumes | The model volume, read-only at `/model`. The ConfigMaps, read-only at `/narwhal-hooks` and `/narwhal-pod`. The launch ConfigMap at `/narwhal-launch`, for the sidecar. Empty directories at `/narwhal-state` for the pod's records and the sidecar's evidence, and at `/root/.cache`. An in-memory directory at `/dev/shm`. An empty directory at `/narwhal-kv-events` while the engine publishes cache events. An empty directory at `/narwhal-engine` for `engine` and the sidecar |
+| Volumes | The model volume, read-only at `/model`. The ConfigMaps, read-only at `/narwhal-hooks` and `/narwhal-pod`. The launch ConfigMap at `/narwhal-launch`, for the sidecar. Empty directories at `/narwhal-state` for the pod's records and the sidecar's evidence, and at `/root/.cache`. An in-memory directory at `/dev/shm`. An empty directory at `/narwhal-kv-events` while the engine publishes cache events. An empty directory at `/narwhal-engine` for `engine` and the sidecar, limited to 64 MiB |
 | Ports | The engine port as `http` and the KV side-channel port as `kv-side-channel` |
 | Credential | The engine credential from the Secret that `NARWHAL_KUBERNETES_API_KEY_SECRET` names |
 | Security context | `IPC_LOCK` added to `runtime-check` and `engine`, so they can lock the memory that RDMA registers, as the container backend's unlimited `memlock` allows. On ROCm, also seccomp `Unconfined`, as the container backend runs ROCm engines. The sidecar runs as `NARWHAL_KUBERNETES_SIDECAR_USER`, 10002 by default, with every capability dropped |

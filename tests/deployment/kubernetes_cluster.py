@@ -1266,7 +1266,18 @@ class Reject:
     message: str = ""
 
 
-Outcome = Run | Exit | Wait | Reject
+@dataclass(frozen=True)
+class Evict:
+    """The kubelet ends the pod for its node's sake, as for disk pressure or a shutdown.
+
+    The pod fails with `reason` and the DisruptionTarget condition.
+    """
+
+    reason: str = "Evicted"
+    message: str = "The node was low on resource: ephemeral-storage."
+
+
+Outcome = Run | Exit | Wait | Reject | Evict
 
 
 def default_kubelet(pod: Mapping[str, Any]) -> Outcome:
@@ -2617,6 +2628,8 @@ class ObjectStore:
                 continue
             spec = job["spec"]
             for pod in counted:
+                if _ignored(spec, pod):
+                    continue
                 counter = "succeeded" if pod["status"]["phase"] == "Succeeded" else "failed"
                 status[counter] = status.get(counter, 0) + 1
             active = [
@@ -2965,6 +2978,21 @@ class ObjectStore:
                 phase="Failed",
                 reason=outcome.reason,
                 message=outcome.message or f"Pod was rejected: {outcome.reason}",
+            )
+            return new
+        if isinstance(outcome, Evict):
+            if phase not in ("Pending", "Running"):
+                return None
+            status.update(phase="Failed", reason=outcome.reason, message=outcome.message)
+            for s in status.get("containerStatuses") or []:
+                s["ready"] = False
+                s["state"] = {"terminated": {"exitCode": 137, "reason": "Error"}}
+            status["conditions"] = self._condition(
+                self._condition(conditions, "Ready", False, "PodFailed"),
+                "DisruptionTarget",
+                True,
+                "TerminationByKubelet",
+                outcome.message,
             )
             return new
         if isinstance(outcome, Wait):
@@ -3535,6 +3563,23 @@ class _Gate:
     outcome: Outcome | None = None
 
 
+def _ignored(spec: Mapping[str, Any], pod: Mapping[str, Any]) -> bool:
+    """Return whether the Job's pod failure policy ignores the failed pod, by its conditions."""
+    if (pod.get("status") or {}).get("phase") != "Failed":
+        return False
+    held = {
+        (c.get("type"), c.get("status")) for c in (pod.get("status") or {}).get("conditions") or []
+    }
+    return any(
+        rule.get("action") == "Ignore"
+        and any(
+            (c.get("type"), c.get("status", "True")) in held
+            for c in rule.get("onPodConditions", [])
+        )
+        for rule in (spec.get("podFailurePolicy") or {}).get("rules") or []
+    )
+
+
 class Rig:
     """The cluster's state across the runs of one test, and what each Job saw.
 
@@ -3643,6 +3688,8 @@ class Rig:
         self.state: Path | None = None
         # Pods by name whose kubelet gives an outcome of the test's.
         self.pod_outcomes: dict[str, Outcome] = {}
+        # The first pod of each name or gate kind here that the kubelet runs, which it ends.
+        self.evictions: dict[str, Evict] = {}
         # The KV cache layout each engine's live cache resolves.
         self.layouts: dict[str, str] = {}
         # Engine pods a scheduler places off their node, once.
@@ -3800,8 +3847,12 @@ class Rig:
             # Engines, routers and Jobs stop on SIGTERM.
             return Exit(0)
         if job is None or job not in self._gates:
+            if name in self.evictions:
+                return self.evictions.pop(name)
             return self.pod_outcomes.get(name, Run())
         gate = self._gates[job]
+        if gate.entry["kind"] in self.evictions:
+            return self.evictions.pop(gate.entry["kind"])
         if gate.entry["kind"] in self.hold and job not in self.released:
             return Run(log=self.log(gate.entry))
         if gate.outcome is None:

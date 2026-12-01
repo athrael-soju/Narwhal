@@ -76,6 +76,9 @@ RUNTIME_CHECK_STAGE = "pod-runtime-check"
 MANIFESTS = "kubernetes.json"
 # The pod's records, copied into the launch directory by pod UID.
 POD_RECORDS = "pods"
+# The engine volume holds one engine process's startup log, at most pod.STARTUP_LOG_BYTES, and
+# its inspections and cache layout. The kubelet evicts a pod whose volume outgrows the limit.
+ENGINE_VOLUME_LIMIT = "64Mi"
 # The pod's own directory, at the pod steps' STATE in each container: an emptyDir, which the
 # checkpoint step hands to the sidecar's user.
 EVIDENCE_VOLUME = "narwhal-evidence"
@@ -522,7 +525,7 @@ def pod_spec(run: Path, plan: dict, probe: list[str], maps: tuple[str, str, str]
             {"name": "cache", "emptyDir": {}},
             {"name": "shm", "emptyDir": {"medium": "Memory"}},
             *([{"name": "kv-events", "emptyDir": {}}] if plan["kv_events"] is not None else []),
-            {"name": "narwhal-engine", "emptyDir": {}},
+            {"name": "narwhal-engine", "emptyDir": {"sizeLimit": ENGINE_VOLUME_LIMIT}},
             {
                 "name": "narwhal-api",
                 "projected": {

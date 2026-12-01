@@ -11,6 +11,7 @@ import threading
 import unittest
 import unittest.mock
 import urllib.error
+from email.message import Message
 from pathlib import Path
 from unittest.mock import patch
 
@@ -453,6 +454,36 @@ class SidecarPodTests(unittest.TestCase):
                 for name, text in records.items()
             ),
         )
+
+    def test_the_sidecar_waits_out_an_api_it_cannot_reach_while_the_engine_starts(self):
+        unreachable = PodIdentityError("reading pod engines/engine-1 failed: timed out")
+        unreachable.__cause__ = TimeoutError("timed out")
+        overloaded = PodIdentityError("reading pod engines/engine-1 returned HTTP 503")
+        overloaded.__cause__ = urllib.error.HTTPError("https://api", 503, "", Message(), None)
+        engine = object()
+        with (
+            patch.object(sidecar, "checked_pod", return_value={}),
+            patch.object(sidecar, "engine_ready", return_value=True),
+            patch.object(sidecar, "live_pod", side_effect=[unreachable, overloaded, engine]),
+            contextlib.redirect_stdout(io.StringIO()) as printed,
+        ):
+            self.assertIs(sidecar.await_pod_engine(self.root, {"endpoint": "http://e"}), engine)
+        self.assertEqual(self.sleep.call_count, 2)
+        self.assertIn("timed out", printed.getvalue())
+
+    def test_the_sidecar_stops_on_a_pod_that_does_not_bind(self):
+        refused = PodIdentityError("pod engines/engine-1 has UID x, not the checked pod's y")
+        forbidden = PodIdentityError("the service account may not get pod engines/engine-1")
+        forbidden.__cause__ = urllib.error.HTTPError("https://api", 403, "", Message(), None)
+        for error in (refused, forbidden):
+            with (
+                self.subTest(error=str(error)),
+                patch.object(sidecar, "checked_pod", return_value={}),
+                patch.object(sidecar, "live_pod", side_effect=error),
+                self.assertRaises(PodIdentityError),
+            ):
+                sidecar.await_pod_engine(self.root, {"endpoint": "http://e"})
+        self.sleep.assert_not_called()
 
     def test_the_early_server_serves_the_pods_evidence_to_a_caller_with_the_key(self):
         self.evidence.mkdir()

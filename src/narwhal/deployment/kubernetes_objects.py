@@ -821,6 +821,13 @@ def job(fleet: Fleet, gate: GateJob) -> dict[str, Any]:
             "metadata": metadata(fleet.owner, gate.name, GATE, extra=extra),
             "spec": {
                 "backoffLimit": 0,
+                # A pod the cluster evicts, preempts or ends for a node shutdown fails nothing:
+                # the Job starts another, within its time limit.
+                "podFailurePolicy": {
+                    "rules": [
+                        {"action": "Ignore", "onPodConditions": [{"type": "DisruptionTarget"}]}
+                    ]
+                },
                 "activeDeadlineSeconds": gate.deadline_seconds,
                 "template": {"metadata": {"labels": labels(GATE, **extra)}, "spec": spec},
             },

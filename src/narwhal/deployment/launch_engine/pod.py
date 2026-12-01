@@ -46,6 +46,11 @@ RUNTIME_RECORD = "runtime-check.json"
 # inspections, the engine's output, and the KV cache layout the cache capture hook writes.
 INSPECTIONS_RECORD = "inspections.json"
 STARTUP_LOG = "startup.log"
+# The engine's output the startup log keeps: its start, which the attestation reads. The rest
+# reaches the container's output alone, which the kubelet rotates.
+STARTUP_LOG_BYTES = 16 * 1024 * 1024
+# The line that ends a startup log that reached STARTUP_LOG_BYTES.
+STARTUP_LOG_FULL = b"[narwhal: the startup log ends here; the container's output holds the rest]\n"
 CACHE_LAYOUT = "cache-layout.json"
 # The backend's inspections, delivered with the pod steps when the backend has any.
 INSPECTIONS_MODULE = "inspections"
@@ -368,7 +373,8 @@ def inspect(plan: dict, plan_sha256: str, device: dict, directory: Path) -> None
     path.chmod(0o644)
 
 
-# Copies its input to its output and to the file it names, which it creates.
+# Copies its input to its output, and its first bytes to the file it names, which it creates.
+# The file ends with the line it is given once it holds the number of bytes it is given.
 # The serve step's first argument names the variables that can hold a credential in the
 # engine container, comma-separated: the plan's engine launcher's API key variable and the
 # routers' control token. The pod spec passes them, so the pod steps name no engine.
@@ -377,7 +383,8 @@ VARIABLE = re.compile(r"[A-Z_][A-Z0-9_]*")
 # appears. A chunk that ends in what could start one holds that tail until the next chunk.
 TEE = """import json, os, sys
 log = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
-values = [value for value in map(os.environ.get, sys.argv[2:]) if value]
+room, full = int(sys.argv[2]), sys.argv[3].encode()
+values = [value for value in map(os.environ.get, sys.argv[4:]) if value]
 forms = {form for value in values for form in (value, repr(value)[1:-1], json.dumps(value)[1:-1])}
 secrets = sorted((form.encode() for form in forms), key=len, reverse=True)
 
@@ -389,11 +396,23 @@ def held(data):
     return 0
 
 
+def write(target, data):
+    view = memoryview(data)
+    while view:
+        view = view[os.write(target, view):]
+
+
 def emit(data):
-    for target in (1, log):
-        view = memoryview(data)
-        while view:
-            view = view[os.write(target, view):]
+    global log, room
+    write(1, data)
+    if log is None:
+        return
+    write(log, data[:room])
+    room -= min(room, len(data))
+    if not room:
+        write(log, b"\\n" + full)
+        os.close(log)
+        log = None
 
 
 pending = b""
@@ -411,15 +430,27 @@ emit(pending)
 def tee_command(path: Path, variables: Sequence[str]) -> list[str]:
     """Return the copy's command, which reads credential values from the inherited environment.
 
-    The command names the credential variables, so its argument list holds no credential.
+    The command names the credential variables, so its argument list holds no credential. The
+    copy in `path` stops at STARTUP_LOG_BYTES.
     """
-    return [sys.executable, "-I", "-B", "-c", TEE, str(path), *variables]
+    full = STARTUP_LOG_FULL.decode()
+    return [
+        sys.executable,
+        "-I",
+        "-B",
+        "-c",
+        TEE,
+        str(path),
+        str(STARTUP_LOG_BYTES),
+        full,
+        *variables,
+    ]
 
 
 def tee(path: Path, variables: Sequence[str]) -> None:
     """Send the output of this process, then of the engine, to the container's output and `path`.
 
-    Each credential the container holds is redacted.
+    Each credential the container holds is redacted. `path` keeps the first STARTUP_LOG_BYTES.
     """
     reader, writer = os.pipe()
     subprocess.Popen(tee_command(path, variables), stdin=reader)

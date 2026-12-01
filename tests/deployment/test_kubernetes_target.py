@@ -50,9 +50,11 @@ from tests.deployment.kubernetes_cluster import (
     SERVICE,
     STATEFUL_SET,
     TREE,
+    Evict,
     Exit,
     Reject,
     Rig,
+    Run,
     Wait,
     emitted,
     instance_of,
@@ -1254,6 +1256,67 @@ class NodeLossTests(KubernetesTest):
         # Nothing is left beside the log but the logs themselves.
         self.assertEqual([p.name for p in again.log.parent.glob(".*")], [])
 
+    def test_a_gate_whose_pod_a_lost_node_keeps_runs_again_at_each_pass(self):
+        lost: dict[str, str] = {}
+
+        def lose_the_node() -> None:
+            for job in self.rig.live_jobs():
+                spec = job["spec"]["template"]["spec"]
+                if job["metadata"]["name"].startswith("prepare-") and spec["nodeName"] != "gpu-b":
+                    self.rig.released.add(job["metadata"]["name"])
+            for pod in self.rig.store.live(POD, NAMESPACE):
+                job = (pod["metadata"].get("labels") or {}).get("job-name", "")
+                running = (pod.get("status") or {}).get("phase") == "Running"
+                if job.startswith("prepare-") and pod["spec"]["nodeName"] == "gpu-b" and running:
+                    lost.setdefault("pod", pod["metadata"]["name"])
+                    self.set_ready("gpu-b", "Unknown")
+                    self.rig.hold = set()
+
+        self.rig.hold = {"prepare"}
+        self.rig.on_tick = lose_the_node
+        self.deploy("run", "--until", "engine-prepare")
+        self.rig.on_tick = None
+        stage = "engine-prepare[engine-2]"
+        self.assertEqual(self.record()["stages"][stage]["status"], "interrupted")
+        # The deleted Job's pod stays Terminating on the lost node.
+        left = self.rig.store.get(POD, NAMESPACE, lost["pod"])
+        self.assertIsNotNone(left["metadata"].get("deletionTimestamp"))
+        start = self.rig.store.clock()
+        code, result = self.deploy("run", "--until", "engine-prepare")
+        self.assertEqual(code, 4, result)
+        entry = self.record()["stages"][stage]
+        self.assertEqual(entry["status"], "interrupted", entry)
+        self.assertIn("node gpu-b is Ready Unknown", entry["failure"]["message"])
+        self.assertLess(self.rig.store.clock() - start, kubernetes_target.GONE_SECONDS)
+        self.set_ready("gpu-b", "True")
+        code, result = self.deploy("run", "--until", "engine-prepare")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(self.record()["stages"][stage]["status"], "passed")
+
+    def test_an_engine_whose_node_is_deleted_has_the_next_pass_run_access_again(self):
+        self.assertEqual(self.deploy("run")[0], 0)
+        # Kubernetes deletes the pods of a deleted Node, and the StatefulSet makes engine-2 again.
+        self.rig.store.remove(kubernetes_node_kind(), None, "gpu-b")
+        self.rig.store.remove(POD, NAMESPACE, "engine-2")
+        self.rig.settle()
+        code, result = self.deploy("run")
+        self.assertEqual(code, 4, result)
+        entry = self.record()["stages"]["engine-start[engine-2]"]
+        self.assertEqual(entry["status"], "interrupted")
+        self.assertIn(
+            "engine-2 cannot start: node gpu-b is gone from the cluster; the next pass runs "
+            "access again, which fails until spec.engines.nodes names only nodes the cluster has",
+            entry["failure"]["message"],
+        )
+        stale = json.loads((self.run / kubernetes_target.STALE_INVENTORY_FILE).read_text())
+        self.assertEqual(stale, {"access": "stages/access/attempt-1", "gone": ["gpu-b"]})
+        # The fleet names gpu-b for engine-2, so access now fails and says so.
+        code, result = self.deploy("run")
+        self.assertNotEqual(code, 0, result)
+        access = self.record()["stages"]["access"]
+        self.assertEqual((access["status"], access["attempt"]), ("failed", 2))
+        self.assertIn("gpu-b", access["failure"]["message"])
+
     def test_an_engine_whose_node_is_lost_retries_and_starts_once_the_node_returns(self):
         self.assertEqual(self.deploy("run")[0], 0)
         self.set_ready("gpu-b", "Unknown")
@@ -2064,6 +2127,39 @@ class FailFastTests(KubernetesTest):
         self.assertEqual(code, 4, result)
         self.assert_failed_fast("discover", "refused the pod: OutOfgpu.example.com/gpu", result)
 
+    def test_a_job_pod_the_node_evicts_is_replaced_and_the_stage_passes(self):
+        self.rig.evictions["profile"] = Evict()
+        code, result = self.deploy("run")
+        self.assertEqual(code, 0, result)
+        # The kubelet evicted the Job's first pod, and the Job made another in the same attempt.
+        self.assertNotIn("profile", self.rig.evictions)
+        self.assertEqual(self.record()["stages"]["profile"]["attempt"], 1)
+
+    def test_a_job_that_fails_because_its_node_shut_down_is_run_again_at_the_next_pass(self):
+        # The kubelet refuses new pods while its node shuts down, which marks no disruption, so
+        # the Job fails. The node may serve again, so the attempt is interrupted, not failed.
+        self.rig.outcomes["profile"] = Reject(
+            "NodeShutdown", "Pod was rejected as the node is shutting down."
+        )
+        code, result = self.deploy("run")
+        self.assertEqual(code, 4, result)
+        entry = self.record()["stages"]["profile"]
+        self.assertEqual(entry["status"], "interrupted")
+        self.assertIn("the cluster ended pod", entry["failure"]["message"])
+        self.assertIn("NodeShutdown", entry["failure"]["message"])
+        del self.rig.outcomes["profile"]
+        code, result = self.deploy("run")
+        self.assertEqual(code, 0, result)
+
+    def test_an_engine_pod_the_node_evicts_at_start_is_replaced_and_pinned(self):
+        self.assertEqual(self.deploy("run", "--until", "install")[0], 0)
+        self.rig.evictions["engine-2"] = Evict()
+        code, result = self.deploy("run", "--until", "engine-start")
+        self.assertEqual(code, 0, result)
+        pod = self.rig.store.get(POD, NAMESPACE, "engine-2")
+        self.assertEqual(pod["status"]["phase"], "Running")
+        self.assertEqual(pod["spec"]["nodeName"], "gpu-b")
+
     def test_an_engine_pod_no_node_can_schedule_fails_its_start(self):
         node = self.rig.store.get(kubernetes_node_kind(), None, "gpu-b")
         self.assertEqual(self.deploy("run", "--until", "install")[0], 0)
@@ -2803,6 +2899,25 @@ class DerivedTopologyTests(KubernetesTest):
             self.assertEqual(result["data"]["ran"], [])
             self.assertEqual(self.record()["stages"]["access"]["attempt"], 2)
 
+    def test_an_engine_whose_node_is_deleted_is_laid_out_again_on_the_nodes_left(self):
+        self.without_nodes()
+        code, result = self.deploy("run", "--until", "engine-start")
+        self.assertEqual(code, 0, result)
+        self.rig.store.remove(cluster_kinds.NODE, None, "gpu-c")
+        self.rig.store.remove(POD, NAMESPACE, "engine-3")
+        self.rig.settle()
+        code, result = self.deploy("run", "--until", "engine-start")
+        self.assertEqual(code, 4, result)
+        self.assertIn(
+            "takes the Ready GPU nodes the cluster has now",
+            self.record()["stages"]["engine-start[engine-3]"]["failure"]["message"],
+        )
+        code, result = self.deploy("run", "--until", "engine-start")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(self.record()["stages"]["access"]["attempt"], 2)
+        machines = sorted({e["machine"] for e in self.topology()["engines"]})
+        self.assertEqual(machines, ["gpu-a", "gpu-b"])
+
     def taint(self, name: str, **taint: str) -> None:
         found = copy.deepcopy(self.rig.store.get(cluster_kinds.NODE, None, name))
         found.setdefault("spec", {})["taints"] = [taint]
@@ -2976,6 +3091,50 @@ class DerivedTopologyTests(KubernetesTest):
         self.assertNotEqual(code, 0)
         self.assertIn("the engine nodes hold different checkpoint trees", json.dumps(result))
         self.assertFalse((self.run / kubernetes_target.TREE_PIN_FILE).exists())
+
+
+class StageTimeoutTests(KubernetesTest):
+    """spec.timeouts limits each stage attempt, and each Job it runs, as on SSH hosts."""
+
+    def limit(self, **stages: int) -> None:
+        fleet = copy.deepcopy(self.rig.fleet)
+        fleet["spec"]["timeouts"] = {"stages": stages}
+        self.rig.fleet = self.rig.store.put(fleet)
+        self.rig.env = kubernetes_target.settings_env(self.rig.fleet, self.rig.settings)
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(patch.dict(os.environ, self.rig.env, clear=True))
+
+    def test_a_stage_past_its_limit_ends_as_a_timeout(self):
+        self.limit(profile=30)
+        self.rig.hold = {"profile"}
+        start = self.rig.store.clock()
+        code, result = self.deploy("run")
+        self.assertEqual(code, 4, result)
+        self.assertEqual(result["errors"][0]["code"], "stage_timeout")
+        self.assertEqual(self.record()["stages"]["profile"]["status"], "timeout")
+        self.assertIn("profile exhausted 30s", result["errors"][0]["message"])
+        self.assertLess(self.rig.store.clock() - start, kubernetes_target.JOB_SECONDS["profile"])
+        [profile] = self.entries("profile")
+        self.assertEqual(profile["deadlineSeconds"], 30)
+
+    def test_a_limit_above_a_jobs_own_lets_the_job_run_that_long(self):
+        self.limit(profile=18000)
+        self.assertEqual(self.deploy("run")[0], 0)
+        [profile] = self.entries("profile")
+        self.assertEqual(profile["deadlineSeconds"], 18000)
+        # A stage the fleet sets no limit for keeps its Jobs' own.
+        [preflight] = self.entries("preflight")
+        self.assertEqual(preflight["deadlineSeconds"], kubernetes_target.JOB_SECONDS["preflight"])
+
+    def test_an_engine_start_past_its_limit_ends_as_a_timeout(self):
+        self.limit(**{"engine-start": 60})
+        self.rig.pod_outcomes["engine-1"] = Run(ready=False)
+        start = self.rig.store.clock()
+        code, result = self.deploy("run")
+        self.assertEqual(code, 4, result)
+        self.assertEqual(self.record()["stages"]["engine-start[engine-1]"]["status"], "timeout")
+        self.assertLess(self.rig.store.clock() - start, kubernetes_target.START_SECONDS)
 
 
 class ReleaseTests(KubernetesTest):

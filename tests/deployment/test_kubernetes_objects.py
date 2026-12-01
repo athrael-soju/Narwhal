@@ -283,10 +283,12 @@ def metadata_blocks(document: Any) -> list[dict]:
 def spec_only(document: dict) -> dict:
     """Return an object without what differs by design.
 
-    That is the labels and annotations, the owner, the namespace, the release in selectors and the
-    group of the placement gate.
+    That is the labels and annotations, the owner, the namespace, the release in selectors, the
+    group of the placement gate and a Job's pod failure policy, which `GateTests` checks.
     """
     document = copy.deepcopy(document)
+    if document.get("kind") == "Job":
+        document["spec"].pop("podFailurePolicy", None)
     for block in metadata_blocks(document):
         for key in ("labels", "annotations", "ownerReferences", "namespace"):
             block.pop(key, None)
@@ -684,6 +686,11 @@ class GateTests(unittest.TestCase):
     def test_gate_jobs_run_once_on_their_node(self):
         job = objects.job(fleet(), gate(entry("fabric-node-a-node-b-server")))
         self.assertEqual(job["spec"]["backoffLimit"], 0)
+        # A pod the cluster ends for its own reasons counts as no failure: the Job runs another.
+        self.assertEqual(
+            job["spec"]["podFailurePolicy"],
+            {"rules": [{"action": "Ignore", "onPodConditions": [{"type": "DisruptionTarget"}]}]},
+        )
         self.assertEqual(job["spec"]["activeDeadlineSeconds"], 180)
         spec = template(job)
         self.assertEqual(spec["restartPolicy"], "Never")
