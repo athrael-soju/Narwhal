@@ -81,7 +81,7 @@ class ModelShape:
 
     @classmethod
     def of(cls, config: Mapping[str, Any]) -> ModelShape:
-        """Read a Hugging Face `config.json`; raises `MissingField` naming a missing field."""
+        """Read a Hugging Face `config.json`, raising `MissingField` for a field it lacks."""
         text = config.get("text_config", config)
 
         def number(*names: str, default: int | None = None) -> int:
