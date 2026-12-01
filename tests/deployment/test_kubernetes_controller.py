@@ -9,6 +9,8 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from typing import Any, ClassVar
@@ -189,6 +191,7 @@ class ControllerTest(unittest.TestCase):
             controller.elect()
             controller.pump()
             controller.export_once()
+            controller.grafana_admin_once()
             if not controller.work_once():
                 return count
         raise AssertionError("the queue never emptied")
@@ -1224,22 +1227,56 @@ class GrafanaAdminTests(ControllerTest):
         self.work(controller)
         password = self.login()["password"]
         self.store.delete(SECRET_KIND, NAMESPACE, "grafana-admin")
-        controller.work_once()
+        controller.grafana_admin_once()
         self.assertIsNone(self.secret())
         self.store.clock.advance(kubernetes_controller.GRAFANA_ADMIN_SECONDS)
-        controller.work_once()
+        controller.grafana_admin_once()
         self.assertNotEqual(self.login()["password"], password)
         self.store.delete(DEPLOYMENT, NAMESPACE, "grafana")
         self.store.settle()
         self.assertIsNone(self.secret())
         grafana = self.grafana()
         self.store.clock.advance(kubernetes_controller.GRAFANA_ADMIN_SECONDS)
-        controller.work_once()
+        controller.grafana_admin_once()
         secret = self.secret()
         assert secret is not None
         self.assertEqual(
             [r["uid"] for r in secret["metadata"]["ownerReferences"]], [grafana["metadata"]["uid"]]
         )
+
+    def test_a_login_deleted_while_a_pass_runs_is_made_again_within_a_minute(self):
+        self.grafana()
+        controller = self.leader()
+        self.work(controller)
+        password = self.login()["password"]
+        running, ended = threading.Event(), threading.Event()
+        release, stop = threading.Event(), threading.Event()
+
+        def reconcile(object_key: str) -> None:
+            running.set()
+            release.wait(30)
+            ended.set()
+
+        threads = [t for t in controller.threads(stop) if t.name in ("worker", "grafana-admin")]
+        self.assertEqual(len(threads), 2)
+        with patch.object(controller, "reconcile", side_effect=reconcile):
+            controller.queue.add(f"{NAMESPACE}/{fleet_resource.NAME}")
+            for thread in threads:
+                thread.start()
+            try:
+                self.assertTrue(running.wait(10))
+                self.store.delete(SECRET_KIND, NAMESPACE, "grafana-admin")
+                self.store.clock.advance(kubernetes_controller.GRAFANA_ADMIN_SECONDS)
+                deadline = time.monotonic() + 10
+                while self.secret() is None and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                self.assertFalse(ended.is_set())
+                self.assertNotEqual(self.login()["password"], password)
+            finally:
+                stop.set()
+                release.set()
+                for thread in threads:
+                    thread.join(10)
 
     def test_a_secret_someone_made_stays_as_it_is(self):
         self.grafana()
@@ -1259,7 +1296,7 @@ class GrafanaAdminTests(ControllerTest):
         self.work(controller)
         self.assertIsNone(self.secret())
         self.grafana()
-        controller.work_once()
+        controller.grafana_admin_once()
         self.assertEqual(self.login()["user"], "admin")
 
     def test_without_the_setting_the_controller_writes_no_secret(self):

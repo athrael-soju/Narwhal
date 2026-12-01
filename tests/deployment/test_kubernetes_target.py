@@ -2882,6 +2882,18 @@ class DerivedTopologyTests(KubernetesTest):
             [(node, gpu) for gpu in ("0", "1") for node in ("gpu-a", "gpu-b", "gpu-c")],
         )
 
+    def test_engines_without_nodes_that_share_ports_fail_discover_naming_engines_ports(self):
+        self.without_nodes(gpusPerEngine=1, ports={"engine": 8000})
+        code, result = self.deploy("run", "--until", "discover")
+        self.assertNotEqual(code, 0, result)
+        message = json.dumps(result)
+        self.assertIn(
+            "engine-4's engine port overlaps engine-1's engine port; leave engines.ports out of "
+            "the fleet, and each engine takes its own ports",
+            message,
+        )
+        self.assertNotIn("engines.nodes[]", message)
+
     def test_gpus_per_engine_sets_the_gpus_of_each_named_engine(self):
         fleet = copy.deepcopy(self.rig.fleet)
         fleet["spec"]["engines"]["gpusPerEngine"] = 1

@@ -61,7 +61,7 @@ Its Role in the namespace grants:
 The other Roles are in [Security and access](https://athrael-soju.github.io/Narwhal/deploy/Kubernetes/#security-and-access).
 The controller has no verb on RBAC objects or `pods/exec`. It copies the fleet's `apiKeySecret` and `controlTokenSecret` references into the pods that need them and never reads a Secret the fleet names.
 
-The controller generates two kinds of Secret. For a fleet that names neither reference, it creates `narwhal-router-token` and `narwhal-engine-key`, owned by the fleet. Without `monitoring.grafana.admin`, it creates `grafana-admin` before its first pass, and again within a minute whenever the Secret is missing. That Secret holds the user `admin` under the key `user` and a random password under `password`, and the Deployment `grafana` owns it. A Secret of that name that exists stays as it is.
+The controller generates two kinds of Secret. For a fleet that names neither reference, it creates `narwhal-router-token` and `narwhal-engine-key`, owned by the fleet. Without `monitoring.grafana.admin`, it creates `grafana-admin` when it takes the controller Lease, and again within a minute whenever the Secret is missing, while a pass runs too. That Secret holds the user `admin` under the key `user` and a random password under `password`, and the Deployment `grafana` owns it. A Secret of that name that exists stays as it is.
 
 The admission policy `<namespace>-narwhal-secrets` lets the controller create only these Secrets, each Opaque and immutable, so it cannot create a ServiceAccount token Secret. It generates no fleet Secret while that policy or its binding is missing.
 
@@ -185,7 +185,7 @@ The chart holds the dashboard rendered, at `files/observability/grafana-narwhal.
 | `monitoring.prometheus.image`, `monitoring.grafana.image` | The images by registry digest, the release's Prometheus v3.16.0 and Grafana 13.3.2 by default |
 | `monitoring.grafana.admin` | `{"secretName", "userKey", "passwordKey"}`: a Secret you made that holds the Grafana admin login, and its keys for the user name and the password, all three. Without it, the controller creates `grafana-admin`, as under [Controller](#controller) |
 | `monitoring.grafana.anonymous` | Let anyone who reaches Grafana view the dashboards without signing in, default `false` |
-| `monitoring.prometheus.storage`, `monitoring.grafana.storage` | `{"storageClassName", "size"}` for a ReadWriteOnce data claim. Without one, the data lasts only as long as the pod |
+| `monitoring.prometheus.storage`, `monitoring.grafana.storage` | `{"storageClassName", "size"}` for a ReadWriteOnce data claim. Without one, the data lasts only as long as the pod. With `monitoring.grafana.storage`, an init container sets Grafana's admin password from the login Secret before each start |
 | `monitoring.prometheus.resources`, `monitoring.grafana.resources` | Container `requests` and `limits` |
 | `monitoring.prometheus.nodeSelector`, `monitoring.prometheus.tolerations`, `monitoring.prometheus.affinity` | Where the Prometheus pod runs. Without an `affinity`, the pod avoids the routers' nodes where another node can take it. So losing the active router's node does not also stop the alerts about it. An `affinity` replaces that default |
 | `monitoring.serviceMonitors.enabled` | Leave Prometheus to the cluster's Prometheus Operator, default `false` |

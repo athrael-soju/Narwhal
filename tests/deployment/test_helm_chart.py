@@ -1291,6 +1291,59 @@ class ChartTests(Rendering, unittest.TestCase):
         role = "GF_AUTH_ANONYMOUS_ORG_ROLE"
         self.assertEqual(enabled[role], compose["grafana"]["environment"][role])
 
+    def test_grafana_on_a_claim_takes_the_secrets_password_before_it_serves(self):
+        spec = self.find("Deployment", "grafana")["spec"]["template"]["spec"]
+        self.assertNotIn("initContainers", spec)
+        values = copy.deepcopy(self.values)
+        values["monitoring"]["grafana"]["storage"] = {"storageClassName": "local", "size": "1Gi"}
+        documents = self.render(values)
+        spec = self.find_in(documents, "Deployment", "grafana")["spec"]["template"]["spec"]
+        [reset] = spec["initContainers"]
+        [grafana] = spec["containers"]
+        self.assertEqual(reset["image"], grafana["image"])
+        mounts = grafana["volumeMounts"]
+        [data] = [m["name"] for m in mounts if m["mountPath"] == "/var/lib/grafana"]
+        self.assertEqual(
+            {v["name"]: v.get("persistentVolumeClaim") for v in spec["volumes"]}[data],
+            {"claimName": "grafana"},
+        )
+        self.assertEqual(reset["volumeMounts"], [{"name": data, "mountPath": "/var/lib/grafana"}])
+        self.assertEqual(
+            reset["env"], [e for e in grafana["env"] if e["name"].startswith("GF_SECURITY_ADMIN_")]
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            # A stand-in for the image's grafana binary records its arguments and standard input.
+            stand_in = Path(folder) / "grafana"
+            stand_in.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$0.args"\ncat > "$0.stdin"\n')
+            stand_in.chmod(0o755)
+            result = subprocess.run(
+                reset["command"],
+                env={
+                    "PATH": f"{folder}:/usr/bin:/bin",
+                    "GF_SECURITY_ADMIN_PASSWORD": "password-from-the-secret",
+                    "GF_PATHS_HOME": "/usr/share/grafana",
+                    "GF_PATHS_CONFIG": "/etc/grafana/grafana.ini",
+                },
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(
+                Path(f"{stand_in}.args").read_text().splitlines(),
+                [
+                    "cli",
+                    "--homepath",
+                    "/usr/share/grafana",
+                    "--config",
+                    "/etc/grafana/grafana.ini",
+                    "admin",
+                    "reset-admin-password",
+                    "--password-from-stdin",
+                ],
+            )
+            self.assertEqual(Path(f"{stand_in}.stdin").read_text(), "password-from-the-secret\n")
+
     def test_monitoring_values(self):
         disabled = copy.deepcopy(self.values)
         disabled["monitoring"] = {"enabled": False}
