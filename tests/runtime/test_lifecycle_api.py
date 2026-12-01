@@ -1,5 +1,6 @@
 """Check lifecycle HTTP controls, identity capture and validation fencing."""
 
+import asyncio
 import hashlib
 import tempfile
 import unittest
@@ -228,3 +229,36 @@ class LifecycleApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 503)
         self.assertEqual(self.router.lifecycle.records["e0"].state, "blocked")
         self.assertIn("e0", self.router.scheduler.draining)
+
+    async def test_a_router_fenced_while_waiting_for_the_lifecycle_lock_acts_on_nothing(self):
+        """A drain or readmission queued behind another lifecycle action checks control again."""
+        await self.drain()
+        with (
+            patch.object(
+                serving_app,
+                "capture_process_identities",
+                new=AsyncMock(return_value=({"e3": 100}, {})),
+            ) as capture,
+            patch.object(
+                serving_app,
+                "validate_readmission",
+                new=AsyncMock(return_value=ValidationOutcome(starts={"e0": 101})),
+            ) as validate,
+        ):
+            async with self.router.lifecycle.lock:
+                queued = [
+                    asyncio.create_task(
+                        self.client.post("/narwhal/lifecycle/readmit", json={"engines": ["e0"]})
+                    ),
+                    asyncio.create_task(
+                        self.client.post("/narwhal/lifecycle/drain", json={"engines": ["e3"]})
+                    ),
+                ]
+                await asyncio.sleep(0.1)
+                self.router.standby = True
+            responses = await asyncio.gather(*queued)
+        self.assertEqual([response.status_code for response in responses], [503, 503])
+        validate.assert_not_awaited()
+        capture.assert_not_awaited()
+        self.assertEqual(self.router.lifecycle.records["e0"].state, "drained")
+        self.assertNotIn("e3", self.router.lifecycle.records)

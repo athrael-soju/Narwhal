@@ -170,7 +170,7 @@ The drain route returns these error statuses:
 | `409` | Named engine set violates a drain rule                                   |
 | `409` | Unknown engine ID, or a `deadline_s` that is zero, negative, or infinite |
 | `409` | Another lifecycle action is active                                       |
-| `503` | `router.controls_fleet` is `false`                                       |
+| `503` | `router.controls_fleet` is `false`, when the request arrives or once another lifecycle action ends |
 | `503` | The router became fenced during the drain                                |
 | `503` | Process-identity capture failed, with the target held out of placement   |
 
@@ -223,7 +223,7 @@ A failed readmission returns one of these statuses:
 | `409` | A named engine is `active`, `draining`, `deadline_exceeded`, or `validating` |
 | `409` | A named engine with `restart_required: true` has a null `old_process_start`  |
 | `409` | Validation failed, candidate `blocked`                                       |
-| `503` | `router.controls_fleet` is `false`                                           |
+| `503` | `router.controls_fleet` is `false`, when the request arrives or once another lifecycle action ends |
 | `503` | The router became fenced during validation                                   |
 
 To load updated profiles:
