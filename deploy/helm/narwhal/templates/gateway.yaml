@@ -1,9 +1,10 @@
 {{- /*
 The fleet behind a Gateway API Gateway the cluster already runs, when gateway.mode is set.
 
-Both modes attach an HTTPRoute whose matches are the routes HAProxy forwards. It reads them from
-files/serving-routes.json, the file from which narwhal.deployment.balancer renders HAProxy's route
-filter. Every other path, /narwhal/* among them, matches no rule and gets 404 at the Gateway.
+Both modes attach an HTTPRoute whose matches are the routes HAProxy forwards, less those marked
+"gateway": false. It reads them from files/serving-routes.json, the file from which
+narwhal.deployment.balancer renders HAProxy's route filter. Every other path, /narwhal/* among
+them, matches no rule and gets 404 at the Gateway.
 
 - httpRoute: the route's backend is the Service haproxy. HAProxy forwards to the router in rotation
   and holds a request while the routers take over.
@@ -47,6 +48,7 @@ spec:
   rules:
     - matches:
         {{- range $routes }}
+        {{- if dig "gateway" true . }}
         - path:
             type: Exact
             value: {{ .path | quote }}
@@ -55,6 +57,7 @@ spec:
           headers:
             {{- toYaml . | nindent 12 }}
           {{- end }}
+        {{- end }}
         {{- end }}
       backendRefs:
         {{- if $pool }}
