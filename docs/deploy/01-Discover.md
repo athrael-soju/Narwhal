@@ -272,7 +272,7 @@ The inspection records, in `discovery/` at mode 0700:
 
 ## Confirming the launch policy
 
-Each engine takes the GPU IDs that `discover` derives: an equal share of its host's GPUs, with tensor parallelism set to that count. A `NARWHAL_GPU_IDS` or `NARWHAL_NODE_<n>_GPU_IDS` entry in `spec.engines.launch` replaces them. Engines that share a host need disjoint lists. Every replica must have the same accelerator product, GPU count, and TP size.
+Each engine takes the GPU IDs that `discover` derives: `spec.engines.gpusPerEngine` GPUs, or without that field an equal share of its host's GPUs, with tensor parallelism set to that count. A `NARWHAL_GPU_IDS` or `NARWHAL_NODE_<n>_GPU_IDS` entry in `spec.engines.launch` replaces them. Engines that share a host need disjoint lists. Every replica must have the same accelerator product, GPU count, and TP size.
 
 Default serving policy:
 

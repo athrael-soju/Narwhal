@@ -32,7 +32,6 @@ class EngineKey:
         transport: httpx.AsyncBaseTransport | None = None,
         process_start: ProcessRead | None = None,
     ) -> None:
-        self.cfg = cfg
         self.headers = cfg.engine_headers()
         specs = {endpoint(spec.url): spec for spec in cfg.engines}
 
