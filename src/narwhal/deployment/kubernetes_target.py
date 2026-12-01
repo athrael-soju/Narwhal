@@ -1501,9 +1501,10 @@ def settings_env(fleet: Mapping[str, Any], settings: Mapping[str, Any]) -> dict[
 
     The narwhal chart writes the settings to controller.json: the state claim, the engines'
     ServiceAccount, the sidecars' and the controller's user and group, the controller's own image
-    and the cluster admin's model volume allow-lists. Every Job and sidecar runs that image, so a
-    fleet's editor never chooses the code that writes the state volume. The chart's images stand
-    in for the fleet's own when it leaves them out, and a `spec.release` supplies them instead.
+    and the cluster admin's model volume allow-lists. The routers, sidecars and most Jobs run that
+    image. The fabric and discovery Jobs run the fleet's images and write only their own
+    directories of the state volume. The chart's images stand in for the fleet's own when it
+    leaves them out, and a `spec.release` supplies them instead.
     """
     policy = VolumePolicy.from_values(settings)
     picker = settings.get("pickerLeaseSafetyMargin")
