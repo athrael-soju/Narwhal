@@ -7,7 +7,6 @@ description: Reference for the narwhal command and the six narwhal-* commands in
 `narwhal-inference` installs `narwhal` and the six `narwhal-*` commands.
 
 - Each executable accepts `-h`, `--help`, and `--version`.
-- Relative paths resolve from the process working directory.
 - `python -m narwhal.cli` starts a router.
 
 <div class="grid cards" markdown>
@@ -110,9 +109,7 @@ These commands add exit codes for specific cases:
 
 ## Failure diagnostics
 
-- An expected failure writes one stderr line naming the command, operation, and affected path or value.
-- An unexpected failure prints a Python traceback.
-- Engine inspections keep subprocess output in the run's diagnostic logs.
+An expected failure writes one stderr line naming the command, operation, and affected path or value. An unexpected failure prints a Python traceback.
 
 ## JSON command results
 

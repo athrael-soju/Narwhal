@@ -6,7 +6,7 @@ description: Machine-readable JSON results and exit codes for automating Narwhal
 
 `narwhal-check`, `narwhal-profile`, `narwhal-engine`, `narwhal config`, `narwhal diagnostics`, `narwhal dev`, and `narwhal deploy plan`, `run`, `status`, `down`, `discover`, `access`, `transfer-measure`, `cache-groups` and `fabric` accept `--format json` before or after operation arguments. `narwhal-serve`, `narwhal-attest`, and `narwhal deploy shell` and `tunnel` do not.
 
-With `--format json`, stdout carries one `narwhal.command-result` version 1 object for every outcome. stderr carries live progress and diagnostics, subprocess stdout and stderr replayed at completion, and the help text for `--format json --help`.
+With `--format json`, stdout carries one `narwhal.command-result` version 1 object for every outcome. stderr carries live progress, diagnostics, subprocess output replayed at completion, and the help text for `--format json --help`.
 
 Examples:
 
@@ -30,8 +30,6 @@ Text mode uses the [text-mode exit codes](CLI-Reference.md#text-mode-exit-codes)
 | `error` | 4 | An operational failure or a stage deadline stopped the command. Alternatively, no router controls the fleet | `permission_denied`, `engine_http_error`, `operation_failed`, `stage_timeout`, `apply_conflict`, `follow_timeout`, `no_controller` |
 | `interrupted` | 130 | The command received cancellation | `stage_cancelled`, `interrupted` |
 
-Branch on `status`, the error `code`, and the stage recovery data in the error `context`.
-
 ## Result fields
 
 | Field | Contract |
@@ -43,7 +41,7 @@ Branch on `status`, the error `code`, and the stage recovery data in the error `
 | `artifacts` | References with `kind`, absolute `path`, and a `state` of `created`, `updated`, `existing`, or `missing` |
 | `errors` | Entries with `code`, `message`, `command`, and optional `stage`, `engine`, `field`, and `context` |
 
-`data` holds different content for each operation:
+`data` holds, for each operation:
 
 | Operation | `data` |
 | --- | --- |
@@ -94,6 +92,4 @@ validate_document(result, COMMAND_RESULT)
 
 ## Schema versions
 
-`narwhal-check --print-contract-versions` lists the result schema with the persisted interfaces. Each entry gives the version it writes and the versions it reads, as [Interface versions and compatibility](telemetry/05-Compatibility.md) describes. The deployment run record is version 4 when written, and version 2, 3 or 4 when read.
-
-A new `data` field or error code keeps the current schema version. An incompatible envelope change gets a new version.
+`narwhal-check --print-contract-versions` lists the result schema with the persisted interfaces, as [Interface versions and compatibility](telemetry/05-Compatibility.md) describes. A new `data` field or error code keeps the current schema version. An incompatible envelope change gets a new version.
