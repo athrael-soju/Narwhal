@@ -91,6 +91,10 @@ class EngineIdentityReader(ABC):
         process_start: float | None = None,
     ) -> EngineIdentity: ...
 
+    async def process_start(self, client: httpx.AsyncClient, base: str) -> float:
+        """Return the process start that the engine at `base` publishes, with no credential."""
+        return (await self.read(client, base)).process_start_time_seconds
+
     def sequence_limit(self, attestation: Any) -> int | None:
         if self.sequence_flag is None:
             return None
@@ -377,16 +381,35 @@ async def read_process_start_of(
     return identity.process_start_time_seconds
 
 
+async def process_start_over(
+    client: httpx.AsyncClient, cfg: FleetConfig, spec: EngineSpec
+) -> float:
+    """Read the engine's live process start over `client`, from the engine or its sidecar.
+
+    The read is one request with no credential. `client` stays open across reads.
+    """
+    reader = load_backend(cfg.backend).identity
+    if reader.reports_process_start:
+        return await reader.process_start(client, spec.url)
+    if not spec.attestation_url:
+        raise ValueError(f"{spec.iid}: attestation_url is not configured")
+    return await read_process_start(spec.attestation_url, client=client)
+
+
 async def read_process_start(
     attestation_url: str,
     *,
     timeout_s: float = 5.0,
     transport: httpx.AsyncBaseTransport | None = None,
+    client: httpx.AsyncClient | None = None,
 ) -> float:
     url = httpx.URL(attestation_url).copy_with(path=PROCESS_PATH, query=None)
-    async with httpx.AsyncClient(timeout=timeout_s, transport=transport) as client:
+    if client is None:
+        async with httpx.AsyncClient(timeout=timeout_s, transport=transport) as owned:
+            response = await owned.get(url)
+    else:
         response = await client.get(url)
-        response.raise_for_status()
+    response.raise_for_status()
     value = response.json().get("process_start_time_seconds")
     if not isinstance(value, int | float) or isinstance(value, bool) or not math.isfinite(value):
         raise ValueError(f"{url} returned no process start time")

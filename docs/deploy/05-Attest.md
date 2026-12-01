@@ -189,7 +189,7 @@ Leave every engine and sidecar running through profiling, preflight, and the tri
 
 The router sends the engine credential to an engine only while that engine is a member of the fleet or a join candidate under validation. It sends it only after the engine serves an attestation that verifies against the fleet's `engine_contract` for the process it runs.
 
-The router checks that process again on each liveness sweep and before each new connection carries the credential. It reads the engine's process start with no credential, and the start must be the attested one. A failed check withdraws the credential and holds the engine out of placement until it attests again. [Detect process replacement](../operate/03-Restart-Engines.md#detect-process-replacement) gives the sweep schedule.
+The router checks that process again on each liveness sweep and before each new connection carries the credential. It reads the engine's process start with no credential, and the start must be the attested one. The read is one request on a connection of its own: `GET /metrics` on a vLLM engine, `GET /v1/process` on the attestation sidecar of the other backends. A failed check withdraws the credential and holds the engine out of placement until it attests again. [Detect process replacement](../operate/03-Restart-Engines.md#detect-process-replacement) gives the sweep schedule.
 
 Only a caller that holds the router's [control token](../HTTP-API.md#control-token) can make a candidate. A join, removal, drain or readmission without it gets HTTP `401` before the router contacts any engine. A join with the token may name any HTTP address, so the token decides who may ask and the attestation decides which process gets the credential.
 
