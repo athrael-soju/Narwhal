@@ -7,7 +7,7 @@ metadata:
     "app.kubernetes.io/name": "narwhal"
     "app.kubernetes.io/part-of": "narwhal"
   annotations:
-    "narwhal.example.com/schema-sha256": "615e203b785545bed2d0b558d4f47cbd295c7bbfc06d25ea88e773a3b76366f6"
+    "narwhal.example.com/schema-sha256": "bf1a18168997e898f784aa915a777ff6f9ead77283f23582b9fb707a4ca9c20d"
 spec:
   group: "narwhal.example.com"
   names:
@@ -1050,7 +1050,7 @@ spec:
                       default: "cluster.local"
                 timeouts:
                   type: "object"
-                  description: "Seconds a stage may run"
+                  description: "Seconds a stage may run. On Kubernetes the limit covers a whole stage attempt, with its Jobs and waits. On SSH hosts it covers each command a stage runs, on a host or on the workstation"
                   properties:
                     defaultSeconds:
                       type: "integer"

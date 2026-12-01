@@ -360,7 +360,7 @@ Target names which target reads a field: SSH hosts, Kubernetes, or both. A field
 | `spec.haproxy` | object | Kubernetes |  | The HAProxy load balancer in front of the routers on Kubernetes. |
 | `spec.haproxy.replicas` | integer | Kubernetes |  | HAProxy pods. By default, one for each node the engines run on, at most 2. From 1 to 16. |
 | `spec.haproxy.clusterDomain` | string | Kubernetes |  | The cluster's DNS domain. At most 253 characters. Default `cluster.local`. |
-| `spec.timeouts` | object | Both |  | Seconds a stage may run. |
+| `spec.timeouts` | object | Both |  | Seconds a stage may run. On Kubernetes the limit covers a whole stage attempt, with its Jobs and waits. On SSH hosts it covers each command a stage runs, on a host or on the workstation. |
 | `spec.timeouts.defaultSeconds` | integer | Both |  | Every stage's limit. From 1 to 604800. |
 | `spec.timeouts.stages` | object | Both |  | One stage's limit, by stage name. |
 | `spec.timeouts.stages.<stage>` | integer | Both |  | The stage's limit, for each stage by name. From 1 to 604800. |

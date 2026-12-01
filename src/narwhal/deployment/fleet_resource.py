@@ -978,7 +978,9 @@ _HAPROXY = _object(
 )
 
 _TIMEOUTS = _object(
-    "Seconds a stage may run",
+    "Seconds a stage may run. On Kubernetes the limit covers a whole stage attempt, with its "
+    "Jobs and waits. On SSH hosts it covers each command a stage runs, on a host or on the "
+    "workstation",
     {
         "defaultSeconds": _integer("Every stage's limit", 1, WEEK_SECONDS),
         "stages": _object(

@@ -300,6 +300,8 @@ Each router binds its own port, so a router and HAProxy on one host need differe
 
 ### Stage time limits
 
+The same fields limit different things on each target. On SSH hosts a limit applies to each command a stage runs, on a host or on the workstation. On Kubernetes it applies to a whole stage attempt, with every Job and wait of it, as [Rerunning after a change](../deploy/Kubernetes.md#rerunning-after-a-change) describes.
+
 | Input | Value |
 | --- | --- |
 | `spec.timeouts.stages.<stage>` | Optional time limit of one stage, in seconds, by its name, such as `fabric-edge`. [Host keys and time limits](../cli/Deploy.md#host-keys-and-time-limits) lists each stage's default |
