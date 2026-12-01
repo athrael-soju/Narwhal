@@ -25,7 +25,8 @@ services:
     restart: always
     environment:
       GF_SERVER_HTTP_ADDR: "${NARWHAL_GRAFANA_BIND_ADDRESS:-127.0.0.1}"
-      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      # make observe enables anonymous Viewers only when Grafana listens on a loopback address.
+      GF_AUTH_ANONYMOUS_ENABLED: "${NARWHAL_GRAFANA_ANONYMOUS:-false}"
       GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
       # make observe writes a random admin password to runs/observability/grafana-admin-password.
       GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/narwhal/grafana-admin-password

@@ -525,6 +525,7 @@ class _Launch:
                 if not isinstance(text, str) or not text.strip():
                     raise ValueError("the routed request returned no text")
                 lifecycle.write(evidence / "routed.json", {"reply": text, "time": time.time()})
+                _report_closed_metrics(client, fleet)
             else:
                 lifecycle._run(
                     evidence,
@@ -856,6 +857,29 @@ def verification(run: Path) -> str | None:
     if entry is None or entry["status"] != run_record.PASSED:
         return None
     return str(entry["products"]["verification"]["evidence"])
+
+
+def _report_closed_metrics(client: httpx.Client, fleet: Mapping[str, Any]) -> None:
+    """Print one line when a keyed fleet's engine refuses its metrics to a request without a key.
+
+    The monitoring stack's Prometheus sends no engine key, so it reads such engines as down.
+    """
+    engine = fleet.get("engine", {})
+    if not engine.get("engine_api_key_env") or not fleet.get("engines"):
+        return
+    path = load_backend(engine.get("backend", DEFAULT_BACKEND)).metrics.path
+    try:
+        status = client.get(fleet["engines"][0]["url"] + path).status_code
+    except httpx.HTTPError:
+        return
+    if status in (401, 403):
+        print(
+            f"narwhal: deploy run: the engines answer {path} with HTTP {status} without the "
+            "engine API key, which a monitoring stack's Prometheus does not send, so it reads "
+            "them as down",
+            file=sys.stderr,
+            flush=True,
+        )
 
 
 def _report_stale(stale: Mapping[str, Any] | None) -> None:

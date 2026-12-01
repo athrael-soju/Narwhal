@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import io
 import json
 import os
@@ -49,6 +50,7 @@ class FakeStack:
         self.states = {name: list(values) for name, values in states.items()}
         self.up_calls = 0
         self.retired = 0
+        self.protected = 0
 
     def retire_others(self) -> None:
         self.retired += 1
@@ -57,7 +59,10 @@ class FakeStack:
         self.up_calls += 1
 
     def protect_grafana(self) -> None:
-        pass
+        self.protected += 1
+
+    def grafana_headers(self) -> dict[str, str]:
+        return {"Authorization": f"Basic login-{self.protected}"}
 
     def container(self, service: str) -> observe_services.Container | None:
         values = self.states.get(service, [None])
@@ -66,8 +71,8 @@ class FakeStack:
         return values[0]
 
 
-def _healthy_get(url: str, timeout_s: float) -> tuple[int, str]:
-    del timeout_s
+def _healthy_get(url: str, timeout_s: float, *, headers: object = None) -> tuple[int, str]:
+    del timeout_s, headers
     if url.endswith("/-/ready"):
         return 200, "Prometheus Server is Ready."
     if url.endswith("/api/v1/status/buildinfo"):
@@ -396,6 +401,28 @@ class ReadinessTests(unittest.TestCase):
         self.assertEqual(launched["prometheus"].cid, self.prometheus.cid)
         self.assertEqual(launched["grafana"].cid, self.grafana.cid)
 
+    def test_grafana_reads_sign_in_once_its_admin_password_is_set(self) -> None:
+        """Health needs no login. The datasource and dashboard reads sign in as admin."""
+        stack = FakeStack({"prometheus": [self.prometheus], "grafana": [self.grafana]})
+        sent: dict[str, object] = {}
+
+        def get(url: str, timeout_s: float, *, headers: object = None) -> tuple[int, str]:
+            if ":3000" in url:
+                sent[url.rpartition(":3000")[2]] = headers
+            return _healthy_get(url, timeout_s)
+
+        observe_readiness.wait_ready(self.services, stack, get=get)
+        self.assertEqual(stack.protected, 1)
+        login = {"Authorization": "Basic login-1"}
+        self.assertEqual(
+            sent,
+            {
+                "/api/health": None,
+                "/api/datasources/name/Prometheus": login,
+                observe_readiness.DASHBOARD_PATH: login,
+            },
+        )
+
     def test_expected_image_is_required(self) -> None:
         stack = FakeStack(
             {
@@ -618,8 +645,6 @@ class ReadinessTests(unittest.TestCase):
             )
         # The same stack under another project gives up its listeners before they are checked.
         self.assertEqual(calls, ["retire", "listeners", "targets None", "up"])
-        # Once Grafana is ready, its admin password is set to the stack's private one.
-        stack.protect_grafana.assert_called_once_with()
 
     def test_start_stages_the_tool_target_from_the_environment(self) -> None:
         stack = mock.Mock(spec=observe_stack.Stack)
@@ -676,7 +701,7 @@ class ReadinessTests(unittest.TestCase):
             }
         )
 
-        def wrong_datasource(url: str, timeout_s: float) -> tuple[int, str]:
+        def wrong_datasource(url: str, timeout_s: float, **_: object) -> tuple[int, str]:
             if url.endswith("/api/datasources/name/Prometheus"):
                 return 200, json.dumps({"type": "prometheus", "url": "http://127.0.0.9:9090"})
             return _healthy_get(url, timeout_s)
@@ -737,7 +762,9 @@ class ReadinessTests(unittest.TestCase):
                 self.assertEqual(calls[0]["NARWHAL_PROMETHEUS_URL"], expected)
                 self.assertEqual(calls[0]["NARWHAL_PROMETHEUS_LISTEN_ADDRESS"], bind)
 
-                def get(url: str, timeout_s: float, *, expected: str = expected) -> tuple[int, str]:
+                def get(
+                    url: str, timeout_s: float, *, expected: str = expected, **_: object
+                ) -> tuple[int, str]:
                     if url.endswith("/api/datasources/name/Prometheus"):
                         return 200, json.dumps({"type": "prometheus", "url": expected})
                     return _healthy_get(url, timeout_s)
@@ -798,7 +825,7 @@ class ReadinessTests(unittest.TestCase):
             self.assertNotIn(password, " ".join(command))
             self.assertNotIn(password, json.dumps(kwargs.get("env") or {}))
 
-    def test_the_rendered_compose_gives_grafana_the_password_file_and_keeps_anonymous_viewers(
+    def test_the_rendered_compose_gives_grafana_the_password_file_and_no_default_anonymous(
         self,
     ) -> None:
         compose = yaml.safe_load(observe_stack.COMPOSE_FILE.read_text())
@@ -812,8 +839,41 @@ class ReadinessTests(unittest.TestCase):
         self.assertIn("./mounts/grafana-secrets:/run/secrets/narwhal:ro", grafana["volumes"])
         self.assertEqual(
             (environment["GF_AUTH_ANONYMOUS_ENABLED"], environment["GF_AUTH_ANONYMOUS_ORG_ROLE"]),
-            ("true", "Viewer"),
+            ("${NARWHAL_GRAFANA_ANONYMOUS:-false}", "Viewer"),
         )
+
+    def test_grafana_grants_anonymous_viewers_only_on_a_loopback_listener(self) -> None:
+        for bind, anonymous in (
+            ("127.0.0.1", "true"),
+            ("127.0.0.2", "true"),
+            ("::1", "true"),
+            ("localhost", "true"),
+            ("0.0.0.0", "false"),
+            ("::", "false"),
+            ("198.51.100.7", "false"),
+            ("monitor.example", "false"),
+        ):
+            with self.subTest(bind=bind):
+                calls: list[dict[str, str]] = []
+
+                def runner(
+                    command: list[str], *, calls: list[dict[str, str]] = calls, **kwargs: object
+                ) -> CompletedProcess[str]:
+                    passed_env = kwargs.get("env")
+                    assert isinstance(passed_env, dict)
+                    calls.append(passed_env)
+                    return CompletedProcess(command, 0, "", "")
+
+                env = {"NARWHAL_GRAFANA_BIND_ADDRESS": bind, "NARWHAL_GRAFANA_ANONYMOUS": "true"}
+                observe_stack.ComposeStack(runner, env, self._token()).up()
+                self.assertEqual(calls[0]["NARWHAL_GRAFANA_ANONYMOUS"], anonymous)
+
+    def test_grafana_headers_sign_in_as_admin_with_the_private_password(self) -> None:
+        path = self._token()
+        stack = observe_stack.ComposeStack(mock.Mock(), {}, path)
+        password = observe_stack.admin_password(path.parent / observe_stack.ADMIN_PASSWORD)
+        login = base64.b64encode(f"admin:{password}".encode()).decode()
+        self.assertEqual(stack.grafana_headers(), {"Authorization": f"Basic {login}"})
 
     def test_a_changed_prometheus_config_or_rule_file_changes_the_compose_digest(self) -> None:
         config = self._token().parent / "prometheus.yml"
@@ -915,7 +975,7 @@ class ReadinessTests(unittest.TestCase):
         )
         calls = 0
 
-        def starting_get(url: str, timeout_s: float) -> tuple[int, str]:
+        def starting_get(url: str, timeout_s: float, **_: object) -> tuple[int, str]:
             nonlocal calls
             if url.endswith("/api/health"):
                 calls += 1

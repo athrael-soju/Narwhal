@@ -750,7 +750,8 @@ def build_app(
 
         @app.get(EVIDENCE_PATH)
         async def pod_evidence(request: Request) -> dict[str, Any]:
-            if key and not hmac.compare_digest(request.headers.get("authorization", ""), key):
+            sent = request.headers.get("authorization", "").encode()
+            if key and not hmac.compare_digest(sent, key.encode()):
                 raise HTTPException(status_code=401, detail="send the engine's API key")
             try:
                 return await asyncio.to_thread(evidence)

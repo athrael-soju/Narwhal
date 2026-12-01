@@ -215,6 +215,31 @@ class AttestationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('narwhal_supervisor_restarts{process="sidecar"} 2', response.text)
         self.assertIn('narwhal_kubelet_restarts{container="engine"} 1', response.text)
 
+    async def test_pod_evidence_refuses_a_wrong_or_malformed_key_and_serves_the_engines(self):
+        transport = httpx.MockTransport(lambda request: httpx.Response(503))
+        app = build_app(
+            self.document,
+            "http://engine",
+            self.identity,
+            transport=transport,
+            headers={"Authorization": "Bearer engine-key"},
+            evidence=lambda: {"files": {}},
+        )
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://sidecar"
+        ) as client:
+            statuses = [
+                (
+                    await client.get(attestation.EVIDENCE_PATH, headers={"Authorization": sent})
+                ).status_code
+                for sent in (b"Bearer other", "Bearer engine-k\u00e9y".encode("latin-1"))
+            ]
+            answer = await client.get(
+                attestation.EVIDENCE_PATH, headers={"Authorization": "Bearer engine-key"}
+            )
+        self.assertEqual(statuses, [401, 401])
+        self.assertEqual((answer.status_code, answer.json()), (200, {"files": {}}))
+
     async def test_sidecar_serves_residency_only_with_an_event_feed(self):
         start = 100
 

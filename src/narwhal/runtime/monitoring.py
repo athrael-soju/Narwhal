@@ -186,11 +186,14 @@ async def readmit(router: NarwhalRouter, after_s: float) -> list[str]:
     """Probe the engines due for readmission and return those readmitted.
 
     A declared engine contract adds the attestation, generation and fabric gates of planned
-    restarts.
+    restarts. A router that does not control the fleet acts on no engine.
     """
+    if not controls_fleet(router):
+        return []
     if router.cfg.engine_restart_policy == "whole_wave" and router.scheduler.ejected:
         async with router.lifecycle.lock:
-            router.lifecycle.require_restart_wave("an engine was excluded")
+            if controls_fleet(router):
+                router.lifecycle.require_restart_wave("an engine was excluded")
         return []
     for iid in sorted(router.scheduler.inference_suspects):
         if iid in router.scheduler.ejected or iid in router.scheduler.draining:
@@ -210,7 +213,7 @@ async def readmit(router: NarwhalRouter, after_s: float) -> list[str]:
         due = router.scheduler.probe_due(0.0)
         if set(due) != set(router.membership.ids):
             return []
-    elif router.cfg.engine_contract is not None and controls_fleet(router):
+    elif router.cfg.engine_contract is not None:
         # The router tries an engine that a failed recovery holds out again with backoff while it
         # stays held. A check that failed while its node or fabric came back may pass later.
         due += [iid for iid in router.lifecycle.due_retries() if iid not in due]
@@ -231,6 +234,9 @@ async def readmit(router: NarwhalRouter, after_s: float) -> list[str]:
     groups = [healthy] if recovery_wave else [[iid] for iid in healthy]
     for engines in groups:
         iid = engines[0]
+        if not controls_fleet(router):
+            # The router lost control during the probes or an earlier recovery.
+            break
         if not set(engines).issubset(router.membership.ids):
             # Membership changed while the health probes ran.
             continue
@@ -249,6 +255,9 @@ async def readmit(router: NarwhalRouter, after_s: float) -> list[str]:
             log.info("readmitted %s: /health answered", iid)
             continue
         async with router.lifecycle.lock:
+            # The router can lose control while it waits for the lock.
+            if not controls_fleet(router):
+                break
             if not router.lifecycle.start_recovery_validation(engines, wave=recovery_wave):
                 continue
             try:
@@ -305,7 +314,8 @@ async def attested(router: NarwhalRouter, engines: list[str]) -> list[str]:
 async def sweep_liveness(router: NarwhalRouter, *, eject: bool = True) -> list[str]:
     """Probe each placed engine's health, then check the identities of those that answered.
 
-    Without `eject`, a silent engine counts no miss and stays. Return the engines ejected.
+    Without `eject`, a silent engine counts no miss and stays. A router that does not control
+    the fleet ejects and releases no engine. Return the engines ejected.
     """
     misses = router.scheduler.liveness_misses
     live = [
@@ -319,8 +329,10 @@ async def sweep_liveness(router: NarwhalRouter, *, eject: bool = True) -> list[s
         *(router.engines.healthy(router.monitor.instances[iid].url) for iid in live),
         return_exceptions=True,
     )
-    gone = []
+    gone: list[str] = []
     for iid, ok in zip(live, answers, strict=True):
+        if not controls_fleet(router):
+            return gone
         if (
             iid in router.scheduler.ejected
             or iid in router.scheduler.draining
@@ -420,12 +432,15 @@ async def monitor_once(router: NarwhalRouter, *, urgent: bool = False) -> Instan
             body()
     with router.monitoring.stage("readmission"):
         await readmit(router, interval * router.cfg.readmit_every)
-        release_peers(router)
+        # Readmission awaits engines, and the router can lose control meanwhile.
+        if controls_fleet(router):
+            release_peers(router)
         # A lifecycle action in progress finishes before a leaving engine is removed.
         if not router.lifecycle.lock.locked() and controls_fleet(router):
             complete_leaves(router)
     with router.monitoring.stage("transfer_refresh"):
-        refresh_consumers(router)
+        if controls_fleet(router):
+            refresh_consumers(router)
     every = router.cfg.liveness_every
     if not every and router.cfg.engine_contract is not None:
         # A process that replaced an attested one keeps the engine key until a check sees it.
@@ -491,8 +506,9 @@ async def monitor_loop(
             router.monitoring.observe_event_loop_lag(loop.time() - next_pass)
             while next_pass <= loop.time():
                 next_pass += interval
-        if router.standby or router.lifecycle_blocked:
-            # The primary owns standby actuation. A whole wave freezes roles.
+        if not controls_fleet(router) or router.lifecycle_blocked:
+            # Only the lease holder acts on engines: a standby and a fenced primary wait.
+            # A whole wave freezes roles.
             router.controller.reactive.interrupt()
             continue
         if due:

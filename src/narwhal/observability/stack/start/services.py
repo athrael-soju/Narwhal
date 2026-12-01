@@ -98,6 +98,19 @@ def bindable(host: str) -> bool:
     return True
 
 
+def loopback(host: str) -> bool:
+    """Return whether `host` is `localhost` or a loopback IP address.
+
+    Any other host name counts as reachable from the network.
+    """
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 def parse_prometheus_listener(value: str) -> Listener:
     """Return the listener for an address:port or [address]:port value."""
     raw = value.strip()

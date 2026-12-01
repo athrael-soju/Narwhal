@@ -91,7 +91,7 @@ def authorized(expected: Mapping[str, str] | None, sent: str | None) -> bool:
     key = next((v for k, v in (expected or {}).items() if k.lower() == "authorization"), "")
     if not key:
         return True
-    return sent is not None and hmac.compare_digest(sent, key)
+    return sent is not None and hmac.compare_digest(sent.encode(), key.encode())
 
 
 def files(answer: Any) -> dict[str, bytes]:

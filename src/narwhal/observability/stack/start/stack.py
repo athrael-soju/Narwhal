@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
@@ -23,6 +24,7 @@ from .services import (
     StartupError,
     configured_listener,
     configured_services,
+    loopback,
 )
 
 BASE = Path(__file__).resolve().parents[1]
@@ -80,6 +82,9 @@ class Stack(Protocol):
     def protect_grafana(self) -> None:
         """Set Grafana's admin password to the stack's private one, once Grafana is ready."""
 
+    def grafana_headers(self) -> dict[str, str]:
+        """Return the headers that sign a request in to Grafana as its admin."""
+
 
 Runner = Callable[..., subprocess.CompletedProcess[str]]
 
@@ -119,6 +124,10 @@ class ComposeStack:
         prometheus, grafana = configured_services(self._compose_env)
         self._compose_env["NARWHAL_PROMETHEUS_URL"] = prometheus.listener.url
         self._compose_env["NARWHAL_GRAFANA_URL"] = grafana.listener.url
+        # Anyone who reaches a listener beyond loopback signs in to read the dashboards.
+        self._compose_env["NARWHAL_GRAFANA_ANONYMOUS"] = (
+            "true" if loopback(grafana.listener.host) else "false"
+        )
         self._compose_env["NARWHAL_RENDERER_ADDRESS"] = Listener(
             grafana.listener.host, RENDERER_PORT
         ).authority
@@ -234,6 +243,11 @@ class ComposeStack:
             env=self._compose_env,
             input=admin_password(self._password_path) + "\n",
         )
+
+    def grafana_headers(self) -> dict[str, str]:
+        """Return the headers that sign a request in to Grafana as `admin`."""
+        login = f"admin:{admin_password(self._password_path)}".encode()
+        return {"Authorization": "Basic " + base64.b64encode(login).decode()}
 
     def container(self, service: str) -> Container | None:
         """Inspect a service container selected through this Compose project."""
