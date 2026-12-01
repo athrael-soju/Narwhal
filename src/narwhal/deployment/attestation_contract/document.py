@@ -31,7 +31,6 @@ from .evidence import (
 )
 from .pod_engine import PodEngine, require_identity, require_model_files
 
-# The startup log an attempt captures and its document attests.
 STARTUP_LOG = "startup.log"
 # Contract fields that shared code derives for every backend. The backend supplies the rest.
 MODEL_FIELDS = ("model_architecture", "kv_heads", "head_size", "hidden_layers")
@@ -39,14 +38,11 @@ MODEL_FIELDS = ("model_architecture", "kv_heads", "head_size", "hidden_layers")
 
 @dataclass(frozen=True)
 class AttestationContext:
-    # The launch directory, which holds the engine's launch and start evidence.
     run: Path
-    # The capture attempt directory, which holds every attestation capture.
     attempt: Path
     plan: dict
     checked: dict
     plan_hash: str
-    # The live container ID, the native process identity, or the pod's engine container.
     identity: LiveEngine
     dimensions: dict
 
@@ -62,9 +58,7 @@ class AttestationContext:
 @dataclass(frozen=True)
 class AttestationEvidence:
     engine_version: object
-    # Fields besides the engine version, image, transfer version and model dimensions.
     contract: dict
-    # The evidence file behind the engine version and each field in contract.
     sources: dict[str, Path]
     launch: dict = field(default_factory=dict)
     # The serving process start the evidence attests, for an engine that reports one.
@@ -87,10 +81,7 @@ def launch_args(args: list[str], per_launch: frozenset[str]) -> list[str]:
 def bound_dimensions(
     run: Path, attempt: Path, plan: dict, checked: dict, plan_hash: str, identity: LiveEngine
 ) -> tuple[dict, Path]:
-    """Return the model dimensions bound in the attempt, and their file.
-
-    The dimensions come from the live engine when the backend reads them there.
-    """
+    """Return the model dimensions bound in the attempt, and their file."""
     capable = isinstance(plan_launcher(plan), LiveModelDimensions)
     source = attempt / ("model-dimensions.live.json" if capable else "model-dimensions.json")
     dimensions = read_json(source)
@@ -126,9 +117,7 @@ def bound_dimensions(
 def planned_launch(plan: dict, image: str) -> dict:
     """Return the attested launch evidence that a launch plan decides.
 
-    It comes before the live captures add theirs. It leaves out what differs between two prepares
-    of one launch record, so a fresh launch directory of an unchanged record attests the
-    same launch.
+    It leaves out what differs between two prepares of one launch record.
     """
     engine = plan_launcher(plan)
     launch = {
@@ -157,8 +146,7 @@ def engine_document(run: Path, attempt: Path) -> dict:
 def attested(run: Path, attempt: Path) -> tuple[dict, float | None]:
     """Return the attestation document of the live engine and the serving process start it attests.
 
-    The document comes from the captures in `attempt`. The start is None for an engine that
-    reports none.
+    The start is None for an engine that reports none.
     """
     plan, checked, plan_hash = checked_plan(run)
     engine = plan_launcher(plan)

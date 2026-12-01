@@ -49,8 +49,7 @@ class TrtllmLauncher(EngineLauncher, CacheCapture):
     def engine_env(
         self, host: str, side_channel_port: int, api_key: str, bind_host: str | None = None
     ) -> dict[str, str]:
-        # trtllm-serve takes no API key and serves every caller, so keep its port on a private
-        # network. The transceiver opens its own listener ports. The launch reserves this one.
+        # trtllm-serve takes no API key and serves every caller, so keep its port on a private net.
         return {
             SIDE_CHANNEL_HOST_ENV: host,
             SIDE_CHANNEL_PORT_ENV: str(side_channel_port),
@@ -90,7 +89,6 @@ class TrtllmLauncher(EngineLauncher, CacheCapture):
         return attestation.attestation_captures(context)
 
     def transfer_package(self, plan: dict) -> str | None:
-        # The cache transceiver ships inside the TensorRT-LLM wheel.
         return "tensorrt_llm" if plan["expected_packages"].get("tensorrt_llm") else None
 
     def attestation_evidence(self, context: AttestationContext) -> AttestationEvidence:

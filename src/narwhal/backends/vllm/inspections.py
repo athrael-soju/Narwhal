@@ -1,16 +1,12 @@
 """The vLLM attestation inspections, which run with the Python of the engine image.
 
-A container capture runs each inspection in the live container or in a container of its image
-through Docker. A Kubernetes engine pod runs them in its engine container before the engine
-starts and records their output for its attestation sidecar. This module therefore imports only
-the standard library.
+Docker and a Kubernetes engine pod run them, so this module imports only the standard library.
 """
 
 from __future__ import annotations
 
 import json
 
-# The launch plan and model configuration as the engine image's containers mount them.
 PLAN_PATH = "/narwhal-hooks/launch.json"
 MODEL_CONFIG_PATH = "/model/config.json"
 
@@ -64,7 +60,6 @@ print("\\n" + {MODEL_DIMENSIONS_CAPTURE_TAG!r} + json.dumps(record), flush=True)
 """
 
 CACHE_REGISTRATION_TAG = "NARWHAL_CACHE_REGISTRATION="
-# Records each layout it names, or every layout the installed vLLM defines when it names none.
 CACHE_REGISTRATION = f"""import hashlib, inspect, json, sys
 from pathlib import Path
 from vllm.v1.kv_cache_layout import KVCacheLayout
@@ -128,7 +123,6 @@ def connector_config(plan: dict) -> dict:
     return connector
 
 
-# The interpreter arguments of each inspection, from the plan and its SHA-256.
 _ARGUMENTS = {
     "connector-version": lambda plan, plan_sha256: ["-c", NIXL_CAPTURE],
     "model-dimensions": lambda plan, plan_sha256: [
@@ -153,9 +147,5 @@ def inspection(plan: dict, plan_sha256: str, name: str) -> list[str]:
 
 
 def inspections(plan: dict, plan_sha256: str) -> dict[str, list[str]]:
-    """Return the interpreter arguments of every inspection.
-
-    The attestation capture that reads them runs them in a Kubernetes engine pod before the
-    engine starts.
-    """
+    """Return the interpreter arguments of every inspection."""
     return {name: inspection(plan, plan_sha256, name) for name in _ARGUMENTS}

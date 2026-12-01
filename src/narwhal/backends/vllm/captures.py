@@ -71,11 +71,7 @@ def inspection_log(run: Path, out: Path, name: str) -> str:
 
 
 def layout_record(run: Path, plan: dict, out: Path) -> Path:
-    """Return the live KV cache layout record that a capture reads.
-
-    The record is the one that capture-cache kept in the launch directory. For a Kubernetes
-    engine it is the copy that the capture keeps in the attempt `out`.
-    """
+    """Return the live KV cache layout record that a capture reads."""
     if plan.get("backend") == "kubernetes":
         return out / "cache-layout.json"
     return run / "cache-layout.json"
@@ -94,9 +90,7 @@ def resolved_layout(source: Path) -> str:
 def inspected(run: Path, plan: dict, out: Path, name: str, image_arguments: list[str]) -> str:
     """Return an inspection's output from the engine's image.
 
-    The output comes from a container of the image, from the native runtime, or from the record
-    of the run in a pod's engine container. `image_arguments` follow the script in a container or
-    the native runtime. A pod's engine container ran the script before the engine resolved them.
+    A pod's engine container ran the script before the engine resolved `image_arguments`.
     """
     log = out / f"{name}.log"
     if plan.get("backend") == "kubernetes":

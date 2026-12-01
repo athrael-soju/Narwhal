@@ -7,9 +7,7 @@ from importlib.abc import MetaPathFinder
 from pathlib import Path
 from typing import Any
 
-# The module whose KV cache creator builds each rank's cache managers.
 CREATOR_MODULE = "tensorrt_llm._torch.pyexecutor._util"
-# The cache pages a handoff sends, as narwhal-engine capture-cache records them.
 SIZING = "runtime_padded_page_upper_bound"
 
 
@@ -105,7 +103,6 @@ def record(creator: Any, resources: dict) -> None:
         **unsupported,
         "ranks": [layout],
     }
-    # Each rank runs in its own process, so each writes its own record.
     output = Path(os.environ["NARWHAL_CACHE_OUTPUT"])
     path = output.with_name(f"{output.stem}.rank{rank}{output.suffix}")
     text = json.dumps(value, indent=2) + "\n"
@@ -126,7 +123,6 @@ def patch(module: Any) -> None:
 
     def build_managers(self: Any, resources: dict, estimating_kv_cache: bool = False) -> Any:
         result = original(self, resources, estimating_kv_cache)
-        # The estimation pass builds throwaway managers. The serving pass follows it.
         if not estimating_kv_cache:
             record(self, resources)
         return result
