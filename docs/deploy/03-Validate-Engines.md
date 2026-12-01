@@ -45,8 +45,6 @@ Free an unavailable port, restore a missing device or its permissions, or correc
 
 When an engine's UCX TCP port range lies inside the host's `net.ipv4.ip_local_port_range`, outgoing connections take ports of the range as their source ports. The range is `ucxTcpPortRange` in `spec.engines.ports` or in the engine's own `ports`. After an engine stops, those ports stay in TIME-WAIT for about a minute and cannot be bound. Reserve the range for listeners with `net.ipv4.ip_local_reserved_ports`, which needs root, or choose a range outside `ip_local_port_range`. `narwhal deploy plan` refuses a `ucx_tcp` engine whose range shares a port with `ip_local_port_range` that the host does not reserve, as [What plan checks on each host](../cli/Deploy.md#what-plan-checks-on-each-host) lists.
 
-The `roles` stage checks the fleet's `hardware` fields against the launch records, as [Copying the role files](02-Install.md#copying-the-role-files) describes. An inspection that passes on every host ties them to the hosts.
-
 ## Preparing, checking, and starting each engine
 
 `engine-prepare`, `engine-check` and `engine-start` run in turn for each engine, each after the one before it. `engine-prepare` writes the launch plan:
@@ -57,7 +55,7 @@ narwhal-engine prepare --out <attempt>/launch
 
 The launch directory stays on the engine host, as `runs/deploy/<run-id>/stages/engine-prepare/engine-<n>/attempt-<k>/launch/` in the deployment directory. Every later stage of the engine uses that directory. `launch.json` comes back to the attempt on the workstation.
 
-`container.env` in the launch directory holds the engine's environment, credentials included, at mode 0600. The run does not copy it back. `launch.json` records the file's `env_sha256` as an HMAC-SHA256 under `env.salt`, which is 32 random bytes at mode 0600 that also stay on the host. The copy of `launch.json` on the workstation therefore cannot confirm a guessed credential. A launch directory prepared by an earlier release keeps the file's plain SHA-256.
+`container.env` in the launch directory holds the engine's environment, credentials included, at mode 0600. The run does not copy it back. `launch.json` records the file's `env_sha256` as an HMAC-SHA256 under `env.salt`, which is 32 random bytes at mode 0600 that also stay on the host. A launch directory prepared by an earlier release keeps the file's plain SHA-256.
 
 The launcher builds one launch plan per engine with these properties:
 
@@ -71,13 +69,10 @@ The launcher builds one launch plan per engine with these properties:
 | Transport                     | `UCX_TLS` of `tcp,sm,self,<gpu>` for `ucx_tcp`, or `rc,sm,self,<gpu>` with `UCX_SHM_DEVICES=none` for `ucx_rdma`                                                                                                                                                       |
 | Prefix caching                | On by default, turned off through `runtime.prefix_caching`                                                                                                                                                                                  |
 | Cache events                  | Published by the engine over private IPC sockets under `/tmp/narwhal-<uid>/` while prefix caching and `runtime.kv_events` are on                                                                                                            |
-| Cache event opt-out           | [Prefix caching and cache events documentation](../configuration/05-Engine-Launch.md#prefix-caching-and-cache-events)                                                                                                                       |
 
 For the [capacity trial](07-Serve-and-Measure.md#running-the-initial-capacity-trial), turn prefix caching off with a `NARWHAL_PREFIX_CACHING` entry of `"false"` in `spec.engines.launch`. `narwhal deploy run --trial` refuses to run the trial otherwise. The entry is a discovery input. Changing it on a running fleet repeats discovery and every stage after it.
 
 For a separate tokenizer at `PATH`, add a `NARWHAL_TOKENIZER` entry with value `PATH` to `spec.engines.launch`.
-
-`launch.json` holds the immutable image, the complete serving command, the mounts and device mappings, the endpoint, the application revision and the source hashes.
 
 For a GGUF model, `prepare` checks the file against `spec.engines.model.fileSha256`, or the SHA-256 discovery recorded, and records its SHA-256 as `model_sha256` in `launch.json`. `check` and `start` refuse the file if it changes, becomes a symbolic link, or leaves the model directory.
 
@@ -87,20 +82,7 @@ For a GGUF model, `prepare` checks the file against `spec.engines.model.fileSha2
 narwhal-engine check --run <launch>
 ```
 
-A passing check confirms, for every backend:
-
-- the immutable image identity and runtime identity
-- the pinned package versions
-- the custom-code requirements
-- the plan hash
-- the resolved prefix-caching setting and cache-event endpoints, matched against the plan
-
-For vLLM, the check also confirms:
-
-- the connector
-- the tokenizer and its custom-code metadata
-- the DS convolutional-state layout, when required
-- the GGUF plugin's Python source and CUDA extension digests, when the launch record pins them
+A passing check confirms the image and runtime identity, the pinned package versions, the plan hash, and the backend's own items that [Runtime check](../configuration/05-Engine-Launch.md#runtime-check) lists.
 
 For SGLang, the check also parses the serving arguments. The launch wrapper replaces some SGLang parts to [keep Mooncake registrations across role switches](../configuration/05-Engine-Launch.md#sglang-runtime-fields). The check confirms that the image's SGLang has each of those parts. For TensorRT-LLM, it also checks for `trtllm-serve` and reads block reuse from the `--config` file.
 
@@ -110,7 +92,7 @@ A failed check names the failing package, tokenizer, identity check, or missing 
 
 The check uses the tokenizer at `runtime.tokenizer`, or the model directory when that field is unset.
 
-For a container engine, the check logs to `image-check.log` and resolves the tokenizer path in the image and its mounts, including `/model` for `NARWHAL_MODEL_DIR`. For a native engine, the check logs to `runtime-check.log` and resolves the tokenizer path on the host. Each check appends its attempt identifier, the launch-plan hash, and the subprocess output to the check log.
+For a container engine, the check logs to `image-check.log` and resolves the tokenizer path in the image and its mounts, including `/model` for `NARWHAL_MODEL_DIR`. For a native engine, the check logs to `runtime-check.log` and resolves the tokenizer path on the host.
 
 A rejected check fails the stage's gate. Fix the image or the input it names and run again.
 
@@ -129,10 +111,6 @@ A run that is interrupted or cancelled during `engine-start` can leave a start i
 A directory that holds `cache-layout.json`, `cache-layout.pending.json`, `cache-probe.id`, `attestation/` or `published-attestation.json` keeps its start, because those records name its engine. The run removes the unrecorded container and prepares a fresh directory.
 
 When vLLM exits and requests `trust_remote_code=True` or `VLLM_SSM_CONV_STATE_LAYOUT=DS`, keep the failed attempt's evidence and correct the checkpoint or the discovery input. Then run again. The changed discovery input repeats every stage from `discover`.
-
-### Docker command deadlines
-
-Docker commands run within the stage budgets in [Stage deadlines and recovery](../Dev-Runtime.md#stage-deadlines-and-recovery). Cleanup after a timeout or cancellation follows [Docker command reconciliation](../dev/Recovery-and-Qualification.md#docker-command-reconciliation).
 
 ## Proving the live HTTP process
 

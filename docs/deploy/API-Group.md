@@ -8,14 +8,14 @@ The `NarwhalFleet` resource is served as version `v1alpha1` of the API group `na
 
 ## Why the group needs a domain
 
-Kubernetes tells custom resources apart by group and resource name, and a cluster holds one CRD of each name, `<plural>.<group>`. Only DNS ownership keeps two projects from picking the same group. RFC 2606 reserves `example.com`, so any project may use a name under it and none can claim one. A cluster can then hold another project's resources in the same group. The RBAC rules and the admission policy that the narwhal chart writes for the group would cover them, and the CRD name and the label and annotation keys could collide.
+Kubernetes tells custom resources apart by group and resource name, and a cluster holds one CRD of each name, `<plural>.<group>`. Only DNS ownership keeps two projects from picking the same group. RFC 2606 reserves `example.com`, so any project may use a name under it and none can claim one. Two projects could then collide on the CRD name, the label and annotation keys, and the RBAC rules and admission policy that the chart writes for the group.
 
 ## What to register
 
 Kubernetes never resolves the group. The API server compares it as a string, so the name needs no DNS record, web server or certificate. It only has to sit under a domain the project holds, for as long as the API exists. Any one of these works:
 
 - A domain registered for the project.
-- A subdomain of a domain the maintainer already owns. Keep the domain registered for the life of the API.
+- A subdomain of a domain the maintainer already owns.
 - A subdomain of `<account>.github.io`, which GitHub assigns to an account. It costs nothing, but it changes if the account is renamed.
 
 Choose the group itself by these rules:
@@ -51,8 +51,6 @@ The fleet has no finalizer. One added later takes the name `<group>/<name>`. The
     .venv/bin/python -m tests.deployment.layouts
     ```
 
-    `crd_schema.py` writes the CRD in `deploy/helm/narwhal/crds/` and the chart's `templates/_group.tpl` and `templates/_fleet.tpl`. `fleet_reference_doc.py` writes the tables of the reference page. `tests.deployment.layouts` writes the reference layouts in `deploy/layouts`.
-
 3. Replace the group where a page or example file states it for a reader to type. Escape each `.` of the old group in the expression:
 
     ```bash
@@ -60,7 +58,7 @@ The fleet has no finalizer. One added later takes the name `<group>/<name>`. The
       | xargs sed -i 's/<old group>/<new group>/g'
     ```
 
-    `test_api_group` reads each apiVersion of a `NarwhalFleet`, each key Narwhal writes, the CRD, Lease and condition names, and the words "API group" followed by a group. It fails on a page line that still states the old group.
+    `test_api_group` fails on a page line that still states the old group.
 
 4. Run the checks:
 
@@ -73,8 +71,6 @@ The fleet has no finalizer. One added later takes the name `<group>/<name>`. The
     make check
     make chart-e2e
     ```
-
-    `make chart-e2e` runs the controller, its RBAC and the admission policy on kind, which all change with the group.
 
 The change breaks every installed fleet. Give the PR title a `!`, and put the steps of the next section in the release notes.
 
