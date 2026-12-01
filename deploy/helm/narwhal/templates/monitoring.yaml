@@ -229,6 +229,38 @@ spec:
         fsGroup: 472
         seccompProfile:
           type: RuntimeDefault
+      {{- if .grafana.storage }}
+      initContainers:
+        # Grafana reads GF_SECURITY_ADMIN_PASSWORD only when it creates its database, and the claim
+        # keeps that database. printf is a shell builtin, so the password is on no command line.
+        - name: admin-password
+          image: {{ .grafana.image }}
+          command:
+            - sh
+            - -c
+            - >-
+              printf '%s\n' "$GF_SECURITY_ADMIN_PASSWORD" |
+              grafana cli --homepath "$GF_PATHS_HOME" --config "$GF_PATHS_CONFIG"
+              admin reset-admin-password --password-from-stdin
+          env:
+            - name: GF_SECURITY_ADMIN_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $admin.secretName | quote }}
+                  key: {{ $admin.userKey | quote }}
+            - name: GF_SECURITY_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $admin.secretName | quote }}
+                  key: {{ $admin.passwordKey | quote }}
+          {{- with .grafana.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/grafana
+      {{- end }}
       containers:
         - name: grafana
           image: {{ .grafana.image }}
