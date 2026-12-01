@@ -598,6 +598,28 @@ class StartedTests(unittest.TestCase):
             engine = self.engine(f"io.narwhal.launch={'4' * 32}")
             self.assertEqual(self.check([engine, router], listeners), held)
 
+    def test_the_run_s_monitoring_stack_holds_its_ports_once_the_run_reached_it(self):
+        ports = listen_ports.wanted(ENV, [ROUTER_HOST])["node-1"]
+        listeners = ss("127.0.0.1:9090", 'users:(("docker-proxy",pid=77,fd=4))')
+
+        def check(directory: str, stack: bool) -> list[str]:
+            prometheus = {
+                "ID": "f" * 64,
+                "Names": "fleet-prometheus-1",
+                "Labels": f"com.docker.compose.project.working_dir={directory}",
+                "Ports": "127.0.0.1:9090->9090/tcp",
+            }
+            asks = listen_ports.asked(ENV, ROUTER_HOST, ports, run=self.RUN, stack=stack)
+            ssh = FakeSSH(answer(listeners, [prometheus]))
+            return listen_ports.inspect_host(ssh, ROUTER_HOST, ports, {}, asks).problems  # type: ignore[arg-type]
+
+        own = f"/home/deploy/Narwhal-deploy/{self.RUN}/runs/observability"
+        self.assertEqual(check(own, True), [])
+        # Before the run reached `monitoring`, a stack started from its directory is not its own,
+        # as for `down`. Nor is one started from another run's directory.
+        self.assertEqual(len(check(own, False)), 1)
+        self.assertEqual(len(check(own.replace(self.RUN, "b" * 32), True)), 1)
+
     def test_a_port_moved_onto_another_of_the_run_s_containers_is_held(self):
         # The router that a failed start left listens on 9191, where the fleet now puts
         # Prometheus.

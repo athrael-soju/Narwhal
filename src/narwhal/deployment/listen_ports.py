@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from ..observability.stack.artifacts import STATE
 from ..observability.stack.start.services import (
     DEFAULT_GRAFANA_BIND_ADDRESS,
     DEFAULT_PROMETHEUS_LISTEN_ADDRESS,
@@ -36,7 +37,7 @@ from ..observability.stack.start.services import (
 from ..observability.stack.start.services import (
     Listener as StackListener,
 )
-from ..observability.stack.start.stack import RENDERER_PORT
+from ..observability.stack.start.stack import RENDERER_PORT, WORKING_DIR_LABEL
 from . import images, remote, run_record, supervision
 from .discovery import value
 from .fabric import TEST_PORT
@@ -244,7 +245,8 @@ class Asked:
     `directories` are the checkpoint directories no model source stages, each with the engines
     that serve it, and `images` the engine images the release does not pull, each with the
     engines that run it. `run` is the run's ID, empty before its first run, and `launches` the
-    engines whose launch directories' ownership tokens the host gives.
+    engines whose launch directories' ownership tokens the host gives. `stack` says whether the
+    run reached its `monitoring` stage.
     """
 
     names: tuple[str, ...] = ()
@@ -252,6 +254,7 @@ class Asked:
     images: tuple[tuple[str, tuple[str, ...]], ...] = field(default=())
     run: str = ""
     launches: tuple[str, ...] = ()
+    stack: bool = False
 
 
 def _is_address(text: str) -> bool:
@@ -268,13 +271,15 @@ def asked(
     ports: Sequence[Port],
     pulled: Sequence[str] | None = (),
     run: str = "",
+    stack: bool = False,
 ) -> Asked:
     """Return what `plan` asks `host`, from the ports of its roles and its engines' settings.
 
     A checkpoint directory is asked about unless a model source stages it. `pulled` holds the
     engine images the `images` stage pulls on the host, which may be absent until then. None means
     that nothing tells which images those are, so `asked` asks about no image. `run` is the run's
-    ID, whose engine launch directories the host is asked about.
+    ID, whose engine launch directories the host is asked about, and `stack` says whether the run
+    reached its `monitoring` stage.
     """
     staged = bool(env.get(SOURCE_ENV))
     names = [
@@ -302,6 +307,7 @@ def asked(
         tuple((image, tuple(roles)) for image, roles in images.items()),
         run,
         engines if run else (),
+        stack and bool(run),
     )
 
 
@@ -363,18 +369,23 @@ def recorded(record: Mapping[str, Any]) -> dict[str, dict[str, set[str]]]:
 
 
 def started(
-    containers: Sequence[Mapping[str, Any]], run: str, tokens: Mapping[str, set[str]]
+    containers: Sequence[Mapping[str, Any]],
+    run: str,
+    tokens: Mapping[str, set[str]],
+    stack: bool = False,
 ) -> dict[str, set[str]]:
     """Return the running containers that the run's stages started, by process name.
 
     They are found as `down` finds them, recorded or not. A router, witness, sidecar or HAProxy
     container is named `narwhal-<run>-<process>` and carries the run's label. An engine's carries
-    the ownership token of one of its launch directories, which `tokens` holds by engine.
+    the ownership token of one of its launch directories, which `tokens` holds by engine. With
+    `stack`, a container that Compose started from the run's monitoring state directory is too.
     """
     found: dict[str, set[str]] = {}
     if not run:
         return found
     prefix = f"narwhal-{run}-"
+    state = f"/{images.remote_dir(run)}/{STATE.as_posix()}"
     for container in containers:
         labels = dict(
             part.partition("=")[::2] for part in str(container.get("Labels") or "").split(",")
@@ -389,6 +400,8 @@ def started(
         for role, owned in tokens.items():
             if labels.get(_LAUNCH_LABEL) in owned:
                 found.setdefault(role, set()).add(cid)
+        if stack and labels.get(WORKING_DIR_LABEL, "").rstrip("/").endswith(state):
+            found.setdefault("monitoring", set()).add(cid)
     return found
 
 
@@ -702,7 +715,7 @@ def inspect_host(
     owners = parse_cgroups(text("cgroups"))
     inspected = json.loads(text("inspect") or "[]")
     tokens = {role: set(_OWNER.findall(text(f"launch.{role}"))) for role in asks.launches}
-    unrecorded = started(containers, asks.run, tokens)
+    unrecorded = started(containers, asks.run, tokens, asks.stack)
     own = {name: own.get(name, set()) | unrecorded.get(name, set()) for name in {*own, *unrecorded}}
     problems += clashes(ports)
     for port in ports:
@@ -763,8 +776,13 @@ def recorded_in(directory: Path) -> dict[str, dict[str, set[str]]]:
     return recorded(run_record.read(directory))
 
 
-def run_in(directory: Path) -> str:
-    """Return the run ID of the run directory's record, or an empty string before its first run."""
+def run_in(directory: Path) -> tuple[str, bool]:
+    """Return the run ID of the run directory's record, and whether it reached `monitoring`.
+
+    Before the run's first run, the ID is empty.
+    """
     if not (directory / run_record.RECORD).is_file():
-        return ""
-    return str(run_record.read(directory)["run_id"])
+        return "", False
+    record = run_record.read(directory)
+    stages = record["stages"].values()
+    return str(record["run_id"]), any(entry["stage"] == "monitoring" for entry in stages)

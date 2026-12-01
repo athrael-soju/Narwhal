@@ -1488,7 +1488,8 @@ class DeployTests(unittest.TestCase):
 
         Each running container holds the ports of its process. A supervised container runs as
         `narwhal-<run ID>-<name>` with the run label. An engine container carries its launch
-        directory's ownership token, which the host's `docker-owner.json` gives.
+        directory's ownership token, which the host's `docker-owner.json` gives. The monitoring
+        stack's containers carry their Compose working directory and publish their ports.
         """
         real = listen_ports.inspect_host
 
@@ -1533,6 +1534,23 @@ class DeployTests(unittest.TestCase):
                         "Labels": f"io.narwhal.launch={token(launch)}",
                     }
             listening, cgroups = [], []
+            stack: list[dict[str, str]] = []
+            if fleet.monitoring_up and fleet.monitoring_of[0] == host.id:
+                directory = (
+                    f"/home/deploy/Narwhal-deploy/{fleet.monitoring_of[1]}/runs/observability"
+                )
+                monitoring = [port for port in ports if port.process == "monitoring"]
+                for (cid, service), port in zip(deploy_hosts._STACK, monitoring, strict=True):
+                    stack.append(
+                        {
+                            "ID": cid,
+                            "Names": f"narwhal-{service}-1",
+                            "Labels": f"com.docker.compose.project.working_dir={directory}",
+                            "Ports": f"127.0.0.1:{port.number}->{port.number}/tcp",
+                        }
+                    )
+                    users = 'users:(("docker-proxy",pid=77,fd=4))'
+                    listening.append(f"LISTEN 0 4096 127.0.0.1:{port.number} 0.0.0.0:* {users}\n")
             for pid, port in enumerate(ports, start=4000):
                 if port.process in held:
                     users = f'users:(("narwhal",pid={pid},fd=3))'
@@ -1541,7 +1559,7 @@ class DeployTests(unittest.TestCase):
                         f"{pid} 0::/system.slice/docker-{held[port.process]['ID']}.scope \n"
                     )
             fleet.listening[host.id] = "".join(listening)
-            fleet.running[host.id] = list(held.values())
+            fleet.running[host.id] = [*held.values(), *stack]
             files["cgroups"] = "".join(cgroups).encode()
             checked = real(ssh, host, ports, own, asks)
             for role in getattr(asks, "launches", ()):
@@ -1625,6 +1643,13 @@ class DeployTests(unittest.TestCase):
             code, result = self.deploy("run")
         self.assertEqual(code, 130, result)
         self.assertTrue(any(unit.endswith("-sidecar-1") for unit in self.fleet.units))
+        self.rerun_past_what_it_left()
+
+    def test_a_rerun_takes_the_monitoring_stack_an_interrupted_start_left_for_its_own(self):
+        self.fleet.interrupt_at = "read the monitoring containers"
+        code, result = self.deploy("run")
+        self.assertEqual(code, 130, result)
+        self.assertTrue(self.fleet.monitoring_up)
         self.rerun_past_what_it_left()
 
     def test_a_rerun_takes_the_router_an_interrupted_start_left_for_its_own(self):
