@@ -1579,9 +1579,19 @@ def _overlaps(first: range, second: range) -> bool:
     return first.start < second.stop and second.start < first.stop
 
 
-def port_problems(env: Mapping[str, str], nodes: Mapping[str, str]) -> list[str]:
-    """Return what keeps the engines' pods from binding their ports."""
+def port_problems(
+    env: Mapping[str, str], nodes: Mapping[str, str], *, named: bool = True
+) -> list[str]:
+    """Return what keeps the engines' pods from binding their ports.
+
+    `named` says whether the fleet places its engines with spec.engines.nodes.
+    """
     problems: list[str] = []
+    remedy = (
+        "give each engine on one node its own ports in engines.nodes[].ports"
+        if named
+        else "leave engines.ports out of the fleet, and each engine takes its own ports"
+    )
     taken: dict[str, list[tuple[str, str, range]]] = {}
     test = env.get(fabric.TEST_PORT, "")
     for role, node in nodes.items():
@@ -1624,8 +1634,7 @@ def port_problems(env: Mapping[str, str], nodes: Mapping[str, str]) -> list[str]
                 if _overlaps(span, other_span):
                     problems.append(
                         f"{role} and {other} run on node {node}, and {role}'s {what} overlaps "
-                        f"{other}'s {other_what}; give each engine on one node its own ports in "
-                        "engines.nodes[].ports"
+                        f"{other}'s {other_what}; {remedy}"
                     )
         taken.setdefault(node, []).extend((role, what, span) for what, span in spans)
     return problems
@@ -3444,7 +3453,10 @@ class KubernetesDeployment:
             )
         merged = {**env, **derived.values}
         nodes = engine_nodes(merged)
-        problems = [*port_problems(merged, nodes), *transport_problems(merged, nodes)]
+        problems = [
+            *port_problems(merged, nodes, named=bool(engine_nodes(env))),
+            *transport_problems(merged, nodes),
+        ]
         if problems:
             raise ValueError("; ".join(fleet_resource.fleet_terms(p) for p in problems))
         return derived, f"the engines send KV over {chosen}: {reason}"
