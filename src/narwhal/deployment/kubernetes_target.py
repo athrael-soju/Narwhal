@@ -95,7 +95,7 @@ from .kubernetes_graph import KUBERNETES_GRAPH
 from .kubernetes_objects import GateJob, Owner, controlled
 from .launch_engine import checkpoint as checkpoint_manifest
 from .launch_engine import engine_set
-from .launch_engine.accelerators import driver_identity, gpu_inventory
+from .launch_engine.accelerators import HCA_COUNTERS_MISSING, driver_identity, gpu_inventory
 from .launch_engine.backend import (
     CacheRegistration,
     ModelFormats,
@@ -387,7 +387,11 @@ PROBE_TOOLS = (("ip", "iproute2"), ("tr", "coreutils"), ("cat", "coreutils"))
 
 
 def interface_script(image: str, hca_ports: Sequence[str] = ()) -> str:
-    """Return the interface probe's script."""
+    """Return the interface probe's script.
+
+    Each `narwhal-hca <hca>:<port> <reading>` line holds the counter, `HCA_COUNTERS_MISSING` for a
+    port without the counter file, or the reason `cat` could not read it.
+    """
     checks = ""
     for tool, package in PROBE_TOOLS:
         missing = shlex.quote(
@@ -398,12 +402,13 @@ def interface_script(image: str, hca_ports: Sequence[str] = ()) -> str:
     counters = ""
     for entry in hca_ports:
         device, _, port = entry.partition(":")
-        path = shlex.quote(
-            f"/sys/class/infiniband/{device}/ports/{port or 1}/counters/port_xmit_data"
-        )
+        folder = f"/sys/class/infiniband/{device}/ports/{port or 1}"
+        path = shlex.quote(f"{folder}/counters/port_xmit_data")
         name = shlex.quote(entry)
         counters += (
-            f"if reading=$(cat {path} 2>&1); then :; fi\n"
+            f"if [ -d {shlex.quote(folder)} ] && [ ! -e {path} ]; then "
+            f"reading={HCA_COUNTERS_MISSING}\n"
+            f"elif reading=$(cat {path} 2>&1); then :; fi\n"
             f"printf 'narwhal-hca %s %s\\n' {name} \"$(printf '%s' \"$reading\" | tr -d '\\n')\"\n"
         )
     return checks + topology.NODE_PROBE + counters + LISTENING_SCRIPT
@@ -412,7 +417,7 @@ def interface_script(image: str, hca_ports: Sequence[str] = ()) -> str:
 def hca_readings(output: str) -> dict[str, str | None]:
     """Return each HCA port the interface probe read.
 
-    The value is None for a counter that read as a number, otherwise what `cat` said.
+    The value is None for a counter that read as a number, otherwise what the probe printed.
     """
     found: dict[str, str | None] = {}
     for line in output.splitlines():
@@ -3730,6 +3735,8 @@ class KubernetesDeployment:
         env = self.topology_env()
         hosts = self.hosts()
         out = context.directory / "inspection"
+        for line in discovery.check_hca_counters(hosts, env, observations):
+            self.announce(f"discover: {line}")
         fleet, launches, sources, derived = discovery.build_records(hosts, env, observations, out)
         config = context.directory / "config"
         config.mkdir(mode=0o700)

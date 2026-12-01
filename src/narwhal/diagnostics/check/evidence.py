@@ -248,6 +248,7 @@ def write_directed_evidence(
         "pairs": rep.pairs,
         "failed": rep.failed,
         "skipped": rep.skipped,
+        "hca_unchecked": rep.hca_unchecked,
         "status": "passed" if not rep.failed and not rep.skipped else "failed",
     }
     evidence_out.parent.mkdir(parents=True, exist_ok=True, mode=0o700)

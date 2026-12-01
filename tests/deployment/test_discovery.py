@@ -21,6 +21,7 @@ from narwhal.deployment import fleet_resource
 from narwhal.deployment.discovery import (
     PROBE,
     build_records,
+    check_hca_counters,
     derive_hosts,
     discover,
     fabric_address,
@@ -31,7 +32,10 @@ from narwhal.deployment.discovery import (
 from narwhal.deployment.engine_launch import load_launches
 from narwhal.deployment.hosts import load_hosts
 from narwhal.deployment.images import write_roles
-from narwhal.deployment.launch_engine.accelerators import hca_counter_errors
+from narwhal.deployment.launch_engine.accelerators import (
+    HCA_COUNTERS_MISSING,
+    hca_counter_errors,
+)
 from narwhal.deployment.launch_engine.plan import build, conv_state_layers
 from narwhal.deployment.role_env import select_values
 from narwhal.serving.control_token import ROUTER_TOKEN_ENV
@@ -440,9 +444,9 @@ class DiscoveryTests(unittest.TestCase):
             NARWHAL_TRANSFER_DEVICES='["/dev/infiniband/uverbs0"]',
         )
         hosts = derive_hosts(env)
-        missing = "/sys/class/infiniband/mlx5_0/ports/1/counters/port_xmit_data: missing"
+        denied = "/sys/class/infiniband/mlx5_0/ports/1/counters/port_xmit_data: denied"
 
-        def records(counters):
+        def check(counters):
             observations = {
                 f"engine-{i}": {
                     **observation(address=f"10.0.0.{i}"),
@@ -450,28 +454,74 @@ class DiscoveryTests(unittest.TestCase):
                 }
                 for i in range(1, 4)
             }
-            return build_records(hosts, env, observations, Path("/synthetic"))
+            build_records(hosts, env, observations, Path("/synthetic"))
+            return check_hca_counters(hosts, env, observations)
 
-        records({})
+        self.assertEqual(check({}), [])
         with self.assertRaisesRegex(
             ValueError,
-            "engine-1: HCA mlx5_0:1 counters on node-1 are unreadable .*missing.*, "
-            "and its ucx_rdma KV with engine-2 on the same host needs them.*send KV over "
-            "ucx_tcp there",
+            "engine-1: HCA mlx5_0:1 counters on node-1 are unreadable .*denied.*, "
+            "and its ucx_rdma KV with engine-2 on the same host needs them",
         ):
-            records({1: {"mlx5_0:1": missing}})
-        records({3: {"mlx5_0:1": missing}})
-        records({1: {}, 2: {}})
+            check({1: {"mlx5_0:1": denied}})
+        # Engine 3 is alone on its host, so its KV always leaves the host.
+        self.assertEqual(check({3: {"mlx5_0:1": denied}}), [])
+        # A discovery from before the check recorded no readings.
+        self.assertEqual(check({1: {}, 2: {}}), [])
         env["NARWHAL_TRANSFER_TRANSPORT"] = "ucx_tcp"
-        records({1: {"mlx5_0:1": missing}})
+        self.assertEqual(check({1: {"mlx5_0:1": denied}}), [])
+
+    def test_a_port_without_counter_files_skips_the_same_host_hca_check_and_names_it(self):
+        env = environment(Path("/synthetic"))
+        for node, gpus in ((1, "0"), (2, "1")):
+            env[f"NARWHAL_NODE_{node}_SSH"] = "test@host1.invalid"
+            env[f"NARWHAL_NODE_{node}_GPU_IDS"] = gpus
+        env.update(
+            NARWHAL_TRANSFER_TRANSPORT="ucx_rdma",
+            NARWHAL_TRANSFER_NET_DEVICES="mlx5_0:1",
+            NARWHAL_TRANSFER_DEVICES='["/dev/infiniband/uverbs0"]',
+        )
+        hosts = derive_hosts(env)
+        observations = {
+            "engine-1": {"hca_counters": {"mlx5_0:1": HCA_COUNTERS_MISSING}},
+            "engine-2": {"hca_counters": {"mlx5_0:1": None}},
+        }
+        self.assertEqual(
+            check_hca_counters(hosts, env, observations),
+            [
+                "engine-1 on node-1: same-host HCA check skipped, because HCA mlx5_0:1 has no "
+                "counter files. Preflight leaves its ucx_rdma KV with engine-2 unchecked and "
+                "records it in the directed KV evidence"
+            ],
+        )
+
+    def test_discover_prints_each_skipped_same_host_hca_check(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            skipped = ["engine-1 on node-1: same-host HCA check skipped"]
+            with (
+                patch("narwhal.deployment.discovery.SSH", FakeInspectionSSH),
+                patch("narwhal.deployment.discovery.check_hca_counters", return_value=skipped),
+                redirect_stdout(io.StringIO()) as printed,
+            ):
+                discover(environment(root), root / "discovery")
+        self.assertIn(skipped[0] + "\n", printed.getvalue())
 
     def test_the_counter_probe_reads_each_port_or_says_why_it_cannot(self):
         with tempfile.TemporaryDirectory() as folder:
             counters = Path(folder, "mlx5_0", "ports", "1", "counters")
             counters.mkdir(parents=True)
             (counters / "port_xmit_data").write_text("42\n")
-            found = hca_counter_errors(["mlx5_0:1", "mlx5_4:1"], folder)
+            Path(folder, "mlx5_1", "ports", "1").mkdir(parents=True)
+            garbled = Path(folder, "mlx5_2", "ports", "1", "counters")
+            garbled.mkdir(parents=True)
+            (garbled / "port_xmit_data").write_text("none\n")
+            found = hca_counter_errors(["mlx5_0:1", "mlx5_1:1", "mlx5_2:1", "mlx5_4:1"], folder)
         self.assertIsNone(found["mlx5_0:1"])
+        # The port exists without counter files, as in a network namespace of its own.
+        self.assertEqual(found["mlx5_1:1"], HCA_COUNTERS_MISSING)
+        self.assertIn("mlx5_2/ports/1/counters/port_xmit_data", found["mlx5_2:1"])
+        # A port the host does not have is an error, not a missing counter.
         self.assertIn("mlx5_4/ports/1/counters/port_xmit_data", found["mlx5_4:1"])
 
     def test_start_roles_put_each_role_on_two_nodes_where_the_layout_allows(self):

@@ -26,6 +26,7 @@ from narwhal.deployment.fleet_resource import VolumePolicy
 from narwhal.deployment.hosts import Host
 from narwhal.deployment.kubernetes_graph import KUBERNETES_GRAPH
 from narwhal.deployment.launch_engine import kubernetes as launch_kubernetes
+from narwhal.deployment.launch_engine.accelerators import HCA_COUNTERS_MISSING
 from narwhal.deployment.runner import Stop
 from narwhal.serving.control_token import ROUTER_TOKEN_ENV
 from tests.deployment import fleet_files
@@ -57,6 +58,9 @@ from tests.deployment.kubernetes_cluster import (
     unpack,
 )
 from tests.deployment.test_kubernetes_objects import policy_refusals, unpacked
+
+# The rig replaces the records that discover writes, so a test calls the method itself.
+WRITE_RECORDS = kubernetes_target.KubernetesDeployment._write_records
 
 ENGINES = tuple(NODES)
 EDGES = ("gpu-a-to-gpu-b", "gpu-b-to-gpu-a")
@@ -3037,6 +3041,21 @@ class DerivedTopologyTests(KubernetesTest):
             json.dumps(result),
         )
 
+    def test_discover_announces_each_skipped_same_host_hca_check(self):
+        skipped = ["engine-1 on gpu-a: same-host HCA check skipped"]
+        said: list[str] = []
+        deployment = kubernetes_target.KubernetesDeployment(self.run, self.rig.env)
+        deployment.announce = said.append
+        with (
+            patch.object(kubernetes_target.discovery, "check_hca_counters", return_value=skipped),
+            patch.object(
+                kubernetes_target.discovery, "build_records", side_effect=RuntimeError("stop")
+            ),
+            self.assertRaisesRegex(RuntimeError, "stop"),
+        ):
+            WRITE_RECORDS(deployment, SimpleNamespace(directory=self.root), {})
+        self.assertEqual(said, ["discover: " + skipped[0]])
+
     def test_discover_pins_no_tree_the_nodes_disagree_on(self):
         self.without_nodes(nodeCount=2)
         fleet = copy.deepcopy(self.rig.fleet)
@@ -4332,8 +4351,12 @@ class InterfaceProbeTests(unittest.TestCase):
         self,
         tools: Mapping[str, str | None],
         hca_ports: tuple[str, ...] = (),
-        counters: Mapping[str, str] | None = None,
+        counters: Mapping[str, str | None] | None = None,
     ) -> subprocess.CompletedProcess[str]:
+        """Run the interface probe with only `tools` on the PATH, on a sysfs of `counters`.
+
+        A None counter is a port without counter files.
+        """
         with tempfile.TemporaryDirectory() as folder:
             bin_dir = Path(folder) / "bin"
             bin_dir.mkdir()
@@ -4342,6 +4365,9 @@ class InterfaceProbeTests(unittest.TestCase):
             for entry, reading in (counters or {}).items():
                 device, _, port = entry.partition(":")
                 counter = sysfs / device / "ports" / port / "counters" / "port_xmit_data"
+                if reading is None:
+                    counter.parent.parent.mkdir(parents=True)
+                    continue
                 counter.parent.mkdir(parents=True)
                 counter.write_text(f"{reading}\n")
             for name, body in tools.items():
@@ -4408,6 +4434,20 @@ class InterfaceProbeTests(unittest.TestCase):
         self.assertEqual(
             kubernetes_target.hca_readings("narwhal-hca mlx5_0:1 123\n"), {"mlx5_0:1": None}
         )
+
+    def test_the_probe_reports_a_port_without_counter_files_as_missing(self):
+        # A node in a network namespace other than its kernel's initial one lists the port without
+        # counters. A counter that reads as no number stays an error.
+        ports = ("narwhal-test-hca0:1", "narwhal-test-hca1:1")
+        ran = self.run_probe(
+            {"tr": None, "cat": None, "ip": "echo '[]'\n"},
+            ports,
+            counters={"narwhal-test-hca0:1": None, "narwhal-test-hca1:1": "none"},
+        )
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        found = kubernetes_target.hca_readings(ran.stdout)
+        self.assertEqual(found["narwhal-test-hca0:1"], HCA_COUNTERS_MISSING)
+        self.assertEqual(found["narwhal-test-hca1:1"], "none")
 
 
 if __name__ == "__main__":

@@ -159,6 +159,7 @@ async def run(
             "failed": rep.failed,
             "skipped": rep.skipped,
             "warnings": rep.warnings,
+            "hca_unchecked": rep.hca_unchecked,
             "pairs": rep.pairs,
             "first_token_calibration": rep.calibration,
         }

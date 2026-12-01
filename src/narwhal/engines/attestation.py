@@ -399,7 +399,10 @@ async def read_hca_counters(
     timeout_s: float = 5.0,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> dict[str, Any] | None:
-    """Read the engine's HCA port counters from its sidecar, or None without a port."""
+    """Read the engine's HCA port counters from its sidecar, or None without a port.
+
+    A port without the counter file sets `counter_missing`.
+    """
     url = httpx.URL(attestation_url).copy_with(path=HCA_PATH, query=None)
     async with httpx.AsyncClient(timeout=timeout_s, transport=transport) as client:
         response = await client.get(url)
@@ -421,6 +424,7 @@ async def read_hca_counters(
         or not isinstance(payload.get("boot_id"), str)
         or not payload["boot_id"]
         or ("host" in payload and (not isinstance(payload["host"], str) or not payload["host"]))
+        or ("counter_missing" in payload and payload["counter_missing"] is not True)
         or not (
             (type(payload.get("port_xmit_data")) is int and payload["port_xmit_data"] >= 0)
             or (
@@ -604,7 +608,10 @@ class HcaPort:
         return cls(match[1], int(match[2]))
 
     def counters(self) -> dict[str, Any]:
-        """Return the port's transmit counter, the host's boot ID and its name when it has one."""
+        """Return the port's transmit counter, the host's boot ID and its name when it has one.
+
+        A port without the counter file sets `counter_missing`.
+        """
         boot_id = BOOT_ID.read_text().strip()
         if not boot_id:
             raise ValueError(f"{BOOT_ID} is empty")
@@ -625,6 +632,8 @@ class HcaPort:
                     "as a node that runs as a container on a shared kernel; the counter exists "
                     "only on the machine itself"
                 )
+            if port.is_dir() and isinstance(exc, FileNotFoundError):
+                reading["counter_missing"] = True
             return {**reading, "port_xmit_data": None, "counter_error": error}
         if not words.isdigit():
             return {
