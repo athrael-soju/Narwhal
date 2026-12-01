@@ -656,7 +656,9 @@ class OptionTests(FleetCommandTest):
             record.append(self.run_dir, {"action": "drain"})
 
 
-class ForwardTests(FleetCommandTest):
+class ForwardedFleetTest(FleetCommandTest):
+    """Reach the routers through `narwhal fleet`'s own SSH forwards, never by their address."""
+
     def setUp(self) -> None:
         super().setUp()
         self.ssh = ForwardingSSH(self.pair.handle, self.root)
@@ -672,6 +674,8 @@ class ForwardTests(FleetCommandTest):
         )
         self.tcp.side_effect = AssertionError("a router's address was connected to")
 
+
+class ForwardTests(ForwardedFleetTest):
     def test_status_reaches_both_routers_through_forwards_to_their_hosts(self):
         code, result, _ = self.fleet_command("status", "--run", str(self.run_dir))
         self.assertEqual((code, result["status"]), (0, "success"), result)

@@ -96,6 +96,10 @@ class RouterClient:
                 return refused
             await asyncio.sleep(min(self._retry_s, remaining))
 
+    async def get(self, path: str, timeout_s: float) -> httpx.Response:
+        """GET `path` from the router that answered the last read, and from no other router."""
+        return await self._client.get(self.url + path, timeout=timeout_s)
+
     async def each(self, path: str, timeout_s: float) -> list[tuple[str, httpx.Response | None]]:
         """GET `path` from every router, each within `timeout_s`."""
 

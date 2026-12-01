@@ -129,7 +129,7 @@ To serve another model or runtime, write a [custom template](../Dev-Runtime.md#t
 
 ## Exercising the fleet
 
-`ask`, `watch` and `demo` are clients for the one router that a workstation fleet runs on loopback. A deployed router pair does not expose them. Grafana covers a deployed fleet.
+`ask`, `watch` and `demo` are clients for the one router that a workstation fleet runs on loopback. For a fleet on SSH hosts, [`narwhal fleet watch`](Fleet.md#watching-the-fleet) draws the same view from the router that holds the lease. Grafana covers a fleet on Kubernetes.
 
 | Subcommand | Operation | Reports |
 | --- | --- | --- |

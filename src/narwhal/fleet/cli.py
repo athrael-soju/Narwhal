@@ -18,12 +18,15 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+import httpx
+
 from .. import command_results as results
 from ..cli_errors import failure
 from ..deployment.kubernetes_fleet import MAX_DEADLINE_SECONDS
 from ..serving.control_token import ROUTER_TOKEN_ENV, headers, read_token, token_problem
 from . import actions, record
-from .routers import RouterClient
+from .routers import NoController, RouterClient
+from .watch import READ_SECONDS, Reader
 
 TIMEOUT_SECONDS = 600.0
 DESCRIPTIONS = {
@@ -36,6 +39,10 @@ DESCRIPTIONS = {
     "reset": "Return the fleet to its fleet file: readmit each drained or blocked engine and "
     "join each engine the file names that is not a member, reporting each change. Members the "
     "file does not name stay.",
+    "watch": "Redraw each engine's role and requests in flight, the time to first token and "
+    "time per output token at the median and the 95th percentile, the throughput and the role "
+    "switches of a deployed fleet on SSH hosts, from the state and metrics of the router that "
+    "controls it. It follows a takeover and sends no action.",
 }
 OUTCOMES: dict[str, tuple[str, int, str | None]] = {
     actions.OK: ("success", 0, None),
@@ -79,7 +86,7 @@ def add_commands(commands: Any) -> None:
         "back. reset returns the fleet to its fleet file. On SSH hosts, the routers come from "
         "the fleet file, and the command reaches each router through an SSH forward to its "
         "host. It calls a router from --router directly. On Kubernetes, the fleet controller "
-        "runs each request.",
+        "runs each request. watch redraws the live view of a fleet on SSH hosts.",
         epilog="Documentation: https://athrael-soju.github.io/Narwhal/cli/Fleet/",
     )
     verbs = fleet.add_subparsers(dest="action", required=True)
@@ -122,6 +129,21 @@ def add_commands(commands: Any) -> None:
             "those that the fleet file names over SSH. Use the local end of a tunnel, or a router "
             "of a fleet started by hand. Repeat for each router of a pair",
         )
+        if name == "watch":
+            verb.add_argument(
+                "--interval",
+                type=_seconds,
+                default=1.0,
+                metavar="SECONDS",
+                help="seconds between redraws (default: %(default)s)",
+            )
+            verb.add_argument(
+                "--once",
+                action="store_true",
+                help="take two readings one interval apart, print that frame and exit",
+            )
+            verb.set_defaults(namespace=None, timeout=None)
+            continue
         verb.add_argument(
             "--namespace",
             metavar="NAME",
@@ -166,6 +188,11 @@ def _defaults(args: argparse.Namespace) -> None:
 def _check(args: argparse.Namespace) -> None:
     """Refuse options that do not go together."""
     _defaults(args)
+    if args.action == "watch" and args.target == "kubernetes":
+        raise ValueError(
+            "watch reads each router's /narwhal/state and /metrics, which the workstation does "
+            "not reach on Kubernetes. Watch a Kubernetes fleet in Grafana"
+        )
     if args.target == "kubernetes":
         if args.router:
             raise ValueError(
@@ -247,6 +274,22 @@ def _loaded(args: argparse.Namespace) -> dict[str, str]:
 
 
 ROUTERS = (("NARWHAL_ROUTER_URL", "router"), ("NARWHAL_STANDBY_ROUTER_URL", "standby-router"))
+
+
+def _urls(args: argparse.Namespace, loaded: Mapping[str, str]) -> list[str]:
+    """Return the routers from --router, or those the fleet file names."""
+    return list(args.router) or [
+        loaded[name].rstrip("/") for name, _ in ROUTERS if loaded.get(name)
+    ]
+
+
+def _logs(directory: Path | None) -> Path:
+    """Return where the SSH forwards to the routers log."""
+    if directory is None:
+        return Path("runs") / f"access-{uuid.uuid4().hex}"
+    return directory / "live" / "fleet"
+
+
 _FORWARD_CAUSE = re.compile(r": (ssh exited -?\d+|no forward listened within [0-9.]+s); inspect ")
 
 
@@ -360,11 +403,7 @@ def _ssh(args: argparse.Namespace, timeout: float) -> dict[str, Any]:
         token = os.environ.get(ROUTER_TOKEN_ENV, "")
     if args.action != "status" or not token_problem(token):
         token = read_token({ROUTER_TOKEN_ENV: token})
-    urls = list(args.router) or [
-        loaded[name].rstrip("/")
-        for name in ("NARWHAL_ROUTER_URL", "NARWHAL_STANDBY_ROUTER_URL")
-        if loaded.get(name)
-    ]
+    urls = _urls(args, loaded)
     directory = None if args.run is None else args.run.resolve()
     engines = None if directory is None else run_engines(directory)
     # Resolve the fleet file's references as the deploy did: discovery's derived variables
@@ -379,11 +418,7 @@ def _ssh(args: argparse.Namespace, timeout: float) -> dict[str, Any]:
         # The command always reaches the routers of the fleet file over SSH and never tries them
         # directly first. The address of a router is reachable from its hosts only. A direct call
         # would work from one workstation and time out from the next, depending on its routes.
-        logs = (
-            Path("runs") / f"access-{uuid.uuid4().hex}"
-            if directory is None
-            else directory / "live" / "fleet"
-        )
+        logs = _logs(directory)
         with forwarded({**fleet_spec.workstation(os.environ), **loaded}, logs) as reach:
             document = asyncio.run(
                 _perform(args, urls, engines, token, timeout, env, reach.sockets)
@@ -437,6 +472,83 @@ def _kubernetes(args: argparse.Namespace, timeout: float) -> dict[str, Any]:
         timeout,
     )
     return {**document, "nonce": request.nonce, "namespace": namespace}
+
+
+def _follow(args: argparse.Namespace, once: bool) -> dict[str, Any]:
+    """Draw the live view of the fleet, or with `once` read one frame, and return the last frame."""
+    from ..deployment import fleet_spec
+    from ..dev import watch
+
+    loaded = _loaded(args)
+    urls = _urls(args, loaded)
+    directory = None if args.run is None else args.run.resolve()
+    with contextlib.ExitStack() as stack:
+        sockets: Mapping[str, Path] | None = None
+        check = None
+        if not args.router:
+            env = {**fleet_spec.workstation(os.environ), **loaded}
+            reach = stack.enter_context(forwarded(env, _logs(directory)))
+            sockets, check = reach.sockets, reach.check
+        client = RouterClient(urls, timeout_s=READ_SECONDS, sockets=sockets)
+        reader = stack.enter_context(Reader(client, check=check))
+        context = watch.Context(
+            instance=directory or args.fleet,
+            router=reader.url,
+            model=loaded.get("NARWHAL_ENGINE_MODEL_NAME"),
+            slots=None,
+            interval=args.interval,
+        )
+        shown = watch.follow(
+            reader.url,
+            context,
+            once=once,
+            fetch=reader.fetch,
+            title="narwhal fleet watch",
+            source=lambda: reader.url,
+        )
+        return {"router": reader.url, **shown}
+
+
+def _watch(args: argparse.Namespace) -> int:
+    """Run `narwhal fleet watch` and return its exit code."""
+    from ..dev import watch
+
+    context = "fleet watch"
+    once = args.once or results.json_mode()
+    try:
+        _check(args)
+        shown = _follow(args, once)
+    except Unreachable as error:
+        return _failed("operation_failed", error)
+    except httpx.HTTPError as error:
+        return _failed(
+            "no_controller" if isinstance(error, NoController) else "operation_failed", error
+        )
+    except (ValueError, KeyError, TypeError, FileNotFoundError) as error:
+        if results.json_mode():
+            raise
+        return failure("narwhal", context, error, 2)
+    except OSError as error:
+        if results.json_mode():
+            raise
+        return failure("narwhal", context, error, 4)
+    document = {
+        "target": args.target,
+        "run": None if args.run is None else str(args.run.resolve()),
+        **shown,
+    }
+    results.set_data(document)
+    if once:
+        print(watch.render(shown, document["router"], "narwhal fleet watch"), end="")
+    return 0
+
+
+def _failed(code: str, error: Exception) -> int:
+    """Record a watch that reached no router, and return its exit code."""
+    results.record_error(code, str(error), stage="watch")
+    results.set_status("error")
+    print(f"narwhal: fleet watch: {error}", file=sys.stderr)
+    return 4
 
 
 def relaunch_hint(document: Mapping[str, Any], engine: str) -> str:
@@ -499,6 +611,8 @@ def _print(document: Mapping[str, Any]) -> None:
 def run(args: argparse.Namespace) -> int:
     """Run one `narwhal fleet` verb and return its exit code."""
     results.set_operation("fleet " + args.action)
+    if args.action == "watch":
+        return _watch(args)
     context = f"fleet {args.action}"
     timeout = args.timeout or TIMEOUT_SECONDS
     started = datetime.now(UTC).isoformat()
