@@ -265,6 +265,25 @@ class InitTests(LocalFleet):
         written = yaml.safe_load((self.run_dir / target.FLEET_FILE).read_text())
         self.assertEqual(written["spec"]["local"]["template"], str(self.template))
 
+    def test_a_refused_init_writes_nothing_and_the_corrected_init_succeeds(self):
+        calls = self.fake_downloads()
+        fresh = self.run_dir / "fresh"
+        for option, value, message in (
+            ("--engine-count", "1", "spec.local.engineCount must lie from 2 to 8"),
+            ("--port-base", "99999", "spec.local.portBase must lie from 1 to 65535"),
+            ("--accelerator", "bogus", "spec.local.accelerator: the template .* pins no bogus"),
+        ):
+            with self.subTest(option=option):
+                code, result = run_cli(
+                    "deploy", "init", "--target", "local", "--run", str(fresh), option, value
+                )
+                self.assertEqual(code, 2, result)
+                self.assertRegex(result["errors"][0]["message"], message)
+                self.assertFalse(fresh.exists())
+        self.assertEqual(calls, [])
+        code, result = run_cli("deploy", "init", "--target", "local", "--run", str(fresh))
+        self.assertEqual((code, result["data"]["status"]), (0, "written"), result)
+
     def test_init_refuses_the_options_of_the_other_targets(self):
         code, result = run_cli(
             "deploy", "init", "--target", "local", "--run", str(self.run_dir), "--jump", "j"
