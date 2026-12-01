@@ -143,6 +143,10 @@ class _RedactedStream:
             self.pending = ""
         self.stream.flush()
 
+    def isatty(self) -> bool:
+        """Return False: the JSON result owns standard output, so nothing draws a terminal view."""
+        return False
+
 
 @contextmanager
 def _child_stdout(diagnostics: _RedactedStream) -> Iterator[None]:

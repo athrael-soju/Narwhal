@@ -379,6 +379,17 @@ class DrainTests(FleetCommandTest):
         self.assertEqual(change["after"]["state"], "active")
         self.assertEqual(len(self.logged()), 1)
 
+    def test_a_failure_from_the_router_that_controls_the_fleet_is_reported_as_its_refusal(self):
+        reason = "e1: process identity unreadable: ConnectError"
+        self.fleet.refusals[("/narwhal/lifecycle/drain", "e1")] = (503, reason)
+        code, result, err = self.fleet_command("drain", "e1", "--run", str(self.run_dir))
+        self.assertEqual((code, result["status"]), (1, "failed_gate"))
+        [change] = result["data"]["changes"]
+        self.assertEqual(
+            (change["outcome"], change["status"], change["error"]), ("refused", 503, reason)
+        )
+        self.assertNotIn("no longer controls", err)
+
     def test_a_drain_of_several_engines_stops_at_the_first_refusal(self):
         self.fleet.refusals[("/narwhal/lifecycle/drain", "e1")] = (409, "one engine must stay")
         code, result, _ = self.fleet_command("drain", "e0", "e1", "e2", "--run", str(self.run_dir))

@@ -249,7 +249,9 @@ async def _send(
     if response.status_code in (200, 202):
         return {**change, "outcome": OK, "error": None}
     reason = router_error(response, iid)
-    if response.status_code == 503:
+    router = _document(response).get("router")
+    controls = isinstance(router, dict) and router.get("controls_fleet") is True
+    if response.status_code == 503 and not controls:
         reason = (
             f"router {client.url} no longer controls the fleet ({reason}); the request was "
             "sent to no other router, so run the command again"

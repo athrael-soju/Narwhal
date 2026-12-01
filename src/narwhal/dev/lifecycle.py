@@ -304,14 +304,19 @@ def _fleet_up(root: Path) -> bool:
     return any(native_engine.owns_process(record["identity"]) for record in state["processes"])
 
 
-def up(root: Path, alongside: bool = False) -> dict:
-    config = instance(root)
+def check_alone(root: Path, alongside: bool = False) -> None:
+    """Refuse while another of the user's fleets is up, unless `alongside`."""
     others = _started_elsewhere(root, record=False)
     if others and not alongside:
         raise ValueError(
             f"a fleet is already up in {others[0]}; stop it with narwhal deploy down --target "
             f"local --run {others[0]}, or pass --alongside to start this fleet beside it"
         )
+
+
+def up(root: Path, alongside: bool = False) -> dict:
+    config = instance(root)
+    check_alone(root, alongside)
     _started_elsewhere(root, record=True)
     from . import launch
 

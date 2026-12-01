@@ -150,6 +150,7 @@ A drain request follows these rules:
 - With `wave: false`, name one engine while at least one other engine is eligible for placement.
 - With `wave: true`, name every member engine, or send an empty `engines` list.
 - Under `recovery.engine_restart_policy: whole_wave`, every drain must be a whole-wave drain.
+- The fleet's `engine_contract` must be complete, as [readmission](#post-narwhallifecyclereadmit) requires.
 
 ```json
 {
@@ -166,6 +167,7 @@ The drain route returns these error statuses:
 | `409` | Named engine set violates a drain rule                                   |
 | `409` | Unknown engine ID, or a `deadline_s` that is zero, negative, or infinite |
 | `409` | Another lifecycle action is active                                       |
+| `409` | The fleet's `engine_contract` is incomplete                              |
 | `503` | `router.controls_fleet` is `false`, when the request arrives or once another lifecycle action ends |
 | `503` | The router became fenced during the drain                                |
 | `503` | Process-identity capture failed, with the target held out of placement   |

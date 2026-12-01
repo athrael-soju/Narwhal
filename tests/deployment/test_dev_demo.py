@@ -166,6 +166,29 @@ class DemoTests(DirectInstance):
         self.assertIsNone(load.error)
         self.assertTrue(load.done.is_set())
 
+    def test_the_command_reports_the_demo_as_one_json_result(self):
+        (self.root / target.FLEET_FILE).write_text("written by init")
+        sent = demo.run
+
+        def run(root, **settings):
+            settings.update(fetch=self.fetch, transport=httpx.MockTransport(self.handle))
+            return sent(root, **{**settings, "seconds": 0.2})
+
+        with (
+            patch.object(lifecycle, "status", return_value={"status": "ready"}),
+            patch.object(target, "load", return_value=object()),
+            patch.object(target, "prepared", return_value=True),
+            patch.object(demo, "RETRY_PAUSE_S", 0.0),
+            patch.object(demo, "run", side_effect=run),
+            contextlib.redirect_stdout(io.StringIO()) as output,
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            code = cli.main(["--format", "json", "dev", "demo", "--run", str(self.root)])
+        document = json.loads(output.getvalue().strip().splitlines()[-1])
+        self.assertEqual(code, document["exit_code"], document)
+        self.assertEqual(document["data"]["status"], "completed")
+        self.assertEqual(document["data"]["requests"], len(self.bodies))
+
     def test_the_command_leaves_an_existing_fleet_file_to_its_own_settings(self):
         (self.root / target.FLEET_FILE).write_text("written by init")
         self.failed = 0

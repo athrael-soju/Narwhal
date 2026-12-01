@@ -199,7 +199,11 @@ def load(path: Path) -> Fleet:
         raise InputError(
             [f"{path} does not exist; write it with narwhal deploy init --target local"]
         )
-    document = read_document(path)
+    return _checked(path, read_document(path))
+
+
+def _checked(path: Path, document: dict[str, Any]) -> Fleet:
+    """Return the local fleet `document` would be at `path`, or raise `InputError`."""
     problems = check(document)
     if problems:
         raise InputError(problems)
@@ -215,6 +219,13 @@ def load(path: Path) -> Fleet:
         if name in local:
             kind = "starts its engines directly" if direct else "launches its engines"
             problems.append(f"spec.local.{name}: the template {local['template']} {kind}")
+    builds = (spec.get("engine") or {}).get("builds") or {}
+    accelerator = local.get("accelerator", downloads.AUTO)
+    if direct and "engineBinary" not in local and accelerator not in (downloads.AUTO, *builds):
+        problems.append(
+            f"spec.local.accelerator: the template {local['template']} pins no {accelerator} "
+            f"engine build; set {downloads.AUTO} or one of {', '.join(sorted(builds))}"
+        )
     if direct and "profiling" in document["spec"]:
         problems.append(
             "spec.profiling: engines that start directly take nominal profiles from short "
@@ -271,14 +282,18 @@ def _router_fields(fleet: Fleet, document: dict[str, Any]) -> dict[str, Any]:
     return document
 
 
-def fleet_text(local: dict[str, Any]) -> str:
-    """Return a local fleet file with `local` as spec.local, commented with its settable fields."""
-    document = {
+def _document(local: dict[str, Any]) -> dict[str, Any]:
+    return {
         "apiVersion": fleet_resource.API_VERSION,
         "kind": fleet_resource.KIND,
         "metadata": {"name": fleet_resource.NAME},
         "spec": {"local": local},
     }
+
+
+def fleet_text(local: dict[str, Any]) -> str:
+    """Return a local fleet file with `local` as spec.local, commented with its settable fields."""
+    document = _document(local)
     header = [
         "narwhal deploy init --target local wrote this NarwhalFleet. narwhal deploy plan",
         "and run --target local read it from the run directory. spec.local.template names",
@@ -318,6 +333,7 @@ def init(
             )
         status = "reused"
     else:
+        _checked(path, _document(wanted))
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
         write_private(path, fleet_text(wanted))
     fleet = load(path)
@@ -502,6 +518,7 @@ def run(
     fleet: Fleet, root: Path, *, alongside: bool = False, get: downloads.Fetch = downloads.fetch
 ) -> dict[str, Any]:
     """Prepare the instance, then run its stage graph to a verified fleet."""
+    lifecycle.check_alone(root, alongside)
     found = prepare(fleet, root, get)
     result = lifecycle.up(root, alongside=alongside)
     return {**result, "instance": found["instance"], "downloaded": found["downloaded"]}
