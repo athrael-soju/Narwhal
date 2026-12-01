@@ -380,7 +380,7 @@ class Files(unittest.TestCase):
         )
         with self.assertRaises(InputError) as caught:
             fleet_spec.load(self.write(document), target="ssh")
-        return [p for p in caught.exception.problems if p.startswith("spec.engines.launch:")]
+        return [p for p in caught.exception.problems if p.startswith("spec.engines.launch ")]
 
     def test_a_launch_entry_may_not_set_a_variable_another_field_sets(self):
         # Every variable this fleet's other fields set, and every one a stage input other than
@@ -400,7 +400,10 @@ class Files(unittest.TestCase):
         for name in sorted(names):
             with self.subTest(name=name):
                 [problem] = self.refused_launch(name)
-                self.assertTrue(problem.startswith(f"spec.engines.launch: {name} is set by "))
+                # The message names the entry also once each variable becomes its field.
+                named = f"spec.engines.launch entry {name} is set by "
+                self.assertTrue(problem.startswith(named), problem)
+                self.assertTrue(fleet_spec.terms(problem).startswith(named), problem)
         self.assertIn("spec.ssh.lease.witnessHost", self.refused_launch("NARWHAL_WITNESS_URL")[0])
         # The launch policy itself loads.
         document = copy.deepcopy(self.document)
@@ -421,6 +424,16 @@ class Files(unittest.TestCase):
                 "NARWHAL_ROUTER_URL is retired: set spec.ssh.router.url",
                 "NARWHAL_TTFT_S is retired: set spec.slo.ttftS",
             ],
+        )
+
+    def test_a_fleet_file_that_is_not_yaml_is_refused_with_the_line_of_the_error(self):
+        broken = self.root / "broken.yaml"
+        broken.write_text("apiVersion: narwhal/v1\nkind: NarwhalFleet\nspec:\n  ssh: a: b\n")
+        with self.assertRaises(InputError) as caught:
+            fleet_spec.read_document(broken)
+        self.assertEqual(
+            list(caught.exception.problems),
+            [f"{broken} is not valid YAML at line 4: mapping values are not allowed here"],
         )
 
     def test_an_unknown_or_missing_field_is_named(self):
@@ -609,6 +622,21 @@ class Files(unittest.TestCase):
         )
         with self.assertRaisesRegex(InputError, "witnessHost: nowhere is no host"):
             self.lease_env({"witnessHost": "nowhere"})
+
+    def test_a_witness_destination_with_an_unbracketed_ipv6_address_is_refused(self):
+        for destination in ("deploy@2001:db8::3", "ssh://deploy@2001:db8::3"):
+            third = {"name": "arbiter", "destination": destination}
+            with self.subTest(destination=destination), self.assertRaises(InputError) as caught:
+                self.lease_env({"witnessHost": "arbiter"}, third)
+            self.assertIn(
+                f"spec.ssh.hosts[arbiter].destination: the witness takes its address from "
+                f"{destination}, whose IPv6 address has no brackets; write it as "
+                "ssh://USER@[ADDRESS]",
+                caught.exception.problems[0],
+            )
+        third = {"name": "arbiter", "destination": "ssh://deploy@[2001:db8::3]:22"}
+        env = self.lease_env({"witnessHost": "arbiter"}, third)
+        self.assertEqual(env["NARWHAL_WITNESS_URL"], "http://[2001:db8::3]:8470")
 
     def test_a_lease_file_is_no_field(self):
         for lease in ({"path": "/srv/shared/lease.json"}, {"kind": "witness"}):

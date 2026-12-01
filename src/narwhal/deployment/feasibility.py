@@ -60,6 +60,14 @@ SLO_EVIDENCE = "slo-targets.json"
 _DTYPE_BYTES = {"float32": 4, "float": 4, "bfloat16": 2, "float16": 2, "half": 2}
 
 
+class MissingField(ValueError):
+    """The model's configuration holds no field the estimate prices, which `field` names."""
+
+    def __init__(self, field: str) -> None:
+        super().__init__(f"the model's config.json has no {field}")
+        self.field = field
+
+
 @dataclass(frozen=True)
 class ModelShape:
     """The parts of a model's configuration the estimate prices."""
@@ -73,7 +81,7 @@ class ModelShape:
 
     @classmethod
     def of(cls, config: Mapping[str, Any]) -> ModelShape:
-        """Read a Hugging Face `config.json`; raises ValueError naming a missing field."""
+        """Read a Hugging Face `config.json`; raises `MissingField` naming a missing field."""
         text = config.get("text_config", config)
 
         def number(*names: str, default: int | None = None) -> int:
@@ -82,7 +90,7 @@ class ModelShape:
                 if isinstance(value, int) and not isinstance(value, bool) and value > 0:
                     return value
             if default is None:
-                raise ValueError(f"the model's config.json has no {names[0]}")
+                raise MissingField(names[0])
             return default
 
         layers = number("num_hidden_layers", "n_layer", "num_layers")

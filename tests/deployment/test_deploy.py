@@ -1302,6 +1302,44 @@ class DeployTests(unittest.TestCase):
         )
         self.assertFalse(self.run.exists())
 
+    def test_plan_names_a_ucx_tcp_range_outgoing_connections_take_ports_from(self):
+        self.fleet.host_files["node-2"] = {"ephemeral": b"20000\t60999\n", "reserved": b"\n"}
+        # Engines on two hosts take ucx_rdma where every host has an HCA: no TCP listener.
+        self.assertEqual(self.deploy("plan")[0], 0)
+        os.environ["NARWHAL_TRANSFER_TRANSPORT"] = "ucx_tcp"
+        code, result = self.deploy("plan")
+        self.assertEqual((code, result["status"]), (1, "failed_gate"), result)
+        self.assertEqual(
+            [error["message"] for error in result["errors"]],
+            [
+                "node-2: engine-2's UCX TCP port range 20000-20099 shares 20000-20099 with the "
+                "host's net.ipv4.ip_local_port_range, from which outgoing connections take their "
+                "source ports and hold them in TIME-WAIT; set "
+                "spec.engines.nodes[1].ports.ucxTcpPortRange to a range outside it, or reserve "
+                "the range with net.ipv4.ip_local_reserved_ports"
+            ],
+        )
+        self.fleet.host_files["node-2"]["reserved"] = b"20000-20099\n"
+        self.assertEqual(self.deploy("plan")[0], 0)
+
+    def test_plan_names_a_router_host_whose_clock_the_witness_would_refuse(self):
+        # The witness runs on node-1, the load balancer's host, and the standby on node-2.
+        now = time.time()
+        later = f"{now + 120:.9f}\n".encode()
+        self.fleet.host_files["node-1"] = {"clock": f"{now:.9f}\n".encode()}
+        self.fleet.host_files["node-2"] = {"clock": later}
+        code, result = self.deploy("plan")
+        self.assertEqual((code, result["status"]), (1, "failed_gate"), result)
+        [error] = result["errors"]
+        self.assertRegex(
+            error["message"],
+            r"^node-2: this host's clock runs at least 1[0-2][0-9]\.[0-9]s ahead of the clock of "
+            r"node-1, where the witness runs, which refuses a request signed more than 30s from "
+            r"its own clock; synchronise the hosts' clocks, as with NTP$",
+        )
+        self.fleet.host_files["node-1"] = {"clock": later}
+        self.assertEqual(self.deploy("plan")[0], 0)
+
     def test_plan_names_an_address_a_host_does_not_hold(self):
         # A router at an address of another host fails in `plan`, before router-start, profiling and
         # calibration.
@@ -2653,6 +2691,7 @@ SECOND_ENGINE_PORTS = {
     "NARWHAL_NODE_2_ENGINE_PORT": "8002",
     "NARWHAL_NODE_2_ATTEST_PORT": "9002",
     "NARWHAL_NODE_2_KV_SIDE_CHANNEL_PORT": "5602",
+    "NARWHAL_NODE_2_UCX_TCP_PORT_RANGE": "20100-20199",
 }
 
 
@@ -2745,6 +2784,60 @@ class InputTests(unittest.TestCase):
         # What init --engine-key writes, a base64url key of that length, and no key at all.
         for strong in (secrets.token_hex(32), secrets.token_urlsafe(32), ""):
             deploy.inputs({**self.env, "NARWHAL_ENGINE_KEY": strong})
+
+    def refused(self, **values: str) -> list[str]:
+        """Return the problems `inputs` names in the fleet with `values` changed."""
+        with self.assertRaises(deploy.InputError) as caught:
+            deploy.inputs({**self.env, **values})
+        return list(caught.exception.problems)
+
+    def test_an_engine_url_or_address_discover_would_refuse_is_named_with_its_form(self):
+        for url in ("http://192.0.2.10:8001/", "http://192.0.2.10", "https://192.0.2.10:8001"):
+            with self.subTest(url=url):
+                self.assertEqual(
+                    self.refused(NARWHAL_NODE_1_URL=url),
+                    [
+                        f"engine-1: NARWHAL_NODE_1_URL {url!r} must be http://HOST:PORT, with no "
+                        "path, such as http://192.0.2.10:8001"
+                    ],
+                )
+        [problem] = self.refused(NARWHAL_NODE_2_ATTESTATION_URL="http://192.0.2.10:9002")
+        self.assertIn("must be http://HOST:PORT/v1/attestation", problem)
+        for address in ("node-one", "[2001:db8::10]", "192.0.2.10:8001"):
+            with self.subTest(address=address):
+                self.assertEqual(
+                    self.refused(NARWHAL_NODE_1_IP=address),
+                    [
+                        f"engine-1: NARWHAL_NODE_1_IP {address!r} must be an IP address of the "
+                        "engine's fabric interface, such as 192.0.2.10 or 2001:db8::10, without "
+                        "brackets or a port"
+                    ],
+                )
+        deploy.inputs(
+            {
+                **self.env,
+                "NARWHAL_NODE_1_URL": "http://192.0.2.10:8001",
+                "NARWHAL_NODE_1_ATTESTATION_URL": "http://192.0.2.10:9001/v1/attestation",
+                "NARWHAL_NODE_1_IP": "2001:db8::10",
+            }
+        )
+
+    def test_a_router_pair_refuses_a_wildcard_origin(self):
+        for name in ("NARWHAL_ROUTER_URL", "NARWHAL_STANDBY_ROUTER_URL"):
+            for host in ("0.0.0.0", "[::]"):
+                with self.subTest(name=name, host=host):
+                    [problem] = self.refused(**{name: f"http://{host}:8000"})
+                    self.assertTrue(problem.startswith(f"set {name} to an address"), problem)
+                    self.assertIn(f"not the wildcard address {host.strip('[]')}", problem)
+        [problem] = self.refused(NARWHAL_WITNESS_URL="http://0.0.0.0:8470")
+        self.assertIn("a wildcard address that names no host", problem)
+
+    def test_an_unknown_engine_backend_is_named_with_the_known_ones(self):
+        [problem] = self.refused(NARWHAL_ENGINE_BACKEND="nonesuch")
+        self.assertRegex(
+            problem,
+            r"^NARWHAL_ENGINE_BACKEND: unknown engine backend 'nonesuch': known ones are .*vllm",
+        )
 
     def changed(self, **values: str) -> set[str]:
         before = deploy.inputs(self.env)

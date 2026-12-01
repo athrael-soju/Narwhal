@@ -313,6 +313,20 @@ class SshPlanTests(unittest.TestCase):
         self.assertIsNone(result["data"]["estimate"])
         self.assertTrue(any("give --model" in n for n in result["data"]["notes"]))
 
+    def test_plan_names_the_field_and_the_file_of_a_config_it_cannot_price_and_lists_stages(self):
+        config = json.loads((self.model / "config.json").read_text())
+        del config["num_hidden_layers"]
+        (self.model / "config.json").write_text(json.dumps(config))
+        code, result = self.deploy("plan", "--model", str(self.model))
+        self.assertEqual(code, 0, result)
+        self.assertIsNone(result["data"]["estimate"])
+        self.assertIn(
+            f"no first-token budget estimate: {self.model / 'config.json'} has no "
+            "num_hidden_layers",
+            result["data"]["notes"],
+        )
+        self.assertTrue(result["data"]["stages"])
+
     def test_plan_refuses_a_model_dtype_the_engines_do_not_load_until_the_fleet_names_one(self):
         config = json.loads((self.model / "config.json").read_text())
         for dtype in ("float32", "float64", "int8"):
@@ -523,6 +537,27 @@ class PlannedTopologyTests(unittest.TestCase):
             (settings.gpus, settings.transport, settings.path), (1, "ucx_tcp", feasibility.ONE_HOST)
         )
         self.assertEqual(round(found.terms.total_s, 3), 1.001)
+
+    def test_gpus_of_two_products_are_refused_as_discover_refuses_them(self):
+        mixed = inspection(2, "198.51.100.1")
+        mixed["gpus"][1]["name"] = "Other GPU"
+        env = {"NARWHAL_NODE_1_SSH": "deploy@h1", "NARWHAL_NODE_2_SSH": "deploy@h1"}
+        # Each engine takes one GPU, so the two engines differ in product.
+        hosts = _Hosts(mixed)
+        with self.assertRaisesRegex(ValueError, "the engines need one GPU product, and they have"):
+            deploy.planned_topology(env, hosts, hosts.release)
+        # One engine that takes both GPUs spans both products.
+        env = {"NARWHAL_NODE_1_SSH": "deploy@h1", "NARWHAL_NODE_2_SSH": "deploy@h2"}
+        with self.assertRaisesRegex(
+            ValueError,
+            r"engine-1: its GPUs 0,1 on node-1 are of 2 products, GPU and Other GPU; give "
+            r"each engine GPUs of one product with the spec.engines.launch entry "
+            r"NARWHAL_NODE_1_GPU_IDS",
+        ):
+            deploy.planned_topology(env, hosts, hosts.release)
+        # GPU IDs of one product pass.
+        env |= {"NARWHAL_NODE_1_GPU_IDS": "0", "NARWHAL_NODE_2_GPU_IDS": "0"}
+        deploy.planned_topology(env, hosts, hosts.release)
 
     def test_an_engine_host_without_the_host_image_is_named(self):
         hosts = _Hosts(inspection(4, "198.51.100.1"))

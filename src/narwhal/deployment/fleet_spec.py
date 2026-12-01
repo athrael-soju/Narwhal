@@ -558,16 +558,22 @@ def parse_env(text: str, source: str = ".env") -> dict[str, str]:
 def read_document(path: Path) -> dict[str, Any]:
     """Return the fleet document in `path`.
 
-    An `.env` is refused, naming the field that replaces each variable it sets.
+    An `.env` is refused, naming the field that replaces each variable it sets. A file that is
+    neither YAML nor an `.env` is refused with the line where the YAML parser stopped.
     """
     try:
         text = path.read_text()
     except UnicodeDecodeError:
         raise InputError([f"{path} is not a text file"]) from None
+    malformed = ""
     try:
         document = yaml.safe_load(text)
-    except yaml.YAMLError:
+    except yaml.YAMLError as error:
         document = None
+        mark = getattr(error, "problem_mark", None)
+        where = f" at line {mark.line + 1}" if mark is not None else ""
+        problem = getattr(error, "problem", None)
+        malformed = f"{path} is not valid YAML{where}" + (f": {problem}" if problem else "")
     if isinstance(document, dict) and ("apiVersion" in document or "kind" in document):
         return document
     try:
@@ -583,6 +589,8 @@ def read_document(path: Path) -> dict[str, Any]:
                 *problems,
             ]
         )
+    if malformed:
+        raise InputError([malformed])
     raise InputError([f"{path} holds no {KIND}: give apiVersion {API_VERSION} and kind {KIND}"])
 
 
@@ -783,7 +791,8 @@ def witness_address(
     primary router's host unless the spec names another. The primary router's host is engine 1's
     host unless the spec names another. The address is that of a router or of the load balancer on
     the same host, as their URLs give it. If neither is on that host, it is the host part of the
-    host's SSH destination.
+    host's SSH destination. Raise ValueError for a destination whose IPv6 address lacks brackets,
+    which gives no host part.
     """
     router = str(_block(ssh, "router").get("host") or (nodes[0].get("node") if nodes else ""))
     balancer = str(_block(ssh, "loadBalancer").get("host") or router)
@@ -797,6 +806,14 @@ def witness_address(
         if owner == host and hostname:
             return f"[{hostname}]" if ":" in hostname else hostname
     destination = destinations.get(host, "")
+    authority = destination.split("://", 1)[-1].split("/", 1)[0].rpartition("@")[2]
+    if authority.count(":") > 1 and not authority.startswith("["):
+        raise ValueError(
+            f"spec.ssh.hosts[{host}].destination: the witness takes its address from "
+            f"{destination}, whose IPv6 address has no brackets; write it as "
+            "ssh://USER@[ADDRESS], such as ssh://deploy@[2001:db8::3], or set the url of a "
+            "router or load balancer on that host"
+        )
     hostname = urlsplit(destination if "://" in destination else f"ssh://{destination}").hostname
     if not hostname:
         return ""
@@ -888,7 +905,12 @@ def ssh_env(
     if "standby" in ssh:
         if named:
             hosts.role(env, "NARWHAL_WITNESS_SSH", named, "spec.ssh.lease.witnessHost")
-        if address := witness_address(ssh, nodes, hosts.destinations):
+        try:
+            address = witness_address(ssh, nodes, hosts.destinations)
+        except ValueError as error:
+            problems.append(str(error))
+            address = ""
+        if address:
             env["NARWHAL_WITNESS_URL"] = f"http://{address}:{WITNESS_PORT}"
     elif named:
         problems.append("spec.ssh.lease.witnessHost needs a router pair, spec.ssh.standby")
@@ -1039,7 +1061,8 @@ def ssh_env(
         name = str(item.get("name", ""))
         owner = _launch_owner(name, env)
         if owner is not None:
-            problems.append(f"spec.engines.launch: {name} is set by {owner}")
+            # `terms` keeps a name that follows "spec.engines.launch entry".
+            problems.append(f"spec.engines.launch entry {name} is set by {owner}")
             continue
         env[name] = _text(item.get("value", ""))
 

@@ -389,6 +389,118 @@ class StagedTests(unittest.TestCase):
         self.assertTrue(problems[0].startswith("the user cannot reach the Docker daemon"))
 
 
+class UcxRangeTests(unittest.TestCase):
+    """A ucx_tcp engine's UCX TCP port range needs ports no listener or connection takes."""
+
+    HOST = Host("node-1", "NARWHAL_NODE_1_SSH", None, ("engine-1", "engine-2", "router"))
+
+    def problems(self, env: dict[str, str], local: frozenset[int] = frozenset()) -> list[str]:
+        ports = listen_ports.wanted(env, [self.HOST])["node-1"]
+        return listen_ports.ucx_problems(env, self.HOST, ports, local, ["engine-1", "engine-2"])
+
+    def test_the_default_ranges_hold_no_port_of_the_fleet(self):
+        self.assertEqual(self.problems(ENV, listen_ports.local_ports("32768 60999", "")), [])
+
+    def test_a_port_of_the_fleet_in_a_range_is_a_problem(self):
+        env = {**ENV, "NARWHAL_NODE_1_UCX_TCP_PORT_RANGE": "7990-8010"}
+        self.assertEqual(
+            self.problems(env),
+            [
+                "port 8001, where engine-1's HTTP server will listen, lies in engine-1's UCX TCP "
+                "port range 7990-8010, where its UCX listeners take ports; set "
+                "NARWHAL_NODE_1_UCX_TCP_PORT_RANGE to a range without it, or give engine-1's "
+                "HTTP server another port or address",
+                "port 8000, where the router will listen, lies in engine-1's UCX TCP port range "
+                "7990-8010, where its UCX listeners take ports; set "
+                "NARWHAL_NODE_1_UCX_TCP_PORT_RANGE to a range without it, or give the router "
+                "another port or address",
+            ],
+        )
+        # The router listens on another address than the engine's, which leaves the port to UCX.
+        [problem] = self.problems({**env, "NARWHAL_NODE_1_IP": "198.51.100.1"})
+        self.assertIn("port 8001, where engine-1's HTTP server will listen", problem)
+
+    def test_two_engines_ranges_on_one_host_may_not_overlap(self):
+        env = {**ENV, "NARWHAL_NODE_2_UCX_TCP_PORT_RANGE": "20050-20149"}
+        self.assertEqual(
+            self.problems(env),
+            [
+                "engine-2's UCX TCP port range 20050-20149 overlaps engine-1's, 20000-20099; set "
+                "NARWHAL_NODE_2_UCX_TCP_PORT_RANGE to a range of its own on this host"
+            ],
+        )
+
+    def test_a_range_outgoing_connections_take_ports_from_is_a_problem_unless_reserved(self):
+        local = listen_ports.local_ports("20050 20149", "20120")
+        first, second = self.problems(ENV, local)
+        self.assertEqual(
+            first,
+            "engine-1's UCX TCP port range 20000-20099 shares 20050-20099 with the host's "
+            "net.ipv4.ip_local_port_range, from which outgoing connections take their source "
+            "ports and hold them in TIME-WAIT; set NARWHAL_NODE_1_UCX_TCP_PORT_RANGE to a range "
+            "outside it, or reserve the range with net.ipv4.ip_local_reserved_ports",
+        )
+        self.assertIn("20100-20199 shares 20100-20119, 20121-20149 with", second)
+        reserved = listen_ports.local_ports("20050 60999", "20000-20199,22")
+        self.assertEqual(self.problems(ENV, reserved), [])
+        # A host that gives no range is not judged.
+        self.assertEqual(listen_ports.local_ports("", ""), frozenset())
+
+    def test_an_engine_on_ucx_rdma_takes_no_tcp_listener(self):
+        env = {**ENV, "NARWHAL_NODE_1_UCX_TCP_PORT_RANGE": "7990-8010"}
+        ports = listen_ports.wanted(env, [self.HOST])["node-1"]
+        self.assertEqual(
+            listen_ports.ucx_problems(env, self.HOST, ports, frozenset(), ["engine-2"]), []
+        )
+
+
+class ClockTests(unittest.TestCase):
+    """A router host's clock lies within the witness's signature window of the witness host's."""
+
+    HOSTS = (ROUTER_HOST, STANDBY_HOST, BALANCER_HOST)
+
+    def test_the_offset_is_bounded_by_the_round_trip(self):
+        self.assertEqual(listen_ports.clock_offset("1000.500000000\n", 990.0, 991.0), (9.5, 10.5))
+        # A `date` without %N gives whole seconds.
+        self.assertEqual(listen_ports.clock_offset("1000.N\n", 990.0, 991.0), (9.0, 11.0))
+        self.assertIsNone(listen_ports.clock_offset("", 990.0, 991.0))
+
+    def test_a_router_host_past_the_window_is_named(self):
+        offsets = {"node-1": (40.0, 41.0), "node-2": (-0.5, 0.5), "node-3": (0.0, 0.5)}
+        self.assertEqual(
+            listen_ports.clock_problems(self.HOSTS, offsets),
+            {
+                "node-1": "this host's clock runs at least 39.5s ahead of the clock of node-3, "
+                "where the witness runs, which refuses a request signed more than 30s from its "
+                "own clock; synchronise the hosts' clocks, as with NTP"
+            },
+        )
+        behind = {**offsets, "node-1": (0.0, 0.5), "node-2": (-35.0, -34.0)}
+        [problem] = listen_ports.clock_problems(self.HOSTS, behind).values()
+        self.assertIn("runs at least 34.0s behind the clock of node-3", problem)
+
+    def test_a_difference_the_round_trip_may_explain_or_no_time_passes(self):
+        # The bounds allow a difference of 30 s.
+        offsets = {"node-1": (25.0, 31.0), "node-2": (0.0, 0.1), "node-3": (0.0, 1.0)}
+        self.assertEqual(listen_ports.clock_problems(self.HOSTS, offsets), {})
+        self.assertEqual(
+            listen_ports.clock_problems(self.HOSTS, {"node-1": (99.0, 99.0), "node-3": None}), {}
+        )
+
+    def test_the_host_s_clock_comes_with_the_one_round_trip(self):
+        times = iter([1000.0, 1002.0])
+        files = {**answer(), "clock": b"1100.250000000\n"}
+        checked = listen_ports.inspect_host(
+            FakeSSH(files),
+            ROUTER_HOST,
+            [],
+            {},
+            clock=lambda: next(times),  # type: ignore[arg-type]
+        )
+        self.assertEqual(checked.offset, (98.25, 100.25))
+        self.assertIn("date +%s.%N", listen_ports.script(listen_ports.Asked()))
+
+
 class CheckHostTests(unittest.TestCase):
     def check(self, files: dict[str, bytes], own: dict[str, set[str]] | None = None) -> list[str]:
         ports = listen_ports.wanted(ENV, [ROUTER_HOST])["node-1"]

@@ -43,7 +43,7 @@ narwhal-engine: inspect-host: ports: the engine port 8000 at 0.0.0.0 is unavaila
 
 Free an unavailable port, restore a missing device or its permissions, or correct the input that set the launch record. Then run again.
 
-When an engine's UCX TCP port range lies inside the host's `net.ipv4.ip_local_port_range`, outgoing connections take ports of the range as their source ports. The range is `ucxTcpPortRange` in `spec.engines.ports` or in the engine's own `ports`. After an engine stops, those ports stay in TIME-WAIT for about a minute and cannot be bound. Reserve the range for listeners with `net.ipv4.ip_local_reserved_ports`, which needs root, or choose a range outside `ip_local_port_range`.
+When an engine's UCX TCP port range lies inside the host's `net.ipv4.ip_local_port_range`, outgoing connections take ports of the range as their source ports. The range is `ucxTcpPortRange` in `spec.engines.ports` or in the engine's own `ports`. After an engine stops, those ports stay in TIME-WAIT for about a minute and cannot be bound. Reserve the range for listeners with `net.ipv4.ip_local_reserved_ports`, which needs root, or choose a range outside `ip_local_port_range`. `narwhal deploy plan` refuses a `ucx_tcp` engine whose range shares a port with `ip_local_port_range` that the host does not reserve, as [What plan checks on each host](../cli/Deploy.md#what-plan-checks-on-each-host) lists.
 
 The `roles` stage checks the fleet's `hardware` fields against the launch records, as [Copying the role files](02-Install.md#copying-the-role-files) describes. An inspection that passes on every host ties them to the hosts.
 

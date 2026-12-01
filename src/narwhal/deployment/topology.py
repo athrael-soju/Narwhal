@@ -286,6 +286,14 @@ def choose_hca(observed: Mapping[str, Any]) -> tuple[dict[str, Any] | None, str]
     return dict(chosen), where
 
 
+def interface_port(observed: Mapping[str, Any], interface: str) -> dict[str, Any] | None:
+    """Return the first ACTIVE HCA port with a verbs device on `interface`, or None."""
+    for port in observed.get("hcas") or []:
+        if _active(port) and interface in port.get("netdevs", []):
+            return dict(port)
+    return None
+
+
 def roce(port: Mapping[str, Any], interface: str) -> tuple[str, int] | None:
     """Return the RoCE mode and GID index of `port`, as Fabric qualification inputs describes."""
     if port.get("link_layer") == "InfiniBand":
@@ -697,18 +705,30 @@ def product(record: Mapping[str, Any]) -> dict[str, Any]:
 
 @dataclass
 class Derived:
-    """The topology that `discover` derived: its variables with sources, and its engines."""
+    """The topology that `discover` derived: its variables with sources, and its engines.
+
+    `fallback` holds each GID index and RoCE mode that the fleet sets, as `discover` would derive
+    it. `deployment.env` keeps them beside `values`, so `overlay` gives the derived one once the
+    fleet no longer sets it, without another `discover`.
+    """
 
     values: dict[str, str] = field(default_factory=dict)
     sources: dict[str, str] = field(default_factory=dict)
     engines: list[dict[str, Any]] = field(default_factory=list)
+    fallback: dict[str, str] = field(default_factory=dict)
 
     def put(self, env: Mapping[str, str], n: int, name: str, value: str, source: str) -> None:
         """Set engine `n`'s `name`, unless the fleet sets it."""
+        variable = f"NARWHAL_NODE_{n}_{name}"
         if not given(env, n, name):
-            variable = f"NARWHAL_NODE_{n}_{name}"
             self.values[variable] = value
             self.sources[variable] = source
+        elif name in MEASURED:
+            self.fallback[variable] = value
+
+    def written(self) -> dict[str, str]:
+        """Return the variables `deployment.env` holds of the topology: `values` and `fallback`."""
+        return {**self.fallback, **self.values}
 
     def record(self) -> dict[str, Any]:
         """Return the topology as `discover` writes it to topology.json."""
@@ -761,6 +781,15 @@ def derive(
         interface, interface_source = machine.interface, machine.interface_source
         address = machine.address
         named = _value(env, n, "TRANSFER_NET_DEVICES", "")
+        # The interface the fleet names chooses the HCA port it belongs to, where it has one.
+        wanted = _value(env, n, "FABRIC_INTERFACE", "")
+        port = interface_port(machine.observed, wanted) if wanted else None
+        if rdma and not named and port is not None and port != hca:
+            hca = port
+            source = (
+                f"discovery: the HCA port of {wanted}, the interface the fleet names, on "
+                f"{machine.label}"
+            )
         if rdma and named and (hca is None or named != f"{hca['device']}:{hca['port']}"):
             # The fleet names the HCA port: the verbs device, interface and GID are that
             # port's, and none is derived when the inspection lists no such port.

@@ -3744,7 +3744,7 @@ class KubernetesDeployment:
         """
         machines, engines, why = self._layout()
         derived, _ = self._derive(machines, engines, {})
-        self._topology = dict(derived.values)
+        self._topology = derived.written()
         roles = self.engines()
         # One inspection Job for each node, which its engines share, and one interface probe for
         # each engine. Two Jobs that each take every GPU of one node could not both run.
@@ -3805,7 +3805,7 @@ class KubernetesDeployment:
             tree = self.pin_tree(trees)
             for role in unpinned:
                 derived.put(self.env, _node(role), "MODEL_TREE_SHA256", tree, PINNED_TREE)
-        self._topology = dict(derived.values)
+        self._topology = derived.written()
         self.announce(f"discover: {why}; {transport}")
         env = self.topology_env()
         if missing := [r for r in roles if not discovery.value(env, _node(r), "FABRIC_INTERFACE")]:
@@ -3889,7 +3889,7 @@ class KubernetesDeployment:
             _private(context.directory / "inspection" / f"{role}.json", observed)
             _private(context.directory / "inspection" / f"{role}-checkpoint.json", checkpoint)
         self._write_records(context, observations)
-        values = dict(derived.values)
+        values = derived.written()
         if not self.env.get(GPU_RESOURCE):
             # The resource the nodes offered, which the engine pods then request.
             values[GPU_RESOURCE] = self.gpu_resource()
