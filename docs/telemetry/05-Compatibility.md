@@ -6,8 +6,6 @@ description: Check the schema versions of Narwhal interfaces and documents befor
 
 ## Checking interface compatibility before deployment
 
-Validation fails when a document's schema name differs from the one its Narwhal reader supports, or its version is not one the reader accepts.
-
 Print the installed contract manifest:
 
 ```bash
@@ -21,8 +19,6 @@ The `contracts` object of the `narwhal.contract-manifest` document maps each man
 | `schema` | Interface schema name. |
 | `write` | Version the release writes. |
 | `read` | Versions the release accepts. |
-
-Interface versions in this release:
 
 | Interface | Schema | Version | Manifest key |
 | --- | --- | :--: | --- |
@@ -72,7 +68,7 @@ When the manifests are identical, installed-release documents pass validation on
 
 The schema version of an interface, including the [command result](../Command-Results.md) envelope, changes when a field is renamed, removed or retyped. The metrics version also changes when an existing series gains a label or counts something different. The handoff version also changes when a standby requires something new of the handoff, as version `2` requires its signature.
 
-Router state handoff version `2` is a handoff that the primary signs under the router control token. Its fields are the fields of version `1`, which release 0.13.0 writes unsigned. A version `2` standby refuses the handoff of a version `1` primary as `incompatible handoff version` and never takes over from it. A router started with `--resume` refuses a version `1` handoff at its state path. Upgrade both routers of a pair together, as [Upgrading from 0.13.0](../operate/04-Upgrade-and-Validate.md#upgrading-from-0130) describes.
+Router state handoff version `2` is a handoff that the primary signs under the router control token. It has the fields of version `1`, which release 0.13.0 writes unsigned. A version `2` standby refuses the handoff of a version `1` primary as `incompatible handoff version` and never takes over from it. A router started with `--resume` refuses a version `1` handoff at its state path. Upgrade both routers of a pair together, as [Upgrading from 0.13.0](../operate/04-Upgrade-and-Validate.md#upgrading-from-0130) describes.
 
 Deployment run record version `7` changes three things for the SSH target:
 
@@ -80,11 +76,11 @@ Deployment run record version `7` changes three things for the SSH target:
 - The record lists each sidecar, router and witness as a supervised container, kind `container`, not as a systemd unit.
 - Every host step runs from the release's `narwhal-host` image.
 
-A version `7` runner reads no earlier record. It refuses one with `<path> is a version <n> run record, which this build no longer reads: its stages predate the images stage of version 7; start a new run directory, which runs every stage again`. Start a new run directory. Keep the old one to roll back with the release that wrote it. A release that writes an earlier version refuses a version `7` record as newer than its build. See [Deployment run record](06-Deployment-Runs.md).
+A version `7` runner reads no earlier record and a release that writes an earlier version refuses a version `7` record. See [Deployment run record](06-Deployment-Runs.md).
 
 Metrics version `4` adds the `origin` label to `narwhal_slo_seconds`: `configured` for a target the fleet sets, `derived` for one that `fleet-limits` derives from the profiles and calibration. See [Prometheus metrics](03-Metrics-and-Control.md#prometheus-metrics).
 
-Metrics version `3` leaves the request totals that a router adopts from a state handoff out of its counters. Each counter counts the requests of one router process. Version `3` also adds the `narwhal_router_role` gauge and `narwhal_standby_refusals_total`. A standby that shadows a live primary counts the requests it refuses in `narwhal_standby_refusals_total`, not in `narwhal_offered_total` and `narwhal_rejected_total`. See [Prometheus metrics](03-Metrics-and-Control.md#prometheus-metrics).
+Metrics version `3` leaves the request totals that a router adopts from a state handoff out of its counters, and adds the `narwhal_router_role` gauge and `narwhal_standby_refusals_total`. See [Prometheus metrics](03-Metrics-and-Control.md#prometheus-metrics).
 
 From version `3`, a single router restarted with `--resume` starts its counters at `0`. Read deployment totals from [`GET /narwhal/state`](../http-api/05-Live-State.md), or take `sum(increase())` of each counter over the routers. In a rolling upgrade from version `2`, a version `2` router that takes over raises its counters to the adopted totals. `rate()` and `increase()` show a spike across that takeover.
 

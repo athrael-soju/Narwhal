@@ -10,7 +10,7 @@ For the JSON state document, use [`GET /narwhal/state`](../http-api/05-Live-Stat
 
 A new router process starts every counter and histogram at `0`, and `narwhal_retry_credits` at `serving.retry_budget`. It starts `narwhal_membership_generation` at the handoff's generation on resume and standby takeover when the handoff carries a changed membership, otherwise at `0`.
 
-Each counter counts what that router process observed. On resume and standby takeover, the router adopts the request totals behind these counters from the state handoff. They are `narwhal_offered_total`, `narwhal_unsized_offered_total`, `narwhal_served_total`, `narwhal_slo_met_total`, `narwhal_expired_total`, `narwhal_invalid_requests_total`, `narwhal_failed_total`, `narwhal_unserved_total`, `narwhal_refused_total`, `narwhal_rejected_total` and `narwhal_cancelled_total`, and the risk-event counts behind `narwhal_demand_evidence_risk_events_total`. [`GET /narwhal/state`](../http-api/05-Live-State.md) and the next handoff include the adopted totals. `/metrics` leaves them out. Each counter therefore rises only with the process's own requests. It returns to `0` only when the process restarts, which Prometheus treats as a counter reset. To count the requests of a router pair, sum each counter over its routers.
+On resume and standby takeover, the router adopts the request totals behind `narwhal_offered_total`, `narwhal_unsized_offered_total`, `narwhal_served_total`, `narwhal_slo_met_total`, `narwhal_expired_total`, `narwhal_invalid_requests_total`, `narwhal_failed_total`, `narwhal_unserved_total`, `narwhal_refused_total`, `narwhal_rejected_total`, `narwhal_cancelled_total` and the risk-event counts behind `narwhal_demand_evidence_risk_events_total` from the state handoff. [`GET /narwhal/state`](../http-api/05-Live-State.md) and the next handoff include the adopted totals. `/metrics` leaves them out, so each counter counts only the process's own requests and returns to `0` only on restart. To count the requests of a router pair, sum each counter over its routers.
 
 A standby whose most recent probe of its primary found the primary controlling the fleet counts each request it refuses in `narwhal_standby_refusals_total` only. The load balancer retries those attempts on the primary, which counts each request once. They stay out of `narwhal_offered_total`, `narwhal_unsized_offered_total` and `narwhal_rejected_total`.
 
@@ -24,11 +24,9 @@ Every other router counts the requests it refuses as rejected requests, because 
 
 A request that reaches the standby and ends another way, after the standby takes over, counts as offered when it ends.
 
-Compare a router's counters with the journal rows of its process's `run`. Rows with `standby_refusal` set match `narwhal_standby_refusals_total`, and the other rows match the outcome counters.
+Journal rows with `standby_refusal` set match `narwhal_standby_refusals_total`. The other rows match the outcome counters.
 
 ### Metric families
-
-The router exports these series on `/metrics`, grouped by area:
 
 | Area | Series |
 | --- | --- |
@@ -55,7 +53,7 @@ The router exports these series on `/metrics`, grouped by area:
 
 `narwhal_engine_requests_total` counts the requests the router sent to each engine since the router started or the engine joined. The count includes verification, readmission and peer release probes. A joining engine's count starts at 0 when the join adds it to the membership, after its join checks. A join's fabric check counts toward each member it pairs with.
 
-Series with an `iid` label cover the engines in the [membership snapshot](../http-api/08-Engine-Membership.md). When an engine leaves the fleet, its `iid` series stop. When an engine joins, its counters start at 0, including when it rejoins under an `iid` it held before.
+Series with an `iid` label cover the engines in the [membership snapshot](../http-api/08-Engine-Membership.md). Series stop when an engine leaves. A joining engine's counters start at 0, also on a rejoin under an earlier `iid`.
 
 ### Tool metrics
 
@@ -70,7 +68,7 @@ With `--metrics-url` or `NARWHAL_TOOL_METRICS_URL`, `narwhal-check` serves these
 
 ### Deployment and restart metrics
 
-A router started with `--deployment-status PATH` exports the [deployment status](06-Deployment-Runs.md#deployment-status) in that file. It reads the file on each scrape and exports nothing for a missing or unreadable file.
+A router started with `--deployment-status PATH` exports the [deployment status](06-Deployment-Runs.md#deployment-status) in that file. It reads the file on each scrape.
 
 | Series | Labels | Value |
 | --- | --- | --- |
@@ -91,7 +89,7 @@ Both routers of a pair export the same status, so read these series with `max by
 
 ## Reading outcome reasons
 
-These series split request outcomes and failed attempts by their [journal reason](01-Journal.md#outcome-reasons):
+Split by [journal reason](01-Journal.md#outcome-reasons):
 
 | Metric | Type | Labels | Value |
 | --- | --- | --- | --- |
@@ -128,8 +126,6 @@ The `role` label takes these values:
 | `standby` | Shadows the active router, and takes over when the active router releases the lease or the lease expires. |
 | `fenced` | Released or lost the lease, holds a lease that has lapsed before its renewal failed, or had its takeover blocked. The `reason` of its [fleet-state refusal](../http-api/04-Inspection.md#fleet-state-reads-on-a-router-without-the-lease) gives the cause, such as `shutting down` or `lease renewal failed`. A standby whose takeover attempt found no fresh handoff, or could not reach the lease, reports `standby` again once the active router answers its probe. |
 
-An active router can report `narwhal_router_ready` `0`, for example with no available engines. The router that claimed the lease most recently reports the highest `narwhal_router_lease_epoch`.
-
 ## Reading the lease witness
 
 `narwhal-witness`, which holds the lease of a router pair started with `--lease-url`, exports these series on its own `/metrics`. Prometheus scrapes them as job `narwhal-witness` when the stack is started with `--witness-url`. Every time is on the witness host's own clock.
@@ -144,11 +140,11 @@ An active router can report `narwhal_router_ready` `0`, for example with no avai
 | `narwhal_witness_requests_total` | counter | `operation`, `outcome` | Lease requests. `operation` is `acquire`, `renew`, `release` or `read`. `outcome` is `granted`, `refused`, `invalid`, `unauthenticated` or `error`. |
 | `narwhal_witness_start_time_seconds` | gauge | | When the witness process started, as Unix time. |
 
-A refused `acquire` is a standby's claim while the other router holds the lease. It rises steadily while the primary is partitioned from the standby. A refused `renew` means a router lost its lease. A restarted witness starts its counters at `0`.
+A refused `acquire` is a standby's claim while the other router holds the lease, and rises steadily while the primary is partitioned from the standby. A refused `renew` means a router lost its lease.
 
 ## Reading engine lifecycle gauges
 
-The lifecycle gauges report fields of each engine's record in [`GET /narwhal/lifecycle`](../http-api/07-Handoff-and-Lifecycle.md#get-narwhallifecycle).
+Fields of each engine's record in [`GET /narwhal/lifecycle`](../http-api/07-Handoff-and-Lifecycle.md#get-narwhallifecycle).
 
 | Metric | Type | Labels | Value |
 | --- | --- | --- | --- |
@@ -159,15 +155,11 @@ The lifecycle gauges report fields of each engine's record in [`GET /narwhal/lif
 
 ## Reading membership changes
 
-The membership series report the router's [membership snapshot](../http-api/08-Engine-Membership.md) and the joins and removals the router process handled:
-
 | Metric | Type | Labels | Value |
 | --- | --- | --- | --- |
 | `narwhal_membership_generation` | gauge | | The snapshot's `generation`, as `GET /narwhal/engines` reports it. |
 | `narwhal_engine_joins_total` | counter | `outcome` | Join requests since the router started, by outcome. |
 | `narwhal_engine_leaves_total` | counter | `outcome` | Removal requests since the router started, by outcome. |
-
-Each outcome counts these events:
 
 | Series | Counts |
 | --- | --- |
@@ -181,8 +173,6 @@ Both counters export every outcome from process start, at `0` until it occurs. A
 
 ## Inspecting scheduling and role control
 
-Pools and resident work:
-
 | Metric | Type | Labels | Meaning |
 | --- | --- | --- | --- |
 | `narwhal_instance_role` | gauge | `iid`, `role` | `1` on the series for each engine's current role. |
@@ -191,8 +181,6 @@ Pools and resident work:
 | `narwhal_resident_requests` | gauge | `iid`, `phase` | Requests resident on the engine. |
 | `narwhal_engine_seats` | gauge | `iid`, `phase` | The engine's [seats](../configuration/02-Serving-and-Role-Control.md#engine-seats), `0` for no limit. |
 
-Role changes:
-
 | Metric | Type | Labels | Meaning |
 | --- | --- | --- | --- |
 | `narwhal_flips_total` | counter | `to`, `by` | Role changes by target pool and caller. The series for these `by` and `to` pairs start at `0`: `decode_floor` and `decode`, `floor_recovery` and `prefill`, `reactive` and `decode`, and `reactive` and `prefill`. |
@@ -200,14 +188,12 @@ Role changes:
 | `narwhal_flips_refused_total` | counter | | Role changes blocked by timing, availability, role pins, role floors, the resident guard, shared-device profile coverage, or advisory mode. |
 | `narwhal_flip_inflight_total` | counter | `phase` | Requests resident on an engine at the moment it changed role. |
 
-Controller decisions:
-
 | Metric | Type | Labels | Meaning |
 | --- | --- | --- | --- |
 | `narwhal_controller_advisory` | gauge | | `1` while the controller records decisions without changing roles. |
 | `narwhal_controller_decisions_total` | counter | `by`, `result` | Controller decisions by caller and result. |
 
-These series appear after the controller records its first decision:
+Present after the controller records its first decision:
 
 | Metric | Type | Labels | Meaning |
 | --- | --- | --- | --- |
@@ -257,8 +243,6 @@ Demand histories clear on router restart.
 | `narwhal_demand_history_observations` | gauge | same `window` values | Original observations represented by the window. |
 | `narwhal_demand_history_overflow_observations` | gauge | same `window` values | Observations merged past the cohort limit. |
 
-The floor series report the live pools against `min_prefill` and `min_decode`:
-
 | Metric | Type | Labels | Meaning |
 | --- | --- | --- | --- |
 | `narwhal_decode_floor` | gauge | | Configured `min_decode`. |
@@ -269,8 +253,6 @@ The floor series report the live pools against `min_prefill` and `min_decode`:
 | `narwhal_prefill_below_floor_seconds_total` | counter | | Seconds spent below the prefill floor. |
 
 ## Inspecting consolidation gates
-
-These metrics expose the consolidation evidence that gates decode-to-prefill moves:
 
 | Metric | Type | Labels | Meaning |
 | --- | --- | --- | --- |

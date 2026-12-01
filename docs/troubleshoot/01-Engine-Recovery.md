@@ -4,7 +4,7 @@ description: Recover failed engines and whole engine waves in a Narwhal fleet.
 
 # Engine and whole-wave recovery
 
-The steps are for a fleet you supervise yourself. On a fleet that `narwhal deploy` runs, follow the `narwhal deploy run --run <run>` paragraph under [One engine failed unexpectedly](#one-engine-failed-unexpectedly). On Kubernetes, the kubelet restarts a failed container, as [Engine restarts](../deploy/Kubernetes.md#engine-restarts) describes.
+The steps are for a fleet you supervise yourself. On a `narwhal deploy` fleet, follow the `narwhal deploy run --run <run>` paragraph under [One engine failed unexpectedly](#one-engine-failed-unexpectedly). On Kubernetes, see [Engine restarts](../deploy/Kubernetes.md#engine-restarts).
 
 Prerequisites:
 
@@ -42,14 +42,12 @@ If the lifecycle state becomes `blocked`:
 
 ## Whole-wave recovery
 
-Triggers for whole-wave recovery:
+Triggers:
 
 - `recovery.engine_restart_policy` is `whole_wave`
 - a stale-peer assertion
 - a transfer stall that kills a peer
 - a process replacement that invalidates shared peer state
-
-Steps for whole-wave recovery:
 
 1. [Start a whole-wave drain](../operate/03-Restart-Engines.md#drain-the-wave).
 2. If drain identity capture fails, follow [Recovering an unplanned whole-wave hold](../operate/03-Restart-Engines.md#recover-an-unplanned-whole-wave-hold).

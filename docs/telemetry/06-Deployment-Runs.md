@@ -4,7 +4,7 @@ description: The run record a deployment stage run keeps, its run directory, its
 
 # Deployment run record
 
-The stage runner keeps one run record, `run.json`, in each run directory. It records every stage attempt, the digests that decide whether a stage still holds, and the files each attempt wrote. The [rerun rules](../Deploy.md#rerunning-after-a-change) read it to decide what a run repeats. `narwhal deploy run --target local` keeps its run record in `launch` in each `run-*` directory of the local run directory, with the rules in [Resuming an interrupted run](../cli/Dev.md#resuming-an-interrupted-run).
+The stage runner keeps one run record, `run.json`, in each run directory. The [rerun rules](../Deploy.md#rerunning-after-a-change) read it to decide what a run repeats. `narwhal deploy run --target local` keeps its run record in `launch` in each `run-*` directory of the local run directory, with the rules in [Resuming an interrupted run](../cli/Dev.md#resuming-an-interrupted-run).
 
 A run directory holds:
 
@@ -16,25 +16,23 @@ A run directory holds:
 | `stages/<stage>/attempt-<n>/` | The files attempt `n` of a stage that runs once per run wrote |
 | `stages/<stage>/<instance>/attempt-<n>/` | The files attempt `n` of one stage instance wrote, such as one engine role |
 
-Inputs and the files an attempt writes can hold credentials, such as the engine key in a role environment. The record keeps each of their digests as `hmac-sha256:<hex>`, an HMAC-SHA256 of the value's SHA-256 under `run.salt`. A copy of `run.json` without `run.salt` cannot confirm a guessed credential. Changing a credential still changes its digest and reruns the stages it feeds. Never copy `run.salt` out of the run directory. A diagnostic bundle leaves it out.
+Inputs and the files an attempt writes can hold credentials, such as the engine key in a role environment. The record keeps each of their digests as `hmac-sha256:<hex>`, an HMAC-SHA256 of the value's SHA-256 under `run.salt`. Never copy `run.salt` out of the run directory. A diagnostic bundle leaves it out.
 
-For the SSH target, version 7 has an `images` stage, which pulls the release's images, and a `roles` stage, which copies the role files. They take the place of the `package` and `install` stages. The record lists each sidecar, router and witness as a supervised container, kind `container`, not as a systemd unit. A runner reads only a version 7 record. It refuses an earlier one with `<path> is a version <n> run record, which this build no longer reads: its stages predate the images stage of version 7; start a new run directory, which runs every stage again`. The new release cannot read the old record. Keep the old run directory with the release that wrote it, and run `narwhal deploy down` with that release to stop what it started. A release that writes an earlier version refuses a version 7 record as newer than its build.
+For the SSH target, version 7 has an `images` stage, which pulls the release's images, and a `roles` stage, which copies the role files. They take the place of the `package` and `install` stages. The record lists each sidecar, router and witness as a supervised container, kind `container`, not as a systemd unit. A runner reads only a version 7 record. It refuses an earlier one with `<path> is a version <n> run record, which this build no longer reads: its stages predate the images stage of version 7; start a new run directory, which runs every stage again`. Keep the old run directory with the release that wrote it, and run `narwhal deploy down` with that release to stop what it started. A release that writes an earlier version refuses a version 7 record as newer than its build.
 
-Each attempt writes into a new directory, so a rerun never meets a file of an earlier attempt. The runner replaces `run.json` in three steps: it writes a temporary file, flushes it to disk and renames it over the record. A crash leaves either the old record or the new one. The next runner removes a temporary file that a crash left.
-
-The run directory must belong to the user who runs it and give no access to other users. The runner creates it at mode 0700 and refuses an existing directory with wider permissions. `status` and `down` refuse the same directories, and a `run.json` that is not a regular file the user owns, before they act on the record.
+The run directory must belong to the user who runs it. The runner creates it at mode 0700 and refuses an existing directory with wider permissions. `status` and `down` refuse the same directories, and a `run.json` that is not a regular file the user owns, before they act on the record.
 
 ## Locking
 
 A runner holds an exclusive `flock` on `run.lock` for the whole run and names itself in the record's `lock` field. A second runner on the same directory is refused. The refusal names the owner from `lock` when that owner is a live process on this host. Otherwise the holder has not recorded itself yet, and the refusal says so.
 
-When a runner ends without clearing `lock`, for example after `SIGKILL` or a power loss, the next runner adds the stale lock and its owner to `stale_locks`. `deploy run` and `dev up` print it, as in `narwhal: deploy run: this run found a stale lock of pid 4242 of operator on workstation (narwhal deploy run --run runs/first-deploy), ...`. With `--format json`, `deploy run` also puts the owner in the result's `data.stale_lock`. The runner stops any helper processes that the interrupted stage left, using the process identities the stage recorded. It then records that stage as `interrupted` and continues. If helpers survive, it refuses to run until they stop. It also refuses to run when a recorded owner runs on this host without holding `run.lock`.
+When a runner ends without clearing `lock`, for example after `SIGKILL` or a power loss, the next runner adds the stale lock and its owner to `stale_locks`. `deploy run` and `dev up` print it, as in `narwhal: deploy run: this run found a stale lock of pid 4242 of operator on workstation (narwhal deploy run --run runs/first-deploy), ...`. With `--format json`, `deploy run` also puts the owner in the result's `data.stale_lock`. The runner stops any helper processes that the interrupted stage left, records that stage as `interrupted` and continues. If helpers survive, it refuses to run until they stop. It also refuses to run when a recorded owner runs on this host without holding `run.lock`.
 
 An interrupted stage runs a new attempt, unless its action can take over the work the attempt recorded, such as the Jobs in `jobs`. In that case the runner resumes the same attempt in its own directory. This needs two conditions: the stage's `definition` and the `input_digests` the attempt started from match, and no output of an earlier stage changed. A changed output marks the interrupted stage `invalidated`, as it does a passed stage.
 
 ## Signals
 
-`SIGINT` and `SIGTERM` end the current stage. The stage's cleanup runs. The runner records the attempt as `cancelled`, with its failure context and the processes the attempt started, and stops the run. The next run starts again at that stage. A signal that arrives during a write of `run.json` waits until the write completes.
+`SIGINT` and `SIGTERM` end the current stage. The runner records the attempt as `cancelled`, with its failure context and the processes the attempt started, and stops the run. The next run starts again at that stage. A signal that arrives during a write of `run.json` waits until the write completes.
 
 ## Record fields
 
@@ -91,7 +89,7 @@ A stage instance that the fleet no longer runs keeps its record until the run st
 
 ## Deployment status
 
-After each `narwhal deploy run`, whether it passed, failed or was interrupted, the command builds a summary of the run, `narwhal.deployment-status` version 1. It copies the summary to `runs/deployment/deployment-status.json` in the run's deployment directory on each router host. The routers export it as [deployment metrics](03-Metrics-and-Control.md#deployment-and-restart-metrics).
+After each `narwhal deploy run`, whether it passed, failed or was interrupted, the command builds a summary of the run, `narwhal.deployment-status` version 1, and copies it to `runs/deployment/deployment-status.json` in the run's deployment directory on each router host. The routers export it as [deployment metrics](03-Metrics-and-Control.md#deployment-and-restart-metrics).
 
 The command skips the copy until the `roles` stage passes on every host. A failed copy prints a warning and does not fail the run. An interrupted run copies the summary after its stage is recorded as `cancelled`, so the dashboard shows that stage. A second interrupt skips the copy.
 

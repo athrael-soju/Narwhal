@@ -8,8 +8,6 @@ description: Metrics for engine monitoring degradation and engine breaker state 
 
 The router runs a monitoring pass every `controller.monitor_interval_s` seconds. After `controller.monitor_failure_limit` consecutive passes with a failed stage, the router admits no new requests until a pass completes with every stage successful. The [stage table](../concepts/03-Failure-and-State.md#monitoring-and-readiness) names each stage and its work.
 
-These metrics track failed passes, monitoring-deadline delay and event-loop CPU time:
-
 | Metric | Type | Labels | Meaning |
 | --- | --- | --- | --- |
 | `narwhal_monitoring_degraded` | gauge | | `1` while failed passes block new admissions, otherwise `0`. |
@@ -21,11 +19,9 @@ These metrics track failed passes, monitoring-deadline delay and event-loop CPU 
 | `narwhal_event_loop_lag_high_water_seconds` | gauge | | Largest monitoring-deadline delay since router start. |
 | `narwhal_event_loop_busy_seconds_total` | counter | | CPU seconds the router's event-loop thread used since the monitoring loop started. |
 
-`rate(narwhal_event_loop_busy_seconds_total[5m])` is the share of wall time the event-loop thread spends on CPU, from `0` to `1`. The router updates the counter each time the monitoring loop wakes, at a scheduled monitoring deadline or on an urgent control wake.
+`rate(narwhal_event_loop_busy_seconds_total[5m])` is the share of wall time the event-loop thread spends on CPU, from `0` to `1`.
 
 ## Engine breaker state
-
-These metrics track each engine's failure streaks, verification probes, and placement holds:
 
 | Metric | Type | Labels | Meaning |
 | --- | --- | --- | --- |
@@ -52,7 +48,7 @@ For the action the breaker takes on each class at `recovery.eject_after` consecu
 
 ### Dropped connections
 
-A dropped connection is an engine connection that closes or resets after the router sent the request and before the response body completes. The breaker counts it as `timeout` evidence on prefill and decode legs alike. After `recovery.eject_after` dropped connections in a row, the breaker starts a health probe and no inference hold. The request's [outcome reason](01-Journal.md#outcome-reasons) is `engine_connection`. When `recovery.failure_quarantine_s` is above `0`, a [covered engine](../concepts/03-Failure-and-State.md#failure-evidence) enters a timed quarantine.
+A dropped connection closes or resets after the router sent the request and before the response body completes. The breaker counts it as `timeout` evidence on prefill and decode legs alike. After `recovery.eject_after` dropped connections in a row, the breaker starts a health probe and no inference hold. The request's [outcome reason](01-Journal.md#outcome-reasons) is `engine_connection`. When `recovery.failure_quarantine_s` is above `0`, a [covered engine](../concepts/03-Failure-and-State.md#failure-evidence) enters a timed quarantine.
 
 ### Hold kinds
 
@@ -75,7 +71,7 @@ The first inference probe starts when the streak reaches `recovery.eject_after`.
 
 ### Inference probe producers
 
-An inference probe sends one request through a prefill leg and a decode leg to retest the path that failed. Each `stream` failure on a decode leg records the leg's producer against the decode engine. `holds.inference[].recorded_producers` lists those producers. The probe retests each recorded path in turn. When a producer leg fails, the next producer runs the probe. The hold lifts when every recorded path passes through any producer and the profile-match rule holds. A path recorded while a probe runs waits for the next probe.
+An inference probe sends one request through a prefill leg and a decode leg to retest the failed path. Each `stream` failure on a decode leg records the leg's producer against the decode engine. `holds.inference[].recorded_producers` lists those producers. When a producer leg fails, the next producer runs the probe. The hold lifts when every recorded path passes through any producer and the profile-match rule holds. A path recorded while a probe runs waits for the next probe.
 
 On vLLM, the probe of each path tries producers in this order:
 
@@ -113,7 +109,7 @@ The hold and streaks stay unchanged. |
 
 ### Ejections, holds and readmissions
 
-These counters accumulate from router start. The ejection and readmission counters start at 0 for each `cause` or `evidence` of every member engine, so the first ejection or readmission shows as a rise:
+The ejection and readmission counters start at 0 for each `cause` or `evidence` of every member engine.
 
 | Metric | Type | Labels | Meaning |
 | --- | --- | --- | --- |
@@ -151,4 +147,4 @@ Hold-end `cause` values:
 
 Readmission `evidence` values are `health`, `verification`, and `lifecycle`. An ejected [inference suspect](../concepts/03-Failure-and-State.md#failure-evidence) returns only on `verification` or `lifecycle`.
 
-Each transition also writes a [journal event](01-Journal.md#journal-events): `engine_ejected`, `engine_hold_started`, `engine_hold_ended`, `engine_probe`, and `engine_readmitted`.
+Each transition also writes a [journal event](01-Journal.md#journal-events): `engine_ejected`, `engine_hold_started`, `engine_hold_ended`, `engine_probe` or `engine_readmitted`.

@@ -4,7 +4,7 @@ description: Fail over to the standby Narwhal router and roll back a router rele
 
 # Router failover and rollback
 
-The steps are for routers you start yourself. The note under them gives the `narwhal deploy` counterpart. On Kubernetes, the Lease picks the holder and the kubelet restarts a failed router, as [Node loss](../deploy/Kubernetes.md#node-loss) describes.
+The steps are for routers you start yourself. The note under them covers `narwhal deploy`. On Kubernetes, see [Node loss](../deploy/Kubernetes.md#node-loss).
 
 ## Router failover
 
@@ -38,7 +38,7 @@ On a Kubernetes Lease, the standby claims the Lease as a [cold start](../cli/Ser
 
 On a lease file, a standby never serves without a handoff, so the reason stays until you restart the pair. Follow the steps under "If handoff restoration fails" below.
 
-When the primary runs a release with another handoff version, the reason reads `no fresh handoff: incompatible handoff version: the primary writes version 1 and this router reads version 2, ...`. The standby logs the same refusal once at `ERROR`. The standby keeps refusing the handoff of that primary, so it cannot take over. Run both routers on one release, as [Upgrading across a handoff-version change](../operate/04-Upgrade-and-Validate.md#upgrading-across-a-handoff-version-change) describes.
+When the primary runs a release with another handoff version, the reason reads `no fresh handoff: incompatible handoff version: the primary writes version 1 and this router reads version 2, ...`. The standby logs the same refusal once at `ERROR` and cannot take over from that primary. Run both routers on one release, as [Upgrading across a handoff-version change](../operate/04-Upgrade-and-Validate.md#upgrading-across-a-handoff-version-change) describes.
 
 1. Keep client traffic stopped.
 2. Restore a compatible router release.
