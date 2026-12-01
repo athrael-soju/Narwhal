@@ -78,7 +78,12 @@ class EngineTimeoutTests(unittest.IsolatedAsyncioTestCase):
             task.cancel()
         await asyncio.gather(*pending, return_exceptions=True)
 
-    async def consume(self, budget=0.4):
+    async def consume(self, budget=5.0):
+        """Return the lines of one decode stream.
+
+        The default budget is far above every delay a test sets, so a slow machine does
+        not fail a test that expects output. A test of the deadline passes its own budget.
+        """
         return [
             event.line
             async for batch in self.client.decode(
