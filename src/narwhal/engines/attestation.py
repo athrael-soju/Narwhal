@@ -416,7 +416,7 @@ async def read_hca_counters(
     """Read the engine's HCA port counters from its sidecar, or None when it sends KV through none.
 
     A reading whose counter the sidecar could not read has a null `port_xmit_data` and its
-    `counter_error`.
+    `counter_error`. It also has `counter_missing` true when the port has no counter file.
     """
     url = httpx.URL(attestation_url).copy_with(path=HCA_PATH, query=None)
     async with httpx.AsyncClient(timeout=timeout_s, transport=transport) as client:
@@ -439,6 +439,7 @@ async def read_hca_counters(
         or not isinstance(payload.get("boot_id"), str)
         or not payload["boot_id"]
         or ("host" in payload and (not isinstance(payload["host"], str) or not payload["host"]))
+        or ("counter_missing" in payload and payload["counter_missing"] is not True)
         or not (
             (type(payload.get("port_xmit_data")) is int and payload["port_xmit_data"] >= 0)
             or (
@@ -636,9 +637,10 @@ class HcaPort:
         """Return the port's transmit counter, the host's boot ID and its name when it has one.
 
         The counter is in the 4-octet words of the kernel. A counter that cannot be read leaves
-        `port_xmit_data` null and names the reason in `counter_error`. The port and the host
-        still tell which engines share the host. An RDMA device that a network namespace other
-        than the host's sees has no port counters.
+        `port_xmit_data` null and names the reason in `counter_error`. A port without the counter
+        file also sets `counter_missing`, as an RDMA device that a network namespace other than
+        the host's sees has no port counters. The port and the host still tell which engines
+        share the host.
         """
         boot_id = BOOT_ID.read_text().strip()
         if not boot_id:
@@ -660,6 +662,8 @@ class HcaPort:
                     "as a node that runs as a container on a shared kernel; the counter exists "
                     "only on the machine itself"
                 )
+            if port.is_dir() and isinstance(exc, FileNotFoundError):
+                reading["counter_missing"] = True
             return {**reading, "port_xmit_data": None, "counter_error": error}
         if not words.isdigit():
             return {

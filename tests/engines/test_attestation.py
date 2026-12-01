@@ -359,6 +359,19 @@ class AttestationTests(unittest.IsolatedAsyncioTestCase):
                             "http://sidecar/v1/attestation", transport=transport
                         )
 
+    async def test_hca_reading_refuses_a_counter_missing_that_is_not_true(self):
+        payload = {
+            "device": "mlx5_0",
+            "port": 1,
+            "boot_id": "boot-a",
+            "port_xmit_data": None,
+            "counter_error": "gone",
+            "counter_missing": "yes",
+        }
+        transport = httpx.MockTransport(lambda request: httpx.Response(200, json=payload))
+        with self.assertRaisesRegex(ValueError, "returned no HCA counters"):
+            await read_hca_counters("http://sidecar/v1/attestation", transport=transport)
+
     async def test_hca_reading_without_a_counter_field_is_refused(self):
         payload = {"device": "mlx5_0", "port": 1, "boot_id": "boot-a", "counter_error": "gone"}
         transport = httpx.MockTransport(lambda request: httpx.Response(200, json=payload))
@@ -449,6 +462,16 @@ class AttestationTests(unittest.IsolatedAsyncioTestCase):
                     )
                     self.assertIn("counters/port_xmit_data", reading["counter_error"])
                     self.assertNotIn("initial one", reading["counter_error"])
+                    self.assertIs(reading["counter_missing"], True)
+                    # A counter that holds no number is unreadable, not missing.
+                    (counters / "port_xmit_data").write_text("none\n")
+                    garbled = await read_hca_counters(
+                        "http://sidecar/v1/attestation",
+                        transport=httpx.ASGITransport(app=apps["hca"]),
+                    )
+                    assert garbled is not None
+                    self.assertNotIn("counter_missing", garbled)
+                    (counters / "port_xmit_data").unlink()
                     # A kernel shows a port without its counters to a network namespace other than
                     # the initial one, such as a node that runs as a container. No mount can show
                     # the counter, so the reason names the namespace.
@@ -459,6 +482,7 @@ class AttestationTests(unittest.IsolatedAsyncioTestCase):
                     )
                     assert hidden is not None
                     self.assertIsNone(hidden["port_xmit_data"])
+                    self.assertIs(hidden["counter_missing"], True)
                     self.assertIn(
                         "shows port 1 of mlx5_0 here without its counters, as it does to every "
                         "network namespace but its initial one",
