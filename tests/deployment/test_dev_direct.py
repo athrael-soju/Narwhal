@@ -31,6 +31,7 @@ VERSION = "version: 1.0.0-dev (build 12365, commit ae93877c8)\nbuilt with a comp
 
 
 class Simulated(DirectStart):
+    # The port of an engine that exits at once.
     crash: int | None = None
 
     def check(self, binary, runtime):

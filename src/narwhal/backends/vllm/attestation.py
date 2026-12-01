@@ -138,7 +138,8 @@ def capture_nixl(run: Path, out: Path) -> Path:
     return destination
 
 
-# NixlConnector aliases NixlPullConnector in the pinned API; the factory names a class by itself.
+# In the pinned API, NixlConnector is an alias of NixlPullConnector. The factory reports a
+# class by its own name, so a class named NixlConnector is another implementation.
 TRANSFER_MODES = {"NixlPullConnector": "pull", "NixlPushConnector": "push"}
 
 
