@@ -2214,6 +2214,10 @@ def _local_status(directory: Path) -> int:
 def _local_down(args: argparse.Namespace, directory: Path) -> int:
     try:
         found = local_target.down(directory, delete=args.delete)
+    except local_target.NotDeletable as error:
+        _invalid(args.action, [str(error)])
+        results.set_data({"run": str(directory)})
+        return 2
     except ValueError as error:
         results.record_error("operation_failed", str(error), stage="down")
         results.set_status("error")

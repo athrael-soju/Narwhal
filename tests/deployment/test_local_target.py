@@ -451,7 +451,7 @@ class LocalRunTests(LocalFleet):
                 code, result = run_cli(
                     "deploy", "down", "--target", "local", "--run", str(config), "--delete"
                 )
-                self.assertEqual(code, 4, result)
+                self.assertEqual((code, result["status"]), (2, "invalid_input"), result)
                 message = result["errors"][0]["message"]
                 self.assertIn(f"it sets {field}, which the local target does not use", message)
                 self.assertIn("was not deleted", message)
@@ -465,7 +465,7 @@ class LocalRunTests(LocalFleet):
         (self.run_dir / "fleet-secrets.yaml").write_text("routerToken: secret\n")
         (self.run_dir / "notes").mkdir()
         code, result = self.deploy("down", "--delete")
-        self.assertEqual(code, 4, result)
+        self.assertEqual((code, result["status"]), (2, "invalid_input"), result)
         self.assertIn(
             "holds fleet-secrets.yaml, notes, "
             "which narwhal deploy init --target local did not write",
@@ -488,7 +488,7 @@ class LocalRunTests(LocalFleet):
         self.write()
         (self.run_dir / "lifecycle.lock").mkdir()
         code, result = self.deploy("down", "--delete")
-        self.assertEqual(code, 4, result)
+        self.assertEqual((code, result["status"]), (2, "invalid_input"), result)
         self.assertIn("holds lifecycle.lock, which", result["errors"][0]["message"])
         self.assertTrue((self.run_dir / "lifecycle.lock").is_dir())
 
