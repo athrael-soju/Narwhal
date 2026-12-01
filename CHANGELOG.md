@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.50.0](https://github.com/athrael-soju/Narwhal/compare/v0.13.0...v0.50.0) (2026-12-01)
+
+
+### ⚠ BREAKING CHANGES
+
+* **deploy:** `tools/deployment/`, the `.env` deployment variables, the fleet control service and the `narwhal dev` lifecycle subcommands are removed in favour of `narwhal deploy` and the fleet file. A deploy on SSH hosts needs `cosign` and the manifest's bundle. `plan` refuses more fleets before a run starts. Error lines and exit codes of deploy input refusals changed. #529 and #675 list each change and its upgrade step.
+
+### Features
+
+* **deploy:** deploy a fleet with one command over SSH or on Kubernetes ([#676](https://github.com/athrael-soju/Narwhal/issues/676)) ([ef5c5d8](https://github.com/athrael-soju/Narwhal/commit/ef5c5d8d58e305a4662ba17a6fd2b5cd07c53794))
+
+
+### Documentation
+
+* rename the README "Trying it" section to "Try it out" ([#481](https://github.com/athrael-soju/Narwhal/issues/481)) ([741b75a](https://github.com/athrael-soju/Narwhal/commit/741b75a4bf90c420dfd751e82fc400f593655816))
+* state what narwhal dev runs instead of narrating the recording ([#491](https://github.com/athrael-soju/Narwhal/issues/491)) ([652c265](https://github.com/athrael-soju/Narwhal/commit/652c265b63274200ebc002de6c3a5ff9b0374b17))
+* widen the README's evaluation table to the page width ([#483](https://github.com/athrael-soju/Narwhal/issues/483)) ([a33eae9](https://github.com/athrael-soju/Narwhal/commit/a33eae99c25bfbe0429a64566f9dc10112b4b9a8))
+
 ## [0.13.0](https://github.com/athrael-soju/Narwhal/compare/v0.12.0...v0.13.0) (2026-11-26)
 
 
