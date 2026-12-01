@@ -2,26 +2,15 @@
 
 ## [0.50.0](https://github.com/athrael-soju/Narwhal/compare/v0.13.0...v0.50.0) (2026-12-01)
 
-Narwhal 0.50.0 deploys a disaggregated inference fleet with one command, on SSH hosts or on Kubernetes, and operates it once it serves. Up to 0.13.0, a fleet was assembled by hand from scripts, an `.env` file and a separate fleet control service. This release replaces all of that with one fleet file, one CLI and one stage graph that every target runs. It also hardens the fleet: signed releases, attested engine connections and stricter checks before anything changes on a host.
-
-The version jumps from 0.13 to 0.50 because this release completes the deployment half of the road to 1.0. It holds two milestones: automated fleet deployment (#484, #529) and structure and hardening (#661, #675).
-
-### Highlights
-
-* **One command from hosts to a serving fleet.** `narwhal deploy run` takes SSH hosts from discovery to a serving fleet with its router, Prometheus and Grafana, and prints the router's URL and the derived SLO when it is done.
-* **One fleet file for every target.** A `NarwhalFleet` file describes a fleet on SSH hosts, on a Kubernetes cluster or on one workstation. `narwhal deploy init` writes it from what it discovers on the hosts.
-* **A Kubernetes operator.** One Helm chart installs the `NarwhalFleet` CRD and a controller that runs the same stages from `kubectl apply`.
-* **`narwhal fleet`** drains, readmits, resets and inspects a running fleet on every target, and `narwhal fleet watch` shows its roles, load and latency live.
-* **A signed supply chain.** Every image and the chart are pinned by digest in a release manifest that cosign signs. `narwhal deploy` verifies it before it reaches a host.
-* **Attested engine connections.** The engine key travels only on a connection to the engine process the fleet attested.
+0.50.0 adds `narwhal deploy`, which takes SSH hosts, a Kubernetes cluster or one workstation from a fleet file to a serving fleet, and `narwhal fleet`, which operates it. They replace `tools/deployment/`, the `.env` deployment variables, the fleet control service and the `narwhal dev` lifecycle subcommands. Milestones #484 (#529) and #661 (#675).
 
 ### Deploying a fleet
 
-`narwhal deploy` runs a fleet through seven groups of stages: discover, install, validate engines, qualify the fabric, attest, profile and preflight, then serve and measure. Each stage records its inputs and evidence in the run directory.
+`narwhal deploy` runs seven groups of stages: discover, install, validate engines, qualify the fabric, attest, profile and preflight, and serve and measure.
 
 * **`init`** reads the hosts over SSH, read-only, and writes `narwhal-fleet.yaml` with the engines, ports, transfer backend and model, and `narwhal-fleet-secrets.yaml` (mode 0600) with the router token and, with `--engine-key`, the engine key. `--interface` serves the router, engines and sidecars on a chosen interface. `--router-pair` on three hosts or more adds a standby router, HAProxy and a witness on a host that needs no GPU.
-* **`plan`** reads each host once and names what a later stage would refuse, without changing anything: ports in use, UCX port ranges inside the host's local port range or shared between engines, the checkpoint directory, GPU passthrough, the first-token budget, a router clock too far from the witness's, wildcard or malformed addresses, another monitoring stack, and input forms that `discover` refuses.
-* **`run`** resumes an interrupted run at its stage and reruns only the stages whose inputs changed, so editing the fleet file and running again applies the change. A first `run` that names its hosts writes the fleet file as `init` does. A live view shows each stage group, its progress and the host step in flight.
+* **`plan`** reads each host once and names what a later stage would refuse, without changing the host: ports in use, UCX port ranges inside the host's local port range or shared between engines, the checkpoint directory, GPU passthrough, the first-token budget, a router clock too far from the witness's, wildcard or malformed addresses, another monitoring stack, and input forms that `discover` refuses.
+* **`run`** resumes an interrupted run at its stage and reruns only the stages whose inputs changed. Edit the fleet file and run again to apply a change. A first `run` that names its hosts writes the fleet file as `init` does. A live view shows each stage group, its progress and the host step in flight.
 * **`status`, `down` and `tunnel`** read the run's state on the hosts, stop what the run started, and forward the router, Prometheus and Grafana to the workstation. `narwhal-engine logs` prints a recorded container's output, redacted.
 * **Hosts need Docker and a GPU runtime, not Python.** Host steps run from the release's host image, and the `images` stage pulls the release's images by digest.
 * **Evidence.** Each stage writes its evidence under the run, and `--reuse-from` takes evidence from an earlier run where its inputs still hold.
@@ -90,11 +79,7 @@ The version jumps from 0.13 to 0.50 because this release completes the deploymen
 * The Kubernetes operator and its API are experimental. A new release redeploys from the `images` stage, with no rolling upgrade.
 * After a host reboot, engines stay down until `narwhal deploy run` runs again.
 * `plan` does not yet check free disk space or GPU memory.
-* The router pair, the witness and engine restarts under load are covered by tests and earlier live runs, and are next in line for live qualification (#677).
-
-### How it was tested
-
-Each change has a unit test that fails without it, and `make check` with Helm (4,948 tests) and CI pass on the merged code. Live runs deployed fleets from an empty directory on SSH hosts with one command, resumed interrupted runs, served traffic through the router with monitoring up, and ran the chart's end-to-end checks on a kind cluster. AIPerf compared the new router with the 0.13.0 router on the same engines, and a time-to-first-token regression it found is fixed in this release.
+* The router pair, the witness and engine restarts under load are not yet qualified live on this release (#677).
 
 ### Features
 
