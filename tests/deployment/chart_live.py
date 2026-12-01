@@ -1517,17 +1517,21 @@ def check_lifecycle(
 ) -> list[str]:
     """Uninstall the installed `release`, then install, upgrade, uninstall and install it again.
 
-    Every step runs with the namespace's admission policy present. `install` is the chart and
-    values arguments of each install. `upgrade` is those of the upgrade, which should change the
-    workloads' pod templates. After each install and upgrade, every workload of the release must
-    make its pods.
+    Every step runs with the namespace's admission policy present, and the second uninstall waits
+    for a foreground delete. `install` is the chart and values arguments of each install. `upgrade`
+    is those of the upgrade, which should change the workloads' pod templates. After each install
+    and upgrade, every workload of the release must make its pods.
     """
     policy = f"{namespace}-narwhal"
     steps = (
         ("uninstall", ["uninstall", release, "-n", namespace]),
         ("install", ["install", release, *install, "-n", namespace]),
         ("upgrade", ["upgrade", release, *upgrade, "-n", namespace]),
-        ("uninstall", ["uninstall", release, "-n", namespace]),
+        # The garbage collector removes the finalizer of each foreground delete as itself.
+        (
+            "uninstall in the foreground",
+            ["uninstall", release, "-n", namespace, "--cascade", "foreground", "--wait"],
+        ),
         ("install again", ["install", release, *install, "-n", namespace]),
     )
     for name, args in steps:
@@ -1537,7 +1541,7 @@ def check_lifecycle(
         result = subprocess.run([*helm, *args], capture_output=True, text=True, check=False)
         if result.returncode:
             return [f"helm {name} failed: {result.stderr.strip()}"]
-        if name == "uninstall":
+        if name.startswith("uninstall"):
             continue
         deadline = time.monotonic() + wait
         while (problem := _workloads_created(run, namespace, release)) and (

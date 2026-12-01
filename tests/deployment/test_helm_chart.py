@@ -971,6 +971,24 @@ class ChartTests(Rendering, unittest.TestCase):
         self.assertIn("size(variables.stateVolumes) > 0", guarded)
         self.assertIn("variables.oldComponent in variables.kinds", guarded)
 
+    def test_an_update_that_keeps_a_workloads_template_passes_the_state_claim_rules(self):
+        # The garbage collector removes a finalizer or an owner reference from the controller's
+        # Deployment and its ReplicaSets as itself. Their templates mount the state claim's root.
+        document = self.find("ValidatingAdmissionPolicy", POD_POLICY)
+        variables = {v["name"]: v["expression"] for v in document["spec"]["variables"]}
+        self.assertEqual(
+            variables["workloadKept"], "variables.templateKept && object.kind != 'Pod'"
+        )
+        self.assertIn("object.spec.template == oldObject.spec.template", variables["templateKept"])
+        rules = [
+            v["expression"]
+            for v in document["spec"]["validations"]
+            if "mount the state claim" in v.get("message", "")
+        ]
+        self.assertEqual(len(rules), 2)
+        for rule in rules:
+            self.assertEqual(rule.split()[:2], ["variables.workloadKept", "||"], rule)
+
     def test_only_the_controller_and_the_installer_change_an_image_of_a_guarded_pod(self):
         # An update may change the image of a pod's containers and init containers. On a pod the
         # ephemeral rule closes, only the controller and the chart's installer may change one.
