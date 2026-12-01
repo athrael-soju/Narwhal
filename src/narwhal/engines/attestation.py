@@ -250,6 +250,7 @@ async def fetch_spec_identity(
     timeout_s: float | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
     headers: dict[str, str] | None = None,
+    event_hooks: Mapping[str, list[Callable[[httpx.Request], Awaitable[None]]]] | None = None,
 ) -> EngineIdentity:
     # None takes the health timeout and engine key headers of the fleet. {} sends no headers.
     return await fetch_engine_identity(
@@ -259,6 +260,7 @@ async def fetch_spec_identity(
         headers=cfg.engine_headers() if headers is None else headers,
         reader=load_backend(cfg.backend).identity,
         attestation_url=spec.attestation_url,
+        event_hooks=event_hooks,
     )
 
 

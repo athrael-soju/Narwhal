@@ -30,15 +30,13 @@ from .connector import HandoffPhase, HandoffStepError, KvHandoff, PrefillResult
 from .dialect import EngineDialect
 from .handoff import HandoffLegs, prefill_leg
 from .stream import SseEvent, sse_batches, sse_error, sse_events, sse_token_bearing
-from .trust import EngineTrust, Trace, endpoint, on_connect
+from .trust import EngineTrust, ProcessRead, Trace, check_process, endpoint, on_connect
 from .wire import Dial, Vouch, WireClient, WireResponse, dial_tcp
 
 if TYPE_CHECKING:
     from ..config import FleetConfig
 
 T = TypeVar("T")
-# Reads the live process start of the engine at a base URL, with no credential.
-ProcessRead = Callable[[str], Awaitable[float]]
 
 
 class EngineError(RuntimeError):
@@ -302,26 +300,10 @@ class EngineClient:
         key = endpoint(url)
         found = self._checks.get(key)
         if found is None or found[0] < opened_at:
-            check = asyncio.ensure_future(self._identity(url, *gate))
+            check = asyncio.ensure_future(check_process(url, *gate))
             check.add_done_callback(lambda done: done.cancelled() or done.exception())
             found = self._checks[key] = (asyncio.get_running_loop().time(), check)
         await asyncio.shield(found[1])
-
-    @staticmethod
-    async def _identity(url: str, trust: EngineTrust, process_start: ProcessRead) -> None:
-        try:
-            live = await process_start(url)
-        except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
-            raise httpx.ConnectError(
-                f"{url}: engine identity unreadable, so the connection carries no credential: "
-                f"{type(exc).__name__}"
-            ) from exc
-        trusted = trust.start(url)
-        if trusted is None or live != trusted:
-            raise httpx.ConnectError(
-                f"{url}: engine process started at {live}, not the attested one, so the "
-                "connection carries no credential"
-            )
 
     def guard(self, url: str, headers: dict[str, str]) -> dict[str, Any]:
         """Return the extensions of an HTTP request to the engine at `url`, and adjust `headers`.
