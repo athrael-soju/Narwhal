@@ -17,7 +17,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from typing import ClassVar
+from typing import Any, ClassVar
 from unittest.mock import patch
 
 from narwhal.deployment import (
@@ -2141,6 +2141,75 @@ class LeaseTests(ControllerTest):
             ],
             "controller-b",
         )
+
+    def test_a_pass_that_waits_on_a_job_past_the_progress_bound_keeps_the_lease(self):
+        ttl = kubernetes_controller.LEASE_SECONDS
+        controller = self.leader("controller-a", ttl=ttl)
+        self.rig.hold = {"profile"}
+        started: list[float] = []
+
+        def wait() -> None:
+            # The renewal and fence threads, beside a pass that polls its Job.
+            controller.renew()
+            controller.fence()
+            if self.held("profile"):
+                started.append(started[0] if started else self.store.clock())
+                if self.store.clock() - started[0] > 2 * kubernetes_controller.PROGRESS_SECONDS:
+                    self.rig.hold = set()
+
+        self.rig.on_tick = wait
+        self.ready(controller)
+        self.rig.on_tick = None
+        self.assertEqual(self.exits, [])
+        self.assertEqual(self.record()["stages"]["profile"]["status"], "passed")
+
+    def test_a_pass_that_shows_no_progress_loses_the_lease_to_the_next_holder(self):
+        ttl = kubernetes_controller.LEASE_SECONDS
+        first = self.leader("controller-a", ttl=ttl)
+        self.rig.hold = {"profile"}
+        saved: dict[str, Any] = {}
+
+        def wedge() -> None:
+            # The pass hangs, as on a state volume that stopped answering, while the renewal
+            # and fence threads go on every RETRY_SECONDS.
+            if not self.held("profile") or saved:
+                return
+            saved["record"] = (self.directory() / "run.json").read_bytes()
+            saved["since"] = self.store.clock()
+            for _ in range(int(4 * kubernetes_controller.PROGRESS_SECONDS)):
+                self.store.clock.advance(kubernetes_controller.RETRY_SECONDS)
+                first.renew()
+                try:
+                    first.fence()
+                except Exited:
+                    saved["exited"] = self.store.clock()
+                    raise Crash from None
+
+        self.rig.on_tick = wedge
+        # The process ends at once. Here the pass unwinds, and its writes meet the fence.
+        with self.assertRaises((Crash, kubernetes_controller.LeaseLost)):
+            self.work(first)
+        self.rig.on_tick = None
+        silent = saved["exited"] - saved["since"]
+        self.assertGreater(silent, kubernetes_controller.PROGRESS_SECONDS)
+        self.assertLessEqual(
+            silent,
+            kubernetes_controller.PROGRESS_SECONDS
+            + kubernetes_controller.RENEW_DEADLINE_SECONDS
+            + 2 * kubernetes_controller.RETRY_SECONDS,
+        )
+        self.assertEqual(self.exits[0], ("controller-a", 1))
+        self.left_behind(saved["record"])
+        [name] = self.record()["stages"]["profile"]["jobs"]
+        second = self.controller("controller-b", ttl=ttl)
+        self.assertFalse(second.elect())
+        self.store.clock.advance(ttl)
+        self.assertTrue(second.elect())
+        self.rig.hold = set()
+        self.ready(second)
+        entry = self.record()["stages"]["profile"]
+        self.assertEqual((entry["status"], entry["attempt"], entry["jobs"]), ("passed", 1, [name]))
+        self.assertEqual(self.rig.kinds.count("profile"), 1)
 
     def test_a_restarted_controller_adopts_the_job_of_the_uid_its_record_names(self):
         # The uid survives the restart in the run record, so the new controller adopts the

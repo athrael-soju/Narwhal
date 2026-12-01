@@ -2096,6 +2096,25 @@ class ApiFailureTests(KubernetesTest):
         self.assertEqual(earlier["command"][-1], "true")
         self.assertNotEqual(made["command"][-1], "true")
 
+    def test_progress_is_each_wait_and_each_answer_and_no_unanswered_request(self):
+        deployment = self.deployment()
+        marks: list[str] = []
+        deployment.progress = lambda: marks.append("progress")
+        deployment.sleep = lambda seconds: marks.append("sleep")
+        cluster = deployment.cluster()
+        cluster.get(JOB, "absent")
+        self.assertEqual(marks, ["progress"])
+        self.rig.store.fail("get", JOB, code=403)
+        with self.assertRaises(kubernetes_target.ClusterError):
+            cluster.get(JOB, "absent")
+        self.assertEqual(marks, ["progress"] * 2)
+        self.rig.outage_until = self.rig.store.clock() + 3600
+        with self.assertRaises(kubernetes_target.ClusterError):
+            cluster.get(JOB, "absent")
+        self.assertEqual(marks, ["progress"] * 2)
+        deployment.pause(1.0)
+        self.assertEqual(marks, ["progress"] * 3 + ["sleep"])
+
 
 class FailFastTests(KubernetesTest):
     """A pod that can never run fails its stage at once, not at its time limit."""

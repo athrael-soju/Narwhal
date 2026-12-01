@@ -34,7 +34,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Protocol, cast
+from typing import Any, Protocol, TypeVar, cast
 from urllib.parse import urlsplit
 
 from narwhal import provenance
@@ -352,6 +352,8 @@ _wall: Callable[[], float] = time.time
 # A failed request to the cluster: the API's own errors, or a kubectl that failed.
 ClusterError = KubernetesError
 
+_T = TypeVar("_T")
+
 
 class GateFailed(remote.StepFailed):
     """A gate Job failed. Exit status 1 is its check's rejection, as on an SSH host."""
@@ -646,6 +648,52 @@ class ApiCluster:
 
     def log(self, pod: str, container: str) -> bytes:
         return self.client.log(pod, container=container, limit_bytes=LOG_BYTES)
+
+
+class Answered:
+    """A `Cluster` that calls `answered()` after each request the API server answers.
+
+    The fleet controller counts each answer as progress of the pass that sent the request.
+    """
+
+    def __init__(self, cluster: Cluster, answered: Callable[[], None]) -> None:
+        self.cluster = cluster
+        self.answered = answered
+        self.namespace = cluster.namespace
+
+    def _call(self, call: Callable[[], _T]) -> _T:
+        try:
+            found = call()
+        except KubernetesError as error:
+            # A refusal is an answer. An outage, or a write whose reply was lost, is none.
+            if error.code and not isinstance(error, Unavailable | OutcomeUnknown):
+                self.answered()
+            raise
+        self.answered()
+        return found
+
+    def get(self, kind: Kind, name: str) -> dict[str, Any] | None:
+        return self._call(lambda: self.cluster.get(kind, name))
+
+    def list(self, kind: Kind, labels: Mapping[str, str] | None = None) -> list[dict[str, Any]]:
+        return self._call(lambda: self.cluster.list(kind, labels))
+
+    def create(self, kind: Kind, obj: Mapping[str, Any]) -> dict[str, Any]:
+        return self._call(lambda: self.cluster.create(kind, obj))
+
+    def apply(self, kind: Kind, obj: Mapping[str, Any]) -> dict[str, Any]:
+        return self._call(lambda: self.cluster.apply(kind, obj))
+
+    def patch(
+        self, kind: Kind, name: str, operations: Sequence[Mapping[str, Any]]
+    ) -> dict[str, Any]:
+        return self._call(lambda: self.cluster.patch(kind, name, operations))
+
+    def delete(self, kind: Kind, name: str, *, uid: str | None = None) -> bool:
+        return self._call(lambda: self.cluster.delete(kind, name, uid=uid))
+
+    def log(self, pod: str, container: str) -> bytes:
+        return self._call(lambda: self.cluster.log(pod, container))
 
 
 def in_cluster(env: Mapping[str, str], logs: Path) -> Cluster:
@@ -2285,6 +2333,9 @@ class KubernetesDeployment:
         self._topology: dict[str, str] | None = None
         # The spec.timeouts limit of the stage attempt each thread runs, as `current`.
         self.limits = threading.local()
+        # Called at each wait of a stage and with each answer of the API server, as the fleet
+        # controller's sign that its pass makes progress.
+        self.progress: Callable[[], None] | None = None
 
     # The runner.
 
@@ -2416,7 +2467,8 @@ class KubernetesDeployment:
 
     def cluster(self, context: StageContext | None = None) -> Cluster:
         logs = context.directory / "logs" if context is not None else self.directory / "live"
-        return self._cluster(self.env, logs)
+        cluster = self._cluster(self.env, logs)
+        return cluster if self.progress is None else Answered(cluster, self.progress)
 
     @staticmethod
     def node_lost(cluster: Cluster, name: str) -> str:
@@ -2821,6 +2873,8 @@ class KubernetesDeployment:
     def pause(self, seconds: float) -> None:
         """Wait `seconds` between two reads of a wait, unless the stage attempt ran out of time."""
         self.check_limit()
+        if self.progress is not None:
+            self.progress()
         self.sleep(seconds)
 
     def check_limit(self) -> None:

@@ -8,6 +8,7 @@ annotation or the 60 s resync. A status write queues none.
 Only the holder of the controller Lease acts. Once its renew deadline passes, the process ends with
 `os._exit` and touches no Job, and every write goes through a transport that refuses it while the
 Lease is not valid. The next holder adopts the interrupted attempt's Jobs by their recorded names.
+The holder stops renewing once a pass shows no progress for `PROGRESS_SECONDS`.
 
 The controller writes only the fleet's `status`, by a JSON patch that names the fleet's uid. It
 generates the Secrets a fleet names none of, and the Grafana admin Secret that controller.json
@@ -125,6 +126,10 @@ RENEW_DEADLINE_SECONDS = 10
 RETRY_SECONDS = 2.0
 # The fence checks the renew deadline this often, apart from renewals that may block.
 FENCE_SECONDS = 0.5
+# How long a pass may run without a sign of progress before the holder stops renewing the Lease.
+# Each wait of a stage and each answer of the API server to the pass is one. The longest step
+# without one is an API request with its retries, under three minutes.
+PROGRESS_SECONDS = 600.0
 # Every fleet is reconciled again this often; pod identities have no maximum age.
 RESYNC_SECONDS = 60.0
 # A link observation holds this long before a pass probes it again.
@@ -1070,6 +1075,10 @@ class Controller:
         # One status write at a time: a pass's, an export's or a fleet request's. The informer's
         # handler takes it under the informer's lock, so no holder of it takes the informer's lock.
         self._status_lock = threading.RLock()
+        # When the running pass last showed progress, on `monotonic`, or None between passes,
+        # and whether the log said that it showed none.
+        self._progress_at: float | None = None
+        self._stuck_said = False
         # When the Grafana admin Secret the settings name is next made if it is missing, on
         # `monotonic`, and what the log last said of it.
         self._grafana_admin_due = -math.inf
@@ -1078,13 +1087,50 @@ class Controller:
     # Leadership.
 
     def elect(self) -> bool:
-        """Claim or renew the Lease once and return whether this controller may act now."""
+        """Claim or renew the Lease once and return whether this controller may act now.
+
+        A holder whose pass shows no progress renews nothing, as `renew` says.
+        """
         try:
+            if self.lease.owned and self.stuck():
+                return self.lease.valid()
             if not (self.lease.owned and self.lease.renew()):
                 self.lease.claim()
         except kubernetes_lease.LeaseError as exc:
             log.warning("controller Lease: %s", exc)
         return self.lease.valid()
+
+    def renew(self) -> None:
+        """Renew the Lease once, unless the running pass shows no progress.
+
+        Without progress for `PROGRESS_SECONDS`, the Lease lapses at its renew deadline. The fence
+        then ends the process, and the next holder adopts the pass's Jobs.
+        """
+        if self.stuck():
+            return
+        try:
+            self.lease.renew()
+        except kubernetes_lease.LeaseError as exc:
+            log.warning("controller Lease renewal: %s", exc)
+
+    def progress(self) -> None:
+        """Note that the running pass made progress: a wait of a stage, or an API answer."""
+        if self._progress_at is not None:
+            self._progress_at = self._monotonic()
+
+    def stuck(self) -> bool:
+        """Return whether a pass runs and has shown no progress for `PROGRESS_SECONDS`."""
+        since = self._progress_at
+        if since is None or self._monotonic() - since <= PROGRESS_SECONDS:
+            return False
+        if not self._stuck_said:
+            self._stuck_said = True
+            log.error(
+                "the pass has shown no progress for %.0fs; the controller stops renewing its "
+                "Lease and ends once the Lease lapses, and the next holder adopts its Jobs",
+                self._monotonic() - since,
+            )
+        return True
 
     def fence(self) -> None:
         """End the process once the Lease is no longer valid.
@@ -1766,21 +1812,26 @@ class Controller:
             ):
                 self._ready.setdefault(uid, generation)
         self._notes = _PassNotes(self._clock())
-        self._read_nodes(fleet)
+        self._progress_at = self._monotonic()
+        self._stuck_said = False
         try:
-            outcome = self._reconcile(fleet)
-        except Exception as exc:
-            outcome = _Outcome(retrying=f"{type(exc).__name__}: {exc}")
-            if self._changed(uid, outcome):
-                log.exception("reconcile of %s failed; trying again", object_key)
-            self.queue.add_rate_limited(object_key)
-        else:
-            if outcome.retrying:
+            self._read_nodes(fleet)
+            try:
+                outcome = self._reconcile(fleet)
+            except Exception as exc:
+                outcome = _Outcome(retrying=f"{type(exc).__name__}: {exc}")
+                if self._changed(uid, outcome):
+                    log.exception("reconcile of %s failed; trying again", object_key)
                 self.queue.add_rate_limited(object_key)
             else:
-                self.queue.forget(object_key)
-        self._publish(fleet, outcome)
-        self._log_pass(fleet, outcome)
+                if outcome.retrying:
+                    self.queue.add_rate_limited(object_key)
+                else:
+                    self.queue.forget(object_key)
+            self._publish(fleet, outcome)
+            self._log_pass(fleet, outcome)
+        finally:
+            self._progress_at = None
 
     def _lines(self, outcome: _Outcome) -> tuple[str, ...]:
         return (_outcome_line(outcome)[1], *self._notes.notes)
@@ -2072,6 +2123,7 @@ class Controller:
         _private_dirs(directory)
         env = {kubernetes_target.NAMESPACE: self.namespace, kubernetes_target.FLEET_UID: uid}
         deployment = self._deployment(directory, env)
+        deployment.progress = self.progress
         with run_record.locked(directory):
             deleted = deployment.stop(deployment.cluster())
             # The next pass applies and starts them again, and no status reads them as running.
@@ -2086,9 +2138,11 @@ class Controller:
         digests = {name: value.digest for name, value in inputs.items()}
         current = _Pass(kubernetes_api.key(fleet), uid, generation, digests)
         deployment = self._deployment(directory, env)
+        deployment.progress = self.progress
         deployment.key_check = self._key_check_due(directory, fleet)
 
         def announce(line: str) -> None:
+            self.progress()
             if not self._notes.ran:
                 self._notes.ran = True
                 log.info("pass of generation %d started", generation)
@@ -2409,10 +2463,7 @@ class Controller:
 
     def _renew(self, stop: threading.Event) -> None:
         while not stop.wait(RETRY_SECONDS):
-            try:
-                self.lease.renew()
-            except kubernetes_lease.LeaseError as exc:
-                log.warning("controller Lease renewal: %s", exc)
+            self.renew()
 
     def _export_work(self, stop: threading.Event) -> None:
         while not stop.is_set():
