@@ -1303,6 +1303,19 @@ class DeployTests(unittest.TestCase):
         self.assertEqual(sum(self.fleet.calls.values()), 0)
         self.assertFalse(self.run.exists())
 
+    def test_plan_and_run_refuse_a_missing_reuse_from_before_any_host(self):
+        missing = self.root / "no-such-run"
+        with patch.object(listen_ports, "inspect_host", side_effect=AssertionError("host")):
+            for action in ("plan", "run"):
+                with self.subTest(action=action):
+                    code, result = self.deploy(action, "--reuse-from", str(missing))
+                    self.assertEqual((code, result["status"]), (2, "invalid_input"), result)
+                    self.assertIn(
+                        f"{missing} is not a run directory to reuse",
+                        result["errors"][0]["message"],
+                    )
+        self.assertFalse(self.run.exists())
+
     def test_plan_names_the_field_of_each_input_the_stages_refuse(self):
         os.environ["NARWHAL_TTFT_S"] = "0"
         code, result = self.deploy("plan")
@@ -1586,6 +1599,30 @@ class DeployTests(unittest.TestCase):
                 "configure the NVIDIA Container Toolkit"
             ),
             message,
+        )
+
+    def test_plan_names_each_host_it_cannot_reach_with_one_exit_code(self):
+        def unreachable(ssh: Any, host: Any, *args: Any) -> Any:
+            log = self.root / f"{host.id}.log"
+            raise hosts.RemoteError(host.id, "access", listen_ports.OPERATION, log, ": exit 255")
+
+        names = [host.id for host in discovery.derive_hosts(self.fleet.env)]
+        self.assertGreater(len(names), 1)
+        with patch.object(listen_ports, "inspect_host", unreachable):
+            code, result = self.deploy("plan")
+            with (
+                contextlib.redirect_stdout(io.StringIO()),
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
+                text_code = fleet_files.main(["deploy", "plan", "--run", str(self.run)])
+        self.assertEqual((code, text_code, result["status"]), (1, 1, "failed_gate"), result)
+        self.assertEqual(
+            [error["message"] for error in result["errors"]],
+            [
+                f"{name}: blocked at {listen_ports.OPERATION}: exit 255; inspect "
+                f"{self.root / name}.log"
+                for name in names
+            ],
         )
 
     def test_plan_names_what_discover_would_refuse(self):

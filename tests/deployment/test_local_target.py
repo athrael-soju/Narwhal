@@ -295,6 +295,14 @@ class InitTests(LocalFleet):
         self.assertEqual(code, 2)
         self.assertIn("--template applies to --target local only", result["errors"][0]["message"])
 
+    def test_an_input_refusal_names_the_subcommand_on_stderr(self):
+        _, result = run_cli(
+            "deploy", "init", "--target", "local", "--run", str(self.run_dir), "--jump", "j"
+        )
+        self.assertIn("narwhal: deploy init: --jump does not apply", result["stderr"])
+        _, result = run_cli("deploy", "init", "--target", "ssh", "--template", INSTALLED)
+        self.assertIn("narwhal: deploy init: --template applies to", result["stderr"])
+
 
 class LocalRunTests(LocalFleet):
     def test_plan_run_status_and_down_run_the_fleet_on_the_dev_stages(self):
@@ -443,7 +451,7 @@ class LocalRunTests(LocalFleet):
                 code, result = run_cli(
                     "deploy", "down", "--target", "local", "--run", str(config), "--delete"
                 )
-                self.assertEqual(code, 4, result)
+                self.assertEqual((code, result["status"]), (2, "invalid_input"), result)
                 message = result["errors"][0]["message"]
                 self.assertIn(f"it sets {field}, which the local target does not use", message)
                 self.assertIn("was not deleted", message)
@@ -457,7 +465,7 @@ class LocalRunTests(LocalFleet):
         (self.run_dir / "fleet-secrets.yaml").write_text("routerToken: secret\n")
         (self.run_dir / "notes").mkdir()
         code, result = self.deploy("down", "--delete")
-        self.assertEqual(code, 4, result)
+        self.assertEqual((code, result["status"]), (2, "invalid_input"), result)
         self.assertIn(
             "holds fleet-secrets.yaml, notes, "
             "which narwhal deploy init --target local did not write",
@@ -480,7 +488,7 @@ class LocalRunTests(LocalFleet):
         self.write()
         (self.run_dir / "lifecycle.lock").mkdir()
         code, result = self.deploy("down", "--delete")
-        self.assertEqual(code, 4, result)
+        self.assertEqual((code, result["status"]), (2, "invalid_input"), result)
         self.assertIn("holds lifecycle.lock, which", result["errors"][0]["message"])
         self.assertTrue((self.run_dir / "lifecycle.lock").is_dir())
 

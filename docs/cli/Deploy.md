@@ -109,7 +109,7 @@ When the budget cannot fit, `plan` exits with code `1` and status `failed_gate`.
 
 ### What plan checks on each host
 
-`plan` reads each host once over SSH, changes nothing there, and starts no GPU work.
+`plan` reads each host once over SSH, changes nothing there, and starts no GPU work. A host that it cannot reach, or that does not answer within the time limit, fails the check, and `plan` goes on to the next host.
 
 | Check | The stage that would fail |
 | --- | --- |
@@ -457,7 +457,7 @@ It then runs the `fabric-budget` and `fabric-edge` stages of the [stage graph](.
 | `fabric.json` | The input digests, budgets and every sample's verdicts |
 | `logs/<host-id>.log` | The scripts that ran on each host and their output |
 
-Text mode prints one line per stage instance and sample, such as `fabric-edge node-1-to-node-2 engine-1-to-engine-2: measured 96.950 Gbit/s; engine-1 needs 0.016; passed`. A stopped stage writes `narwhal: deploy fabric: <instance>: <cause>`,. With `--format json`, the result's `data` holds `out` and the contents of `fabric.json`.
+Text mode prints one line per stage instance and sample, such as `fabric-edge node-1-to-node-2 engine-1-to-engine-2: measured 96.950 Gbit/s; engine-1 needs 0.016; passed`. A stopped stage writes `narwhal: deploy fabric: <instance>: <cause>`. With `--format json`, the result's `data` holds `out` and the contents of `fabric.json`.
 
 ## Output and exit codes
 
@@ -493,8 +493,8 @@ Each option applies to these subcommands:
 - `--fleet`: every subcommand except `init` and `cache-groups`. It is optional for `status` and `down` with `--target kubernetes`.
 - `--config`: every subcommand except `init`, `plan`, `run`, `status` and `down`.
 - `--target`: `init`, `plan`, `run`, `status` and `down`.
-- `--model`: `init` and `plan`.
-- `--engine-key`, `--backend`, `--transport`, `--known-hosts`, `--jump`, `--name`, `--router-pair`, `--model-token-env` and `--interface`: `init`.
+- `--model`: `init`, `plan` and [a first `run`](#a-first-run).
+- `--engine-key`, `--backend`, `--transport`, `--known-hosts`, `--jump`, `--name`, `--router-pair`, `--model-token-env`, `--gpus-per-engine` and `--interface`: `init` and a first `run`.
 - `--release` and `--release-manifest`: `init`, `plan` and `run`.
 - `--skip-signature-check`: `init`, `plan` and `run` on SSH hosts, with `--release-manifest`.
 - `--namespace`: `status` and `down` with `--target kubernetes`.
@@ -502,7 +502,7 @@ Each option applies to these subcommands:
 - `--delete`: `down` with `--target kubernetes` or `local`.
 - `--template`, `--engine-count`, `--port-base` and `--accelerator`: `init --target local`.
 - `--alongside`: `run --target local`.
-- `--hosts`: every subcommand except `plan`, `run`, `status`, `down`, `discover` and `cache-groups`.
+- `--hosts`: `init`, a first `run`, `access`, `transfer-measure`, `fabric`, `shell` and `tunnel`.
 - `--out`: `init`, `discover`, `transfer-measure`, `cache-groups` and `fabric`.
 - `--run`: `plan`, `run`, `status`, `down`, `init --target local`, `transfer-measure`, `cache-groups`, `fabric`, `shell` and `tunnel`.
 - `--until`, `--trial` and `--reuse-from`: `plan` and `run`.
@@ -536,7 +536,7 @@ Each option applies to these subcommands:
 | `--run` | `.narwhal/runs/` and the fleet's `spec.ssh.monitoring.fleetName` on SSH hosts, or its `metadata.namespace` on Kubernetes. For `shell` and `tunnel`, only where that directory holds a run record. Required for `cache-groups`. `runs/dev` with `--target local` | For `plan`, `run`, `status` and `down`, the run directory that holds the run record. `run` creates it at mode 0700. `run`, `status` and `down` refuse a directory that another user owns or may enter. For the other subcommands, a run directory whose `roles` stage passed. With `--target local`, `init` also takes it: the run directory that `init` writes `fleet.yaml` and the downloads into. | |
 | `--target` | `ssh` | For `init`, `ssh` means the hosts it inspects, and `local` means this workstation. For `plan`, `run`, `status` and `down`, it selects where the fleet runs. A run directory keeps the target it started with. | `ssh`, `kubernetes` or `local`. `init` takes `ssh` or `local` |
 | `--timeout` | `86400` for `run`, `900` for `down` | Seconds `run` follows the fleet until it is ready or stalled, or `down` waits for it to stop. The controller keeps working once it passes. | A positive number |
-| `--delete` | Off | `down` deletes the `NarwhalFleet` once it has stopped, or with `--target local` the run directory with its downloads and logs. With `--target local`, `down` refuses two kinds of directory. One is a directory whose `fleet.yaml` sets no `spec.local` or names another target's fields. The other is a directory that no run has prepared. It holds more than the `fleet.yaml` and `assets` that `init` wrote and the `lifecycle.lock` that a failed first run leaves. It then deletes nothing and names what it found. | |
+| `--delete` | Off | `down` deletes the `NarwhalFleet` once it has stopped, or with `--target local` the run directory with its downloads and logs. With `--target local`, `down` refuses two kinds of directory. One is a directory whose `fleet.yaml` sets no `spec.local` or names another target's fields. The other is a directory that no run has prepared. It holds more than the `fleet.yaml` and `assets` that `init` wrote and the `lifecycle.lock` that a failed first run leaves. It then deletes nothing, names what it found and exits with code `2`. | |
 | `--until` | `monitoring`, `trial` with `--trial`, or `router-start` with `--target kubernetes` | The last stage `plan` decides or `run` runs. | A stage of the [stage table](../Deploy.md#rerunning-after-a-change) up to `trial`, which needs `--trial` |
 | `--trial` | None | A `narwhal.capacity-trial` file with the [capacity trial](../deploy/07-Serve-and-Measure.md#running-the-initial-capacity-trial)'s workload, rates and thresholds. Its SHA-256 is the run's `trial` input. | A readable file, on the `ssh` target |
 | `--concurrency` | `8` | On SSH hosts, how many instances of a concurrent stage run at once, such as one per engine. The same number applies to their live checks. `1` runs every stage instance in turn. For `down`, it is how many processes of one kind stop at once, such as the engines. Whatever the value, at most 8 SSH connections log in at once, as [Host keys and time limits](#host-keys-and-time-limits) describes. The local and Kubernetes targets run one instance at a time and refuse it with exit code `2`. | A whole number of at least 1 |

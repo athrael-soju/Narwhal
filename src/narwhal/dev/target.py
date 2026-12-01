@@ -563,15 +563,19 @@ def _not_local(path: Path, *, strict: bool) -> list[str]:
     return check(document) if strict else []
 
 
+class NotDeletable(ValueError):
+    """`down --delete` refuses a directory that is no local run directory."""
+
+
 def _deletable(root: Path, prepared: bool) -> None:
     """Refuse to delete a directory that is no local run directory, naming what it holds."""
     fleet = root / FLEET_FILE
     if fleet.is_symlink() or (fleet.exists() and not fleet.is_file()):
-        raise ValueError(f"{fleet} is not a regular file; {root} was not deleted")
+        raise NotDeletable(f"{fleet} is not a regular file; {root} was not deleted")
     if fleet.is_file():
         problems = _not_local(fleet, strict=not prepared)
         if problems:
-            raise ValueError(
+            raise NotDeletable(
                 f"{fleet} is no local fleet ({'; '.join(problems)}), so {root} is not a local "
                 f"run directory and was not deleted"
             )
@@ -585,7 +589,7 @@ def _deletable(root: Path, prepared: bool) -> None:
     if lock.is_symlink() or (lock.exists() and not lock.is_file()):
         foreign.append(LOCK_FILE)
     if foreign:
-        raise ValueError(
+        raise NotDeletable(
             f"{root} holds {', '.join(foreign)}, which narwhal deploy init --target local did "
             f"not write; {root} was not deleted"
         )

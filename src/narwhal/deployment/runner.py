@@ -204,6 +204,15 @@ class Interrupted(Exception):
     """
 
 
+def check_source(directory: Path, run: Path) -> None:
+    """Refuse an earlier run directory to reuse that is `run` itself or no run directory."""
+    if directory.resolve() == run.resolve():
+        raise ValueError(f"{directory} is the run directory itself, not an earlier run")
+    if not directory.is_dir():
+        raise ValueError(f"{directory} is not a run directory to reuse")
+    check_directory(directory)
+
+
 def check_directory(directory: Path) -> None:
     """Refuse a run directory that another user owns or may write, or a record that is no file."""
     info = directory.lstat()
@@ -570,11 +579,7 @@ class Runner:
         """Return the earlier run `reuse_from` names, checked as `status` checks a run directory."""
         if directory is None:
             return None
-        if directory.resolve() == self.directory.resolve():
-            raise ValueError(f"{directory} is the run directory itself, not an earlier run")
-        if not directory.is_dir():
-            raise ValueError(f"{directory} is not a run directory to reuse")
-        check_directory(directory)
+        check_source(directory, self.directory)
         return reuse.Source(directory, self.target)
 
     def inspect(
