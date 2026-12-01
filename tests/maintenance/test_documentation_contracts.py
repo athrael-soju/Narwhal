@@ -85,6 +85,15 @@ class DocumentationContractTests(unittest.TestCase):
                 checked += 1
         self.assertGreaterEqual(checked, 85)
 
+    def test_the_install_page_counts_every_installed_command(self):
+        scripts = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["scripts"]
+        words = {6: "six", 7: "seven", 8: "eight", 9: "nine"}
+        page = (ROOT / "docs/Install-from-PyPI.md").read_text()
+        number = "|".join(words.values())
+        counts = re.findall(rf"\b({number}) (?:installed )?commands\b", page)
+        self.assertGreaterEqual(len(counts), 2, counts)
+        self.assertEqual(set(counts), {words[len(scripts)]})
+
     def test_cli_tables_name_registered_options_and_literal_defaults(self):
         project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
         sections = {}

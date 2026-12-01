@@ -98,15 +98,33 @@ jobs:
           make docs-build VENV_PYTHON=python
           make unit VENV_PYTHON=python
 
+  # Builds both Dockerfile targets that the release pushes, without pushing them, so a release never
+  # meets a Dockerfile that does not build.
+  image:
+    if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.body, '- [x] Run CI') && (github.event.action != 'edited' || (github.event.changes.body != null && !contains(github.event.changes.body.from, '- [x] Run CI'))))) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the narwhal and narwhal-host images
+        run: |
+          set -euo pipefail
+          for target in narwhal host; do
+            docker build --target "$target" --tag "narwhal-ci-$target" .
+          done
+
   gates:
     if: ${{ always() && (github.event_name != 'pull_request' || (contains(github.event.pull_request.body, '- [x] Run CI') && (github.event.action != 'edited' || (github.event.changes.body != null && !contains(github.event.changes.body.from, '- [x] Run CI'))))) }}
-    needs: [checks, unit, package]
+    needs: [checks, unit, package, image]
     runs-on: ubuntu-latest
     timeout-minutes: 1
     steps:
-      - name: Require source, version-matrix and package checks
+      - name: Require source, version-matrix, package and image checks
         env:
           CHECKS_RESULT: ${{ needs.checks.result }}
           UNIT_RESULT: ${{ needs.unit.result }}
           PACKAGE_RESULT: ${{ needs.package.result }}
-        run: test "$CHECKS_RESULT" = success && test "$UNIT_RESULT" = success && test "$PACKAGE_RESULT" = success
+          IMAGE_RESULT: ${{ needs.image.result }}
+        run: test "$CHECKS_RESULT" = success && test "$UNIT_RESULT" = success && test "$PACKAGE_RESULT" = success && test "$IMAGE_RESULT" = success

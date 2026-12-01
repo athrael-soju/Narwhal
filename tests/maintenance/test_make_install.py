@@ -1,4 +1,4 @@
-"""`make sync` and `make docs-setup` install into a venv with or without its own pip."""
+"""Make targets install into the project venv, with or without its pip, and run in it."""
 
 import os
 import shutil
@@ -69,4 +69,32 @@ class VenvInstallTests(unittest.TestCase):
                 "python -m pip --version",
                 "python -m pip install -e .[docs] -c constraints-dev.txt",
             ],
+        )
+
+
+@unittest.skipUnless(shutil.which("make"), "needs make")
+class ReleaseDryRunTargetTests(unittest.TestCase):
+    def test_the_dry_run_runs_in_the_project_interpreter(self):
+        # release_dry_run.py loads every backend to write the manifest, so it needs the package and
+        # its dependencies, which only the project interpreter holds.
+        result = subprocess.run(
+            [
+                "make",
+                "--dry-run",
+                "--no-print-directory",
+                "-C",
+                str(ROOT),
+                "release-dry-run",
+                "PYTHON=/opt/system/python3",
+                "VENV_PYTHON=/opt/project/python",
+                "RELEASE_TOOLS=/opt/tools",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(
+            "/opt/project/python tools/maintenance/release_dry_run.py --tools /opt/tools",
+            result.stdout.splitlines(),
         )

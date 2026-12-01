@@ -24,7 +24,7 @@ Expected `narwhal-serve --version` output:
 narwhal-inference <version>
 ```
 
-- `narwhal --help` lists the six installed commands.
+- `narwhal --help` lists the seven installed commands.
 - Each command accepts `--version` before its operational arguments.
 - Each `--version` invocation exits with status 0.
 
