@@ -239,6 +239,50 @@ class DerivationTests(unittest.TestCase):
         for name in ("TRANSFER_DEVICES", "FABRIC_INTERFACE", "RDMA_GID_INDEX", "RDMA_ROCE_MODE"):
             self.assertNotIn(f"NARWHAL_NODE_1_{name}", found)
 
+    def two_hca_machines(self) -> list[Machine]:
+        """Two hosts with mlx5_0 on fabric0, which discovery chooses, and mlx5_1 on fabric1."""
+        machines = []
+        for index, address in enumerate(("10.0.0.1", "10.0.0.2")):
+            hcas = [hca_port(), hca_port("fabric1", device="mlx5_1", gid=5)]
+            observed = {**network(address, hcas), "gpus": [{"id": "0", "name": "G"}]}
+            machines.append(topology.host_machine(f"node-{index + 1}", observed, True))
+        return machines
+
+    def test_the_fabric_interface_the_fleet_names_chooses_its_hca_port(self):
+        machines = self.two_hca_machines()
+        env = {"NARWHAL_NODE_1_FABRIC_INTERFACE": "fabric1"}
+        found = topology.derive(env, machines, topology.assign(machines, [0, 1]))
+        values = found.values
+        self.assertEqual(values["NARWHAL_NODE_1_TRANSFER_NET_DEVICES"], "mlx5_1:1")
+        self.assertEqual(values["NARWHAL_NODE_1_TRANSFER_DEVICES"], '["/dev/infiniband/uverbs1"]')
+        self.assertEqual(values["NARWHAL_NODE_1_RDMA_GID_INDEX"], "5")
+        self.assertIn(
+            "fabric1, the interface the fleet names",
+            found.sources["NARWHAL_NODE_1_TRANSFER_NET_DEVICES"],
+        )
+        # Engine 2 keeps the HCA discovery chose.
+        self.assertEqual(values["NARWHAL_NODE_2_TRANSFER_NET_DEVICES"], "mlx5_0:1")
+        self.assertEqual(values["NARWHAL_NODE_2_RDMA_GID_INDEX"], "3")
+
+    def test_a_gid_index_and_roce_mode_the_fleet_sets_keep_the_derived_ones_beside(self):
+        machines = self.machines()
+        env = {"NARWHAL_NODE_1_RDMA_GID_INDEX": "7", "NARWHAL_RDMA_ROCE_MODE": "v1"}
+        found = topology.derive(env, machines, topology.assign(machines, [0, 1]))
+        self.assertNotIn("NARWHAL_NODE_1_RDMA_GID_INDEX", found.values)
+        written = found.written()
+        self.assertEqual(written["NARWHAL_NODE_1_RDMA_GID_INDEX"], "3")
+        self.assertEqual(written["NARWHAL_NODE_1_RDMA_ROCE_MODE"], "v2")
+        self.assertEqual(found.product(), topology.product(found.record()))
+        self.assertNotIn("NARWHAL_NODE_1_RDMA_GID_INDEX", found.product()["derived"])
+        # The fleet's values hold while it sets them, and the derived ones once it does not.
+        kept = topology.overlay(env, written)
+        self.assertEqual(kept["NARWHAL_NODE_1_RDMA_GID_INDEX"], "7")
+        self.assertEqual(kept["NARWHAL_RDMA_ROCE_MODE"], "v1")
+        self.assertNotIn("NARWHAL_NODE_1_RDMA_ROCE_MODE", kept)
+        removed = topology.overlay({}, written)
+        rdma = fabric.rdma_input(removed, "engine-1", "mlx5_0:1")
+        self.assertEqual((rdma.gid_index, rdma.mode), (3, "v2"))
+
     def test_the_product_digest_ignores_the_sources(self):
         def product(state: str) -> tuple[dict, dict]:
             hcas = [hca_port(), {**hca_port(device="mlx5_2"), "state": state, "port": 2}]

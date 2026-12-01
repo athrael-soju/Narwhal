@@ -779,7 +779,7 @@ def discover(env: Mapping[str, str], out: Path, shell: Callable[[SSH], Any] | No
     ):
         path.parent.mkdir(parents=True, exist_ok=True)
         write_private(path, (json.dumps(document, indent=2) + "\n").encode())
-    write_environment(derived_path, derived)
+    write_environment(derived_path, {**found.written(), **derived})
     manifest = {
         "files": {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in [*outputs, trust]},
         "roles": list(launches["engines"]),
