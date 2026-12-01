@@ -11,6 +11,7 @@ import shutil
 import tempfile
 import threading
 import time
+import urllib.error
 from collections.abc import Callable, Mapping
 from dataclasses import asdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -31,6 +32,7 @@ from ...engines.pod_identity import (
     ENGINE_CONTAINER,
     START_TOLERANCE_S,
     EngineNotRunning,
+    PodIdentityError,
     container_status,
     read_pod,
     service_account_namespace,
@@ -296,6 +298,18 @@ def await_launch(run: Path, pod_evidence: Path) -> Path:
     return launch
 
 
+def unreachable(error: PodIdentityError) -> bool:
+    """Return whether reading the pod failed on the way to the API server or in it.
+
+    Such a failure passes by itself, as during a control plane upgrade. A refusal, such as an
+    HTTP 403, and a pod that does not bind do not.
+    """
+    cause = error.__cause__
+    if isinstance(cause, urllib.error.HTTPError):
+        return cause.code == 429 or cause.code >= 500
+    return isinstance(cause, (urllib.error.URLError, TimeoutError, ConnectionError))
+
+
 def await_pod_engine(run: Path, plan: dict) -> PodEngine:
     """Wait until the engine container runs and answers /health, and return it."""
     wait = _Waiting()
@@ -304,6 +318,11 @@ def await_pod_engine(run: Path, plan: dict) -> PodEngine:
             engine = live_pod(checked_pod(run))
         except EngineNotRunning as error:
             wait(f"waiting for the engine: {error}")
+            continue
+        except PodIdentityError as error:
+            if not unreachable(error):
+                raise
+            wait(f"waiting to read the engine's pod: {error}")
             continue
         if engine_ready(run, plan):
             return engine
