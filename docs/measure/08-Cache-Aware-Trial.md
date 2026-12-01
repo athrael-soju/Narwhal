@@ -17,8 +17,6 @@ Record these in the private execution record before the first measured run:
 - the workload shape, family count, and profile lengths
 - the rate pilot rule, the seeds, and the run order
 
-The arms differ only in `runtime.kv_events`.
-
 Each run's score is its `qualified_rps_including_drain` and `attainment`. Refusals and failures count as misses.
 
 ## Choosing the workload shape
@@ -83,8 +81,6 @@ Cold control:
   --input-tokens <input-tokens> --output-tokens <output-tokens> \
   --prefix-tokens <prefix-tokens> --families 0 --seed <seed>
 ```
-
-Replace each `<...>` value with the recorded choice.
 
 Give the second pass's repeated-prefix workload, `repeated-2`, a distinct `--seed`.
 

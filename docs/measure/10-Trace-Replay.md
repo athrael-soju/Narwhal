@@ -14,8 +14,6 @@ description: Convert public LLM inference traces to replay files and find the hi
 | `burstgpt` | BurstGPT, `BurstGPT_*.csv`                                                            | `Timestamp`, `Request tokens`, `Response tokens`         |
 | `mooncake` | Mooncake traces, such as `conversation_trace.jsonl`                                   | `timestamp`, `input_length`, `output_length`, `hash_ids` |
 
-Keep source and converted traces under `runs/traces/`.
-
 The converter skips requests with no input tokens, requests with no output tokens, and requests over `--max-total-tokens`. BurstGPT records a failed request with zero response tokens.
 
 ## Converting a trace

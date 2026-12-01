@@ -38,7 +38,7 @@ export NARWHAL_ROUTER_URL=http://router-a:8000,http://router-b:8000
 export NARWHAL_TARGETS_URL=http://<load-balancer>:8080
 ```
 
-Replace `<load-balancer>` with the address of the load balancer in front of the pair. Without `NARWHAL_TARGETS_URL`, or with one of the router origins in it, `make observe` stops with an error for a pair. When the load balancer stops answering, Prometheus keeps the engine targets it read last.
+Without `NARWHAL_TARGETS_URL`, or with one of the router origins in it, `make observe` stops with an error for a pair. When the load balancer stops answering, Prometheus keeps the engine targets it read last.
 
 When one router of the pair is down, `make observe` starts once the other router answers and is ready, and prints `warning: Prometheus router target <origin> reports down: <error>` for the down router.
 
@@ -77,7 +77,7 @@ To pass options, run the start command directly:
 | `--sidecar-url URL` | `NARWHAL_SIDECAR_URLS`, comma-separated | Attestation sidecar origin Prometheus scrapes for its restart counts and the `NarwhalHostDown` alert. Repeat it for each engine |
 | `--witness-url URL` | `NARWHAL_WITNESS_URL` | The [`narwhal-witness`](../telemetry/03-Metrics-and-Control.md#reading-the-lease-witness) origin Prometheus scrapes, for a router pair that elects its primary through one |
 | `--fleet-name NAME` | `NARWHAL_FLEET_NAME`, else `default` | The `fleet` label of every series, and the stack's Compose project. Give each fleet its own name when one Prometheus holds several, or when two stacks share a host |
-| `--alertmanager-url URL` | `NARWHAL_ALERTMANAGER_URL` | Alertmanager that Prometheus sends alerts to, `http(s)://HOST:PORT` with an optional path. Without one, alerts show only on the Prometheus alerts page at `/alerts` |
+| `--alertmanager-url URL` | `NARWHAL_ALERTMANAGER_URL` | Alertmanager that Prometheus sends alerts to, `http(s)://HOST:PORT` with an optional path |
 | `--ready-timeout SECONDS` | `60` | Seconds each readiness wait allows |
 
 The stack runs as the Compose project `narwhal-observability-<fleet name>`. Its containers are `narwhal-observability-<fleet name>-prometheus-1`, `-grafana-1` and `-renderer-1`. Its volumes are `narwhal-observability-<fleet name>_prom-data` and `_grafana-data`. Compose does not accept a `.` in the name, so a `.` in the fleet name becomes `-`. The first 8 hex digits of the name's SHA-256 follow it. Stacks of different fleets on one host keep their own containers and volumes.
@@ -154,7 +154,3 @@ The staged files and the renderer token have these modes:
 Compose bind-mounts the `prometheus`, `grafana-provisioning`, `grafana-dashboards` and `grafana-secrets` subdirectories read-only.
 
 `make observe` writes the Grafana-to-renderer token to `runs/observability/renderer-token` on its first run and reuses that file on later runs.
-
-Each `make observe` run regenerates the staged files and resets their permissions.
-
-[Access dashboards and isolate listeners](02-Access.md)

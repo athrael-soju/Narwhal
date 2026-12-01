@@ -4,7 +4,7 @@ description: Run a synthetic load trial at 0.5 and 1 request/s against a frozen 
 
 # Synthetic load trial
 
-`narwhal deploy run --trial` runs this trial as its [`trial` stage](../deploy/07-Serve-and-Measure.md#running-the-initial-capacity-trial), with the rates and thresholds of a trial file. This page describes the load client and how to run it by hand.
+`narwhal deploy run --trial` runs this trial as its [`trial` stage](../deploy/07-Serve-and-Measure.md#running-the-initial-capacity-trial), with the rates and thresholds of a trial file.
 
 ## Running the synthetic deployment trial
 
@@ -86,11 +86,7 @@ When `--base` is the load balancer, or a router that may lose the lease during t
 
 An offer over either limit becomes a terminal `client_schedule_miss` record with `client_schedule_valid: false` in the summary.
 
-Check client CPU and scheduling lag before raising either limit.
-
 ## Measuring 0.5 request/s
-
-Run the first rate:
 
 ```bash
 .venv/bin/python -m narwhal.deployment.load_trial run \
@@ -130,8 +126,6 @@ The drain is complete when `/narwhal/state` reports zero for:
 - resident prefill and decode work on every engine
 
 A drain wait longer than `--timeout` (default 120 s) exits `1` with a drain-deadline error.
-
-Run the second rate:
 
 ```bash
 .venv/bin/python -m narwhal.deployment.load_trial run \
