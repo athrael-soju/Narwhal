@@ -109,7 +109,7 @@ When the budget cannot fit, `plan` exits with code `1` and status `failed_gate`.
 
 ### What plan checks on each host
 
-`plan` reads each host once over SSH, changes nothing there, and starts no GPU work.
+`plan` reads each host once over SSH, changes nothing there, and starts no GPU work. A host that it cannot reach, or that does not answer within the time limit, fails the check, and `plan` goes on to the next host.
 
 | Check | The stage that would fail |
 | --- | --- |

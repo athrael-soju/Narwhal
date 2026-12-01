@@ -1379,15 +1379,21 @@ def _host_checks(
         pulled = stage_run.pulled_engine_images(env, hosts, release)
         for name, problem in stage_run.refused_images(env, hosts, release).items():
             problems[name] = [fleet_spec.terms(problem)]
-        usable = True
+        usable = reached = True
         # The ports outgoing connections take on each host, which no UCX listener can count on.
         local: dict[str, frozenset[int]] = {}
         offsets: dict[str, tuple[float, float] | None] = {}
         for host in hosts:
             asks = listen_ports.asked(env, host, ports[host.id], pulled[host.id], run_id, monitored)
-            checked = listen_ports.inspect_host(
-                ssh, host, ports[host.id], own.get(host.id, {}), asks
-            )
+            try:
+                checked = listen_ports.inspect_host(
+                    ssh, host, ports[host.id], own.get(host.id, {}), asks
+                )
+            except (RemoteError, RemoteTimeout) as error:
+                problems.setdefault(host.id, []).append(str(error).removeprefix(f"{host.id}: "))
+                local[host.id], offsets[host.id] = frozenset(), None
+                reached = usable = False
+                continue
             local[host.id] = checked.local
             offsets[host.id] = checked.offset
             problems.setdefault(host.id, []).extend(
@@ -1397,7 +1403,7 @@ def _host_checks(
                 del problems[host.id]
             if not checked.docker and any(role.startswith("engine-") for role in host.roles):
                 usable = False
-        if config is None:
+        if config is None and reached:
             config, missing = _host_config(env, hosts)
             first, path = _host_config_path(env, hosts)
             source = f"{path} on {first.id}" if first is not None else source
