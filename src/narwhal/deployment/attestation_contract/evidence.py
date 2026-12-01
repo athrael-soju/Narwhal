@@ -16,8 +16,6 @@ from ..launch_engine.runtime import digest, write_private
 from ..native_engine import native_identity, process_identity
 from .pod_engine import PodEngine, live_pod, model_config
 
-# A live engine: the serving container's ID, a native engine's process identity, or the
-# engine container of a Kubernetes pod.
 LiveEngine = str | dict | PodEngine
 
 
@@ -53,7 +51,6 @@ def checked_plan(run: Path) -> tuple[dict, dict, str]:
         ):
             raise ValueError("Native runtime check differs from the serving plan")
     elif plan.get("backend") == "kubernetes":
-        # The pod reports the image it runs. The attestation reads the image from the pod.
         if checked.get("backend") != "kubernetes" or not re.fullmatch(
             UID, str(checked.get("pod_uid"))
         ):
@@ -101,9 +98,8 @@ def container_start(run: Path) -> dict:
     return record
 
 
-# The serving process is the container's first process, so the process start in /metrics and
-# the container's State.StartedAt name one moment. /metrics derives the start from the kernel's
-# boot time, which has one-second resolution.
+# The serving process is the container's first, so the /metrics start and State.StartedAt agree,
+# within the one-second resolution of the kernel boot time that /metrics derives it from.
 CONTAINER_START_TOLERANCE_S = 2.0
 
 
@@ -116,7 +112,6 @@ def require_process_start(
             raise ValueError("HTTP process start differs from the native launch record")
         return
     if isinstance(identity, PodEngine):
-        # The engine is the first process of its container, which the pod's identity names.
         started = identity.identity.process_start_time_seconds
     else:
         started = started_at_seconds(container_start(run)["started_at"])
@@ -178,8 +173,7 @@ def live_binding(
 def engine_image(checked: dict, identity: LiveEngine) -> str:
     """Return the immutable image ID the engine runs.
 
-    A pod reports it, and the image check observes it for a container. A native engine runs
-    no image.
+    A native engine runs no image.
     """
     if isinstance(identity, PodEngine):
         return identity.identity.image_id

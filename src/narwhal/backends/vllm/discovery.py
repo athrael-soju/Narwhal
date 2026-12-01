@@ -11,7 +11,6 @@ from ...deployment.launch_engine.plan import (
 from .plan import GGUF_PLUGIN_PINS
 
 IMAGE_PACKAGES = r"vllm|torch|nixl|nixl-rocm"
-# vLLM loads a GGUF model file through this plugin.
 GGUF_PLUGIN = "vllm-gguf-plugin"
 DEFAULT_ARGS = ["--gpu-memory-utilization", "0.9", "--enforce-eager"]
 # A GGUF file reads its Hugging Face configuration and tokenizer from the model directory.

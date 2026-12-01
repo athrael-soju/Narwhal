@@ -1,12 +1,11 @@
 name: ci
 on:
   workflow_dispatch: {}
-  # A pull request runs the suite when its description ticks "Run CI", and again on each later push
-  # or reopen. Other description edits start nothing.
+  # A pull request runs the suite only while its description ticks "Run CI".
   pull_request:
     types: [opened, edited, synchronize, reopened]
 concurrency:
-  # A run that skips the suite takes its own group, so it never cancels a running suite.
+  # A run that skips the suite must not share the suite's group, or it cancels the running suite.
   group: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.body, '- [x] Run CI') && (github.event.action != 'edited' || (github.event.changes.body != null && !contains(github.event.changes.body.from, '- [x] Run CI'))))) && format('ci-{0}', github.ref) || format('ci-skip-{0}', github.run_id) }}
   cancel-in-progress: true
 permissions:
@@ -39,7 +38,6 @@ jobs:
   unit:
     if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.body, '- [x] Run CI') && (github.event.action != 'edited' || (github.event.changes.body != null && !contains(github.event.changes.body.from, '- [x] Run CI'))))) }}
     runs-on: ubuntu-latest
-    # The sharded suite takes 4 to 6 minutes here, depending on the Python version.
     timeout-minutes: 8
     strategy:
       matrix:
@@ -59,8 +57,6 @@ jobs:
   package:
     if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.body, '- [x] Run CI') && (github.event.action != 'edited' || (github.event.changes.body != null && !contains(github.event.changes.body.from, '- [x] Run CI'))))) }}
     runs-on: ubuntu-latest
-    # The 3.12 job installs the dev and docs extras without a pip cache, builds the docs and
-    # runs the unit suite from the sdist.
     timeout-minutes: 8
     strategy:
       matrix:
@@ -98,8 +94,6 @@ jobs:
           make docs-build VENV_PYTHON=python
           make unit VENV_PYTHON=python
 
-  # Builds both Dockerfile targets that the release pushes, without pushing them, so a release never
-  # meets a Dockerfile that does not build.
   image:
     if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.body, '- [x] Run CI') && (github.event.action != 'edited' || (github.event.changes.body != null && !contains(github.event.changes.body.from, '- [x] Run CI'))))) }}
     runs-on: ubuntu-latest

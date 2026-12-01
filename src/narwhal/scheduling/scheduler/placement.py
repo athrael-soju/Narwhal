@@ -52,24 +52,19 @@ class GlobalScheduler:
         self.min_prefill = max(1, min_prefill)
         self.min_decode = max(1, min_decode)
         self.advisory = advisory
-        # Whether a decode-role engine joins the prefill candidates inside its envelope.
         self.prefill_on_decode = prefill_on_decode
         # Returns the controller's output estimator; the router sets it.
         self.output_estimator: Callable[[], Callable[[Request], int]] = lambda: lambda r: 0
         self.on_floor_event = on_floor_event
         self.on_control_event = on_control_event
         self.on_eject: Callable[[str], None] | None = None
-        # Set when engines change roles on the engine side: a donor must be idle, and the
-        # callback applies each change.
+        # Set when engines change roles engine-side: a donor must be idle.
         self.switch_requires_idle = False
         self.on_flip: Callable[[Instance, Role], None] | None = None
-        # A busy donor held out of new placements until it is idle for an engine-side switch,
-        # with when the controller last asked for the switch. The hold lapses after
-        # `switch_hold_s` without a request.
+        # Busy donors held out for an engine-side switch, by when the controller last asked.
         self.switch_holds: dict[str, float] = {}
         self.switch_hold_s = 15.0
-        # Whether a decode engine must refresh before it takes a handoff from a producer, by
-        # engine ID.
+        # Whether a consumer must refresh before it takes a handoff from a producer.
         self.stale_handoff: Callable[[str, str], bool] | None = None
         # Refreshes a request's cache evidence older than the given seconds from current residency.
         self.recheck_cache_evidence: Callable[[Request, float], None] | None = None
@@ -77,10 +72,8 @@ class GlobalScheduler:
         # Placements with no SLO-eligible candidate; refused role changes count separately.
         self.unserved = 0
         self.outcomes = OutcomeWindow(clock, outcome_bucket_s, outcome_retained_s)
-        # TTFT budget kept free for a request admitted to wait for a decode slot.
         self.slot_headroom = SlotWaitHeadroom(clock)
-        # Requests refused for their decode slot wait, which the role controller counts as
-        # decode demand.
+        # Requests refused for their slot wait count as decode demand.
         self.slot_refusals = SlotRefusals(clock)
         self.availability = EngineAvailability(
             monitor,
@@ -328,8 +321,7 @@ class GlobalScheduler:
     def pool_load(self, role: Role) -> float:
         """Resident work remains in phase feedback after an engine changes role.
 
-        A decode-role engine whose resident prefill legs are all borrowed adds its prefill
-        load to the prefill pool without counting as a prefill engine.
+        A decode-role engine with only borrowed prefill legs adds that load to the prefill pool.
         """
         doing = [
             instance
@@ -355,8 +347,7 @@ class GlobalScheduler:
     def decode_exclusion(self, request: Request, exclude: Collection[str] = ()) -> set[str]:
         """Return the engines excluded from a decode leg, starting with its own producer.
 
-        A decode leg on its own producer reuses that engine's prefix cache and never pulls the
-        KV handoff, so the producer holds the blocks until its lease expires.
+        A decode on its own producer never pulls the KV handoff, so its blocks wait for the lease.
         """
         producer = request.prefill_instance
         if request.phase is not Phase.DECODE or producer is None:
@@ -384,12 +375,7 @@ class GlobalScheduler:
         return fresh or candidates
 
     def borrows(self, request: Request, inst: Instance) -> bool:
-        """Return whether placement borrows decode-role `inst` for `request`'s prefill leg.
-
-        With `prefill_on_decode`, it does when the engine is unpinned, not held for a switch,
-        inside its envelope for the leg, and another live decode-pool engine can take the
-        decode leg, which avoids its producer.
-        """
+        """Return whether placement borrows decode-role `inst` for `request`'s prefill leg."""
         return self.lender(request)(inst)
 
     def lender(self, request: Request) -> Callable[[Instance], bool]:
@@ -420,11 +406,7 @@ class GlobalScheduler:
     def prefill_pool(
         self, request: Request, instances: list[Instance]
     ) -> tuple[list[Instance], set[str]]:
-        """Return the prefill candidates among live `instances`, and the borrowed ones.
-
-        With `prefill_on_decode`, the candidates are the prefill-role engines and the borrowed
-        decode-role engines. When neither exists, they are the role pool without the setting.
-        """
+        """Return the prefill candidates among live `instances`, and the borrowed ones."""
         pool = self.role_pool(Role.PREFILL, instances)
         if not self.prefill_on_decode:
             return pool, set()
@@ -444,8 +426,7 @@ class GlobalScheduler:
     ) -> list[Instance]:
         """Return the candidates placement chooses among.
 
-        Borrowed engines take part only when no other candidate meets the TTFT budget and
-        one of them does, or when every candidate is borrowed.
+        Borrowed engines take part only when no own candidate meets the TTFT budget and one does.
         """
         own = [inst for inst in candidates if inst.iid not in borrowed]
         if not borrowed or any(self.meets_slo(request, prices[inst.iid]) for inst in own):
@@ -462,10 +443,7 @@ class GlobalScheduler:
     def own_prefill_meets(
         self, request: Request, instances: list[Instance], probation: Collection[str] | None
     ) -> list[Instance] | None:
-        """Return the prefill-role engines when one meets the TTFT budget and the setting is on.
-
-        The prefill tier then holds only them, so no borrow check runs.
-        """
+        """Return the prefill-role engines when one meets the TTFT budget and the setting is on."""
         if not self.prefill_on_decode:
             return None
         own = self.own_prefill(instances)
@@ -482,10 +460,7 @@ class GlobalScheduler:
     ) -> tuple[list[Instance], dict[str, Cost]] | None:
         """Return the filtered prefill-role candidates and prices when placement keeps to them.
 
-        With `prefill_on_decode`, placement keeps to the prefill-role engines when, after the
-        switch-hold and fresh-producer filters, one meets the TTFT budget at its warm price
-        and, for a request with cache evidence, at its cold price. No borrowed engine can
-        then change the choice, so no borrow check runs. The warm prices land in `prices`.
+        The warm prices land in `prices`.
         """
         if not self.prefill_on_decode:
             return None
@@ -514,10 +489,8 @@ class GlobalScheduler:
         probation = self.health.probation_set() if self.health is not None else None
         settled = None
         known: dict[str, Cost] = {}
-        # Profiles model sequential prefill and batched decode.
         if request.phase is Phase.PREFILL:
             request.cache_placement = None
-            # The envelope prices the leg with current cache evidence.
             self.recheck_evidence(request, 0.0)
             settled = self.settle_on_own(request, instances, probation, known)
         borrowed: set[str] = set()
@@ -662,7 +635,6 @@ class GlobalScheduler:
             profile = self.profiles.get(inst.iid)
             if profile is None:
                 continue
-            # Compare with the profiled interval at the batch that decodes.
             requests, tokens = self.monitor.decoding(inst.iid)
             expected = profile.token_interval(tokens, requests)
             if observed > 0.0 and expected > 0.0:

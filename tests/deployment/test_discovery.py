@@ -65,11 +65,7 @@ def observation(runtime="rocm", address="10.0.0.1"):
 
 
 def topology_observation(host_id, hcas=()):
-    """Return what the topology probe finds on a synthetic host.
-
-    That is the GPUs and fabric interface of `observation`, a default route through it, and the HCA
-    ports `hcas`.
-    """
+    """Return what the topology probe finds on a synthetic host."""
     observed = observation(address="10.0.0." + host_id.split("-")[-1])
     return {
         "hostname": "synthetic-host",
@@ -147,7 +143,6 @@ def environment_file(path):
     return values
 
 
-# The stage whose time limit bounds each remote discovery operation.
 STAGES = {
     "management access": "access",
     "inspect GPUs, interfaces and HCAs": "discover",
@@ -315,7 +310,6 @@ class DiscoveryTests(unittest.TestCase):
         env["NARWHAL_ROUTER_SSH"] = ""
         roles = {host.id: host.roles for host in derive_hosts(env)}
         self.assertIn("router", roles["node-1"])
-        # Without a lease path the pair elects through a witness on the load balancer's host.
         self.assertIn("load-balancer", roles["node-1"])
         self.assertIn("witness", roles["node-1"])
         self.assertEqual(roles["standby-router"], ("standby-router",))
@@ -346,7 +340,6 @@ class DiscoveryTests(unittest.TestCase):
 
         _, launches, _, derived = records()
         self.assertEqual(derived["NARWHAL_NODE_2_MODEL_SHA256"], GGUF_SHA256)
-        # A language-only configuration needs no flag to leave out encoders.
         self.assertNotIn(
             "--language-model-only", launches["engines"]["engine-1"]["runtime"]["extra_args"]
         )
@@ -359,14 +352,12 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(
             launches["engines"]["engine-1"]["runtime"]["extra_args"][-1], "--language-model-only"
         )
-        # The operator keeps multimodal input for the whole fleet.
         env["NARWHAL_LANGUAGE_MODEL_ONLY"] = "false"
         _, launches, _, _ = records(multimodal)
         for name in ("engine-1", "engine-2"):
             self.assertNotIn(
                 "--language-model-only", launches["engines"][name]["runtime"]["extra_args"]
             )
-        # One engine cannot differ, since a multimodal request could reach a text-only engine.
         env["NARWHAL_NODE_2_LANGUAGE_MODEL_ONLY"] = "true"
         with self.assertRaisesRegex(
             ValueError, "set NARWHAL_LANGUAGE_MODEL_ONLY once for the fleet, not NARWHAL_NODE_2_"
@@ -415,7 +406,6 @@ class DiscoveryTests(unittest.TestCase):
             "engine-1: set the spec.engines.launch entry NARWHAL_GGUF_PLUGIN_PYTHON_SHA256 and ",
         ) as raised:
             records()
-        # A Kubernetes stage failure goes through fleet_terms, which leaves named entries alone.
         refusal = str(raised.exception)
         self.assertEqual(fleet_resource.fleet_terms(refusal), refusal)
         gguf_environment(env)
@@ -424,8 +414,6 @@ class DiscoveryTests(unittest.TestCase):
             records()
 
     def test_four_engines_on_two_hosts_start_each_role_on_both_hosts(self):
-        # With engine 1 alone as prefill, one host holds every prefill engine. Its loss leaves none
-        # until the routers move one.
         env = environment(Path("/synthetic"))
         for node, host, gpus in ((1, 1, "0"), (2, 1, "1"), (3, 2, "0"), (4, 2, "1")):
             env[f"NARWHAL_NODE_{node}_SSH"] = f"test@host{host}.invalid"
@@ -444,8 +432,7 @@ class DiscoveryTests(unittest.TestCase):
         )
 
     def test_rdma_engines_that_share_a_host_need_its_hca_counters(self):
-        # Preflight checks their same-host KV on the HCA's transmit counter, ten minutes in.
-        # Discovery refuses an unreadable counter first.
+        # Preflight checks same-host KV on the HCA's transmit counter, ten minutes in.
         env = environment(Path("/synthetic"))
         for node, host, gpus in ((1, 1, "0"), (2, 1, "1"), (3, 2, "0")):
             env[f"NARWHAL_NODE_{node}_SSH"] = f"test@host{host}.invalid"
@@ -542,8 +529,6 @@ class DiscoveryTests(unittest.TestCase):
             start_roles([["n1", "n2"], ["n3", "n4"]]),
             {"n1": "prefill", "n2": "decode", "n3": "prefill", "n4": "decode"},
         )
-        # The two nodes that hold the most engines take a prefill engine each, so decode
-        # keeps two nodes too.
         self.assertEqual(
             start_roles([["n1", "n2"], ["n3"], ["n4"]]),
             {"n1": "prefill", "n2": "decode", "n3": "prefill", "n4": "decode"},
@@ -559,7 +544,6 @@ class DiscoveryTests(unittest.TestCase):
                 "n6": "decode",
             },
         )
-        # Fewer than four engines, or one node: the first engine is the one prefill engine.
         self.assertEqual(
             start_roles([["n1"], ["n2"], ["n3"]]),
             {"n1": "prefill", "n2": "decode", "n3": "decode"},
@@ -584,7 +568,6 @@ class DiscoveryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "engine-1: model-file hash differs"):
             build_records(hosts, env, observations, Path("/synthetic"))
         del env["NARWHAL_MODEL_SHA256"]
-        # A checkpoint deployment checks the fleet's language-only choice too.
         for setting in ("true", "false"):
             env["NARWHAL_LANGUAGE_MODEL_ONLY"] = setting
             _, launches, _, _ = build_records(hosts, env, observations, Path("/synthetic"))
@@ -639,7 +622,6 @@ class DiscoveryTests(unittest.TestCase):
             for node in (1, 2):
                 role = f"engine-{node}"
                 role_env = environment_file(run / f"node-{node}/.env.{role}")
-                # prepare checks the checkpoint against the digest that discovery verified.
                 self.assertEqual(role_env["NARWHAL_MODEL_TREE_SHA256"], "c" * 64)
                 self.assertNotIn(f"NARWHAL_NODE_{node}_MODEL_TREE_SHA256", env)
                 records = load_launches(
@@ -697,8 +679,6 @@ class DiscoveryTests(unittest.TestCase):
             write_roles(hosts, env, run, "d" * 64)
             limits = json.loads((run / "node-1/profiling-limits.json").read_text())
             self.assertEqual(limits["engines"], {"n1": 256, "n2": 256})
-            # SGLang has no cache capture, so its engines receive the transfer measurement tool
-            # and no capture hook.
             self.assertFalse((run / "node-1/cache_capture_hook.py").exists())
             self.assertTrue((run / "node-1/transfer_measure.py").is_file())
             for node in (1, 2):
@@ -716,13 +696,11 @@ class DiscoveryTests(unittest.TestCase):
         env = environment(Path("/synthetic"))
         hosts = derive_hosts(env)
         observations = {f"engine-{i}": observation(address=f"10.0.0.{i}") for i in (1, 2)}
-        # A Kubernetes discover attempt writes inspection/, an SSH one discovery/.
         for folder in ("inspection", "discovery"):
             written = []
             for run in ("uid-1/stages/discover/attempt-1", "uid-2/stages/discover/attempt-2"):
                 out = Path("/state/runs") / run / folder
                 _, launches, sources, _ = build_records(hosts, env, observations, out)
-                # The sources file keeps the full path. The launch record names no run.
                 self.assertEqual(sources["engine-1"]["inspection"], str(out / "engine-1.json"))
                 self.assertEqual(
                     launches["engines"]["engine-1"]["sources"]["allocation"],
@@ -832,7 +810,6 @@ class DiscoveryTests(unittest.TestCase):
         env["NARWHAL_ENGINE_ARGS"] = json.dumps(strategy)
         self.assertEqual(extra_args(), strategy + decode)
         del env["NARWHAL_ENGINE_ARGS"]
-        # Earlier releases, their pre-releases and development builds keep both flags.
         pins = ["--mamba-radix-cache-strategy", "no_buffer", "--disable-overlap-schedule"]
         for version in ("0.5.22", "0.5.22.post1", "0.5.23rc0", "0.5.23.dev1"):
             for observed in observations.values():
@@ -935,8 +912,6 @@ class DiscoveryTests(unittest.TestCase):
                     return json.dumps(found)
                 return text
 
-        # The fleet leaves the interface to discover, or names it: either way the engine
-        # takes the IPv4 address, as its default route is an IPv4 one.
         for named in (False, True):
             with self.subTest(named=named), tempfile.TemporaryDirectory() as folder:
                 root = Path(folder)
@@ -1093,7 +1068,6 @@ class DiscoveryTests(unittest.TestCase):
                     discover(env, root / "discovery")
                 ssh.assert_not_called()
                 self.assertFalse((root / "discovery").exists())
-            # No generated output may replace the known-hosts file.
             for name in ("NARWHAL_HOSTS", "NARWHAL_FLEET", "NARWHAL_LAUNCH_CONFIG"):
                 with (
                     self.subTest(name=name),

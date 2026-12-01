@@ -1,12 +1,4 @@
-"""Keep the picker's view of the router Lease and the router pods current.
-
-Each `NamedWatch` follows one object by name. It reads the object, then watches it from the
-version it read, with a `metadata.name` field selector, so the picker's Role needs only `get`
-and `watch` on the one Lease and the two router pods. The watch reads a deleted or absent
-object again every `poll_s`, and when a watch expired (410). A half-open connection to the API
-server raises nothing and the watch goes quiet. A Lease watch that hears nothing for the
-`stale_after` duration of the picker therefore reads the Lease again on a new connection.
-"""
+"""Keep the picker's view of the router Lease and the router pods current."""
 
 from __future__ import annotations
 
@@ -22,12 +14,8 @@ from .picker import Picker
 log = logging.getLogger("narwhal.gateway.watch")
 
 POLL_S = 0.5
-# A watch that ends sooner than this waits out the rest before the next one.
 MIN_WATCH_S = 1.0
-# The shortest silence a Lease watch waits out before it reads the Lease again.
 MIN_SILENCE_S = 1.0
-# The silence that a watch of a released Lease waits out. Nobody renews it, so a quiet watch is
-# expected. The bound only limits how long a lost connection could hide the next claim.
 RELEASED_SILENCE_S = 30.0
 
 
@@ -58,10 +46,7 @@ def _version(obj: Mapping[str, Any]) -> str:
 class NamedWatch:
     """Deliver one named object to `deliver(obj, written)` each time it changes.
 
-    `written` is False for an object read with get and True for one that a watch saw change.
-    `obj` is None while the object does not exist. `silence(obj)` is how long a watch may hear
-    nothing after it last saw `obj` before the object is read again. None means wait for the
-    server to end the watch.
+    `written` is False for an object read with get. `obj` is None while the object does not exist.
     """
 
     def __init__(
@@ -136,12 +121,7 @@ class NamedWatch:
 
 
 def lease_silence(lease: Mapping[str, Any], picker: Picker) -> float | None:
-    """Return how long the Lease watch may hear nothing.
-
-    That is until the picker stops picking an unrenewed holder, because the holder renews more
-    often. A released Lease waits `RELEASED_SILENCE_S`. A Lease with no duration, whose holder the
-    picker never picks, waits for the server to end the watch: None.
-    """
+    """Return how long the Lease watch may hear nothing, or None to wait for the server."""
     spec = lease.get("spec") or {}
     duration = spec.get("leaseDurationSeconds")
     if not isinstance(duration, int | float) or isinstance(duration, bool) or duration <= 0:

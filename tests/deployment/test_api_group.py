@@ -1,11 +1,3 @@
-"""The `NarwhalFleet` API group has one definition, `contracts.API_GROUP`.
-
-Code, the generated chart files and the reference tables derive every name in the group from it.
-A page or example file may state the group where a reader types it, and each such literal equals
-the definition. A child interpreter set to another group renders the CRD, the chart and the
-controller's objects with that group alone.
-"""
-
 from __future__ import annotations
 
 import json
@@ -39,9 +31,7 @@ from tests.deployment import chart_fixtures
 from tests.deployment.test_helm_chart import CHART, HELM, ROOT
 
 GROUP = contracts.API_GROUP
-# Another group, under RFC 2606's example.org, that holds no part of GROUP.
 OTHER = "narwhal.example.org"
-# The modules whose constants name the fleet, its labels, annotations, Leases and conditions.
 MODULES: tuple[ModuleType, ...] = (
     fleet_resource,
     kubernetes_cli,
@@ -53,7 +43,6 @@ MODULES: tuple[ModuleType, ...] = (
     launch_kubernetes,
     kubernetes_lease,
 )
-# The files that hold the group's value: the definition, and what crd_schema.py generates.
 DEFINITION = ROOT / "src" / "narwhal" / "contracts.py"
 GENERATED = (
     CHART / "crds" / f"{fleet_resource.PLURAL}.yaml",
@@ -61,21 +50,20 @@ GENERATED = (
     CHART / "templates" / "_fleet.tpl",
 )
 SOURCE_SUFFIXES = {".py", ".yaml", ".yml", ".json", ".tpl", ".toml", ".txt", ".sh", ".cfg"}
-# The pages and example files a reader copies the group from.
 PROSE = (
     ROOT / "README.md",
     ROOT / "CONTRIBUTING.md",
     CHART / "README.md",
 )
 PROSE_TREES = ((ROOT / "docs", "*.md"), (ROOT / "config", "*.y*ml"), (ROOT / "deploy/layouts", "*"))
-# A DNS subdomain of two or more labels, and one of three or more, as `<product>.<domain>` is.
+# A DNS subdomain of two or more labels, and one of three or more. After a prefix such as
+# `controller.`, two labels alone also match dotted names that are no group.
 LABEL = r"[a-z0-9](?:[-a-z0-9]*[a-z0-9])?"
 DNS = rf"{LABEL}(?:\.{LABEL})+"
 SUBDOMAIN = rf"{LABEL}(?:\.{LABEL}){{2,}}(?![\w.-])"
 
 
 def strings(value: Any) -> Iterator[str]:
-    """Yield every string in a constant, through tuples, lists, sets and mappings."""
     if isinstance(value, str):
         yield value
     elif isinstance(value, (tuple, list, set, frozenset)):
@@ -88,7 +76,6 @@ def strings(value: Any) -> Iterator[str]:
 
 
 def constants(group: str) -> set[str]:
-    """Return the module constants of `MODULES` that hold `group`."""
     return {
         text
         for module in MODULES
@@ -99,7 +86,6 @@ def constants(group: str) -> set[str]:
 
 
 def keys() -> set[str]:
-    """Return the names Narwhal writes under the group, such as `gate` in `<group>/gate`."""
     prefix = f"{GROUP}/"
     names = {text.removeprefix(prefix) for text in constants(GROUP) if text.startswith(prefix)}
     names.discard(fleet_resource.VERSION)
@@ -107,11 +93,7 @@ def keys() -> set[str]:
 
 
 def contexts() -> re.Pattern[str]:
-    """Return the pattern of a group a page states, captured in one of the groups `a` to `d`.
-
-    The forms are an apiVersion beside `kind: NarwhalFleet`, a key in `keys()`, the CRD,
-    controller Lease and stage condition names, and the words "API group".
-    """
+    """Return the pattern of a group a page states, captured in one of the groups `a` to `d`."""
     prefixes = {
         fleet_resource.CRD_NAME.removesuffix(GROUP),
         fleet_resource.CONTROLLER_LEASE.removesuffix(GROUP),
@@ -122,14 +104,14 @@ def contexts() -> re.Pattern[str]:
     forms = (
         rf"(?<![\w.-])(?P<a>{DNS}){kind}",
         rf"(?<![\w.-])(?P<b>{DNS})/(?:{names})(?![\w-])",
-        rf"(?<![\w.-])(?:{'|'.join(map(re.escape, sorted(prefixes)))})(?P<c>{SUBDOMAIN})",
+        rf"(?<![\w.-])(?:{'|'.join(map(re.escape, sorted(prefixes)))})"
+        rf"(?P<c>{SUBDOMAIN}|{re.escape(GROUP)}(?![\w.-]))",
         rf"API group `(?P<d>{DNS})`",
     )
     return re.compile("|".join(forms))
 
 
 def stated(text: str) -> Iterator[tuple[str, int, int]]:
-    """Yield each group a page states, with its start and end."""
     for match in contexts().finditer(text):
         name = next(group for group in "abcd" if match.group(group) is not None)
         yield match.group(name), match.start(name), match.end(name)
@@ -207,8 +189,6 @@ class StatedGroups(unittest.TestCase):
                 self.assertEqual(list(stated(text)), [])
 
 
-# Run in a child interpreter: set the group before any module derives a name from it, then print
-# what the generators and the controller's builders make.
 CHILD = """
 import json, sys
 from narwhal import contracts
@@ -219,7 +199,6 @@ print(json.dumps(built()))
 
 
 def built() -> dict[str, Any]:
-    """Return the generated chart files, the CRD, the reference tables and the derived objects."""
     from tests.deployment.test_kubernetes_objects import INPUTS, OWNER, everything, fleet
     from tools.maintenance import crd_schema, fleet_reference_doc
 

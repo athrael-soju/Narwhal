@@ -1,8 +1,3 @@
-"""The narwhal-host entry point refuses a remapped user namespace and any /dev but a read-only bind.
-
-The bind must be of the host's /dev.
-"""
-
 import contextlib
 import io
 import tempfile
@@ -17,12 +12,9 @@ IDENTITY = "         0          0 4294967295\n"
 # A container's /proc/self/mountinfo rows: its root, then the /dev it was given.
 ROOT = "500 400 0:52 / / rw,relatime master:1 - overlay overlay rw,lowerdir=/l\n"
 DEVICE_TMPFS = "501 500 0:55 / /dev rw,nosuid - tmpfs tmpfs rw,size=65536k,mode=755\n"
-# The host's /dev, bind-mounted read-only and read-write.
 HOST_DEV_RO = "503 500 0:5 / /dev ro,nosuid,relatime master:2 - devtmpfs udev rw,size=10k\n"
 HOST_DEV_RW = "502 500 0:5 / /dev rw,nosuid,relatime master:2 - devtmpfs udev rw,size=10k\n"
-# `--tmpfs /dev:ro,dev`: read-only, and holding only the nodes Docker made.
 READ_ONLY_TMPFS = "504 500 0:57 / /dev ro,nosuid,noexec,relatime - tmpfs tmpfs rw,mode=755\n"
-# A read-only bind of one directory of the host's devtmpfs.
 SUBDIRECTORY = "505 500 0:5 /dri /dev ro,relatime master:2 - devtmpfs udev rw,size=10k\n"
 FOLDERS: list[tempfile.TemporaryDirectory] = []
 
@@ -41,8 +33,8 @@ class UserNamespaceTests(unittest.TestCase):
     def test_only_the_full_identity_map_passes(self) -> None:
         self.assertTrue(host_image.identity_map(IDENTITY))
         for text in (
-            "0 100000 65536\n",  # userns-remap
-            "0 1000 1\n1 100000 65536\n",  # rootless Docker
+            "0 100000 65536\n",
+            "0 1000 1\n1 100000 65536\n",
             "0 0 65536\n",
             "",
         ):
@@ -57,7 +49,6 @@ class UserNamespaceTests(unittest.TestCase):
         self.assertIn("gid_map", host_image.problems(proc(gid="0 100000 65536\n"))[0])
 
 
-# A container host's /dev, a tmpfs LXD made, bind-mounted read-only, and a tmpfs Docker made.
 CONTAINER_HOST_DEV_RO = "506 500 0:61 / /dev ro,relatime master:3 - tmpfs none rw,size=492k\n"
 DOCKER_TMPFS_RO = "507 500 0:62 / /dev ro,relatime - tmpfs tmpfs rw,mode=755\n"
 
@@ -97,7 +88,6 @@ class DeviceTests(unittest.TestCase):
         self.assertFalse(host_image.host_dev(ROOT + DEVICE_TMPFS))
         self.assertFalse(host_image.host_dev(ROOT + HOST_DEV_RW))
         self.assertFalse(host_image.host_dev(ROOT))
-        # A read-only tmpfs holds Docker's nodes, not the host's.
         self.assertFalse(host_image.host_dev(ROOT + READ_ONLY_TMPFS))
         self.assertFalse(host_image.host_dev(ROOT + SUBDIRECTORY))
         # A read-only bind over Docker's own /dev is the one that counts, and the reverse not.

@@ -1,5 +1,3 @@
-"""Check measured-deadline selection and diagnostic handoff outcomes."""
-
 import asyncio
 import io
 import json
@@ -48,8 +46,6 @@ def engines(count, shared=()):
 
 
 class RecordingClient(DescriptorHandoffs):
-    """Fake engine client that records every prefill and decode call per device slot."""
-
     def __init__(
         self,
         delay=lambda leg, src, dst: 0.001,
@@ -565,7 +561,6 @@ class CalibrationTests(unittest.IsolatedAsyncioTestCase):
         _, document = await self._run_recorded(
             RecordingClient(), samples=3, input_tokens=(8, 16), activity=activity
         )
-        # Sweep 1 steps each group alone. Each later step runs one round at one length.
         steps = {
             (row["producer"], row["consumer"], row["target_input_tokens"])
             if row["round"] is None
@@ -831,7 +826,6 @@ class CalibrationTests(unittest.IsolatedAsyncioTestCase):
         decode.assert_not_called()
 
     async def test_calibration_reserves_available_output_at_context_boundary(self):
-        """The real connector and client complete a one-token crossed handoff."""
         self.cfg.engines[1] = replace(self.cfg.engines[1], pin=True)
         requests = []
 
@@ -1052,7 +1046,6 @@ class CalibrationTests(unittest.IsolatedAsyncioTestCase):
                 pairs_with="e1",
                 router_url="http://router",
             )
-        # The check covers the engines the run would measure, before any probe.
         args = refuse.call_args
         self.assertEqual(args.args[0], "http://router")
         self.assertEqual([spec.iid for spec in args.args[1]], ["e1", "e4"])

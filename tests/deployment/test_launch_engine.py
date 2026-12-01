@@ -50,7 +50,6 @@ from tests.deployment.fixtures import (
     vllm_check_output,
 )
 
-# A synthetic engine key that a test engine prints in its output.
 ENGINE_KEY = "synthetic-engine-key-" + "5" * 43
 
 
@@ -144,7 +143,6 @@ class EngineLauncherTests(unittest.TestCase):
             time.sleep(0.05)
             prepare(root / "second", env)
             first, second = load(root / "first"), load(root / "second")
-            # Each prepare names its own container and paths.
             self.assertNotEqual(first, second)
             contract = {"engine_version": "1.0.0"}
             image = "sha256:" + "a" * 64
@@ -172,8 +170,6 @@ class EngineLauncherTests(unittest.TestCase):
                 self.assertEqual(salt.stat().st_mode & 0o777, 0o600)
                 self.assertEqual(len(salt.read_bytes()), 32)
                 self.assertRegex(plan["env_sha256"], "^hmac-sha256:[0-9a-f]{64}$")
-                # Rebuilding the environment from a guessed key matches no digest in either
-                # copy of the plan, the right guess included.
                 for copy in (run / "launch.json", run / "hook/launch.json"):
                     for guess in ("engine-secret", "engine-only-secret", "changeme"):
                         guessed = text.replace("engine-only-secret", guess).encode()
@@ -207,7 +203,6 @@ class EngineLauncherTests(unittest.TestCase):
                 weights.write_bytes(b"weights")
                 run = root / "launch"
                 prepare(run, env)
-                # Step past the file system's timestamp granularity.
                 time.sleep(0.05)
                 if change == "chmod":
                     weights.chmod(0o600)
@@ -250,7 +245,6 @@ class EngineLauncherTests(unittest.TestCase):
                     self.assertFalse((run / "container.id").exists())
                     self.assertLessEqual(docker.call_count, 2)
                 if native:
-                    # start-native refuses the plan before it reads the GPU or starts a process.
                     with (
                         patch.object(native_engine, "own_gpu", return_value="GPU-1"),
                         patch.object(native_engine, "_memory_fraction", return_value=0.5),
@@ -283,7 +277,6 @@ class EngineLauncherTests(unittest.TestCase):
                         load(root / "launch")["model_tree_sha256"], tree["model_tree_sha256"]
                     )
                     continue
-                # The container mounts only the model directory, so it cannot load the link.
                 with self.assertRaisesRegex(ValueError, "resolves outside the model directory"):
                     prepare(root / "launch", env)
                 self.assertFalse((root / "launch").exists())
@@ -314,7 +307,6 @@ class EngineLauncherTests(unittest.TestCase):
             _, env = launcher_inputs(root)
             (root / "model/real").write_bytes(b"weights")
             loop = root / "model/loop"
-            # On the host, ../model/real names model/real. Under /model it names /model/real.
             loop.symlink_to("../model/real")
             message = "outside the model directory as a mount sees it: loop"
             with self.assertRaisesRegex(ValueError, message):
@@ -340,7 +332,6 @@ class EngineLauncherTests(unittest.TestCase):
             return env, "container", weights, "not a regular file: model.safetensors"
 
         def native(root, env):
-            # The model file sits in a snapshot outside the model directory, as on narwhal dev.
             snapshot = root / "snapshot"
             snapshot.mkdir()
             weights = snapshot / "weights.gguf"
@@ -373,7 +364,6 @@ class EngineLauncherTests(unittest.TestCase):
                     worker = threading.Thread(target=refuse, daemon=True)
                     worker.start()
                     worker.join(10)
-                    # Opening the FIFO for reading would block until a writer opened it.
                     self.assertFalse(worker.is_alive(), "check blocked on the FIFO")
                 docker.assert_not_called()
                 invoke.assert_not_called()
@@ -388,7 +378,6 @@ class EngineLauncherTests(unittest.TestCase):
             run = root / "launch"
             prepare(run, env)
             plan = load(run)
-            # Other weights of the same size, under the same name.
             replacement = root / "replacement"
             replacement.write_bytes(b"WEIGHTS")
             replacement.replace(weights)
@@ -417,7 +406,6 @@ class EngineLauncherTests(unittest.TestCase):
                 record["runtime"]["expected_packages"]["vllm-gguf-plugin"] = "0.0.5"
                 Path(env["NARWHAL_ENGINE_LAUNCH_CONFIG"]).write_text(json.dumps(record))
                 directory = inspect_checkpoint(root / "model")["model_tree_sha256"]
-                # The pin names the model directory's digest, as discovery computes it.
                 env["NARWHAL_MODEL_TREE_SHA256"] = directory
                 prepare(root / "launch", env, backend="native")
                 trees.append(load(root / "launch")["model_tree_sha256"])
@@ -464,7 +452,6 @@ class EngineLauncherTests(unittest.TestCase):
             return env, model, "container"
 
         def native_snapshot(root):
-            # A Hugging Face snapshot links each file to a blob outside the model directory.
             _, env, weights = self.gguf_inputs(root)
             blob = root / "blobs/weights"
             blob.parent.mkdir()
@@ -472,7 +459,6 @@ class EngineLauncherTests(unittest.TestCase):
             snapshot = root / "snapshot"
             snapshot.mkdir()
             (snapshot / "weights.gguf").symlink_to(blob)
-            # The model directory is a tokenizer snapshot with the same layout.
             config = root / "model/config.json"
             config.rename(blob.parent / "config")
             config.symlink_to(Path("../blobs/config"))
@@ -585,7 +571,6 @@ class EngineLauncherTests(unittest.TestCase):
                     exec(command[index + 1], {})
                 return output.getvalue()
 
-            # Wheel sources in place of the qualified revision fail the check.
             (plugin / "ops" / "kernels.py").write_text("wheel = True\n")
             with (
                 patched_docker(side_effect=execute_check),
@@ -733,10 +718,6 @@ class EngineLauncherTests(unittest.TestCase):
             self.assertEqual([call.args[3] for call in waited.call_args_list], waits)
 
     def wait_ready(self, states, metrics_start):
-        """Run `wait_ready` against a container whose inspections return `states` in turn.
-
-        The endpoint's /metrics names `metrics_start` as its process start.
-        """
         plan = {"role": "engine-1", "endpoint": "http://127.0.0.1:8001"}
         inspected = iter(states)
         clock = iter(range(1000))
@@ -769,7 +750,6 @@ class EngineLauncherTests(unittest.TestCase):
             launch_start.wait_ready(Path("/unused"), plan, "cid", 5)
 
     def test_an_exited_engine_names_its_own_exception_last(self):
-        # vLLM's worker error, then the API server's wrapper and a shutdown warning.
         logs = "\n".join(
             [
                 "(Worker pid=7) narwhal: GPU 0 has 19.9 GiB free of 160.5 GiB requested; waiting",
@@ -791,21 +771,14 @@ class EngineLauncherTests(unittest.TestCase):
 
     def test_start_accepts_health_only_from_the_containers_own_process(self):
         running = {"Running": True, "StartedAt": "2026-01-01T00:10:00Z"}
-        # 2026-01-01T00:10:00Z, the container's start.
         self.wait_ready([running] * 2, 1767226200.4)
-        # An engine left from an earlier start answers on the port with its own process start.
         with self.assertRaisesRegex(ValueError, "another process holds the engine port"):
             self.wait_ready([running] * 20, 1767225000.0)
-        # The container exits after the old process answered: its exit is the failure.
         exited = {"Running": False, "ExitCode": 1}
         with self.assertRaisesRegex(ValueError, "container exited 1: OSError: .Errno 98"):
             self.wait_ready([running, exited], 1767226200.4)
 
     def container_output(self, stdout, status=0):
-        """Read `docker logs` of a launch whose environment holds the engine key.
-
-        The command prints `stdout` and exits with `status`. Return the text and the command.
-        """
         with tempfile.TemporaryDirectory() as folder:
             run = Path(folder)
             (run / "container.env").write_text(f"VLLM_API_KEY={ENGINE_KEY}\n")
@@ -872,7 +845,6 @@ class EngineLauncherTests(unittest.TestCase):
                 contextlib.redirect_stdout(io.StringIO()),
             ):
                 check(run, plan)
-            # The identical bytes now live outside the directory the container mounts.
             outside = root / "outside.gguf"
             model.rename(outside)
             model.symlink_to(outside)
@@ -976,10 +948,8 @@ class EngineLauncherTests(unittest.TestCase):
                     if "--pid" in plan["common"]
                     else None
                 )
-                # Only CUDA IPC needs the engines of one host in one PID namespace.
                 ipc = shared and gpu_tls == "cuda"
                 self.assertEqual(pid, "host" if ipc else None)
-                # CUDA IPC peers with the IPC cache off evict a stopped engine after the TTL.
                 extra = plan["connector"]["kv_connector_extra_config"]
                 self.assertIs(plan["cuda_ipc_peers"], ipc)
                 self.assertEqual(
@@ -1051,7 +1021,6 @@ class EngineLauncherTests(unittest.TestCase):
                 )
                 extra = transfer_config["kv_connector_extra_config"]
                 self.assertEqual(extra["kv_lease_duration"], lease or 30)
-                # The attested launch arguments record the lease the router reads.
                 self.assertEqual(
                     VllmIdentity().kv_lease({"launch": {"args": plan["args"]}}), lease or 30
                 )
@@ -1107,12 +1076,10 @@ class EngineLauncherTests(unittest.TestCase):
                     self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
                 mount = f"type=bind,src={socket_dir},dst=/narwhal-kv-events"
                 self.assertEqual(mount in plan["common"], backend == "container")
-                # A host restart clears /tmp. check and start recreate the directory.
                 socket_dir.rmdir()
                 launch_plan.kv_events_directory(plan)
                 self.assertTrue(socket_dir.is_dir())
                 if backend == "container":
-                    # Runtime scripts mount the directory before the engine starts.
                     socket_dir.rmdir()
                     with patch.object(launch_docker, "docker", return_value="") as docker:
                         launch_docker.run_runtime_script(run, plan, "pass", [], "script.log")
@@ -1283,7 +1250,6 @@ class EngineLauncherTests(unittest.TestCase):
             record["runtime"]["extra_args"].extend(["--gpu-memory-utilization", "0.4"])
             plan, _ = build(record, env, Path(folder) / "launch")
             self.assertEqual(plan["shared_device"], record["shared_device"])
-            # Engines on one GPU need distinct host PIDs for UCX CUDA IPC.
             self.assertEqual(plan["common"][plan["common"].index("--pid") + 1], "host")
             self.assertEqual(plan["ucx_tls"], "tcp,sm,self,cuda")
             self.assertEqual(plan["attestation_port"], 8010)
@@ -1829,8 +1795,6 @@ class RegularFileDigestTests(unittest.TestCase):
 
 
 class HostDocker:
-    """The host's Docker containers, by ID with their name and launch label, behind `docker`."""
-
     def __init__(self, run: Path, containers: dict[str, str], *, survives: bool = False):
         self.run = run
         self.containers = dict(containers)
@@ -1863,8 +1827,6 @@ class HostDocker:
 
 
 class UnrecordedStartTests(unittest.TestCase):
-    """`start --replace-unrecorded` takes back a start that no deployment run recorded."""
-
     NAME = "narwhal-engine-1-0123456789ab"
     LEFT = "a" * 64
 
@@ -1876,7 +1838,6 @@ class UnrecordedStartTests(unittest.TestCase):
         stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
 
     def started(self) -> None:
-        """Return the records an interrupted start wrote before it was stopped."""
         (self.run / "container.id").write_text(self.LEFT + "\n")
         record = {"container_id": self.LEFT, "started_at": "2026-01-01T00:00:00Z"}
         (self.run / "container-start.json").write_text(json.dumps(record))
@@ -1983,8 +1944,6 @@ class UnrecordedStartTests(unittest.TestCase):
 
 
 class ModelDtypeTests(unittest.TestCase):
-    """`plan` and `init` judge a checkpoint's dtype as `discover` does."""
-
     CONFIGS = (
         {},
         {"torch_dtype": None},
@@ -2018,7 +1977,6 @@ class ModelDtypeTests(unittest.TestCase):
                     self.assertIsNotNone(found)
                 else:
                     self.assertIsNone(found)
-                # The default init writes for such a dtype passes.
                 named = {"MODEL_DTYPE": launch_plan.DEFAULT_MODEL_DTYPE}
                 dtype, *_ = launch_plan.discovered_settings(observed, named.get, [])
                 self.assertEqual(dtype, launch_plan.DEFAULT_MODEL_DTYPE)

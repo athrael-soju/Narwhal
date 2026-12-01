@@ -2,14 +2,14 @@
 apiVersion: "apiextensions.k8s.io/v1"
 kind: "CustomResourceDefinition"
 metadata:
-  name: "narwhalfleets.narwhal.example.com"
+  name: "narwhalfleets.narwhal-inference.com"
   labels:
     "app.kubernetes.io/name": "narwhal"
     "app.kubernetes.io/part-of": "narwhal"
   annotations:
-    "narwhal.example.com/schema-sha256": "399214889dd5955e868495fd563d0fc99eeb7d6392ea31dbc2d41c1eb7dfca3d"
+    "narwhal-inference.com/schema-sha256": "65b7cd69d5a2e7e130076130ce6ef6cc222f2c69d4daed337fd840e2778dbd45"
 spec:
-  group: "narwhal.example.com"
+  group: "narwhal-inference.com"
   names:
     kind: "NarwhalFleet"
     listKind: "NarwhalFleetList"
@@ -2029,7 +2029,7 @@ spec:
                   x-kubernetes-list-type: "atomic"
                 exports:
                   type: "array"
-                  description: "The export Jobs the controller made for the latest narwhal.example.com/export-request values"
+                  description: "The export Jobs the controller made for the latest narwhal-inference.com/export-request values"
                   items:
                     type: "object"
                     description: "One export request's answer: its Job and, once the Job's pod succeeds, the pod and the SHA-256 and size of the log the controller read from it; or why the export failed"
@@ -2074,7 +2074,7 @@ spec:
                     - "nonce"
                 fleetRequests:
                   type: "array"
-                  description: "The controller's answers to the latest narwhal.example.com/fleet-request values"
+                  description: "The controller's answers to the latest narwhal-inference.com/fleet-request values"
                   items:
                     type: "object"
                     description: "One fleet request's answer: the router-check Job that runs it, then the outcome and the result document; or why the request failed"

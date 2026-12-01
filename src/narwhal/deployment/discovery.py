@@ -32,7 +32,6 @@ from .launch_engine.plan import checkpoint_dtype, conv_state_layers, model_conte
 from .role_env import select_values, write_environment
 from .topology import PROBE as TOPOLOGY_PROBE
 
-# The remote probe applies the launcher's own convolutional-state rule and GPU inventory.
 PROBE = (
     inspect.getsource(conv_state_layers)
     + inspect.getsource(model_context_length)
@@ -156,10 +155,8 @@ def check_hca_counters(
 ) -> list[str]:
     """Refuse ucx_rdma engines that share a host whose HCA counters it cannot read.
 
-    Preflight's `hca` gate reads each port's transmit counter to check that their KV crossed the
-    HCA. Refusing here stops the run before profiling and calibration. A port without the counter
-    file skips that check, and the function returns a line that names the engine and its host for
-    each such port. An observation without counter readings passes.
+    A port without the counter file skips the check, and the function returns a line that names the
+    engine and its host for each such port. An observation without counter readings passes.
     """
     skipped = []
     for host in hosts:
@@ -277,8 +274,6 @@ def derive_hosts(env: Mapping[str, str]) -> list[Host]:
     )
     if not nodes:
         raise ValueError("Set NARWHAL_NODE_<n>_SSH for each engine")
-    # The fleet file's name of each host by destination. Without one, a host is named after
-    # its first engine, or its first role on a host that runs none.
     names = json.loads(env.get("NARWHAL_SSH_HOST_NAMES") or "{}")
     groups: dict[str, Host] = {}
     router_name = (
@@ -286,8 +281,6 @@ def derive_hosts(env: Mapping[str, str]) -> list[Host]:
     )
     roles = [*((f"engine-{n}", f"NARWHAL_NODE_{n}_SSH") for n in nodes), ("router", router_name)]
     if env.get("NARWHAL_STANDBY_ROUTER_SSH"):
-        # A router pair: its standby on another host, and the load balancer in front of both,
-        # on the primary router's host unless the inventory names its own.
         if env["NARWHAL_STANDBY_ROUTER_SSH"] == env.get(router_name):
             raise ValueError(
                 f"Set NARWHAL_STANDBY_ROUTER_SSH to another host than {router_name}'s, so one "
@@ -300,8 +293,6 @@ def derive_hosts(env: Mapping[str, str]) -> list[Host]:
             ("standby-router", "NARWHAL_STANDBY_ROUTER_SSH"),
             ("load-balancer", balancer),
         ]
-        # The witness, which grants the pair's lease, runs on the load balancer's host unless
-        # the inventory names its own.
         witness = "NARWHAL_WITNESS_SSH"
         roles.append(("witness", witness if env.get(witness) else balancer))
     for role, name in roles:
@@ -321,19 +312,11 @@ def derive_hosts(env: Mapping[str, str]) -> list[Host]:
     return list(groups.values())
 
 
-# The engines of each role a fleet starts on two nodes, once it has enough engines and nodes.
 SPREAD_ROLES = ("prefill", "decode")
 
 
 def start_roles(placement: Sequence[Sequence[str]]) -> dict[str, str]:
-    """Each engine's role in the fleet file, from the engine roles each node holds, in order.
-
-    A fleet of four engines or more on two nodes or more starts two prefill engines: the first
-    engine of each of the two nodes that hold the most engines, earlier nodes first on a tie.
-    So both roles start on two nodes wherever the layout allows, and one node's loss leaves an
-    engine of each role. A smaller fleet, or one on one node, starts its first engine as
-    prefill. Every other engine starts as decode. The routers may move any engine later.
-    """
+    """Each engine's role in the fleet file, from the engine roles each node holds, in order."""
     nodes = [list(engines) for engines in placement if engines]
     ordered = [engine for engines in nodes for engine in engines]
     roles = dict.fromkeys(ordered, "decode")
@@ -415,9 +398,7 @@ def build_records(
                 "inspection": str(out / f"{role}.json"),
                 "policy": "workstation .env and documented discovery defaults",
             }
-            # The record names its inspection file relative to the discovery output's parent,
-            # such as the discover attempt: a path that names the run would change the record's
-            # digest, and so the attested launch, in every new run of an unchanged fleet.
+            # Relative to the discovery output's parent: a run's path would change the digest.
             inspected = f"{out.name}/{role}.json"
             launches[role] = {
                 "accelerator": product,
@@ -528,11 +509,7 @@ def expected_tree(env: Mapping[str, str], node: int) -> str:
 
 
 def derive_topology(env: Mapping[str, str], hosts: Sequence[Host], ssh: SSH) -> topology.Derived:
-    """Return the topology of the engine hosts, from a read-only inspection of each.
-
-    The topology holds every variable the fleet leaves to discover, with its source. The engines'
-    places come from `env`.
-    """
+    """Return the topology of the engine hosts, from a read-only inspection of each."""
     engine_hosts = [host for host in hosts if any(r.startswith("engine-") for r in host.roles)]
     script = "python3 -c " + shlex.quote(TOPOLOGY_PROBE) + " " + shlex.quote('{"model_dir": ""}')
 
@@ -563,11 +540,7 @@ def derive_topology(env: Mapping[str, str], hosts: Sequence[Host], ssh: SSH) -> 
 
 
 def _one_product(found: topology.Derived, observed: Mapping[str, Mapping[str, Any]]) -> None:
-    """Raise ValueError when the engines' GPUs are of more than one product.
-
-    `build_records` refuses an engine whose GPUs differ in product, and engines whose products
-    differ. A GPU ID that names no inspected GPU is left to it.
-    """
+    """Raise ValueError when the engines' GPUs are of more than one product."""
     products: dict[str, tuple[str, str]] = {}
     for engine in found.engines:
         role, host = engine["role"], engine["machine"]
@@ -601,11 +574,7 @@ def _one_product(found: topology.Derived, observed: Mapping[str, Mapping[str, An
 
 
 def discover(env: Mapping[str, str], out: Path, shell: Callable[[SSH], Any] | None = None) -> Path:
-    """Inspect every host, write the generated configuration and return deployment.env.
-
-    `shell` wraps the SSH session discovery opens, so its inspections run in the release's host
-    image on each host. Without it they run on the host itself.
-    """
+    """Inspect every host, write the generated configuration and return deployment.env."""
     hosts = derive_hosts(env)
     engine = engine_backend(env.get("NARWHAL_ENGINE_BACKEND")).engine_launcher()
     paths = {

@@ -59,7 +59,6 @@ class DownloadTests(DirectInstance):
         shutil.copyfile(self.remote / url.rsplit("/", 1)[1], path)
 
     def prepare(self, accelerator=None, spec=None, get=None) -> dict:
-        """Download what the template pins and write an instance, as the local target does."""
         spec = spec or self.spec
         get = get or self.fetch
         self.assets.mkdir(parents=True, exist_ok=True)
@@ -97,7 +96,6 @@ class DownloadTests(DirectInstance):
         self.assertEqual(instance["model_path"], str(self.assets / "model.gguf"))
         self.assertEqual(instance["engine_build"], "none")
         self.assertIs(instance["accelerated"], False)
-        # Files whose checksums hold are not downloaded again.
         self.fetched.clear()
         self.assertEqual(downloads.direct_engine(self.spec, "none", self.assets, self.fetch)[2], [])
         self.assertEqual(downloads.direct_model(self.spec, self.assets, self.fetch)[1], [])

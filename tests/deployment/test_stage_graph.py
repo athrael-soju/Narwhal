@@ -1,5 +1,3 @@
-"""The deployment stage graph, its validation, and the deployment guide tables rendered from it."""
-
 import re
 import unittest
 from dataclasses import replace
@@ -117,13 +115,10 @@ class StageGraphTests(unittest.TestCase):
                 "finalize-fleet",
             ],
         )
-        # Measurements on shared links and engines, and the primary router before its standby.
         for name in ("transfer-measure", "fabric-edge", "preflight", "router-start"):
             self.assertFalse(DEPLOY_GRAPH.stages[name].concurrent, name)
-        # The local target and the Kubernetes controller run one instance at a time.
         for other in (LAUNCHED_GRAPH, DIRECT_GRAPH, KUBERNETES_GRAPH):
             self.assertFalse(any(stage.concurrent for stage in other.stages.values()))
-        # The flag decides how a stage runs, not its result, so no recorded stage reruns.
         concurrent = DEPLOY_GRAPH.stages["engine-start"]
         alone = graph(
             [

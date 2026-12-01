@@ -1,16 +1,12 @@
 # Observability asset contracts
 
-The pinned Compose project starts Prometheus with the Narwhal alert rules, Grafana with the provisioned **Narwhal Orchestrator** dashboard, and the Grafana Image Renderer.
-
-Follow [Setting up observability](../../../../docs/Observability.md) to select listeners, start and verify monitoring, access the dashboard, and recover failed components.
+For setup, listeners and recovery, see [Setting up observability](../../../../docs/Observability.md).
 
 ## Dashboard
 
 <a href="../../../../docs/observability/05-Dashboard.md"><img src="https://img.shields.io/badge/docs-Reading%20the%20dashboard-0f766e" alt="Reading the dashboard documentation"></a>
 
-**Narwhal Orchestrator** joins the selected router's metrics with engine scrapes by `iid`.
-
-The shipped scrape configuration scrapes each router of one deployment, which is a single router or a router pair. It discovers the engines from `/narwhal/targets` at the single router, or at the load balancer in front of the pair.
+The shipped scrape configuration scrapes each router of one deployment, and discovers the engines from `/narwhal/targets` at the single router or at the load balancer in front of the pair.
 
 The dashboard expects these label contracts:
 
@@ -26,23 +22,19 @@ The dashboard expects these label contracts:
   and `sglang:generation_tokens_total` on each engine metrics endpoint.
 - Prometheus exposes evaluated rules through the `ALERTS` series.
 
-To chart GPU sensor metrics, add a scrape job for your GPU exporter to `prometheus.yml`.
-
 ### Metric boundaries
 
 The headline **Requests** and **Latency** tables sum `increase()` over the displayed interval and over the selected routers. **Latency** divides each SLO configuration's p95 by that SLO and shows the largest share.
 
-**Time to first token** and **Time per output token** calculate p50, p95 and p99 from bucket rates grouped by `slo` and `le`. The grouping adds the buckets of a router pair. **Request waiting time** uses the same `slo` and `le` grouping to calculate the seat-time p95. It also calculates one queue-wait p95 for each `stage` it selects. Each restart begins a fresh histogram. `narwhal_slo_seconds` supplies the TTFT and TPOT lines, one for each SLO configuration. Each line takes the name `SLO (configured)` or `SLO (derived)` from its `origin` label.
+**Time to first token** and **Time per output token** calculate p50, p95 and p99 from bucket rates grouped by `slo` and `le`. **Request waiting time** uses the same `slo` and `le` grouping to calculate the seat-time p95. It also calculates one queue-wait p95 for each `stage` it selects. Each restart begins a fresh histogram. `narwhal_slo_seconds` supplies the TTFT and TPOT lines, one for each SLO configuration. Each line takes the name `SLO (configured)` or `SLO (derived)` from its `origin` label.
 
 Panels that show router state, such as pools, admission, queues and retry credits, read the active router. The active router is the selected router that answered its last scrape and reports ready. When there is none, it is the scraped router with the highest `narwhal_router_lease_epoch`.
 
-Each `iid` identifies one logical engine replica. Role changes affect new placements. Resident requests remain assigned until completion. A router scrape failure withdraws the role, resident-request, pool and router-reported engine-state series. Deployment client samples establish end-to-end SLO attainment over offered requests.
-
-[Telemetry and artifact reference](../../../../docs/telemetry/03-Metrics-and-Control.md#prometheus-metrics) defines the metric groups and lifecycle.
+A router scrape failure withdraws the role, resident-request, pool and router-reported engine-state series. Deployment client samples establish end-to-end SLO attainment over offered requests.
 
 ## Dashboard maintenance
 
-`make observe` stages the dashboard for Grafana:
+`make observe` stages the dashboard for Grafana.
 
 <table width="100%" align="center">
   <thead>
@@ -71,11 +63,9 @@ Each `iid` identifies one logical engine replica. Role changes affect new placem
   </tbody>
 </table>
 
-Grafana replaces UI edits with the staged file.
-
 `make observe` builds the staged copy with `narwhal_dashboard` in `src/narwhal/observability/stack/artifacts.py`. A `<<name{selector}>>` placeholder becomes the `name` query from each backend's `dashboard_series`, with the selector applied, joined with `or`. `<<backend_badges>>` becomes the icon of each backend. To chart a new engine series, add it to a backend's `dashboard_series`. The build leaves out a panel that queries a name that no backend defines.
 
-Refresh the staged copy and verify provisioning after changing the source dashboard:
+After changing the source dashboard:
 
 ```bash
 make observe

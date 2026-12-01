@@ -1,16 +1,4 @@
-"""`narwhal fleet`: read and change a deployed fleet at the router that controls it.
-
-On SSH hosts the workstation calls the routers itself. It reaches the routers that the fleet
-file names through an SSH forward to the host of each router. The forward is held for the
-command, as `narwhal deploy` reaches the hosts, so the workstation needs no route to the address
-of a router. It calls each `--router` URL directly, such as a tunnel or a router of a fleet that
-was started by hand. Its actions carry the router control token from the secrets file of the
-fleet file, or from `NARWHAL_ROUTER_TOKEN` without a secrets file. The run directory gives the
-fleet file that the routers loaded. On Kubernetes the command sets the `<GROUP>/fleet-request`
-annotation of the fleet and reads the answer of the controller from the status of the fleet.
-
-Each drain, readmit and reset appends its result document to `<run>/fleet/actions.jsonl`.
-"""
+"""`narwhal fleet`: read and change a deployed fleet at the router that controls it."""
 
 from __future__ import annotations
 
@@ -49,7 +37,6 @@ DESCRIPTIONS = {
     "join each engine the file names that is not a member, reporting each change. Members the "
     "file does not name stay.",
 }
-# Each outcome's command status, exit code and error code.
 OUTCOMES: dict[str, tuple[str, int, str | None]] = {
     actions.OK: ("success", 0, None),
     actions.DEGRADED: ("degraded", 3, "fleet_differs"),
@@ -163,11 +150,7 @@ def add_commands(commands: Any) -> None:
 
 
 def _defaults(args: argparse.Namespace) -> None:
-    """Set the fleet file and run directory that narwhal deploy uses by default.
-
-    They apply where they exist and nothing else names the fleet: `narwhal-fleet.yaml`, and the
-    run directory under `.narwhal/runs` that deploy keeps for it.
-    """
+    """Set the fleet file and run directory that narwhal deploy uses by default."""
     from ..deployment import cli as deploy_cli
     from ..deployment import deploy_init
 
@@ -216,10 +199,7 @@ def _json(path: Path) -> Any:
 
 
 def run_engines(directory: Path) -> list[dict[str, Any]]:
-    """Return the engines of the fleet file that the SSH run's `fleet-limits` stage wrote.
-
-    The run's routers loaded that file.
-    """
+    """Return the engines of the fleet file that the SSH run's `fleet-limits` stage wrote."""
     from ..deployment import run_record
     from ..deployment.runner import check_directory
 
@@ -241,11 +221,7 @@ def run_engines(directory: Path) -> list[dict[str, Any]]:
 
 
 def run_variables(directory: Path) -> dict[str, str]:
-    """Return the variables that the SSH run's `discover` stage derived.
-
-    An example is each engine's `NARWHAL_NODE_<n>_URL`. The run resolved its fleet file's
-    references with them.
-    """
+    """Return the variables that the SSH run's `discover` stage derived."""
     from ..deployment import run_record
     from ..deployment.role_env import read_environment
 
@@ -270,9 +246,7 @@ def _loaded(args: argparse.Namespace) -> dict[str, str]:
         raise ValueError(f"{args.fleet}: " + "; ".join(problems)) from None
 
 
-# The fleet file's variable for each router's URL, with the role of the host it runs on.
 ROUTERS = (("NARWHAL_ROUTER_URL", "router"), ("NARWHAL_STANDBY_ROUTER_URL", "standby-router"))
-# What `SSH.forward` says of a forward that failed, in the error that names the host and log.
 _FORWARD_CAUSE = re.compile(r": (ssh exited -?\d+|no forward listened within [0-9.]+s); inspect ")
 
 
@@ -282,10 +256,7 @@ class Unreachable(Exception):
 
 @dataclasses.dataclass(frozen=True)
 class Reach:
-    """The SSH forwards held to a fleet's routers.
-
-    For each router's URL it holds the Unix socket that reaches it on its host.
-    """
+    """The SSH forwards held to a fleet's routers."""
 
     sockets: Mapping[str, Path]
     held: Sequence[Any]
@@ -302,19 +273,13 @@ class Reach:
 
 
 def _unreachable(error: Exception) -> Unreachable:
-    """Return `error`, a failed forward, as the SSH cause and the log that holds it.
-
-    The cause is the last line `ssh` wrote, such as a refused connection or a refused key, and
-    how the forward ended.
-    """
+    """Return `error`, a failed forward, as the SSH cause and the log that holds it."""
     context = getattr(error, "context", {})
     host, log = context.get("host", "a router's host"), context.get("log", "")
     ended = _FORWARD_CAUSE.search(str(error))
     said = ""
     with contextlib.suppress(OSError):
         lines = Path(log).read_text(errors="replace").splitlines() if log else []
-        # The last forward's part of the log: its heading, the forward's sockets, what ssh
-        # wrote, and its exit status.
         last = max(
             (n for n, line in enumerate(lines) if line.startswith("[forwards of ")), default=-1
         )
@@ -333,13 +298,7 @@ def _unreachable(error: Exception) -> Unreachable:
 
 @contextlib.contextmanager
 def forwarded(env: Mapping[str, str], logs: Path) -> Iterator[Reach]:
-    """Hold an SSH forward to each router of the fleet that `env` describes, for the block.
-
-    Each forward runs from a Unix socket on this workstation to the address of the router on its
-    own host. The forwards go the way `narwhal deploy` reaches the hosts: with the known hosts of
-    the fleet file, its jump host and the login of each host. `logs` receives the SSH log of each
-    host.
-    """
+    """Hold an SSH forward to each router of the fleet that `env` describes, for the block."""
     from ..deployment import discovery
     from ..deployment.hosts import SSH, RemoteError
 
@@ -416,8 +375,6 @@ def _ssh(args: argparse.Namespace, timeout: float) -> dict[str, Any]:
 
     def perform() -> dict[str, Any]:
         if args.router:
-            # A URL the operator gives is one this workstation reaches: a tunnel's local
-            # end, or a router started by hand.
             return asyncio.run(_perform(args, urls, engines, token, timeout, env))
         # The command always reaches the routers of the fleet file over SSH and never tries them
         # directly first. The address of a router is reachable from its hosts only. A direct call
@@ -432,7 +389,6 @@ def _ssh(args: argparse.Namespace, timeout: float) -> dict[str, Any]:
                 _perform(args, urls, engines, token, timeout, env, reach.sockets)
             )
             if document.get("outcome") == actions.FAILED:
-                # A forward whose ssh ended explains a router that did not answer.
                 reach.check()
             return document
 
@@ -470,7 +426,6 @@ def _kubernetes(args: argparse.Namespace, timeout: float) -> dict[str, Any]:
         session = kubernetes_cli.Session(directory, {**env, kubernetes_target.NAMESPACE: namespace})
         session.check_bound(session.live())
     else:
-        # Without a run directory, each kubectl call logs where narwhal deploy status logs.
         logs = Path("runs") / f"access-{uuid.uuid4().hex}" / kubernetes_cli.KUBECTL_LOGS
         session = kubernetes_cli.Session(
             Path("runs"), {**env, kubernetes_target.NAMESPACE: str(namespace)}, logs=logs.resolve()
@@ -485,10 +440,7 @@ def _kubernetes(args: argparse.Namespace, timeout: float) -> dict[str, Any]:
 
 
 def relaunch_hint(document: Mapping[str, Any], engine: str) -> str:
-    """Return what brings back an engine whose KV transfers fail under its own process.
-
-    A new process registers a new transfer agent with its peers.
-    """
+    """Return what brings back an engine whose KV transfers fail under its own process."""
     if document.get("target") == "kubernetes":
         return (
             f"{engine} needs a relaunch: its peers' KV transfers to its process fail, as after "
@@ -503,10 +455,7 @@ def relaunch_hint(document: Mapping[str, Any], engine: str) -> str:
 
 
 def _print(document: Mapping[str, Any]) -> None:
-    """Print the result for a person.
-
-    Status prints the routers and engines. An action prints each change.
-    """
+    """Print the result for a person."""
     if document["action"] == "status":
         for router in document.get("routers") or []:
             state = "ready" if router["ready"] else f"not ready ({router['reason'] or 'no reason'})"

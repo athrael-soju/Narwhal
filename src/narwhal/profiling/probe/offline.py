@@ -83,7 +83,6 @@ def refit_saved_prefill(samples_path: Path, output_path: Path, engine_ids: set[s
             raise ValueError(f"{iid}: saved prefill block size is invalid")
         prefill_fit, representatives, error = fit_prefill_samples(samples, block_tokens)
         cold = prefill_fields(prefill_fit, block_tokens)
-        # The prefill-share fit priced its stalls with the saved prefill coefficients.
         stale = any(getattr(old, name) != value for name, value in cold.items())
         updated = Profile(
             **{
@@ -95,7 +94,6 @@ def refit_saved_prefill(samples_path: Path, output_path: Path, engine_ids: set[s
         )
         cached = row.get("cached_prefill") or {}
         if cached.get("reason") is not None and cached.get("cv_mape") is None:
-            # A stopped live sweep stays cold.
             row["cached_prefill"] = {
                 "samples": cached.get("samples", []),
                 "reason": cached["reason"],
@@ -212,10 +210,7 @@ async def copy_profile(
 ) -> int:
     """Write `source`'s measured profile under `target` after checking the live target engine.
 
-    The profile at `profiles.path` and its sidecar evidence must describe `source`. The target
-    engine must attest the fleet's engine contract with the same launch, model files and
-    generation digest as the profile, and report the same KV capacity. The output store holds
-    only `target`'s rows; merge it into the fleet's store as after a sweep.
+    The output store holds only `target`'s rows; merge it into the fleet's store as after a sweep.
     """
     sidecar_path = _fresh_outputs(output_path)
     specs = {spec.iid: spec for spec in cfg.engines}
@@ -260,7 +255,6 @@ async def copy_profile(
             raise ValueError(f"{samples}: profile {source} lacks matching measurement evidence")
         saved.append(match)
     spec = specs[target]
-    # Every connection that carries the engine key passes its process check.
     key = EngineKey(cfg, transport=transport)
     generation = await read_generation(cfg, spec, transport=transport, key=key)
     for row, item in zip(rows, saved, strict=True):
@@ -286,7 +280,6 @@ async def copy_profile(
                 f"{target} KV capacity is {live}, and the {source} profile was measured with "
                 f"{row.kv_capacity_tokens} tokens; profile the new engine"
             )
-    # Each copied row binds to the new engine's own generation, as a sweep's row would.
     copied = [replace(row, iid=target, generation_digest=generation.digest) for row in rows]
     engines = {
         target: {
@@ -317,10 +310,7 @@ async def copy_profile(
 def shared_generation(payload: dict[str, Any]) -> str | None:
     """Digest an attestation's contract and launch evidence without its engine's own launch file.
 
-    `launch_sha256` covers the whole launch file, which differs between engines in their ports
-    and devices, so two engines with the same launch never share a generation digest. The rest
-    of the launch evidence names the launch arguments other than per-engine flags, the image,
-    the packages and the model files. Without launch evidence, return None.
+    Without launch evidence, return None.
     """
     contract, launch = payload.get("contract"), payload.get("launch")
     if not isinstance(contract, dict) or not isinstance(launch, dict):

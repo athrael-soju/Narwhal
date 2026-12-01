@@ -16,7 +16,7 @@ description: Set production TTFT and TPOT SLOs and freeze the Narwhal deployment
     narwhal-check --fleet config/fleet.production.json
     ```
 
-A deployed fleet that sets neither target runs on targets that `fleet-limits` derives from its profiles and calibration, as [Deriving the targets](../deploy/06-Profile-and-Preflight.md#deriving-the-targets) describes. The derived targets are 1.25 times the measured figures. `narwhal deploy status`, the `origin` label of `narwhal_slo_seconds` and the dashboard's `SLO (derived)` line mark them. They describe the fleet as measured, not the service requirement. Set both targets before the load test.
+A deployed fleet that sets neither target runs on targets that `fleet-limits` derives from its profiles and calibration, as [Deriving the targets](../deploy/06-Profile-and-Preflight.md#deriving-the-targets) describes. The derived targets are 1.25 times the measured figures. `narwhal deploy status`, the `origin` label of `narwhal_slo_seconds` and the dashboard's `SLO (derived)` line mark them. Set both targets before the load test.
 
 A TPOT target below the engine's measured per-token time gives zero feasible decode capacity.
 

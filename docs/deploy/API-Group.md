@@ -4,23 +4,23 @@ description: How the maintainer chooses the NarwhalFleet API group, what derives
 
 # Choosing the API group
 
-The `NarwhalFleet` resource is served as version `v1alpha1` of the API group `narwhal.example.com`. That group is a placeholder until the project owns a domain. This page is for the maintainer who replaces it, before the resource reaches `v1beta1`.
+The `NarwhalFleet` resource is served as version `v1alpha1` of the API group `narwhal-inference.com`, a domain the project holds. This page is for a maintainer who changes the group, and for an operator whose cluster holds fleets of the earlier group `narwhal.example.com`.
 
 ## Why the group needs a domain
 
-Kubernetes tells custom resources apart by group and resource name, and a cluster holds one CRD of each name, `<plural>.<group>`. Only DNS ownership keeps two projects from picking the same group. RFC 2606 reserves `example.com`, so any project may use a name under it and none can claim one. A cluster can then hold another project's resources in the same group. The RBAC rules and the admission policy that the narwhal chart writes for the group would cover them, and the CRD name and the label and annotation keys could collide.
+Kubernetes tells custom resources apart by group and resource name, and a cluster holds one CRD of each name, `<plural>.<group>`. Only DNS ownership keeps two projects from picking the same group. RFC 2606 reserves `example.com`, so any project may use a name under it and none can claim one. Two projects could then collide on the CRD name, the label and annotation keys, and the RBAC rules and admission policy that the chart writes for the group.
 
 ## What to register
 
 Kubernetes never resolves the group. The API server compares it as a string, so the name needs no DNS record, web server or certificate. It only has to sit under a domain the project holds, for as long as the API exists. Any one of these works:
 
 - A domain registered for the project.
-- A subdomain of a domain the maintainer already owns. Keep the domain registered for the life of the API.
+- A subdomain of a domain the maintainer already owns.
 - A subdomain of `<account>.github.io`, which GitHub assigns to an account. It costs nothing, but it changes if the account is renamed.
 
 Choose the group itself by these rules:
 
-- Use a subdomain for the API, `<product>.<domain>`, such as `narwhal.<domain>`. The API server refuses a group without a dot.
+- Under a domain that holds more than the project, use a subdomain for the API, `<product>.<domain>`, such as `narwhal.<domain>`. A domain registered for the project alone can be the group itself. The API server refuses a group without a dot ([CRD validation](https://github.com/kubernetes/kubernetes/blob/master/staging/src/k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/validation/validation.go)).
 - Write it in lower case letters, digits, `-` and `.`, as a DNS subdomain of at most 253 characters with labels of at most 63.
 - Keep it short. It prefixes every label and annotation key, and operators type it in `kubectl` commands.
 - Stay out of `k8s.io` and `kubernetes.io`. The API server refuses a CRD in those groups unless it carries the `api-approved.kubernetes.io` annotation, which is for Kubernetes projects.
@@ -36,13 +36,13 @@ Every Kubernetes name that Narwhal defines derives from the group:
 - the controller's Lease `controller.<group>` and the stage conditions `stage.<group>/<stage>`
 - the chart's RBAC rules, the ClusterRole's grant on the CRD by name, the admission policy's annotation and label checks, and the PodMonitor's relabelling of the attestation port annotation
 
-The fleet has no finalizer. One added later takes the name `<group>/<name>`. The API server warns about a finalizer name without a domain prefix.
+The fleet has no finalizer. One added later takes the name `<group>/<name>`. The API server warns about a finalizer name without a `/` ([custom resource validation](https://github.com/kubernetes/kubernetes/blob/master/staging/src/k8s.io/apiextensions-apiserver/pkg/registry/customresource/validator.go)).
 
 ## Changing the group in this repository
 
 `API_GROUP` in `src/narwhal/contracts.py` is the one definition. `deployment/fleet_resource.py`, the engine pod launch and the routers' Lease derive their names from it, and the chart reads it from generated templates. `tests/deployment/test_api_group.py` fails while any code, test or chart file writes the group itself.
 
-1. Set `API_GROUP` to the new group, and update its comment. Rewrite the opening of this page, and the placeholder paragraph of the [NarwhalFleet reference](NarwhalFleet.md) with the test that holds it, `test_the_page_states_the_group_is_a_placeholder` in `tests/maintenance/test_fleet_reference_doc.py`.
+1. Set `API_GROUP` to the new group, and update its comment. Rewrite the opening of this page, and the group paragraph of the [NarwhalFleet reference](NarwhalFleet.md), which `test_the_page_states_the_group_and_that_the_version_will_change` in `tests/maintenance/test_fleet_reference_doc.py` reads.
 2. Regenerate the files that hold the group:
 
     ```bash
@@ -51,8 +51,6 @@ The fleet has no finalizer. One added later takes the name `<group>/<name>`. The
     .venv/bin/python -m tests.deployment.layouts
     ```
 
-    `crd_schema.py` writes the CRD in `deploy/helm/narwhal/crds/` and the chart's `templates/_group.tpl` and `templates/_fleet.tpl`. `fleet_reference_doc.py` writes the tables of the reference page. `tests.deployment.layouts` writes the reference layouts in `deploy/layouts`.
-
 3. Replace the group where a page or example file states it for a reader to type. Escape each `.` of the old group in the expression:
 
     ```bash
@@ -60,7 +58,7 @@ The fleet has no finalizer. One added later takes the name `<group>/<name>`. The
       | xargs sed -i 's/<old group>/<new group>/g'
     ```
 
-    `test_api_group` reads each apiVersion of a `NarwhalFleet`, each key Narwhal writes, the CRD, Lease and condition names, and the words "API group" followed by a group. It fails on a page line that still states the old group.
+    `test_api_group` fails on a page line that still states the old group.
 
 4. Run the checks:
 
@@ -74,11 +72,11 @@ The fleet has no finalizer. One added later takes the name `<group>/<name>`. The
     make chart-e2e
     ```
 
-    `make chart-e2e` runs the controller, its RBAC and the admission policy on kind, which all change with the group.
-
 The change breaks every installed fleet. Give the PR title a `!`, and put the steps of the next section in the release notes.
 
 ## Moving a cluster to the new group
+
+No release shipped the controller or its CRD under `narwhal.example.com`. Only a cluster installed from a development build holds fleets of that group, and it moves by these steps.
 
 The API server cannot change a CRD's group in place. The group is part of the CRD's name, and an object's name never changes. A release with the new group therefore installs a second CRD beside the old one. Its controller reconciles only fleets of the new group. A fleet in the new group is a new object with a new uid, so it starts a new run directory and runs every stage again. The fleet serves nothing from the moment its old copy stops until `router-start` passes again.
 

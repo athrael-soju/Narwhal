@@ -1,5 +1,3 @@
-"""HTTP routes that list, join and remove the router's engines."""
-
 from __future__ import annotations
 
 import json
@@ -97,11 +95,7 @@ def add_engine_routes(
     controlled: dict[str, Any],
     authenticated: dict[str, Any],
 ) -> None:
-    """Register `GET` and `POST /narwhal/engines` and `DELETE /narwhal/engines/{iid}`.
-
-    `controlled` holds the route options that refuse the read unless the router controls the
-    fleet, and `authenticated` those that refuse a change without the control token.
-    """
+    """Register `GET` and `POST /narwhal/engines` and `DELETE /narwhal/engines/{iid}`."""
 
     @app.get(
         "/narwhal/engines",

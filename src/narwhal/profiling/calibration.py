@@ -32,11 +32,8 @@ from .probe.engine import engine_context_limit, make_prompt
 from .probe.fleet import device_key
 from .tasks import cancel_tasks
 
-# An SGLang decode leg that asks for one output token, at an input one token below the context
-# limit, ends its stream without a token in most live attempts. Each calibration request therefore
-# asks for at least two output tokens.
+# An SGLang decode leg that asks for one output token near the context limit gets none.
 MIN_OUTPUT_TOKENS = 2
-# Fewer first-token samples per directed group and input length are not evidence.
 MIN_SAMPLES_PER_GROUP = 100
 
 SCHEMA = "narwhal.first-token-calibration"
@@ -63,8 +60,6 @@ def _finite(value: Any) -> TypeGuard[float]:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
-# A group's candidate deadline: the larger of its slowest first token and this multiple of its
-# p99, plus this many seconds.
 P99_FACTOR = 1.2
 CANDIDATE_PAD_S = 0.5
 
@@ -88,7 +83,6 @@ def calibration_rounds(pairs: list[Pair], slots: Mapping[str, str]) -> list[list
         free = min(set(range(len(at_producer) + 1)) - at_producer.keys())
         if free in at_consumer:
             other = min(set(range(len(at_consumer) + 1)) - at_consumer.keys())
-            # Swap `free` and `other` along the alternating path from the consumer slot.
             path: list[Pair] = []
             consumer_side, slot, wanted = True, slots[pair[1]], free
             while (edge := (consumed if consumer_side else produced)[slot].get(wanted)) is not None:
@@ -113,8 +107,6 @@ def calibration_rounds(pairs: list[Pair], slots: Mapping[str, str]) -> list[list
 
 
 def role_phases(pairs: list[Pair]) -> list[list[Pair]]:
-    # Each phase keeps every engine in one role, so engines that switch roles switch once per
-    # phase. A pair joins the phase of the lowest index bit where its engines differ.
     index = {iid: n for n, iid in enumerate(sorted({iid for pair in pairs for iid in pair}))}
     phases: dict[tuple[int, int], list[Pair]] = {}
     for src, dst in pairs:
@@ -124,7 +116,6 @@ def role_phases(pairs: list[Pair]) -> list[list[Pair]]:
 
 
 def exclusive_rounds(pairs: list[Pair], slots: Mapping[str, str]) -> list[list[Pair]]:
-    # Engines that switch roles serve one leg per round, so no slot repeats in a round.
     rounds: list[tuple[set[str], list[Pair]]] = []
     for pair in pairs:
         used = {slots[pair[0]], slots[pair[1]]}
@@ -324,7 +315,6 @@ class CalibrationCheck:
     candidate_deadline_s: float | None = None
     engines: dict[str, EngineLabel] = field(default_factory=dict)
     process_starts: dict[str, float] = field(default_factory=dict)
-    # The longest target input length the calibration measured.
     longest_input_tokens: int | None = None
 
     def at_starts(self, starts: Mapping[str, float]) -> CalibrationCheck:
@@ -360,12 +350,7 @@ async def verify_calibration(
     transport: httpx.AsyncBaseTransport | None = None,
     key: EngineKey | None = None,
 ) -> CalibrationCheck:
-    """Check the calibration file against `engines`, the configured fleet by default.
-
-    The calibration must cover every directed pair of `engines`. Only the engines in `live`,
-    every engine by default, must still run the process generation it measured. With `key`,
-    a generation read that carries the engine key passes its process check first.
-    """
+    """Check the calibration file against `engines`, the configured fleet by default."""
     engines = cfg.engines if engines is None else engines
     path = cfg.first_token_calibration_path
     if path is None:
@@ -666,9 +651,7 @@ async def calibrate(
 ) -> int:
     """Measure the directed first-token groups that `base` does not supply and write `out`.
 
-    With `pairs_with`, measure only the groups that include that engine and leave the rest
-    for a later run, listed in `unmeasured_groups`. With `router_url`, refuse to measure an
-    engine that the active router has not drained, so the probes meet no client traffic.
+    With `router_url`, refuse to measure an engine that the active router has not drained.
     """
     activity = activity or ToolActivity("calibration")
     if not input_tokens or any(value < 1 for value in input_tokens):
@@ -707,7 +690,6 @@ async def calibrate(
     if dialect.tokenize_path is None:
         raise ValueError("first-token calibration requires an exact-count tokenizer route")
     began = time.monotonic()
-    # Every connection of the run that carries the engine key passes its process check.
     key = EngineKey(cfg)
     started = {
         spec.iid: await read_generation(cfg, spec, timeout_s=observation_timeout_s, key=key)
@@ -750,8 +732,6 @@ async def calibrate(
             action="measure",
         )
     activity.use(used)
-    # In sweep 1 each group is a lockstep step on its own. In later sweeps each round is a
-    # lockstep step.
     activity.plan(
         sum(
             len(phase) * len(targets) + (samples_per_group - 1) * len(targets) * len(rounds)
@@ -801,8 +781,7 @@ async def calibrate(
                     else {}
                 )
                 if switcher.engine_held:
-                    # Only the measured engines switch roles, so only they are restored. A serving
-                    # member keeps the role its router sets meanwhile.
+                    # A serving member keeps the role its router sets, so restore measured ones.
                     roles = await current_roles(
                         switcher,
                         sizing,

@@ -1,10 +1,4 @@
-"""Reconcile a load client's offers with the router journal and the router's counters.
-
-The capacity trial of `narwhal deploy run --trial` and the benchmark evidence collector run
-the same join: each sent offer needs one terminal journal row with its `client_rid`, the
-completed counts agree, and each router run's counter deltas match its journal's terminal
-classes.
-"""
+"""Reconcile a load client's offers with the router journal and the router's counters."""
 
 from __future__ import annotations
 
@@ -40,7 +34,6 @@ def counter_deltas(samples: list[dict]) -> tuple[dict, list[dict]]:
     by_run = defaultdict(list)
     for sample in samples:
         run = sample.get("state", {}).get("journal_run")
-        # A router restart between the state and metrics reads leaves the counters unattributed.
         if (
             run
             and sample.get("router_metrics") is not None
@@ -73,13 +66,11 @@ def reconcile(
 ) -> dict[str, Any]:
     """Join one point's client rows to its journal rows and counter samples.
 
-    Returns the counts on both sides, the counter deltas of each router run, the role timeline
-    and `diagnostics`, one entry for each disagreement. An empty list means the point reconciles.
+    An empty `diagnostics` list in the result means the point reconciles.
     """
     diagnostics: list[dict[str, Any]] = []
     ended = [row for row in journal_rows if "terminal" in row]
     # A standby's refusal is an attempt the load balancer retried on its primary, whose row
-    # ends the client request.
     terminal = [row for row in ended if not row.get("standby_refusal")]
     client_sent = [row for row in client_rows if row.get("sent", True)]
     client_ids = [row.get("client_rid") for row in client_sent]

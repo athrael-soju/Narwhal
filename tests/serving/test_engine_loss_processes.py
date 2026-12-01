@@ -1,9 +1,3 @@
-"""A router process over simulated engine processes keeps serving when an engine process dies.
-
-The engine dies before it answers. The request whose leg finds the dead engine retries once on the
-engines left, and the refused connection holds the dead engine out of placement.
-"""
-
 import json
 import os
 import signal
@@ -23,12 +17,6 @@ EJECT_AFTER = 3
 
 
 class EngineLossTests(unittest.TestCase):
-    """One prefill and one decode engine.
-
-    The decode engine's process is killed before any request reaches it, so the first byte of each
-    decode leg it gets never comes.
-    """
-
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -99,14 +87,12 @@ class EngineLossTests(unittest.TestCase):
                 self.assertTrue(response.json()["choices"][0]["text"])
         rows = self.terminal_rows()
         self.assertEqual([row["terminal"] for row in rows], ["completed"] * (EJECT_AFTER + 1))
-        # The request that met the dead engine retried once, on the engine left.
         [failure] = rows[0]["attempt_failures"]
         self.assertEqual(
             (failure["phase"], failure["decode_iid"], failure["retry_reason"]),
             ("decode", "e1", "allowed"),
         )
         self.assertEqual(rows[0]["attempts"], 2)
-        # The refused connection held the dead engine out, so no later request tried it.
         self.assertEqual([row["attempt_failures"] for row in rows[1:]], [[]] * EJECT_AFTER)
         excluded = [row for row in self.journal() if row.get("action") == "process_excluded"]
         self.assertEqual([row["iid"] for row in excluded], ["e1"])

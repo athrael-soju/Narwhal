@@ -9,10 +9,7 @@ from .plan import CUDA_BUILD_SUFFIX, MAX_RUNNING_REQUESTS, SETTINGS, TRANSFER_PA
 
 # At page size 1, FlashInfer decode attention costs less per KV token in the batch than Triton.
 DECODE_ATTENTION_BACKEND = "flashinfer"
-# Engines from this release switch roles with the overlap scheduler and FlashInfer decode
-# attention. With the overlap scheduler on, a switched decode engine of an earlier release
-# exits under load, or on its second switch back to decode. sgl-project/sglang#41927 and #43760
-# fix both.
+# Earlier releases exit under load on role switches with the overlap scheduler (sglang#41927).
 OVERLAP_RELEASE = (0, 5, 23)
 
 IMAGE_PACKAGES = "sglang|torch|" + "|".join(
@@ -34,9 +31,7 @@ def runtime(observed: dict, setting: Callable[[str, str], str], connector: str) 
         and fields.get("prefix_caching") is not False
         and "--mamba-radix-cache-strategy" not in args
     ):
-        # A switched decode engine caches the SSM states of finished requests. With the extra
-        # buffer, a request needs three state slots. SGLang's decode admission evicts a cached
-        # state only when no slot is free, so the engine exits under load.
+        # A request needs three state slots here, and admission evicts only when none is free.
         args += ["--mamba-radix-cache-strategy", "no_buffer"]
         if "--disable-overlap-schedule" not in args:
             args.append("--disable-overlap-schedule")

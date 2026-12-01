@@ -40,7 +40,6 @@ def started_at_seconds(started: str) -> float:
     if match is None:
         raise ValueError(f"container start {started!r} is not a UTC RFC 3339 time")
     seconds = datetime.fromisoformat(match.group(1) + "+00:00").timestamp()
-    # Microseconds keep the value exact across reads of one container start.
     return seconds + int((match.group(2) or "0")[:6].ljust(6, "0")) / 1e6
 
 
@@ -79,7 +78,6 @@ def _record(directory: int, name: str, reported: int) -> None:
     now = time.time()
     for entry in os.listdir(directory):
         earlier_boot = entry.startswith("boot-") and entry != name
-        # A draft this old belongs to a reader that stopped before it finished.
         abandoned = entry.startswith(".boot-") and (
             now - os.stat(entry, dir_fd=directory, follow_symlinks=False).st_mtime > DRAFT_SECONDS
         )
@@ -98,7 +96,6 @@ def _record(directory: int, name: str, reported: int) -> None:
             if _recorded(directory, name) is None:
                 os.replace(draft, name, src_dir_fd=directory, dst_dir_fd=directory)
         except OSError:
-            # A file system with no hard links takes the record by rename.
             os.replace(draft, name, src_dir_fd=directory, dst_dir_fd=directory)
     finally:
         with contextlib.suppress(FileNotFoundError):
@@ -106,13 +103,7 @@ def _record(directory: int, name: str, reported: int) -> None:
 
 
 def boot_time() -> int:
-    """Return the host's boot time as first read by one of this user's processes in this boot.
-
-    The record sits in a private directory under `BOOT_RECORDS`. /proc/stat derives btime from the
-    wall clock less the uptime, so each clock correction moves it. Readers that take the record
-    agree on one value for the whole boot. A reader that cannot use the record logs a warning and
-    returns the reported value.
-    """
+    """Return the host's boot time as first read by one of this user's processes in this boot."""
     reported = _reported_boot_time()
     try:
         name = f"boot-{BOOT_ID.read_text().strip()}"

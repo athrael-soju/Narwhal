@@ -46,15 +46,9 @@ The evidence of each host is in `stages/images/<host-id>/attempt-<n>/`. `images.
 
 ## Copying the role files
 
-`roles` writes every host's role files from the configuration that `discover` wrote. It copies this host's files into its deployment directory, `~/Narwhal-deploy/<run ID>`, where every later stage of the run works. The files go over SSH as one archive. The stage checks each file against its SHA-256 on the host before the file replaces the previous copy. Each file is mode 0600:
+`roles` writes every host's role files from the configuration that `discover` wrote. It copies this host's files into its deployment directory, `~/Narwhal-deploy/<run ID>`, where every later stage of the run works. The files go over SSH as one archive, and the stage checks each against its SHA-256 on the host before it replaces the previous copy. Each file is mode 0600.
 
-| File | Content | Path in the deployment directory |
-| --- | --- | --- |
-| `.env.<role>` | One role environment per role on the host | `runs/deployment/.env.<role>` |
-| `engine-launch.engine-<n>.json` | The selected launch record for each engine role | `config/engine-launch.engine-<n>.json` |
-| `fleet.local.json` | The fleet configuration from discovery, on the router hosts | `runs/deployment/fleet.json` |
-| `profiling-limits.json` | Profiling limits from each engine's sequence limit, on the router hosts | `runs/deployment/profiling-limits.json` |
-| `cache_capture_hook.py`, `transfer_measure.py` | Helper snapshots for engine hosts of a backend that uses them | `runs/deployment-tools/` |
+[Generated host-side files](../configuration/04-Deployment-Inputs.md#generated-host-side-files) lists each file, its path and its source.
 
 The stage refuses a fleet whose `hardware.accelerator`, `hardware.accelerators_per_engine` or `hardware.tensor_parallel` differs from an engine's launch record `accelerator`, number of `gpu_ids` or `tensor_parallel_size`. The error names the role and the field. [Inspecting every engine host](03-Validate-Engines.md#inspecting-every-engine-host) then checks each launch record against its host's GPUs.
 
@@ -90,7 +84,7 @@ A step that needs more asks for it:
 - Fabric qualification over RDMA gets the verbs devices and locked memory.
 - The monitoring stage gets the host's process namespace.
 
- The router, sidecars and witness run as detached containers of the same image, with `--init` and Docker's `on-failure` restart policy.
+The router, sidecars and witness run as detached containers of the same image, with `--init` and Docker's `on-failure` restart policy.
 
 ## Opening a role shell
 

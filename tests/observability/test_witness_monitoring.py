@@ -1,5 +1,3 @@
-"""The monitoring stack scrapes `narwhal-witness`, and the dashboard reads what it exports."""
-
 from __future__ import annotations
 
 import json
@@ -20,7 +18,6 @@ from narwhal.runtime.witness import StateFile, Witness
 
 
 def witness_metric_names() -> set[str]:
-    """Return the metric names a running witness exports."""
     with tempfile.TemporaryDirectory() as folder:
         state = StateFile(Path(folder) / "witness.json")
         state.save({"epoch": 0, "holder": "", "ttl_s": 0.0, "released": True})
@@ -128,10 +125,8 @@ class WitnessPanelTests(unittest.TestCase):
         )
         self.assertLessEqual(used, witness_metric_names())
         for expression in expressions:
-            # Every selector names the witness job, so the fleet matcher scopes each one.
             for selector in re.findall(r"\{([^{}]*)\}", expression):
                 self.assertIn('job="narwhal-witness"', selector)
-        # The panel sits in the dashboard's layout.
         names = [
             item["spec"]["element"]["name"]
             for row in shipped["spec"]["layout"]["spec"]["rows"]
@@ -152,8 +147,6 @@ def witness_panel() -> dict:
 
 
 class NoWitnessLaneTests(unittest.TestCase):
-    """A fleet whose witness Prometheus does not scrape gets one lane that says so."""
-
     def lane(self) -> tuple[str, dict]:
         panel = witness_panel()
         label = "No witness is scraped for this fleet"
@@ -195,7 +188,6 @@ class NoWitnessLaneTests(unittest.TestCase):
         cases = {
             "no witness": ([router], "0"),
             "witness up": ([router, (witness, "1x24")], None),
-            # A witness whose scrape fails shows Down in its own lane instead.
             "witness down": ([router, (witness, "0x24")], None),
         }
         for name, (inputs, expected) in cases.items():

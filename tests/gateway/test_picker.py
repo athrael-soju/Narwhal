@@ -1,8 +1,3 @@
-"""The endpoint picker sends a request only to the router that holds the router Lease.
-
-It does so while the router's pod is Ready and the Lease is renewed. It never picks the standby.
-"""
-
 import unittest
 
 from narwhal.gateway import metrics
@@ -87,14 +82,12 @@ class PickerTests(unittest.TestCase):
     def test_picks_follow_the_lease_to_the_new_holder(self):
         self.renew()
         self.assertEqual(self.picker.pick().endpoint, endpoint("router-0"))
-        # The active router stops: its pod is deleted and it releases the Lease.
         self.picker.observe_pod("router-0", pod("router-0", deleting=True))
         self.assertEqual(self.picker.pick().reason, p.NOT_READY)
         self.renew("", version="12")
         self.assertEqual(self.picker.pick().reason, p.RELEASED)
         self.renew("router-1", epoch=2, version="13")
         self.assertEqual(self.picker.pick(), p.Pick("router-1", endpoint("router-1")))
-        # The replaced router-0 comes back as the standby: still never picked.
         self.picker.observe_pod("router-0", pod("router-0", container="containerd://b"))
         for _ in range(3):
             self.assertEqual(self.picker.pick().router, "router-1")
@@ -102,7 +95,6 @@ class PickerTests(unittest.TestCase):
         self.assertEqual(self.picker.lease_changes, 2)
 
     def test_the_standby_is_never_picked(self):
-        """Whatever the pods and the Lease say, a pick is the Lease holder's address."""
         states = [
             lease("router-0", version="20"),
             lease("router-1", epoch=2, version="21"),
@@ -126,8 +118,6 @@ class PickerTests(unittest.TestCase):
         self.renew()
         self.clock.now += 3.4
         self.assertEqual(self.picker.pick().router, "router-0")
-        # The holder fences itself 4 s after it sent its last renewal with the default timings,
-        # and the picker allows half a second for that renewal to reach it.
         self.clock.now += 0.1
         self.assertEqual(self.picker.pick().reason, p.STALE)
         self.renew(version="12")
@@ -146,12 +136,10 @@ class PickerTests(unittest.TestCase):
     def test_a_lease_read_at_start_counts_once_the_holder_renews_it(self):
         self.picker.observe_lease(lease("router-0"), written=False)
         self.assertEqual(self.picker.pick().reason, p.UNCONFIRMED)
-        # Read again, as after an expired watch: the same version stays unconfirmed.
         self.picker.observe_lease(lease("router-0"), written=False)
         self.assertEqual(self.picker.pick().reason, p.UNCONFIRMED)
         self.renew()
         self.assertEqual(self.picker.pick().router, "router-0")
-        # A renewal the picker already holds keeps the time it first saw it.
         self.clock.now += 4.5
         self.renew()
         self.assertEqual(self.picker.pick().reason, p.STALE)
@@ -159,12 +147,10 @@ class PickerTests(unittest.TestCase):
     def test_a_restarted_holder_container_is_a_standby_until_the_lease_moves(self):
         self.renew()
         self.assertEqual(self.picker.pick().router, "router-0")
-        # The router container restarts. The new process starts as router-1's standby.
         self.picker.observe_pod("router-0", pod("router-0", ready=False, container=""))
         self.picker.observe_pod("router-0", pod("router-0", container="containerd://b"))
         self.renew(version="12")
         self.assertEqual(self.picker.pick().reason, p.RESTARTED)
-        # Its new process may win the Lease again, at a new epoch, and is then picked.
         self.renew(epoch=2, version="13", process="77c1")
         self.assertEqual(self.picker.pick().router, "router-0")
 

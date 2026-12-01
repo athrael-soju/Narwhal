@@ -1,9 +1,6 @@
 """The router's control token, the bearer credential of its privileged routes.
 
-The routes change membership, trust or lifecycle. The operator supplies it, as for the engine API
-key. It holds at least 32 random bytes, written as at least 64 hex digits or 43 base64url
-characters. This module needs only the standard library, so host tools import it without the
-router's dependencies.
+This module needs only the standard library, so host tools import it without the router.
 """
 
 from __future__ import annotations
@@ -19,8 +16,6 @@ BASE64URL_CHARACTERS = 43
 GENERATE = "python -c 'import secrets; print(secrets.token_hex(32))'"
 
 
-# The body of every 401 a control route answers. It names the token and its setting, and holds
-# nothing of the route, the token or the request.
 UNAUTHENTICATED_ERROR = {
     "error": {
         "message": (

@@ -1,5 +1,3 @@
-"""Admit an engine to the fleet after the readmission checks pass."""
-
 from __future__ import annotations
 
 import asyncio
@@ -33,7 +31,6 @@ class JoinOutcome:
     iid: str
     joined: bool
     generation: int
-    # The reason a precondition refused the join before any engine was contacted.
     refused: str = ""
     checks: list[str] = field(default_factory=list)
     failures: list[str] = field(default_factory=list)
@@ -116,10 +113,7 @@ async def join_engine(
 ) -> JoinOutcome:
     """Validate `spec` out of placement and add it to a new generation when every check passes.
 
-    The checks are the readmission checks, plus a KV pair handoff with a live peer. The reloaded
-    profile store must hold a profile for every engine in the proposed set. A configured first-token
-    calibration must cover every pair the new engine forms. The caller holds
-    `router.lifecycle.lock`.
+    The caller holds `router.lifecycle.lock`.
     """
     manager = router.lifecycle
     current = router.membership

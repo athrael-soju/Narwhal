@@ -1,5 +1,3 @@
-"""Check breaker probes, recovery decisions and admission cleanup."""
-
 import asyncio
 import math
 import tempfile
@@ -28,8 +26,6 @@ from tests.fixtures import bind_identity_profiles, fleet
 
 
 class RouterVerificationTests(unittest.IsolatedAsyncioTestCase):
-    """Probe outcomes resolve actual scheduler holds and preserve request accounting."""
-
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -55,7 +51,6 @@ class RouterVerificationTests(unittest.IsolatedAsyncioTestCase):
             count.assert_not_awaited()
 
     async def test_text_chat_and_non_token_arrays_keep_strict_tokenization(self):
-        """Only a valid flat token-ID prompt bypasses the exact-count route."""
         self.cfg.tokenize = True
         bodies = [
             {"prompt": "hello"},
@@ -79,7 +74,6 @@ class RouterVerificationTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(count.await_args.kwargs["strict"])
 
     async def test_sizing_skips_a_failed_tokenizer_until_a_count_succeeds(self):
-        """Failed exact counting fails this request. The next counts avoid that engine."""
         self.cfg.tokenize = True
         # One exact-count attempt per request isolates the backoff from moved counts.
         self.cfg.serving = replace(self.cfg.serving, max_attempts=1)
@@ -112,9 +106,7 @@ class RouterVerificationTests(unittest.IsolatedAsyncioTestCase):
             count.assert_not_awaited()
 
     async def test_a_failing_tokenizer_waits_out_a_backoff_that_its_own_success_clears(self):
-        """A failed engine's backoff doubles per failure and survives other engines' success."""
         self.cfg.tokenize = True
-        # One exact-count attempt per request isolates the backoff from moved counts.
         self.cfg.serving = replace(self.cfg.serving, max_attempts=1)
         # Failed counts feed the breaker. These engines stay live to show the backoff alone.
         self.router.scheduler.availability.eject_after = 10**6
@@ -152,9 +144,7 @@ class RouterVerificationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(bad, urls)
 
     async def test_backoff_doubles_caps_and_clears_on_own_success(self):
-        """A failed engine's backoff doubles to its cap. Its next successful count clears it."""
         self.cfg.tokenize = True
-        # Failed counts feed the breaker. These engines stay live to show the backoff alone.
         self.router.scheduler.availability.eject_after = 10**6
         now = [100.0]
         self.router._clock = lambda: now[0]
@@ -186,11 +176,8 @@ class RouterVerificationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.router.sizer.backoff[bad.iid], (1, now[0] + 1.0))
 
     async def test_sustained_tokenizer_failures_keep_the_engine_error_and_the_capped_backoff(self):
-        """Every consecutive failed count raises the engine error and holds the capped backoff."""
         self.cfg.tokenize = True
-        # One exact-count attempt per request isolates the backoff from moved counts.
         self.cfg.serving = replace(self.cfg.serving, max_attempts=1)
-        # Failed counts feed the breaker. These engines stay live to show the backoff alone.
         self.router.scheduler.availability.eject_after = 10**6
         now = [100.0]
         self.router._clock = lambda: now[0]
@@ -209,7 +196,6 @@ class RouterVerificationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual({until for _, until in backoff}, {now[0] + TOKENIZE_BACKOFF_MAX_S})
 
     async def test_exact_counts_spread_across_the_least_occupied_engines(self):
-        """Idle engines share the counts in turn. The counts skip an occupied engine."""
         self.cfg.tokenize = True
         live = self.router.scheduler.live_instances()
         busy = live[0]
@@ -225,7 +211,6 @@ class RouterVerificationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(max(urls.count(u) for u in set(urls)), 2)
 
     async def test_health_verification_keeps_inconclusive_holds_and_resolves_health_evidence(self):
-        """Ejecting a suspect engine requires a failed health probe."""
         for answer in (None, True, False):
             with (
                 self.subTest(answer=answer),
@@ -235,7 +220,6 @@ class RouterVerificationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual("e0" in self.router.scheduler.ejected, answer is False)
 
     def test_probe_resolution_defers_inconclusive_legs_and_ejects_failed_inference(self):
-        """Only two conclusive passing legs permit inference recovery."""
         for probe, result in (
             (None, False),
             (InferenceProbe(ProbeLeg(inconclusive=True), ProbeLeg()), False),
@@ -248,7 +232,6 @@ class RouterVerificationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("e0", self.router.scheduler.ejected)
 
     async def test_inference_recovery_verifies_every_recorded_producer(self):
-        """Recovery clears a suspect after every recorded transfer path passes."""
         self.router.verifier.sources["e3"] = {"", "e0"}
         self.router.scheduler.inference_suspects.add("e3")
         with patch.object(
@@ -266,7 +249,6 @@ class RouterVerificationTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("e3", self.router.scheduler.inference_suspects)
 
     async def test_inference_probes_count_as_router_requests_on_each_engine_they_reach(self):
-        """The engines table reads a probe as router work on the probed engine and its peer."""
         monitor = self.router.monitor
 
         async def sent_by(verify):
@@ -279,14 +261,12 @@ class RouterVerificationTests(unittest.IsolatedAsyncioTestCase):
                 await verify()
             return Counter(monitor.requests_sent) - before
 
-        # A decode engine: one standalone probe and one through its recorded producer.
         self.router.verifier.sources["e3"] = {"", "e0"}
         self.router.scheduler.inference_suspects.add("e3")
         sent = await sent_by(
             lambda: self.router.verifier.verify_inference("e3", self.cfg.engines[1].url)
         )
         self.assertEqual(sent, {"e0": 1, "e3": 2})
-        # A prefill engine bound to its role: one probe through each live consumer.
         self.router.scheduler.availability.roles_bound = True
         self.router.scheduler.inference_suspects.add("e0")
         sent = await sent_by(
@@ -295,7 +275,6 @@ class RouterVerificationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sent, {"e0": 1, "e3": 1})
 
     async def test_new_or_missing_transfer_paths_keep_verification_pending(self):
-        """Recovery waits for checks of newly added producers."""
         self.router.verifier.sources["e3"] = {"unknown"}
         with patch.object(
             self.router.engines,
@@ -303,7 +282,6 @@ class RouterVerificationTests(unittest.IsolatedAsyncioTestCase):
             new=AsyncMock(return_value=InferenceProbe(ProbeLeg(), ProbeLeg())),
         ) as probe:
             await self.router.verifier.verify_inference("e3", self.cfg.engines[1].url)
-        # An unconfigured producer gives way to a live one.
         self.assertEqual(probe.call_args.kwargs["prefill_url"], self.cfg.engines[0].url)
         self.assertNotIn("e3", self.router.verifier.sources)
         self.router.verifier.sources["e3"] = {""}
@@ -320,7 +298,6 @@ class RouterVerificationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("e3", self.router.verifier.sources)
 
     async def test_verification_task_cleanup_runs_after_failure_and_missing_engine(self):
-        """Every completed verification releases its deduplication key and records cadence."""
         for iid, kind in (
             ("unknown", "verify_health"),
             ("e0", "verify_health"),
@@ -346,7 +323,6 @@ class RouterVerificationTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.router.verifier.tasks)
 
     def test_leg_failures_deduplicate_probes_and_preserve_source_identity(self):
-        """Repeated stream failures start one probe and record the producer ID."""
         with patch.object(self.router.verifier, "start") as start:
             self.router.verifier.leg_failed(
                 "e3", httpx.ReadTimeout("decode"), prefill_iid="e0", decode_leg=True
@@ -364,7 +340,6 @@ class RouterVerificationTests(unittest.IsolatedAsyncioTestCase):
             failure.assert_not_called()
 
     def test_an_engine_that_refuses_the_router_credential_answers_unhealthy(self):
-        """A 401 is an inference-status failure, never an answer that clears the streak."""
         refused = EngineError("prefill", "http://engine", 401, "Unauthorized")
         with (
             patch.object(self.router.scheduler, "record_answer") as answer,
@@ -375,7 +350,6 @@ class RouterVerificationTests(unittest.IsolatedAsyncioTestCase):
         failure.assert_called_once_with("e0", "inference_status")
 
     async def test_admission_rejection_and_queue_expiry_leave_one_terminal_outcome(self):
-        """Rejected and expired requests leave the queue before returning 429 and 504."""
         with patch.object(self.router, "max_concurrent", 0):
             response = await self.router.serve(
                 "/v1/completions", {"model": self.cfg.model, "prompt": "x"}, {}
@@ -392,7 +366,6 @@ class RouterVerificationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((self.router.rejected, self.router.expired), (1, 1))
 
     async def test_bounded_queue_publishes_prefill_risk_before_waiting(self):
-        """A sized offer joins live waiting state before it signals control."""
 
         def signal(request, *, at):
             self.assertIs(self.router.monitor.waiting[request.rid], request)
@@ -411,7 +384,6 @@ class RouterVerificationTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.router.monitor.waiting)
 
     async def test_unexpected_admission_failure_releases_request_ownership(self):
-        """A queue exception clears waiting state and counts one failed request before reraising."""
         with (
             patch.object(
                 self.router.admission_queue, "acquire", side_effect=ValueError("queue failed")
@@ -425,8 +397,6 @@ class RouterVerificationTests(unittest.IsolatedAsyncioTestCase):
 
 
 class OverloadVerificationTests(unittest.IsolatedAsyncioTestCase):
-    """Overload stays out of inference verification. The only engine of a pinned role stays live."""
-
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)

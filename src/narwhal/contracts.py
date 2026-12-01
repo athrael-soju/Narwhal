@@ -29,11 +29,10 @@ DEPLOYMENT_STATUS = "deployment_status"
 TRIAL = "trial"
 RELEASE_MANIFEST = "release_manifest"
 
-# The API group of the `NarwhalFleet` resource, and of every Kubernetes label, annotation,
-# condition type, scheduling gate and Lease name that Narwhal writes. It is a placeholder under
-# `example.com`, which RFC 2606 reserves. It becomes a registered project domain before the
-# resource reaches `v1beta1`. docs/deploy/API-Group.md gives the steps to change it.
-API_GROUP = "narwhal.example.com"
+# The group of `NarwhalFleet` and of every Kubernetes label, annotation, condition type,
+# scheduling gate and Lease name that Narwhal writes. docs/deploy/API-Group.md gives the steps to
+# change it.
+API_GROUP = "narwhal-inference.com"
 
 
 @dataclass(frozen=True)
@@ -53,33 +52,23 @@ CONTRACTS: dict[str, Contract] = {
     FLEET: Contract("narwhal.fleet", 2),
     EFFECTIVE_CONFIG: Contract("narwhal.effective-config", 2),
     PROFILES: Contract("narwhal.profiles"),
-    # Version 2 is the handoff that a primary signs under the control token. A version 1 primary
-    # signs none, so no standby of version 2 can shadow it.
+    # A version 1 primary signs no handoff, so no version 2 standby can shadow it.
     HANDOFF: Contract("narwhal.handoff", 2),
     LEASE: Contract("narwhal.router-lease"),
-    # The state file of `narwhal-witness`, the lease of a router pair on SSH hosts.
     WITNESS: Contract("narwhal.witness-lease"),
     LIFECYCLE: Contract("narwhal.lifecycle"),
     MEMBERSHIP: Contract("narwhal.membership"),
     JOURNAL: Contract("narwhal.journal"),
     STATE: Contract("narwhal.state"),
-    # Version 4 adds the `origin` label to `narwhal_slo_seconds`.
     METRICS: Contract("narwhal.metrics", 4),
     ATTESTATION: Contract("narwhal.attestation"),
     CLI: Contract("narwhal.contract-manifest"),
     COMMAND_RESULT: Contract("narwhal.command-result"),
     DIAGNOSTIC_BUNDLE: Contract("narwhal.diagnostic-bundle"),
-    # Version 3 keys the digests of inputs and outputs. A reader keys a version 2 record on read.
-    # Version 4 adds the `reused` field of each stage. It reads as null from an older record.
-    # Version 5 adds the `job_uids` field of each stage. It reads as empty from an older record.
-    # Version 6 makes the topology a `discover` output, its `topology` product. The input digests
-    # of a version 5 record differ, so its discover stage and every later stage run again.
-    # Version 7 replaces the package and install stages of the SSH target with images. No build
-    # reads an older record.
+    # A record before version 6 reruns discover and later stages; no build reads one before 7.
     DEPLOYMENT_RUN: Contract("narwhal.deployment-run", 7),
     DEPLOYMENT_STATUS: Contract("narwhal.deployment-status"),
     TRIAL: Contract("narwhal.capacity-trial"),
-    # The images and charts one release pins, which a fleet pins in spec.release.
     RELEASE_MANIFEST: Contract("narwhal.release-manifest"),
 }
 

@@ -19,7 +19,7 @@ Before draining, record:
 - their process or container identities
 - the immutable build
 
-Set `ROUTER_URL` to the router that holds the lease, at its own address and not the load balancer's. The load balancer answers the lifecycle and state routes with HTTP 404. The standby answers them with HTTP 503. The the loop below keeps the router whose `GET /narwhal/lifecycle` succeeds. On a `narwhal deploy` fleet the routers are at `spec.ssh.router.url` and `spec.ssh.standby.url`. A fleet with one router has only the first. After a takeover, set it again. Replace `e0` with the engine ID. Create a private run directory:
+Set `ROUTER_URL` to the router that holds the lease, at its own address and not the load balancer's. The load balancer answers the lifecycle and state routes with HTTP 404. The standby answers them with HTTP 503. The loop below keeps the router whose `GET /narwhal/lifecycle` succeeds. On a `narwhal deploy` fleet the routers are at `spec.ssh.router.url` and `spec.ssh.standby.url`. A fleet with one router has only the first. After a takeover, set it again. Replace `e0` with the engine ID. Create a private run directory:
 
 ```bash
 for url in http://router-a:8000 http://router-b:8000; do
@@ -49,7 +49,7 @@ On vLLM, a stopped engine's GPU memory stays allocated while another engine on i
 
 Under `recovery.engine_restart_policy: whole_wave`, restart the engines as one wave. [Drain the wave](#drain-the-wave), wait for `wave.ready_to_stop`, stop every engine container as in step 2, and run `narwhal deploy run --run <run>`. The fleet serves nothing from the drain until `router-start` readmits the held wave as one set, which it does once every member runs a new process. A wave with a member that the run did not restart stays held, and `router-start` names that member.
 
-To change the checkpoint or the release, change its inputs and run, as [Deploying a new release](../Deploy.md#deploying-a-new-release) describes. The run stops every engine, starts and attests the new wave, and restarts the routers with every engine in placement, with no step by hand. The fleet refuses requests from the moment `engine-inspect` stops the engines until `router-start` passes.
+To change the checkpoint or the release, change its inputs and run, as [Deploying a new release](../Deploy.md#deploying-a-new-release) describes. The run stops every engine, starts and attests the new wave, and restarts the routers with every engine in placement, with no step by hand.
 
 A router of a `narwhal deploy` fleet reads the fleet file and profile store that its `fleet-limits` stage wrote: `runs/deploy/<run-id>/stages/fleet-limits/attempt-<n>/fleet.json` and the files beside it. It does not read `runs/deployment/fleet.json`. A file you edit there is a changed stage output, so the next run reruns `fleet-limits` and every stage after it, and writes the file again. [Activating replacement profiles](#activating-replacement-profiles) restarts the router by hand outside its unit. `narwhal deploy status` then reports the router as gone, and the next run starts it again from the `fleet-limits` fleet.
 
@@ -90,8 +90,6 @@ assert engine["old_process_start"] is not None, engine
 print("e0 ready to stop")
 PY
 ```
-
-Stop the engine when the check passes.
 
 ### Replace the process
 
@@ -243,8 +241,6 @@ print("wave ready to stop:", state["wave"]["id"])
 PY
 ```
 
-Stop the engines through their process manager when the check passes.
-
 ### Restart the fleet
 
 1. Restart every engine and attestation sidecar from one immutable build with the recorded process manager commands.
@@ -260,8 +256,6 @@ curl -fsS -X POST "$ROUTER_URL/narwhal/lifecycle/readmit" \
   -H 'content-type: application/json' \
   -d '{"wave":true}' > "$RUN_DIR/wave-readmitted.json"
 ```
-
-Every wave member returns to placement together when every member passes every [readmission check](#request-readmission).
 
 Verify the completed wave:
 

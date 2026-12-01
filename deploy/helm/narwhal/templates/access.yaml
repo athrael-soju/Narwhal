@@ -1,10 +1,3 @@
-{{- /*
-The engines' ServiceAccount, which each engine pod's attestation sidecar and the sidecar-verify
-Jobs run as: it may get the namespace's pods and nothing else. The fleet-editor Role is the
-access to bind to whoever writes the fleet. Kubernetes' edit and admin roles do not include it,
-because writing a fleet lets the controller run hostNetwork engine and fabric pods and hand the
-engine API key Secret to them.
-*/ -}}
 {{- $engine := include "narwhal.engineAccount" . }}
 apiVersion: v1
 kind: ServiceAccount

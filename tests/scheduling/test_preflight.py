@@ -763,7 +763,6 @@ class PreflightTests(unittest.IsolatedAsyncioTestCase):
         report = Report()
         produced = await gate_produce(self.cfg, {"e0", "e3"}, client, report)
         self.assertEqual(set(produced), {"e0"})
-        # A probe that the model would end at once still hands off.
         self.assertTrue(client.prefill.await_args_list[0].args[2]["ignore_eos"])
         self.assertEqual(len(report.failed), 1)
 
@@ -857,7 +856,6 @@ class PreflightTests(unittest.IsolatedAsyncioTestCase):
             "check does not apply",
             printed.getvalue(),
         )
-        # On one host the pair's KV must be seen crossing the HCA, so the counter is needed.
         boots["engine-3.invalid"] = "a"
         report = Report()
         with redirect_stdout(io.StringIO()):
@@ -889,7 +887,6 @@ class PreflightTests(unittest.IsolatedAsyncioTestCase):
             await transfer.gate_hca(self.cfg, {"e0", "e3"}, report, transport)
         self.assertEqual(report.failed, [])
         for named in ("node-a", None):
-            # One node, or a reading that names no host, as on SSH hosts: the boot ID decides.
             hosts["engine-3.invalid"] = named
             hosts["engine-0.invalid"] = named
             report = Report()
@@ -898,8 +895,7 @@ class PreflightTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(report.failed), 2, named)
 
     async def test_a_one_node_ucx_tcp_fleet_passes_the_hca_gate_with_no_hca_readings(self):
-        # ucx_tcp engines send KV over the node's network: their sidecars publish no HCA port,
-        # so preflight needs no HCA counters, which a node in a container may not expose.
+        # ucx_tcp sidecars publish no HCA port; a containerised node may not expose HCA counters.
         def sidecar(request):
             self.assertEqual(request.url.path, "/v1/hca")
             return httpx.Response(404, json={"detail": "Not Found"})
@@ -913,7 +909,6 @@ class PreflightTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(printed.getvalue(), "")
 
     async def test_a_mixed_layout_still_needs_the_counters_of_its_same_node_pair(self):
-        # Two ucx_rdma engines share node-a and a third runs on node-b: the pair on node-a
         # still needs readable counters, and the engine on node-b needs none.
         missing = "/sys/class/infiniband/mlx5_0/ports/1/counters/port_xmit_data: missing"
         third = replace(
@@ -1488,7 +1483,6 @@ class PreflightTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any("stale" in failure for failure in report.failed))
 
     def test_profile_gate_warns_when_decode_stops_below_the_sequence_limit(self):
-        """A recorded `max_num_seqs` above the profiled request range is a warning."""
         store = ProfileStore(self.cfg.profiles_path)
         for spec in self.cfg.engines:
             store.put(profile(spec.iid))
@@ -1508,10 +1502,7 @@ class PreflightTests(unittest.IsolatedAsyncioTestCase):
             ({"engines": {first: {"max_num_seqs": 64, "profile": measured}}}, [rerun]),
             ({"engines": {first: {"max_num_seqs": 16, "profile": measured}}}, []),
             ({"engines": {first: {"profile": measured}}}, []),
-            # Evidence for another measurement of the engine says nothing about this row.
             ({"engines": {first: {"max_num_seqs": 64, "profile": other}}}, []),
-            # Decode seats stop at the profiled maximum whatever stopped the sweep, so a sweep
-            # bound by the KV cache warns too, with the remedy for that cause.
             (
                 {
                     "engines": {
@@ -1534,7 +1525,6 @@ class PreflightTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(report.warnings, expected)
 
     def test_profile_gate_names_the_kv_cache_of_a_default_limit_engine(self):
-        """A 256-sequence engine whose KV cache holds 88 streams warns with the KV remedy."""
         first = self.cfg.engines[0].iid
         row = profile(first, decode_max_requests=88, kv_capacity_tokens=967_728)
         store = ProfileStore(self.cfg.profiles_path)
@@ -1579,7 +1569,6 @@ class PreflightTests(unittest.IsolatedAsyncioTestCase):
         measuring.write_text(
             json.dumps({"engines": {first: {"max_num_seqs": 64, "profile": measured}}})
         )
-        # A later source holds a failed run of the same engine, which carries no profile.
         failed = samples.with_name("failed.samples.json")
         failed.write_text(json.dumps({"engines": {first: {"max_num_seqs": 16, "error": "x"}}}))
 
@@ -1589,10 +1578,8 @@ class PreflightTests(unittest.IsolatedAsyncioTestCase):
         for sources, warned in (
             ([source(measuring), source(failed)], True),
             ([source(failed)], False),
-            # Malformed and self-referencing sources are read as far as they go.
             (7, False),
             ([{"samples": str(samples)}, source(measuring)], True),
-            # A source that changed after the merge is not read.
             ([{**source(measuring), "samples_sha256": "0" * 64}], False),
         ):
             with self.subTest(sources=sources):
@@ -1604,7 +1591,6 @@ class PreflightTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(len(report.warnings), 1 if warned else 0)
 
     def test_profile_gate_reads_merged_sources_from_another_working_directory(self):
-        """A merged sidecar finds its sources next to the merged store, wherever preflight runs."""
         root = self.cfg.profiles_path.parent
         first = self.cfg.engines[0].iid
         rows = [profile(spec.iid) for spec in self.cfg.engines]
@@ -1646,8 +1632,6 @@ class PreflightTests(unittest.IsolatedAsyncioTestCase):
         with chdir(elsewhere.name):
             gate_profile(self.cfg, report)
         self.assertEqual(report.warnings, [warning])
-        # A sidecar whose merge recorded no paths from the merged store names its sources from the
-        # directory the merge ran in.
         merged.with_suffix(".samples.json").write_text(
             json.dumps(
                 {
@@ -1694,15 +1678,10 @@ class PreflightTests(unittest.IsolatedAsyncioTestCase):
         skipped = [{"input_tokens": 8192, "concurrency": 64}]
         other = asdict(replace(row, tpot_slope=1))
         for document, expected in (
-            # Profiled without --limits: the sidecar records no limit.
             ({"engines": {"e0": {"profile": asdict(row)}}}, [rerun]),
-            # Profiled without --limits, and the KV cache bounded the sweep.
             ({"engines": {"e0": {"profile": asdict(row), "decode_skipped": skipped}}}, [kv_bound]),
-            # No evidence measured this row, so the cause is unknown.
             ({"engines": {"e0": {"profile": other}}}, [unknown]),
-            # The limits file already set this bound, and the profile gate reports it.
             ({"engines": {"e0": {"max_num_seqs": 64, "profile": asdict(row)}}}, []),
-            # A limits file below the attested limit is stale, whatever bounded the sweep.
             (
                 {
                     "engines": {
@@ -1716,7 +1695,6 @@ class PreflightTests(unittest.IsolatedAsyncioTestCase):
                 },
                 [stale],
             ),
-            # A sidecar with no limits file path.
             ({"engines": {"e0": {"max_num_seqs": 32, "profile": asdict(row)}}}, [unnamed]),
         ):
             with self.subTest(document=document):
@@ -1733,9 +1711,7 @@ class PreflightTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(report.warnings, expected)
         samples.write_text(json.dumps({"engines": {"e0": {"profile": asdict(row)}}}))
         for live, cfg, failed in (
-            # An engine that fails the generation check gets a new profile, not this warning.
             ("other", self.cfg, True),
-            # Without an engine contract the router seats engines without an attested limit.
             (digest, replace(self.cfg, engine_contract=None), False),
         ):
             with self.subTest(live=live, contract=cfg.engine_contract is not None):
@@ -1869,7 +1845,6 @@ class PreflightTests(unittest.IsolatedAsyncioTestCase):
         store = ProfileStore(self.cfg.profiles_path)
         self.cfg.slo = replace(self.cfg.slo, tpot_s=0.5)
         first, second = (spec.iid for spec in self.cfg.engines)
-        # The first engine is the fastest. The budget must price the slowest, the second.
         store.put(profile(first))
         store.put(profile(second, ttft_c=0.5))
         slow = store.get(second).prefill_time(8192)

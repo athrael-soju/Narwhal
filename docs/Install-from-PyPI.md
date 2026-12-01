@@ -24,24 +24,13 @@ Expected `narwhal-serve --version` output:
 narwhal-inference <version>
 ```
 
-- `narwhal --help` lists the seven installed commands.
-- Each command accepts `--version` before its operational arguments.
-- Each `--version` invocation exits with status 0.
+`narwhal --help` lists the seven installed commands. Each command accepts `--version` before its operational arguments and exits with status 0.
 
-For each deployment:
-
-1. Record the version with the fleet configuration, engine image, and profiles.
-2. Pin the approved version on every router host.
+For each deployment, record the version with the fleet configuration, engine image, and profiles, and pin the approved version on every router host.
 
 ## Before serving requests
 
-The package installs the router and its commands. Provision the engines separately: vLLM with NIXL, SGLang with Mooncake, or TensorRT-LLM with UCX or NIXL.
-
-Then follow [Deploying a fleet](Deploy.md) to qualify the rest of the production inputs:
-
-- engine attestation
-- a fleet configuration
-- measured profiles
+Provision the engines separately: vLLM with NIXL, SGLang with Mooncake, or TensorRT-LLM with UCX or NIXL. Then follow [Deploying a fleet](Deploy.md) for engine attestation, a fleet configuration and measured profiles.
 
 ## Installing from a source checkout
 

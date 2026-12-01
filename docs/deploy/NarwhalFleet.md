@@ -10,7 +10,7 @@ Most fields hold on both targets. `spec.ssh` holds what only SSH hosts need: the
 
 `spec.controller`, `spec.serving` and `spec.recovery` hold the router fleet file's sections of the same names, with its keys in camelCase, on both targets. A key left out keeps the router's default, which the table states, and `fleet-limits` writes the keys set into the router's fleet file. A change to them reruns `fleet-limits`, `preflight`, `router-start` and `trial`. [Choosing admission, queue and retry settings](../operate/07-Admission-Queue-and-Retry-Settings.md) explains the serving and recovery settings.
 
-The API group `narwhal.example.com` is a placeholder. `example.com` is reserved by RFC 2606, so nobody else can own the name, but the group and the version `v1alpha1` will change before the resource reaches `v1beta1`, once the project owns a domain. Every label, annotation, condition type, scheduling gate and Lease name derives from the group, so all of them change with it, and each fleet will need moving to the new group. [Choosing the API group](API-Group.md) covers the choice, the change in this repository and the move of each fleet.
+The API group `narwhal-inference.com` is a domain the project holds. Every label, annotation, condition type, scheduling gate and Lease name derives from it. The version `v1alpha1` will change before the resource reaches `v1`. A cluster that holds fleets of the earlier group `narwhal.example.com` moves each one as in [Moving a cluster to the new group](API-Group.md#moving-a-cluster-to-the-new-group).
 
 The narwhal chart installs the schema below from its `crds/` directory, `deploy/helm/narwhal/crds`. `kubectl explain narwhalfleet.spec` prints the same descriptions from a cluster.
 
@@ -19,7 +19,7 @@ The narwhal chart installs the schema below from its `crds/` directory, `deploy/
 This fleet runs two engines on two hosts, with a router pair behind HAProxy and the witness on a third host, as `narwhal deploy init --router-pair` writes it. Every field it leaves out takes the default the [Fields](#fields) table states, such as each engine's ports, the profiling and calibration lengths, the fabric workload and the HAProxy image:
 
 ```yaml
-apiVersion: narwhal.example.com/v1alpha1
+apiVersion: narwhal-inference.com/v1alpha1
 kind: NarwhalFleet
 metadata:
   name: fleet
@@ -81,7 +81,7 @@ sshPasswords:
 This fleet runs two engines on two named nodes. The engine image is pinned by digest, HAProxy and the fabric Jobs run the narwhal chart's images, and the fleet names its own Secrets and checkpoint digest:
 
 ```yaml
-apiVersion: narwhal.example.com/v1alpha1
+apiVersion: narwhal-inference.com/v1alpha1
 kind: NarwhalFleet
 metadata:
   name: fleet
@@ -180,7 +180,7 @@ Each GPU node runs the engines of one fleet only. The engine pods use the host n
 
 <!-- Generated from SCHEMA in src/narwhal/deployment/fleet_resource.py by tools/maintenance/fleet_reference_doc.py. Edit the schema, then run the tool. -->
 
-`apiVersion: narwhal.example.com/v1alpha1`, `kind: NarwhalFleet`, scope `Namespaced`, plural `narwhalfleets`, category `narwhal`. The API server refuses a fleet that breaks these rules:
+`apiVersion: narwhal-inference.com/v1alpha1`, `kind: NarwhalFleet`, scope `Namespaced`, plural `narwhalfleets`, category `narwhal`. The API server refuses a fleet that breaks these rules:
 
 - a namespace holds one NarwhalFleet, and it is named fleet.
 - spec.engines.modelVolume is required on Kubernetes.
@@ -516,7 +516,7 @@ The controller writes the status; nothing else may.
 | `status.model` | object | The checkpoint discover pinned. |
 | `status.model.treeSha256` | string | The tree the first discover that passed found on every engine node, for a fleet that sets no spec.engines.model.treeSha256. Every later discover of this fleet refuses another tree. At most 64 characters. |
 | `status.previousRuns` | list of strings | The fleet UIDs of the run directories an earlier fleet of this name left. At most 16 items. |
-| `status.exports` | list of objects | The export Jobs the controller made for the latest narwhal.example.com/export-request values. At most 4 items. Each item's `nonce` is unique. |
+| `status.exports` | list of objects | The export Jobs the controller made for the latest narwhal-inference.com/export-request values. At most 4 items. Each item's `nonce` is unique. |
 | `status.exports[].nonce` | string | The request's nonce. At most 32 characters. |
 | `status.exports[].job` | string | The export Job's name. At most 63 characters. |
 | `status.exports[].uid` | string | The export Job's UID. At most 36 characters. |
@@ -524,7 +524,7 @@ The controller writes the status; nothing else may.
 | `status.exports[].sha256` | string | The SHA-256 of the pod's log. At most 64 characters. |
 | `status.exports[].size` | integer | The size of the pod's log in bytes. From 0 to 2147483647. |
 | `status.exports[].error` | string | Why the export failed. At most 1024 characters. |
-| `status.fleetRequests` | list of objects | The controller's answers to the latest narwhal.example.com/fleet-request values. At most 4 items. Each item's `nonce` is unique. |
+| `status.fleetRequests` | list of objects | The controller's answers to the latest narwhal-inference.com/fleet-request values. At most 4 items. Each item's `nonce` is unique. |
 | `status.fleetRequests[].nonce` | string | The request's nonce. At most 32 characters. |
 | `status.fleetRequests[].verb` | string | The request's verb. One of `status`, `drain`, `readmit`, `reset`. |
 | `status.fleetRequests[].job` | string | The router-check Job's name. At most 63 characters. |

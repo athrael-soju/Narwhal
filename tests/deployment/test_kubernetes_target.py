@@ -1,9 +1,3 @@
-"""Tests of `narwhal deploy --target kubernetes` over the whole stage graph.
-
-They run against the stub object store and cover the fleet's objects, Jobs adopted across a restart,
-failures that cannot wait, and the engine API key kept in its Secret.
-"""
-
 import base64
 import contextlib
 import copy
@@ -70,14 +64,11 @@ WRITE_RECORDS = kubernetes_target.KubernetesDeployment._write_records
 
 ENGINES = tuple(NODES)
 EDGES = ("gpu-a-to-gpu-b", "gpu-b-to-gpu-a")
-# The gate Jobs one run starts, in order: two engines on two nodes, one cache group.
 JOBS = [
-    # Each run first reads the HMAC of the engine API key.
     "key-check",
     *("discovery", "fabric-probe") * 2,
     *("prepare",) * 2,
     *("engine-check",) * 2,
-    # cache-capture, then attest-capture, each reading what an engine pod's sidecar serves.
     *("pod-evidence",) * 2,
     *("pod-evidence",) * 2,
     *("sidecar-verify",) * 2,
@@ -88,13 +79,11 @@ JOBS = [
     "preflight",
     "router-check",
 ]
-# A router check's call: the action and its arguments, at the router that controls the fleet.
 CALL = re.compile(r'exec python -m narwhal\.deployment\.host_http (\S+) "\$base" ?(.*)')
 ROUTER_URLS = [f"http://router-{n}.routers.{NAMESPACE}.svc.cluster.local:8000" for n in (0, 1)]
 
 
 def call(entry: dict) -> tuple[str, str]:
-    """Return the action and arguments a router-check Job calls."""
     found = CALL.search(entry["command"][-1])
     assert found is not None, entry["command"]
     return found[1], found[2]
@@ -102,11 +91,6 @@ def call(entry: dict) -> tuple[str, str]:
 
 @contextlib.contextmanager
 def _router(code: int, *, after: float = 0.0):
-    """Serve a router whose /narwhal/targets answers `code`, and yield its base URL.
-
-    Before `after` seconds from now, the router drops each connection unanswered, as a router that
-    claims a fresh Lease serves only once its wait ends.
-    """
     import http.server
     import threading
     import time
@@ -136,7 +120,6 @@ def _router(code: int, *, after: float = 0.0):
         thread.join()
 
 
-# The kinds the fleet's objects take, and those of the stub's own.
 DERIVED = (JOB, CONFIG_MAP, SERVICE, STATEFUL_SET, DEPLOYMENT)
 
 
@@ -170,9 +153,6 @@ class KubernetesTest(unittest.TestCase):
         self.addCleanup(stack.close)
         stack.enter_context(self.rig.patched())
         stack.enter_context(patch.dict(os.environ, self.rig.env, clear=True))
-        # These tests run the stage graph in this process, as the fleet controller runs it, through
-        # the commands that run it on SSH hosts. `narwhal deploy --target kubernetes` itself applies
-        # the fleet and follows the controller, as test_kubernetes_cli checks.
         stack.enter_context(patch.dict(deploy_cli.CLUSTER_COMMANDS, deploy_cli.STAGE_COMMANDS))
         stack.enter_context(patch.dict(deploy_cli.TARGETS, kubernetes=kubernetes_target))
 
@@ -190,7 +170,6 @@ class KubernetesTest(unittest.TestCase):
         return [job["entry"] for job in self.rig.jobs.values() if job["entry"]["kind"] == kind]
 
     def derived(self) -> list[dict]:
-        """Every object in the namespace that the fleet controls, pods included."""
         owner = objects.Owner.of(self.rig.fleet)
         found = [obj for kind in DERIVED for obj in self.rig.store.live(kind, NAMESPACE)]
         return [obj for obj in found if objects.controlled(owner, obj)]
@@ -201,11 +180,6 @@ class KubernetesTest(unittest.TestCase):
         return deployment
 
     def crash_when(self, kind: str) -> None:
-        """End the process once a Job of `kind` runs.
-
-        The run record stays as a killed controller leaves it: the attempt still running and its
-        Jobs named.
-        """
         saved = {}
 
         def crash() -> None:
@@ -227,14 +201,12 @@ class KubernetesTest(unittest.TestCase):
         self.rig.on_tick = None
 
     def crashed(self) -> None:
-        """Run until the crash, then put back the record the killed process left."""
         with self.assertRaises(Crash):
             self.deploy("run")
         self.left_behind(self._saved["record"])
         self.rig.on_tick = None
 
     def left_behind(self, data: bytes) -> None:
-        """Write the record a killed runner left, whose lock names a process that ended."""
         record = json.loads(data)
         ended = subprocess.Popen([sys.executable, "-c", "pass"])
         ended.wait()
@@ -261,7 +233,6 @@ class KubernetesDeployTests(KubernetesTest):
         work = state / "deploy" / ("r" * 32) / "stages/calibrate/attempt-2"
         self.assertEqual(sorted(p.name for p in work.iterdir()), ["first-token-calibration.json"])
         self.assertEqual(stat.S_IMODE(work.stat().st_mode), 0o700)
-        # A directory left by a copy that ended part way is never written into again.
         with self.assertRaises(FileExistsError):
             deployment.place_reused(context, files)  # type: ignore[arg-type]
 
@@ -289,7 +260,6 @@ class KubernetesDeployTests(KubernetesTest):
         self.assertEqual(self.rig.kinds, JOBS)
         record = self.record()
         self.assertEqual(record["target"], "kubernetes")
-        # Each discovery Job runs the engine image on its node, with the node's GPUs and model.
         discovery = self.entries("discovery")
         self.assertEqual({entry["node"] for entry in discovery}, set(NODES.values()))
         for entry in discovery:
@@ -299,8 +269,6 @@ class KubernetesDeployTests(KubernetesTest):
                 entry["modelVolume"],
                 {"persistentVolumeClaim": {"claimName": "model", "readOnly": True}},
             )
-        # The engines start after their launches are prepared, and the routers and HAProxy
-        # wait for router-start, after preflight.
         timeline = self.rig.timeline
         self.assertLess(
             timeline.index(("Job", "prepare")), timeline.index(("StatefulSet", "engine"))
@@ -322,19 +290,15 @@ class KubernetesDeployTests(KubernetesTest):
         )
         self.assertEqual(limits["recovery"]["state_path"], "/narwhal-router/router-state.json")
         self.assertTrue(limits["profiles"]["path"].startswith("/narwhal-state/deploy/"))
-        # Evidence each Job returned lands in its stage's attempt directory, with its log.
         check = self.run / record["stages"]["engine-check[engine-1]"]["directory"]
         self.assertTrue((check / "checked.json").is_file())
         self.assertTrue(any((check / "logs").glob("engine-check-*.log")))
-        # The engine check hands the pod its check in the annotation the sidecar waits for.
         pod = self.rig.pods["engine-1"]
         checked = (check / "checked.json").read_text()
         self.assertEqual(
             pod["metadata"]["annotations"][launch_kubernetes.CHECKED_ANNOTATION], checked
         )
         self.assertTrue(all(entry["serviceAccount"] for entry in self.entries("sidecar-verify")))
-        # Every Job keeps its output in its attempt's directory on the state volume. The key check,
-        # which runs before any attempt, keeps its own.
         for job in self.rig.jobs.values():
             entry = job["entry"]
             if entry["kind"] == "key-check":
@@ -344,8 +308,6 @@ class KubernetesDeployTests(KubernetesTest):
             self.assertRegex(
                 entry["keep"], rf"^deploy/{record['run_id']}/stages/.+/jobs/{entry['name']}$"
             )
-        # The inputs ConfigMaps go once their Job finishes, and each passed attempt's Jobs go with
-        # them. Deleting a Job takes its pods.
         self.assertEqual(self.rig.config_maps, {})
         self.assertEqual(self.rig.live_jobs(), [])
         self.rig.settle()
@@ -355,8 +317,6 @@ class KubernetesDeployTests(KubernetesTest):
         code, result = self.deploy("run")
         self.assertEqual(code, 0, result)
         self.assertEqual(result["data"]["ran"], [])
-        # Only the key check ran, under the fleet's one key-check name, and it found the key
-        # unchanged.
         self.assertEqual([entry["kind"] for entry in self.rig.created[created:]], ["key-check"])
 
     def test_every_object_names_the_fleet_as_its_controller(self):
@@ -370,7 +330,6 @@ class KubernetesDeployTests(KubernetesTest):
                     self.assertTrue(objects.controlled(owner, obj))
         for job in self.rig.jobs.values():
             self.assertTrue(objects.controlled(owner, job["job"]))
-        # Deleting the fleet leaves the rest to the garbage collector.
         self.rig.store.delete(
             fleet_store_kind(self.rig), NAMESPACE, "fleet", propagation_policy="Background"
         )
@@ -434,8 +393,6 @@ class KubernetesDeployTests(KubernetesTest):
         self.assertEqual(
             [call(entry) for entry in checks], [("readmit", "120 n2"), ("responses", "")]
         )
-        # Each check reaches the routers at their own addresses, never through HAProxy, which
-        # forwards only the serving routes.
         for entry in checks:
             script = entry["command"][-1]
             self.assertIn(
@@ -445,7 +402,6 @@ class KubernetesDeployTests(KubernetesTest):
             self.assertNotIn("haproxy", script)
 
     def _router_check(self, bases: list[str]) -> list[str]:
-        """Return the command of a router-check Job that readmits n2, at routers at `bases`."""
         deployment = self.deployment()
         sent = []
         result = kubernetes_target.GateResult("check", self.root / "log", "", {}, {})
@@ -459,10 +415,6 @@ class KubernetesDeployTests(KubernetesTest):
         return list(gate.command)
 
     def _run_check(self, command: list[str]) -> subprocess.CompletedProcess[str]:
-        """Run a router-check command and return the process.
-
-        Its `control` wait runs as written, and its action prints what it was called with.
-        """
         tools = self.root / "bin"
         tools.mkdir(exist_ok=True)
         python = tools / "python"
@@ -478,8 +430,6 @@ class KubernetesDeployTests(KubernetesTest):
         )
 
     def test_a_router_check_waits_for_the_router_that_claims_a_fresh_lease(self):
-        # The first-start primary serves only once its lease wait ends, seconds after both
-        # pods are ready; the standby answers 503 all along.
         with (
             _router(503) as standby,
             _router(200, after=2.0) as primary,
@@ -518,10 +468,8 @@ class KubernetesDeployTests(KubernetesTest):
                 "requiredDuringSchedulingIgnoredDuringExecution"
             ]["nodeSelectorTerms"]
             self.assertEqual(terms[0]["matchFields"][0]["values"], [node])
-            # The sidecar's port, which the PodMonitor scrapes it at, goes on with the pin.
             annotations = pod["metadata"]["annotations"]
             self.assertEqual(annotations[kubernetes_target.ATTESTATION_PORT], "8200")
-        # The pod the scheduler put on another node was replaced, then pinned.
         deleted = [d for d in self.rig.store.deletes if d.kind == "Pod"]
         self.assertEqual([(d.name, d.propagation) for d in deleted], [("engine-2", "Background")])
 
@@ -572,7 +520,6 @@ class KubernetesDeployTests(KubernetesTest):
             role = next(role for role, node in NODES.items() if node == entry["node"])
             self.assertIn(f"runs/deployment/.env.{role}", files)
             self.assertIn(f"config/engine-launch.{role}.json", files)
-            # The measurement calls the engines with the key from the Job's own variable.
             role_file = files[f"runs/deployment/.env.{role}"]
             self.assertNotIn(SECRET.encode(), role_file)
             self.assertIn(b'NARWHAL_ENGINE_API_KEY="${NARWHAL_ENGINE_KEY:?', role_file)
@@ -619,7 +566,6 @@ class KubernetesDeployTests(KubernetesTest):
         )
         self.assertIn("iperf3 --server --one-off --bind 10.0.0.2", entries[2]["command"][-1])
         self.assertIn("iperf3 --client 10.0.0.2 --bind 10.0.0.1", entries[3]["command"][-1])
-        # The client starts while the server still runs.
         self.assertEqual(self.rig.calls["client while its server runs"], 1)
 
     def test_a_changed_route_measures_its_edge_again(self):
@@ -654,8 +600,6 @@ class KubernetesDeployTests(KubernetesTest):
         self.assertEqual(code, 0)
         self.assertEqual(len(self.rig.jobs), jobs)
         self.assertEqual(self.rig.calls["observe[gpu-a-to-gpu-b]"], 0)
-        # Observing a route takes a Job on each node, so plan reports the link unobserved rather
-        # than holding. run observes it.
         lines = out.getvalue().splitlines()
         for edge in EDGES:
             self.assertIn(
@@ -675,8 +619,6 @@ class KubernetesDeployTests(KubernetesTest):
         self.assertIn("fabric-edge[gpu-a-to-gpu-b]", result["data"]["ran"])
 
     def test_a_pin_whose_reply_was_lost_reads_the_pod_and_finishes(self):
-        # The affinity patch lands and its reply is lost. The pod is read back and the pin
-        # goes on from what it shows.
         self.rig.store.fail("patch", POD, name="engine-2", code=503, commit=True)
         code, result = self.deploy("run", "--until", "engine-start")
         self.assertEqual(code, 0, result)
@@ -687,7 +629,6 @@ class KubernetesDeployTests(KubernetesTest):
         self.assertEqual([d for d in self.rig.store.deletes if d.kind == "Pod"], [])
 
     def test_a_lost_ungate_reply_is_read_back_and_the_patch_made_again(self):
-        # The affinity patch goes through. The gate removal is refused before it lands.
         def lose_ungate() -> None:
             pod = self.rig.store._objects[POD].get((NAMESPACE, "engine-1"))
             pinned = pod is not None and (pod["spec"].get("affinity") or {}).get("nodeAffinity")
@@ -706,12 +647,10 @@ class KubernetesDeployTests(KubernetesTest):
         code, result = self.deploy("run")
         self.assertEqual(code, 4, result)
         self.assertEqual(result["data"]["failed_stage"], "engine-start[engine-1]")
-        # The patch tests the gate at the index it removes, so it removed neither gate.
         self.assertEqual(
             self.rig.pods["engine-1"]["spec"]["schedulingGates"],
             [{"name": "example.com/other"}, {"name": kubernetes_target.PLACEMENT_GATE}],
         )
-        # Its controller then releases its own gate.
         pod = copy.deepcopy(self.rig.pods["engine-1"])
         pod["spec"]["schedulingGates"].pop(0)
         self.rig.pods["engine-1"] = pod
@@ -730,7 +669,6 @@ class KubernetesDeployTests(KubernetesTest):
         self.assertIn("node gpu-b of engine-2 offers no gpu.example.com/gpu", error["message"])
         self.assertIn("offers no rdma.example.com/hca", error["message"])
         self.assertEqual(self.rig.kinds, ["key-check"])
-        # The fleet was deleted and made again under its name, so the run's uid does not name it.
         fleet = copy.deepcopy(self.rig.fleet)
         fleet["metadata"]["uid"] = "11111111-2222-4333-8444-555555555555"
         self.rig.store.put(fleet)
@@ -756,7 +694,6 @@ class KubernetesDeployTests(KubernetesTest):
         self.assertIn("must be a regular file", result["errors"][0]["message"])
         record.unlink()
         moved.rename(record)
-        # The SSH target applies the same check to the same directory.
         self.run.chmod(0o750)
         for action in ("status", "down"):
             out = io.StringIO()
@@ -778,7 +715,6 @@ class KubernetesDeployTests(KubernetesTest):
         self.assertTrue(
             error["context"]["recovery"].endswith("deploy/Kubernetes/#checking-the-engine-pods")
         )
-        # The failed attempt keeps its Job for inspection. The next attempt deletes it first.
         [failed] = [job for job in self.rig.live_jobs() if job["status"].get("failed")]
         self.rig.fail_kind = None
         code, result = self.deploy("run")
@@ -825,7 +761,6 @@ class KubernetesDeployTests(KubernetesTest):
         self.assertEqual(code, 3, result)
         states = {check["key"]: check["state"] for check in result["data"]["live"]}
         self.assertNotEqual(states["router_identity"], "holds")
-        # An object of the chart's, which the fleet does not control, stays.
         self.rig.store.create(
             {
                 "apiVersion": "v1",
@@ -844,7 +779,6 @@ class KubernetesDeployTests(KubernetesTest):
         self.assertEqual(self.derived(), [])
         self.assertEqual(sorted(self.rig.pods), [])
         self.assertIsNotNone(self.rig.store.get(CONFIG_MAP, NAMESPACE, "chart-owned"))
-        # Down stops the routers, then HAProxy, then the engines, each before what it mounts.
         stopping = deletions(self.rig)[before:]
         order = [(kind, name) for kind, name, _ in stopping]
         self.assertEqual(order[:2], [("StatefulSet", "router"), ("Service", "routers")])
@@ -876,8 +810,6 @@ class KubernetesDeployTests(KubernetesTest):
         )
 
     def test_down_returns_only_once_the_stopped_pods_are_gone(self):
-        # A deleted engine pod holds its node's GPUs until the kubelet ends it, so a fleet
-        # started again at once would have its pods refused at admission.
         self.assertEqual(self.deploy("run")[0], 0)
         self.rig.store.patch(
             POD, NAMESPACE, "engine-1", {"metadata": {"finalizers": ["example.com/kubelet"]}}
@@ -933,7 +865,6 @@ class KubernetesDeployTests(KubernetesTest):
 
 
 def lagging(rig: Rig, kind: str, name: str) -> bool:
-    """Whether the controller of a workload has yet to see its latest spec."""
     workload = rig.store._objects[{"StatefulSet": STATEFUL_SET, "Deployment": DEPLOYMENT}[kind]]
     found = workload.get((NAMESPACE, name))
     if found is None:
@@ -943,35 +874,20 @@ def lagging(rig: Rig, kind: str, name: str) -> bool:
 
 
 class RolloutTests(KubernetesTest):
-    """A stage that applies a workload passes only on the pods of the spec it applied."""
-
     def setUp(self):
         super().setUp()
-        # Gate Jobs created before the run under test.
         self.mark = 0
 
     def rerun(self, env: Mapping[str, str]) -> tuple[int, dict]:
-        """Run again with `env`, a minute after the last run.
-
-        New pods start later than everything the last run stamped.
-        """
         self.rig.store.clock.advance(60)
         self.mark = len(self.rig.created)
         with patch.dict(os.environ, env):
             return self.deploy("run")
 
     def checked(self) -> bool:
-        """Report whether the run under test has started a router-check Job.
-
-        Router-start does so once its pair runs.
-        """
         return any(entry["kind"] == "router-check" for entry in self.rig.created[self.mark :])
 
     def release_when_seen(self, kind: str, name: str) -> list[bool]:
-        """Hold the workload's controller until the target waits after the workload's spec changed.
-
-        Each release records whether a router-check Job had run by then. Return those records.
-        """
         self.rig.store.held.add((kind, name))
         released: list[bool] = []
 
@@ -994,7 +910,6 @@ class RolloutTests(KubernetesTest):
         code, result = self.rerun({"NARWHAL_TTFT_S": "5"})
         self.assertEqual(code, 0, result)
         self.assertIn("router-start", result["data"]["ran"])
-        # router-start waited for the controller to see the new template before any check.
         self.assertEqual(released, [False])
         self.rig.settle()
         new = self.routers()
@@ -1021,7 +936,6 @@ class RolloutTests(KubernetesTest):
         elected: list[bool] = []
 
         def elect() -> None:
-            # Once both new router pods run, the standby takes over from the gone holder.
             pods = [self.rig.pods.get(name) for name in kubernetes_target.ROUTERS]
             rolled = all(
                 pod is not None
@@ -1099,8 +1013,6 @@ class RolloutTests(KubernetesTest):
 
 
 class RolloutRuleTests(unittest.TestCase):
-    """The rollout rules, as `kubectl rollout status` and the Lease's writers define them."""
-
     def statefulset(self, *, generation=2, seen=2, current="r2", update="r2") -> dict:
         status = {"observedGeneration": seen, "currentRevision": current, "updateRevision": update}
         return {"metadata": {"name": "router", "generation": generation}, "status": status}
@@ -1172,7 +1084,6 @@ class RolloutRuleTests(unittest.TestCase):
 
         holder = kubernetes_target.lease_holder
         self.assertEqual(holder(lease("router-0:4f2a"), routers), "")
-        # A Lease taken in the second the container started, as its own node stamps both.
         self.assertEqual(holder(lease("router-0:4f2a", "2026-11-29T10:00:05.500000Z"), routers), "")
         cases = {
             "does not exist": None,
@@ -1189,12 +1100,6 @@ class RolloutRuleTests(unittest.TestCase):
 
 
 class NodeLossTests(KubernetesTest):
-    """Work pinned to a lost node ends at once, and a pass goes on past it.
-
-    A lost node's kubelet starts, ends and reports nothing, so a Job or engine pod pinned there
-    would wait out its whole time limit, and the controller would publish nothing meanwhile.
-    """
-
     def set_ready(self, name: str, status: str) -> None:
         node = copy.deepcopy(self.rig.store.get(kubernetes_node_kind(), None, name))
         node["status"]["conditions"] = [
@@ -1210,7 +1115,6 @@ class NodeLossTests(KubernetesTest):
         code, result = self.deploy("run")
         self.assertEqual(code, 0, result)
         self.assertEqual(result["data"]["ran"], [])
-        # No probe Job, on the lost node or any other, and the observation is not refreshed.
         made = self.rig.created[jobs:]
         self.assertEqual([e for e in made if e.get("node") or e["kind"] == "fabric-probe"], [])
         self.assertEqual({edge: self.rig.calls[f"observe[{edge}]"] for edge in EDGES}, seen)
@@ -1239,14 +1143,9 @@ class NodeLossTests(KubernetesTest):
         self.rig.settle()
         [made] = [entry for entry in self.rig.created if entry.get("node") == "gpu-b"][-1:]
         self.assertIsNone(self.rig.store._objects[JOB].get((NAMESPACE, made["name"])))
-        # NodeLost interrupts: the fleet retries, and never stalls on a lost node.
         self.assertTrue(issubclass(kubernetes_target.NodeLost, kubernetes_target.Interrupted))
 
     def test_a_live_check_in_a_later_pass_replaces_the_log_its_job_name_left(self):
-        # Each controller pass builds a new deployment, which numbers its live Jobs from the first
-        # again. The first probe of every pass takes the name of the last pass's first probe. Its
-        # log is created exclusively, so a pass must not fail with FileExistsError once the routes
-        # to a returned node are observed again.
         self.assertEqual(self.deploy("run")[0], 0)
         gate = kubernetes_target.Gate(
             "fabric-probe", "gpu-b-probe", ["sh", "-c", "true"], node="gpu-b", plain=True
@@ -1259,7 +1158,6 @@ class NodeLossTests(KubernetesTest):
         self.assertEqual(again.log.read_text(), again.output)
         self.assertNotEqual(again.output, first.output)
         self.assertEqual(oct(again.log.stat().st_mode & 0o777), "0o600")
-        # Nothing is left beside the log but the logs themselves.
         self.assertEqual([p.name for p in again.log.parent.glob(".*")], [])
 
     def test_a_gate_whose_pod_a_lost_node_keeps_runs_again_at_each_pass(self):
@@ -1284,7 +1182,6 @@ class NodeLossTests(KubernetesTest):
         self.rig.on_tick = None
         stage = "engine-prepare[engine-2]"
         self.assertEqual(self.record()["stages"][stage]["status"], "interrupted")
-        # The deleted Job's pod stays Terminating on the lost node.
         left = self.rig.store.get(POD, NAMESPACE, lost["pod"])
         self.assertIsNotNone(left["metadata"].get("deletionTimestamp"))
         start = self.rig.store.clock()
@@ -1301,7 +1198,6 @@ class NodeLossTests(KubernetesTest):
 
     def test_an_engine_whose_node_is_deleted_has_the_next_pass_run_access_again(self):
         self.assertEqual(self.deploy("run")[0], 0)
-        # Kubernetes deletes the pods of a deleted Node, and the StatefulSet makes engine-2 again.
         self.rig.store.remove(kubernetes_node_kind(), None, "gpu-b")
         self.rig.store.remove(POD, NAMESPACE, "engine-2")
         self.rig.settle()
@@ -1316,7 +1212,6 @@ class NodeLossTests(KubernetesTest):
         )
         stale = json.loads((self.run / kubernetes_target.STALE_INVENTORY_FILE).read_text())
         self.assertEqual(stale, {"access": "stages/access/attempt-1", "gone": ["gpu-b"]})
-        # The fleet names gpu-b for engine-2, so access now fails and says so.
         code, result = self.deploy("run")
         self.assertNotEqual(code, 0, result)
         access = self.record()["stages"]["access"]
@@ -1324,11 +1219,6 @@ class NodeLossTests(KubernetesTest):
         self.assertIn("gpu-b", access["failure"]["message"])
 
     def old_engine_pod(self) -> dict:
-        """Put an engine pod on gpu-b that is being deleted and still holds the node's GPUs.
-
-        It is what a returned node runs until its kubelet ends a pod deleted while it was lost.
-        The StatefulSet that made it is gone.
-        """
         return self.rig.store.put(
             {
                 "apiVersion": "v1",
@@ -1354,7 +1244,6 @@ class NodeLossTests(KubernetesTest):
         ticks: list[float] = []
 
         def end_the_old_pod() -> None:
-            # The kubelet ends the old pod a few polls after it refused the Job's pod.
             ticks.append(self.rig.store.clock())
             if len(ticks) == 5:
                 self.rig.store.remove(POD, NAMESPACE, old["metadata"]["name"])
@@ -1381,8 +1270,6 @@ class NodeLossTests(KubernetesTest):
         ticks: list[float] = []
 
         def end_the_old_pod_then_release() -> None:
-            # gpu-a's Job runs a while. The old pod on gpu-b goes meanwhile, after the kubelet
-            # refused the Job pinned there.
             ticks.append(self.rig.store.clock())
             if len(ticks) == 1:
                 self.rig.store.remove(POD, NAMESPACE, old["metadata"]["name"])
@@ -1416,8 +1303,6 @@ class NodeLossTests(KubernetesTest):
     def test_an_engine_whose_node_is_lost_retries_and_starts_once_the_node_returns(self):
         self.assertEqual(self.deploy("run")[0], 0)
         self.set_ready("gpu-b", "Unknown")
-        # The out-of-service taint has Kubernetes delete the pod. Its replacement is pinned to the
-        # lost node.
         self.rig.store.remove(POD, NAMESPACE, "engine-2")
         self.rig.settle()
         start = self.rig.store.clock()
@@ -1434,8 +1319,6 @@ class NodeLossTests(KubernetesTest):
 
 
 class AdoptionTests(KubernetesTest):
-    """A runner that ends mid-Job and starts again adopts the Job, and never runs it twice."""
-
     def test_a_job_made_under_the_name_after_a_lost_create_is_not_adopted(self):
         deployment = self.deployment()
         cluster = self.rig.cluster(self.rig.env, self.root / "logs")
@@ -1448,7 +1331,6 @@ class AdoptionTests(KubernetesTest):
             node="gpu-a",
         )
         job = kubernetes_target.stamp(objects.job(deployment.fleet(), gate), None)
-        # The create is refused before it lands, with no Retry-After, so its outcome is unknown.
         self.rig.store.fail("create", JOB, name="probe", code=503)
         copies: list[dict] = []
         read = cluster.get
@@ -1456,7 +1338,6 @@ class AdoptionTests(KubernetesTest):
         def get(kind, name):
             found = read(kind, name)
             if kind.kind == "Job" and found is None and not copies:
-                # Then another client makes the name, copying the owner and the digest.
                 copies.append(cluster.create(kind, copy.deepcopy(job)))
             return found
 
@@ -1484,7 +1365,6 @@ class AdoptionTests(KubernetesTest):
         self.assertEqual(entry["reasons"], ["no attempt yet"])
         self.assertEqual(self.rig.kinds.count("profile"), 1)
         self.assertNotIn("discover", result["data"]["ran"])
-        # The adopted Job's evidence is the attempt's, and it went once the attempt passed.
         directory = self.run / entry["directory"]
         self.assertTrue((directory / "host" / "profiles.json").is_file())
         self.assertIsNone(self.rig.store._objects[JOB].get((NAMESPACE, name)))
@@ -1494,7 +1374,6 @@ class AdoptionTests(KubernetesTest):
         self.crash_when("profile")
         self.crashed()
         [name] = self.record()["stages"]["profile"]["jobs"]
-        # Another client deleted the Job, leaving its inputs, while no runner ran.
         self.rig.store.delete(JOB, NAMESPACE, name, propagation_policy="Background")
         self.rig.settle()
         self.rig.hold = set()
@@ -1507,9 +1386,6 @@ class AdoptionTests(KubernetesTest):
         self.assertIsNone(self.rig.store._objects[CONFIG_MAP].get((NAMESPACE, name)))
 
     def test_a_job_whose_pod_was_deleted_runs_a_new_attempt_instead_of_resuming(self):
-        # Someone deleted a running gate's pod. Its Job, backoffLimit 0, failed with no pod left to
-        # read, so its outcome is gone. Resuming the attempt would adopt the same Job and be
-        # interrupted again on every pass, whatever requested-at says.
         self.rig.hold = {"profile"}
         lost: dict[str, str] = {}
 
@@ -1545,7 +1421,6 @@ class AdoptionTests(KubernetesTest):
         code, result = self.deploy("run")
         self.assertEqual(code, 0, result)
         entry = self.record()["stages"]["profile"]
-        # A new attempt, in a new work directory, deleted the old Job first.
         self.assertEqual((entry["status"], entry["attempt"]), ("passed", 2))
         self.assertEqual(entry["stale_jobs"], [])
         self.assertNotIn(lost["job"], entry["jobs"])
@@ -1553,10 +1428,6 @@ class AdoptionTests(KubernetesTest):
         self.assertEqual(self.rig.kinds.count("profile"), 2)
 
     def test_a_gate_clears_its_own_outputs_before_its_tool_refuses_them(self):
-        # A resumed attempt's Job runs in the work directory where an earlier pod of the same
-        # attempt may have written part of its output, and these tools refuse an output that
-        # exists: profile its profiles and their samples, calibrate its calibration and
-        # preflight its directed KV evidence.
         self.assertEqual(self.deploy("run")[0], 0)
         outputs = {
             "profile": ("profiles.json", "profiles.samples.json"),
@@ -1572,7 +1443,6 @@ class AdoptionTests(KubernetesTest):
             with self.subTest(kind):
                 self.assertIn(line, script)
                 self.assertLess(script.index(line), script.index(tool))
-        # Every other gate that names an output on the state volume names one it clears.
         for job in self.rig.jobs.values():
             script = " ".join(job["entry"]["command"])
             for path in re.findall(r"--[a-z-]+-out (/narwhal-state/\S+)", script):
@@ -1587,11 +1457,9 @@ class AdoptionTests(KubernetesTest):
         line = kubernetes_target._fresh(str(work), "profiles.json", "profiles.samples.json")
         subprocess.run(["sh", "-c", line], check=True)
         self.assertEqual(sorted(path.name for path in work.iterdir()), ["fleet.json"])
-        # Nothing to clear passes too.
         subprocess.run(["sh", "-c", line], check=True)
 
     def test_every_multi_job_action_replays_safely(self):
-        # Discovery starts four Jobs together. The runner ends while they run.
         self.rig.hold = {"fabric-probe"}
         self.crash_when("fabric-probe")
         self.crashed()
@@ -1603,7 +1471,6 @@ class AdoptionTests(KubernetesTest):
         self.assertEqual(self.rig.kinds[:5], ["key-check", *["discovery", "fabric-probe"] * 2])
         self.assertEqual(self.rig.kinds.count("discovery"), 2)
         self.assertEqual(self.record()["stages"]["discover"]["jobs"], names)
-        # A readmission runs two Jobs in turn. The runner ends once the second exists.
         old = self.rig.pods["engine-2"]
         self.rig.pods["engine-2"] = {**old, "metadata": {**old["metadata"], "uid": "new-uid"}}
 
@@ -1617,7 +1484,6 @@ class AdoptionTests(KubernetesTest):
         def second_check() -> None:
             started = len(made()) - checks
             if started == 1:
-                # The readmission's Job finishes. The responses Job comes next.
                 self.rig.released.add(made()[-1]["name"])
             elif started == 2 and not saved:
                 saved["record"] = (self.run / "run.json").read_bytes()
@@ -1631,10 +1497,6 @@ class AdoptionTests(KubernetesTest):
         self.rig.hold = set()
         code, result = self.deploy("run")
         self.assertEqual(code, 0, result)
-        # The interrupted attempt recorded no readmission, so the replay starts the routers
-        # in full. Its first check meets the readmission's Job under its name, which ran
-        # another command: it is replaced, not adopted. The responses Job the replay did not
-        # meet again goes with the attempt.
         replayed = made()[checks:]
         actions = [call(e)[0] for e in replayed]
         self.assertEqual(actions, ["readmit", "responses", "responses"])
@@ -1685,8 +1547,6 @@ class AdoptionTests(KubernetesTest):
         self.assertEqual(self.rig.live_jobs(), [])
 
     def test_a_cancelled_stage_ends_only_once_its_jobs_pods_are_gone(self):
-        # The pod of a deleted Job holds its node's resources until the kubelet ends it, so the
-        # next attempt's Job on that node would be refused at admission.
         self.rig.hold = {"profile"}
         deployment = self.deployment()
         runner = deployment.runner()
@@ -1718,7 +1578,6 @@ class AdoptionTests(KubernetesTest):
             [(job, pod)] = held.items()
             jobs = {item["metadata"]["name"] for item in self.rig.store.live(JOB, NAMESPACE)}
             if job not in jobs and pods(job):
-                # The kubelet ends the pod a few waits after its Job is gone.
                 waits.append(1)
                 if len(waits) == 3:
                     self.rig.store.patch(POD, NAMESPACE, pod, {"metadata": {"finalizers": None}})
@@ -1732,8 +1591,6 @@ class AdoptionTests(KubernetesTest):
         self.assertEqual(pods(job), [])
 
     def test_a_gate_job_swapped_under_its_name_fails_the_stage_and_is_not_read(self):
-        # Another client replaces the running profile Job with its own under the name. Its
-        # owner reference and digest match, so only the uid tells it apart.
         self.rig.hold = {"profile"}
         swapped: dict[str, dict] = {}
 
@@ -1757,7 +1614,6 @@ class AdoptionTests(KubernetesTest):
         self.assertNotEqual(entry["job_uids"][name], forged["metadata"]["uid"])
         directory = self.run / entry["directory"]
         self.assertFalse((directory / "host" / "profiles.json").exists())
-        # The forged Job stays for inspection until the next attempt deletes it.
         self.assertIsNotNone(self.rig.store.get(JOB, NAMESPACE, name))
         code, result = self.deploy("run")
         self.assertEqual(code, 0, result)
@@ -1798,7 +1654,6 @@ class AdoptionTests(KubernetesTest):
                     "ownerReferences": [owned],
                 }
             },
-            # The job-name label names the gate, but its controller-uid is another Job's.
             {
                 "metadata": {
                     "name": "named",
@@ -1810,7 +1665,6 @@ class AdoptionTests(KubernetesTest):
                     "ownerReferences": [{**owned, "uid": "uid-y"}],
                 }
             },
-            # Labelled with the uid, but not controlled by the Job.
             {
                 "metadata": {
                     "name": "unowned",
@@ -1857,18 +1711,12 @@ class AdoptionTests(KubernetesTest):
         self.assertEqual(code, 4, result)
         self.assertEqual(result["data"]["failed_stage"], "discover")
         self.assertIn("another owner controls it", result["errors"][0]["message"])
-        # A restart does not adopt it either.
         deployment = self.deployment()
         with self.assertRaisesRegex(ValueError, "another owner controls it"):
             deployment.adopt({"stage": "discover", "instance": "", "jobs": [name]})
 
 
 def swap(rig: Rig, name: str) -> dict:
-    """Replace the gate Job `name` as a client with only Job get, create and delete can.
-
-    Delete the Job and its pods, then make a Job under the name that copies its owner reference,
-    labels and digest annotation, so only its uid differs. Return the copy.
-    """
     live = rig.store.get(JOB, NAMESPACE, name)
     forged = copy.deepcopy(live)
     forged.pop("status", None)
@@ -1889,7 +1737,6 @@ def swap(rig: Rig, name: str) -> dict:
 
 
 def active(rig: Rig, kind: str) -> list[dict]:
-    """Return the running gate Jobs of `kind`."""
     return [
         job
         for job in rig.live_jobs()
@@ -1899,15 +1746,7 @@ def active(rig: Rig, kind: str) -> list[dict]:
 
 
 class ReviewTests(KubernetesTest):
-    """Cluster target cases.
-
-    They cover run directories, uid preconditions, API outages, unreadable logs, router pods that
-    wait for a node, edited keys and resumed samples.
-    """
-
     def test_a_new_run_directory_replaces_another_runs_job_of_its_name(self):
-        # A run ends while its discovery Jobs run; a new run directory for the same fleet
-        # names its own discovery Jobs alike.
         self.rig.hold = {"discovery"}
         self.crash_when("discovery")
         self.crashed()
@@ -1919,8 +1758,6 @@ class ReviewTests(KubernetesTest):
         code, result = self.deploy("run")
         self.assertEqual(code, 0, result)
         second = self.record()["run_id"]
-        # The earlier run's Job had another spec digest, so it was deleted by its uid and the
-        # new run's Job made in its place, keeping the new run's evidence.
         made = [entry for entry in self.rig.created if entry["name"] == held]
         self.assertEqual(len(made), 2)
         self.assertIn(f"deploy/{first}/", made[0]["keep"])
@@ -1942,7 +1779,6 @@ class ReviewTests(KubernetesTest):
             if not outage and active(self.rig, "profile"):
                 outage["at"] = self.rig.store.clock()
                 self.rig.outage_until = outage["at"] + 30
-                # The Job finishes while the API is down.
                 self.rig.hold = set()
 
         self.rig.on_tick = go_down
@@ -2017,7 +1853,6 @@ class ReviewTests(KubernetesTest):
         self.assertEqual(set(kept), {"salt", "hmac", "control_hmac"})
         self.rig.set_key("rotated-in-place-" + "r" * 30)
         code, result = self.deploy("plan")
-        # Plan reads no key, so it cannot see the edit; run can.
         self.assertNotIn(
             "engine-prepare[engine-1]", [r["stage"] for r in result["data"]["stages"] if r["runs"]]
         )
@@ -2027,8 +1862,6 @@ class ReviewTests(KubernetesTest):
         self.assertTrue({f"engine-prepare[{role}]" for role in ENGINES} <= ran)
         self.assertIn("router-start", ran)
         self.assertFalse({"access", "discover"} & ran)
-        # The run directory keeps the salt and the new HMAC, and neither the key nor its plain
-        # hash.
         now = json.loads((self.run / kubernetes_target.CREDENTIAL_FILE).read_text())
         self.assertEqual(now["salt"], kept["salt"])
         self.assertNotEqual(now["hmac"], kept["hmac"])
@@ -2063,13 +1896,10 @@ class ReviewTests(KubernetesTest):
         server, client = [e["name"] for e in self.rig.created if e["kind"].startswith("fabric-")][
             -2:
         ]
-        # The runner ended after the server's window and before its client: a resumed attempt
-        # finds the finished server and no client.
         if self.rig.store._objects[JOB].get((NAMESPACE, client)) is not None:
             self.rig.store.remove(JOB, NAMESPACE, client)
         self.rig.store.put(self.finished(server))
         context.resumed = True  # type: ignore[attr-defined]
-        # A resumed attempt starts from an empty directory.
         shutil.rmtree(context.directory)
         again = self.deployment()
         with self.assertRaisesRegex(kubernetes_target.Interrupted, "window passed"):
@@ -2111,16 +1941,10 @@ class ReviewTests(KubernetesTest):
 
 
 class ApiFailureTests(KubernetesTest):
-    """Every write whose reply is lost is read back before the run decides.
-
-    Every injected failure below is met.
-    """
-
     def assert_met(self) -> None:
         self.assertEqual(self.rig.store.faults, [])
 
     def test_a_job_create_whose_reply_was_lost_is_read_back_not_made_twice(self):
-        # The first create lands and its reply is lost. The second is refused before it lands.
         self.rig.store.fail("create", JOB, code=503, commit=True)
         self.rig.store.fail("create", JOB, code=503, commit=False)
         code, result = self.deploy("run")
@@ -2147,7 +1971,6 @@ class ApiFailureTests(KubernetesTest):
         self.assert_met()
 
     def test_a_job_whose_name_is_taken_but_missing_fails_its_stage(self):
-        # A 409 for a Job no read then finds: the name is held but no object answers to it.
         uid = self.rig.env[kubernetes_target.FLEET_UID]
         name = objects.job_name("discovery", uid, "discover", "", 1, 0)
         self.rig.store.fail("create", JOB, name=name, code=409, message="already exists")
@@ -2157,8 +1980,6 @@ class ApiFailureTests(KubernetesTest):
         self.assertEqual(result["data"]["failed_stage"], "discover")
 
     def test_a_job_being_deleted_under_its_name_is_waited_out(self):
-        # A Job of the name still terminates when the attempt reaches it: the run waits until
-        # it is gone and creates its own.
         uid = self.rig.env[kubernetes_target.FLEET_UID]
         name = objects.job_name("discovery", uid, "discover", "", 1, 0)
         deployment = self.deployment()
@@ -2178,7 +1999,6 @@ class ApiFailureTests(KubernetesTest):
         waits = []
 
         def release() -> None:
-            # Its finalizer's controller lets it go once the run has waited for it.
             waits.append(1)
             held = self.rig.store._objects[JOB].get((NAMESPACE, name))
             if held is not None and len(waits) == 3:
@@ -2213,8 +2033,6 @@ class ApiFailureTests(KubernetesTest):
 
 
 class FailFastTests(KubernetesTest):
-    """A pod that can never run fails its stage at once, not at its time limit."""
-
     def assert_failed_fast(self, stage: str, cause: str, result: dict) -> None:
         self.assertEqual(result["data"]["failed_stage"], stage, result)
         self.assertIn(cause, result["errors"][0]["message"])
@@ -2226,8 +2044,6 @@ class FailFastTests(KubernetesTest):
         self.assertEqual(code, 4, result)
         self.assert_failed_fast("discover", "CreateContainerConfigError", result)
         self.assertLess(self.rig.store.clock() - start, 60)
-        # The Job is deleted, so its pod holds nothing on its node. The attempt's other Jobs
-        # stay for inspection, as a failed attempt's do.
         self.rig.settle()
         [name] = re.findall(r"Job (discovery-[0-9a-f]+)", result["errors"][0]["message"])
         live = [job["metadata"]["name"] for job in self.rig.live_jobs()]
@@ -2246,13 +2062,10 @@ class FailFastTests(KubernetesTest):
         self.rig.evictions["profile"] = Evict()
         code, result = self.deploy("run")
         self.assertEqual(code, 0, result)
-        # The kubelet evicted the Job's first pod, and the Job made another in the same attempt.
         self.assertNotIn("profile", self.rig.evictions)
         self.assertEqual(self.record()["stages"]["profile"]["attempt"], 1)
 
     def test_a_job_that_fails_because_its_node_shut_down_is_run_again_at_the_next_pass(self):
-        # The kubelet refuses new pods while its node shuts down, which marks no disruption, so
-        # the Job fails. The node may serve again, so the attempt is interrupted, not failed.
         self.rig.outcomes["profile"] = Reject(
             "NodeShutdown", "Pod was rejected as the node is shutting down."
         )
@@ -2300,8 +2113,6 @@ class FailFastTests(KubernetesTest):
 
 
 class CredentialTests(KubernetesTest):
-    """The engine API key stays in its Secret: the runner never holds it."""
-
     def test_no_object_log_or_run_file_holds_the_key(self):
         self.assertEqual(self.deploy("run")[0], 0)
         secret = SECRET.encode()
@@ -2312,7 +2123,6 @@ class CredentialTests(KubernetesTest):
         for kind in DERIVED:
             for obj in self.rig.store.live(kind, NAMESPACE):
                 self.assertNotIn(SECRET, json.dumps(obj))
-        # Every file a Job's inputs ConfigMap carried, and every Job's spec.
         for job in self.rig.jobs.values():
             for data in self.rig.files(job["entry"]).values():
                 self.assertNotIn(secret, data, job["entry"]["name"])
@@ -2344,7 +2154,6 @@ class CredentialTests(KubernetesTest):
         for job in self.rig.jobs.values():
             for item in job["entry"]["env"].values():
                 self.assertNotIn("value", item if "valueFrom" in item else {})
-        # The prepare Job's role file names the Secret and neither the key nor its variable.
         for entry in self.entries("prepare"):
             role = unpack(self.rig.inputs[entry["name"]])[".env"]
             self.assertIn(b"NARWHAL_KUBERNETES_API_KEY_SECRET=engine-key-v1/api-key", role)
@@ -2357,7 +2166,6 @@ class CredentialTests(KubernetesTest):
         for name, job in self.rig.jobs.items():
             spec = job["job"]["spec"]["template"]["spec"]
             [container] = spec["containers"]
-            # Every Job that runs Narwhal code runs the controller's own image.
             if job["entry"]["kind"] != "discovery" and not job["entry"]["kind"].startswith(
                 "fabric"
             ):
@@ -2372,7 +2180,6 @@ class CredentialTests(KubernetesTest):
             )
             with self.subTest(name, kind=job["entry"]["kind"]):
                 for path, mount in mounts.items():
-                    # Each by its own subPath, at the same path: never the volume's root.
                     self.assertEqual(path, f"/narwhal-state/{mount['subPath']}")
                     self.assertRegex(mount["subPath"], r"^deploy/[^/]")
                     if not mount.get("readOnly") and mount["subPath"] != work:
@@ -2381,8 +2188,6 @@ class CredentialTests(KubernetesTest):
                     self.assertTrue(
                         any(path == m or path.startswith(m + "/") for m in mounts), path
                     )
-        # Every Job writes only its own work directory. The engine checks and the captures read an
-        # engine pod's evidence from its sidecar and mount none of it.
         self.assertEqual(outside, set())
         for kind in ("engine-check", "pod-evidence", "sidecar-verify"):
             for entry in self.entries(kind):
@@ -2390,8 +2195,6 @@ class CredentialTests(KubernetesTest):
                 [container] = job["job"]["spec"]["template"]["spec"]["containers"]
                 mounts = [m for m in container["volumeMounts"] if m["name"] == "narwhal-state"]
                 self.assertEqual([m["mountPath"] for m in mounts], ["/narwhal-keep"], kind)
-        # The routers mount no state at all: their fleet file's directory is a ConfigMap of
-        # the files fleet-limits wrote there, at the same path.
         [router] = [w for w in self.rig.workloads if w["metadata"]["name"] == "router"]
         spec = router["spec"]["template"]["spec"]
         self.assertEqual([v for v in spec["volumes"] if "persistentVolumeClaim" in v], [])
@@ -2401,7 +2204,6 @@ class CredentialTests(KubernetesTest):
         fleet = container["command"][container["command"].index("--fleet") + 1]
         self.assertEqual(files["mountPath"], fleet.rpartition("/")[0])
         self.assertIs(files["readOnly"], True)
-        # The packed ConfigMaps hold exactly the files fleet-limits checked.
         [packed] = [v for v in spec["volumes"] if v["name"] == objects.ROUTER_PACKED_VOLUME]
         held = [
             self.rig.store.get(CONFIG_MAP, NAMESPACE, source["configMap"]["name"])
@@ -2439,7 +2241,6 @@ class CredentialTests(KubernetesTest):
         )
         self.assertNotIn("short-key", message)
         self.assertEqual(self.rig.kinds, ["key-check"])
-        # A key of 32 random bytes passes.
         self.rig.set_key("ab" * 32)
         self.assertEqual(self.deploy("run")[0], 0)
 
@@ -2496,12 +2297,6 @@ class CredentialTests(KubernetesTest):
 
 
 class ControlTokenTests(KubernetesTest):
-    """The routers' control token stays in its Secret.
-
-    It reaches the routers and the Jobs that call their control routes, and a change of it restarts
-    the routers alone.
-    """
-
     def test_no_object_log_or_run_file_holds_the_token(self):
         self.assertEqual(self.deploy("run")[0], 0)
         token = CONTROL_SECRET.encode()
@@ -2610,8 +2405,6 @@ class ControlTokenTests(KubernetesTest):
 
 
 class TransportTests(unittest.TestCase):
-    """Which KV transport a Kubernetes fleet's engines take, and what each needs."""
-
     def env(self, nodes: tuple[str, ...], **values: str) -> dict[str, str]:
         found = {f"NARWHAL_NODE_{n}_KUBERNETES_NODE": node for n, node in enumerate(nodes, 1)}
         return {**found, **values}
@@ -2621,14 +2414,12 @@ class TransportTests(unittest.TestCase):
         return kubernetes_target.transport_problems(env, kubernetes_target.engine_nodes(env))
 
     def test_engines_on_one_node_take_ucx_tcp_and_need_no_rdma_resource(self):
-        # As on one SSH host: KV between the node's engine pods needs no HCA and no counters.
         env = kubernetes_target.target_env(self.env(("gpu-a", "gpu-a")))
         self.assertNotIn("NARWHAL_TRANSFER_TRANSPORT", env)
         self.assertEqual(self.problems(self.env(("gpu-a", "gpu-a"))), [])
 
     def test_the_fleet_names_the_transport_or_discover_derives_it(self):
         several = self.env(("gpu-a", "gpu-b"))
-        # discover derives the transport from the interface probes, so the inputs name none.
         self.assertNotIn("NARWHAL_TRANSFER_TRANSPORT", kubernetes_target.target_env(several))
         self.assertEqual(self.problems(several), [])
         named = {**several, "NARWHAL_TRANSFER_TRANSPORT": "ucx_rdma"}
@@ -2706,8 +2497,6 @@ class InputTests(KubernetesTest):
         self.assertEqual(
             set(found), {n for n, f in KUBERNETES_GRAPH.facts.items() if f.kind == "input"}
         )
-        # Each variable of the fleet lands in exactly the fact it names, so changing it
-        # changes that fact's digest and no other.
         for name, value in self.rig.env.items():
             fact = kubernetes_target.fact_of(name)
             if fact is None or name == kubernetes_target.FLEET_UID:
@@ -2756,12 +2545,10 @@ class InputTests(KubernetesTest):
             )
 
 
-# A policy that allows the edited model volume below.
 WIDE = VolumePolicy(sources=("persistentVolumeClaim", "hostPath"), host_path_prefixes=("/srv",))
 
 
 def edit(name: str, value: str) -> str:
-    """Another valid value of the fleet variable `name`."""
     if value.startswith("{"):
         if name == "NARWHAL_KUBERNETES_MODEL_VOLUME":
             return json.dumps({"hostPath": {"path": "/srv/models", "type": "Directory"}})
@@ -2773,7 +2560,6 @@ def edit(name: str, value: str) -> str:
     if name.endswith("TRANSFER_TRANSPORT"):
         return "ucx_rdma" if value == "ucx_tcp" else "ucx_tcp"
     if name in (kubernetes_target.RUN_AS_USER, kubernetes_target.RUN_AS_GROUP):
-        # One more would be the sidecar's own user, which the gates may not run as.
         return str(int(value) + 1000)
     if re.fullmatch(r"[0-9]+-[0-9]+", value):
         low, high = value.split("-")
@@ -2788,7 +2574,6 @@ def edit(name: str, value: str) -> str:
     return value + "x" if not value.startswith("http") else value.replace(":8", ":9")
 
 
-# engine-2's own ports, beside engine-1 on one node.
 OWN_PORTS = {
     "engine": 8101,
     "attestation": 8201,
@@ -2798,8 +2583,6 @@ OWN_PORTS = {
 
 
 class ColocatedTests(KubernetesTest):
-    """Two engines on one node, as an SSH host runs them: each with its own ports and GPUs."""
-
     def setUp(self):
         super().setUp()
         self.node = NODES["engine-1"]
@@ -2812,7 +2595,6 @@ class ColocatedTests(KubernetesTest):
         nodes[1].pop("ports", None)
         if ports is not None:
             nodes[1]["ports"] = ports
-        # As on an SSH host, each engine of a node takes its own GPUs.
         fleet["spec"]["engines"]["launch"] = [
             {"name": f"NARWHAL_NODE_{n}_GPU_IDS", "value": str(n - 1)} for n in (1, 2)
         ]
@@ -2825,13 +2607,10 @@ class ColocatedTests(KubernetesTest):
     def test_two_engines_on_one_node_build_without_a_port_or_gpu_conflict(self):
         code, result = self.deploy("run")
         self.assertEqual(code, 0, result)
-        # No directed edge joins two nodes, so no fabric sample runs, as on one SSH host.
         self.assertEqual(
             set(result["data"]["ran"]),
             {key for key in every_stage() if not key.startswith("fabric-edge[")},
         )
-        # One discovery Job inspects the node's GPUs for both engines. Two Jobs that each take every
-        # GPU of the node could not both run. Each engine probes its own interface.
         [discovery] = self.entries("discovery")
         self.assertEqual(discovery["node"], self.node)
         self.assertEqual(discovery["resources"], {"gpu.example.com/gpu": "2"})
@@ -2841,7 +2620,6 @@ class ColocatedTests(KubernetesTest):
         for role in ENGINES:
             inspected = self.run / record["stages"]["discover"]["directory"] / "inspection"
             self.assertTrue((inspected / role / "observed.json").is_file(), role)
-        # Each engine pod runs on the node with its own GPUs and HCA, and its own ports.
         for role in ENGINES:
             self.assertEqual(self.rig.pods[role]["spec"]["nodeName"], self.node)
         urls = {self.rig.env[f"NARWHAL_NODE_{n}_URL"] for n in (1, 2)}
@@ -2873,7 +2651,6 @@ class ColocatedTests(KubernetesTest):
                     kubernetes_target.inputs(self.rig.env)
 
     def test_a_port_in_the_engines_own_ucx_port_range_is_refused(self):
-        # UCX listeners take any port of the range, so one the engine binds would collide.
         for ports, what in (
             ({**OWN_PORTS, "ucxTcpPortRange": "8000-8200"}, "engine port 8101"),
             ({**OWN_PORTS, "sideChannel": 20150}, "side channel port 20150"),
@@ -2901,17 +2678,9 @@ class ColocatedTests(KubernetesTest):
 
 
 class DerivedTopologyTests(KubernetesTest):
-    """A fleet that names no nodes gets its topology derived.
-
-    `discover` derives the engines from the Ready GPU nodes and each engine's values from its node's
-    interface probe. A named value takes precedence.
-    """
-
     def without_nodes(self, launch: list[dict] | None = None, **engines: object) -> None:
         fleet = copy.deepcopy(self.rig.fleet)
         fleet["spec"]["engines"].pop("nodes")
-        # Engines that share a node need the default ports, one set each. The stub's probe lists no
-        # address, so the fleet names the interface.
         fleet["spec"]["engines"].pop("ports", None)
         fleet["spec"]["engines"]["fabricInterface"] = "fabric0"
         fleet["spec"]["engines"].update(engines)
@@ -2937,7 +2706,6 @@ class DerivedTopologyTests(KubernetesTest):
         derived = self.topology()["derived"]
         self.assertIn("NARWHAL_NODE_3_KUBERNETES_NODE", derived)
         self.assertIn("NARWHAL_NODE_3_URL", derived)
-        # The fleet names its transport and interface, which take precedence.
         self.assertNotIn("NARWHAL_TRANSFER_TRANSPORT", derived)
         self.assertNotIn("NARWHAL_NODE_1_FABRIC_INTERFACE", derived)
         self.assertEqual(self.deployment().engines(), ["engine-1", "engine-2", "engine-3"])
@@ -2954,7 +2722,6 @@ class DerivedTopologyTests(KubernetesTest):
             kubernetes_target.recorded_engine_nodes(deployment.directory),
             {"engine-1": "gpu-a", "engine-2": "gpu-b", "engine-3": "gpu-c"},
         )
-        # plan prices the first-token estimate from the GPUs that discover derived.
         recorded = kubernetes_target.recorded_topology(deployment.directory)
         self.assertEqual(recorded["NARWHAL_NODE_3_GPU_IDS"], "0,1")
         addresses = [
@@ -2966,7 +2733,6 @@ class DerivedTopologyTests(KubernetesTest):
         self.assertEqual(
             json.loads(live["data"][objects.SIDECAR_TARGETS_KEY]), [{"targets": addresses}]
         )
-        # Before discover has passed, a run directory holds no derived engines.
         self.assertEqual(kubernetes_target.recorded_engine_nodes(self.root / "none"), {})
         self.assertEqual(kubernetes_target.recorded_topology(self.root / "none"), {})
 
@@ -2982,7 +2748,6 @@ class DerivedTopologyTests(KubernetesTest):
         self.assertEqual(
             [(e["machine"], e["gpu_ids"]) for e in engines], [("gpu-a", "0"), ("gpu-a", "1")]
         )
-        # Engines that share a node take their own ports.
         self.assertEqual([e["engine_port"] for e in engines], ["8001", "8002"])
 
     def test_named_nodes_place_the_engines(self):
@@ -3016,8 +2781,6 @@ class DerivedTopologyTests(KubernetesTest):
         )
 
     def test_a_node_that_left_the_cluster_is_left_out_once_discover_runs_again(self):
-        # `access` must not take its inventory once only. Otherwise a discover rerun after a node is
-        # replaced or deleted runs a Job pinned to the gone node at every pass, and never recovers.
         self.without_nodes()
         code, result = self.deploy("run", "--until", "discover")
         self.assertEqual(code, 0, result)
@@ -3029,7 +2792,6 @@ class DerivedTopologyTests(KubernetesTest):
             message = json.dumps(result)
             self.assertIn("discover cannot run: node gpu-c is gone from the cluster", message)
             self.assertIn("takes the Ready GPU nodes the cluster has now", message)
-            # It started no Job, and recorded the stale inventory for the next pass.
             self.assertEqual(len(self.rig.jobs), jobs)
             self.assertEqual(self.record()["stages"]["discover"]["status"], "interrupted")
             stale = json.loads((self.run / kubernetes_target.STALE_INVENTORY_FILE).read_text())
@@ -3042,7 +2804,6 @@ class DerivedTopologyTests(KubernetesTest):
             self.assertEqual(
                 sorted({e["machine"] for e in self.topology()["engines"]}), ["gpu-a", "gpu-b"]
             )
-            # The record of the stale inventory reruns access once, not at every pass.
             code, result = self.deploy("run", "--until", "discover")
             self.assertEqual(code, 0, result)
             self.assertEqual(result["data"]["ran"], [])
@@ -3079,7 +2840,6 @@ class DerivedTopologyTests(KubernetesTest):
         self.assertEqual(code, 0, result)
         inventory = json.loads(self.record_file("access", "access.json"))["inventory"]
         self.assertEqual([entry["node"] for entry in inventory], ["gpu-a", "gpu-b"])
-        # No discovery or probe Job ran on the node the admin keeps workloads off.
         self.assertEqual(
             sorted({job["entry"].get("node") for job in self.rig.jobs.values()} - {None}),
             ["gpu-a", "gpu-b"],
@@ -3095,7 +2855,6 @@ class DerivedTopologyTests(KubernetesTest):
         self.assertEqual(code, 0, result)
         inventory = json.loads(self.record_file("access", "access.json"))["inventory"]
         self.assertEqual([entry["node"] for entry in inventory], ["gpu-a", "gpu-b", "gpu-c"])
-        # Each Job pinned to a node, and each engine pod, tolerates the taint.
         pinned = [job["job"] for job in self.rig.jobs.values() if job["entry"].get("node")]
         self.assertIn("gpu-c", {job["entry"].get("node") for job in self.rig.jobs.values()})
         for job in pinned:
@@ -3169,7 +2928,6 @@ class DerivedTopologyTests(KubernetesTest):
         self.without_nodes(nodeSelector={"pool": "serving"})
         code, result = self.deploy("run", "--until", "discover")
         self.assertEqual(code, 0, result)
-        # cpu-a matches but offers no GPU.
         self.assertEqual(
             sorted({e["machine"] for e in self.topology()["engines"]}), ["gpu-b", "gpu-c"]
         )
@@ -3201,7 +2959,6 @@ class DerivedTopologyTests(KubernetesTest):
         self.assertEqual(code, 0, result)
         access = json.loads(self.record_file("access", "access.json"))
         self.assertEqual(access["gpu_resource"], GPU)
-        # discover hands it to the later stages, whose engine pods request it.
         derived = self.record_file("discover", f"config/{kubernetes_target.TOPOLOGY_ENV}")
         self.assertIn(f"{kubernetes_target.GPU_RESOURCE}={GPU}", derived)
 
@@ -3209,7 +2966,6 @@ class DerivedTopologyTests(KubernetesTest):
         self.without_gpu_resource()
         code, result = self.deploy("run", "--until", "install")
         self.assertEqual(code, 0, result)
-        # The prepare Job writes the pods' GPU request from the resource access found.
         for entry in self.entries("prepare"):
             role = unpack(self.rig.inputs[entry["name"]])[".env"]
             self.assertIn(f"export {kubernetes_target.GPU_RESOURCE}={GPU}\n".encode(), role)
@@ -3243,7 +2999,6 @@ class DerivedTopologyTests(KubernetesTest):
         return (self.run / entry["directory"] / name).read_text()
 
     def trees(self, by_node: dict[str, str]) -> None:
-        """Have each node's discovery Job report the tree `by_node` names."""
         outputs = self.rig.outputs
 
         def found(entry):
@@ -3276,7 +3031,6 @@ class DerivedTopologyTests(KubernetesTest):
         for n in range(1, 5):
             self.assertEqual(derived[f"NARWHAL_NODE_{n}_MODEL_TREE_SHA256"], TREE)
         self.assertEqual(self.deployment().pinned_tree(), TREE)
-        # A later discover refuses another tree on any node: the pin holds.
         self.trees({"gpu-b": "1" * 64})
         with patch.object(kubernetes_target.provenance, "source_digest", return_value="9" * 64):
             code, result = self.deploy("run", "--until", "discover")
@@ -3326,13 +3080,11 @@ class DerivedTopologyTests(KubernetesTest):
         stack = contextlib.ExitStack()
         self.addCleanup(stack.close)
         stack.enter_context(patch.dict(os.environ, self.rig.env, clear=True))
-        # Every node holds the same tree, and another workload holds gpu-b's engine ports.
         self.rig.listening["gpu-b"] = tuple(range(8000, 8010))
         code, result = self.deploy("run", "--until", "discover")
         self.assertNotEqual(code, 0)
         self.assertIn("already in use on node gpu-b", json.dumps(result))
         self.assertFalse((self.run / kubernetes_target.TREE_PIN_FILE).exists())
-        # The next discover takes the tree the nodes hold then, and pins it once it passes.
         self.rig.listening.clear()
         self.trees({"gpu-a": "1" * 64, "gpu-b": "1" * 64})
         code, result = self.deploy("run", "--until", "discover")
@@ -3341,8 +3093,6 @@ class DerivedTopologyTests(KubernetesTest):
 
 
 class StageTimeoutTests(KubernetesTest):
-    """spec.timeouts limits each stage attempt, and each Job it runs, as on SSH hosts."""
-
     def limit(self, **stages: int) -> None:
         fleet = copy.deepcopy(self.rig.fleet)
         fleet["spec"]["timeouts"] = {"stages": stages}
@@ -3370,7 +3120,6 @@ class StageTimeoutTests(KubernetesTest):
         self.assertEqual(self.deploy("run")[0], 0)
         [profile] = self.entries("profile")
         self.assertEqual(profile["deadlineSeconds"], 18000)
-        # A stage the fleet sets no limit for keeps its Jobs' own.
         [preflight] = self.entries("preflight")
         self.assertEqual(preflight["deadlineSeconds"], kubernetes_target.JOB_SECONDS["preflight"])
 
@@ -3390,8 +3139,6 @@ class ReleaseTests(KubernetesTest):
         self.assertEqual(code, 0, result)
         before = {role: self.rig.pods[role]["metadata"]["uid"] for role in ENGINES}
         deletes = len(self.rig.store.deletes)
-        # The running engine pods hold their nodes' GPUs, which each discovery Job asks for:
-        # the kubelet refuses a pod that asks for more than the node has left.
         with patch.object(kubernetes_target.provenance, "source_digest", return_value="9" * 64):
             code, result = self.deploy("run")
         self.assertEqual(code, 0, result)
@@ -3405,7 +3152,6 @@ class ReleaseTests(KubernetesTest):
         self.assertTrue(all(_ready(self.rig.pods[role]) for role in ENGINES))
 
     def test_without_the_stop_the_kubelet_refuses_discovery(self):
-        # What the stop prevents: a discovery Job beside a running engine pod.
         code, result = self.deploy("run")
         self.assertEqual(code, 0, result)
         with (
@@ -3418,14 +3164,7 @@ class ReleaseTests(KubernetesTest):
 
 
 class DiscoveryFailureTests(KubernetesTest):
-    """A `discover` after a new release.
-
-    It stops the engines only once its Jobs are built, tries again on a cause that passes, and says
-    when its failure left the fleet down.
-    """
-
     def upgrade(self, then: Callable[[], object] = lambda: None) -> tuple[int, dict]:
-        """Serve, call `then`, and run a new release, which reruns discover."""
         code, result = self.deploy("run")
         self.assertEqual(code, 0, result)
         self.served = {role: self.rig.pods[role]["metadata"]["uid"] for role in ENGINES}
@@ -3466,7 +3205,6 @@ class DiscoveryFailureTests(KubernetesTest):
 
     def test_a_job_whose_image_did_not_pull_in_time_runs_again(self):
         def pulled() -> None:
-            # The registry answers again once the first Jobs are deleted.
             if any(
                 d.kind == "Job" and d.name.startswith("discovery-") for d in self.rig.store.deletes
             ):
@@ -3478,7 +3216,6 @@ class DiscoveryFailureTests(KubernetesTest):
 
         code, result = self.upgrade(then)
         self.assertEqual(code, 0, result)
-        # Each node's discovery Job ran twice; the first ones are gone.
         tried = self.discovery_jobs()[2:]
         self.assertEqual(len(tried), 4)
         live = {job["metadata"]["name"] for job in self.rig.live_jobs()}
@@ -3523,8 +3260,6 @@ class DiscoveryFailureTests(KubernetesTest):
         return sorted(self.run.glob(f"stages/discover/*/{kubernetes_target.ENGINES_STOPPED_FILE}"))
 
     def test_a_node_that_is_not_ready_stops_no_engine(self):
-        # discover deletes the engine StatefulSet first, then cannot run its Job on the lost node. A
-        # node loss the fleet tolerates must not become an outage at the next upgrade.
         code, result = self.upgrade(lambda: self.set_ready("gpu-b", "Unknown"))
         self.assertNotEqual(code, 0, result)
         message = json.dumps(result)
@@ -3539,7 +3274,6 @@ class DiscoveryFailureTests(KubernetesTest):
         self.assertEqual(self.stopped_markers(), [])
         self.assertTrue(self.serving())
         self.assertIsNone(kubernetes_target.engines_stopped_at(self.run))
-        # Once the node is Ready again, the next pass runs discover and starts the engines.
         self.set_ready("gpu-b", "True")
         with patch.object(kubernetes_target.provenance, "source_digest", return_value="9" * 64):
             code, result = self.deploy("run")
@@ -3549,8 +3283,6 @@ class DiscoveryFailureTests(KubernetesTest):
         self.assertIsNotNone(kubernetes_target.engines_stopped_at(self.run))
 
     def test_a_lost_node_that_still_holds_an_engine_pod_holds_discover(self):
-        # An edit that takes a lost node out of the fleet leaves its engine pod Terminating
-        # there, so the stop of the engines would wait for it and fail with every engine gone.
         self.assertEqual(self.deploy("run")[0], 0)
         deployment = self.deployment()
         cluster = deployment.cluster()
@@ -3563,7 +3295,6 @@ class DiscoveryFailureTests(KubernetesTest):
             "is off, and take its engines out of spec.engines.nodes",
         ):
             deployment._nodes_hold(cluster, ["gpu-a"])
-        # A node whose object is gone takes its pods with it, and holds nothing.
         self.rig.store.remove(cluster_kinds.NODE, None, "gpu-b")
         deployment._nodes_hold(cluster, ["gpu-a"])
 
@@ -3589,8 +3320,6 @@ class DiscoveryFailureTests(KubernetesTest):
         self.assertNotIn("StatefulSet", {d.kind for d in self.rig.store.deletes})
 
     def test_engine_pods_that_outlast_the_wait_still_say_the_fleet_is_down(self):
-        # The marker is written before the wait for the pods. Otherwise a pod that a node loses
-        # during the stop stays Terminating, and a fleet without engines reports that it serves.
         stop = kubernetes_target.KubernetesDeployment.stop_engines
 
         def lose_a_node_then_stop(deployment, cluster, stopped=None):
@@ -3611,11 +3340,6 @@ class DiscoveryFailureTests(KubernetesTest):
 
 
 class ForeignWorkloadTests(KubernetesTest):
-    """Engine pods run on the host network, so a fleet must have its GPU nodes to itself.
-
-    Discovery runs once the fleet's own engines are stopped, so what it finds is another's.
-    """
-
     def test_gpus_another_workload_holds_fail_discovery(self):
         self.rig.store.put(
             {
@@ -3703,7 +3427,6 @@ def _ready(pod: dict) -> bool:
 
 class RbacTests(KubernetesTest):
     def test_a_run_and_its_down_use_only_the_verbs_the_rules_grant(self):
-        # A misplaced engine pod is deleted, so the run uses every verb it may.
         self.rig.misplace = {"engine-2": "gpu-c"}
         self.assertEqual(self.deploy("run")[0], 0)
         old = self.rig.pods["engine-2"]
@@ -3723,11 +3446,9 @@ class RbacTests(KubernetesTest):
             for needed in kubernetes_target.VERBS[verb]:
                 used.add((needed, group, resource))
         self.assertLessEqual(used, granted)
-        # Nothing reads a Secret, and nothing writes RBAC or runs a command in a pod.
         resources = {resource for _, _, resource in self.rig.requests}
         self.assertNotIn("secrets", resources)
         self.assertFalse({"roles", "rolebindings", "pods/exec"} & resources)
-        # Every rule is used, so the chart grants nothing the runner does not need.
         self.assertEqual(granted - used, set())
 
 
@@ -3735,8 +3456,6 @@ MODEL_TOKEN = "hf_model_token_value_for_the_job_only"
 
 
 class ModelFetchTests(KubernetesTest):
-    """The model stage: one Job writes the model volume, with the token from its Secret."""
-
     def setUp(self):
         super().setUp()
         self.rig.store.create(
@@ -3790,7 +3509,6 @@ class ModelFetchTests(KubernetesTest):
         [container] = job["spec"]["template"]["spec"]["containers"]
         [mount] = [m for m in container["volumeMounts"] if m["name"] == objects.MODEL_VOLUME]
         self.assertNotIn("readOnly", mount)
-        # The Job's request names the source; no file, object or log holds the token.
         request = json.loads(self.rig.files(entry)["model.json"])
         self.assertEqual(request["source"]["location"], "example/tiny")
         for path in self.run.rglob("*"):
@@ -3827,11 +3545,6 @@ class ModelFetchTests(KubernetesTest):
 
 
 class KubectlClusterTests(unittest.TestCase):
-    """The workstation's `Cluster`.
-
-    Each verb runs as kubectl takes it, and kubectl's failures become the API's errors.
-    """
-
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -3882,7 +3595,6 @@ class KubectlClusterTests(unittest.TestCase):
         self.answer("job.batch/gate deleted")
         self.assertTrue(cluster.delete(JOB, "gate"))
         self.assertIn("--cascade=background", self.last())
-        # A delete of one uid goes to the object's path with its precondition on stdin.
         self.answer("{}")
         self.assertTrue(cluster.delete(kubernetes_target.JOB, "gate", uid="u-1"))
         self.assertIn("delete --context admin@cluster --namespace fleet --raw", self.last())
@@ -3906,11 +3618,6 @@ class KubectlClusterTests(unittest.TestCase):
 
 
 class StubClusterTests(unittest.TestCase):
-    """The stub refuses what the cluster refuses.
-
-    The tests above cannot pass on objects or patches a real cluster would reject.
-    """
-
     def setUp(self):
         self.rig = Rig(Path(tempfile.mkdtemp()))
         self.cluster = self.rig.cluster(self.rig.env, self.rig.root / "logs")
@@ -3940,7 +3647,6 @@ class StubClusterTests(unittest.TestCase):
             ],
         )
         self.assertEqual(risks({"engine-1": "a", "engine-2": "b", "engine-3": "c"}), [])
-        # Several engines on a node: two per node on two nodes survive the loss of either.
         two = {"engine-1": "a", "engine-2": "a", "engine-3": "b", "engine-4": "b"}
         self.assertEqual(risks(two), [])
         lopsided = {"engine-1": "a", "engine-2": "a", "engine-3": "b"}
@@ -3964,7 +3670,6 @@ class StubClusterTests(unittest.TestCase):
         )
         self.assertEqual(kubernetes_target.role_loss_risks(two), [])
         self.assertEqual(kubernetes_target.node_loss_note(two), "")
-        # The rerun's fleet file started engine 1 alone as prefill, on node a.
         first = {
             "engine-1": "prefill",
             "engine-2": "decode",
@@ -3979,13 +3684,11 @@ class StubClusterTests(unittest.TestCase):
         self.assertIn("a node loss can leave a role empty", note)
         self.assertIn("engine monitoring moves an engine into that role", note)
         self.assertNotIn("can stop serving", note)
-        # Three engines cannot start both roles on two nodes, so the plan says which node.
         three = {"engine-1": "a", "engine-2": "b", "engine-3": "c"}
         self.assertEqual(
             kubernetes_target.role_loss_risks(three),
             ["losing node a (engine-1) leaves no engine that starts as prefill"],
         )
-        # A node whose loss leaves too few engines is named once, for the engine count.
         self.assertEqual(kubernetes_target.role_loss_risks({"engine-1": "a", "engine-2": "b"}), [])
 
     def test_the_engine_nodes_condition_names_a_lost_node_and_what_it_held(self):
@@ -4041,7 +3744,6 @@ class StubClusterTests(unittest.TestCase):
             deployment = kubernetes_target.KubernetesDeployment(self.rig.root / "run", env)
             return deployment.fleet().haproxy_replicas
 
-        # The fixture's two engines run on two nodes, so a lost node leaves a pod.
         self.assertEqual(replicas({}), 2)
         self.assertEqual(replicas({"clusterDomain": "cluster.local"}), 2)
         self.assertEqual(replicas({"replicas": 3}), 3)
@@ -4081,8 +3783,6 @@ class GateTests(unittest.TestCase):
         dropped = "\n".join(line for line in log.splitlines() if " dir/b " not in line)
         with self.assertRaisesRegex(ValueError, "missing"):
             kubernetes_target.gate_files(dropped)
-        # Each file travels gzip-compressed, so a calibration of many engines fits the log, and
-        # the manifest checks it as the gate wrote it.
         calibration = json.dumps([{"ttft_s": 0.1 * n} for n in range(20_000)]).encode()
         log = emitted({"host/first-token-calibration.json": calibration})
         self.assertLess(len(log), len(calibration) / 4)
@@ -4092,7 +3792,6 @@ class GateTests(unittest.TestCase):
         )
 
     def test_the_same_inputs_pack_to_the_same_bytes_at_any_time(self):
-        # A Job built again after a restart keeps the spec digest of the one it adopts.
         files = {"config/a.txt": b"hello", "b.txt": b"x"}
         with patch("time.time", return_value=1_000_000_000.0):
             first = kubernetes_gate.pack(files)
@@ -4136,7 +3835,6 @@ class GateTests(unittest.TestCase):
     def test_every_job_keeps_its_output_and_status_on_the_state_volume(self):
         with tempfile.TemporaryDirectory() as folder:
             keep = Path(folder) / "jobs" / "one"
-            # The Job mounts its keep directory; a Job without one fails at once.
             missing = subprocess.run(
                 ["sh", "-c", kubernetes_target._KEEP, "sh", "true"],
                 env={**os.environ, kubernetes_target.KEEP_ENV: str(keep)},
@@ -4199,7 +3897,6 @@ class GateTests(unittest.TestCase):
         self.assertIsNone(refused({"status": {"initContainerStatuses": [checking]}}))
         passed = {"name": "runtime-check", "state": {"terminated": {"exitCode": 0}}}
         self.assertIsNone(refused({"status": {"initContainerStatuses": [passed]}}))
-        # Restarted after a refusal, it waits in CrashLoopBackOff with the reason last time.
         looping = {
             "name": "runtime-check",
             "state": {"waiting": {"reason": "CrashLoopBackOff"}},
@@ -4254,13 +3951,8 @@ class GateTests(unittest.TestCase):
 
 
 def run_script(script: str, roots: Mapping[str, Path], tools: Path) -> subprocess.CompletedProcess:
-    """Run a gate's shell script here and return the process.
-
-    Each absolute path of `roots` maps under its directory, and `tools` comes first on the PATH.
-    """
     for prefix, root in sorted(roots.items(), key=lambda item: -len(item[0])):
         script = script.replace(prefix, str(root))
-    # The tests run with an empty environment, as the controller's pod has its own.
     env = {"PATH": os.pathsep.join((str(tools), "/usr/local/bin", "/usr/bin", "/bin"))}
     return subprocess.run(
         ["sh", "-c", script], env=env, capture_output=True, text=True, check=False
@@ -4275,17 +3967,11 @@ def tool(directory: Path, name: str, body: str) -> None:
 
 
 class WalkthroughTests(KubernetesTest):
-    """The gate Jobs' scripts, run here in a shell as the kubelet hands them to the container.
-
-    The cases are those that fail on a GPU cluster.
-    """
-
     def setUp(self):
         super().setUp()
         self.assertEqual(self.deploy("run")[0], 0)
         self.scratch = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.scratch)
-        # A script that changed a directory's mode leaves it unreadable to the removal.
         self.addCleanup(subprocess.run, ["chmod", "-R", "u+rwX", str(self.scratch)], check=False)
         self.state = self.scratch / "state"
         self.inputs = self.scratch / "in"
@@ -4296,7 +3982,6 @@ class WalkthroughTests(KubernetesTest):
     def test_engine_check_checks_the_records_the_sidecar_serves_in_a_copy_of_the_launch(self):
         [entry] = [e for e in self.entries("engine-check") if instance_of(e) == "engine-1"]
         script = self.script(entry)
-        # The Job mounts no state: it reads the pod's records through the sidecar.
         self.assertNotIn("/narwhal-state", script)
         self.inputs = self.scratch / "narwhal-in"
         self.inputs.mkdir()
@@ -4316,7 +4001,6 @@ class WalkthroughTests(KubernetesTest):
         self.assertEqual(
             check, f"engine check --run {self.scratch}/narwhal-check --pod-evidence {copy}"
         )
-        # The check writes a copy of the launch, never the inputs the ConfigMap gave.
         self.assertFalse((self.inputs / "checked.json").exists())
         self.assertTrue((self.scratch / "narwhal-check" / "checked.json").exists())
 
@@ -4354,7 +4038,6 @@ class WalkthroughTests(KubernetesTest):
         )
         pointer = launch_kubernetes.CHECKED_ANNOTATION.replace("/", "~1")
         self.assertEqual(patched[1][1]["path"], f"/metadata/annotations/{pointer}")
-        # A pod already holding the check is left alone, and a replaced pod gets none.
         give(
             None,
             Cluster("u1", {launch_kubernetes.CHECKED_ANNOTATION: "{}"}),
@@ -4379,8 +4062,6 @@ class WalkthroughTests(KubernetesTest):
         for name, data in self.rig.files(entry).items():
             (self.inputs / name).write_bytes(data)
             (self.inputs / name).chmod(0o600)
-        # The calibration and profiles it copies from calibrate's and profile's work
-        # directories on the state volume, as those gates left them.
         limits = self.run / self.record()["stages"]["fleet-limits"]["directory"]
         sources = re.findall(r"^cp (/narwhal-state/\S+) \S+/(\S+)$", script, re.M)
         self.assertEqual(
@@ -4395,7 +4076,6 @@ class WalkthroughTests(KubernetesTest):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((local / "jobs").stat().st_mode & 0o7777, 0o755)
-        # A copy that differs from the one the attempt checked, and the routers load, fails.
         source, name = sources[0]
         (self.state / Path(source).relative_to("/narwhal-state")).write_text("{}")
         result = run_script(
@@ -4407,9 +4087,6 @@ class WalkthroughTests(KubernetesTest):
             self.assertEqual((local / name).stat().st_mode & 0o777, 0o644, name)
 
     def test_every_narwhal_image_gate_runs_as_the_controllers_user_and_group(self):
-        # The sidecars share their published attempts with that primary group. Storage that ignores
-        # a client's supplementary groups, as an NFS server started with --manage-gids does, honours
-        # the primary group. No gate runs as the image's own user.
         groups = {}
         for name, job in self.rig.jobs.items():
             spec = job["job"]["spec"]["template"]["spec"]
@@ -4428,8 +4105,6 @@ class WalkthroughTests(KubernetesTest):
                         (context.get("runAsUser"), context.get("runAsGroup")), (user, group)
                     )
                 else:
-                    # A fabric or discovery gate runs a third-party image, and mounts no
-                    # sidecar's directory.
                     self.assertNotIn("runAsUser", context)
                     self.assertFalse(
                         any(
@@ -4441,7 +4116,6 @@ class WalkthroughTests(KubernetesTest):
         self.assertTrue({"sidecar-verify", "state", "engine-check"} <= narwhal, narwhal)
         for entry, *_ in groups.values():
             if entry["kind"] == "sidecar-verify":
-                # It keeps its check in its own scratch directory, and writes no pod directory.
                 self.assertIn("--into /tmp/narwhal-checks", self.script(entry))
 
     def test_a_fabric_job_measures_only_the_hca_its_engines_send_kv_through(self):
@@ -4566,7 +4240,6 @@ class FailureReportTests(unittest.TestCase):
         self.assertNotIn("abc", cause)
 
     def test_a_failed_profile_names_its_fit_error_not_the_wrappers_exit(self):
-        # `narwhal-profile` names its failure first, then the gate returns its files.
         output = (
             "narwhal-profile: profile fleet /narwhal-state/fleet.json: n2: prefill median fit "
             "error 13.7%, worst point 61.1%\n"
@@ -4634,7 +4307,6 @@ class GraphTests(unittest.TestCase):
     def test_every_stage_is_named_as_its_ssh_counterpart(self):
         from narwhal.deployment.deploy_graph import DEPLOY_GRAPH
 
-        # Applying the engines' objects has no SSH counterpart.
         self.assertEqual(set(KUBERNETES_GRAPH.stages) - set(DEPLOY_GRAPH.stages), {"install"})
 
     def test_a_replaced_engine_pod_reruns_its_check_but_not_the_fabric(self):
@@ -4681,11 +4353,9 @@ class InterfaceProbeTests(unittest.TestCase):
         hca_ports: tuple[str, ...] = (),
         counters: Mapping[str, str | None] | None = None,
     ) -> subprocess.CompletedProcess[str]:
-        """Run the interface probe with only `tools` on the PATH.
+        """Run the interface probe with only `tools` on the PATH, on a sysfs of `counters`.
 
-        Each tool is a script's body, or None for the system's own tool. The probe reads a sysfs of
-        its own in place of this host's, whose HCAs vary: one with each `<hca>:<port>` of `counters`
-        and its transmit counter, or the port without counter files for None.
+        A None counter is a port without counter files.
         """
         with tempfile.TemporaryDirectory() as folder:
             bin_dir = Path(folder) / "bin"
@@ -4744,8 +4414,6 @@ class InterfaceProbeTests(unittest.TestCase):
         self.assertTrue(ran.stdout.endswith(f"{kubernetes_target.LISTENING_DONE}\n"))
 
     def test_the_probe_reads_each_hca_counter_or_says_why_it_cannot(self):
-        # The probe runs on the node's host network, where the node's counters are. A missing
-        # counter, as on a node that runs as a container, is reported and does not stop the probe.
         ports = ("narwhal-test-hca0:1", "narwhal-test-hca:1")
         self.assertIn(
             "/sys/class/infiniband/narwhal-test-hca/ports/1/counters/port_xmit_data",

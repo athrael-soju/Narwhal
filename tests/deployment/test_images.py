@@ -1,9 +1,3 @@
-"""Tests for the `images` stage and the deploy commands that need no stage.
-
-The stage pulls and checks each host's release images and copies its role files. Host steps run
-in containers of the host image.
-"""
-
 import argparse
 import contextlib
 import hashlib
@@ -31,7 +25,6 @@ from tests.deployment.fixtures import cuda_engine, launch_document, runtime
 from tests.deployment.fleet_files import main
 from tools.maintenance.check_publication import private_path
 
-# The fleet hardware that matches the launch records of `launch_document`.
 SYNTHETIC_HARDWARE = {
     "accelerator": "synthetic-gpu",
     "accelerators_per_engine": 2,
@@ -69,10 +62,7 @@ def manifest() -> release_manifest.Manifest:
 
 
 def host_shell(root: Path, script: str, *, payload: bytes = b"", env=None) -> tuple[int, str, str]:
-    """Run a host script in `root` as the SSH user's login shell would.
-
-    `root/bin` comes first on the path, so its stand-ins replace the host's commands.
-    """
+    """Run a host script in `root` as the SSH user's login shell would."""
     environment = {
         **os.environ,
         "HOME": str(root),
@@ -264,7 +254,6 @@ class RoleTests(unittest.TestCase):
             (deployment / "runs/deployment/fleet.json").read_bytes(),
             Path(self.env["NARWHAL_FLEET"]).read_bytes(),
         )
-        # The engine's role file names the helper by the path it was copied to.
         hook = subprocess.run(
             [
                 "bash",
@@ -278,7 +267,6 @@ class RoleTests(unittest.TestCase):
             text=True,
         )
         self.assertEqual(hook.returncode, 0, hook.stderr)
-        # A file that changed in transit replaces nothing.
         changed = dict(expected, **{".env.router": "0" * 64})
         (deployment / "runs/deployment/.env.router").write_text("kept")
         code, _, stderr = host_shell(home, images.copy_script(remote_dir, changed), payload=payload)
@@ -309,7 +297,6 @@ class ImageTests(unittest.TestCase):
             set(images.wanted(router, {"NARWHAL_HAPROXY_IMAGE": haproxy}, self.release)),
             {release_manifest.HOST, "haproxy", *images.MONITORING},
         )
-        # The load balancer's host runs the release's HAProxy when the fleet names none.
         self.assertIn("haproxy", images.wanted(router, {}, self.release))
 
     def test_no_image_a_host_runs_bypasses_the_manifest(self):
@@ -317,7 +304,6 @@ class ImageTests(unittest.TestCase):
         own = {"NARWHAL_HAPROXY_IMAGE": "haproxy@sha256:" + "f" * 64}
         with self.assertRaisesRegex(ValueError, "SSH hosts run the release's HAProxy"):
             images.wanted(router, own, self.release)
-        # A release whose monitoring images are not the ones this Narwhal's Compose file runs.
         other = dict(self.release.images)
         other["grafana"] = image("grafana", "7")
         changed = release_manifest.Manifest("1.2.3", other)
@@ -333,18 +319,13 @@ class ImageTests(unittest.TestCase):
             with self.subTest(named=named):
                 found = images.wanted(engine, {"NARWHAL_ENGINE_IMAGE": named}, release)
                 self.assertEqual(found[images.engine_name("vllm")], tested)
-        # The fleet's own engine image is the operator's, which engine-check checks by ID.
         own = {"NARWHAL_ENGINE_IMAGE": IMAGE_ID}
         self.assertEqual(set(images.wanted(engine, own, release)), {release_manifest.HOST})
-        # Another backend's tested image is not the fleet's.
         sglang = {"NARWHAL_ENGINE_IMAGE": tested.reference, "NARWHAL_ENGINE_BACKEND": "sglang"}
         self.assertEqual(set(images.wanted(engine, sglang, release)), {release_manifest.HOST})
 
     def docker(self, present: dict[str, str], *, version: str = "linux/amd64") -> Path:
-        """Return a stand-in `docker` that holds `present` (image IDs by reference).
-
-        It logs each pull.
-        """
+        """Return a stand-in `docker` that holds `present` (image IDs by reference)."""
         pulls = self.root / "pulls"
         store = self.root / "store"
         store.mkdir(exist_ok=True)
@@ -417,7 +398,6 @@ esac""",
             ValueError, f"^node-2: narwhal-host .* has image ID {IMAGE_ID}"
         ):
             images.check(host, PLATFORM, {release_manifest.HOST: IMAGE_ID}, wanted)
-        # The config digest of another platform is another image.
         config = host_image.platforms[PLATFORM].image_id
         with self.assertRaisesRegex(ValueError, "on linux/arm64, which the release manifest"):
             images.check(host, "linux/arm64", {release_manifest.HOST: config}, wanted)
@@ -426,8 +406,6 @@ esac""",
 
 
 class ContainerTests(unittest.TestCase):
-    """A host script in the host image: the `docker run` options it builds on the host."""
-
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -440,7 +418,6 @@ class ContainerTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         self.argv = self.root / "argv"
-        # The stand-in Docker records its arguments one per line and runs the step's script.
         stand_in(
             self.root,
             "docker",
@@ -484,7 +461,6 @@ exec sh "$@\"""",
             ["-w", str(self.root)],
         ):
             self.assertTrue(any(run[i : i + 2] == option for i in range(len(run))), (option, run))
-        # A path the host lacks is left for the step to name.
         self.assertNotIn("/missing/run:/missing/run:ro", run)
         self.assertNotIn("--gpus", run)
         self.assertNotIn("--privileged", run)
@@ -492,8 +468,7 @@ exec sh "$@\"""",
         self.assertNotIn("rm", words[words.index(IMAGE_ID) :])
 
     def test_a_stopped_step_removes_its_container(self):
-        # A time limit's SIGTERM stops the host script, whose `docker run` client would leave
-        # the container running.
+        # A time limit's SIGTERM stops the script, but `docker run` leaves the container.
         script = remote.in_image(remote.Container(IMAGE_ID, "Narwhal-deploy/x"), "sleep 2")
         environment = {**os.environ, "HOME": str(self.root)}
         environment["PATH"] = f"{self.root / 'bin'}:{environment['PATH']}"
@@ -508,8 +483,7 @@ exec sh "$@\"""",
         self.assertEqual(words[-3:], ["rm", "--force", name])
 
     def test_a_second_signal_during_the_stop_still_removes_the_container(self):
-        # An interrupt's stop signals the command's process group, and `timeout` passes the
-        # signal on to the group, which can land while `docker rm` runs.
+        # `timeout` passes the signal on to the group, which can land while `docker rm` runs.
         stand_in(
             self.root,
             "docker",

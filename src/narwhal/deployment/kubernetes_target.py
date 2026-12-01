@@ -1,17 +1,4 @@
-"""`narwhal deploy --target kubernetes`: the stage graph on a Kubernetes cluster, for one fleet.
-
-The actions reach the cluster through a `Cluster`: `ApiCluster` in the fleet controller, or
-`KubectlCluster` for the dry deployment that a workstation's `plan` and `status` read.
-`kubernetes_objects` builds every object with the fleet as its controlling owner.
-
-Every stage that checks the cluster runs the check as a gate Job. A Job's name follows from
-the fleet's uid, the stage instance, the attempt and the Job's place in the attempt, so a
-replayed attempt adopts the Job it started. Inputs travel in a ConfigMap and outputs come back
-in the Job's log, as `kubernetes_gate` prints them.
-
-A Job or pod that cannot run fails its stage at once. The engine API key never reaches the
-runner: pods and Jobs read it from the Secret the fleet names or the controller generates.
-"""
+"""`narwhal deploy --target kubernetes`: the stage graph on a Kubernetes cluster, for one fleet."""
 
 from __future__ import annotations
 
@@ -163,19 +150,11 @@ GPU_RESOURCE = "NARWHAL_KUBERNETES_GPU_RESOURCE"
 RDMA_RESOURCE = "NARWHAL_KUBERNETES_RDMA_RESOURCE"
 MODEL_VOLUME = "NARWHAL_KUBERNETES_MODEL_VOLUME"
 RUNTIME_CLASS = "NARWHAL_KUBERNETES_RUNTIME_CLASS"
-# The engines' ServiceAccount. The chart makes it as `<release>-engine` and names it in the
-# controller's settings. No fleet sets it.
 ENGINE_ACCOUNT = SERVICE_ACCOUNT_ENV
-# From the controller's settings: the user the engine pods' attestation sidecars run as, and
-# the user and group the controller and its gates run as. The group is the sidecars' primary
-# group.
 SIDECAR_USER = SIDECAR_USER_ENV
 RUN_AS_USER = RUN_AS_USER_ENV
 RUN_AS_GROUP = RUN_AS_GROUP_ENV
-# How the workstation reaches the cluster. The controller in the cluster needs neither.
 WORKSTATION_INPUTS = (CONTEXT, KUBECTL)
-# The inputs `narwhal-engine prepare --backend kubernetes` reads from its Job's role file.
-# The engine pod's init container that checks its GPUs, HCA and launch before the engine starts.
 RUNTIME_CHECK_CONTAINER = "runtime-check"
 
 POD_INPUTS = (
@@ -190,7 +169,6 @@ POD_INPUTS = (
     RUN_AS_USER,
     RUN_AS_GROUP,
 )
-# The engine node of engine role n.
 NODE_NAME = re.compile(r"NARWHAL_NODE_([1-9][0-9]*)_KUBERNETES_NODE")
 DNS_NAME = re.compile(r"[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*")
 DNS_LABEL = re.compile(r"[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?")
@@ -198,48 +176,37 @@ FILE_KEY = re.compile(r"[-._A-Za-z0-9]{1,253}")
 DIGEST = re.compile(r"[^\s@]+@sha256:[0-9a-f]{64}")
 UID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
-# The fleet, as the API serves it.
 FLEET = Kind(
     fleet_resource.GROUP, fleet_resource.VERSION, fleet_resource.KIND, fleet_resource.PLURAL
 )
 
-# Where the cluster's containers see things.
 STATE = "/narwhal-state"
 INPUT = "/narwhal-input"
 MODEL = "/model"
 ROUTER_HOME = "/narwhal-router"
 ROUTERS = kubernetes_objects.ROUTER_PODS
-# What fleet-limits writes to the state volume: the fleet file, then the profiles and
-# calibration it names beside it, then the profiles' samples. Preflight checks the samples.
 LIMITS_FILES = (
     "fleet.json",
     "first-token-calibration.json",
     "profiles.json",
     "profiles.samples.json",
 )
-# What the routers read from their ConfigMaps. A router loads the fitted profiles and checks
-# every attempt of the calibration. It reads no profile sample, which stays in the run record.
+# The first three LIMITS_FILES: a router reads no profile sample.
 ROUTER_FILES = LIMITS_FILES[:3]
-# The first router pod, by its name in the routers' headless Service of the fleet's namespace.
 # HAProxy forwards only the serving routes, so a router's own address stands for the router.
 ROUTER_URL = (
     f"http://{ROUTERS[0]}.{kubernetes_objects.ROUTER_SERVICE}:{kubernetes_objects.ROUTER_PORT}"
 )
 ROUTER_COMPONENT = "router"
-# Where a host-script Job unpacks its inputs, as an SSH host's deployment directory.
 REMOTE_DIR = "/tmp/narwhal-in"
 ENGINE_CONTAINER = "engine"
 SIDECAR_CONTAINER = "attestation"
 GATE_CONTAINER = kubernetes_objects.GATE
-# The scheduling gate each engine pod waits at until engine-start pins it to its node.
 PLACEMENT_GATE = fleet_resource.PLACEMENT_GATE
 ATTESTATION_PORT = fleet_resource.ATTESTATION_PORT
-# The label the Job controller gives each pod of a Job.
 JOB_NAME_LABEL = "batch.kubernetes.io/job-name"
-# The label the Job controller gives each pod of a Job: the Job's uid, which no client chooses.
 CONTROLLER_UID_LABEL = "batch.kubernetes.io/controller-uid"
 
-# Seconds each Job may run, and how long the runner waits on the cluster around it.
 JOB_SECONDS = {
     "discovery": 1800,
     "prepare": 1800,
@@ -263,40 +230,25 @@ GRACE_SECONDS = 120
 POLL_SECONDS = 2.0
 START_SECONDS = 1800
 ROUTER_SECONDS = 600
-# How long a router-check Job waits for one router of the pair to control the fleet, within
-# the Job's own limit. A router that claims a fresh Lease waits one lease duration to serve.
 CONTROL_SECONDS = 180
-# How long a fleet request's action may take at the router. It runs within its router-check
-# Job's time limit, once the Job has waited for the router that controls the fleet.
 FLEET_REQUEST_SECONDS = 360
-# A router pod may wait this long for a node, as when a cluster autoscaler adds one.
 ROUTER_UNSCHEDULABLE_SECONDS = 300
-# The Progressing reason of a Deployment whose rollout passed its progress deadline.
 STUCK = "ProgressDeadlineExceeded"
-# How long a Job being deleted may take to go before its name is free again.
 GONE_SECONDS = 120
-# Reads of a finished Job's log, and the longest wait between reads the API refused.
 LOG_TRIES = 5
 BACKOFF_SECONDS = 30.0
 PUBLISH_SECONDS = 900
 # A gate's log is read whole. The kubelet rotates a container log at 10 MiB by default.
 LOG_BYTES = kubernetes_api.LOG_MAX_BYTES
-# A write whose outcome is unknown is read back, and made again at most this many times.
 WRITE_TRIES = 3
 
-# A container that waits for one of these never starts by itself.
 # The list omits CreateContainerError, because the runtime also gives it for passing causes.
 NEVER_STARTS = ("CreateContainerConfigError", "InvalidImageName")
-# An engine pod that waits for its image this way runs no other image.
 IMAGE_FAILURES = ("ErrImagePull", "ImagePullBackOff")
-# The reasons the kubelet gives a pod it ends for its node's sake: an eviction for node pressure,
-# a node shutdown, and the preemption of a critical pod. The pod could run on that node later.
 DISRUPTIONS = ("Evicted", "Terminated", "Shutdown", "NodeShutdown", "Preempting")
 
 _COMPLETION_PROMPT = "Return one sentence about narwhals."
 _FABRIC_TEST = re.compile(r"NARWHAL_(FABRIC_TEST_PORT|(NODE_[1-9][0-9]*_)?RDMA_.*)")
-# The SSH target's router pair, monitoring and `make observe` inputs. The chart and the
-# controller set these on a cluster, so a shared `.env` that holds them leaves them out.
 SSH_ONLY = (
     "NARWHAL_STANDBY_ROUTER_SSH",
     "NARWHAL_STANDBY_ROUTER_URL",
@@ -317,14 +269,9 @@ _NOT_INPUTS = re.compile(
 )
 _ROUTER_INPUTS = ("NARWHAL_ROUTER_URL",)
 
-# The key check. Its Job reports the HMAC of the engine API key under the fleet's salt. The
-# run directory keeps the salt and the last HMAC in CREDENTIAL_FILE.
 KEY_CHECK = "key-check"
 CREDENTIAL_FILE = "credential.json"
 HEX64 = re.compile(r"[0-9a-f]{64}")
-# The key check reports the HMAC of each credential its Job holds: the engine API key and the
-# routers' control token. Each HMAC goes in its own field. It also reports whether the engine API
-# key holds fewer than 32 random bytes, by the rule `plan` applies on SSH hosts, never the key.
 ENGINE_KEY_WEAK = "engine_key_weak"
 _KEY_HMAC = f"""import hashlib, hmac, json, os
 from narwhal.serving.control_token import token_problem
@@ -340,22 +287,16 @@ if {API_KEY_ENV!r} in os.environ:
 with open('/tmp/narwhal-key.json', 'w') as out:
     json.dump(digests, out)
 """
-# The input fact of each credential the key check reports an HMAC of, by the HMAC's field.
 KEYED_FACTS = {"hmac_sha256": "credential", "control_hmac_sha256": "control_credential"}
-# The field of `CREDENTIAL_FILE` that keeps each HMAC.
 _RECORDED = {"hmac_sha256": "hmac", "control_hmac_sha256": "control_hmac"}
 
-# The digest of a gate Job's spec and inputs, which adoption matches exactly.
 SPEC_ANNOTATION = fleet_resource.qualified("spec-sha256")
 
-# The time functions the deployment waits with.
 _sleep: Callable[[float], None] = time.sleep
 _clock: Callable[[], float] = time.monotonic
-# The time of day a marker records, to compare with the run record's own times.
 _wall: Callable[[], float] = time.time
 
 
-# A failed request to the cluster: the API's own errors, or a kubectl that failed.
 ClusterError = KubernetesError
 
 _T = TypeVar("_T")
@@ -370,40 +311,24 @@ class GateOutputError(ValueError):
 
 
 class JobReplaced(ValueError):
-    """A Job under a gate's name is not the one its attempt created.
-
-    Another client deleted that Job and made this one, so its log is no evidence of the gate.
-    """
+    """A Job under a gate's name is not the one its attempt created."""
 
 
 class KeyRefused(InputError):
-    """The Secret that spec.engines.apiKeySecret names holds an engine API key too weak to use.
-
-    The key check finds it before any engine starts. The message names the Secret, never the key.
-    """
+    """The Secret that spec.engines.apiKeySecret names holds an engine API key too weak to use."""
 
 
 class NodeLost(Interrupted):
     """Work pinned to a node that is not Ready, which cannot run or report there.
 
-    The attempt is recorded interrupted, so the fleet retries instead of stalling. A pass after
-    the node returns runs the work again.
+    The attempt is recorded interrupted, so the fleet retries instead of stalling.
     """
 
 
-# What a failed `discover` adds once it stopped the engines.
 ENGINES_STOPPED = "engines stopped for discovery; the fleet is not serving"
 ENGINES_STOPPED_FILE = "engines-stopped.json"
-# In the run directory: the `access` attempt whose node inventory `discover` found stale,
-# because a node of it is gone from the cluster. It joins the `cluster` input. The next pass
-# therefore runs `access` again and takes the nodes the cluster holds now.
 STALE_INVENTORY_FILE = "stale-inventory.json"
-# The topology discover derived, under its attempt's config directory. It holds each variable
-# the fleet leaves to discover, such as an engine's node, GPU IDs, ports, interface and RDMA
-# port.
 TOPOLOGY_ENV = "topology.env"
-# The checkpoint tree the first discover pinned for a fleet that sets no treeSha256, in the
-# run directory. Its topology gives the source of the pinned value.
 TREE_PIN_FILE = "model-tree.json"
 PINNED_TREE = "the tree the first discover found on every engine node"
 
@@ -417,7 +342,6 @@ def engines_stopped_at(directory: Path) -> float | None:
     for marker in (directory / "stages" / "discover").glob(f"attempt-*/{ENGINES_STOPPED_FILE}"):
         try:
             wall = _json(marker).get("wall")
-            # A marker without a recorded time of day takes its file's time.
             found.append(float(wall) if wall is not None else marker.stat().st_mtime)
         except (OSError, ValueError, TypeError, AttributeError):
             continue
@@ -425,10 +349,7 @@ def engines_stopped_at(directory: Path) -> float | None:
 
 
 def stale_inventory(directory: Path) -> dict[str, Any] | None:
-    """Return what `discover` last recorded of a stale node inventory, or None.
-
-    It holds the `access` attempt that took the inventory and the nodes gone since.
-    """
+    """Return what `discover` last recorded of a stale node inventory, or None."""
     try:
         found = _json(directory / STALE_INVENTORY_FILE)
     except (OSError, ValueError):
@@ -439,8 +360,7 @@ def stale_inventory(directory: Path) -> dict[str, Any] | None:
 class EnginesStopped(remote.StepFailed):
     """`discover` failed after it stopped the fleet's engines.
 
-    They stay stopped until a pass gets past `discover`. The exception keeps the failure's host
-    and exit status, so a rejected check is still a failed gate.
+    They stay stopped until a pass gets past `discover`.
     """
 
     def __init__(self, error: BaseException) -> None:
@@ -451,10 +371,8 @@ class EnginesStopped(remote.StepFailed):
         RuntimeError.__init__(self, f"{error}; {ENGINES_STOPPED}")
 
 
-# How often discovery starts its Jobs, while each failure passes by itself.
 DISCOVERY_TRIES = 3
-# Each TCP port the interface probe finds listening on its node's host network, in hex, as
-# /proc/net/tcp and tcp6 show it. A line that ends the list follows.
+# Each listening TCP port in hex, as /proc/net/tcp shows it, then a line that ends the list.
 LISTENING = "narwhal-port-in-use"
 LISTENING_DONE = "narwhal-ports-read"
 LISTENING_SCRIPT = (
@@ -465,19 +383,14 @@ LISTENING_SCRIPT = (
 )
 
 
-# The tools the interface probe runs in the narwhal-host image, and the package of each.
 PROBE_TOOLS = (("ip", "iproute2"), ("tr", "coreutils"), ("cat", "coreutils"))
 
 
 def interface_script(image: str, hca_ports: Sequence[str] = ()) -> str:
     """Return the interface probe's script.
 
-    It runs `topology.NODE_PROBE`, then prints the node's default routes, its HCA ports with their
-    transmit counters, a `narwhal-hca <hca>:<port> <reading>` line for each of `hca_ports`, and
-    the ports in use. The reading is the counter, `HCA_COUNTERS_MISSING` for a port without the
-    counter file, or the reason `cat` could not read it. The probe runs on the node's host
-    network, as the engine pods do, because a pod in its own network namespace lists the HCAs
-    without their counters.
+    Each `narwhal-hca <hca>:<port> <reading>` line holds the counter, `HCA_COUNTERS_MISSING` for a
+    port without the counter file, or the reason `cat` could not read it.
     """
     checks = ""
     for tool, package in PROBE_TOOLS:
@@ -517,10 +430,7 @@ def hca_readings(output: str) -> dict[str, str | None]:
 
 
 def transient(error: GateFailed) -> bool:
-    """Return whether a gate Job failed for a cause that passes by itself.
-
-    Either it did not finish in time, as when its image did not pull, or it was deleted under it.
-    """
+    """Return whether a gate Job failed for a cause that passes by itself."""
     status = getattr(error, "context", {}).get("exit_status")
     return status == 124 or "the Job is gone before it finished" in str(error)
 
@@ -553,9 +463,7 @@ TIMEOUT_RECOVERY = (
 )
 
 
-# What the runner may do in the fleet's namespace and in the cluster. Each entry is a verb a
-# `Cluster` call below sends, as a Role's rules name it. The narwhal chart grants the controller
-# these.
+# The chart's controller Role must grant these.
 RULES: tuple[dict[str, Any], ...] = (
     {"apiGroups": [fleet_resource.GROUP], "resources": [FLEET.plural], "verbs": ["get"]},
     {"apiGroups": ["batch"], "resources": ["jobs"], "verbs": ["get", "list", "create", "delete"]},
@@ -571,7 +479,6 @@ RULES: tuple[dict[str, Any], ...] = (
         "resources": ["statefulsets", "deployments"],
         "verbs": ["get", "list", "create", "patch", "delete"],
     },
-    # router-start reads the holder of the routers' Lease, and never writes it.
     {
         "apiGroups": ["coordination.k8s.io"],
         "resources": ["leases"],
@@ -582,8 +489,7 @@ RULES: tuple[dict[str, Any], ...] = (
 CLUSTER_RULES: tuple[dict[str, Any], ...] = (
     {"apiGroups": [""], "resources": ["nodes"], "verbs": ["get"]},
 )
-# The RBAC verbs each `Cluster` method needs. A server-side apply that makes an object needs
-# `create` as well as `patch`.
+# A server-side apply that makes an object needs `create` as well as `patch`.
 VERBS = {
     "get": ("get",),
     "list": ("list",),
@@ -595,15 +501,11 @@ VERBS = {
 }
 
 
-# The cluster.
-
-
 class Cluster(Protocol):
     """The API verbs the actions use, on plain dictionaries, in the fleet's namespace.
 
-    `get` returns None for an object that does not exist, and `delete` returns False. A write
-    raises `Conflict` for a name that exists and `OutcomeUnknown` when it may have taken effect.
-    The caller reads the object again before it decides.
+    `get` returns None for an object that does not exist, and `delete` returns False.
+    A write raises `Conflict` for an existing name, `OutcomeUnknown` when it may have taken effect.
     """
 
     namespace: str
@@ -631,11 +533,7 @@ def _typed(kind: Kind, items: Sequence[Mapping[str, Any]]) -> list[dict[str, Any
 
 
 class ApiCluster:
-    """A `Cluster` over the API client, as the fleet controller reaches its own namespace.
-
-    Applies take every field they set, as `kubernetes_objects.MANAGER`, and every delete
-    propagates in the background.
-    """
+    """A `Cluster` over the API client, as the fleet controller reaches its own namespace."""
 
     def __init__(self, client: ApiClient) -> None:
         self.client = client
@@ -666,10 +564,7 @@ class ApiCluster:
 
 
 class Answered:
-    """A `Cluster` that calls `answered()` after each request the API server answers.
-
-    The fleet controller counts each answer as progress of the pass that sent the request.
-    """
+    """A `Cluster` that calls `answered()` after each request the API server answers."""
 
     def __init__(self, cluster: Cluster, answered: Callable[[], None]) -> None:
         self.cluster = cluster
@@ -680,7 +575,6 @@ class Answered:
         try:
             found = call()
         except KubernetesError as error:
-            # A refusal is an answer. An outage, or a write whose reply was lost, is none.
             if error.code and not isinstance(error, Unavailable | OutcomeUnknown):
                 self.answered()
             raise
@@ -733,7 +627,6 @@ class KubectlCluster:
         self._count += 1
         log = self.log_dir / f"{self._count:03d}-kubectl-{argv[1]}.log"
         try:
-            # kubectl reads standard input only for a write. It never reads the runner's.
             result = subprocess.run(
                 argv,
                 input=data,
@@ -746,7 +639,6 @@ class KubectlCluster:
         except subprocess.TimeoutExpired:
             write_private(log, f"$ {shlex.join(argv)}\ntimed out after {timeout:g}s\n".encode())
             raise _kubectl_error(argv, 124, "timed out", log, write=write) from None
-        # Logs keep the command and its standard error. Standard output is the caller's.
         write_private(
             log, f"$ {shlex.join(argv)}\nexit {result.returncode}\n{result.stderr}".encode()
         )
@@ -820,8 +712,6 @@ class KubectlCluster:
 
     def delete(self, kind: Kind, name: str, *, uid: str | None = None) -> bool:
         if uid is not None:
-            # kubectl names no precondition, so the delete goes to the object's own path with
-            # DeleteOptions that hold the uid.
             options = {
                 "apiVersion": "v1",
                 "kind": "DeleteOptions",
@@ -882,9 +772,7 @@ def _kubectl_error(
     return KubernetesError(status, "KubectlFailed", message)
 
 
-# The kinds of the objects the fleet owns, by name.
 KINDS = {kind.kind: kind for kind in (CONFIG_MAP, SERVICE, STATEFUL_SET, DEPLOYMENT, JOB, POD)}
-# What `stop` deletes, and the order of the components it deletes.
 STOP_KINDS = (DEPLOYMENT, STATEFUL_SET, JOB, SERVICE, CONFIG_MAP)
 STOP_ORDER = (
     ROUTER_COMPONENT,
@@ -893,9 +781,6 @@ STOP_ORDER = (
     kubernetes_objects.GATE,
 )
 
-# The stages whose objects `stop` deletes. Stopping marks them invalidated in the run record.
-# The next run therefore applies the engines and starts the engines, sidecars and routers
-# again, and nothing reads a stopped fleet's routers as running.
 STOP_INVALIDATES = ("install", "engine-start", "sidecar-start", "router-start")
 
 
@@ -905,9 +790,6 @@ def kind_of(document: Mapping[str, Any]) -> Kind:
     if found is None or document.get("apiVersion") != found.api_version:
         raise ValueError(f"{document.get('apiVersion')} {document.get('kind')} is no fleet object")
     return found
-
-
-# Gate Jobs.
 
 
 @dataclass(frozen=True)
@@ -926,13 +808,9 @@ class Gate:
     host_network: bool = False
     model_volume: Mapping[str, Any] | None = None
     service_account: bool = False
-    # A gate whose command prints only plain output, such as a fabric probe, returns its log.
     plain: bool = False
-    # The directories of the state volume the gate mounts, by path, and whether it writes each.
     state: Mapping[str, bool] = field(default_factory=dict)
-    # A fabric sample over TCP, which holds no RDMA device.
     tcp: bool = False
-    # The model Job writes its model volume.
     model_writes: bool = False
 
 
@@ -945,7 +823,6 @@ class GateResult:
     pod: Mapping[str, Any]
 
 
-# How many of its last lines a gate's unreadable output is reported with.
 TAIL_LINES = 5
 
 
@@ -957,10 +834,7 @@ def output_tail(output: str) -> str:
 
 
 def gate_json(result: GateResult, data: bytes | str, what: str, where: str = "cluster") -> Any:
-    """Return `data`, the JSON a gate returned as `what`, or raise a failure.
-
-    The failure names the gate's last output lines, which say why the gate wrote no JSON.
-    """
+    """Return `data`, the JSON a gate returned as `what`, or raise a failure."""
     try:
         return json.loads(data)
     except ValueError as error:
@@ -1011,9 +885,6 @@ def _gate_command(*, inputs: bool, returns: Mapping[str, str], command: Sequence
     return [*argv, "--", *command]
 
 
-# Every gate Job keeps its output on the state volume, in the directory this variable names.
-# It also prints the output for the runner: the log, the exit status, and the files it
-# returns.
 KEEP_ENV = kubernetes_gate.KEEP_ENV
 _KEEP = f"""[ -d "${KEEP_ENV}" ] || exit 4
 {{ "$@"; echo "$?" > "${KEEP_ENV}/status"; }} 2>&1 | tee "${KEEP_ENV}/output.log"
@@ -1032,37 +903,22 @@ def _shell(script: str) -> list[str]:
     return ["sh", "-c", "set -eu\n" + script]
 
 
-# The lines a gate's log names its failure with: each Narwhal command's, such as
-# `narwhal-gate: `, `narwhal-host: ` or `narwhal-profile: `, and the job wrapper's own last
-# line, which says only that the command exited.
 CAUSE = re.compile(r"narwhal(?:-[a-z]+)*: (.+)")
 EXITED = re.compile(r"\S+ exited with status [0-9]+")
-# A check's report line for a gate that failed, as `narwhal-check` prints it.
 REPORT_FAIL = "  FAIL  "
-# The last line of a Python traceback: the exception that ended the command.
 RAISED = re.compile(r"(?:[A-Za-z_][\w.]*\.)?[A-Z]\w*(?:Error|Exception): .+")
-# An error a shell tool printed, such as `cp: cannot stat ...`. The gates' own protocol
-# lines, such as `narwhal-file-gz <name> <data>`, never name one.
 TOOL_ERROR = re.compile(
     r".*\b(?:cannot|can't|error|failed|denied|not found|no such|refused|invalid|missing|"
     r"unable|fatal|timed out)\b.*",
     re.IGNORECASE,
 )
 PROTOCOL = re.compile(r"narwhal(?:-[a-z]+)* .*|narwhal(?:-[a-z]+)*")
-# A credential a tool may echo: `NAME=value` of a secret-like name.
 ASSIGNED_SECRET = re.compile(r"(?i)\b(\w*(?:KEY|TOKEN|PASSWORD|SECRET|CREDENTIAL)\w*=)\S+")
-# The most of a tool's line a failure message carries.
 TOOL_LINE_CHARS = 300
 
 
 def failure_cause(output: str) -> str | None:
-    """Return the failure a gate's log names, or None.
-
-    It takes the first of these that exists: the last cause line other than the wrapper's exit
-    status, the check report's failed lines, the exception a traceback ends with, the last error
-    line a tool printed together with the wrapper's line, or the wrapper's line. A tool's line is
-    bounded and any credential it shows is redacted.
-    """
+    """Return the failure a gate's log names, or None."""
     lines = output.splitlines()
     causes = [found[1] for line in lines if (found := CAUSE.fullmatch(line))]
     named = [cause for cause in causes if not EXITED.fullmatch(cause)]
@@ -1102,11 +958,7 @@ def _conditions(obj: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
 
 
 def disrupted(pod: Mapping[str, Any]) -> str | None:
-    """Return why the cluster ended the pod for its own reasons, or None.
-
-    Kubernetes gives the DisruptionTarget condition to a pod it evicts, preempts or ends for a
-    node shutdown. A failed pod with one of DISRUPTIONS as its reason counts too.
-    """
+    """Return why the cluster ended the pod for its own reasons, or None."""
     status = pod.get("status") or {}
     condition = _conditions(pod).get("DisruptionTarget") or {}
     if condition.get("status") == "True":
@@ -1125,13 +977,7 @@ def _other_pod(uid: str, pod: Mapping[str, Any]) -> bool:
 
 
 def never_runs(pod: Mapping[str, Any], *, scheduled: bool) -> str | None:
-    """Return why a pod will never run by itself, or None.
-
-    The causes are a container whose configuration the kubelet cannot build and a pod the kubelet
-    refused at admission, such as `OutOfnvidia.com/gpu` on a node a Job is pinned to. With
-    `scheduled`, a pod no node can schedule is a cause too. A pod the cluster ended for its own
-    reasons, as `disrupted` says, is no cause: another pod takes its place.
-    """
+    """Return why a pod will never run by itself, or None."""
     status = pod.get("status") or {}
     if status.get("phase") == "Failed" and status.get("reason") and not disrupted(pod):
         node = (pod.get("spec") or {}).get("nodeName") or "its node"
@@ -1154,11 +1000,7 @@ def never_runs(pod: Mapping[str, Any], *, scheduled: bool) -> str | None:
 
 
 def refused_check(pod: Mapping[str, Any]) -> str | None:
-    """Return why the engine pod's runtime check refused, or None while it has not.
-
-    The check reads the pod's own GPUs, HCA and launch. A restart of the container does not
-    change them, so the first failed run is final.
-    """
+    """Return why the engine pod's runtime check refused, or None while it has not."""
     for container in (pod.get("status") or {}).get("initContainerStatuses") or []:
         if container.get("name") != RUNTIME_CHECK_CONTAINER:
             continue
@@ -1173,11 +1015,7 @@ def refused_check(pod: Mapping[str, Any]) -> str | None:
 
 
 def unschedulable(pod: Mapping[str, Any]) -> str | None:
-    """Return why the scheduler finds no node for the pod, or None.
-
-    A pod that waits for its PersistentVolumeClaims to bind is not unschedulable: the claim binds
-    by itself.
-    """
+    """Return why the scheduler finds no node for the pod, or None."""
     placed = _conditions(pod).get("PodScheduled") or {}
     if placed.get("status") != "False" or placed.get("reason") != "Unschedulable":
         return None
@@ -1186,8 +1024,6 @@ def unschedulable(pod: Mapping[str, Any]) -> str | None:
         return None
     return f"no node can schedule the pod: {message}"
 
-
-# Discovery in the engine image, which holds the engine's Python but not Narwhal.
 
 POD_PROBE = (
     inspect.getsource(conv_state_layers)
@@ -1265,20 +1101,13 @@ print(
 """
 )
 
-# Copy an engine container's published attestation attempt out of a copy of its pod's
-# directory, which `fetch` made from the attestation sidecar.
 _PUBLISHED = """import shutil, sys
 from pathlib import Path
 from narwhal.deployment.attestation_contract.capture import published_attempt
 shutil.copytree(published_attempt(Path(sys.argv[1])), sys.argv[2])
 """
-# Copies an engine pod's evidence from its attestation sidecar once it holds what a gate reads.
 _FETCH = "python -m narwhal.deployment.attestation_contract.cli fetch"
-# Where a gate keeps that copy, laid out as the pod's own directory.
 POD_COPY = "/tmp/narwhal-pod"
-
-
-# Inputs.
 
 
 def _node(role: str) -> int:
@@ -1324,8 +1153,7 @@ def placement_roles(nodes: Mapping[str, str]) -> dict[str, str]:
 def role_loss_risks(nodes: Mapping[str, str], roles: Mapping[str, str] | None = None) -> list[str]:
     """Return, for each node that holds every engine starting in some role, what losing it leaves.
 
-    The other nodes must keep SERVING_ENGINES engines. `roles` gives each engine role's role in
-    the fleet file, or the one discovery would start it in.
+    The other nodes must keep SERVING_ENGINES engines.
     """
     started = dict(roles) if roles else placement_roles(nodes)
     held: dict[str, list[str]] = {}
@@ -1351,8 +1179,7 @@ def role_loss_risks(nodes: Mapping[str, str], roles: Mapping[str, str] | None = 
 def node_loss_note(nodes: Mapping[str, str], roles: Mapping[str, str] | None = None) -> str:
     """Return how a node loss can stop the fleet with its engines on `nodes`, or "" when it cannot.
 
-    `roles` gives the roles the fleet file starts the engines in, or None for the ones discovery
-    would start them in.
+    `roles` gives the roles the fleet file starts the engines in, or None.
     """
     notes = []
     if risks := node_loss_risks(nodes):
@@ -1393,11 +1220,7 @@ def recorded_engine_nodes(directory: Path) -> dict[str, str]:
 
 @dataclass(frozen=True)
 class EngineNodes:
-    """Each engine role's node, and why each of those nodes that is not Ready is not.
-
-    `roles` names each engine role's role in the fleet file, where fleet-limits has written it.
-    The routers start each engine in that role and may move it later.
-    """
+    """Each engine role's node, and why each of those nodes that is not Ready is not."""
 
     nodes: dict[str, str]
     lost: dict[str, str]
@@ -1462,16 +1285,11 @@ class EngineNodes:
         )
 
 
-# The engines' KV transport, as NARWHAL_TRANSFER_TRANSPORT or NARWHAL_NODE_<n>_TRANSFER_TRANSPORT.
 TRANSPORT = "TRANSFER_TRANSPORT"
 
 
 def target_env(env: Mapping[str, str]) -> dict[str, str]:
-    """Return the environment as the cluster's containers see it.
-
-    The model is at /model, and the router URL is the first router pod's address unless the
-    fleet sets it. `discover` derives the engines' transport where the fleet names none.
-    """
+    """Return the environment as the cluster's containers see it."""
     return {
         **env,
         "NARWHAL_MODEL_DIR": MODEL,
@@ -1492,11 +1310,7 @@ def _object(env: Mapping[str, str], name: str) -> dict[str, Any]:
 
 
 def control_token_secret(env: Mapping[str, str]) -> dict[str, str]:
-    """Return the Secret and key that hold the routers' control token.
-
-    The routers and the gates that call their control routes read the token by this reference
-    only. An environment that holds the token itself is refused.
-    """
+    """Return the Secret and key that hold the routers' control token."""
     if env.get(ROUTER_TOKEN_ENV):
         raise ValueError(
             f"{ROUTER_TOKEN_ENV} holds the router control token; the routers read it from the "
@@ -1514,10 +1328,7 @@ def control_token_secret(env: Mapping[str, str]) -> dict[str, str]:
 
 
 def model_token_secret(env: Mapping[str, str]) -> dict[str, str] | None:
-    """Return the Secret and key of the model fetch's token, or None for a source without one.
-
-    Only the model Job reads the token, from the Secret: the runner never holds it.
-    """
+    """Return the Secret and key of the model fetch's token, or None for a source without one."""
     value = env.get(MODEL_TOKEN_SECRET_ENV, "")
     if not value:
         return None
@@ -1560,14 +1371,7 @@ def fact_of(name: str) -> str | None:
 
 
 def settings_env(fleet: Mapping[str, Any], settings: Mapping[str, Any]) -> dict[str, str]:
-    """Return the variables `inputs()` reads, from a NarwhalFleet and the controller's settings.
-
-    The chart writes the settings to controller.json: the state claim, the engines' ServiceAccount,
-    the sidecars' and the controller's user and group, the controller's image and the cluster
-    admin's model volume allow-lists. The routers, sidecars and most Jobs run that image. The fabric
-    and discovery Jobs run the fleet's images and write only their own state volume directories. The
-    chart's images fill in the images the fleet leaves out, unless `spec.release` supplies them.
-    """
+    """Return the variables `inputs()` reads, from a NarwhalFleet and the controller's settings."""
     policy = VolumePolicy.from_values(settings)
     picker = settings.get("pickerLeaseSafetyMargin")
     env = spec_env(
@@ -1581,13 +1385,11 @@ def settings_env(fleet: Mapping[str, Any], settings: Mapping[str, Any]) -> dict[
         env[SIDECAR_IMAGE_ENV] = str(settings["image"])
     release = release_images(fleet, settings)
     if release is not None:
-        # The pinned release's images, for those the fleet leaves out.
         haproxy, host, engines = release
         env.setdefault(HAPROXY_IMAGE_ENV, haproxy)
         env.setdefault(FABRIC_IMAGE_ENV, host)
         controller_defaults(env, engines)
     else:
-        # The chart's images, stamped from its release manifest, for those the fleet leaves out.
         env.setdefault(
             HAPROXY_IMAGE_ENV, str(settings.get("haproxyImage") or release_manifest.HAPROXY_IMAGE)
         )
@@ -1602,7 +1404,6 @@ def settings_env(fleet: Mapping[str, Any], settings: Mapping[str, Any]) -> dict[
     return env
 
 
-# The chart's settings for the images it runs itself, by the manifest entry each must match.
 CHART_IMAGES = {
     "image": (release_manifest.NARWHAL, "images.narwhal"),
     "prometheusImage": ("prometheus", "monitoring.prometheus.image"),
@@ -1620,9 +1421,7 @@ def release_images(
 ) -> tuple[str, str, dict[str, str]] | None:
     """Return the HAProxy, narwhal-host and per-backend engine images of the pinned release.
 
-    The result is None for a fleet whose `spec.release` pins none. The chart's `releaseManifest`
-    must hash to the pin, and the chart's own pods, the controller's image and the chart's
-    Prometheus and Grafana must be its images, by digest. Raises `ValueError` naming the problem.
+    The result is None for a fleet whose `spec.release` pins none.
     """
     if release_manifest.pin(fleet) is None:
         return None
@@ -1656,7 +1455,6 @@ def secret_reference(secret: Mapping[str, str]) -> str:
     return f"{secret['name']}/{secret['key']}"
 
 
-# The Secret references the controller generates, by the variable that names each.
 GENERATED = {
     CONTROL_TOKEN_SECRET_ENV: secret_reference(ROUTER_TOKEN_SECRET),
     API_KEY_SECRET_ENV: secret_reference(ENGINE_KEY_SECRET),
@@ -1669,11 +1467,7 @@ def engine_backend_name(env: Mapping[str, str]) -> str:
 
 
 def controller_defaults(env: dict[str, str], engine_images: Mapping[str, Any]) -> None:
-    """Set what the controller gives a fleet that leaves it out.
-
-    These are the Secrets it generates for the control token and the engine API key, and the
-    engine image that `engine_images` names for the engines' backend.
-    """
+    """Set what the controller gives a fleet that leaves it out."""
     for name, reference in GENERATED.items():
         env.setdefault(name, reference)
     image = engine_images.get(engine_backend_name(env))
@@ -1693,7 +1487,6 @@ def generated_secrets(env: Mapping[str, str]) -> list[dict[str, str]]:
     ]
 
 
-# A node label's key, [<DNS subdomain>/]<name>, and its value.
 _LABEL_NAME = r"[A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?"
 LABEL_KEY = re.compile(rf"([a-z0-9]([-a-z0-9.]{{0,251}}[a-z0-9])?/)?{_LABEL_NAME}")
 LABEL_VALUE = re.compile(rf"({_LABEL_NAME})?")
@@ -1722,10 +1515,7 @@ def node_choice(env: Mapping[str, str]) -> tuple[int | None, dict[str, str]]:
 
 
 def tolerations(env: Mapping[str, str]) -> list[dict[str, Any]]:
-    """Return the fleet's `spec.engines.tolerations`, which the API server checked.
-
-    The engine pods and the gate Jobs pinned to a node carry them.
-    """
+    """Return the fleet's `spec.engines.tolerations`, which the API server checked."""
     try:
         value = json.loads(env.get(TOLERATIONS_ENV) or "[]")
     except ValueError:
@@ -1738,8 +1528,7 @@ def tolerations(env: Mapping[str, str]) -> list[dict[str, Any]]:
 def offered_gpu(nodes: Sequence[Mapping[str, Any]]) -> tuple[str, str]:
     """Return the one `<domain>/gpu` extended resource the `nodes` offer, and a problem if several.
 
-    For a fleet that names none. With none offered, the resource is empty and the node checks
-    name what is missing.
+    With none offered, the resource is empty and the node checks name what is missing.
     """
     offered = sorted(
         {
@@ -1779,7 +1568,6 @@ def _check_model_volume(env: Mapping[str, str], policy: VolumePolicy) -> None:
 
 
 _PORT_RANGE = re.compile(r"([0-9]{1,5})-([0-9]{1,5})")
-# Each port an engine pod binds on its node's host network, as `discovery.value` names it.
 _ENGINE_PORTS = (
     ("ENGINE_PORT", "engine port"),
     ("ATTEST_PORT", "attestation port"),
@@ -1792,12 +1580,7 @@ def _overlaps(first: range, second: range) -> bool:
 
 
 def port_problems(env: Mapping[str, str], nodes: Mapping[str, str]) -> list[str]:
-    """Return what keeps the engines' pods from binding their ports.
-
-    Engine pods and fabric Jobs run on the node's host network, so on one node no two engines
-    may share a port or overlap their UCX TCP port ranges, no engine's port may lie in its own
-    range, and no port may be the fabric test port.
-    """
+    """Return what keeps the engines' pods from binding their ports."""
     problems: list[str] = []
     taken: dict[str, list[tuple[str, str, range]]] = {}
     test = env.get(fabric.TEST_PORT, "")
@@ -1849,13 +1632,7 @@ def port_problems(env: Mapping[str, str], nodes: Mapping[str, str]) -> list[str]
 
 
 def transport_problems(env: Mapping[str, str], nodes: Mapping[str, str]) -> list[str]:
-    """Return what keeps the engines' KV transport from serving on Kubernetes.
-
-    Engines send KV over `ucx_rdma` through the HCA the RDMA resource holds, or over `ucx_tcp`
-    through their node's network, which needs no HCA. Where the fleet names no transport,
-    `discover` derives it as `topology.transport` says. The engines share one pod template, so
-    they all take the same transport.
-    """
+    """Return what keeps the engines' KV transport from serving on Kubernetes."""
     problems: list[str] = []
     named = {role: discovery.value(env, _node(role), TRANSPORT) for role in nodes}
     problems.extend(
@@ -1877,7 +1654,6 @@ def transport_problems(env: Mapping[str, str], nodes: Mapping[str, str]) -> list
 def inputs(env: Mapping[str, str], *, policy: VolumePolicy | None = None) -> dict[str, Input]:
     """Return the digest of every input fact of the Kubernetes graph, after checking each input.
 
-    `policy` is the cluster admin's allow-list of model volumes, the narwhal chart's by default.
     Raises `InputError` naming every missing or malformed input, before the cluster is touched.
     """
     policy = policy or VolumePolicy()
@@ -1922,8 +1698,6 @@ def inputs(env: Mapping[str, str], *, policy: VolumePolicy | None = None) -> dic
             f"{API_KEY_ENV} holds the engine API key; the fleet reads it from the Secret "
             f"{API_KEY_SECRET_ENV} names, so unset it"
         )
-    # The engines the fleet places itself. Without any, discover derives them from the nodes, and
-    # these checks run on the first engine's fleet-wide values.
     nodes = engine_nodes(env)
     try:
         count, selector = node_choice(env)
@@ -1943,7 +1717,6 @@ def inputs(env: Mapping[str, str], *, policy: VolumePolicy | None = None) -> dic
         n = _node(role)
         if node and not DNS_NAME.fullmatch(node):
             problems.append(f"NARWHAL_NODE_{n}_KUBERNETES_NODE must name a Kubernetes node")
-        # Without a digest, the first discover pins the tree it finds.
         try:
             if discovery.value(env, n, "MODEL_TREE_SHA256"):
                 discovery.expected_tree(env, n)
@@ -2008,7 +1781,6 @@ def inputs(env: Mapping[str, str], *, policy: VolumePolicy | None = None) -> dic
             facts[fact][name] = value
     facts["revision"] = {"source": provenance.source_digest()}
     if fetched is not None:
-        # The Job fetches the tree of this digest, so a new digest fetches again.
         facts["model"]["NARWHAL_MODEL_TREE_SHA256"] = env.get("NARWHAL_MODEL_TREE_SHA256", "")
     sources = {"revision": "the installed package"}
     return {
@@ -2068,11 +1840,7 @@ def observed(workload: Mapping[str, Any] | None) -> str:
 def statefulset_rolled(
     statefulset: Mapping[str, Any] | None, pods: Mapping[str, Mapping[str, Any] | None]
 ) -> str:
-    """Return '' once a RollingUpdate StatefulSet has rolled out its current spec.
-
-    Its controller has seen the spec, its current revision is its update revision, and each of
-    `pods`, by name, carries that revision and is Ready. Else return what the rollout waits for.
-    """
+    """Return '' once a RollingUpdate StatefulSet has rolled out its current spec."""
     if why := observed(statefulset):
         return why
     assert statefulset is not None
@@ -2094,11 +1862,7 @@ def statefulset_rolled(
 
 
 def deployment_rolled(deployment: Mapping[str, Any] | None) -> str:
-    """Return '' once a Deployment has rolled out its current spec.
-
-    Its controller has seen the spec, every replica is updated and available, and no old replica
-    is left. Else return what the rollout waits for.
-    """
+    """Return '' once a Deployment has rolled out its current spec."""
     if why := observed(deployment):
         return why
     assert deployment is not None
@@ -2131,13 +1895,7 @@ def _instant(stamp: str) -> datetime | None:
 
 
 def lease_holder(lease: Mapping[str, Any] | None, routers: Mapping[str, Mapping[str, Any]]) -> str:
-    """Return '' when the router Lease names a router process of `routers`, else why not.
-
-    `routers` holds each router pod's identity by name. A holder is `<pod name>:<process id>`, so
-    its name alone does not tell an old pod from a new pod of the same name. A Lease acquired
-    before the start of the pod's router container, which the node's kubelet stamps to the
-    second, names an earlier process.
-    """
+    """Return '' when the router Lease names a router process of `routers`, else why not."""
     if lease is None:
         return f"the Lease {kubernetes_objects.ROUTER_LEASE} does not exist"
     spec = lease.get("spec") or {}
@@ -2155,11 +1913,7 @@ def lease_holder(lease: Mapping[str, Any] | None, routers: Mapping[str, Mapping[
 
 
 def stamp(job: dict[str, Any], inputs: Mapping[str, Any] | None) -> dict[str, Any]:
-    """Annotate a gate Job with the digest of everything it runs.
-
-    The digest covers the Job's labels, which name the run, its whole pod template and its inputs
-    ConfigMap's content.
-    """
+    """Annotate a gate Job with the digest of everything it runs."""
     content = (inputs or {}).get("binaryData") or {}, (inputs or {}).get("data") or {}
     digest = canonical_digest(
         {
@@ -2173,11 +1927,7 @@ def stamp(job: dict[str, Any], inputs: Mapping[str, Any] | None) -> dict[str, An
 
 
 def _same_gate(live: Mapping[str, Any], desired: Mapping[str, Any]) -> bool:
-    """Return whether a Job found under a name is the one `desired` describes.
-
-    The comparison is the digest of its spec and inputs. A Job another run, attempt or older
-    Narwhal made under the name is not.
-    """
+    """Return whether a Job found under a name is the one `desired` describes."""
 
     def digest(job: Mapping[str, Any]) -> str | None:
         return (job["metadata"].get("annotations") or {}).get(SPEC_ANNOTATION)
@@ -2197,8 +1947,7 @@ def _finished(job: Mapping[str, Any] | None) -> bool:
 def _fresh(work: str, *names: str) -> str:
     """Return the shell line that removes a gate's outputs from its attempt's work directory first.
 
-    The tools refuse to write over an output, and an earlier pod of a resumed attempt may have
-    written part of it there.
+    The tools refuse to write over an output.
     """
     return "rm -f -- " + " ".join(shlex.quote(f"{work}/{name}") for name in names) + "\n"
 
@@ -2221,14 +1970,7 @@ def name_fields(error: BaseException) -> None:
 
 
 class _Action:
-    """A stage action as the runner calls it, with the Jobs of its attempt kept in order.
-
-    A new attempt first deletes the Jobs earlier attempts left, which the record names in
-    `stale_jobs`. An attempt that passes deletes its own Jobs, and one that fails keeps them
-    for inspection until the next attempt. `adopt` tells the runner whether an interrupted
-    attempt's Jobs still exist, so it resumes that attempt. A resumed attempt starts from an
-    empty directory and reads each adopted Job's evidence again from its log.
-    """
+    """A stage action as the runner calls it, with the Jobs of its attempt kept in order."""
 
     def __init__(
         self,
@@ -2273,13 +2015,7 @@ class _Action:
 
 
 class KeyedRunner(Runner):
-    """The deployment's runner, which keys the credential inputs by HMAC.
-
-    Its `credential` input also holds the HMAC of the engine API key and its `control_credential`
-    input holds the HMAC of the routers' control token, so an edit of either Secret in place
-    reruns the stages that hold it. `run` reads the HMACs through a key-check Job first. `plan`
-    takes the HMACs the last run recorded and starts no Job.
-    """
+    """The deployment's runner, which keys the credential inputs by HMAC."""
 
     def __init__(self, deployment: KubernetesDeployment, *args: Any, **options: Any) -> None:
         super().__init__(*args, **options)
@@ -2294,8 +2030,6 @@ class KeyedRunner(Runner):
         reuse_from: Path | None = None,
     ) -> RunResult:
         deployment = self.deployment
-        # A record without the HMAC of a credential the fleet names, such as the control token's,
-        # needs a key check, as a missing record does.
         recorded = deployment.recorded_credential() or {}
         held = {"control_hmac", *(["hmac"] if api_key_secret(deployment.env) else [])}
         observe = deployment.key_check or not held <= set(recorded)
@@ -2326,49 +2060,27 @@ class KubernetesDeployment:
         max_age: Mapping[str, float] | None = None,
         state_root: Path | None = None,
     ) -> None:
-        """Set up the runner.
-
-        `state_root` is where this process mounts the state volume, as the fleet controller
-        does. The key check removes what its Job kept there once it is read.
-        """
         self.directory = directory
         self.env = target_env(env)
-        # A dry deployment runs no Job: `plan`, and `status` while another runner holds the run.
         self.dry = dry
         self._cluster = cluster or KubectlCluster
         self.max_age = dict(max_age or {})
         self.sleep: Callable[[float], None] = _sleep
         self.clock: Callable[[], float] = _clock
         self.announce: Callable[[str], None] = lambda line: print(line, flush=True)
-        # What a pass did not do and why, such as a route it held: the controller logs each
-        # when it changes.
         self.notes: list[str] = []
         self._fabric: tuple[str, fabric.Fabric] | None = None
         self._fleet: kubernetes_objects.Fleet | None = None
-        # The Jobs each running attempt started, in order, by stage instance and attempt.
         self._jobs: dict[tuple[str, str, int], list[str]] = {}
-        # The uid of each gate Job this process created or adopted, by name: the gate reads
-        # that Job alone, whatever holds its name later.
         self._uids: dict[str, str] = {}
-        # The fleet's pods being deleted on each gate Job's node as the Job was made, by name.
         self._old_pods: dict[str, list[str]] = {}
-        # The key check's salt and HMAC, until the run directory can keep them.
         self._credential: dict[str, str] | None = None
         self.state_root = state_root
-        # Whether `run` reads the key's HMAC through a key-check Job, or takes the recorded one. The
-        # fleet controller checks only after an edit or once a period.
         self.key_check = True
-        # When this deployment's key check last returned, on the wall clock.
         self.key_checked_at: float | None = None
-        # The variables of the topology discover derived, once read or derived.
         self._topology: dict[str, str] | None = None
-        # The spec.timeouts limit of the stage attempt each thread runs, as `current`.
         self.limits = threading.local()
-        # Called at each wait of a stage and with each answer of the API server, as the fleet
-        # controller's sign that its pass makes progress.
         self.progress: Callable[[], None] | None = None
-
-    # The runner.
 
     def runner(self) -> KeyedRunner:
         actions = {
@@ -2414,12 +2126,7 @@ class KubernetesDeployment:
         )
 
     def place_reused(self, context: StageContext, files: Sequence[reuse.Evidence]) -> None:
-        """Write a reused attempt's `host/` files into its work directory on the state volume.
-
-        The gates of later stages read the work directories of earlier attempts. The directory is
-        the new attempt's own and must not exist yet, so a copy that ended part way is never
-        resumed. The next pass copies into the next attempt's directory.
-        """
+        """Write a reused attempt's `host/` files into its work directory on the state volume."""
         if self.state_root is None:
             raise ValueError(
                 f"{context.stage}: only the fleet controller, which mounts the state volume, "
@@ -2440,13 +2147,8 @@ class KubernetesDeployment:
             for role in self.engines()
         }
 
-    # Recorded outputs.
-
     def topology_env(self) -> dict[str, str]:
-        """Return the fleet's variables with the topology of the last or current `discover`.
-
-        Before any `discover` passed, they are the fleet's own.
-        """
+        """Return the fleet's variables with the topology of the last or current `discover`."""
         if self._topology is None:
             try:
                 path = self.recorded("discover") / "config" / TOPOLOGY_ENV
@@ -2512,22 +2214,12 @@ class KubernetesDeployment:
         relative = context.directory.relative_to(context.run_directory).as_posix()
         return f"{STATE}/deploy/{context.run_id}/{relative}"
 
-    # The fleet.
-
-    # The engine API key and the control token, seen only through their HMACs.
-
     def keyed(self, inputs: Mapping[str, Input], *, observe: bool) -> dict[str, Input]:
-        """Return `inputs` with each credential's HMAC added to its fact.
-
-        The engine API key's goes to `credential` and the control token's to `control_credential`.
-        With `observe`, a key-check Job reads them. Otherwise they are the ones the last run
-        recorded.
-        """
+        """Return `inputs` with each credential's HMAC added to its fact."""
         found = dict(inputs)
         if not any(fact in found for fact in KEYED_FACTS.values()):
             return found
         if observe and not self._fleet_holds():
-            # Its Job would go with the fleet it names. `access` says why the run stops.
             return found
         digests = self.key_hmacs(observe=observe)
         for reported, fact in KEYED_FACTS.items():
@@ -2540,11 +2232,7 @@ class KubernetesDeployment:
         return found
 
     def located(self, inputs: Mapping[str, Input]) -> dict[str, Input]:
-        """Return `inputs` with the stale node inventory `discover` recorded added to `cluster`.
-
-        `access` then runs again once and takes the nodes the cluster holds now. A run directory
-        without that record keeps its `cluster` input as it was.
-        """
+        """Return `inputs` with the stale node inventory `discover` recorded added to `cluster`."""
         found = dict(inputs)
         stale = stale_inventory(self.directory)
         if stale is not None and "cluster" in found:
@@ -2560,11 +2248,7 @@ class KubernetesDeployment:
         return live is not None and live["metadata"].get("uid") == self.env[FLEET_UID]
 
     def recorded_credential(self) -> dict[str, str] | None:
-        """Return the salt and the HMACs the last key check left in the run directory, or None.
-
-        `hmac` is the engine API key's and `control_hmac` the control token's. A record can hold
-        `hmac` alone.
-        """
+        """Return the salt and the HMACs the last key check left in the run directory, or None."""
         path = self.directory / CREDENTIAL_FILE
         if not path.is_file():
             return None
@@ -2584,8 +2268,7 @@ class KubernetesDeployment:
     def key_hmacs(self, *, observe: bool) -> dict[str, str]:
         """Return the HMAC-SHA256 of each credential under the fleet's salt, by `KEYED_FACTS` field.
 
-        The salt is drawn once per run directory and kept there. A digest therefore shows a change
-        of the credential and nothing else. It is never the credential and never a plain hash of it.
+        The salt is drawn once per run directory and kept there.
         """
         recorded = self.recorded_credential()
         if not observe:
@@ -2616,13 +2299,9 @@ class KubernetesDeployment:
         os.replace(pending, path)
 
     def _key_check(self, salt: str) -> dict[str, str]:
-        """Run a key-check Job and return the credentials' HMACs by `KEYED_FACTS` field.
-
-        The Job holds each credential from its Secret.
-        """
+        """Run a key-check Job and return the credentials' HMACs by `KEYED_FACTS` field."""
         cluster = self.cluster()
-        # One name per fleet: a key check a stopped process left is deleted, never adopted,
-        # since its HMAC may be of an earlier key.
+        # Delete a key check an earlier process left: its HMAC may be of an earlier key.
         name = kubernetes_objects.job_name(KEY_CHECK, self.env[FLEET_UID], KEY_CHECK, "", 0, 0)
         command = _gate_command(
             inputs=True,
@@ -2659,7 +2338,6 @@ class KubernetesDeployment:
             if not isinstance(digest, str) or not HEX64.fullmatch(digest):
                 raise GateOutputError(f"Job {name} reported no HMAC of {what}")
             digests[name_of] = digest
-        # Read: its log and what the Job kept are not needed again.
         result.log.unlink(missing_ok=True)
         if self.state_root is not None:
             kept = self.state_root / keep
@@ -2743,8 +2421,6 @@ class KubernetesDeployment:
             )
         return {role: nodes[role] for role in roles}
 
-    # Writes. Each reads the object back when its outcome is unknown.
-
     def apply(self, cluster: Cluster, document: Mapping[str, Any]) -> dict[str, Any]:
         """Apply one object the fleet owns.
 
@@ -2760,10 +2436,7 @@ class KubernetesDeployment:
         raise AssertionError("unreachable")
 
     def controls(self, cluster: Cluster, live: Mapping[str, Any]) -> bool:
-        """Return whether the fleet controls an object, directly or for a pod through its owner.
-
-        The owner is the StatefulSet or Job that controls the pod.
-        """
+        """Return whether the fleet controls an object, directly or for a pod through its owner."""
         owner = self.owner()
         if controlled(owner, live):
             return True
@@ -2781,12 +2454,7 @@ class KubernetesDeployment:
         return False
 
     def remove(self, cluster: Cluster, kind: Kind, name: str) -> None:
-        """Delete one object the fleet controls, in the background.
-
-        An object another owner controls stays. The delete names the uid that was read, so an object
-        made again under the name in between stays. A delete whose outcome is unknown is made again
-        until the object is gone.
-        """
+        """Delete one object the fleet controls, in the background."""
         for attempt in range(WRITE_TRIES):
             live = cluster.get(kind, name)
             if (
@@ -2799,7 +2467,6 @@ class KubernetesDeployment:
                 cluster.delete(kind, name, uid=live["metadata"]["uid"])
                 return
             except Conflict:
-                # Another object holds the name now. The next read decides on it.
                 continue
             except OutcomeUnknown:
                 if attempt + 1 == WRITE_TRIES:
@@ -2808,14 +2475,7 @@ class KubernetesDeployment:
     def create_job(
         self, cluster: Cluster, job: Mapping[str, Any], *, recorded: str | None = None
     ) -> bool:
-        """Create a gate Job, or adopt the one of its name, and return whether it was adopted.
-
-        The gate reads the Job of the uid the API gave it, and no other. `recorded` is the uid
-        the attempt recorded for the name before the runner restarted: that Job is adopted, and a
-        Job of another uid is refused with `JobReplaced`. With no recorded uid, the call deletes
-        any Job of that name, with its uid as the precondition, and creates it again. A Job
-        another owner controls is refused.
-        """
+        """Create a gate Job, or adopt the one of its name, and return whether it was adopted."""
         name = job["metadata"]["name"]
         self._uids.pop(name, None)
         unknown = False
@@ -2828,8 +2488,7 @@ class KubernetesDeployment:
                 if live is None:
                     if isinstance(error, Conflict) or attempt + 1 == WRITE_TRIES:
                         raise
-                    # The lost create made nothing, so a Job of the name found later is
-                    # another client's, whatever owner and digest it copied.
+                    # A lost create made nothing, so a Job of this name is another client's.
                     unknown = False
                     continue
                 if not controlled(self.owner(), live):
@@ -2886,13 +2545,7 @@ class KubernetesDeployment:
         return ""
 
     def _gone(self, cluster: Cluster, name: str) -> None:
-        """Wait until the Job of `name` and its pods are deleted.
-
-        A background delete removes the Job first. Its pod holds its node's resources, such as the
-        GPUs a discovery Job takes, until the kubelet ends it, and a Job started on that node before
-        then is refused at admission. A pod being deleted on a node that is not Ready stays until
-        the node returns, and holds nothing a Job can use meanwhile, so the wait leaves it out.
-        """
+        """Wait until the Job of `name` and its pods are deleted."""
 
         def held(pod: Mapping[str, Any]) -> bool:
             node = (pod.get("spec") or {}).get("nodeName")
@@ -2926,7 +2579,7 @@ class KubernetesDeployment:
     def check_limit(self) -> None:
         """Raise `StageTimeout` once the stage attempt this thread runs is past its limit.
 
-        spec.timeouts sets the limit. An attempt of a stage it sets none for runs on.
+        An attempt of a stage it sets none for runs on.
         """
         limit: _Limit | None = getattr(self.limits, "current", None)
         if limit is not None and self.clock() >= limit.deadline:
@@ -2940,32 +2593,22 @@ class KubernetesDeployment:
             )
 
     def limited(self, seconds: float) -> float:
-        """Return how long a wait or Job of the running stage attempt may take.
-
-        That is the limit spec.timeouts sets for the stage, else `seconds`, the wait's own.
-        """
+        """Return how long a wait or Job of the running stage attempt may take."""
         limit: _Limit | None = getattr(self.limits, "current", None)
         return seconds if limit is None else limit.seconds
-
-    # Jobs across restarts.
 
     @staticmethod
     def _attempt(context: StageContext) -> tuple[str, str, int]:
         return (context.stage, context.instance, context.attempt)
 
     def begin(self, context: StageContext) -> None:
-        """Restart the numbering of this attempt's Jobs from the first.
-
-        A resumed attempt replays its action and meets each Job it started under the same name.
-        """
+        """Restart the numbering of this attempt's Jobs from the first."""
         self._jobs[self._attempt(context)] = []
 
     def adopt(self, previous: Mapping[str, Any]) -> bool:
         """Return whether any Job an interrupted attempt recorded exists, so the runner resumes it.
 
-        A recorded name another owner holds is refused. A Job that finished with no pod left to read
-        holds no outcome, and resuming would read it again on every pass, so the attempt does not
-        resume. The next attempt deletes its Jobs and starts its own.
+        A recorded name another owner holds is refused.
         """
         cluster = self.cluster()
         found = False
@@ -2981,7 +2624,6 @@ class KubernetesDeployment:
                     "remove it"
                 )
             if name in uids and live["metadata"].get("uid") != uids[name]:
-                # Not the attempt's Job: the attempt resumes and fails on it, naming it.
                 found = True
                 continue
             if _finished(live) and not self.job_pods(cluster, live):
@@ -3002,16 +2644,12 @@ class KubernetesDeployment:
         for name in stale:
             self.remove(cluster, JOB, name)
             self.remove(cluster, CONFIG_MAP, name)
-        # This attempt's Jobs may need the same node's resources.
         for name in stale:
             self._gone(cluster, name)
         context.jobs_deleted(stale)
 
     def clean_up(self, context: StageContext) -> None:
-        """Delete the Jobs of a passed attempt, and those a resumed attempt did not meet.
-
-        A Job left behind goes with the next attempt, or with the fleet.
-        """
+        """Delete the Jobs of a passed attempt, and those a resumed attempt did not meet."""
         cluster = self.cluster(context)
         started = self._jobs.pop(self._attempt(context), [])
         recorded = list(context.previous["jobs"]) if context.resumed and context.previous else []
@@ -3020,8 +2658,6 @@ class KubernetesDeployment:
                 self.remove(cluster, JOB, name)
             except KubernetesError as error:
                 self.announce(f"{key(context.stage, context.instance)}: Job {name} stays: {error}")
-
-    # Gate Jobs.
 
     def _job_name(self, context: StageContext, kind: str) -> str:
         started = self._jobs.setdefault(self._attempt(context), [])
@@ -3084,13 +2720,7 @@ class KubernetesDeployment:
         gates: Sequence[Gate],
         before: Callable[[], None] | None = None,
     ) -> list[str]:
-        """Start each gate's Job, with its inputs ConfigMap, and return their names.
-
-        Every Job and ConfigMap is built before any is written, so a gate whose objects cannot
-        be built changes nothing. `before` runs once all are built, before the first write.
-        The run record names every Job before the first is created, so a runner that restarts
-        finds them. A Job that already exists under its name is adopted.
-        """
+        """Start each gate's Job, with its inputs ConfigMap, and return their names."""
         cluster = self.cluster(context)
         fleet = self.fleet()
         names = [self._job_name(context, gate.kind) for gate in gates]
@@ -3107,7 +2737,6 @@ class KubernetesDeployment:
         recorded: Mapping[str, str] = getattr(context, "job_uids", None) or {}
         record_uid = getattr(context, "record_job_uid", None)
         for gate, (name, inputs, document) in zip(gates, built, strict=True):
-            # A refusal at admission may come from these, even once they are gone.
             self._old_pods[name] = self.old_pods(cluster, gate.node, {}) if gate.node else []
             if isinstance(context, _LiveContext):
                 # A live check never adopts a Job: one under its name is an earlier check's.
@@ -3121,11 +2750,7 @@ class KubernetesDeployment:
         return names
 
     def job_pods(self, cluster: Cluster, job: Mapping[str, Any]) -> list[dict[str, Any]]:
-        """Return the Job's own pods, newest last.
-
-        These are the pods the Job controller labelled with the Job's uid and that the Job of that
-        uid controls. A pod of a Job made later under the name is none of them.
-        """
+        """Return the Job's own pods, newest last."""
         uid = job["metadata"].get("uid")
         if not uid:
             return []
@@ -3140,12 +2765,7 @@ class KubernetesDeployment:
         return sorted(pods, key=lambda pod: pod["metadata"].get("creationTimestamp", ""))
 
     def job_log(self, cluster: Cluster, job: Mapping[str, Any], *, finished: bool = True) -> str:
-        """Return the log of the Job's newest pod.
-
-        For a finished Job the log is its evidence. A read the API refuses is tried again with
-        backoff, and a read that still fails interrupts the attempt, whose next pass adopts the Job
-        and reads it again. While the Job runs, a pod with no log to read yet gives "".
-        """
+        """Return the log of the Job's newest pod."""
         name = job["metadata"]["name"]
         backoff = POLL_SECONDS
         for attempt in range(LOG_TRIES):
@@ -3164,7 +2784,6 @@ class KubernetesDeployment:
                 if not finished:
                     return ""
                 if isinstance(error, Unavailable):
-                    # An outage is the caller's to wait out.
                     raise
                 if attempt + 1 == LOG_TRIES:
                     raise Interrupted(
@@ -3195,10 +2814,7 @@ class KubernetesDeployment:
                 backoff = min(backoff * 2, BACKOFF_SECONDS)
 
     def _cancel(self, context: StageContext, cluster: Cluster) -> None:
-        """Delete every Job the cancelled attempt started, wait for their pods, and end it.
-
-        The next attempt's Jobs then find their nodes' resources free.
-        """
+        """Delete every Job the cancelled attempt started, wait for their pods, and end it."""
         names = self._jobs.get(self._attempt(context), [])
         for name in names:
             self.remove(cluster, JOB, name)
@@ -3210,13 +2826,7 @@ class KubernetesDeployment:
     def finish_gate(
         self, context: StageContext, gate: Gate, name: str, where: str = ""
     ) -> GateResult:
-        """Wait for one gate Job, keep its log, and return its output and files.
-
-        A cancelled stage deletes its Jobs. A Job whose pod will never run fails at once and
-        is deleted, so its pod holds nothing on its node. Each read must find the Job of the
-        uid the attempt created or adopted under `name`. A Job of another uid fails the gate,
-        and its log is never read.
-        """
+        """Wait for one gate Job, keep its log, and return its output and files."""
         cluster = self.cluster(context)
         here = where or gate.node or "cluster"
         limit = self.limited(JOB_SECONDS[gate.kind]) + GRACE_SECONDS
@@ -3224,7 +2834,6 @@ class KubernetesDeployment:
         while True:
             if getattr(context, "cancelled", False):
                 self._cancel(context, cluster)
-            # An API outage while the Job runs is waited out for as long as the Job may run.
             job = self._patient(name, limit, lambda: cluster.get(JOB, name))
             if job is None:
                 raise GateFailed(
@@ -3247,8 +2856,7 @@ class KubernetesDeployment:
                     name, limit, functools.partial(self.node_lost, cluster, gate.node)
                 )
             ):
-                # The kubelet of a lost node neither starts the pod nor reports its end, so the
-                # Job would wait out its whole time limit.
+                # The kubelet of a lost node neither starts the pod nor reports its end.
                 self.remove(cluster, JOB, name)
                 if gate.files:
                     self.remove(cluster, CONFIG_MAP, name)
@@ -3272,9 +2880,6 @@ class KubernetesDeployment:
             self.pause(POLL_SECONDS)
         failed = conditions.get("Failed", {}).get("status") == "True"
         if failed and conditions["Failed"].get("reason") == "DeadlineExceeded":
-            # The Job controller ended its pods at the Job's deadline and left no log to read.
-            # The Job ran out of time, as one whose image never pulled does. A Job started
-            # within its stage's attempt with the stage's limit takes the stage past it too.
             self.check_limit()
             raise GateFailed(
                 here,
@@ -3286,23 +2891,18 @@ class KubernetesDeployment:
         pods = self._patient(name, limit, lambda: self.job_pods(cluster, job))
         pod = pods[-1] if pods else {}
         if failed and pod and (why := disrupted(pod)):
-            # The Job starts another pod for a disruption its pod failure policy names. The Job
-            # failed, so the cluster ended this pod in a way that policy does not name.
             self.remove(cluster, JOB, name)
             if gate.files:
                 self._patient(name, limit, lambda: self.remove(cluster, CONFIG_MAP, name))
             raise Interrupted(f"Job {name}: {why}; the next pass runs the gate again")
         if failed and pod and (cause := never_runs(pod, scheduled=False)):
             self._refused_for_old_pods(context, cluster, gate, name, pod, cause, deadline)
-            # A pod the kubelet refused ran nothing, so it has no log to read.
             output = ""
         else:
             output = self._patient(name, limit, lambda: self.job_log(cluster, job))
         log = context.directory / "logs" / f"{name}.log"
         log.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        # A Job's name comes back. Each controller pass numbers its live checks from the first
-        # again, and a resumed attempt reads the Job it adopted. The log belongs to the Job just
-        # read, so it replaces the one a previous Job of the name left.
+        # The log belongs to the Job just read, not to an earlier Job of the name.
         replace_private(log, output.encode())
         if gate.files:
             self._patient(name, limit, lambda: self.remove(cluster, CONFIG_MAP, name))
@@ -3318,11 +2918,7 @@ class KubernetesDeployment:
         return GateResult(name, log, output, files, pod)
 
     def old_pods(self, cluster: Cluster, node: str, pod: Mapping[str, Any]) -> list[str]:
-        """Return the fleet's engine and gate pods, but `pod`, that are being deleted on `node`.
-
-        Such a pod holds its node's resources, such as GPUs, until the kubelet ends it. The pods
-        are found by their labels, since their StatefulSet or Job may be gone.
-        """
+        """Return the fleet's engine and gate pods, but `pod`, that are being deleted on `node`."""
         uid = (pod.get("metadata") or {}).get("uid")
         found = set()
         for component in (kubernetes_objects.ENGINE, kubernetes_objects.GATE):
@@ -3343,13 +2939,7 @@ class KubernetesDeployment:
         cause: str,
         deadline: float,
     ) -> None:
-        """Interrupt a gate the kubelet refused for want of what the fleet's old pods still hold.
-
-        A node that returns ends the pods deleted while it was lost only then, and refuses a new
-        pod meanwhile with `OutOf<resource>`. The gate waits for them to go, within its own and
-        its stage's limit, and the next pass runs it again. Without such a pod, now or as the Job
-        was made, the refusal is a shortage, and this returns for the caller to fail the gate.
-        """
+        """Interrupt a gate the kubelet refused for want of what the fleet's old pods still hold."""
         reason = str((pod.get("status") or {}).get("reason") or "")
         if not gate.node or not reason.startswith("OutOf"):
             return
@@ -3397,7 +2987,6 @@ class KubernetesDeployment:
             self.finish_gate(context, gate, name) for gate, name in zip(gates, names, strict=True)
         ]
         if isinstance(context, _LiveContext):
-            # A live check's Jobs belong to no attempt, so none outlives its check.
             cluster = self.cluster(context)
             for name in names:
                 self.remove(cluster, JOB, name)
@@ -3424,15 +3013,8 @@ class KubernetesDeployment:
             context, Gate(kind, context.instance or kind, command, files=archive, **options)
         )
 
-    # access
-
     def access(self, context: StageContext) -> None:
-        """Check the namespace holds the fleet and each engine's node offers the pods' resources.
-
-        It records the inventory `discover` derives the topology from. The inventory holds the nodes
-        the fleet names, else the Ready GPU nodes that match `nodeSelector`: all of them, or the
-        first `nodeCount` by name.
-        """
+        """Check the namespace holds the fleet and each engine's node offers the pods' resources."""
         cluster = self.cluster(context)
         problems = []
         found = cluster.get(FLEET, fleet_resource.NAME)
@@ -3482,8 +3064,7 @@ class KubernetesDeployment:
                 problems.append(f"node {name} of {role} offers no {resource}")
             if rdma and not str(allocatable.get(rdma, "0")).strip("0"):
                 problems.append(f"node {name} of {role} offers no {rdma}")
-            # A taint Kubernetes sets for a node's condition passes, or the node is lost and
-            # the stages that run there wait for it.
+            # Condition taints pass: a lost node makes the stages that run there wait.
             taints = [
                 taint
                 for taint in topology.untolerated(node, [resource, rdma], tolerated)
@@ -3497,8 +3078,6 @@ class KubernetesDeployment:
                     f"tolerate {'it' if one else 'them'} in spec.engines.tolerations"
                 )
         if not named:
-            # The inventory discover derives the engines from: every Ready, schedulable node
-            # that offers the GPU resource and matches the selector, or the first of them.
             count, selector = node_choice(self.env)
             listed = cluster.list(NODE)
             matching, skipped = selected_nodes(listed, selector)
@@ -3546,16 +3125,8 @@ class KubernetesDeployment:
                 "cluster", "access", 1, "; ".join(problems), context.directory / "access.json"
             )
 
-    # model
-
     def model(self, context: StageContext) -> None:
-        """Fetch the checkpoint into the model volume with one model Job.
-
-        A hostPath volume, which each node holds apart, takes one Job on each engine node. The Job
-        runs the controller's image as the controller's user and is the one workload that mounts the
-        model volume read-write. It reads the token from the Secret the fleet names. A volume that
-        already holds the tree is kept.
-        """
+        """Fetch the checkpoint into the model volume with one model Job."""
         found = model_source(self.env)
         assert found is not None
         volume = json.loads(self.env[MODEL_VOLUME])
@@ -3603,14 +3174,8 @@ class KubernetesDeployment:
                 staged = gate_json(result, data, name)
                 self.announce(f"model: {staged['action']} the checkpoint {staged['tree_sha256']}")
 
-    # discover
-
     def _discovery_gates(self, role: str) -> tuple[Gate, Gate, dict[str, Any]]:
-        """Return the inspection Job of `role`'s node, its interface probe Job and inputs.
-
-        Every engine of a node takes the same inputs, so its first engine's Job inspects the node
-        for all of them.
-        """
+        """Return the inspection Job of `role`'s node, its interface probe Job and inputs."""
         env = self.topology_env()
         n = _node(role)
         node = self.node(role)
@@ -3623,7 +3188,6 @@ class KubernetesDeployment:
                 )
             if engine.model_file_packages:
                 packages += "|" + engine.model_file_packages
-        # The Job's own variables that the runner sets, which the image's environment is not.
         job_env = [API_KEY_ENV] if env.get(API_KEY_SECRET_ENV) else []
         selected = {
             "image": discovery.value(env, n, "ENGINE_IMAGE"),
@@ -3635,7 +3199,6 @@ class KubernetesDeployment:
             "job_environment": job_env,
             "packages": packages,
         }
-        # Discovery inspects every GPU the node offers, as an SSH host shows them all.
         count = str(self.inventory()[node][self.gpu_resource()])
         script = (
             "mkdir -p /tmp/narwhal-out\n"
@@ -3689,13 +3252,7 @@ class KubernetesDeployment:
         return inspect_gate, interfaces, selected
 
     def stop_engines(self, cluster: Cluster, stopped: Callable[[], None] | None = None) -> bool:
-        """Delete the engine StatefulSet, wait for its pods to go, and return whether any ran.
-
-        Discovery's Jobs take every GPU of their nodes, which running engine pods hold, so
-        `discover` stops the engines first. `install` and `engine-start` start them again.
-        `stopped` runs once the StatefulSet is deleted, before the wait for its pods, so a wait
-        that fails still leaves the record that the engines no longer serve.
-        """
+        """Delete the engine StatefulSet, wait for its pods to go, and return whether any ran."""
         component = {kubernetes_objects.COMPONENT_LABEL: kubernetes_objects.ENGINE}
         pods = {
             pod["metadata"]["uid"]
@@ -3710,7 +3267,6 @@ class KubernetesDeployment:
         if not pods and not sets:
             return False
         self.announce("discover: stopping the engines, whose pods hold the GPUs it inspects")
-        # The garbage collector deletes the pods with their StatefulSet.
         for name in sets:
             self.remove(cluster, STATEFUL_SET, name)
         if stopped is not None:
@@ -3727,7 +3283,6 @@ class KubernetesDeployment:
         if not any(path.is_file() for path in attempts):
             return False
         component = {kubernetes_objects.COMPONENT_LABEL: kubernetes_objects.ENGINE}
-        # A pod that is being deleted serves nothing, even while a lost node keeps it listed.
         return not any(
             self.controls(cluster, pod) and not pod["metadata"].get("deletionTimestamp")
             for pod in cluster.list(POD, component)
@@ -3749,14 +3304,7 @@ class KubernetesDeployment:
             raise EnginesStopped(error) from error
 
     def _nodes_hold(self, cluster: Cluster, nodes: Sequence[str]) -> None:
-        """Raise `NodeLost` unless every node `discover` inspects is in the cluster and Ready.
-
-        `discover` runs a Job on each engine node and stops the engines first, so with a node
-        that is not Ready it stops nothing and the engines on the other nodes keep serving. The
-        same holds for a lost node that still holds an engine pod. A node gone from the cluster
-        makes the inventory `access` took stale, and the record of that reruns `access` at the
-        next pass.
-        """
+        """Raise `NodeLost` unless every node `discover` inspects is in the cluster and Ready."""
         found = {name: cluster.get(NODE, name) for name in nodes}
         gone = sorted(name for name, node in found.items() if node is None)
         named = bool(engine_nodes(self.env))
@@ -3769,9 +3317,7 @@ class KubernetesDeployment:
                 + self.access_again()
             )
         lost = {name: why for name, node in found.items() if (why := node_not_ready(node))}
-        # An engine pod on a lost node stays Terminating until the node returns or its Node
-        # object is deleted. The stop could not finish, so such a node holds discover too, even when
-        # the fleet places no engine there.
+        # A pod on a lost node stays Terminating, so that node holds discover.
         component = {kubernetes_objects.COMPONENT_LABEL: kubernetes_objects.ENGINE}
         for pod in cluster.list(POD, component):
             name = (pod.get("spec") or {}).get("nodeName")
@@ -3794,11 +3340,7 @@ class KubernetesDeployment:
             )
 
     def inventory_stale(self, gone: Sequence[str]) -> None:
-        """Record that the nodes `gone` left the inventory `access` took, so it runs again.
-
-        The record joins the `cluster` input of the next pass. Nodes an earlier record of the same
-        inventory names stay in it.
-        """
+        """Record that the nodes `gone` left the inventory `access` took, so it runs again."""
         access = self.recorded("access").relative_to(self.directory).as_posix()
         recorded = stale_inventory(self.directory) or {}
         if recorded.get("access") == access and isinstance(recorded.get("gone"), list):
@@ -3816,10 +3358,7 @@ class KubernetesDeployment:
         )
 
     def node_gone(self, node: str) -> str:
-        """Record that `node` left the cluster, and return what the next pass does about it.
-
-        Before `access` passed there is no inventory to mark, and the next pass runs it anyway.
-        """
+        """Record that `node` left the cluster, and return what the next pass does about it."""
         try:
             self.inventory_stale([node])
         except ValueError:
@@ -3827,7 +3366,6 @@ class KubernetesDeployment:
         return self.access_again()
 
     def gpu_resource(self) -> str:
-        """Return the GPU resource the engine pods request."""
         return self.env.get(GPU_RESOURCE) or str(
             _json(self.recorded("access") / "access.json")["gpu_resource"]
         )
@@ -3836,18 +3374,12 @@ class KubernetesDeployment:
         """Each node of the inventory `access` recorded, with what it can allocate."""
         recorded = _json(self.recorded("access") / "access.json")
         found = {entry["node"]: entry["allocatable"] for entry in recorded.get("inventory", [])}
-        # An access record without an inventory names the engines' nodes alone.
         for entry in recorded["nodes"].values():
             found.setdefault(entry["node"], entry["allocatable"])
         return found
 
     def _layout(self) -> tuple[list[topology.Machine], list[topology.Engine], str]:
-        """Return the machines of the inventory `access` recorded and the engines on them.
-
-        These are the engines the fleet places, or as many as each node's GPUs hold at
-        `gpusPerEngine`, or the layout that keeps the fleet serving through a node loss where the
-        GPUs allow.
-        """
+        """Return the machines of the inventory `access` recorded and the engines on them."""
         env = self.env
         resource = self.gpu_resource()
         machines = [
@@ -3880,11 +3412,7 @@ class KubernetesDeployment:
         engines: Sequence[topology.Engine],
         observed: Mapping[str, Mapping[str, Any]],
     ) -> tuple[topology.Derived, str]:
-        """Return each engine's node, GPU IDs, ports, URLs, interface, transport and RDMA port.
-
-        Only values the fleet sets none of are derived. They come from each node's interface probe,
-        `observed` by node. The result also holds why the engines take their transport.
-        """
+        """Return each engine's node, GPU IDs, ports, URLs, interface, transport and RDMA port."""
         env = self.env
         for machine in machines:
             topology.network(machine, observed.get(machine.name, {}), True)
@@ -3922,17 +3450,12 @@ class KubernetesDeployment:
         return derived, f"the engines send KV over {chosen}: {reason}"
 
     def _discover(self, context: StageContext, cluster: Cluster) -> Outcome:
-        """Derive the topology and inspect each engine's node.
-
-        The layout, GPU IDs and ports come from the inventory before any Job runs. The interface,
-        HCA port and transport come from the interface probes.
-        """
+        """Derive the topology and inspect each engine's node."""
         machines, engines, why = self._layout()
         derived, _ = self._derive(machines, engines, {})
         self._topology = derived.written()
         roles = self.engines()
-        # One inspection Job for each node, which its engines share, and one interface probe for
-        # each engine. Two Jobs that each take every GPU of one node could not both run.
+        # One inspection Job per node: two that each take every GPU could not both run.
         by_node: dict[str, list[str]] = {}
         for role in roles:
             by_node.setdefault(self.node(role), []).append(role)
@@ -3952,7 +3475,6 @@ class KubernetesDeployment:
 
             self.stop_engines(cluster, stopped)
 
-        # Nothing that serves is stopped for an inspection that cannot finish.
         self._nodes_hold(cluster, list(by_node))
         finished = self._discovery_jobs(context, cluster, gates, stop)
         results: dict[str, tuple[GateResult, GateResult]] = {}
@@ -3964,14 +3486,12 @@ class KubernetesDeployment:
             at += 1 + len(node_roles)
         for role in roles:
             remote.write(context.directory / "inspection" / role, results[role][0].files)
-        # Each node's interfaces, routes and HCA ports, from the first interface probe there.
         probed: dict[str, dict[str, Any]] = {}
         for role in roles:
             node, output = self.node(role), results[role][1].output
             if node not in probed and topology.NODE_PROBE_DONE in output.splitlines():
                 probed[node] = topology.node_observation(output)
         derived, transport = self._derive(machines, engines, probed)
-        # The engines whose tree the fleet leaves to discover, and the tree pinned for them.
         unpinned = [
             r for r in roles if not discovery.value(self.env, _node(r), "MODEL_TREE_SHA256")
         ]
@@ -4029,8 +3549,6 @@ class KubernetesDeployment:
             readings = hca_readings(interfaces.output)
             ports = discovery.rdma_ports(env, _node(role))
             observed["hca_counters"] = {port: readings[port] for port in ports if port in readings}
-            # The probe lists every interface of the node. The engine's fabric interface is the one
-            # its KV takes.
             interface = discovery.value(env, _node(role), "FABRIC_INTERFACE")
             listed = gate_json(
                 interfaces, lines.get("narwhal-interfaces", "[]"), "interface list", node
@@ -4076,7 +3594,6 @@ class KubernetesDeployment:
         self._write_records(context, observations)
         values = derived.written()
         if not self.env.get(GPU_RESOURCE):
-            # The resource the nodes offered, which the engine pods then request.
             values[GPU_RESOURCE] = self.gpu_resource()
         write_environment(context.directory / "config" / TOPOLOGY_ENV, values)
         if unpinned:
@@ -4098,9 +3615,7 @@ class KubernetesDeployment:
     def tree_to_pin(self, trees: Mapping[str, str]) -> str:
         """Return the tree the engines of `trees` must hold.
 
-        `trees` maps each engine to its checkpoint tree digest. The tree is the one pinned already,
-        else the one they all hold, which `pin_tree` pins once `discover` passes. Raises
-        `ValueError` when the engines hold different trees.
+        Raises `ValueError` when the engines hold different trees.
         """
         pinned = self.pinned_tree()
         if pinned is not None:
@@ -4115,10 +3630,7 @@ class KubernetesDeployment:
         return found.pop()
 
     def pin_tree(self, tree: str) -> None:
-        """Pin `tree` in the run directory unless a tree is pinned already.
-
-        A later discover of the fleet then refuses a tree that changed.
-        """
+        """Pin `tree` in the run directory unless a tree is pinned already."""
         if self.pinned_tree() is not None:
             return
         _private(self.directory / TREE_PIN_FILE, {"tree_sha256": tree, "at": self.clock()})
@@ -4131,12 +3643,7 @@ class KubernetesDeployment:
         gates: Sequence[Gate],
         before: Callable[[], None],
     ) -> list[GateResult]:
-        """Run discovery's Jobs and return their results.
-
-        Some failures pass by themselves, such as an image pull or a node that did not run the
-        Job in time. After one, the stage's Jobs start again, up to DISCOVERY_TRIES times within the
-        stage's time limit.
-        """
+        """Run discovery's Jobs and return their results."""
         budget = stage_seconds(self.env, "discover")
         started = self.clock()
         for attempt in range(1, DISCOVERY_TRIES + 1):
@@ -4166,7 +3673,6 @@ class KubernetesDeployment:
             resource = self.gpu_resource()
             if gate.kind != "discovery" or f"OutOf{resource}" not in str(error):
                 raise
-            # The fleet's own engines are gone, so another workload holds the node's GPUs.
             raise GateFailed(
                 gate.node or "cluster",
                 f"Job {name}",
@@ -4178,11 +3684,7 @@ class KubernetesDeployment:
             ) from error
 
     def _ports_free(self, role: str, probe: GateResult) -> None:
-        """Fail when a port `role`'s engine binds is already in use on its node's host network.
-
-        The fleet's own engines are stopped, so another workload holds it, such as another fleet's
-        engines.
-        """
+        """Fail when a port `role`'s engine binds is already in use on its node's host network."""
         lines = probe.output.splitlines()
         if LISTENING_DONE not in lines:
             raise GateFailed(
@@ -4241,8 +3743,6 @@ class KubernetesDeployment:
         stage_env = {**env, **derived}
         revision = env[SIDECAR_IMAGE_ENV].rpartition("@sha256:")[2]
         if env.get(API_KEY_SECRET_ENV):
-            # The routers and the Jobs that call engines hold the key in this variable, from the
-            # Secret. No file the runner writes holds it.
             fleet.setdefault("engine", {})["engine_api_key_env"] = API_KEY_ENV
         engine = launcher(fleet.get("engine", {}).get("backend"))
         selected = {}
@@ -4252,8 +3752,7 @@ class KubernetesDeployment:
             )
             selected[role]["NARWHAL_DEPLOYMENT_REVISION"] = revision
         for role, entry in launches["engines"].items():
-            # Engine pods share no IPC namespace. KV between ucx_tcp pods therefore takes the GPU
-            # runtime's copy transport, never the GPU IPC that an SSH host's ucx_tcp engines use.
+            # Engine pods share no IPC namespace: ucx_tcp KV takes the GPU copy transport.
             if entry["transfer"]["transport"] == "ucx_tcp":
                 entry["transfer"]["gpu_tls"] = gpu_transport(
                     role, entry["transfer"], entry["gpu_visibility_env"], pod=True
@@ -4278,7 +3777,6 @@ class KubernetesDeployment:
             for name, content in snapshots.items():
                 write_private(folder / name, content)
         _private(package / "profiling-limits.json", profiling_limits(records, fleet))
-        # The cluster's fleet names each engine's URL itself: no router file resolves them.
         resolved = copy.deepcopy(fleet)
         for entry in resolved["engines"]:
             for name in ("url", "attestation_url"):
@@ -4290,8 +3788,6 @@ class KubernetesDeployment:
         _private(config / "engine-launch.sources.json", sources)
         write_environment(config / "deployment.env", {**(self._topology or {}), **derived})
 
-    # engine-prepare
-
     def job_env(
         self,
         role_env: Mapping[str, str],
@@ -4299,11 +3795,7 @@ class KubernetesDeployment:
         credential: bool,
         extra: Mapping[str, str] | None = None,
     ) -> bytes:
-        """Return a role file for a Job's inputs ConfigMap, which holds no secret.
-
-        With `credential`, for a Job that calls engines, `NARWHAL_ENGINE_API_KEY` comes from the
-        Job's own variable, which its Secret sets. Without `credential`, the file names no key.
-        """
+        """Return a role file for a Job's inputs ConfigMap, which holds no secret."""
         fleet = _json(self.package() / "fleet.json")
         key = fleet.get("engine", {}).get("engine_api_key_env")
         values = {**role_env, **(extra or {})}
@@ -4321,9 +3813,7 @@ class KubernetesDeployment:
         package = self.package()
         host = self.node(role)
         role_env = read_environment(package / host / f".env.{role}")
-        # The launch names the engines' Secret and reads none: preparing calls no engine.
         pod_inputs = {name: self.env[name] for name in POD_INPUTS if self.env.get(name)}
-        # The pods request the fleet's GPU resource, or the one access found the nodes offer.
         pod_inputs[GPU_RESOURCE] = self.gpu_resource()
         files = {
             ".env": self.job_env(role_env, credential=False, extra=pod_inputs),
@@ -4359,23 +3849,14 @@ class KubernetesDeployment:
             }
         )
 
-    # install
-
     def engine_objects(self) -> list[dict[str, Any]]:
-        """Return the engines' hook ConfigMaps, Service and StatefulSet.
-
-        They come from every prepared launch. The gate is the placement gate.
-        """
+        """Return the engines' hook ConfigMaps, Service and StatefulSet."""
         values = engine_set.statefulset_values(list(self.launches().values()))
         roles = [f"engine-{n}" for n in range(1, int(values["count"]) + 1)]
         return kubernetes_objects.engines(self.fleet(), values, self.placement(roles))
 
     def install(self, context: StageContext) -> None:
-        """Apply the engines' objects, then delete the engine objects the fleet does not hold.
-
-        A hook ConfigMap a running engine pod mounts stays until engine-start replaces the pod,
-        which keeps the spec it started with.
-        """
+        """Apply the engines' objects, then delete the engine objects the fleet does not hold."""
         cluster = self.cluster(context)
         desired = self.engine_objects()
         _private(context.directory / "objects.json", _redacted(desired))
@@ -4393,8 +3874,6 @@ class KubernetesDeployment:
         statefulset = cluster.get(STATEFUL_SET, engine_set.STATEFULSET) or {}
         _private(context.directory / "statefulset.json", statefulset.get("status", {}))
 
-    # engine-start
-
     def engine_start(self, context: StageContext) -> Outcome:
         role = context.instance
         cluster = self.cluster(context)
@@ -4406,8 +3885,6 @@ class KubernetesDeployment:
         revision = statefulset.get("status", {}).get("updateRevision", "")
         if pod is not None:
             current = pod.get("metadata", {}).get("labels", {}).get("controller-revision-hash")
-            # A pod that started this plan keeps running. A pod of a previous template that runs
-            # another plan is replaced.
             same = (
                 recorded is not None
                 and recorded.get("pod_uid") == pod["metadata"].get("uid")
@@ -4435,8 +3912,6 @@ class KubernetesDeployment:
                     break
                 waiting = status.get("state", {}).get("waiting") or {}
                 if why := self.node_lost(cluster, self.node(role)):
-                    # Its pod is pinned to that node, which runs nothing new while it is lost. A
-                    # node gone from the cluster never returns, so access runs again.
                     raise NodeLost(
                         f"{role} cannot start: node {self.node(role)} {why}; "
                         + (
@@ -4446,7 +3921,6 @@ class KubernetesDeployment:
                         )
                     )
                 if ended := disrupted(pod):
-                    # The StatefulSet makes the pod again, held at the placement gate.
                     self.announce(f"engine-start[{role}]: {ended}; pinning its replacement")
                     self.remove(cluster, POD, role)
                     pod = self._wait_pod(
@@ -4496,13 +3970,7 @@ class KubernetesDeployment:
         return Outcome({"engine_identity": value}, ({"name": role, "host": node, **value},))
 
     def _pin(self, cluster: Cluster, pod: Mapping[str, Any], role: str) -> None:
-        """Pin a pod held at its scheduling gate to the node discovery measured, then release it.
-
-        A gated pod accepts added node affinity, so each pod of the one StatefulSet lands on its
-        own node. A pin an earlier attempt half applied only needs the gate removed. A patch
-        whose outcome is unknown is followed by a read of the pod, and the pin goes on from what
-        that read shows.
-        """
+        """Pin a pod held at its scheduling gate to the node discovery measured, then release it."""
         for attempt in range(WRITE_TRIES):
             try:
                 self._pin_once(cluster, pod, role)
@@ -4524,7 +3992,6 @@ class KubernetesDeployment:
         affinity = {"requiredDuringSchedulingIgnoredDuringExecution": {"nodeSelectorTerms": [term]}}
         present = (spec.get("affinity") or {}).get("nodeAffinity")
         uid = pod["metadata"]["uid"]
-        # Each patch applies only to the pod that was read, never to a new pod of its name.
         same = {"op": "test", "path": "/metadata/uid", "value": uid}
         if present is None:
             value = {**(spec.get("affinity") or {}), "nodeAffinity": affinity}
@@ -4560,7 +4027,6 @@ class KubernetesDeployment:
             role,
             [
                 same,
-                # The gate at this index must be this one when the API applies the patch.
                 {"op": "test", "path": f"{path}/name", "value": PLACEMENT_GATE},
                 annotate,
                 {"op": "remove", "path": path},
@@ -4569,10 +4035,7 @@ class KubernetesDeployment:
         self.announce(f"engine-start[{role}]: pinned pod {role} to node {node}")
 
     def _observed_engines(self, context: StageContext) -> dict:
-        """Return the engine StatefulSet once its controller has seen the applied template.
-
-        Until then its update revision is that of the previous template.
-        """
+        """Return the engine StatefulSet once its controller has seen the applied template."""
         cluster = self.cluster(context)
         deadline = self.clock() + START_SECONDS
         while why := observed(statefulset := cluster.get(STATEFUL_SET, engine_set.STATEFULSET)):
@@ -4603,8 +4066,6 @@ class KubernetesDeployment:
                 )
             self.pause(POLL_SECONDS)
 
-    # engine-check
-
     def _launch_files(self, role: str) -> dict[str, bytes]:
         """Return the files of the launch engine-prepare wrote for `role`, by path within it."""
         launch = self.recorded("engine-prepare", role) / "launch"
@@ -4615,12 +4076,7 @@ class KubernetesDeployment:
         }
 
     def engine_check(self, context: StageContext) -> None:
-        """Check the records of the engine pod that engine-start started.
-
-        Its attestation sidecar serves them from the pod's emptyDir. The check goes to the
-        sidecar in the pod's CHECKED_ANNOTATION. The check, and the records it kept, stay in the
-        attempt.
-        """
+        """Check the records of the engine pod that engine-start started."""
         role = context.instance
         identity = context.product("engine_identity", role)
         uid = identity["pod_uid"]
@@ -4651,10 +4107,7 @@ class KubernetesDeployment:
         self._give_check(self.cluster(context), role, uid, text)
 
     def _give_check(self, cluster: Cluster, role: str, uid: str, text: str) -> None:
-        """Set the CHECKED_ANNOTATION of pod `role`, only while it is the pod `uid`.
-
-        A patch whose outcome is unknown is followed by a read of the pod.
-        """
+        """Set the CHECKED_ANNOTATION of pod `role`, only while it is the pod `uid`."""
         pointer = "/metadata/annotations/" + _pointer(CHECKED_ANNOTATION)
         for attempt in range(WRITE_TRIES):
             pod = cluster.get(POD, role) or {}
@@ -4685,13 +4138,8 @@ class KubernetesDeployment:
                 if attempt + 1 == WRITE_TRIES:
                     raise
 
-    # cache-capture, cache-groups, fabric-budget and fabric-edge
-
     def _published(self, context: StageContext, role: str, into: str) -> None:
-        """Copy the engine container's published attestation attempt into the attempt.
-
-        The copy comes from the pod's evidence that its attestation sidecar serves.
-        """
+        """Copy the engine container's published attestation attempt into the attempt."""
         identity = context.product("engine_identity", role)
         container = shlex.quote(identity["container_id"])
         launch = self.recorded("engine-prepare", role) / "launch" / "launch.json"
@@ -4720,10 +4168,7 @@ class KubernetesDeployment:
         return Outcome({"cache_geometry": cache_groups.geometry_digest(layout)})
 
     def transfer_measure(self, context: StageContext) -> Outcome:
-        """Measure one engine's KV handoffs to its decode peer, as the SSH target does.
-
-        A Job on the engine's node runs the packaged measurement tool.
-        """
+        """Measure one engine's KV handoffs to its decode peer, as the SSH target does."""
         env = self.stage_env()
         package = self.package()
         engines, peers, prompt = fabric.measure_handoffs(
@@ -4784,8 +4229,7 @@ class KubernetesDeployment:
     def fabric_budget(self, context: StageContext) -> None:
         """Size one cache group's source budget from its representative's configuration and layout.
 
-        The inputs are the representative's model configuration, launch record and captured cache
-        layout.
+        The inputs are the representative's model configuration, launch record and cache layout.
         """
         plan = self.fabric_plan()
         group = next(group for group in plan.groups if group.name == context.instance)
@@ -4825,16 +4269,12 @@ class KubernetesDeployment:
         if context.previous is not None:
             earlier = self.directory / context.previous["directory"] / "edge"
             retained = earlier if earlier.is_dir() else None
-        # The fabric module runs host scripts through an SSH runner's `run`, as JobShell does.
         shell = cast(SSH, JobShell(self, context))
         results = fabric.qualify_edge(
             plan, shell, edge, budgets, context.directory / "edge", retained
         )
-        # The routers export each edge's measured bandwidth against its budget from these.
         _private(context.directory / deployment_status.EDGE_RESULTS, results)
         return Outcome({"link": {result["sample"]: result["link_sha256"] for result in results}})
-
-    # Attestation.
 
     def attest_capture(self, context: StageContext) -> Outcome:
         role = context.instance
@@ -4851,10 +4291,7 @@ class KubernetesDeployment:
         )
 
     def _representative_layout(self, context: StageContext, role: str) -> str | None:
-        """Return the KV cache layout the representative of `role`'s cache group resolved.
-
-        The SSH target passes it to `capture --representative-layout`.
-        """
+        """Return the KV cache layout the representative of `role`'s cache group resolved."""
         groups = _json(context.outputs("cache-groups") / cache_groups.EVIDENCE)["groups"]
         group = next(group for group in groups if role in group["roles"])
         representative = group["representative"]
@@ -4871,11 +4308,7 @@ class KubernetesDeployment:
         return str(names.pop())
 
     def _representative_check(self, context: StageContext, role: str) -> None:
-        """Refuse an attestation whose live cache layout differs from its group's.
-
-        An SSH capture runs the same check before it writes the document. The sidecar captured on
-        the pod, so this check reads the layout its attestation holds.
-        """
+        """Refuse an attestation whose live cache layout differs from its group's."""
         expected = self._representative_layout(context, role)
         if expected is None:
             return
@@ -4938,8 +4371,6 @@ class KubernetesDeployment:
             self.recorded("engine-check", role) / "checked.json"
         ).read_bytes()
         container = shlex.quote(identity["container_id"])
-        # The check keeps its captures in the Job's own scratch directory, and reads a copy of
-        # the pod's directory, which the sidecar serves.
         script = (
             "mkdir -p /tmp/narwhal-checks /tmp/narwhal-verify\n"
             f"{_FETCH} --run /tmp/narwhal-in/launch --into {POD_COPY} --published {container} "
@@ -4957,8 +4388,6 @@ class KubernetesDeployment:
             files,
             service_account=True,
         )
-
-    # The fleet: finalize, profile, calibrate, limits, preflight.
 
     def finalize_fleet(self, context: StageContext) -> None:
         work = self.state_dir(context)
@@ -4995,7 +4424,6 @@ class KubernetesDeployment:
         if values.decode_concurrency:
             args += ["--decode-concurrency", values.decode_concurrency]
         if transfer_measurement(launcher(self.env.get("NARWHAL_ENGINE_BACKEND"))) is not None:
-            # The sweep switches each engine's peer. No router serves the engines yet.
             args.append("--no-router")
         self.narwhal_gate(
             context,
@@ -5040,10 +4468,7 @@ class KubernetesDeployment:
         )
 
     def fleet_limits(self, context: StageContext) -> None:
-        """Write the SLO targets, deadline and calibration into the routers' fleet file.
-
-        The file is on the state volume.
-        """
+        """Write the SLO targets, deadline and calibration into the routers' fleet file."""
         values = settings(self.env)
         profiled = context.outputs("profile") / "host"
         calibrated = context.outputs("calibrate") / "host"
@@ -5058,8 +4483,6 @@ class KubernetesDeployment:
         limits_slo(values, fleet, artifact, profiled / "profiles.json", context)
         engine["first_token_calibration_path"] = f"{work}/first-token-calibration.json"
         fleet["profiles"]["path"] = f"{work}/profiles.json"
-        # Each router keeps its recovery state on its own volume, an emptyDir unless the
-        # fleet names a storage class.
         router_settings.merge(fleet, router_settings.read(self.env))
         fleet.setdefault("recovery", {})["state_path"] = f"{ROUTER_HOME}/router-state.json"
         _private(context.directory / "fleet.json", fleet)
@@ -5068,10 +4491,7 @@ class KubernetesDeployment:
         for name in LIMITS_FILES[1:]:
             files[name] = (folders.get(name, profiled) / name).read_bytes()
             write_private(context.directory / name, files[name])
-        # The calibration and profiles grow with the engines, and the calibration grows with
-        # the square of their count. The gate therefore copies them from the work directories
-        # of calibrate and profile on the state volume, not from its inputs ConfigMap. It
-        # checks every copy against the copy this attempt keeps, which the routers load.
+        # The calibration grows with the engine count squared: copy it from the state volume.
         sources = {
             name: f"{self._state_of(context, folders.get(name, profiled).parent)}/{name}"
             for name in LIMITS_FILES[1:]
@@ -5080,8 +4500,7 @@ class KubernetesDeployment:
             f"{hashlib.sha256(files[name]).hexdigest()}  {work}/{name}\n" for name in sorted(files)
         )
         copies = " ".join(f"{work}/{name}" for name in sorted(files))
-        # The work directory also holds jobs/, which the kubelet makes as root for each Job's keep
-        # mount. The gate therefore changes the mode of its own files alone.
+        # jobs/ in the work directory is root's: change the mode of the gate's own files alone.
         script = (
             f"mkdir -p {work}\ncp /tmp/narwhal-in/fleet.json {work}/\n"
             + "".join(f"cp {source} {work}/{name}\n" for name, source in sources.items())
@@ -5130,11 +4549,8 @@ class KubernetesDeployment:
             )
             + "\n",
             {"host/": work},
-            # The fleet file names the profiles and calibration beside it.
             state={_on_state(work): True, self._limits(context).rpartition("/")[0]: False},
         )
-
-    # router-start
 
     def _routers(
         self, cluster: Cluster, pods: Mapping[str, Mapping[str, Any] | None] | None = None
@@ -5159,10 +4575,7 @@ class KubernetesDeployment:
     def _rolled_routers(self, cluster: Cluster) -> tuple[dict[str, dict] | None, str]:
         """Return the router pods' identities once the routers have rolled out, else None and why.
 
-        The router StatefulSet and HAProxy must have rolled out their current specs, and the router
-        Lease must name a router of the new pods. Ready router pods may be the previous ones: a new
-        fleet file or router setting changes the StatefulSet's template, and its controller then
-        replaces the pods one at a time, once it has seen the change.
+        The router StatefulSet and HAProxy must have rolled out.
         """
         pods = {name: cluster.get(POD, name) for name in ROUTERS}
         statefulset = cluster.get(STATEFUL_SET, kubernetes_objects.ROUTER_SET)
@@ -5178,10 +4591,7 @@ class KubernetesDeployment:
         return routers, ""
 
     def router_objects(self, fleet_file: str, files: Mapping[str, bytes]) -> list[dict[str, Any]]:
-        """Return the router pair's objects, from the fleet's `routers` block, and HAProxy's.
-
-        `fleet_file` is a path of the state volume, and `files` holds the files of its directory.
-        """
+        """Return the router pair's objects, from the fleet's `routers` block, and HAProxy's."""
         fleet = self.fleet()
         settings = kubernetes_objects.Routers.of(_object(self.env, ROUTERS_ENV), fleet_file, files)
         return [*kubernetes_objects.routers(fleet, settings), *kubernetes_objects.haproxy(fleet)]
@@ -5192,11 +4602,8 @@ class KubernetesDeployment:
         limits = context.outputs("fleet-limits")
         fleet = limits / "fleet.json"
         engines = {role: context.product("engine_identity", role) for role in self.engines()}
-        # The copies fleet-limits kept of what it wrote to the state volume.
         files = {name: (limits / name).read_bytes() for name in ROUTER_FILES}
         objects = self.router_objects(fleet_path, files)
-        # The routers are readmitted only while their objects are the ones they run, so a
-        # new Secret or router setting restarts them.
         state = {
             "fleet_sha256": _digest(fleet),
             "fleet": fleet_path,
@@ -5215,7 +4622,6 @@ class KubernetesDeployment:
             self.apply(cluster, document)
         seconds = self.limited(ROUTER_SECONDS)
         deadline = self.clock() + seconds
-        # When each router pod, by uid, was first found with no node to run on.
         waiting: dict[str, float] = {}
         while True:
             routers, pending = self._rolled_routers(cluster)
@@ -5229,7 +4635,6 @@ class KubernetesDeployment:
                     continue
                 cause = never_runs(pod, scheduled=False)
                 if cause is None and (unplaced := unschedulable(pod)):
-                    # Routers schedule anywhere the chart allows, so a node may yet come.
                     since = waiting.setdefault(pod["metadata"]["uid"], self.clock())
                     if self.clock() - since > ROUTER_UNSCHEDULABLE_SECONDS:
                         cause = f"{unplaced}, for {ROUTER_UNSCHEDULABLE_SECONDS}s"
@@ -5308,15 +4713,8 @@ class KubernetesDeployment:
             tuple({"name": name, "host": "cluster", **value} for name, value in recorded.items()),
         )
 
-    # The deployment status the routers export.
-
     def publish_deployment_status(self, fleet_name: str) -> dict[str, Any] | None:
-        """Write the run's `narwhal.deployment-status` and return it.
-
-        It goes beside the run record and to the ConfigMap the routers mount, as an SSH run uploads
-        it to each router host. Each router exports it on /metrics. A run with no record yet writes
-        nothing, and a status the ConfigMap already holds is not written again.
-        """
+        """Write the run's `narwhal.deployment-status` and return it."""
         if not (self.directory / run_record.RECORD).is_file():
             return None
         record = run_record.read(self.directory)
@@ -5346,12 +4744,7 @@ class KubernetesDeployment:
         return status
 
     def publish_sidecar_targets(self) -> list[str] | None:
-        """List each engine's attestation sidecar, `host:port`, in the Prometheus ConfigMap.
-
-        The ConfigMap is the chart's sidecar discovery file. The list comes from the fleet, so a
-        sidecar whose node is down stays a target and its scrape fails. Before any engine is known
-        it writes nothing, and a list the ConfigMap already holds is not written again.
-        """
+        """List each engine's attestation sidecar, `host:port`, in the Prometheus ConfigMap."""
         urls = [self.attestation_url(role) for role in self.engines()]
         if not urls or not all(urls):
             return None
@@ -5364,11 +4757,7 @@ class KubernetesDeployment:
         return addresses
 
     def router_urls(self) -> list[str]:
-        """Return each router pod's own address.
-
-        HAProxy forwards only the serving routes, so router checks and lifecycle calls reach a
-        router here.
-        """
+        """Return each router pod's own address."""
         fleet = self.fleet()
         domain = f"{kubernetes_objects.ROUTER_SERVICE}.{self.env[NAMESPACE]}.svc"
         return [
@@ -5377,12 +4766,7 @@ class KubernetesDeployment:
         ]
 
     def _host_http(self, context: StageContext, into: str, action: str, *args: str) -> None:
-        """Run a `host_http` action at the router that controls the fleet, in a router-check Job.
-
-        The Job first waits, for up to CONTROL_SECONDS, until exactly one router's
-        `/narwhal/targets` answers 200. A router that claims a fresh Lease serves only once any
-        unseen holder's lease has lapsed, and the standby answers 503 until then.
-        """
+        """Run a `host_http` action at the router that controls the fleet, in a router-check Job."""
         tool = "python -m narwhal.deployment.host_http"
         script = (
             f"base=$({tool} control {CONTROL_SECONDS} {shlex.join(self.router_urls())}) || exit 1\n"
@@ -5395,12 +4779,7 @@ class KubernetesDeployment:
     def fleet_request(
         self, nonce: str, verb: str, engines: Sequence[str], deadline_s: float | None
     ) -> dict[str, Any]:
-        """Run one `narwhal fleet` request at the router that controls the fleet.
-
-        The request runs in a router-check Job. A drain, readmit or reset first waits until exactly
-        one router controls the fleet. The Job is deleted once read, and its log stays under
-        `fleet/logs` of the run directory.
-        """
+        """Run one `narwhal fleet` request at the router that controls the fleet."""
         self.recorded("router-start")
         request: dict[str, Any] = {
             "verb": verb,
@@ -5441,8 +4820,6 @@ class KubernetesDeployment:
             *(["--completion", body] if completion else []),
         )
 
-    # Live checks. Each returns the recorded value while it holds, and None once gone.
-
     def engine_running(self, instance: str, recorded: Any) -> Any:
         pod = self.cluster().get(POD, recorded["pod"])
         if pod is None or pod["metadata"].get("uid") != recorded["pod_uid"]:
@@ -5466,7 +4843,6 @@ class KubernetesDeployment:
 
     def link_now(self, instance: str, recorded: Any) -> Any:
         if self.dry:
-            # Observing a route needs a Job on each node, which a dry pass must not start.
             return Unobserved(recorded)
         plan = self.fabric_plan()
         edge = next(edge for edge in plan.edges() if edge.name == instance)
@@ -5477,8 +4853,6 @@ class KubernetesDeployment:
             if (why := self.node_lost(cluster, host.id))
         ]
         if lost:
-            # No Job runs on a lost node, and no KV crosses the edge while it is lost. The
-            # route is observed again on the first pass after the node returns.
             self.notes.append(
                 f"link[{instance}] held, not observed: {'; '.join(lost)}; the first pass "
                 "after the node returns observes it"
@@ -5490,15 +4864,10 @@ class KubernetesDeployment:
             for observation in fabric.observe(plan, cast(SSH, shell), edge)
         }
 
-    # down
-
     def stop(self, cluster: Cluster) -> list[kubernetes_objects.Deletion]:
         """Delete every workload the fleet controls, keeping the volumes, and return the deletions.
 
-        The order is the routers, HAProxy, the engines and then the Jobs, each workload before the
-        Services and ConfigMaps it uses. Only objects whose controlling owner is this fleet are
-        deleted. It returns once their pods are gone, so a fleet started again at once finds the
-        GPUs free.
+        The order is the routers, HAProxy, the engines and then the Jobs.
         """
         pods = {pod["metadata"]["uid"] for pod in cluster.list(POD) if self.controls(cluster, pod)}
         live = [item for kind in STOP_KINDS for item in cluster.list(kind)]
@@ -5525,12 +4894,7 @@ class KubernetesDeployment:
         return deletions
 
     def down(self) -> list[dict[str, Any]]:
-        """Stop the routers, engines and gate Jobs of this run's fleet, keeping the volumes.
-
-        Only a fleet this run deployed is changed. The record must be a Kubernetes run whose
-        last passed access found the fleet the environment names, by uid. Reports each process
-        the run recorded, and whether it ran until now.
-        """
+        """Stop the routers, engines and gate Jobs of this run's fleet, keeping the volumes."""
         check_directory(self.directory)
         stopped = []
         with run_record.locked(self.directory):
@@ -5565,10 +4929,7 @@ class KubernetesDeployment:
         return stopped
 
     def forget_started(self) -> None:
-        """Mark the passed instances of `STOP_INVALIDATES` invalidated in the run record.
-
-        `stop` deleted their objects. The caller holds the run lock.
-        """
+        """Mark the passed instances of `STOP_INVALIDATES` invalidated in the run record."""
         if not (self.directory / run_record.RECORD).is_file():
             return
         record = run_record.read(self.directory)
@@ -5609,7 +4970,6 @@ def held_hca(rdma: fabric.Rdma | None, roles: Sequence[str]) -> str:
     """Return the lines a fabric sample's Job runs first, on RDMA.
 
     The HCA the RDMA device plugin allocated to the Job must be the one `ib_write_bw -d` names.
-    That is the HCA `roles` send KV through, so the sample measures the engines' own HCA.
     """
     if rdma is None:
         return ""
@@ -5633,11 +4993,7 @@ def held_hca(rdma: fabric.Rdma | None, roles: Sequence[str]) -> str:
 
 
 class JobShell:
-    """The SSH runner's `run` over gate Jobs, for the fabric stages' host scripts.
-
-    Each script runs in a Job on the host's node, on the host network, in the narwhal-host image.
-    `sample` runs a directed sample's server and client as their own Jobs.
-    """
+    """The SSH runner's `run` over gate Jobs, for the fabric stages' host scripts."""
 
     def __init__(
         self,
@@ -5653,10 +5009,7 @@ class JobShell:
         self.files = dict(files or {})
 
     def _gate(self, host: Host, script: str) -> Gate:
-        """Return a Job on the host's node and network that runs `script`.
-
-        It unpacks its files where the script expects its host's deployment directory first.
-        """
+        """Return a Job on the host's node and network that runs `script`."""
         archive = {}
         if self.files:
             archive = {kubernetes_gate.INPUTS: kubernetes_gate.pack(self.files)}
@@ -5692,7 +5045,6 @@ class JobShell:
         del stage, operation, payload, reason
         context = self.context
         if context is None:
-            # A probe Job outside a stage, for `status`: its log lands beside the run record.
             context = cast(StageContext, _LiveContext(self.deployment.directory))
         return self.deployment.gate(context, self._gate(host, script)).output
 
@@ -5762,7 +5114,6 @@ test "$status" -eq 0 ||
             )
             lost = deployment.node_lost(cluster, server_gate.node or "")
             if not job or replaced or finished or lost or deployment.clock() > deadline:
-                # On a lost node it raises NodeLost, and on a replaced Job GateFailed.
                 deployment.finish_gate(context, server_gate, server_name, where)
                 raise GateFailed(
                     sample.destination.host.id,
@@ -5775,9 +5126,6 @@ test "$status" -eq 0 ||
         if getattr(context, "resumed", False) and _finished(cluster.get(JOB, server_name)):
             following = deployment.next_job_name(context, "fabric-client")
             if cluster.get(JOB, following) is None:
-                # A resumed sample whose server window passed while no runner ran has no
-                # server for its client. Its server goes, and the next pass, which adopts the
-                # attempt again, measures the sample with a new one.
                 deployment.remove(cluster, JOB, server_name)
                 deployment.remove(cluster, CONFIG_MAP, server_name)
                 raise Interrupted(
@@ -5815,18 +5163,12 @@ class _LiveContext:
     def __post_init__(self) -> None:
         self.directory = self.run_directory / "live"
         self.run_id = str(run_record.read(self.run_directory)["run_id"])
-        # A live check's Jobs are deleted once read. One a stopped process left goes before its
-        # name is used again.
         self.attempt = 0
 
 
 @dataclass
 class _FleetContext(_LiveContext):
-    """The parts of a stage context a fleet request's Job uses.
-
-    Its log lands under `fleet` of the run directory, and its name follows from the request's
-    nonce.
-    """
+    """The parts of a stage context a fleet request's Job uses."""
 
     stage: str = "fleet"
 
@@ -5836,11 +5178,7 @@ class _FleetContext(_LiveContext):
 
 
 def capable(env: Mapping[str, str], capability: str) -> bool:
-    """Return whether the fleet `env` describes has `capability`.
-
-    Each capability is the fleet's, the same for every engine: the backend's or the model
-    source's.
-    """
+    """Return whether the fleet `env` describes has `capability`."""
     backend = launcher(env.get("NARWHAL_ENGINE_BACKEND"))
     if capability == CACHE_CAPTURE:
         return cache_capture(backend) is not None
@@ -5885,5 +5223,4 @@ class Topology:
         raise ValueError(f"the Kubernetes topology has no relation {relation}")
 
 
-# The name `narwhal deploy` uses for each target's deployment.
 Deployment = KubernetesDeployment

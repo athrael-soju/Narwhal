@@ -66,10 +66,7 @@ POLL_S = 0.02
 
 
 def haproxy_config(text: str, port: int, routers: dict[str, int]) -> str:
-    """Return the shipped configuration as `narwhal deploy` renders it.
-
-    It keeps its route filter, binds to local ports and logs requests.
-    """
+    """Return the shipped configuration as `narwhal deploy` renders it."""
     addresses = (f"127.0.0.1:{routers['router-a']}", f"127.0.0.1:{routers['router-b']}")
     rendered = balancer.render(text, f"127.0.0.1:{port}", addresses)
     logging = "defaults\n    log global\n    option httplog"
@@ -295,7 +292,6 @@ async def takeovers(
         old.send_signal(signal.SIGKILL if args.signal == "KILL" else signal.SIGTERM)
         record: dict = {"stopped": active, "signal": args.signal, "signalled_at": signalled}
         if args.both:
-            # Both routers restart together, each a standby of the other.
             shadow = routers.processes[standby]
             shadow.send_signal(signal.SIGTERM)
             await wait_exit(old, 60.0)
@@ -461,7 +457,6 @@ async def run(args: argparse.Namespace) -> int:
                 "duration_s": round(row["ended_at"] - row["started_at"], 3),
                 "status": row["status"],
                 "outcome": row["outcome"],
-                # A request in flight on the router when it was killed cannot complete.
                 "cut": args.signal == "KILL" and started is not None and started < 0,
                 "body": row.get("error_body", row.get("error", ""))[:200],
             }

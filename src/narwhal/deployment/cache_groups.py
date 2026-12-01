@@ -1,17 +1,7 @@
 """Cache-equivalence groups: the engine roles that share one fabric budget.
 
-Two roles belong to one group when both of these hold:
-
-- They run the same image, model configuration, accelerator, tensor parallel size, GPU
-  visibility variable, runtime settings and transport.
-- Their live cache geometry matches: the captured cache layout of every TP rank, or the
-  measured KV handoff.
-
-The group's representative is its lowest-numbered role.
-
-Each layout or handoff record names the SHA-256 of the launch record its engine was prepared
-from. That is the per-role record `package` wrote, so the grouping reads it from the package
-and refuses a record captured from another launch or image.
+A group's representative is its lowest-numbered role. Each layout or handoff record names the
+SHA-256 of its launch record, and a record from another launch or image is refused.
 """
 
 from __future__ import annotations
@@ -29,7 +19,6 @@ from .launch_engine.runtime import digest
 
 SCHEMA = "narwhal.cache-groups"
 EVIDENCE = "cache-groups.json"
-# The sizing that `capture-cache` records, and the fabric budget reads.
 LAYOUT_SIZING = "runtime_padded_page_upper_bound"
 CACHE_LAYOUT = "cache_layout"
 TRANSFER_RECORD = "transfer_record"
@@ -48,8 +37,7 @@ def static_inputs(
 ) -> tuple[dict, Path]:
     """Return the launch inputs that decide a role's cache, and the discovery record they come from.
 
-    Discovery names the record relative to its output's parent, the discover attempt, which holds
-    the launch record in `config/`. `base` is that directory.
+    `base` is the discover attempt directory, which holds the launch record in `config/`.
     """
     source = Path(launch["sources"]["runtime"])
     if base is not None and not source.is_absolute():
@@ -73,9 +61,7 @@ def static_inputs(
 def geometry_digest(path: Path) -> str:
     """Return the digest of a `cache-layout.json` that the `cache_geometry` fact records.
 
-    It covers the whole document except `plan_sha256`, the digest of the launch plan the layout
-    was captured from. Every fresh launch directory changes `plan_sha256`, and the geometry stays
-    the same.
+    It excludes `plan_sha256`, which changes with every fresh launch directory.
     """
     layout = json.loads(path.read_text())
     if not isinstance(layout, dict):
@@ -165,9 +151,8 @@ def derive(
 ) -> dict:
     """Group the roles of `launch_config` and write `cache-groups.json` into `out`.
 
-    Every role whose engine captures its cache layout needs one in `layouts`, and every role
-    whose engine measures its handoffs needs one in `transfers`. `package` is the directory
-    that `package` wrote from `launch_config`.
+    A role whose engine captures a cache layout needs one in `layouts`; one that measures handoffs,
+    in `transfers`.
     """
     out = evidence_directory(out, (EVIDENCE,))
     document = json.loads(launch_config.read_text())

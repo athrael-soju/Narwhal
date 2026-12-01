@@ -1,5 +1,3 @@
-"""The test-run guard fails a test that leaves a process running, and stops that process."""
-
 import subprocess
 import sys
 import tempfile

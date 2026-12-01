@@ -9,7 +9,6 @@ from ...config import EngineContract
 from ...engines.attestation import EngineIdentity, EngineIdentityReader
 
 SERVER_INFO_PATH = "/server_info"
-# vLLM's connector, cache manager and handshake fields have no SGLang counterpart.
 ATTESTED_FIELDS = frozenset(EngineContract().fields()) - {
     "connector_version",
     "cross_layers_blocks",

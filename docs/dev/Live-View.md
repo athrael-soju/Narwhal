@@ -42,9 +42,7 @@ description: Read each figure of narwhal dev watch and send concurrent requests 
 ╰───────────────────────────────────────── Ctrl+C to exit ─────────────────────────────────────────╯
 ```
 
-The frame above came from eight engines on a CPU-only machine, after long replies and then long prompts.
-
-In a terminal, the view takes the whole window. It colours prefill engines cyan and decode engines magenta, and it highlights an engine in the frame where it switches role. The Narwhal logo shows while the whole frame fits the terminal's height. Ctrl+C restores the terminal. Piped to a file, `watch` writes each frame as plain lines with no terminal control codes.
+Piped to a file, `watch` writes each frame as plain lines with no terminal control codes.
 
 ## Fields
 
@@ -65,7 +63,7 @@ In a terminal, the view takes the whole window. It colours prefill engines cyan 
 | `role switches` | Engines the router moved to the other role since it started, with the five most recent, newest first. A switch made while the view was open shows how long ago it happened. |
 | `controller` | The role controller's last decision. It shows `moved to` and the split it applied, or its result (such as `held` or `blocked`) with the current split and the split it weighed. Its reason follows. |
 
-The second line states the window the latency and throughput cover, which grows to 30 seconds. The latency rows are the median and the 95th percentile of the requests that completed in it, read from the router's histograms. The view interpolates a percentile inside a histogram bucket, so a figure moves in steps when few requests completed.
+The second line states the window the latency and throughput cover, which grows to 30 seconds. The latency rows are the median and the 95th percentile of the requests that completed in it, read from the router's histograms.
 
 `watch` reads the times the router records. `narwhal dev ask` reports the time from sending a request to the first chunk of reply text. That time includes the KV handoff, the wait for a decode engine and the first decoded token, so it is longer than the router's figure. Its time per output token starts at that first chunk.
 
@@ -82,8 +80,6 @@ narwhal dev ask --repeat 2000 --concurrency 8 --max-tokens 200
 ```
 
 With the installed templates, the router decides a role switch from the last 30 seconds of load and needs ten arrivals in that window. A short burst leaves the roles as they are.
-
-After a switch, the engine counts at the top of the view change and the frame highlights the engine that switched. Its role history shows a bar, and `role switches` goes up by one.
 
 ## Single-frame JSON output
 

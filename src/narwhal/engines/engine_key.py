@@ -17,13 +17,7 @@ Hooks = dict[str, list[Callable[[httpx.Request], Awaitable[None]]]]
 
 
 class EngineKey:
-    """The fleet's engine key, for the connections of one tool run.
-
-    A new connection to an engine of the fleet carries the key only once the engine's process
-    start, read with no key, is the start that the run's first check of that engine read. A
-    fleet without an engine key sends no key and checks nothing. `process_start` replaces the
-    read from the engine or its attestation sidecar.
-    """
+    """The fleet's engine key, for the connections of one tool run."""
 
     def __init__(
         self,

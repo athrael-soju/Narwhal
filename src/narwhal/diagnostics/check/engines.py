@@ -284,9 +284,7 @@ async def gate_pace(
     dialect = backend.dialect
     kv = backend.connector(cfg.connector)
     switcher = backend.role_switcher(cfg.connector)
-    # A rendezvous engine prefills only beside a decode peer.
     pairing, launches = await paired_transport(
-        # Each leg's connection passes the check of the engine it reaches.
         lambda: key.transport(transport or httpx.AsyncHTTPTransport()),
         kv,
         dialect,

@@ -189,7 +189,7 @@ An attempt starts at prefill placement and dispatches with its prefill leg. A fa
 
 #### Admission price
 
-The router prices each attempt's prefill placement in both [admission modes](../configuration/02-Serving-and-Role-Control.md#global-admission). `predictive` mode refuses the request when `price_s` exceeds the TTFT budget, and `open` mode records the price without enforcing it. In `predictive` mode, the router also prices a first attempt on the cheapest live prefill engine while it [waits](../configuration/02-Serving-and-Role-Control.md#queue-waits) for an admission or prefill seat. A price taken during an admission-seat wait sets `own_prefill_s` to a cold prefill of the estimated input length, without cache evidence. The row keeps the latest price.
+The router prices each attempt's prefill placement in both [admission modes](../configuration/02-Serving-and-Role-Control.md#global-admission). `predictive` mode refuses the request when `price_s` exceeds the TTFT budget, and `open` mode only records it. In `predictive` mode, the router also prices a first attempt on the cheapest live prefill engine while it [waits](../configuration/02-Serving-and-Role-Control.md#queue-waits) for an admission or prefill seat. A price taken during an admission-seat wait sets `own_prefill_s` to a cold prefill of the estimated input length, without cache evidence. The row keeps the latest price.
 
 | Field           | Meaning                                                                                                                                                                                                                                   |
 | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -226,10 +226,7 @@ Joined to sent, scored offers by `client_rid`, these terminal journal rows are m
 - cancellations
 - a row with a null `output_len` or `ttft_s`
 
-For a cancelled request:
-
-- the terminal row keeps timing measured before the client disconnect
-- the cancellation counter increments for the original request
+For a cancelled request, the terminal row keeps timing measured before the client disconnect.
 
 The router's [rolling `attainment` diagnostic](../http-api/06-SLO-and-Demand.md#slo-attainment) skips cancelled, rejected, and invalid requests.
 

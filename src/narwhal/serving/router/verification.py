@@ -29,7 +29,6 @@ class SuspectVerifier:
         self.sources: dict[str, set[str]] = {}
         self.verified_at: dict[str, float] = {}
         self.tasks: set[asyncio.Task[None]] = set()
-        # Probe outcomes since process start, keyed by engine, probe kind and outcome.
         self.probes: Counter[tuple[str, str, str]] = Counter()
 
     def _probe_outcome(self, iid: str, kind: str, outcome: str, **fields: Any) -> None:
@@ -57,7 +56,6 @@ class SuspectVerifier:
         for peers in self.sources.values():
             peers.discard(iid)
             if not peers:
-                # An unknown producer, as for a suspect with no recorded peer.
                 peers.add("")
         for key in [key for key in self.probes if key[0] == iid]:
             del self.probes[key]
@@ -81,7 +79,6 @@ class SuspectVerifier:
             log.info("%s leg waited out the local HTTP pool; no breaker evidence", iid)
             return
         if iid not in self.router.membership:
-            # The engine left the fleet while the leg ran.
             return
         if prefill_iid is not None and prefill_iid not in self.router.membership:
             prefill_iid = None
@@ -90,7 +87,6 @@ class SuspectVerifier:
         if 400 <= status < 500 and status not in (401, 408, 429):
             self.router.scheduler.record_answer(iid, "transport")
             return
-        # Decode read timeouts, including those before headers, need inference verification.
         klass = (
             "stream"
             if decode_leg and isinstance(exc, httpx.ReadTimeout)
@@ -99,7 +95,6 @@ class SuspectVerifier:
         if klass is None:
             return
         if klass == LEG_STREAM and progressed and first_output_timeout(exc):
-            # A first-token timeout while the engine produced other output is overload.
             klass = LEG_OVERLOAD
         if klass == "stream":
             self.sources.setdefault(iid, set()).add(prefill_iid or "")
@@ -165,7 +160,6 @@ class SuspectVerifier:
             iid in self.router.scheduler.ejected
             or iid in self.router.scheduler.availability.unattested
         ):
-            # A refused connection already took it out of placement until it attests again.
             return
         if not self.router.scheduler.role_covered_without(iid):
             log.warning("%s stays live after a failed /health probe: it alone serves its role", iid)
@@ -181,11 +175,11 @@ class SuspectVerifier:
             if not await self._verify_path(iid, url, source):
                 return
         if sources != self.sources.get(iid, {""}):
-            return  # A newly failed path still needs verification.
+            return
         if not await allow_profile_recovery(self.router, iid):
             return
         if sources != self.sources.get(iid, {""}):
-            return  # Another path failed while profile evidence was being checked.
+            return
         self.sources.pop(iid, None)
         self.router.scheduler.record_answer(iid, "verification")
         log.info("suspect %s passed inference verification; failures cleared", iid)
@@ -204,15 +198,11 @@ class SuspectVerifier:
         if others:
             order.append(others[0].iid)
         if scheduler.availability.roles_bound:
-            # An engine bound to its role cannot serve both legs of a standalone probe.
             return order or [""]
         return [*order, ""]
 
     async def _verify_path(self, iid: str, url: str, recorded: str) -> bool:
-        """Verify `iid` through each producer until one runs the probe.
-
-        A failed producer leg tests nothing on `iid`, so the next producer runs the probe.
-        """
+        """Verify `iid` through each producer until one runs the probe."""
         scheduler = self.router.scheduler
         if scheduler.availability.roles_bound:
             inst = self.router.monitor.instances.get(iid)

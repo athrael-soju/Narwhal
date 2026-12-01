@@ -12,11 +12,9 @@ git fetch upstream
 git switch -c describe-your-change upstream/main
 ```
 
-Run all `make` commands from the repository root. `make help` lists the contributor commands and their overrides.
+Run all `make` commands from the repository root. `make help` lists them.
 
-A codespace or the repository's dev container runs `make setup` when it starts. It puts `.venv/bin` on the terminal's `PATH`.
-
-`make setup` creates `.venv` when it is missing and installs the package with its development dependencies, pinned by `constraints-dev.txt`:
+`make setup` creates `.venv` if missing and installs the package with its development dependencies, pinned by `constraints-dev.txt`:
 
 ```bash
 make setup
@@ -72,7 +70,7 @@ To apply safe Ruff fixes and formatting, use:
 make fix
 ```
 
-`make fix` formats `src/`, `tools/`, and `tests/`. It stops before formatting if any lint errors remain. Review the resulting diff before you commit.
+`make fix` formats `src/`, `tools/`, and `tests/`. It stops before formatting if any lint errors remain.
 
 Pass unittest discovery options through `TEST_ARGS`:
 
@@ -80,9 +78,9 @@ Pass unittest discovery options through `TEST_ARGS`:
 make test TEST_ARGS='-k failover -v'
 ```
 
-`make unit` and `make check` always run the full unit suite and ignore `TEST_ARGS`, including any value set in the environment. They run it with `tools/maintenance/run_unit.py`. That script splits the test modules into one process per CPU, at most 4. It balances the processes by the seconds that `tools/maintenance/unit_weights.py` records for each module. It fails when a process fails or runs fewer tests than unittest discovery finds. `make unit UNIT_JOBS=1` runs the suite in one process. After adding a slow test module, run `python tools/maintenance/run_unit.py --weigh --jobs 1` to record its weight.
+`make unit` and `make check` always run the full unit suite and ignore `TEST_ARGS`, including one set in the environment. `tools/maintenance/run_unit.py` splits the modules into one process per CPU, at most 4, balanced by the seconds in `tools/maintenance/unit_weights.py`. `make unit UNIT_JOBS=1` runs one process. After adding a slow test module, run `python tools/maintenance/run_unit.py --weigh --jobs 1` to record its weight.
 
-To run the remote CI on a pull request, tick **Run CI** in its description. The suite starts when you tick the box. It runs again on each push while the box stays ticked. You can also start it from GitHub Actions, or with `gh workflow run ci.yml --ref <branch>`. Replace `<branch>` with the branch name. Release automation dispatches the same suite for release PRs.
+To run the remote CI on a pull request, tick **Run CI** in its description. It runs again on each push while the box stays ticked. You can also start it from GitHub Actions or with `gh workflow run ci.yml --ref <branch>`.
 
 On the GitHub-hosted runners, the suite covers:
 
@@ -91,13 +89,11 @@ On the GitHub-hosted runners, the suite covers:
 - the unit suite and installed-wheel checks on Python 3.11 through 3.15
 - the documentation build and unit suite from an extracted source distribution on Python 3.12
 
-The wheel checks exercise console commands, package data, and HTTP routes outside the checkout. The source distribution leaves out the image build files and the dev container. The tests that read them skip there. `tests/source_tree.py` holds the check.
-
-CodeQL scans the Python source and GitHub Actions workflows weekly and on pushes and pull requests to `main` that change files outside `docs/`, Markdown, and `mkdocs.yml`.
+The source distribution leaves out the image build files and the dev container, so the tests that read them skip there (`tests/source_tree.py`).
 
 ### Coverage and test scope
 
-`make coverage` runs the unit suite with package and tool coverage. It writes HTML branch annotations, JSON and XML reports, and the test log to a fresh `runs/coverage/run-*` directory. Set the output path with `COVERAGE_ARGS='--out runs/coverage/review'`.
+`make coverage` writes its reports to a fresh `runs/coverage/run-*` directory. Set the path with `COVERAGE_ARGS='--out runs/coverage/review'`.
 
 Place tests under `tests/` by component, assert a named failure or invariant, and reuse the synthetic profiles and fleets in `tests/fixtures.py`.
 
@@ -116,33 +112,22 @@ Run `make chart-e2e` by hand after a change to any of these:
 - the router or HAProxy objects
 - the router lease
 
-`make chart-e2e` needs Docker and about 3 GB of memory, so CI does not run it. The chart tests in `tests/deployment/test_helm_chart.py` also run in `make test` when helm is installed. They skip without it.
+`make chart-e2e` needs Docker and about 3 GB of memory, so CI does not run it. The chart tests in `tests/deployment/test_helm_chart.py` also run in `make test` when helm is installed.
 
-`tests/observability/test_engine_state_promql.py` runs promtool from the Prometheus image pinned in `src/narwhal/observability/stack/compose.yml`. It can use a `promtool` on `PATH` with the same major version instead. It skips when neither is available. To run it locally, pull the image with `docker pull`.
+`tests/observability/test_engine_state_promql.py` runs promtool from the Prometheus image pinned in `src/narwhal/observability/stack/compose.yml`, or a `promtool` on `PATH` of the same major version. It skips when neither is available.
 
-To measure the router's per-request bookkeeping cost before and after a change, run `python tools/measurement/bookkeeping_bench.py`. It prints one JSON line per measurement with the median microseconds per call. `--calls` sets the calls per round (default 20000). `--rounds` sets the rounds (default 7).
+To measure the router's per-request bookkeeping cost, run `python tools/measurement/bookkeeping_bench.py`. It prints one JSON line per measurement with the median microseconds per call. `--calls` sets the calls per round (default 20000) and `--rounds` the rounds (default 7).
 
-To count client errors through `deploy/ha/haproxy.cfg` across router takeovers, pull the HAProxy image that `DEFAULT_IMAGE` in `tools/measurement/takeover_check.py` pins by digest, and run `python tools/measurement/takeover_check.py --out runs/takeover/<name>`. The check starts two simulated engines, a router pair and HAProxy in Docker. It offers 2 requests per second of open-loop load through HAProxy. It stops the active router with SIGTERM twice, and restarts it as a standby as soon as it exits.
+To count client errors through `deploy/ha/haproxy.cfg` across router takeovers, pull the HAProxy image that `DEFAULT_IMAGE` in `tools/measurement/takeover_check.py` pins by digest, and run `python tools/measurement/takeover_check.py --out runs/takeover/<name>`. The check starts two simulated engines, a router pair and HAProxy in Docker, offers 2 requests per second of open-loop load, stops the active router with SIGTERM twice, and restarts it as a standby as soon as it exits.
 
 - `--signal KILL` sends SIGKILL.
 - `--restart-after` restarts the stopped router that many seconds after the new holder is ready.
-- `--takeover-after` sets how many probes the standby fails before it takes over, to delay the new holder. The default is 4, 0.25 seconds apart.
+- `--takeover-after` sets how many probes the standby fails before it takes over (default 4, 0.25 seconds apart).
 - `--both` also stops the standby with SIGTERM and restarts both routers at once, each a standby of the other.
 
 The check writes `report.json`, the per-request rows and the HAProxy log to the `--out` directory. It exits 1 when a client request fails, apart from a request in flight on a killed router. It also exits 1 when both routers report ready at once.
 
-When the image is present, `tests/measurement/test_takeover_check.py` runs three cases. The first is a SIGTERM takeover with an immediate restart and a 3-second gap. The second is a SIGKILL takeover by the standby. The third is a `--both` restart after a SIGKILL. Without the image, the test skips.
-
-Fleet acceptance on GPU hosts follows [Deploying a fleet](docs/Deploy.md):
-
-1. Inspect devices and artifacts.
-2. Start each checked engine.
-3. Qualify directed links against the live cache.
-4. Attest and profile those processes.
-5. Run preflight.
-6. Start the router, then [start the monitoring stack](docs/deploy/07-Serve-and-Measure.md#starting-the-monitoring-stack) with `make observe`. Keep it running until the fleet stops.
-7. Run routed load through the private path.
-8. Check the behaviour under test in the **Narwhal Orchestrator** dashboard, and keep screenshots of those panels with the private records.
+Fleet acceptance on GPU hosts follows [Deploying a fleet](docs/Deploy.md). Run the [monitoring stack](docs/deploy/07-Serve-and-Measure.md#starting-the-monitoring-stack) with `make observe` until the fleet stops, check the behaviour under test in the **Narwhal Orchestrator** dashboard, and keep screenshots of those panels with the private records.
 
 ### Documentation preview
 
@@ -160,7 +145,7 @@ make docs-serve
 
 Open `http://127.0.0.1:8000/Narwhal/` in a browser.
 
-MkDocs runs in the foreground and reloads the preview as you edit the documentation. Press Ctrl+C to stop it. If port 8000 is in use, run `make docs-serve DOCS_PORT=8001` and open `http://127.0.0.1:8001/Narwhal/`.
+If port 8000 is in use, run `make docs-serve DOCS_PORT=8001` and open `http://127.0.0.1:8001/Narwhal/`.
 
 Run the strict build before submitting documentation changes:
 
@@ -168,7 +153,7 @@ Run the strict build before submitting documentation changes:
 make docs-build
 ```
 
-MkDocs clears and rebuilds `site/`, and any documentation warning fails the build.
+Any documentation warning fails the build.
 
 ## Behaviour changes
 
@@ -186,8 +171,6 @@ To contribute a Narwhal dev template for a new small CUDA GPU, follow the checks
 
 ## Repository layout
 
-Each top-level directory holds one part of the project:
-
 | Path           | Contents                                         |
 | -------------- | ------------------------------------------------ |
 | `src/narwhal/` | Python package and scheduling implementation     |
@@ -199,8 +182,6 @@ Each top-level directory holds one part of the project:
 | `overrides/`   | MkDocs theme template and build hooks            |
 
 ### Source responsibilities
-
-Each area of the Python package lives in one package or module:
 
 | Area                                                                                | Package                                               |
 | ----------------------------------------------------------------------------------- | ----------------------------------------------------- |
@@ -220,27 +201,15 @@ Each area of the Python package lives in one package or module:
 | Command results, CLI error rendering, and shared command options                    | `command_results.py`, `cli_errors.py`, `cli_support.py` |
 | Serving entry point, versioned document contracts, the Kubernetes API group, build identity, and shared types | `cli.py`, `contracts.py`, `provenance.py`, `types.py` |
 
-Paths are relative to `src/narwhal/`. Put each change in the package that implements the operation or holds the state.
-
-Each package defines the interfaces for the operations it owns. `backends/<name>/` implements them for one engine. Other code loads a backend with `narwhal.backends.load`.
+Paths are relative to `src/narwhal/`. Put each change in the package that implements the operation or holds the state. Other code loads a backend with `narwhal.backends.load`.
 
 `serving/lifecycle.py` manages individual requests. `runtime/lifecycle/` handles engine drains and replacement.
 
-Keep package initializers light and cross-package imports explicit. Use `TYPE_CHECKING` for type-only imports across the serving/runtime boundary. Config models import scheduling definitions from `scheduling/control.py` and serving policy from `serving/policy.py`. Those two modules must stay independent of router construction.
+Use `TYPE_CHECKING` for type-only imports across the serving/runtime boundary. Config models import scheduling definitions from `scheduling/control.py` and serving policy from `serving/policy.py`. Those two modules must stay independent of router construction.
 
-These modules own the following:
+`observability/metrics/render.py` renders the metric sections in a fixed order. Metric names, labels, histogram buckets, and conditional emission are part of the metrics contract.
 
-- `profiling/fitting.py` implements numerical fitting and cross-validation, `model.py` implements profile validation and capacity calculations, and `store.py` implements persistence and fleet queries.
-- `engines/stream.py` decodes server-sent events (SSE) and validates token identity for serving and profiling.
-- `engines/client.py` holds HTTP deadlines.
-- `engines/handoff.py` sends a request to its prefill and decode engines. The KV connector sets whether the two run one after the other or at once.
-- `engines/validation.py` selects role-permitted KV pairs for preflight and lifecycle readmission.
-- `config/serialization.py` serializes the versioned fleet configuration for file output and CLI printing.
-- `observability/metrics/render.py` renders the metric sections in a fixed order. Metric names, labels, histogram buckets, and conditional emission are part of the metrics contract.
-
-Runtime helpers take `NarwhalRouter` explicitly. Type injected HTTP transports as `httpx.AsyncBaseTransport` and resolve their type errors. Lease renewal requires a configured `FileLease`.
-
-Use the installed `narwhal-*` commands in deployment scripts. Each wire contract carries a document schema identifier, such as `narwhal.state`.
+Type injected HTTP transports as `httpx.AsyncBaseTransport`. Each wire contract carries a document schema identifier, such as `narwhal.state`.
 
 ### Subpackages
 
@@ -346,8 +315,6 @@ Import each name from the subpackage module that defines it.
 | `src/narwhal/observability/stack/start/readiness.py`    | Service, dashboard and target readiness          |
 | `src/narwhal/observability/stack/start/cli.py`          | Startup sequence and command                     |
 
-`src/narwhal/observability/stack/chart_dashboard.py` renders the same dashboard for the Helm chart's Grafana. The chart holds the rendered copy at `deploy/helm/narwhal/files/observability/grafana-narwhal.json`, and `helm package` embeds it. After you change `grafana-narwhal.json` or a backend's queries, run `.venv/bin/python tools/maintenance/crd_schema.py`. The unit suite fails while the chart's copy differs.
-
 The [router benchmark](docs/measure/09-Router-Benchmark.md) runs `tools/measurement/router_benchmark/cli.py`:
 
 | Module                                             | Contents                                                      |
@@ -373,9 +340,11 @@ The [router benchmark](docs/measure/09-Router-Benchmark.md) runs `tools/measurem
 | `src/narwhal/fleet/record.py`   | The action log, `<run>/fleet/actions.jsonl`                              |
 | `src/narwhal/fleet/cli.py`      | Options, the SSH and Kubernetes paths, and the command                  |
 
+The chart holds a rendered copy of the dashboard at `deploy/helm/narwhal/files/observability/grafana-narwhal.json`. After you change `grafana-narwhal.json` or a backend's queries, run `.venv/bin/python tools/maintenance/crd_schema.py`. The unit suite fails while the copy differs.
+
 ### Working files and deployment artifacts
 
-Keep evaluation builders, generators, deployment-specific datasets, experiment configurations, generated results, research ledgers, and paper working files outside the tracked source tree.
+Keep evaluation builders, deployment-specific datasets, experiment configurations, generated results, and paper working files outside the tracked source tree.
 
 | Data                                      | Location                                                                                         |
 | ----------------------------------------- | ------------------------------------------------------------------------------------------------ |
@@ -385,12 +354,9 @@ Keep evaluation builders, generators, deployment-specific datasets, experiment c
 | `narwhal deploy` run directories          | The ignored `.narwhal/runs/`                                                                     |
 | Live engine addresses and site paths      | Those ignored files, or node URLs from the ignored fleet file through the documented endpoint syntax |
 | `narwhal fleet` action logs               | `fleet/actions.jsonl` in the run directory under `runs/`                                         |
-| Benchmark plans and evidence output       | `runs/`                                                            |
 | Helm values files of a deployment         | The ignored `config/helm/` directory                                                             |
 
-The plan's `evidence.identity` holds the engine image reference and the host and GPU map (`gpu_allocation`). The collector copies it into the point's `evidence.json`.
-
-A benchmark point's `summary.shareable.json` is the one evidence file meant for publication. The collector builds it from a fixed list of fields, so it holds no URLs, credentials, private file paths or request failure text. It names engines `engine-1`, `engine-2` and onward in order of first appearance. It replaces the engine image reference and GPU allocation with SHA-256 digests. It keeps `narwhal_revision`, `model_id`, `benchmark_client_version`, `engine_version`, `checkpoint_revision` and `gpu_shape` exactly as the plan supplies them. Review those labels for sensitive data before you publish the file.
+A benchmark point's `summary.shareable.json` is the one evidence file meant for publication. [Benchmark evidence](docs/measure/06-Benchmark-Evidence.md) lists what it holds. It keeps `narwhal_revision`, `model_id`, `benchmark_client_version`, `engine_version`, `checkpoint_revision` and `gpu_shape` exactly as the plan supplies them, so review those labels for sensitive data before you publish the file.
 
 Site automation provides the hosts, their credentials and packages, the network configuration, and the staged checkpoint and engine image, as the [production boundary](docs/operate/01-Start-Routers.md#production-boundary) lists. The transfer fabric that it configures must pass [Qualify the transfer fabric](docs/deploy/04-Qualify-Fabric.md).
 
@@ -405,7 +371,7 @@ Use the [issue chooser](https://github.com/athrael-soju/Narwhal/issues/new/choos
 | `documentation` | A change to operator or contributor guidance | Documentation correction form |
 | `triage`        | An issue awaiting its label                  | Blank issue                   |
 
-Combine labels when several apply. Maintainers replace `triage` with the applicable label. When the issue contributes to a planned deliverable, set a milestone. Link prerequisite or related issues in its description.
+Maintainers replace `triage` with the applicable label. When the issue contributes to a planned deliverable, set a milestone.
 
 ### Milestone delivery
 
@@ -428,23 +394,19 @@ Link cross-milestone prerequisites explicitly. Deliver shared contracts through 
 
 ### Hardware and model selection
 
-Keep Narwhal's scope and shared contracts hardware and GPU agnostic. Milestones, issues, and tasks describe the required capabilities, topology, behaviour, and acceptance criteria.
+Keep Narwhal's scope and shared contracts hardware and GPU agnostic. Select hardware and model inputs when the work starts, and keep those selections, pinned execution inputs, and raw evidence in the private locations under [Working files and deployment artifacts](#working-files-and-deployment-artifacts).
 
-Select hardware and model inputs when the corresponding work starts. Keep those selections, pinned execution inputs, and raw evidence in the private locations under [Working files and deployment artifacts](#working-files-and-deployment-artifacts).
-
-Keep hardware and model identities out of public milestone and issue text, comments, and attachments, including any copied configuration and logs.
+Keep hardware and model identities out of public milestone and issue text, comments, and attachments, including copied configuration and logs.
 
 ## Pull requests
 
-Review the diff and commit messages and run the local checks before pushing. Push your branch to your fork, or to `athrael-soju/Narwhal` as a maintainer, and open a pull request in `athrael-soju/Narwhal`.
+Push your branch to your fork, or to `athrael-soju/Narwhal` as a maintainer, and open a pull request in `athrael-soju/Narwhal`.
 
 A task PR targets its [milestone integration branch](#milestone-delivery). A milestone PR or a standalone change targets `main`.
 
-Keep each branch to one coherent change, and open a draft while implementation or evidence gathering continues.
+Keep each branch to one change, and open a draft while work continues.
 
-The PR description covers the problem, the resulting behaviour, and how you checked it. It names the relevant issue and, for a task, its task number. For a bug fix, include reproduction steps. Note any checks that require hardware.
-
-Keep deployment selections in private execution records, and sanitize logs and configuration before attaching them.
+The PR description covers the problem, the resulting behaviour, and how you checked it. It names the relevant issue and, for a task, its task number. For a bug fix, include reproduction steps. Note any checks that require hardware. Sanitize logs and configuration before attaching them.
 
 Use a Conventional Commit prefix in the PR title, such as `fix: preserve queued requests` or `feat: add an engine dialect`. The required PR title check tests the prefix before squash merge. The prefix sets the release impact. Use `docs:` only for documentation changes.
 
@@ -456,9 +418,7 @@ Before merge:
 - For a milestone PR, update the integration branch from `main` and repeat the required checks.
 - For documentation changes, run the strict build in [Documentation preview](#documentation-preview).
 
-A maintainer reviews the PR and any manually requested CI results, then squash-merges it with the PR title. GitHub deletes each branch at squash-merge.
-
-The `main` ruleset requires a PR and the automatic PR title check. It blocks force pushes. Address review comments on the same branch and rerun the relevant checks.
+A maintainer squash-merges the PR with its title. The `main` ruleset requires a PR and the PR title check, and blocks force pushes.
 
 ## PyPI publishing
 
@@ -479,11 +439,9 @@ Check the release PR's versions:
 python3 tools/maintenance/release.py check --release
 ```
 
-The check fails unless the package, citation, manifest and changelog versions agree and the changelog's first section holds the release notes.
+The check fails unless the package, citation, manifest and changelog versions agree.
 
 After the release PR merges, the release workflow builds, signs and checks the images, the chart and the release manifest. Then it publishes the reviewed wheel and source archive to GitHub and PyPI, so a failed image build leaves no published version. It publishes only from a public repository whose `NARWHAL_RELEASES_ENABLED` variable is `true`.
-
-The PyPI project description is `README.md` followed by `CHANGELOG.md`. Each version's page on PyPI shows its own release notes at the top of the changelog.
 
 ## Image and chart publishing
 
@@ -503,7 +461,7 @@ Before the `publish` job creates the GitHub release, the same workflow publishes
   Apart from `pypi`, `sign` is the only job that can request an OIDC token.
 - `attach` uploads the manifest and its bundle to the GitHub release. It skips an asset that is already there. It fails if the release holds a manifest with other bytes, because a fleet pins its SHA-256.
 
-The jobs use no secret. `GITHUB_TOKEN` with `packages: write` pushes to the owner's packages. GHCR makes a new package private. After the first publish, set `narwhal`, `narwhal-host` and `charts/narwhal` to public in the package settings. Connect each to this repository if GHCR has not.
+The jobs use no secret. GHCR makes a new package private. After the first publish, set `narwhal`, `narwhal-host` and `charts/narwhal` to public in the package settings. Connect each to this repository if GHCR has not.
 
 To bump an upstream image, change its pin in `release_manifest.py`, and the narwhal chart's default in `values.yaml`. For the monitoring images, change the pin in `src/narwhal/observability/stack/start/services.py` and `compose.yml`. The unit suite fails while they differ.
 
@@ -522,11 +480,9 @@ The rehearsal does the following:
 5. It checks that cosign accepts each signature with that key and refuses it with another key. It checks that cosign refuses the manifest's bundle for changed bytes.
 6. It pulls the narwhal chart back and runs three checks. Every image default names the manifest's image. The chart renders with no values file, with its CRD first. Each built image's ID is one the manifest accepts.
 
-cosign signs without the signing config or the transparency log. cosign, syft and helm run behind a closed loopback proxy, so nothing reaches a public registry, Fulcio or Rekor. Docker still reads from Docker Hub: the base image and `registry:3` when they are not cached, and the upstream images' manifests. The run needs Docker with buildx. At the end it removes the registry, the keys and the image tags.
+Nothing reaches a public registry, Fulcio or Rekor. Docker still reads from Docker Hub: the base image and `registry:3` when they are not cached, and the upstream images' manifests. The run needs Docker with buildx.
 
 To check the images on another host, run `python3 tools/maintenance/release_dry_run.py --tools local/bin --registry localhost:<port> --keep <directory>`. It pushes to a registry that a forward exposes on a loopback port, and keeps the manifest, its bundle and the public key in `<directory>`. That bundle carries the throwaway key's signature, not the release workflow's, so give `narwhal deploy init`, `plan` and `run` the manifest with `--release-manifest <directory>/narwhal-release-manifest.json --skip-signature-check`.
-
-`tests/maintenance/test_release_workflow.py` checks the workflow file. It checks the release gate on every publishing job, the jobs that hold `id-token: write`, and the action pins. It also checks that the documented certificate identity matches the workflow's path.
 
 ## Documentation publishing
 
@@ -540,4 +496,3 @@ Some pages come from source files. After you change the source, run the command 
 
 The unit suite fails while a page, chart or layout differs from its source.
 
-The docs workflow builds every pull request in strict mode and publishes `main` to GitHub Pages. `make docs-build` produces the same site under `site/`.

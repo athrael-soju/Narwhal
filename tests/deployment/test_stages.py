@@ -1,5 +1,3 @@
-"""Bound real CPU helpers, detached descendants and daemon-side Docker resources."""
-
 import contextlib
 import json
 import os
@@ -295,11 +293,7 @@ else:
 
 
 class CreationClock:
-    """The stage clock, held at zero until the fake daemon holds the stalled container.
-
-    The stage budget then times out a client that stalled after it created its container.
-    The time the fake `docker` takes to start on a loaded machine does not matter.
-    """
+    """The stage clock, held at zero until the fake daemon holds the stalled container."""
 
     def __init__(self, state: Path):
         self.state = state
@@ -416,8 +410,6 @@ class DockerStageTests(unittest.TestCase):
 
 
 class OrphanedWorkerTests(unittest.TestCase):
-    """A controller that dies before it records its stage worker leaves nothing running."""
-
     CONTROLLER = """
 import os, signal, subprocess, sys
 from pathlib import Path
@@ -448,7 +440,6 @@ stages.run([sys.executable, "-c", helper], stage="orphan", log=folder / "orphan.
             worker = int((folder / "worker").read_text())
 
             def stop():
-                # The worker leads its own session. Stop what is left of it by its ID.
                 with contextlib.suppress(ProcessLookupError):
                     os.killpg(worker, signal.SIGKILL)
 
@@ -466,10 +457,6 @@ stages.run([sys.executable, "-c", helper], stage="orphan", log=folder / "orphan.
 
 
 class StageWorkerTests(unittest.TestCase):
-    """A stage worker stops within its budgets, and never waits for a release forever."""
-
-    # The helper records itself and a detached descendant that ignores SIGTERM, then sleeps
-    # for argv[2] seconds. The controller runs it under `stages.run` and prints the result.
     CONTROLLER = """
 import sys
 from pathlib import Path
@@ -504,7 +491,6 @@ print(result.returncode, flush=True)
                 os.kill(pid, signal.SIGKILL)
 
     def start(self, seconds):
-        """Start the controller and return it once the worker, helper and descendant run."""
         environment = {
             **os.environ,
             "NARWHAL_STAGE_CLEANUP_GRACE_SECONDS": "0.5",
@@ -567,7 +553,6 @@ print(result.returncode, flush=True)
         controller = self.start(1.5)
         controller.kill()
         controller.wait(timeout=5)
-        # The interrupted helper keeps running, so status, down or the next runner finds it.
         self.assertTrue(alive(self.pids["helper"]))
         self.assertTrue(self.gone(("helper",), 10), "the helper did not finish")
         self.assertTrue(

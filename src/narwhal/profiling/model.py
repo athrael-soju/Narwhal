@@ -55,7 +55,6 @@ _INT_FIELDS = (
 _REQUIRED_FIELDS = ("iid", "ttft_a", "ttft_b", "ttft_c", "tpot_slope", "tpot_intercept")
 
 
-# Fields a warm prefill fit sets together.
 CACHED_PROFILE_FIELDS = (
     "cached_ttft_a",
     "cached_ttft_b",
@@ -69,7 +68,6 @@ CACHED_PROFILE_FIELDS = (
 )
 
 
-# Fields the prefill-share step sets together.
 PREFILL_SHARE_FIELDS = ("decode_prefill_slowdown", "decode_prefill_max_share")
 
 
@@ -82,10 +80,7 @@ _DECODE_BOUNDS = (
 
 
 def _check(raw: Mapping[str, Any], label: str) -> None:
-    """Raise on the first contract violation in one profile row.
-
-    Absent optional fields in `raw` take their dataclass defaults.
-    """
+    """Raise on the first contract violation in one profile row."""
     where = f"profile {label}"
     iid = raw.get("iid")
     if not isinstance(iid, str) or not iid:
@@ -124,7 +119,6 @@ def _check(raw: Mapping[str, Any], label: str) -> None:
             raise ValueError(f"{where}: {name} must be nonnegative")
     if values["tpot_slope"] < 0:
         raise ValueError(f"{where}: tpot_slope must be nonnegative")
-    # A measured flat decode plane is safe only inside explicit request and KV bounds.
     if values["tpot_slope"] == 0 and not all(
         name in values for name in ("decode_max_requests", "decode_max_kv_tokens")
     ):
@@ -182,11 +176,7 @@ def _check(raw: Mapping[str, Any], label: str) -> None:
 
 @dataclass(frozen=True)
 class Profile:
-    """Per-engine latency fits.
-
-    Prefill time is quadratic in input length. The decode interval is linear in resident KV
-    tokens and active requests.
-    """
+    """Per-engine latency fits."""
 
     iid: str
     ttft_a: float
@@ -213,7 +203,6 @@ class Profile:
     colocated_decode_engines: int | None = None
     colocated_prefill_rps: float | None = None
     colocated_decode_rps: float | None = None
-    # Cache block size and the extra prefill step for a prompt ending past the first block.
     ttft_block_tokens: int | None = None
     ttft_split: float | None = None
     # Warm prefill c + b*S + d*P + a*(2*P*S + S*S) for P cached and S uncached tokens.
@@ -237,16 +226,13 @@ class Profile:
         self.validate()
 
     def validate(self) -> None:
-        """Check the row against the profile contract, naming the first violation."""
         label = self.iid if isinstance(self.iid, str) and self.iid else "<unnamed>"
         _check({f.name: getattr(self, f.name) for f in fields(self)}, label)
 
     def prefill_time(self, input_len: int) -> float:
         """Predict prefill time for an input length.
 
-        A prompt that ends inside a block past the first adds `ttft_split`. A prompt
-        shorter than the measured sweep is priced at the sweep's shortest length, and one
-        longer than the sweep is priced by extending the fit.
+        A prompt shorter than the measured sweep is priced at its shortest length.
         """
         tokens = max(input_len, self.prefill_min_tokens or 0)
         x = float(tokens)
@@ -259,10 +245,7 @@ class Profile:
         return split_step(tokens, self.ttft_split, self.ttft_block_tokens)
 
     def cached_prefill_time(self, prefix_tokens: int, suffix_tokens: int) -> float | None:
-        """Predict prefill time with `prefix_tokens` cached; None outside the warm fit's domain.
-
-        A suffix that ends inside a block past its first adds `ttft_split`.
-        """
+        """Predict prefill time with `prefix_tokens` cached; None outside the warm fit's domain."""
         if prefix_tokens <= 0:
             return self.prefill_time(suffix_tokens)
         if (
@@ -352,10 +335,7 @@ class Profile:
         *,
         correction: float = 1.0,
     ) -> float:
-        """Return one decode engine's request capacity inside its measured domain.
-
-        A batch below the smallest measured batch takes that batch's token interval.
-        """
+        """Return one decode engine's request capacity inside its measured domain."""
         if (
             context_tokens <= 0
             or output_tokens <= 0
@@ -397,12 +377,7 @@ def nominal_profile(
     kv_capacity_tokens: int,
     max_requests: int,
 ) -> Profile:
-    """Return a profile stated from four engine figures.
-
-    Prefill time grows by `prefill_token_s` per prompt token. The decode interval stays
-    `token_interval_s` up to `max_requests` sequences and `kv_capacity_tokens` resident tokens.
-    """
-    # A zero figure prices the engine as free or as having no decode capacity.
+    """Return a profile stated from four engine figures."""
     for name, value in (
         ("prefill_token_s", prefill_token_s),
         ("token_interval_s", token_interval_s),
@@ -430,8 +405,7 @@ def nominal_profile(
 def profile_row(profile: Profile) -> dict[str, Any]:
     """Return the stored row.
 
-    A measured row leaves `nominal` out, and a row without a prefill-share fit leaves its
-    fields out, so earlier releases load it.
+    A measured row leaves `nominal` out, and a row without a prefill-share fit leaves them.
     """
     row = asdict(profile)
     if not profile.nominal:
@@ -467,11 +441,7 @@ def decode_evidence_problems(
     max_fit_mape: float,
     max_cv_mape: float,
 ) -> list[str]:
-    """Return a profile's validation failures, or an empty list when it passes.
-
-    A passing row has a measured domain that spans both axes, and fit and
-    cross-validation errors within the given limits.
-    """
+    """Return a profile's validation failures, or an empty list when it passes."""
     iid = profile.iid
     problems = []
     if profile.decode_min_requests == profile.decode_max_requests:

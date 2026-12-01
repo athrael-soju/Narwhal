@@ -22,7 +22,6 @@ DEFAULT_TRANSFER_TIMEOUT_MS = 60000
 
 def transfer_timeout_ms(config: str) -> int | None:
     """Return the KV transfer timeout in ms that a launch configuration sets."""
-    # The launcher writes its configuration as JSON, which YAML reads unchanged.
     try:
         document = json.loads(config)
     except ValueError:
@@ -38,7 +37,6 @@ def transfer_timeout_ms(config: str) -> int | None:
 
 class TrtllmIdentity(EngineIdentityReader):
     reports_process_start = False
-    # The cache manager, handshake and attention fields have no TensorRT-LLM counterpart.
     contract_fields = frozenset(EngineContract().fields()) - {
         "connector_version",
         "attention_backend",

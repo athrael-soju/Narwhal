@@ -1,5 +1,3 @@
-"""Check the membership routes: list, join and leave."""
-
 import json
 import re
 import tempfile

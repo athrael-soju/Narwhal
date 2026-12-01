@@ -1,15 +1,4 @@
-"""Define the stage graphs of `narwhal deploy run --target local`.
-
-One graph covers engines that the run launches and attests, the other engines that start
-directly. Both end with `verify`, which checks the running fleet with routed requests.
-
-A dev stage that runs the same step as a fleet deployment takes its name and its gate section
-from `deploy_graph`. Dev sets each stage's scope, order and rerun rules itself, because on one
-workstation the engines start together and the router stages run once.
-
-`docs/cli/Dev.md` renders its stage and rerun tables from these graphs through
-`tools/maintenance/stage_graph_doc.py`, and a unit test fails when the two differ.
-"""
+"""Define the stage graphs of `narwhal deploy run --target local`."""
 
 from __future__ import annotations
 
@@ -18,7 +7,6 @@ from dataclasses import replace
 from . import deploy_graph
 from .graph import INPUT, LIVE, Fact, Rerun, Scope, Stage, StageGraph
 
-# The page sections that describe `package` and `verify`, which only the local target runs.
 PACKAGE_SECTION = "Writing the run's files"
 PACKAGE_PAGE = "cli/Dev.md#writing-the-runs-files"
 VERIFY_SECTION = "Verifying the fleet"
@@ -39,8 +27,6 @@ _DEPLOY_FACTS = {fact.name: fact for fact in deploy_graph.FACTS}
 def _stage(
     name: str, scope: str, after: tuple[str, ...] = (), produces: tuple[str, ...] = ()
 ) -> Stage:
-    # A local run reuses no earlier run's evidence and runs one instance at a time. Its
-    # engines share one workstation, and often its GPUs.
     return replace(
         _DEPLOY_STAGES[name],
         scope=scope,
@@ -63,10 +49,7 @@ def _shared(name: str, stages: tuple[Stage, ...], scope: str | None = None) -> F
 
 
 def _package() -> Stage:
-    """Return the fact for the run's fleet file and each engine's launch record.
-
-    The instance writes them.
-    """
+    """Return the fact for the run's fleet file and each engine's launch record."""
     return Stage("package", RUN, PACKAGE_SECTION, PACKAGE_PAGE)
 
 
@@ -75,10 +58,7 @@ def _verify() -> Stage:
 
 
 def _verified(what: str) -> Fact:
-    """Return the fact for the verification `verify` recorded.
-
-    It holds while its router runs and is ready.
-    """
+    """Return the fact for the verification `verify` recorded."""
     return Fact(
         "verification",
         LIVE,
@@ -90,16 +70,12 @@ def _verified(what: str) -> Fact:
 
 
 def _router_restarted(stages: tuple[Stage, ...]) -> Fact:
-    """Return the fact for a router restart.
-
-    It reruns the router's start and the verification of the new router.
-    """
+    """Return the fact for a router restart."""
     fact = _shared("router_identity", stages, scope=RUN)
     return replace(fact, reruns=(*fact.reruns, Rerun("verify")))
 
 
 def _inputs(files: str) -> tuple[Fact, ...]:
-    # Every input reaches the run's fleet file or an engine's launch, so each reruns them all.
     return (
         Fact(
             "instance",
@@ -130,10 +106,7 @@ def _inputs(files: str) -> tuple[Fact, ...]:
 
 
 def _engines_restarted(reruns: tuple[Rerun, ...]) -> Fact:
-    """Return the fact for engine restarts.
-
-    Dev starts every engine of the fleet in one stage, so one fact covers all of them.
-    """
+    """Return the fact for engine restarts."""
     return replace(
         _DEPLOY_FACTS["engine_identity"],
         scope=RUN,
@@ -147,10 +120,8 @@ LAUNCHED_STAGES = (
     _package(),
     _stage("engine-prepare", ENGINE, ("package",), ("launch",)),
     _stage("engine-check", ENGINE, ("engine-prepare",)),
-    # The engines start together: as one shared-GPU group, or each on its own GPU.
     _stage("engine-start", RUN, ("engine-check",), ("engine_identity",)),
     _stage("attest-capture", ENGINE, ("engine-start",), ("binding", "engine_contract")),
-    # The sidecar's start waits for its health route, the part of its verification dev runs.
     _stage("sidecar-start", ENGINE, ("attest-capture",), ("sidecar_identity",)),
     _stage("finalize-fleet", RUN, ("sidecar-start",)),
     _stage("profile", RUN, ("finalize-fleet",)),
@@ -191,7 +162,6 @@ LAUNCHED_FACTS = (
 DIRECT_STAGES = (
     _package(),
     _stage("engine-start", RUN, ("package",), ("engine_identity",)),
-    # Nominal profiles come from requests to the running engines.
     _stage("profile", RUN, ("engine-start",)),
     _stage("router-start", RUN, ("profile",), ("router_identity",)),
     _verify(),
@@ -199,13 +169,10 @@ DIRECT_STAGES = (
 
 DIRECT_FACTS = (
     *_inputs("`instance.json`, `template.json` and `fleet.json`"),
-    # Nominal profiles describe the processes they measured. The router reads them at start.
     _engines_restarted((Rerun("profile"), Rerun("router-start"))),
     _router_restarted(DIRECT_STAGES),
     _verified("one routed completion that returned text"),
 )
 
-# Engines of a vLLM, SGLang or TensorRT-LLM template: launched with checked plans and attested.
 LAUNCHED_GRAPH = StageGraph(SCOPES, (), LAUNCHED_STAGES, LAUNCHED_FACTS)
-# Engines of a llama.cpp template: started directly with nominal profiles.
 DIRECT_GRAPH = StageGraph(SCOPES, (), DIRECT_STAGES, DIRECT_FACTS)

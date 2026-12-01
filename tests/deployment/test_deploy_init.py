@@ -1,10 +1,3 @@
-"""Tests for `narwhal deploy init`.
-
-They cover the release it pins, the derivation from the hosts it inspects, the NarwhalFleet and
-the secrets it writes on SSH hosts, and `plan` on that fleet as written. A Kubernetes fleet needs
-no init.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -32,15 +25,12 @@ from tests.deployment import deploy_hosts, fleet_files, test_deploy, test_releas
 from tests.deployment.kubernetes_cluster import GPU, RDMA
 from tests.deployment.test_release_manifest import document as test_manifest
 
-# The release the tests pin: the deployment tests' own, with a tested engine image for each
-# backend, and the version init takes for the installed Narwhal's.
 VERSION = "1.2.3"
 ENGINE = "ghcr.io/example/engine@sha256:" + "3" * 64
 TREE = "f" * 64
 HOME = "/home/deploy"
 
 
-# The real manifest read, which the init tests replace with the deployment tests' manifest.
 RESOLVE_RELEASE = deploy_init.resolve_release
 
 
@@ -177,8 +167,6 @@ def hca(device: str, *, link: str = "InfiniBand", state: str = "4: ACTIVE", verb
 
 
 class SshDerivationTests(unittest.TestCase):
-    """The SSH target's derivation. Its fleet file follows the fleet spec's ssh section."""
-
     def derive(
         self, observations: dict[str, dict], transport: str | None = None
     ) -> deploy_init.Derivation:
@@ -240,7 +228,6 @@ class SshDerivationTests(unittest.TestCase):
         self.assertEqual(tcp.route_address, "192.0.2.10")
         rdma = self.derive({"deploy@h1": found}, transport="ucx_rdma").machines[0]
         self.assertEqual((rdma.interface, rdma.address), ("fabric0", "10.0.0.1"))
-        # The route's source address wins, and an IPv6 default route takes the IPv6 address.
         sourced = [{"dst": "default", "gateway": "192.0.2.1", "dev": "eth0"}]
         sourced[0]["prefsrc"] = "192.0.2.10"
         found["interfaces"][0]["addr_info"].append({"local": "192.0.2.11", "scope": "global"})
@@ -268,7 +255,6 @@ class SshDerivationTests(unittest.TestCase):
         derived = self.derive(both, transport="ucx_tcp")
         self.assertEqual((derived.transport, derived.context), ("ucx_tcp", 8192))
         self.assertEqual(derived.transport_source, "--transport")
-        # Over ucx_tcp each engine's KV takes the default route's interface.
         self.assertEqual([m.interface for m in derived.machines], ["eth0", "eth0"])
         one = self.derive({"deploy@h1": observation([hca("mlx5_0")])}, transport="ucx_rdma")
         self.assertEqual(one.transport, "ucx_rdma")
@@ -285,12 +271,6 @@ class SshDerivationTests(unittest.TestCase):
 
 
 class InspectHostsTests(unittest.TestCase):
-    """The host steps init runs.
-
-    They are the host image's pull and the home over SSH, then the probe and the checkpoint
-    digest in the image.
-    """
-
     def setUp(self):
         self.calls: list[tuple[str, str, str]] = []
         self.host_id = release().manifest.images[release_manifest.HOST].digest
@@ -340,7 +320,6 @@ class InspectHostsTests(unittest.TestCase):
         self.assertIn("mkdir -p narwhal/runs", pull)
         for _, operation, script in self.calls[1:]:
             with self.subTest(operation=operation):
-                # Each later step runs in the pulled image by ID, with the model read-only.
                 self.assertIn("--pull never --name", script)
                 self.assertIn(self.host_id, script)
                 self.assertIn("-v /models/checkpoint:/models/checkpoint:ro", script)
@@ -369,7 +348,6 @@ def host_observation() -> dict:
 
 class KubernetesInitTests(unittest.TestCase):
     def test_init_writes_no_kubernetes_fleet(self):
-        # The controller derives the nodes, defaults the images and generates the Secrets.
         err = io.StringIO()
         with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as caught:
             cli.main(["deploy", "init", "--target", "kubernetes", "--out", "fleet.yaml"])
@@ -380,10 +358,6 @@ class KubernetesInitTests(unittest.TestCase):
 
 
 def host(fabric: str, public: str, hcas: list[dict] | None = None, model: Any = None) -> dict:
-    """Return what the probe reports for one SSH host.
-
-    The host has two GPUs, its default route's address `public` and its fabric interface's `fabric`.
-    """
     found = observation(hcas)
     found["interfaces"] = [
         {"ifname": "eth0", "addr_info": [{"local": public, "scope": "global"}]},
@@ -394,7 +368,6 @@ def host(fabric: str, public: str, hcas: list[dict] | None = None, model: Any = 
 
 
 def checkpoint(tree: str = TREE, weights: str = "1" * 64) -> dict:
-    """Return the checkpoint manifest a host's tree gives."""
     return {
         "model_tree_sha256": tree,
         "files": [{"path": "model.safetensors", "sha256": weights}],
@@ -402,11 +375,6 @@ def checkpoint(tree: str = TREE, weights: str = "1" * 64) -> dict:
 
 
 class SshInitTests(unittest.TestCase):
-    """Init on SSH hosts against faked inspection, then plan on the fleet as init wrote it.
-
-    Plan runs against the deployment tests' faked hosts.
-    """
-
     deploy = test_deploy.DeployTests.deploy
 
     def setUp(self):
@@ -483,7 +451,6 @@ class SshInitTests(unittest.TestCase):
                     spec["release"],
                     {"version": VERSION, "manifestSha256": deploy_hosts.MANIFEST_SHA256},
                 )
-                # fleet-limits derives the SLO targets.
                 self.assertEqual(spec["slo"], {"routerOverheadS": "0.05"})
                 ssh = spec["ssh"]
                 self.assertEqual(
@@ -493,7 +460,6 @@ class SshInitTests(unittest.TestCase):
                         for n in range(1, count + 1)
                     ],
                 )
-                # One router, on engine 1's host, whatever the count.
                 self.assertEqual(ssh["router"], {"url": "http://192.0.2.10:8000"})
                 for role in ("standby", "loadBalancer", "lease"):
                     self.assertNotIn(role, ssh)
@@ -513,7 +479,6 @@ class SshInitTests(unittest.TestCase):
         ]
         out, document, stdout = self.layout({"deploy@h1": observed}, "--gpus-per-engine", "1")
         self.assertEqual(document["spec"]["engines"]["nodes"], [{"node": "node-1"}] * 4)
-        # The fleet keeps the GPUs of each engine, which discover then gives each one.
         self.assertEqual(document["spec"]["engines"]["gpusPerEngine"], 1)
         self.assertIn("spec.engines.nodes places 4 engines, each with 1 GPU: 4 on node-1", stdout)
         self.assertIn("engine-3 takes 1 of the 4 GPUs of node-1", out.read_text())
@@ -535,7 +500,6 @@ class SshInitTests(unittest.TestCase):
         out.unlink()
         (self.root / "fleet-secrets.yaml").unlink()
         self.observations = observations
-        # The documentation addresses the tests use are not public ones.
         public = PropertyMock(return_value=True)
         with patch.object(deploy_init.ipaddress.IPv4Address, "is_global", public):
             code, _, err = self.init(
@@ -553,7 +517,6 @@ class SshInitTests(unittest.TestCase):
         }
         out, document, stdout = self.layout(observations, "--router-pair", "--interface", "fabric0")
         spec = document["spec"]
-        # discover gives each engine and its sidecar the address of fabric0 on its host.
         self.assertEqual(spec["engines"]["fabricInterface"], "fabric0")
         machines = [
             topology.host_machine(f"node-{n}", found, False)
@@ -618,7 +581,6 @@ class SshInitTests(unittest.TestCase):
                 self.assertEqual(code, 2)
                 self.assertIn(said, err)
                 self.assertFalse(out.exists())
-        # Over ucx_rdma, the interface of the engines' HCA port serves.
         _, document, _ = self.layout(rdma, "--interface", "fabric0")
         self.assertEqual(document["spec"]["ssh"]["router"], {"url": "http://198.51.100.1:8000"})
 
@@ -649,7 +611,6 @@ class SshInitTests(unittest.TestCase):
         fleet = self.root / "first" / deploy_init.FLEET_FILE
         fleet.parent.mkdir()
         options = ("--fleet", str(fleet), "--hosts", "deploy@h1", "--known-hosts", self.known)
-        # Without the model, nothing is written.
         code, _, err = self.first_run(*options)
         self.assertEqual(code, 2)
         self.assertIn("--model: name the checkpoint directory", err)
@@ -662,7 +623,6 @@ class SshInitTests(unittest.TestCase):
         self.assertTrue((fleet.parent / "narwhal-fleet-secrets.yaml").is_file())
         self.assertIn(f"Wrote {fleet}:", out)
         self.assertIn("reached access", out)
-        # With the file there, run deploys it and takes none of init's options.
         code, _, err = self.first_run(*options, "--model", "/models/checkpoint")
         self.assertEqual(code, 2)
         self.assertIn(
@@ -687,8 +647,6 @@ class SshInitTests(unittest.TestCase):
             for n in range(1, 4)
         }
         out, document, _ = self.layout(observations, "--router-pair")
-        # Three engines, one on each host: a router host's loss leaves two, and the loss of
-        # node-3 takes HAProxy and the witness.
         self.assertIn(
             "From --router-pair: the standby router runs on node-2, and HAProxy and the witness "
             "on node-3. The fleet keeps serving through the loss of node-1 or node-2. The loss "
@@ -704,7 +662,6 @@ class SshInitTests(unittest.TestCase):
         self.assertEqual(code, 0, (result, self.stderr.getvalue()))
         planned = {row["stage"] for row in result["data"]["stages"]}
         self.assertLessEqual({"witness-start", "load-balancer"}, planned)
-        # The pair survives the loss of any one host.
         [survival] = [note for note in result["data"]["notes"] if "router pair" in note]
         self.assertIn(
             "keeps serving through the loss of node-1 (primary router) or node-2 (standby "
@@ -724,9 +681,7 @@ class SshInitTests(unittest.TestCase):
         }
         out = self.root / "fleet.yaml"
         cases = (
-            # Without a router pair, a host without GPUs runs nothing.
             ({**gpus, "deploy@h3": small(3)}, (), "node-3 has no GPU and takes no role: with"),
-            # A router pair uses one such host.
             (
                 {**gpus, "deploy@h3": small(3), "deploy@h4": small(4)},
                 ("--router-pair",),
@@ -748,7 +703,6 @@ class SshInitTests(unittest.TestCase):
                 self.assertEqual(code, 2)
                 self.assertIn(said, err)
                 self.assertIn("leave out of --hosts a host the fleet does not use", err)
-                # Nothing is written that plan would then refuse.
                 self.assertFalse(out.exists())
                 self.assertFalse((self.root / "fleet-secrets.yaml").exists())
 
@@ -762,7 +716,6 @@ class SshInitTests(unittest.TestCase):
                 for n in (1, 2)
             },
         }
-        # The host without GPUs comes first, and holds no checkpoint.
         out, document, stdout = self.layout(observations, "--router-pair")
         ssh = document["spec"]["ssh"]
         self.assertEqual(
@@ -773,14 +726,12 @@ class SshInitTests(unittest.TestCase):
                 {"name": "node-3", "destination": "deploy@h2"},
             ],
         )
-        # The primary router runs on engine 1's host, the first with GPUs.
         self.assertEqual(ssh["router"], {"url": "http://192.0.2.10:8000"})
         self.assertEqual(ssh["standby"], {"host": "node-3", "url": "http://192.0.2.11:8000"})
         self.assertEqual(ssh["loadBalancer"], {"host": "node-1", "url": "http://192.0.2.12:8080"})
         self.assertEqual(ssh["lease"], {"witnessHost": "node-1"})
         self.assertIn("node-1 has no GPU, so it runs no engine", stdout)
         self.assertIn("the host has no GPU, so it runs no engine", out.read_text())
-        # Two engines, one on each engine host: no single host's loss leaves the fleet serving.
         self.assertIn(
             "The fleet keeps serving through the loss of no single host. The loss of node-2 or "
             "node-3 leaves fewer than 2 engines. The loss of node-1 stops HAProxy and the witness.",
@@ -798,10 +749,7 @@ class SshInitTests(unittest.TestCase):
         self.assertIn("none of --hosts has a GPU for an engine: node-1 show no GPU device", err)
 
     def signed_manifest(self, status: int) -> Path:
-        """Write this Narwhal's manifest beside its bundle, and put a cosign exiting `status` first.
-
-        Init then reads the manifest for real. Return the manifest file.
-        """
+        """Write the manifest beside its bundle, with a cosign exiting `status` first."""
         manifest = self.root / "release" / release_manifest.FILE_NAME
         manifest.parent.mkdir()
         document = test_manifest(VERSION)
@@ -950,7 +898,6 @@ class SshInitTests(unittest.TestCase):
                     "do not load as it is",
                     out.read_text(),
                 )
-                # plan passes the fleet as written, with the model's own configuration.
                 (self.root / "model").mkdir(exist_ok=True)
                 (self.root / "model" / "config.json").write_text(json.dumps(config))
                 code, result = self.deploy(
@@ -959,7 +906,6 @@ class SshInitTests(unittest.TestCase):
                 self.assertEqual(code, 0, (result, self.stderr.getvalue()))
                 out.unlink()
                 (self.root / "fleet-secrets.yaml").unlink()
-        # A first run writes the same entry.
         config = {**self.config, "torch_dtype": "float32"}
         self.observations = {"deploy@h1": host("10.0.0.1", "192.0.2.10", model=config)}
         fleet = self.root / "first" / deploy_init.FLEET_FILE
@@ -1084,7 +1030,6 @@ class SshInitTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("--hosts", err)
         self.assertIn("--model", err)
-        # init writes no namespace: no Kubernetes fleet comes from init.
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             self.init("--hosts", "deploy@h1", "--out", out, "--namespace", "n")
         code, _, err = self.init(
@@ -1111,8 +1056,6 @@ if __name__ == "__main__":
 
 
 class DeployDefaultsTests(unittest.TestCase):
-    """What plan, run, status, down and tunnel take without --fleet and --run."""
-
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
         cwd = os.getcwd()
@@ -1137,7 +1080,6 @@ class DeployDefaultsTests(unittest.TestCase):
             deploy_cli._default_run(self.args(cluster, "kubernetes")),
             Path(".narwhal/runs/serving"),
         )
-        # A fleet without a usable name takes init's default name.
         unnamed = {"spec": {"ssh": {"monitoring": {"fleetName": "Not A Label"}}}}
         self.assertEqual(
             deploy_cli._default_run(self.args(unnamed)), Path(".narwhal/runs/first-fleet")
@@ -1170,8 +1112,6 @@ class DeployDefaultsTests(unittest.TestCase):
 
 
 class HostConfigTests(unittest.TestCase):
-    """plan reads the model's config.json on engine 1's host for its estimate."""
-
     HOSTS = (
         Host("node-1", "NARWHAL_NODE_1_SSH", None, ("router",)),
         Host("node-2", "NARWHAL_NODE_2_SSH", None, ("engine-1",)),
@@ -1213,8 +1153,6 @@ class HostConfigTests(unittest.TestCase):
 
 
 class TunnelRecordTests(unittest.TestCase):
-    """tunnel takes the hosts from the run's record when the run directory holds one."""
-
     def test_tunnel_reads_the_router_host_from_the_run_record(self):
         root = Path(tempfile.mkdtemp())
         run = root / "run"
@@ -1242,8 +1180,6 @@ class TunnelRecordTests(unittest.TestCase):
                     read.assert_called_once()
                     self.assertEqual(ssh.return_value.tunnel.call_args.args[0], hosts[1])
                 else:
-                    # Without a record, the inventory in --config names the hosts, and this
-                    # one has no router.
                     self.assertEqual(code, 2)
                     read.assert_not_called()
 
@@ -1276,7 +1212,6 @@ class ResumeTests(unittest.TestCase):
         self.parser = parser
 
     def parsed(self, argv: list[str]) -> argparse.Namespace:
-        """Return the options of `argv`, with the fleet file and run directory `run` takes."""
         args = self.parser.parse_args(argv)
         args.fleet = args.fleet or Path(deploy_init.FLEET_FILE)
         args.run = args.run or deploy_cli._default_run(args)
@@ -1290,7 +1225,6 @@ class ResumeTests(unittest.TestCase):
             "--skip-signature-check",
         ]  # fmt: skip
         args = self.parser.parse_args(argv)
-        # The first run has written the fleet, under the name it was given.
         fleet = {"spec": {"ssh": {"monitoring": {"fleetName": "fleet-b"}}}}
         Path(deploy_init.FLEET_FILE).write_text(yaml.safe_dump(fleet))
         args.fleet = Path(deploy_init.FLEET_FILE)
@@ -1303,7 +1237,6 @@ class ResumeTests(unittest.TestCase):
             "narwhal deploy run --release-manifest m.json --skip-signature-check --until "
             "router-start --concurrency 2",
         )
-        # That command takes the fleet file as written, into the same run directory.
         again = self.parsed(command.split()[1:])
         self.assertIsNone(deploy_cli._first_run(again))
         self.assertEqual(again.run.resolve(), args.run.resolve())

@@ -1,12 +1,4 @@
-"""The router settings of a `NarwhalFleet`: three sections of the fleet file.
-
-`spec.controller`, `spec.serving` and `spec.recovery` hold them. `SETTINGS` lists each field
-once: its fleet-file key, its kind and the router's default, which `narwhal.config` applies
-when the field is unset. The schema gives no field a schema default. A fleet that sets none
-writes none into its fleet file, so its inputs stay the same. `fleet-limits` merges the
-sections a fleet sets into the routers' fleet file. A change to them reruns the stages that an
-SLO change reruns.
-"""
+"""The router settings of a `NarwhalFleet`: three sections of the fleet file."""
 
 from __future__ import annotations
 
@@ -18,7 +10,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-# The fleet-file sections, as canonical JSON of the sections the fleet sets.
 ENV = "NARWHAL_FLEET_SETTINGS"
 SECTIONS = ("controller", "serving", "recovery")
 _DECIMAL = r"^(0|[1-9][0-9]{0,6})(\.[0-9]{1,6})?$"
@@ -26,11 +17,7 @@ _DECIMAL = r"^(0|[1-9][0-9]{0,6})(\.[0-9]{1,6})?$"
 
 @dataclass(frozen=True)
 class Setting:
-    """One field of the router settings.
-
-    It holds its path in the fleet file, the kind of its value, the router's default and what
-    it does.
-    """
+    """One field of the router settings."""
 
     path: tuple[str, ...]
     kind: str
@@ -360,11 +347,7 @@ def _option(args: Sequence[str], name: str) -> str | None:
 def drain_seconds(fleet: Mapping[str, Any], args: Sequence[str] = ()) -> float:
     """Return the seconds a stopping router may spend on its requests in flight.
 
-    That is its `--shutdown-drain` when `args` set it, else its graceful timeout:
-    `--graceful-timeout` in `args`, or the fleet file's `serving.graceful_timeout_s`, which
-    defaults as `narwhal.config` does. `fleet` is the routers' fleet file and `args` the
-    narwhal-serve options a fleet adds. A supervisor gives the router this long, and its stop
-    grace on top, before SIGKILL.
+    A supervisor gives the router this long, and its stop grace on top, before SIGKILL.
     """
     from ..config.model import FleetConfig
 
@@ -386,11 +369,7 @@ def drain_seconds(fleet: Mapping[str, Any], args: Sequence[str] = ()) -> float:
 
 
 def lease_safety_margin(args: Sequence[str] = ()) -> float:
-    """Return the seconds a router fences before its lease expires.
-
-    That is its `--lease-safety-margin` when the narwhal-serve options `args` set it, else the
-    router's default.
-    """
+    """Return the seconds a router fences before its lease expires."""
     from ..runtime.lease import DEFAULT_SAFETY_MARGIN_S
 
     value = _option(args, "--lease-safety-margin")
@@ -433,7 +412,6 @@ def problems(env: Mapping[str, str]) -> list[str]:
             FleetConfig.load(path)
         except (TypeError, ValueError) as error:
             text = str(error).removeprefix(f"{path}: ")
-            # Every field the router names, in the fleet file's spelling.
             field = re.compile(rf"\b(?:{'|'.join(SECTIONS)})\.[a-z_.]*[a-z_]")
             return [
                 field.sub(lambda m: "spec." + ".".join(map(camel, m[0].split("."))), p)

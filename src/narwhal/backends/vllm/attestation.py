@@ -53,8 +53,7 @@ def live_inspection(
 ) -> subprocess.CompletedProcess:
     """Run an inspection in the live engine, or read the output of the one its pod ran.
 
-    A container runs the inspection through `docker exec`. A native engine runs it with the
-    launch's Python and engine environment. Neither run enables the cache capture hook.
+    Neither run enables the cache capture hook.
     """
     plan_hash = digest(run / "launch.json")
     if isinstance(identity, PodEngine):
@@ -139,7 +138,6 @@ def capture_nixl(run: Path, out: Path) -> Path:
     return destination
 
 
-# The transfer protocol of each connector class that the pinned connector factory resolves.
 # In the pinned API, NixlConnector is an alias of NixlPullConnector. The factory reports a
 # class by its own name, so a class named NixlConnector is another implementation.
 TRANSFER_MODES = {"NixlPullConnector": "pull", "NixlPushConnector": "push"}
@@ -166,8 +164,7 @@ def resolved_connectors(log: str, plan_hash: str) -> set[str]:
 def pod_check_connectors(run: Path, checked: dict, plan_hash: str) -> tuple[set[str], dict]:
     """Return the connector classes that the pod's runtime check resolved, with their record hashes.
 
-    The records are those of this plan that `narwhal-engine check` kept for the pod. The second
-    value maps each record to its SHA-256.
+    The second value maps each record to its SHA-256.
     """
     resolved = set()
     sources = {}
@@ -228,16 +225,12 @@ def capture_transfer_mode(run: Path, out: Path) -> Path:
 
 # The connector factory logs each connector it creates, once per worker and scheduler:
 #   [factory.py:62] Creating v1 connector with name: NixlPullConnector and engine_id: <id>
-# Other connector lines, such as "NixlConnector setting KV cache layout to ...", name the
-# configured alias, not the resolved class.
+# Other connector lines name the configured alias, not the resolved class.
 CREATED_CONNECTOR = re.compile(r"\bCreating v1 connector with name: (\w+) and engine_id: ")
 
 
 def check_startup_connector(attempt: Path) -> None:
-    """Require that the serving process created the connector class that the attempt names.
-
-    The class comes from the `transfer-mode.json` of `attempt`.
-    """
+    """Require that the serving process created the connector class that the attempt names."""
     startup_log = attempt / STARTUP_LOG
     expected = read_json(attempt / "transfer-mode.json")["resolved_connector"].rsplit(".", 1)[-1]
     created = set(CREATED_CONNECTOR.findall(startup_log.read_text(errors="replace")))
@@ -254,20 +247,14 @@ def check_startup_connector(attempt: Path) -> None:
 
 
 def transfer_binding(checked: dict, identity: LiveEngine) -> dict:
-    """Bind the transfer mode to the image the runtime check ran, or to the native process.
-
-    The mode comes from that check.
-    """
+    """Bind the transfer mode to the image the runtime check ran, or to the native process."""
     if isinstance(identity, dict):
         return {"process": identity}
     return {"image_id": engine_image(checked, identity)}
 
 
 def capture_http_identity(run: Path, out: Path) -> None:
-    """Write the live engine's /version and /metrics into `out`.
-
-    They are checked against the checked runtime and the recorded process start.
-    """
+    """Write the live engine's /version and /metrics into `out`."""
     plan, checked, _ = checked_plan(run)
     identity = live_identity(run, plan, checked)
     with httpx.Client(timeout=10, headers=launch_headers(run, plan)) as client:
@@ -441,5 +428,4 @@ def attestation_evidence(context: AttestationContext) -> AttestationEvidence:
     return AttestationEvidence(version, contract, sources, launch, process_start)
 
 
-# Flags whose values change per launch.
 LAUNCH_VARYING_FLAGS = frozenset(("--host", "--port", "--served-model-name", "--kv-events-config"))

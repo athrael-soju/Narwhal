@@ -1,5 +1,3 @@
-"""The narwhal-check command."""
-
 from __future__ import annotations
 
 import argparse
@@ -22,12 +20,10 @@ from .preflight import run
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Run the fleet-check CLI."""
     return results.invoke("narwhal-check", argv, _main, operation="check")
 
 
 def _main(argv: list[str]) -> int:
-    """Parse a fleet-check operation."""
     ap = argparse.ArgumentParser(
         description="Check running engines and their measured profiles before starting the "
         "router. By default, probe the full eligible directed KV mesh. Retain the mesh with "
@@ -173,7 +169,6 @@ def _main(argv: list[str]) -> int:
         ap.error("--metrics-url applies only to preflight and calibration")
     if args.evidence_out is not None:
         results.add_artifact("directed_kv_evidence", args.evidence_out)
-    # Evidence verification sends no requests to engines, so it serves no metrics.
     metrics_url = tool_metrics_url(ap, args.metrics_url) if args.verify_evidence is None else None
     from ...cli_errors import failure
 
@@ -242,8 +237,6 @@ def _main(argv: list[str]) -> int:
             raise
         return failure("narwhal-check", f"check fleet {args.fleet}", exc, 2)
     except (OSError, RuntimeError, httpx.HTTPError) as exc:
-        # A refused read, such as a router's state through a load balancer, ends the check
-        # with its reason, as the JSON result does.
         if results.json_mode():
             raise
         return failure("narwhal-check", f"check fleet {args.fleet}", exc, 1)

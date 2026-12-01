@@ -1,9 +1,4 @@
-"""A `NarwhalFleet` for tests, and the fleets the CRD's CEL rules refuse.
-
-`REFUSED` maps each case to a change of the fleet, the field the API server names and the
-check that refuses it. Unit tests cannot run CEL, so `refusals` applies each case to a real
-API server and names every case it does not refuse for that reason.
-"""
+"""A `NarwhalFleet` for tests, and the fleets the CRD's CEL rules refuse."""
 
 from __future__ import annotations
 
@@ -29,7 +24,6 @@ HAPROXY_IMAGE = "registry.example/haproxy@sha256:" + "c" * 64
 
 
 def fleet() -> dict:
-    """Return a fleet of two engines on two nodes, as the API server stores it."""
     return {
         "apiVersion": fleet_resource.API_VERSION,
         "kind": fleet_resource.KIND,
@@ -50,7 +44,6 @@ def fleet() -> dict:
                 "nodes": [{"node": node, "fabricInterface": "fabric0"} for node in NODES.values()],
                 "launch": [
                     {"name": "NARWHAL_ENGINE_BACKEND", "value": "vllm"},
-                    # Engines on several nodes name their KV transport.
                     {"name": "NARWHAL_TRANSFER_TRANSPORT", "value": "ucx_tcp"},
                 ],
             },
@@ -85,7 +78,6 @@ def fleet() -> dict:
     }
 
 
-# The model volume sources `fleet()` does not use.
 VOLUMES = (
     {"hostPath": {"path": "/srv/models/checkpoint", "type": "Directory"}},
     {"nfs": {"server": "nfs.example.com", "path": "/exports/models", "readOnly": True}},
@@ -100,7 +92,6 @@ VOLUMES = (
 
 
 def full_fleet() -> dict:
-    """`fleet()` with every optional field set."""
     document = fleet()
     spec = document["spec"]
     engines = spec["engines"]
@@ -130,7 +121,6 @@ def full_fleet() -> dict:
     return document
 
 
-# The model stage's sources: a Hub repository at a commit, and an S3-compatible bucket.
 FETCHES = (
     {
         "source": "hf://example/tiny",
@@ -147,10 +137,7 @@ FETCHES = (
 
 
 def ssh_section(*, full: bool = False) -> dict:
-    """Return the `spec.ssh` of a router pair on two hosts.
-
-    With `full`, it sets every optional field.
-    """
+    """Return the `spec.ssh` of a router pair on two hosts."""
     section: dict = {
         "knownHosts": "config/ssh.known_hosts",
         "secretsFile": "config/fleet-secrets.yaml",
@@ -191,7 +178,6 @@ def ssh_section(*, full: bool = False) -> dict:
 
 
 def changed(change: Callable[[dict], object]) -> dict:
-    """`fleet()` after `change` edits it in place."""
     document = copy.deepcopy(fleet())
     change(document)
     return document
@@ -215,10 +201,7 @@ def _volume(document: dict) -> dict:
 
 @dataclass(frozen=True)
 class Refusal:
-    """A change the API server refuses at `field`.
-
-    `check` is a CEL rule's `message`, or the `pattern` or `enum` of the field's schema.
-    """
+    """A change the API server refuses at `field`."""
 
     change: Callable[[dict], object]
     field: str
@@ -403,16 +386,11 @@ REFUSED: dict[str, Refusal] = {
     ),
 }
 
-# How the API server words each check that is not a CEL rule.
 _WORDING = {"pattern": "should match", "enum": "Unsupported value"}
 
 
 def refusals(kubectl: Sequence[str], namespace: str = NAMESPACE) -> list[str]:
-    """Apply each refused fleet to a live API server as a server-side dry run.
-
-    Name each case the server accepts or refuses for another reason. `kubectl` is the command and
-    its connection options, such as ["kubectl", "--kubeconfig", path]. `namespace` must exist.
-    """
+    """Apply each refused fleet to a live API server as a server-side dry run."""
     failed = []
     for case, refusal in REFUSED.items():
         document = changed(refusal.change)

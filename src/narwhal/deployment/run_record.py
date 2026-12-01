@@ -28,7 +28,6 @@ from .launch_engine.runtime import keyed_digest as keyed_digest
 
 RECORD = "run.json"
 LOCK = "run.lock"
-# The key of the record's digests of inputs and outputs, which can cover credentials.
 SALT = "run.salt"
 TARGETS = ("dev", "ssh", "kubernetes")
 
@@ -38,13 +37,11 @@ FAILED = "failed"
 CANCELLED = "cancelled"
 TIMEOUT = "timeout"
 INVALIDATED = "invalidated"
-# The runner that held the attempt ended during it. The next runner may resume the attempt.
 INTERRUPTED = "interrupted"
 STATUSES = (RUNNING, PASSED, FAILED, CANCELLED, TIMEOUT, INVALIDATED, INTERRUPTED)
 
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 _KEYED = re.compile(re.escape(KEYED) + r"[0-9a-f]{64}")
-# A salt that a crash left before its link.
 SALT_TEMPORARY = re.compile(r"\." + re.escape(SALT) + r"-[0-9a-f]{32}")
 _HEX = re.compile(r"[0-9a-f]{64}")
 _RUN_ID = re.compile(r"[0-9a-f]{32}")
@@ -82,11 +79,7 @@ def keyed(secret: bytes, digest: str) -> str:
 
 
 def key_digests(record: dict[str, Any], secret: bytes, inputs: Container[str]) -> None:
-    """Key, in place, the digests of inputs and outputs that an earlier runner kept unkeyed.
-
-    `inputs` names the input facts. Keying an unkeyed digest gives the key that a fresh
-    computation of the same digest gives, so the change reruns no stage.
-    """
+    """Key, in place, the digests of inputs and outputs that an earlier runner kept unkeyed."""
     for value in record.get("inputs", {}).values():
         if _digest(value["digest"]):
             value["digest"] = keyed(secret, value["digest"])
@@ -109,10 +102,7 @@ def key_digests(record: dict[str, Any], secret: bytes, inputs: Container[str]) -
 
 
 def key(stage: str, instance: str) -> str:
-    """Return the record key of one stage instance.
-
-    A single-scope stage has the empty instance.
-    """
+    """Return the record key of one stage instance."""
     return f"{stage}[{instance}]" if instance else stage
 
 
@@ -178,8 +168,7 @@ def _holder(directory: Path) -> Mapping[str, Any] | None:
 def read(directory: Path) -> dict[str, Any]:
     """Read and validate the run record. The result carries no schema fields.
 
-    The function refuses a record of an earlier version, because its stages are not this build's.
-    The refusal says to start a new run directory, which starts again from host access.
+    The function refuses a record of an earlier version and says to start a new run directory.
     """
     path = directory / RECORD
     try:
@@ -206,11 +195,7 @@ def read(directory: Path) -> dict[str, Any]:
 
 
 def write(directory: Path, body: dict[str, Any]) -> None:
-    """Replace the run record atomically at mode 0600, as the current version.
-
-    First the function keys in place the digests of a body read from a version 2 record, under
-    the run directory's salt. It makes that salt when the directory has none yet.
-    """
+    """Replace the run record atomically at mode 0600, as the current version."""
     if not _keyed_body(body):
         key_digests(body, salt(directory), set(body.get("inputs", {})))
     validate(body, directory / RECORD)
@@ -282,10 +267,7 @@ _OWNER = ("pid", "boot_id", "start_ticks", "hostname", "user", "argv")
 
 
 def validate(body: Mapping[str, Any], path: Path) -> None:
-    """Refuse a run record whose fields differ from the `narwhal.deployment-run` contract.
-
-    The contract keeps every digest of an input and of an output keyed.
-    """
+    """Refuse a run record whose fields differ from the `narwhal.deployment-run` contract."""
     keyed_digests = True
 
     def check(condition: bool, message: str) -> None:
@@ -465,11 +447,7 @@ def _validate_stage(
 
 
 def _reused(value: Any) -> bool:
-    """Return whether `value` names the earlier run a stage's evidence came from.
-
-    It also names the digests that matched it: keyed for an input or a host fingerprint, and
-    `sha256:` for a product.
-    """
+    """Return whether `value` names the earlier run a stage's evidence came from."""
     return (
         isinstance(value, dict)
         and set(value) == {"run_id", "run", "attempt", "measured_at", "digests"}

@@ -1,5 +1,3 @@
-"""Evaluate the engines table State query with promtool against scraped series."""
-
 import json
 import os
 import re
@@ -46,7 +44,6 @@ def _docker_image() -> bool:
 
 
 def _local_promtool() -> str | None:
-    """Return the promtool on PATH when it has the pinned image's major version."""
     local = shutil.which("promtool")
     if local is None:
         return None
@@ -60,19 +57,16 @@ def _local_promtool() -> str | None:
     return local if found and found[1] == MAJOR else None
 
 
-# Where promtool runs, as the first case found it.
 FOUND: dict[str, str | None] = {}
 
 
 def _source() -> str | None:
-    """Return "docker" when the pinned image is present, else a matching promtool on PATH."""
     if "promtool" not in FOUND:
         FOUND["promtool"] = "docker" if _docker_image() else _local_promtool()
     return FOUND["promtool"]
 
 
 def promtool(folder: Path) -> list[str] | None:
-    """Return the promtool command for files in `folder`, or None when none is available."""
     # The pinned image runs promtool when it is already present. The test never pulls it. The
     # container runs as this user so it can read the private test folder.
     source = _source()
@@ -107,13 +101,11 @@ def state_query() -> str:
 
 
 def series(name: str, labels: dict[str, str], samples: Samples) -> tuple[str, Samples]:
-    """One series with `samples` at their seconds and no sample elsewhere."""
     text = ",".join(f'{key}="{value}"' for key, value in labels.items())
     return f"{name}{{{text}}}", samples
 
 
 def scrapes(phase: float, until: float = LENGTH) -> list[float]:
-    """Scrape times of a target scraped every 5 seconds from `phase`."""
     end = min(until, LENGTH)
     return [round(phase + 5 * k, 1) for k in range(LENGTH // 5) if phase + 5 * k < end]
 
@@ -123,12 +115,10 @@ def constant(times, value: str) -> Samples:
 
 
 def flags(times: list[float], on: set[int]) -> Samples:
-    """1 at the `times` in `on` and 0 at the others."""
     return {t: "1" if t in on else "0" for t in times}
 
 
 def counter(times: list[float], steps: dict[float, int]) -> Samples:
-    """Return a counter scraped at `times` that has risen by `steps[t]` at each request time t."""
     out, total = {}, 0
     events = sorted(steps.items())
     for t in times:
@@ -141,11 +131,6 @@ def counter(times: list[float], steps: dict[float, int]) -> Samples:
 def engine(
     running: set[int], start: int = 0, waiting: set[int] = frozenset()
 ) -> list[tuple[str, Samples]]:
-    """Return an engine scraped every 5 s from `start`.
-
-    It runs requests at the seconds in `running` and holds waiting requests at the seconds in
-    `waiting`.
-    """
     times = scrapes(start)
     tokens = dict.fromkeys(sorted(running), 8)
     labels = {**ENGINE, "model_name": "m"}
@@ -158,11 +143,6 @@ def engine(
 
 
 def sglang_engine(running: set[int], finished: dict[float, int]) -> list[tuple[str, Samples]]:
-    """Return an SGLang engine scraped every 5 s.
-
-    It reports running requests at the seconds in `running` and counts a request's tokens when it
-    finishes, at the times in `finished`.
-    """
     times = scrapes(0)
     labels = {**ENGINE, "model_name": "m"}
     return [
@@ -184,11 +164,8 @@ def router(
     restart: float | None = None,
     delay: float = 0.0,
 ) -> list[tuple[str, Samples]]:
-    """Return a router scraped every 5 s from second 3, offset from the engine's scrapes.
-
-    A router that restarts at `restart`, between two scrapes, counts from zero again. Each sample
-    lands `delay` seconds after its scrape starts, as from a slow scrape.
-    """
+    # A router that restarts at `restart` counts from zero again; each sample lands `delay` seconds
+    # after its scrape.
     up = up if up is not None else scrapes(3)
     target = {**ROUTER, "instance": instance}
     labels = {**target, "iid": "p0"}
@@ -215,15 +192,11 @@ def router(
     ]
 
 
-# A router that fails every scrape.
 ROUTER_DOWN = router({}, up=[], down=scrapes(3))
 
 
 def tool(gone: float) -> list[tuple[str, Samples]]:
-    """Return a tool scraped every 5 s from second 2.
-
-    It reports calibrating the engine until it exits, just before its scrape at `gone`.
-    """
+    # It reports calibrating the engine until it exits, just before its scrape at `gone`.
     up = scrapes(2, gone)
     return [
         series("up", TOOL, {**constant(up, "1"), **constant(scrapes(gone), "0")}),
@@ -236,18 +209,15 @@ def tool(gone: float) -> list[tuple[str, Samples]]:
 
 
 def seconds(*spans: tuple[float, float]) -> set[int]:
-    """Whole seconds inside any of the `[start, end)` request spans."""
     return {t for start, end in spans for t in range(LENGTH) if start <= t < end}
 
 
 class EngineStateQueryTests(unittest.TestCase):
-    # Set when Docker fails to run promtool in time, so the remaining cases skip at once.
     docker_stalled = False
 
     def check(
         self, inputs: list[tuple[str, Samples]], expected: dict[float, int], step: float = 1.0
     ) -> None:
-        """Evaluate the State query at each expected time, with `step`-second input samples."""
         if EngineStateQueryTests.docker_stalled:
             self.skipTest(STALLED)
         interval = f"{round(step * 1000)}ms"
@@ -298,11 +268,8 @@ class EngineStateQueryTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_short_routed_requests_read_serving(self):
-        # Each request runs 2 s and ends before the next router scrape.
         cases = {
-            # Each request covers an engine scrape.
             "between router scrapes": (range(9, 120, 20), None),
-            # Every engine scrape sees a request.
             "seen only at engine scrapes": (range(4, 120, 5), None),
             # The router restarts at 60 s between two scrapes it answers, so its counter falls
             # from 6 to 1 with no failed scrape.
@@ -327,7 +294,6 @@ class EngineStateQueryTests(unittest.TestCase):
                 self.check(inputs, expected, step=0.1)
 
     def test_a_steady_routed_stream_reads_serving(self):
-        # Requests shorter than a scrape interval, back to back, never resident at a router scrape.
         starts = range(0, 120, 4)
         inputs = engine(seconds((0, 120))) + router(dict.fromkeys(starts, 1))
         self.check(inputs, dict.fromkeys(range(22, 120, 4), SERVING))
@@ -337,7 +303,6 @@ class EngineStateQueryTests(unittest.TestCase):
         self.check(inputs, dict.fromkeys(range(22, 120, 7), SERVING))
 
     def test_requests_from_either_of_two_routers_read_serving(self):
-        # The second router routes requests until 40 s. Direct requests follow from 60 s.
         starts = range(4, 40, 5)
         running = seconds(*((s, s + 2) for s in starts), (60, 110))
         inputs = [
@@ -346,17 +311,14 @@ class EngineStateQueryTests(unittest.TestCase):
             *router(dict.fromkeys(starts, 1), instance="r2:8000"),
         ]
         expected = dict.fromkeys(range(16, 74, 3), SERVING)
-        # The second router's last count leaves its 37-second window.
         expected.update(dict.fromkeys(range(76, 115, 3), PROBING))
         expected.update(dict.fromkeys(range(115, 130, 3), SERVING))
         self.check(inputs, expected)
 
     def test_direct_requests_read_probing_while_the_router_is_down(self):
-        # Bursty direct traffic, as calibration sends: work, a short gap, then work again.
         running = seconds((0, 12), (15, 30), (33, 61))
         inputs = engine(running) + ROUTER_DOWN
         expected = dict.fromkeys(range(23, 65, 3), PROBING)
-        # The engine's second scrape after the last request clears the state.
         expected.update(dict.fromkeys(range(65, 120, 4), SERVING))
         self.check(inputs, expected)
 
@@ -382,17 +344,10 @@ class EngineStateQueryTests(unittest.TestCase):
         # scrape. In the two-request cases, each request runs between two engine scrapes, and the
         # scrape at 60 s or 65 s counts the second request's tokens.
         cases = {
-            # The request runs from 41 s to 45 s, between the engine's scrapes at 40 s and 45 s.
             ((41, 45),): {},
-            # The engine's scrape at 45 s sees the request running and its scrape at 50 s counts
-            # the request's last tokens.
             ((41, 49),): {53: PROBING, 54: PROBING},
-            # The scrape at 40 s counts the first request's tokens.
             ((36, 39), (56, 59)): {60: PROBING, 61: PROBING},
-            # The scrape at 40 s sees the first request running.
             ((40, 41), (61, 64)): {65: PROBING, 66: PROBING},
-            # The scrape at 35 s counts the first request's tokens, before the 15 seconds that end
-            # 8 seconds before 60 s.
             ((31, 34), (56, 59)): {},
         }
         for spans, probing in cases.items():
@@ -401,7 +356,6 @@ class EngineStateQueryTests(unittest.TestCase):
                 self.check(inputs, dict.fromkeys(range(23, 80), SERVING) | probing)
 
     def test_probing_starts_8_seconds_after_the_first_engine_scrape_that_sees_the_work(self):
-        # The engine's scrape at 45 s is the first to see the work that starts at 41 s.
         inputs = engine(seconds((41, 130))) + ROUTER_DOWN
         expected = dict.fromkeys(range(23, 53), SERVING)
         expected.update(dict.fromkeys(range(53, 130), PROBING))
@@ -413,7 +367,6 @@ class EngineStateQueryTests(unittest.TestCase):
         finished = dict.fromkeys(range(16, 73, 4), 8)
         inputs = sglang_engine(seconds((0, 73)), finished) + ROUTER_DOWN
         expected = dict.fromkeys(range(23, 80, 3), PROBING)
-        # The engine's second scrape after the last transfer clears the state.
         expected.update(dict.fromkeys(range(80, 120, 4), SERVING))
         self.check(inputs, expected)
 
@@ -426,12 +379,10 @@ class EngineStateQueryTests(unittest.TestCase):
     def test_a_tool_names_its_operation_and_its_engines_return_to_serving(self):
         inputs = engine(seconds((0, 61))) + ROUTER_DOWN + tool(62)
         expected = dict.fromkeys(range(26, 60, 4), CALIBRATING)
-        # The tool's next scrape after it exits clears the state.
         expected.update(dict.fromkeys(range(62, 120, 4), SERVING))
         self.check(inputs, expected)
 
     def test_direct_work_after_a_tool_exits_reads_probing_37_seconds_after_its_last_report(self):
-        # The tool last reports the engine at its scrape at 57 s, and direct work continues.
         inputs = engine(seconds((0, 130))) + ROUTER_DOWN + tool(62)
         expected = dict.fromkeys(range(5, 62), CALIBRATING)
         expected.update(dict.fromkeys(range(62, 94), SERVING))
@@ -439,12 +390,10 @@ class EngineStateQueryTests(unittest.TestCase):
         self.check(inputs, expected)
 
     def test_a_router_that_just_started_hides_probing(self):
-        # A request the router sent before its first scrape leaves its counter flat.
         inputs = engine(seconds((20, 23))) + router({20: 1}, up=scrapes(23), down=scrapes(3, 23))
         self.check(inputs, dict.fromkeys(range(24, 70, 3), SERVING))
 
     def test_a_router_change_hides_probing_until_37_seconds_after_the_scrape_before_it(self):
-        # The router answers its scrapes from 43 s to 78 s while direct work keeps the engine busy.
         up = [t for t in scrapes(3) if 43 <= t <= 78]
         down = [t for t in scrapes(3) if t not in up]
         inputs = engine(seconds((0, 130))) + router({}, up=up, down=down)
@@ -456,8 +405,6 @@ class EngineStateQueryTests(unittest.TestCase):
         self.check(inputs, expected)
 
     def test_a_sent_request_hides_probing_until_32_seconds_after_the_router_counts_it(self):
-        # The router sends a request at 50 s and counts it at its scrape at 53 s, while direct
-        # work keeps the engine busy.
         inputs = engine(seconds((0, 130))) + router({50: 1})
         expected = dict.fromkeys(range(23, 53), PROBING)
         expected.update(dict.fromkeys(range(53, 85), SERVING))
@@ -465,7 +412,6 @@ class EngineStateQueryTests(unittest.TestCase):
         self.check(inputs, expected)
 
     def test_held_work_hides_probing_until_37_seconds_after_the_router_scrape_that_sees_it(self):
-        # The router's scrape at 53 s sees the request it sent at 50 s still held on the engine.
         inputs = engine(seconds((0, 130))) + router({50: 1}, resident={53})
         expected = dict.fromkeys(range(23, 53), PROBING)
         expected.update(dict.fromkeys(range(53, 90), SERVING))
@@ -480,8 +426,6 @@ class EngineStateQueryTests(unittest.TestCase):
 
 
 class PromtoolAvailabilityTests(unittest.TestCase):
-    """A hung Docker daemon costs the State cases one timeout, not one per case."""
-
     CASES = ("test_a_steady_routed_stream_reads_serving", "test_probing_outranks_backlogged")
 
     def setUp(self):
@@ -494,10 +438,6 @@ class PromtoolAvailabilityTests(unittest.TestCase):
             self.addCleanup(patch.stop)
 
     def run_cases(self, run) -> tuple[unittest.TestResult, list[list[str]]]:
-        """Run two State cases with `run` in place of `subprocess.run`.
-
-        Return the result and the commands they ran.
-        """
         result = unittest.TestResult()
         with mock.patch.object(subprocess, "run", side_effect=run) as patched:
             for name in self.CASES:

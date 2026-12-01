@@ -33,13 +33,11 @@ MAPPING_BEGIN = (
     "Edit the mapping, then run the tool. -->"
 )
 MAPPING_END = "<!-- End of the generated mapping table. -->"
-# The router fleet-file sections that fleet-control overlays set. They are files, not variables.
 OVERLAYS = (
     "Fleet-control overlays of the router fleet file's `controller`, `serving` and "
     "`recovery` sections",
     "`spec.controller`, `spec.serving` and `spec.recovery`, with the same keys in camelCase",
 )
-# An object whose properties are the stage names is written once, as `<stage>`.
 STAGE_KEY = "<stage>"
 
 
@@ -93,7 +91,6 @@ def _limits(node: Mapping[str, Any]) -> list[str]:
 def _properties(node: Mapping[str, Any]) -> Mapping[str, Any]:
     properties = node.get("properties") or {}
     if set(properties) == set(fleet_resource.TIMEOUT_STAGES):
-        # Every stage has the same field. One row stands for them all.
         return {STAGE_KEY: properties[fleet_resource.TIMEOUT_STAGES[0]]}
     return properties
 
@@ -159,10 +156,7 @@ def _rules(node: Mapping[str, Any]) -> str:
 
 
 def tables() -> str:
-    """Return the generated part of the page: the resource's rules, then its fields.
-
-    The fields are the spec's and then the status's.
-    """
+    """Return the generated part of the page: the resource's rules, then its fields."""
     schema = fleet_resource.SCHEMA
     spec = schema["properties"]["spec"]
     status = schema["properties"]["status"]
@@ -191,7 +185,6 @@ def tables() -> str:
     )
 
 
-# A field the mapping names: of the fleet, or of the secrets file.
 _FIELD = re.compile(
     r"(?<![\w.-])((?:spec|metadata)\.[A-Za-z0-9.\[\]<>=-]*[A-Za-z0-9\]>]"
     r"|(?:routerToken|engineKey|modelToken|sshPasswords)(?:\.<host>)?"

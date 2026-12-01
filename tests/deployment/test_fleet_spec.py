@@ -1,9 +1,3 @@
-"""Tests for the fleet file both targets read.
-
-They cover its SSH section, its secrets file, the refusal of an `.env`, the converter from one,
-and the router settings it carries.
-"""
-
 from __future__ import annotations
 
 import contextlib
@@ -100,7 +94,6 @@ class Mapping(unittest.TestCase):
         self.assertEqual(fleet_spec.terms("NARWHAL_KUBECTL is unset"), "NARWHAL_KUBECTL is unset")
 
     def test_a_named_launch_entry_is_not_named_twice(self):
-        # A placeholder refusal already names the entry, as fleet_resource.fleet_terms keeps it.
         named = "spec.engines.launch entry NARWHAL_TRANSFER_DEVICES still holds CHANGE-ME"
         self.assertEqual(fleet_spec.terms(named), named)
         self.assertEqual(
@@ -116,11 +109,6 @@ class Mapping(unittest.TestCase):
 
 
 class Conversion(unittest.TestCase):
-    """A converted `.env` gives the stages the variables it gave.
-
-    A migrated fleet reruns no stage.
-    """
-
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
         self.env = environment(self.root)
@@ -133,7 +121,6 @@ class Conversion(unittest.TestCase):
         given = fleet_spec.ssh_env(converted.fleet, converted.secrets)
         names = json.loads(given.pop("NARWHAL_SSH_HOST_NAMES"))
         self.assertEqual(given, self.env)
-        # The fleet file names each host, and the stages name it so.
         self.assertEqual(sorted(names.values()), ["node-1", "node-2"])
         before, after = deploy.inputs(self.env), deploy.inputs(given)
         self.assertEqual(
@@ -191,7 +178,6 @@ class Conversion(unittest.TestCase):
         self.assertNotIn("hub-token-value", env_fleets.dump(converted.fleet))
         self.assertNotIn("hub-token-value", " ".join(converted.notes))
         given = fleet_spec.ssh_env(converted.fleet, converted.secrets)
-        # The token reaches the stage outside every NARWHAL_ variable, so no digest holds it.
         self.assertEqual(given["NARWHAL_MODEL_SOURCE_TOKEN_ENV"], fleet_spec.MODEL_TOKEN_VARIABLE)
         self.assertEqual(given[fleet_spec.MODEL_TOKEN_VARIABLE], "hub-token-value")
         before, after = deploy.inputs(self.env), deploy.inputs(given)
@@ -234,9 +220,7 @@ class Conversion(unittest.TestCase):
         self.assertEqual(converted.fleet["spec"]["engines"], fleet["spec"]["engines"])
 
 
-# An engine API key of the strength the inputs ask for.
 ENGINE_KEY = "0123456789abcdef" * 4
-# A secret no message may hold, in a secrets file that is wrong in each of these ways.
 HIDDEN = "Hunter2-s3cret"
 MALFORMED = {
     "an alias": f"sshPasswords:\n  node-1: *{HIDDEN}!\n",
@@ -268,7 +252,6 @@ class Files(unittest.TestCase):
         return path
 
     def test_the_stages_name_each_host_as_the_fleet_file_does(self):
-        # Two engines on each host: a host's name is not its first engine's number.
         document = copy.deepcopy(self.document)
         ssh = document["spec"]["ssh"]
         first, second = ssh["hosts"][0], ssh["hosts"][1]
@@ -316,7 +299,6 @@ class Files(unittest.TestCase):
         assert loaded.release is not None
         self.assertEqual(loaded.release.version, "1.2.3")
         self.assertEqual(loaded.env["NARWHAL_HAPROXY_IMAGE"], release_manifest.HAPROXY_IMAGE)
-        # Without the file, the pinned version is read from its release.
         fetched: list[str] = []
 
         def fetch(version: str) -> bytes:
@@ -325,11 +307,9 @@ class Files(unittest.TestCase):
 
         fleet_spec.load(self.write(document), target="ssh", manifest=True, fetcher=fetch)
         self.assertEqual(fetched, ["1.2.3"])
-        # The subcommands other than plan and run read no manifest.
         loaded = fleet_spec.load(self.write(document), target="ssh", fetcher=fetch)
         self.assertEqual(fetched, ["1.2.3"])
         self.assertIsNone(loaded.release)
-        # SSH hosts run the release's HAProxy: a fleet's own pin bypasses the manifest.
         document["spec"]["images"] = {"haproxy": "haproxy@sha256:" + "e" * 64}
         with self.assertRaises(InputError) as caught:
             fleet_spec.load(
@@ -384,8 +364,6 @@ class Files(unittest.TestCase):
         return [p for p in caught.exception.problems if p.startswith("spec.engines.launch ")]
 
     def test_a_launch_entry_may_not_set_a_variable_another_field_sets(self):
-        # Every variable this fleet's other fields set, and every one a stage input other than
-        # the launch policy reads, whether or not this fleet sets it.
         loaded = fleet_spec.load(self.path, target="ssh")
         launch = {item["name"] for item in self.document["spec"]["engines"].get("launch", [])}
         names = {n for n in loaded.env if n.startswith("NARWHAL_") and n not in launch}
@@ -401,12 +379,10 @@ class Files(unittest.TestCase):
         for name in sorted(names):
             with self.subTest(name=name):
                 [problem] = self.refused_launch(name)
-                # The message names the entry also once each variable becomes its field.
                 named = f"spec.engines.launch entry {name} is set by "
                 self.assertTrue(problem.startswith(named), problem)
                 self.assertTrue(fleet_spec.terms(problem).startswith(named), problem)
         self.assertIn("spec.ssh.lease.witnessHost", self.refused_launch("NARWHAL_WITNESS_URL")[0])
-        # The launch policy itself loads.
         document = copy.deepcopy(self.document)
         document["spec"]["engines"]["launch"] = [{"name": "NARWHAL_NODE_2_GPU_IDS", "value": "1"}]
         env = fleet_spec.load(self.write(document), target="ssh").env
@@ -417,7 +393,6 @@ class Files(unittest.TestCase):
         document["spec"]["engines"]["gpusPerEngine"] = 2
         env = fleet_spec.load(self.write(document), target="ssh").env
         self.assertEqual(env[topology.GPUS_PER_ENGINE], "2")
-        # The variable is a discovery input, so a new value reruns discover.
         self.assertIsNone(deploy.claimed_by(topology.GPUS_PER_ENGINE))
         document["spec"]["engines"]["launch"] = [{"name": "NARWHAL_NODE_2_GPU_IDS", "value": "1"}]
         with self.assertRaises(InputError) as caught:
@@ -490,7 +465,6 @@ class Files(unittest.TestCase):
                     "set both spec.slo.ttftS and spec.slo.tpotS, or neither",
                     fleet_spec.check_document(document, target="ssh"),
                 )
-        # The API server applies the same rule to a cluster's fleet.
         rule = fleet_resource.SCHEMA["properties"]["spec"]["properties"]["slo"][
             "x-kubernetes-validations"
         ]
@@ -541,7 +515,6 @@ class Files(unittest.TestCase):
             with self.subTest(words):
                 out, err = io.StringIO(), io.StringIO()
                 with (
-                    # No deployment variable of the test process: the fleet file gives them.
                     patch.dict(os.environ, fleet_spec.workstation(os.environ), clear=True),
                     contextlib.redirect_stdout(out),
                     contextlib.redirect_stderr(err),
@@ -577,7 +550,6 @@ class Files(unittest.TestCase):
         ssh["router"]["host"] = "node-9"
         with self.assertRaises(InputError) as raised:
             fleet_spec.ssh_env(document, secrets)
-        # The other hosts run nothing only because of the misspelt name, so they go unreported.
         self.assertEqual(
             [problem for problem in raised.exception.problems if "spec.ssh.hosts" in problem],
             [
@@ -600,7 +572,6 @@ class Files(unittest.TestCase):
         }
         self.assertNotIn("deploy@h9", engine_hosts)
         self.assertEqual(env["NARWHAL_WITNESS_SSH"], "deploy@h9")
-        # An engine placed on it is refused, and so is a fleet whose hosts all run none.
         placed = copy.deepcopy(document)
         placed["spec"]["engines"]["nodes"] = [{"node": "small"}, {"node": ssh["hosts"][0]["name"]}]
         with self.assertRaisesRegex(InputError, "small sets engines: false"):
@@ -624,7 +595,6 @@ class Files(unittest.TestCase):
 
     def test_a_pair_elects_through_a_witness_on_the_load_balancer_s_host_by_default(self):
         env = self.lease_env(None)
-        # The witness shares the load balancer's host, and so its address.
         self.assertEqual(env["NARWHAL_WITNESS_URL"], "http://10.0.0.1:8470")
         self.assertNotIn("NARWHAL_WITNESS_SSH", env)
         self.assertEqual(deploy.pair(env).witness_url, "http://10.0.0.1:8470")
@@ -632,7 +602,6 @@ class Files(unittest.TestCase):
         env = self.lease_env({"witnessHost": "arbiter"}, third)
         self.assertEqual(env["NARWHAL_WITNESS_SSH"], "ssh://deploy@10.0.0.3:2222")
         self.assertEqual(env["NARWHAL_WITNESS_URL"], "http://10.0.0.3:8470")
-        # Deploy names each host as the fleet file does.
         self.assertIn(
             "stops when node-1 (primary router, load balancer) or arbiter (witness) is lost",
             deploy.survival(env),
@@ -743,7 +712,6 @@ class Kubernetes(unittest.TestCase):
             kubernetes_cli.prepare(document, env, until="helm")
 
     def test_only_the_api_server_requires_the_cluster_fields(self):
-        # The API server runs the CRD's rules. An SSH fleet file is checked without them.
         rules = [
             rule["rule"]
             for rule in fleet_resource.SCHEMA["properties"]["spec"]["x-kubernetes-validations"]
@@ -756,8 +724,6 @@ class Kubernetes(unittest.TestCase):
 
 
 class RouterSettings(unittest.TestCase):
-    """spec.controller, spec.serving and spec.recovery carry the fleet file's router sections."""
-
     def fleet_file(self, sections: dict) -> FleetConfig:
         fleet = {
             "schema": "narwhal.fleet",
@@ -782,7 +748,6 @@ class RouterSettings(unittest.TestCase):
             for part in setting.path[:-1]:
                 node = node.setdefault(router_settings.camel(part), {})
             node[router_settings.camel(setting.path[-1])] = setting.default
-        # The file's digest differs. Every setting it gives is the same.
         written = dataclasses.asdict(self.fleet_file(router_settings.sections(spec)))
         default = dataclasses.asdict(self.fleet_file({}))
         self.assertNotEqual(written.pop("source_sha256"), default.pop("source_sha256"))
@@ -831,10 +796,8 @@ class RouterSettings(unittest.TestCase):
         deploy.inputs({**long, "NARWHAL_STAGE_ROUTER_START_TIMEOUT_SECONDS": "925"})
 
     def test_a_whole_wave_fleet_plans_with_the_contract_the_run_attests(self):
-        # The router needs a complete engine contract for whole-wave restarts. The run writes it.
         env = router_settings.env({"recovery": {"engineRestartPolicy": "whole_wave"}})
         self.assertEqual(router_settings.problems(env), [])
-        # Its other requirements apply at plan time.
         env = router_settings.env(
             {"recovery": {"engineRestartPolicy": "whole_wave", "livenessEvery": 0}}
         )

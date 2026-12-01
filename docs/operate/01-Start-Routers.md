@@ -4,8 +4,6 @@ description: Define the production boundary and start a Narwhal primary and stan
 
 # Production boundary and router pair
 
-The production boundary covers SSH hosts and Kubernetes. The router-pair procedures start routers by hand. `narwhal deploy run` starts them on SSH hosts and the fleet controller starts them on Kubernetes.
-
 ## Production boundary
 
 On SSH hosts, `narwhal deploy` starts and supervises the fleet's processes, and the site keeps the hosts and everything around the fleet:
@@ -66,7 +64,7 @@ When the handoff contract versions match on both routers, follow the [rolling up
 
 ## Configuring the client path
 
-Public ingress carries the completion routes clients use. The private network carries `/narwhal/*`, `/metrics`, `/health`, `/ready`, the engine APIs, and the attestation endpoints.
+Public ingress carries the completion routes. The private network carries `/narwhal/*`, `/metrics`, `/health`, `/ready`, the engine APIs, and the attestation endpoints.
 
 Ingress must:
 
@@ -94,13 +92,11 @@ HAProxy takes a router out of rotation at the first check that fails, and return
 
 A standby, a fenced router, a router that is shutting down and a stopped router are therefore out of rotation. While no router is in rotation, HAProxy holds each new request and retries every second, up to 10 times. It then answers HTTP 503 itself. It retries a request whose connection to a router fails in the same way. A new request waits for the standby when the standby takes over within 10 seconds of the request, as it does at the default `--lease-ttl`. The held requests reach the new router together, and admission can refuse some of them with HTTP 429. A request in flight on a crashed router fails.
 
-When the supervisor restarts a stopped router at once, HAProxy has already taken the stopped router out of rotation. The restarted process is a standby, so HAProxy sends it no requests, and new requests wait for the new holder.
-
 The lease holder stays in rotation while it is not ready for another reason. HAProxy passes it each request, and the client receives the router's own HTTP 503 with `Retry-After: 1`. The router counts it as `rejected` with reason `not_ready`. The error type is `backend_unavailable` when no engine is live, and `not_ready` during a whole-wave hold or degraded engine monitoring. The body's `reason` names the hold. [Admission and responses](../http-api/02-Admission-and-Responses.md) lists each refusal.
 
 When a router answers HTTP 503 while both routers are in rotation, HAProxy retries the request, alternating between them up to 10 times. Both are in rotation only during a takeover, after the new holder passes its checks and before HAProxy's next check of the old router. One client request can reach one router up to 6 times. Each router journals every attempt that it answers. It records a `standby` or `not_ready` refusal as `rejected` with reason `not_ready`. It records a `no_schedulable_engines` failure, or a `backend_unavailable` failure after prefill, as `failed` with reason `no_engine`. A request that a router fails after prefill can therefore appear in up to 6 journal rows on that router. Each row's `attempts` field lists up to `serving.max_attempts` attempts. The 503 retry applies to requests up to about 127 KiB, headers included.
 
-A router that does not hold the lease answers the fleet-state reads, such as `GET /narwhal/engines` and `GET /narwhal/state`, with an HTTP 503 [fleet-state refusal](../http-api/04-Inspection.md#fleet-state-reads-on-a-router-without-the-lease). Read them at each router's own address. A load balancer that `narwhal deploy` or the controller runs answers them with HTTP 404. Run HAProxy from the shipped file as is, and it forwards every path. A read during a takeover then waits with other requests for the new holder, for up to 10 seconds. A read that reaches the old router before HAProxy's next check of it gets that 503, which names the reason.
+A router that does not hold the lease answers the fleet-state reads, such as `GET /narwhal/engines` and `GET /narwhal/state`, with an HTTP 503 [fleet-state refusal](../http-api/04-Inspection.md#fleet-state-reads-on-a-router-without-the-lease). Read them at each router's own address.
 
 ## Starting a router pair
 
@@ -118,7 +114,7 @@ The routers elect the primary through a lease. On SSH hosts, prefer a witness. U
 
 Export the same [control token](../HTTP-API.md#control-token) in `NARWHAL_ROUTER_TOKEN` on both router hosts, and on the witness host. A router without one exits 2. The primary signs its handoff with the token. The standby checks the signature with its own token, so a standby with another token never takes over. The routers and the witness [sign every lease request and answer](../cli/Witness.md#signed-requests) with it too. Generate one with `python -c 'import secrets; print(secrets.token_hex(32))'` and keep it in a mode 0600 file.
 
-Configure the supervisor to restart each router with the same command. A restarted router-a whose peer holds the lease rejoins as its standby. These are the options `narwhal deploy` gives the pair, as [Starting the router pair](../deploy/07-Serve-and-Measure.md#starting-the-router-pair) shows.
+Configure the supervisor to restart each router with the same command. A restarted router-a whose peer holds the lease rejoins as its standby.
 
 ### Electing the primary through a witness
 
@@ -144,7 +140,7 @@ narwhal-serve \
 
 Start the standby on the second host with the same `--lease-url`, `--router-id router-b` and `--standby-of http://router-a:8000`.
 
-The witness decides every claim, so no lease decision compares one host's clock with another's. The hosts' wall clocks must agree only within the 30 seconds a [signed request](../cli/Witness.md#signed-requests) may be off. A router past that cannot reach the witness and fences. On SSH hosts, `narwhal deploy plan` reads the clocks of both router hosts and the witness host, and refuses a router host whose clock lies further than that from the witness host's.
+The hosts' wall clocks must agree only within the 30 seconds a [signed request](../cli/Witness.md#signed-requests) may be off. A router past that cannot reach the witness and fences. On SSH hosts, `narwhal deploy plan` reads the clocks of both router hosts and the witness host, and refuses a router host whose clock lies further than that from the witness host's.
 
 - The holder controls the fleet until `--lease-ttl` less `--lease-safety-margin` after it sent its last renewal that the witness granted: 4 seconds with the defaults. When the witness does not answer, the holder keeps serving until that deadline and then fences itself.
 - The witness counts the TTL from when it granted that renewal, which is later. It grants the lease to another router only after the TTL expires on its own clock. The holder therefore stops at least `--lease-safety-margin` seconds before the standby can take over. This holds while the clocks' rates differ by less than `--lease-safety-margin` over twice `--lease-ttl`, 10 % with the defaults.
@@ -200,16 +196,16 @@ Each router fences itself on its own clock, `CLOCK_BOOTTIME` on Linux. That cloc
 
 - The holder controls the fleet until `--lease-ttl` less `--lease-safety-margin` after it sent its last renewal that the API server accepted: 4 seconds with the defaults. When the API server does not answer, the holder keeps serving until that deadline and then fences itself.
 - A standby takes the Lease only when both conditions hold. First, it saw one version of the Lease, by `resourceVersion`, stay unchanged on its own clock. The time is the longer of the Lease's `leaseDurationSeconds` and its own `--lease-ttl`. Second, it uses an update that fails if the Lease changed since. Every renewal that lands is a new version, so the holder's deadline passes at least `--lease-safety-margin` seconds before the standby can take over.
-- A standby that saw the holder release the Lease claims it at once. A release keeps the epoch and carries the annotation `narwhal.example.com/released-by`, naming the holder and epoch. A Lease patched free by hand has no such mark and counts as a free Lease the standby never saw released.
+- A standby that saw the holder release the Lease claims it at once. A release keeps the epoch and carries the annotation `narwhal-inference.com/released-by`, naming the holder and epoch. A Lease patched free by hand has no such mark and counts as a free Lease the standby never saw released.
 - A router that creates the Lease, or claims a free Lease it never saw released, holds it at once. It serves one lease duration later, so any holder it never saw fences by then. This happens on a fleet's first start, and after someone deletes the Lease where the routers may create one. Under the narwhal chart they may not, so a deleted Lease stays gone, and neither router can hold it, until the next `helm upgrade` makes it again.
 
-The holder's claim and each renewal also write the annotation `narwhal.example.com/held-engines`: `{"epoch": <leaseTransitions>, "engines": {<engine>: <why>}}`, naming each engine it keeps out of placement, and a release removes it. The fleet controller reads it for the fleet's [`Ready` and `ENGINES`](../deploy/Kubernetes.md#held-engines), and ignores a value whose epoch is not the Lease's. No router reads it.
+The holder's claim and each renewal also write the annotation `narwhal-inference.com/held-engines`: `{"epoch": <leaseTransitions>, "engines": {<engine>: <why>}}`, naming each engine it keeps out of placement, and a release removes it. The fleet controller reads it for the fleet's [`Ready` and `ENGINES`](../deploy/Kubernetes.md#held-engines), and ignores a value whose epoch is not the Lease's. No router reads it.
 
 Both routers must run with the same `--lease-ttl`. A router refuses to claim a Lease that lasts longer than its own `--lease-ttl`, and reports `lease unavailable`. A router that creates the Lease after a deletion waits only the longest duration it saw. A peer on a longer `--lease-ttl` that it never saw could still be inside its deadline.
 
 A hypervisor that pauses a holder's virtual machine and stops its guest clock also stops the holder's deadline. When the machine resumes, the holder keeps serving until its next renewal, at most `--lease-renew-interval` later, meets the standby's update as a conflict and fences it. Keep such pauses from router hosts, or count that interval as a window with two routers.
 
-A standby reads the Lease after every poll that reaches the primary. It also reads the Lease on each takeover attempt, once `--standby-takeover-after` polls fail. With the defaults it therefore takes over 5 to about 7 seconds after the primary's last renewal, inside the 10 seconds HAProxy holds a request. A conflict or a write whose reply was lost never counts as a lost or won Lease. The router reads the Lease again and checks the holder, the epoch and the renewal time it wrote. The Lease's `renewTime` and `acquireTime` carry the holder's wall clock for people who read the Lease. No router decision reads them.
+A standby reads the Lease after every poll that reaches the primary. It also reads the Lease on each takeover attempt, once `--standby-takeover-after` polls fail. With the defaults it therefore takes over 5 to about 7 seconds after the primary's last renewal, inside the 10 seconds HAProxy holds a request. A conflict or a write whose reply was lost never counts as a lost or won Lease. The router reads the Lease again and checks the holder, the epoch and the renewal time it wrote.
 
 While the API server is unreachable, no router can renew or claim the Lease. An outage shorter than the holder's deadline changes nothing. A longer one fences the primary, and no router serves until the API server answers. The first router to claim the Lease then serves. When the fenced primary reads the Lease first, it still finds its own write there, keeps its epoch and serves again. When the standby claimed the Lease first, the fenced primary exits once it reads the Lease, and the kubelet starts it again as the standby. Until then its `/health` answers HTTP 503, so its pod is not `Ready`. The standby receives no handoff while it cannot read the Lease, so after an outage longer than `--standby-max-handoff-age` it reports `no fresh handoff`. When the Lease stays expired for that long, the standby claims it as a [cold start](../cli/Serve.md#standby-takeover-and-lease-fencing) and serves without a handoff.
 
@@ -223,7 +219,7 @@ Admission sequence:
 
 ### Lease behavior
 
-A router that holds a valid lease and admits traffic returns HTTP 200 from `/ready`. During a network partition, the active lease holder fences itself before its local lease deadline, and the standby claims the lease at expiry. When the lease store, the witness or the shared storage, becomes unavailable, both routers withdraw readiness.
+When the lease store, the witness or the shared storage, becomes unavailable, both routers withdraw readiness.
 
 With `--lease-path`, a router takes the lease's coordination lock with non-blocking attempts every 10 ms. A standby on a network file system therefore claims the lease at expiry, not when the file system next retries a blocked lock. A renewal that cannot take the lock before the holder's local lease deadline fences the holder. A claim waits one lease period at most, `--lease-ttl` less `--lease-safety-margin`, and reports the held lock as `lease unavailable`.
 
@@ -233,8 +229,3 @@ When the supervisor restarts the stopped router at once with `--standby-of` set 
 
 When both routers restart at once, each with `--standby-of` set to the other, the same rule elects one holder. Each router counts the `shadowing` answers of the other as failed polls. The first router that finds the lease free claims it and resumes from the handoff at its state path. That handoff must be at most `--standby-max-handoff-age` seconds old. On a Kubernetes Lease, suppose neither router holds a handoff that fresh, as after both stopped for longer. The first router that finds the lease absent, or expired for longer than `--standby-max-handoff-age`, claims it as a [cold start](../cli/Serve.md#standby-takeover-and-lease-fencing). The other router then shadows the new holder. HAProxy holds new requests until the holder is ready. When a SIGKILL stopped the old holder, the new holder is ready only after the lease expires.
 
-## Monitoring the router pair
-
-To scrape both routers and discover the engines through the load balancer, start the monitoring stack as in [Monitoring a router pair](../observability/01-Start-and-Verify.md#monitoring-a-router-pair).
-
-On the dashboard, **Router roles** shows which router holds the lease, and a marker on every chart shows each takeover. [Selectors](../observability/05-Dashboard.md#selectors) lists the panels that read the active router and the panels that add both routers.

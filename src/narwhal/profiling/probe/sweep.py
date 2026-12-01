@@ -6,17 +6,12 @@ import json
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
-# Candidate lengths are bounded by each live engine's reported context limit.
-# 256, 1024 and 4096 end on a 16- and 512-token block boundary; the rest end between boundaries.
 PREFILL_LENS = (256, 700, 1024, 1300, 2300, 4096, 4300, 8300, 12300, 16300)
 DECODE_CONCURRENCY = (1, 4, 16, 48)
 DECODE_INPUT_LENS = (512, 4096, 8192)
 DECODE_TOKENS = 64
 PREFILL_REPEATS = 3
-# The decode sweep runs three passes over its cells, and a cell is the median of its passes. A
-# slowdown that holds one cohort for part of its run stays out of the fit.
 DECODE_REPEATS = 3
-# Warm sweep grid.
 CACHED_PREFIX_LENS = (2048, 4096, 8192)
 CACHED_SUFFIX_LENS = (700, 1300, 2600)
 CACHED_REPEATS = 3
@@ -37,7 +32,6 @@ class Sweep:
     cached_prefix_lens: tuple[int, ...] = CACHED_PREFIX_LENS
     cached_suffix_lens: tuple[int, ...] = CACHED_SUFFIX_LENS
     cached_repeats: int = CACHED_REPEATS
-    # Discarded requests each engine serves before each of its two sweep phases.
     warmup_requests: int = 0
 
 
@@ -87,7 +81,6 @@ def bounded_sweep(sweep: Sweep, max_model_len: int, max_num_seqs: int | None = N
             f"max_num_seqs {max_num_seqs} leaves fewer than two decode concurrency "
             "points; adjust the engine launch policy before profiling"
         )
-    # Prefix, suffix and one output token fit the context.
     shortest_suffix = min(sweep.cached_suffix_lens, default=0)
     shortest_prefix = min(sweep.cached_prefix_lens, default=0)
     prefixes = tuple(p for p in sweep.cached_prefix_lens if p + shortest_suffix + 1 < max_model_len)

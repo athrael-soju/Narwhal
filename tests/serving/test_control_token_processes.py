@@ -1,13 +1,3 @@
-"""A router process over simulated engines and their attestation sidecars.
-
-It refuses unauthenticated membership and lifecycle requests before it reads their bodies. It caps
-an authenticated body at 64 KiB. It sends no engine key to a host that a join names before that
-host's attestation verifies. Its standby refuses a handoff the control token did not sign.
-
-A standby behind a primary of an earlier release names the incompatibility. The upgrade that stops
-both routers and starts both again ends with one router serving.
-"""
-
 import functools
 import json
 import os
@@ -40,8 +30,7 @@ CONTRACT = {**FLEET["engine_contract"], "engine_version": "simulated"}
 ENGINE_KEY = "engine-key-" + "7f" * 24
 KEY_VARIABLE = "NARWHAL_TEST_ENGINE_KEY"
 INTRUDER = "intruder"
-# Authorization headers that carry no control token, the routers' engine key among them. A
-# header value loses its trailing whitespace on the wire, so the empty bearer goes as "Bearer".
+# The empty bearer goes as "Bearer": a header value loses its trailing whitespace on the wire.
 UNAUTHENTICATED = {
     **{
         name: {key: value.strip() for key, value in headers.items()}
@@ -68,7 +57,6 @@ def free_port():
 
 
 def eventually(check, what, detail=str, timeout_s=TIMEOUT_S):
-    """Wait until `check()` is true. Otherwise fail with `what` and `detail()`."""
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
         if check():
@@ -78,8 +66,6 @@ def eventually(check, what, detail=str, timeout_s=TIMEOUT_S):
 
 
 class Processes:
-    """Child processes started in their own sessions, each logging to a file."""
-
     def __init__(self, folder):
         self.folder = folder
         self.running = []
@@ -114,7 +100,6 @@ class Processes:
         eventually(answers, f"{url} did not answer")
 
     def stop(self, *names):
-        """Stop the processes named `names`, or every process."""
         running = [entry for entry in self.running if not names or entry[2] in names]
         self.running = [entry for entry in self.running if entry not in running]
         for process, _, _ in running:
@@ -132,11 +117,6 @@ class Processes:
 
 
 def start_simulated_engines(processes, root, roles):
-    """Start a simulated engine and its attestation sidecar for each (iid, role) in `roles`.
-
-    Write a profile bound to each attestation to `root/profiles.json`. Return the fleet file's
-    engine entries and each engine's attestation payload.
-    """
     engines = []
     payloads = {}
     store = ProfileStore(root / "profiles.json")
@@ -184,17 +164,12 @@ def start_simulated_engines(processes, root, roles):
 
 
 class Attacker(ThreadingHTTPServer):
-    """A fake that answers like a vLLM engine, its sidecar and a primary router.
-
-    It records the method, path and authorization header of every request it receives.
-    """
+    """A fake that answers like a vLLM engine, its sidecar and a primary router."""
 
     def __init__(self):
         self.log = []
-        # The attestation it serves, or None for none, and the process start it reports.
         self.attestation = None
         self.process_start = 1.0
-        # Returns the handoff body and signature it serves, or None for none.
         self.handoff = None
         attacker = self
 
@@ -247,8 +222,6 @@ class Attacker(ThreadingHTTPServer):
 
 
 class RouterProcessTests(unittest.TestCase):
-    """Engines, sidecars and the attacker run for the class. Each test starts its own router."""
-
     @classmethod
     def setUpClass(cls):
         cls.folder = tempfile.TemporaryDirectory()
@@ -332,11 +305,7 @@ class RouterProcessTests(unittest.TestCase):
         return httpx.request(method, (router or self.router) + path, headers=headers, **kwargs)
 
     def raw(self, method, path, headers, body=b""):
-        """Send a request head and `body` over a socket and return the answer's status.
-
-        The head declares a 64 MiB body, more than `body`, so a router that waited for the
-        whole body would answer nothing within `UNSENT_BODY_TIMEOUT_S`.
-        """
+        """Send a request head and `body` over a socket and return the answer's status."""
         port = int(self.router.rsplit(":", 1)[1])
         lines = [
             f"{method} {path} HTTP/1.1",
@@ -421,8 +390,6 @@ class RouterProcessTests(unittest.TestCase):
         self.assertEqual(response.json()["engines"]["e1"]["state"], "drained")
 
     def test_an_authenticated_join_of_an_attacker_sends_it_no_key(self):
-        # The attacker serves no attestation, then a verbatim copy of a member's, with a profile
-        # bound to it on disk, while its own process start differs from the one the copy attests.
         store = ProfileStore(self.profiles)
         copied = self.payloads["e2"]
         store.put(replace(profile(INTRUDER), generation_digest=copied["attestation_digest"]))
@@ -446,13 +413,9 @@ class RouterProcessTests(unittest.TestCase):
         self.assert_unchanged()
 
     def test_a_standby_refuses_a_handoff_the_token_did_not_sign(self):
-        # The standby shadows the attacker. The attacker first relays the primary's signed handoff.
-        # It then serves the handoff with itself added to membership, signed under another token or
-        # under the primary's signature of the original.
         forged = []
 
         def relay():
-            # A stopping primary answers without a signature. The attacker then serves none.
             try:
                 genuine = self.call("GET", "/narwhal/handoff", timeout=1.0)
             except httpx.HTTPError:
@@ -481,7 +444,6 @@ class RouterProcessTests(unittest.TestCase):
             *("--standby-of", self.attacker.url, "--standby-probe-interval", "0.5"),
             *("--standby-takeover-after", "1000"),
         )
-        # Relayed, the primary's own handoff is accepted, so the standby shadows the attacker.
         log = functools.partial(self.processes.log, "standby")
         eventually(state.exists, "the standby accepted no relayed handoff", log)
         self.attacker.handoff = forge
@@ -495,8 +457,6 @@ class RouterProcessTests(unittest.TestCase):
         self.assert_unchanged()
 
     def test_an_upgrade_from_an_earlier_release_stops_both_routers_and_starts_both(self):
-        # The attacker stands in for a primary of an earlier release. It serves the primary's
-        # handoff as version 1, unsigned, while the primary holds the lease.
         def earlier():
             try:
                 current = self.call("GET", "/narwhal/handoff", timeout=1.0)
@@ -531,13 +491,11 @@ class RouterProcessTests(unittest.TestCase):
         self.assertEqual(state.json()["error"]["reason"], f"no fresh handoff: {reason}")
         self.assertEqual(self.call("GET", "/ready", router=standby).status_code, 503)
 
-        # Stop both routers. Each leaves an earlier release's handoff at its state path.
         self.processes.stop("primary", "standby")
         saved = earlier_doc(self.dir / "primary-state.json")
         ports = {name: free_port() for name in ("router-a", "router-b")}
         for name in ports:
             (self.dir / f"{name}-state.json").write_text(saved)
-        # Start the first router, then its standby, as for a new pair.
         first = self.start_router("router-a", port=ports["router-a"])
         second = self.start_router("router-b", *("--standby-of", first), port=ports["router-b"])
         eventually(
@@ -558,7 +516,6 @@ class RouterProcessTests(unittest.TestCase):
 
 
 def earlier_doc(path):
-    """Return the handoff at `path` as an earlier release wrote it: version 1."""
     return json.dumps({**json.loads(path.read_text()), "schema_version": 1})
 
 

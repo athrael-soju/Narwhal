@@ -9,13 +9,11 @@ from .exposition import metric_lines
 
 
 def render_roles(state: dict) -> list[str]:
-    """Render engine role assignments."""
     out: list[str] = []
     out += metric_lines(
         "narwhal_instance_role",
         "Current pool assignment for each engine (1 = assigned this role)",
         "gauge",
-        # Aggregated mode runs both phases on every decode-labelled engine.
         [
             ({"iid": iid, "role": role}, 1)
             for role in ("prefill", "decode")
@@ -103,8 +101,7 @@ def render_availability(state: dict) -> list[str]:
         ],
     )
     breaker = state.get("breaker") or {}
-    # The breaker streaks list every member engine. Its ejection and readmission counters start
-    # at 0, so that `increase()` and an `offset` comparison see the first of each.
+    # Counters start at 0 so `increase()` and `offset` comparisons see the first of each.
     members = sorted(breaker.get("failures") or {})
     out += _count_lines(
         breaker,
@@ -197,10 +194,7 @@ def _count_lines(
     *,
     zeros: Sequence[tuple[str, ...]] = (),
 ) -> list[str]:
-    """Render one counter family from the breaker's count rows.
-
-    Each label tuple of `zeros` that no row counts gets a 0 sample.
-    """
+    """Render one counter family from the breaker's count rows."""
     counts: dict[tuple[str, ...], float | int] = dict.fromkeys(zeros, 0)
     for row in breaker.get(key, []):
         counts[tuple(str(row.get(label, "")) for label in labels)] = row.get("count", 0)

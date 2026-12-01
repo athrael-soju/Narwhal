@@ -56,8 +56,7 @@ def _runtime(spec: dict) -> dict:
 def _cgroup_quota(cgroups: Path, membership: Path) -> float | None:
     """Return the CPUs that the cgroup quota of the process allows, or None for no limit.
 
-    The tightest quota along the process's path wins. It reads cgroup v2 `cpu.max`, or cgroup v1
-    `cpu.cfs_quota_us` and `cpu.cfs_period_us`.
+    The tightest quota along the process's path wins.
     """
     try:
         lines = membership.read_text().splitlines()
@@ -67,7 +66,6 @@ def _cgroup_quota(cgroups: Path, membership: Path) -> float | None:
     for line in lines:
         _, controllers, path = line.split(":", 2)
         if controllers == "":
-            # v2 has one hierarchy, and a limit may sit on any ancestor.
             here = cgroups / path.lstrip("/")
             for directory in (here, *here.parents):
                 if not directory.is_relative_to(cgroups):
@@ -142,10 +140,7 @@ def materialize(
     accelerated: bool | None,
     recorded: dict | None = None,
 ) -> Path:
-    """Check the engine build, the model file, host memory and ports, then write a fresh instance.
-
-    The instance goes into `output`.
-    """
+    """Check the engine build, model file, host memory and ports, then write a fresh instance."""
     spec = copy.deepcopy(spec)
     if engine_count is not None:
         spec["allocation"]["engine_count"] = engine_count
@@ -159,8 +154,7 @@ def materialize(
     runtime = _runtime(spec)
     version = _direct_start(spec).check(binary, runtime)
     model = _model(spec, model_path)
-    # With the model on an accelerator its weights are in device memory, which this host
-    # figure does not measure.
+    # With the model on an accelerator its weights sit in device memory, not measured here.
     required, available = count * runtime["memory_mib"], _available_mib()
     if accelerated is False and available < required:
         raise ValueError(
@@ -224,7 +218,6 @@ def materialize(
             "accelerated": accelerated is not False,
             "narwhal_version": metadata.version("narwhal-inference"),
             "python_executable": sys.executable,
-            # Facts the caller keeps with the instance, such as the engine build it downloaded.
             **(recorded or {}),
         }
         write_private(output / "instance.json", json.dumps(instance, indent=2) + "\n")

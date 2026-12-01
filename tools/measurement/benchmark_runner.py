@@ -298,8 +298,7 @@ def run(
 ) -> int:
     """Run each point: offer load at `base`.
 
-    Drain state and evidence are read at `state_base`, the lease holder's own origin, by default
-    `base`.
+    Drain state and evidence are read at `state_base`, which defaults to `base`.
     """
     rates = trace_rates(plan) if rates is None else rates
     state_base = state_base or base

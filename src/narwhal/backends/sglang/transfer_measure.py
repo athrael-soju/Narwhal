@@ -1,8 +1,6 @@
 """Measure SGLang KV handoff payloads between an idle prefill and decode engine.
 
-Engine hosts run a copy of this file, checked by its SHA-256, with the host's own Python, so it
-imports only the standard library. The transfer record it writes sizes a fabric budget through
-`narwhal deploy fabric`.
+Engine hosts run a SHA-256-checked copy with the host's Python, so it imports only the stdlib.
 """
 
 from __future__ import annotations
@@ -44,8 +42,7 @@ def transfer_series(metrics: str) -> dict[str, dict[str, float]]:
 def transfer_payload(before: str, after: str, sent: int) -> tuple[int, int]:
     """Return the bytes per handoff summed over TP ranks, and the handoff count.
 
-    Every rank must record exactly the `sent` handoffs between the snapshots. Any other
-    transfer from the prefill engine in the window would be averaged into the payload.
+    Every rank must record exactly the `sent` handoffs between the snapshots.
     """
     start, end = transfer_series(before), transfer_series(after)
     if not end:
@@ -159,7 +156,6 @@ def send_handoffs(args: argparse.Namespace, call: Call) -> dict:
         "schema": SCHEMA,
         "schema_version": 1,
         "series": SERIES,
-        # The packaged launch record of the prefill engine, which binds the record to its role.
         "launch_config_sha256": hashlib.sha256(args.launch_config.read_bytes()).hexdigest(),
         "prompt_tokens": args.prompt_tokens,
         "payload_bytes_per_handoff": payload,

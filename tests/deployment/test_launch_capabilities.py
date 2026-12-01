@@ -1,5 +1,3 @@
-"""Cache capture, live model dimensions and model formats are optional launcher capabilities."""
-
 import contextlib
 import io
 import json

@@ -47,7 +47,6 @@ from .sweep import (
 class _Unhealthy(Exception): ...
 
 
-# The longest profile phase, a full decode sweep, ends well inside this wait.
 PHASE_WAIT_S = 3600.0
 
 
@@ -58,11 +57,9 @@ def device_key(spec: EngineSpec) -> str:
 def _profile_lanes(
     targets: list[EngineSpec], *, colocated: bool, paired: bool = False
 ) -> list[list[EngineSpec]]:
-    # Engines that share a device, or a pair across one, take turns.
     if colocated or (paired and any(spec.shared_device is not None for spec in targets)):
         return [list(targets)]
     if paired:
-        # Each pair lends its engines to each other, so disjoint pairs run side by side.
         pairs = [list(targets[i : i + 2]) for i in range(0, len(targets), 2)]
         if len(pairs) > 1 and len(pairs[-1]) == 1:
             pairs[-2].extend(pairs.pop())
@@ -82,8 +79,6 @@ def _pool_size(
     limits: dict[str, int] | None = None,
     targets: list[EngineSpec] | None = None,
 ) -> int:
-    # Each lane streams one engine's decode cohort at a time, and a cohort ends at its engine's
-    # sequence limit. A paired request holds a connection for each leg until both finish.
     limits = limits or {}
     largest = max(
         (
@@ -109,12 +104,10 @@ def _lane_peer(spec: EngineSpec, lane: list[EngineSpec], engines: list[EngineSpe
 async def _reset_caches(
     client: httpx.AsyncClient, dialect: EngineDialect, urls: tuple[str, ...], wait_s: float
 ) -> None:
-    # A peer still holding the previous sweep's cache evicts it to receive KV, which slows the
-    # measured prefill, so each placement starts both engines with empty caches.
+    # A peer holding the previous sweep's cache evicts it to receive KV, so start both empty.
     path = dialect.cache_reset_path
     if path is None:
         return
-    # The engine may still be finishing requests, so the reset waits for it to go idle.
     params = dialect.cache_reset_params(wait_s)
     timeout = (
         httpx.Timeout(wait_s + (client.timeout.read or 0.0)) if params else httpx.USE_CLIENT_DEFAULT
@@ -150,8 +143,6 @@ def _colocated_peers(
         raise ValueError(f"{spec.iid}: no neighbours in shared_device group {group}")
     if not paired:
         return group, neighbours, None
-    # The target's partner keeps the split's role counts: it takes the target's role while the
-    # target measures the other one.
     partner = next((peer for peer in neighbours if peer.role is not spec.role), None)
     if partner is None:
         raise ValueError(
@@ -178,7 +169,6 @@ def _pair_roles(
 
     async def serve_as(role: Role) -> None:
         if phases is not None:
-            # Lanes switch phase together; a lane's KV transfers slow another lane's prefill.
             await asyncio.to_thread(phases.wait, PHASE_WAIT_S)
         own, other = (spec.url, launches.get(spec.iid)), (peer.url, launches.get(peer.iid))
         producer, consumer = (own, other) if role is Role.PREFILL else (other, own)
@@ -217,14 +207,12 @@ def _lane_worker(
             split_lanes=False,
             phases=phases,
             done=done,
-            # The parent process checked every lane's engines before it started the lanes.
             drain_checked=True,
         )
     )
 
 
 def _stand_in(phases: Any) -> None:
-    # A finished lane keeps arriving at phase switches, so a lane with more switches goes on.
     with contextlib.suppress(threading.BrokenBarrierError):
         while True:
             phases.wait(PHASE_WAIT_S)
@@ -244,8 +232,7 @@ async def _run_lanes_apart(
     observation_timeout_s: float | None,
     activity: ToolActivity,
 ) -> int:
-    # One event loop cannot stream every lane's decode cohort and dispatch its paired legs on
-    # time, so each lane measures in its own process.
+    # One event loop cannot stream every lane's cohort and dispatch its paired legs on time.
     loop = asyncio.get_running_loop()
     store.path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=store.path.parent) as folder:
@@ -259,7 +246,6 @@ async def _run_lanes_apart(
             context.Manager() as manager,
             ProcessPoolExecutor(max_workers=len(lanes), mp_context=context) as pool,
         ):
-            # Lanes of one length pass the same phase switches, so they can keep in step.
             phases = (
                 manager.Barrier(len(lanes)) if len({len(lane) for lane in lanes}) == 1 else None
             )
@@ -291,14 +277,11 @@ async def _run_lanes_apart(
                     if phases is None:
                         continue
                     if outcomes[-1] != 0 or len(outcomes) == len(futures):
-                        # The first failure stops the lanes waiting for it at a phase switch, and
-                        # the last lane to finish stops the stand-ins.
                         phases.abort()
                     else:
                         stand_ins.append(loop.run_in_executor(None, _stand_in, phases))
                 await asyncio.gather(*stand_ins)
             finally:
-                # The manager stops with this block, so the count stays with the activity.
                 activity.freeze()
         profiles: list[Profile] = []
         for lane_cfg in lane_cfgs:
@@ -394,13 +377,11 @@ async def run(
     if router_url is not None and no_router:
         raise ValueError("--router-url and --no-router are mutually exclusive")
     if paired and only and router_url is None and not no_router and not drain_checked:
-        # A selected engine and its peer can be members of a running fleet.
         raise ValueError(
             f"a {backend.label} sweep with --only switches engine roles; pass --router-url "
             "with the active router's URL to check that the router has drained them, or "
             "--no-router when no router serves the fleet's engines"
         )
-    # A paired engine borrows a peer from its lane for its other leg.
     lanes = _profile_lanes(targets, colocated=colocated_workload is not None, paired=paired)
     used = {spec.iid for spec in targets}
     if colocated_workload is not None:
@@ -409,7 +390,6 @@ async def run(
                 f"--colocated profiling needs {backend.label} engines that serve a neighbour "
                 "request without a KV peer"
             )
-        # Every target is checked before any engine is measured.
         for spec in targets:
             used.update(peer.iid for peer in _colocated_peers(spec, cfg.engines, paired=paired)[1])
     elif paired:
@@ -459,8 +439,6 @@ async def run(
         targets=targets,
     )
     pool = httpx.Limits(max_connections=connections, max_keepalive_connections=connections)
-    # Every connection of the run that carries the engine key passes its process check. Each
-    # leg of a paired request passes the check of the engine it reaches.
     key = EngineKey(cfg)
     pairing, launches = await paired_transport(
         lambda: key.transport(httpx.AsyncHTTPTransport(limits=pool)),
@@ -527,8 +505,6 @@ async def run(
             neighbour_load = None
             members: list[EngineSpec] = []
             group = partner = None
-            # A paired backend's neighbours serve their own role without a KV peer, so no
-            # neighbour leg reaches the target, and their load pauses around role switches.
             paired_load = colocated_workload is not None and paired
             if colocated_workload is not None:
                 group, neighbours, partner = _colocated_peers(spec, cfg.engines, paired=paired)
@@ -547,7 +523,6 @@ async def run(
             try:
                 if paired_load:
                     async with key.client(timeout=cfg.health_timeout_s) as control:
-                        # Every engine in the group serves its split role under neighbour load.
                         kept.switched.update(peer.url for peer in members)
                         await restore_roles(
                             switcher,
@@ -593,8 +568,6 @@ async def run(
                     prefill_on_decode=cfg.serving.prefill_on_decode,
                 )
                 if neighbour_load is not None:
-                    # An engine keeps serving a request whose client went away, and would refuse
-                    # the next target's role switch or cache reset.
                     measured = await neighbour_load.stop(drain=paired_load)
                     prefill_engines = sum(peer.role is Role.PREFILL for peer in members)
                     engine_evidence["colocated_load"] = measured
@@ -632,8 +605,6 @@ async def run(
                 ) as output:
                     output.write(json.dumps(measurement_record, indent=2) + "\n")
                 if isinstance(exc, ValueError):
-                    # The inputs passed validation, so a measurement that fails here is not invalid
-                    # input.
                     detail = str(exc)
                     if not detail.startswith(f"{spec.iid}:"):
                         detail = f"{spec.iid}: {detail}"
@@ -641,12 +612,10 @@ async def run(
                 raise
             finally:
                 if pairing is not None:
-                    # The next target sends its neighbour load to this engine alone.
                     pairing.unpair(spec.url)
             engine_evidence["profile"] = asdict(profile)
             evidence_rows[spec.iid] = engine_evidence
             done.append(spec.iid)
-            # Completed engines' observations survive a later engine's failure.
             evidence_path.parent.mkdir(parents=True, exist_ok=True)
             first = len(evidence_rows) == 1
             if first and not overwrite:

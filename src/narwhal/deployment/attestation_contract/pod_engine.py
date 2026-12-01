@@ -1,13 +1,6 @@
 """Read the engine container of a Kubernetes pod as the attestation sidecar in that pod sees it.
 
-The sidecar mounts its launch files read-only, its pod's own directory (an emptyDir, at the
-pod steps' STATE), the engine volume at ENGINE and the model at MODEL. It binds the engine to
-its container through the pod's shared process namespace and the Kubernetes API
-(`narwhal.engines.pod_identity`).
-
-Each engine container has its own attestation. Its captures and published attempt lie under
-`containers/<container ID>/` of the pod's directory, so the sidecar attests a container that
-the kubelet restarts again from the start.
+Each engine container has its own attestation under `containers/<container ID>/` of the pod.
 """
 
 from __future__ import annotations
@@ -23,15 +16,11 @@ from ..launch_engine.checkpoint import checkpoint_status
 from ..launch_engine.plan import POD_ADDRESS
 from ..launch_engine.runtime import write_private
 
-# The sidecar's paths below lie under POD_ROOT: / in the pod, and a directory of its own when
-# a test runs the sidecar.
+# Paths below lie under POD_ROOT: / in the pod, a directory of its own when a test runs the sidecar.
 POD_ROOT = Path("/")
-# The pod specification sets it from the downward API.
 POD_NAME_ENV = "NARWHAL_POD_NAME"
-# The live identity a capture attempt binds, the source of its image digest.
 IDENTITY_RECORD = "pod-identity.json"
 CONTAINERS = "containers"
-# The identity fields that name one engine process in one container of one image.
 BINDING_FIELDS = (
     "pod_uid",
     "container_id",
@@ -52,8 +41,7 @@ class PodEngine:
     """The live engine container of the sidecar's pod."""
 
     identity: PodIdentity
-    # The HCA the RDMA device plugin allocated to the engine container, as the check of the
-    # pod recorded it. The engine container's serve step sets UCX_NET_DEVICES from it.
+    # The HCA the RDMA device plugin allocated, as the pod's check recorded it.
     transfer_device: dict
 
     @property
@@ -65,10 +53,7 @@ class PodEngine:
         return {"image_id": self.identity.image_id, "container_id": self.identity.container_id}
 
     def environment(self, values: dict[str, str]) -> dict[str, str]:
-        """Return launch environment values as the engine received them.
-
-        The values include the pod address that Kubernetes substitutes and the allocated HCA.
-        """
+        """Return launch environment values as the engine received them."""
         return {
             **{
                 name: value.replace(POD_ADDRESS, self.identity.pod_ip)
@@ -155,8 +140,7 @@ def recorded_inspection(engine: PodEngine, name: str, argv: list[str], log: Path
 def require_model_files(checked: dict) -> None:
     """Refuse the pod's model files when they changed after the checkpoint step hashed them.
 
-    The check compares file status, so it reads no model file. The kubelet restarts the engine
-    container without its init containers, so each attestation compares the files again.
+    The kubelet restarts the engine container without its init containers, so each run recompares.
     """
     recorded = checked.get("model_status_sha256")
     if not isinstance(recorded, str):

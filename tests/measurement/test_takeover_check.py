@@ -110,19 +110,15 @@ class ImmediateRestartTakeoverTests(unittest.TestCase):
         self.assertEqual(report["statuses"].get("503", 0), 0, report["errors"])
 
     def test_a_sigkill_takeover_by_the_standby_returns_no_client_503(self):
-        # The killed router restarts only after the standby holds the lease, at its expiry.
         report = self.run_check(
             "--signal", "KILL", "--restart-after", "1", "--lease-ttl", "3", "--interval", "6"
         )
         (takeover,) = report["takeovers"]
-        # The standby takes over: the killed holder restarts only after the standby is ready.
         self.assertNotEqual(takeover["holder"], takeover["stopped"])
         self.assertGreater(takeover["holder_ready_s"], 1.0)
         self.assertEqual(report["statuses"].get("503", 0), 0, report["errors"])
 
     def test_two_routers_restarted_together_as_standbys_elect_one_holder(self):
-        # The active router is killed and the standby stopped. Both restart as standbys of each
-        # other, and the first to claim the expired lease takes over.
         report = self.run_check("--both", "--signal", "KILL", "--lease-ttl", "3", "--interval", "4")
         (takeover,) = report["takeovers"]
         self.assertIn(takeover["holder"], ("router-a", "router-b"))

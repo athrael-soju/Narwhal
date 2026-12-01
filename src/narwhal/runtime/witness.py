@@ -1,14 +1,6 @@
 """`narwhal-witness`: the lease a router pair elects its primary through, from a third host.
 
-The witness holds one lease record: its holder, its epoch, which is the fencing token, and its
-expiry on this host's own `CLOCK_BOOTTIME`. One lock orders every request. It compares no other
-host's clock. `acquire` grants a free or expired lease, or the lease its holder already holds. A new
-holder gets `max(epoch, after_epoch) + 1`, written to the state file before the reply. `renew`
-extends the unexpired lease in memory only. `release` expires the lease, written before the reply.
-
-Every lease request and its answer carry an HMAC-SHA256 signature under the router control token,
-which never crosses the network. `/health` and `/metrics` are unsigned. This module needs only the
-standard library.
+This module needs only the standard library.
 """
 
 from __future__ import annotations
@@ -43,25 +35,19 @@ log = logging.getLogger("narwhal.witness")
 
 DEFAULT_PORT = 8470
 DEFAULT_MAX_TTL_S = 30.0
-# The longest request body and holder the witness reads.
 BODY_LIMIT = 4096
 HOLDER_LIMIT = 256
-# Seconds a connection may stay silent before the witness closes it.
 IDLE_TIMEOUT_S = 5.0
 OPERATIONS = ("acquire", "renew", "release", "read")
 OUTCOMES = ("granted", "refused", "invalid", "unauthenticated", "error")
 METRICS_TYPE = "text/plain; version=0.0.4; charset=utf-8"
-# The headers of a signed request, and the header of a signed answer.
 TIME_HEADER = "X-Narwhal-Witness-Time"
 NONCE_HEADER = "X-Narwhal-Witness-Nonce"
 SIGNATURE_HEADER = "X-Narwhal-Witness-Signature"
-# Seconds a request's time may differ from the witness's clock. A replay inside the window
-# reuses a nonce, which the witness refuses.
+# A replay inside the window reuses a nonce, which the witness refuses.
 SIGNATURE_WINDOW_S = 30.0
-# The nonces the witness remembers at most; past it, it refuses requests until old ones age out.
 NONCE_LIMIT = 65536
-# The refusal of a lease change signed before the witness started, and the field of that signed
-# refusal that names the start, as Unix time.
+# `started_at` names the witness's start in Unix time.
 STARTED_REFUSAL = "the request was signed before the witness started: a possible replay"
 STARTED_FIELD = "started_at"
 _NONCE = re.compile(r"[0-9a-f]{32}")
@@ -105,10 +91,8 @@ class Gate:
         self.token = token
         self._wall_clock = wall_clock
         self._lock = threading.Lock()
-        # Each nonce seen, with the time after which a request carrying it is stale anyway.
         self._nonces: dict[str, float] = {}
-        # The nonces of requests heard before this start are lost, so a lease change signed
-        # before it may be a replay.
+        # Nonces heard before this start are lost; a lease change signed before it may be a replay.
         self.started_at = wall_clock()
 
     def problem(
@@ -129,8 +113,7 @@ class Gate:
                 f"{SIGNATURE_WINDOW_S:g}s; synchronise the hosts' clocks"
             )
         if method == "POST" and float(at) < self.started_at:
-            # A read changes nothing, so a replayed one does no harm. A router whose clock runs
-            # behind signs its next request at `STARTED_FIELD`, which the refusal names.
+            # A read changes nothing, so a replayed one does no harm.
             return STARTED_REFUSAL
         with self._lock:
             if nonce in self._nonces:
@@ -234,7 +217,6 @@ class Witness:
         self.max_ttl_s = max_ttl_s
         self._clock = clock
         self._lock = threading.Lock()
-        # Orders the request counts, which change with or without `_lock` held.
         self._counts = threading.Lock()
         self.requests = {(op, outcome): 0 for op in OPERATIONS for outcome in OUTCOMES}
         self.started_at = wall_clock()
@@ -242,9 +224,7 @@ class Witness:
         now = clock()
         self.hold_until = now
         if stored is None:
-            # A lost state file may hide a holder this witness granted: grant nothing until
-            # any such lease has expired. The file is written by the first acquisition, so a
-            # restart during the hold holds again.
+            # A lost state file may hide a granted lease: grant nothing until it would have expired.
             self.epoch, self.holder, self.ttl_s, self.released = 0, "", 0.0, True
             self.hold_until = now + max_ttl_s
             self.expires = now
@@ -259,8 +239,7 @@ class Witness:
         self.holder = stored["holder"]
         self.ttl_s = stored["ttl_s"]
         self.released = stored["released"] or not self.holder
-        # The holder's last renewal may have landed just before the stop: its lease lasts one
-        # TTL from now, and it may renew meanwhile.
+        # The holder may have renewed just before the stop: its lease lasts one more TTL.
         self.expires = now if self.released else now + self.ttl_s
         log.info(
             "witness state at %s: epoch %d, %s",
@@ -268,8 +247,6 @@ class Witness:
             self.epoch,
             f"held by {self.holder} for {self.ttl_s:g}s" if not self.released else "free",
         )
-
-    # Requests.
 
     def acquire(self, body: Mapping[str, Any]) -> Answer:
         holder, ttl_s, problem = self._holder_and_ttl(body)
@@ -297,8 +274,7 @@ class Witness:
             if not renewing:
                 log.info("granted epoch %d to %s", epoch, holder)
             self.epoch, self.holder, self.ttl_s, self.released = epoch, holder, ttl_s, False
-            # Counted from after the write, so the lease outlasts the holder's own deadline,
-            # which counts from before its request was sent.
+            # Counted from after the write, so the lease outlasts the holder's own deadline.
             self.expires = self._clock() + ttl_s
             return self._count("acquire", Answer(HTTPStatus.OK, self._view(now)), "granted")
 
@@ -331,7 +307,6 @@ class Witness:
             try:
                 self.state.save(record)
             except StateError as exc:
-                # The lease then expires in its own time.
                 log.error("%s", exc)
                 answer = Answer(HTTPStatus.SERVICE_UNAVAILABLE, {"error": str(exc)})
                 return self._count("release", answer, "error")
@@ -362,8 +337,6 @@ class Witness:
             )
         answer: Answer = getattr(self, operation)(fields)
         return answer
-
-    # Metrics.
 
     def metrics(self) -> str:
         with self._lock:

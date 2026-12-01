@@ -28,8 +28,6 @@ def main(argv: list[str] | None = None) -> int:
     return results.invoke("narwhal-engine", argv, _main, operation="engine")
 
 
-# Optional actions. Each entry holds the action's description, the launch backends it runs
-# on, and the launcher capability it requires.
 CAPTURE_ACTIONS: dict[str, tuple[str, str, type]] = {
     "measure-cache": (
         "Run a temporary sizing container from a checked, unused plan; write "

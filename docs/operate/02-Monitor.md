@@ -4,7 +4,7 @@ description: Interpret Narwhal router health, readiness and placement state duri
 
 # Router state and placement monitoring
 
-This page covers every fleet. On a fleet that `narwhal deploy` runs, `narwhal fleet status` prints each router's readiness, the lease holder and each engine's state, on SSH hosts and on Kubernetes. [`narwhal fleet`](../cli/Fleet.md) describes it.
+On a fleet that `narwhal deploy` runs, [`narwhal fleet status`](../cli/Fleet.md) prints each router's readiness, the lease holder and each engine's state, on SSH hosts and on Kubernetes.
 
 ## Interpreting router state
 
@@ -36,19 +36,7 @@ Load balancers route traffic by the HTTP status of [`/ready`](../http-api/04-Ins
 
 ## Monitoring placement and control
 
-To set up Prometheus and Grafana, follow [Setting up observability](../Observability.md).
-
-Use the [router metrics](../telemetry/03-Metrics-and-Control.md#metric-families) to answer these questions:
-
-| Signal | Operational question |
-| --- | --- |
-| Readiness and lease epoch | Which router admits traffic? |
-| Pool size and normalized load | Has either phase reached its measured limit? |
-| Queue depth, pressure, and sheds | Is overload waiting, protected, or refused? |
-| Ejection, probation, and role floors | How much healthy capacity remains? |
-| TTFT, TPOT, queue wait, and seat time | Where is client latency accumulating? |
-| Retries, failures, refusals, and rejections | Which protection path is active? |
-| Role changes, reversals, and blocked decisions | Is the role controller holding a stable role assignment? |
+To set up Prometheus and Grafana, follow [Setting up observability](../Observability.md). [Metrics and control](../telemetry/03-Metrics-and-Control.md#metric-families) lists each router metric. To see the placement and timing of one request, read the [request journal](../telemetry/01-Journal.md#diagnosing-a-request-from-the-journal).
 
 `src/narwhal/observability/stack/prometheus-alerts.yml` defines these alert rules:
 
@@ -72,11 +60,11 @@ Use the [router metrics](../telemetry/03-Metrics-and-Control.md#metric-families)
 | `NarwhalPrefillBelowFloor` | Live prefill capacity below `min_prefill` | 1m | `warn` |
 | `NarwhalDecodeBelowFloor` | Live decode capacity below `min_decode` | 1m | `warn` |
 
-`NarwhalErrorBurst`, `NarwhalRejectedRising` and `NarwhalExpiredRising` sum their counter over its `reason` label. Each threshold therefore applies to the whole outcome. The request rate rules also sum over the routers of a pair, since each router counts the requests it answered. No rule reads `narwhal_standby_refusals_total`. It counts the requests a standby refuses while its last probe found its primary controlling the fleet. The load balancer retries those requests on the primary. `narwhal_rejected_total` counts every other refusal. These include the refusals of a standby that waits for a killed primary's lease to expire, and of a fenced or single router.
+`NarwhalErrorBurst`, `NarwhalRejectedRising` and `NarwhalExpiredRising` sum their counter over its `reason` label. Each threshold therefore applies to the whole outcome. The request rate rules also sum over the routers of a pair, since each router counts the requests it answered. No rule reads `narwhal_standby_refusals_total`. It counts the requests a standby refuses while its last probe found its primary controlling the fleet. The load balancer retries those requests on the primary. `narwhal_rejected_total` counts every other refusal, including those of a standby that waits for a killed primary's lease to expire, and of a fenced or single router.
 
 Prometheus takes the sidecar targets from the deployment, not from the router, so `NarwhalHostDown` fires while no router lists the engine. The router targets also come from a file, so `NarwhalRouterDown` fires after the router host reboots. Prometheus sends firing alerts to the Alertmanager that `spec.ssh.monitoring.alertmanagerUrl` names on a `narwhal deploy` fleet, or `NARWHAL_ALERTMANAGER_URL` for a stack you start yourself, as in [Starting Prometheus and Grafana](../observability/01-Start-and-Verify.md#starting-prometheus-and-grafana). Without one, the Prometheus alerts page at `/alerts` is the only place they show.
 
-Every rule matches and aggregates within one `fleet`, so one fleet's active router never hides another fleet's outage. A fleet with one router and no standby raises neither `NarwhalStandbyRouterDown` nor `NarwhalMultipleRoutersReady`. Its router exports lease epoch `0` and the `active` role. `NarwhalRouterDown` pages when it stops. `NarwhalNoRouterReady` pages when it answers but admits nothing for a minute. `narwhal deploy` runs Prometheus on the primary router's host, so while that host is down no rule fires, `NarwhalRouterDown` included. Route `NarwhalWatchdog`, which always fires, to a dead man's switch outside the fleet. The switch pages when the alert stops arriving. `NarwhalRouterDown` still fires on its own while that host is up and the pair has no active router. An example is a stopped primary router with a rebooting standby host.
+Every rule matches and aggregates within one `fleet`, so one fleet's active router never hides another fleet's outage. A fleet with one router and no standby raises neither `NarwhalStandbyRouterDown` nor `NarwhalMultipleRoutersReady`. Its router exports lease epoch `0` and the `active` role. `NarwhalRouterDown` pages when it stops. `NarwhalNoRouterReady` pages when it answers but admits nothing for a minute. `narwhal deploy` runs Prometheus on the primary router's host, so while that host is down no rule fires, `NarwhalRouterDown` included. Route `NarwhalWatchdog`, which always fires, to a dead man's switch outside the fleet. The switch pages when the alert stops arriving. `NarwhalRouterDown` still fires on its own while that host is up and the pair has no active router.
 
 A stopped single router raises `NarwhalRouterDown` only, and a single router that answers but is not ready raises `NarwhalNoRouterReady`. The router rules count only samples scraped in the last 30 seconds.
 
@@ -84,4 +72,3 @@ A stopped single router raises `NarwhalRouterDown` only, and a single router tha
 
 `NarwhalRejectedRising`, `NarwhalExpiredRising` and `NarwhalRetryDeniedRising` divide by `narwhal_offered_total`, which includes early refusals and rejections. Their 1% threshold is the share at which the dashboard's [**Dropped** headline](../observability/05-Dashboard.md#headline-row) turns yellow.
 
-To see the placement and timing of one request, read the [request journal](../telemetry/01-Journal.md#diagnosing-a-request-from-the-journal).

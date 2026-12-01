@@ -1,10 +1,3 @@
-"""Tests of `narwhal fleet --target kubernetes`.
-
-They cover the workstation's request annotation, the controller's router-check Job that runs it
-against fake routers, its answer in `status.fleetRequests`, the controller's action log, and the
-rate limit.
-"""
-
 from __future__ import annotations
 
 import contextlib
@@ -53,11 +46,6 @@ DOMAIN = f"narwhal-router.{NAMESPACE}.svc.cluster.local"
 
 
 class FleetRequestTest(ControllerTest):
-    """A fleet the rig's Helm release owns, a controller that runs its requests, and fake routers.
-
-    The router-check Job's command reaches the fake routers.
-    """
-
     def setUp(self) -> None:
         super().setUp()
         self.acting = self.ready()
@@ -66,7 +54,6 @@ class FleetRequestTest(ControllerTest):
         )
         self.urls = deployment.router_urls()
         self.engines = [entry("n1", "prefill"), entry("n2")]
-        # The routers load the fleet file fleet-limits wrote.
         limits = deployment.recorded("fleet-limits") / "fleet.json"
         limits.write_text(json.dumps({"model": "served-model", "engines": self.engines}))
         self.fleet_state = Fleet(self.engines)
@@ -90,7 +77,6 @@ class FleetRequestTest(ControllerTest):
         stack.enter_context(patch.object(kubernetes_cli, "connect", lambda env, logs: self.ws))
         stack.enter_context(patch.object(kubernetes_cli, "_sleep", self.wait))
         stack.enter_context(patch.object(kubernetes_cli, "_clock", self.store.clock))
-        # The namespace comes from --namespace; the environment names none.
         stack.enter_context(patch.dict(os.environ, {}, clear=True))
         cwd = os.getcwd()
         os.chdir(self.root)
@@ -101,7 +87,6 @@ class FleetRequestTest(ControllerTest):
         return self.rig._handle(request)
 
     def wait(self, seconds: float) -> None:
-        """Each wait of the workstation lets the controller take its requests."""
         self.store.clock.advance(seconds)
         with contextlib.suppress(Exception):
             self.acting.elect()
@@ -110,11 +95,6 @@ class FleetRequestTest(ControllerTest):
         self.store.settle()
 
     def router_check(self, entry: dict[str, Any]) -> Any:
-        """Return the outcome of a router-check Job against the fake routers.
-
-        A fleet request's Job runs `host_http fleet` with the control token the Job holds. The rig
-        runs every other router-check.
-        """
         script = entry["command"][-1]
         if "host_http fleet" not in script:
             return self.gate_outcome(entry)
@@ -122,7 +102,6 @@ class FleetRequestTest(ControllerTest):
         if "host_http control" in script and not any(
             router.controls for router in self.pair.routers.values()
         ):
-            # The Job's wait for the router that controls the fleet ends without one.
             return Exit(1, "narwhal-host: no router controls the fleet at the pair\n")
         tokens = shlex.split(script.splitlines()[-1])
         request = json.loads(tokens[tokens.index("--request") + 1])
@@ -194,20 +173,16 @@ class WorkstationTests(FleetRequestTest):
         self.assertEqual(change["body"], {"engines": ["n2"], "restart": False, "deadline_s": 60.0})
         self.assertEqual(self.fleet_state.states["n2"], "drained")
         self.assertEqual(self.pair.posts(), [(self.urls[1], "/narwhal/lifecycle/drain")])
-        # The Job first waits for the one router that controls the fleet.
         [script] = self.commands
         self.assertIn("host_http control", script)
-        # The answer carries the result by the request's nonce.
         [answer] = self.answers()
         self.assertEqual(answer["nonce"], data["nonce"])
         self.assertEqual((answer["verb"], answer["outcome"]), ("drain", "ok"))
         self.assertEqual(json.loads(answer["result"])["changes"][0]["engine"], "n2")
-        # The controller logs the action in the fleet's run directory, privately.
         [logged] = self.controller_log()
         self.assertEqual((logged["action"], logged["nonce"]), ("drain", data["nonce"]))
         mode = stat.S_IMODE(record.path(self.directory()).stat().st_mode)
         self.assertEqual(mode, 0o600)
-        # The Job is gone once read; its log stays in the run directory.
         self.assertFalse(
             [
                 j
@@ -222,7 +197,6 @@ class WorkstationTests(FleetRequestTest):
         self.assertEqual(code, 1)
         writes = [r for r in self.ws_requests if r[0] in ("create", "apply", "patch", "delete")]
         self.assertEqual(set(writes), {("patch", fleet_resource.GROUP, "narwhalfleets")})
-        # The fleet's spec stays Helm's.
         managers = {
             m["manager"]
             for m in self.fleet()["metadata"]["managedFields"]
@@ -238,7 +212,6 @@ class WorkstationTests(FleetRequestTest):
             result["data"]["differences"],
             [{"engine": "n1", "difference": "drained", "error": None}],
         )
-        # A status needs no lease-holder wait, and changes nothing the log records.
         self.assertNotIn("host_http control", self.commands[-1])
         self.assertEqual(self.controller_log(), [])
         self.store.clock.advance(kubernetes_fleet.REQUEST_INTERVAL_SECONDS)
@@ -259,7 +232,6 @@ class WorkstationTests(FleetRequestTest):
         self.assertEqual(code, 0)
         [logged] = [json.loads(line) for line in record.path(run).read_text().splitlines()]
         self.assertEqual(logged["nonce"], result["data"]["nonce"])
-        # A run directory of another fleet is refused.
         found = json.loads((run / kubernetes_cli.FLEET_FILE).read_text())
         found["uid"] = "00000000-0000-4000-8000-000000000000"
         (run / kubernetes_cli.FLEET_FILE).write_text(json.dumps(found))
@@ -281,7 +253,6 @@ class WorkstationTests(FleetRequestTest):
         self.assertIn("no router controls the fleet", result["errors"][0]["message"])
 
     def test_the_workstation_asks_again_once_another_request_replaces_its_own(self):
-        # Another workstation sets the annotation before the controller takes this one's request.
         pump = self.acting.pump
         replaced: list[str] = []
 
@@ -330,8 +301,6 @@ class ControllerTests(FleetRequestTest):
         self.assertEqual(self.commands, [])
 
     def test_a_status_write_and_a_running_answer_take_the_locks_in_one_order(self):
-        # The informer's handler answers a request that arrives while another runs, under the
-        # informer's lock. A pass's status write holds the status lock meanwhile. Both finish.
         controller = self.acting
         controller._fleet_running = uuid.uuid4().hex
         nonce = self.request("status")
@@ -341,8 +310,6 @@ class ControllerTests(FleetRequestTest):
         waiting = threading.Event()
 
         class Watched:
-            """The status lock, which lets the handler queue on it while the worker holds it."""
-
             def __enter__(self) -> None:
                 if threading.current_thread() is not worker:
                     waiting.set()
@@ -416,7 +383,6 @@ class ControllerTests(FleetRequestTest):
         self.assertEqual(answer["nonce"], nonce)
         self.assertNotIn("verb", answer)
         self.assertIn("verb must be one of status, drain, readmit, reset", answer["error"])
-        # One without a nonce gets no answer.
         self.store.clock.advance(kubernetes_fleet.REQUEST_INTERVAL_SECONDS)
         self.annotate({kubernetes_fleet.FLEET_REQUEST: "not json"})
         self.acting.pump()
@@ -425,9 +391,6 @@ class ControllerTests(FleetRequestTest):
         self.assertEqual(self.commands, [])
 
     def test_a_request_whose_job_is_interrupted_is_answered_with_why(self):
-        # The router-check Job ends unread, as when its pod is gone or the API stays down past its
-        # limit. The request is answered. It does not stay in flight until the workstation's
-        # timeout.
         for verb, engines, error in (
             ("drain", ["n1"], runner.Interrupted("Job x finished and no pod of it is left")),
             ("status", [], runner.Cancelled("fleet was cancelled")),
@@ -453,7 +416,6 @@ class ControllerTests(FleetRequestTest):
                 self.assertEqual("whether the router ran" in answer["error"], verb == "drain")
 
     def test_a_request_a_restarted_controller_finds_in_flight_is_answered_with_why(self):
-        # The controller before this one took the request, named it in the status and ended.
         for verb, engines in (("drain", ["n1"]), ("status", [])):
             with self.subTest(verb=verb):
                 self.store.clock.advance(kubernetes_fleet.REQUEST_INTERVAL_SECONDS)
@@ -478,8 +440,6 @@ class ControllerTests(FleetRequestTest):
                 self.assertEqual(self.commands, [])
 
     def test_a_request_on_a_fleet_with_a_lost_node_is_answered(self):
-        # A node loss stalls the controller's passes. A fleet request must not wait on the lost node
-        # either. The passes that follow keep both the loss and the answer.
         node = self.store.get(NODE, None, "gpu-b")
         node["status"]["conditions"] = [{"type": "Ready", "status": "Unknown"}]
         self.store.put(node)

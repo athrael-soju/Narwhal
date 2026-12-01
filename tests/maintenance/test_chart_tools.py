@@ -1,5 +1,3 @@
-"""The chart tools installer keeps only a binary whose SHA-256 equals its pin."""
-
 import hashlib
 import importlib.util
 import io

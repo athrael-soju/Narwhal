@@ -1,5 +1,3 @@
-"""Check the operator procedures against the code they drive."""
-
 import inspect
 import json
 import re
@@ -23,7 +21,6 @@ from tests import CONTROL_HEADERS
 from tests.fixtures import ROOT, fleet
 
 OPERATE = ROOT / "docs/operate"
-# The subcommands of release 0.13.0's `narwhal-engine`, and of its attestation module.
 ENGINE_ACTIONS_0_13 = (
     "prepare",
     "check",
@@ -52,13 +49,10 @@ def page(relative):
 
 
 def python_heredocs(text):
-    """Return the body of every `python3 - ... <<'PY'` heredoc in the page."""
     return re.findall(r"<<'PY'\n(.*?)\nPY\n", text, flags=re.S)
 
 
 class HandoffCheckTests(unittest.IsolatedAsyncioTestCase):
-    """The held-state check of profile activation accepts a handoff the router writes."""
-
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -121,7 +115,6 @@ class HandoffVersionTests(unittest.TestCase):
 
 
 def sections(text):
-    """Split a page into its introduction and its `## ` sections, each with its heading."""
     return re.split(r"\n(?=## )", text)
 
 
@@ -130,8 +123,6 @@ def fenced(text):
 
 
 class ControlTokenDocsTests(unittest.TestCase):
-    """Every documented way to start a router gives it the control token."""
-
     def test_the_fleet_example_gives_every_input_plan_requires(self):
         import yaml
 
@@ -139,7 +130,6 @@ class ControlTokenDocsTests(unittest.TestCase):
 
         with self.assertRaises(deploy.InputError) as raised:
             deploy.inputs({})
-        # A name with a placeholder, such as NARWHAL_NODE_<n>_SSH, is per host.
         required = {
             name
             for problem in raised.exception.problems
@@ -189,14 +179,11 @@ class ControlTokenDocsTests(unittest.TestCase):
 
 
 def paragraph_before(text, index):
-    """Return the paragraph that ends before `index`."""
     head = text[:index].rstrip()
     return head[head.rfind("\n\n") + 1 :]
 
 
 class LeaseHolderDocsTests(unittest.TestCase):
-    """Procedures read the routes that only the lease holder answers at its own address."""
-
     def test_every_router_url_setup_in_operate_names_the_lease_holder(self):
         for path in sorted(OPERATE.glob("*.md")):
             text = path.read_text()
@@ -215,7 +202,6 @@ class LeaseHolderDocsTests(unittest.TestCase):
         pages += [ROOT / "docs/troubleshoot/02-Router-Recovery.md"]
         through = r"through (?:the load balancer|HAProxy)"
         route = r"`(?:GET |POST )?(/narwhal/[a-z/]+|/metrics)`"
-        # A route read in the same clause as the load balancer, before or after it.
         clause = re.compile(rf"{through}[^.;]*?{route}|{route}[^.;,]*?{through}", flags=re.I)
         for path in sorted(pages):
             for sentence in re.split(r"(?<=[.:])\s+", path.read_text()):
@@ -228,8 +214,6 @@ class LeaseHolderDocsTests(unittest.TestCase):
 
 
 class DeployRouteDocsTests(unittest.TestCase):
-    """Operate pages give the `narwhal deploy run` route for a deployed fleet."""
-
     def test_restart_and_membership_pages_link_the_rerun_table(self):
         for name in ("03-Restart-Engines.md", "08-Joining-and-Removing-Engines.md"):
             with self.subTest(page=name):
@@ -274,7 +258,6 @@ class DeployRouteDocsTests(unittest.TestCase):
             self.assertTrue(any(script in row for row in rows), script)
         for command in ("plan", "check-access", "prepare", "install", "shell", "tunnel"):
             self.assertTrue(any(f"deploy_hosts.py {command}" in row for row in rows), command)
-        # `probe` is new in this release, so the page never lists it as changed or removed.
         self.assertNotIn("narwhal-engine probe", removed)
         self.assertIn("`narwhal-engine` gains `inspect-host` and `probe`", text)
 

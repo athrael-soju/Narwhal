@@ -1,5 +1,3 @@
-"""Engine launch records bind the allocation, TP size and exposed devices."""
-
 import copy
 import unittest
 

@@ -32,9 +32,9 @@ The command adds `--decode-concurrency <decodeConcurrency>` when that field is s
 - `spec.profiling.decodeInputLens` values near the input lengths you serve.
 - `spec.profiling.decodeConcurrency` values near the concurrency you serve, when it differs from the default `1,4,16,48`.
 
-For each engine the profiler prints `<iid>: max_model_len <n>; prefill up to <x>, decode input up to <y>, decode concurrency up to <z>`, which shows how far the sweep went within that engine's checked serving plan.
+For each engine the profiler prints `<iid>: max_model_len <n>; prefill up to <x>, decode input up to <y>, decode concurrency up to <z>`.
 
-The `roles` stage writes each engine's `runtime.max_sequences` to `profiling-limits.json`. An SGLang engine without the setting gets 256 and a TensorRT-LLM engine without it gets 64.
+The `roles` stage writes each engine's `runtime.max_sequences` to `profiling-limits.json`.
 
 The profiler fits each sweep to the engine's live `max_model_len`, as [Prefill sweep](../measure/01-Profile.md#prefill-sweep) and [Decode sweep](../measure/01-Profile.md#decode-sweep) define. Decode concurrency stops at the engine's sequence limit.
 
@@ -50,7 +50,7 @@ The stage also fails when the engine never ran a decode cohort's streams togethe
 narwhal-profile: ... decode probe has insufficient complete-cohort intervals: got 0, need 96, isl=8192, c=48, tokens=64
 ```
 
-The engine never decoded 48 streams of 8,192 input tokens at once within the 64 decode tokens. The sweep always ends at the engine's sequence limit, so a lower `spec.profiling.decodeConcurrency` does not remove a cohort at that limit. Replace the `isl` length in `spec.profiling.decodeInputLens` with a shorter one and run again. Keep at least three decode lengths. With two, the decode cross-validation has little to fit and can exceed its limit.
+The sweep always ends at the engine's sequence limit, so a lower `spec.profiling.decodeConcurrency` does not remove a cohort at that limit. Replace the `isl` length in `spec.profiling.decodeInputLens` with a shorter one and run again. Keep at least three decode lengths. With two, the decode cross-validation has little to fit and can exceed its limit.
 
 The stage also fails when the prefill curve misses the per-length medians. The limits are 20% mean error and 50% worst-point error, as [Prefill fit](../measure/01-Profile.md#prefill-fit) defines:
 
@@ -58,15 +58,7 @@ The stage also fails when the prefill curve misses the per-length medians. The l
 narwhal-profile: ... n1: prefill median fit error 12.9%, worst point 55.6%; inspect the retained per-length measurements before using this profile
 ```
 
-The medians are in `host/profiles.samples.json` in the stage's attempt directory. A small model on a fast GPU can give a flat curve with a step at short prompts. An example is 17.8 ms at 256 tokens, 33.8 ms at 700 and 64.1 ms at 12,300. The fit then misses the shortest length. Remove the lengths below the step from `spec.profiling.prefillLens` and run again. Keep at least three lengths. Keep two of them on cache-block boundaries, such as 1024, 4096 and 8192. The profiler then sets `ttft_split`, as [Prefill sweep](../measure/01-Profile.md#prefill-sweep) describes. The default lengths are above such a step:
-
-```yaml
-spec:
-  profiling:
-    prefillLens: [1024, 1300, 2300, 4096, 4300, 8192, 8300, 12300]
-```
-
-The profiler writes a `.samples.json` sidecar beside the `profiles.path` store. `fleet-limits` copies both.
+The medians are in `host/profiles.samples.json` in the stage's attempt directory. A small model on a fast GPU can give a flat curve with a step at short prompts, and the fit then misses the shortest length. Remove the lengths below the step from `spec.profiling.prefillLens` and run again. Keep at least three lengths. Keep two of them on cache-block boundaries, such as 1024, 4096 and 8192. The profiler then sets `ttft_split`, as [Prefill sweep](../measure/01-Profile.md#prefill-sweep) describes. The default lengths are above such a step. The profiler writes a `.samples.json` sidecar beside the `profiles.path` store. `fleet-limits` copies both.
 
 Preflight warns when an engine's profile measures decode below its sequence limit. It reads the limit from the profile's sidecar, which `--limits` records. On a fleet with an engine contract, it reads the limit from the engine's attestation when the sidecar records a lower limit or none. Decode seats stop at the profiled maximum, as [Engine seats](../configuration/02-Serving-and-Role-Control.md#engine-seats) describes. To clear the warning, re-profile the engine with `--limits` after the applicable step:
 
@@ -134,17 +126,6 @@ The command exits 0 when the artifact is [`complete`](../cli/Check.md#calibratio
 
 Only `completed` timings enter the candidate calculation.
 
-For four engines in separate device slots, the command prints:
-
-```text
-calibration groups: 36; concurrent rounds per input length: 3; sweep 1 runs each group alone
-n1 -> n2, target 256 tokens: 100/100 completed, 0 failed
-...
-first-token calibration: runs/deployment/first-token-calibration.json
-candidate deadline: above 1.840s
-duration 1200s
-```
-
 Diagnose failed transfers and observation expiries from the attempt's log before you rely on the candidate.
 
 The client time to first token (TTFT) target must cover three terms. They are the deadline, the slowest engine's prefill of the longest calibrated input, and the router overhead. When their sum exceeds `slo.ttft_s`, preflight's [`slo` gate](../cli/Check.md#the-slo-gate) fails and prints each term:
@@ -172,24 +153,7 @@ When a fleet leaves its engines to `discover`, each engine's GPUs and transport 
 
 Without the derived topology, `plan` counts one GPU for each engine whose GPUs the fleet does not name, prints a note, and gives a higher estimate.
 
-Each rate is slower than the hardware's real rate, so the estimate is high. The measured budget of preflight falls between the estimate divided by 1.25 and the estimate. With a small model and a 0.1 s margin, the measured budgets were:
-
-| Layout | GPUs an engine | Longest length | Estimate | Measured | Measured / estimate |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Pods, one node, two engines, `ucx_tcp` | 2 | 8,190 | 1.377 s | 1.154 s | 0.84 |
-| Pods, two nodes, four engines, `ucx_tcp` | 2 | 8,190 | 1.377 s | 1.264 s | 0.92 |
-| Pods, two nodes, four engines, `ucx_tcp` | 2 | 4,096 | 1.185 s | 1.135 s | 0.96 |
-| Pods, two nodes, four engines, `ucx_tcp` | 2 | 14,394 | 1.699 s | 1.608 s | 0.95 |
-| Pods, one node, two engines, `ucx_tcp` | 2 | 16,382 | 1.810 s | 1.554 s | 0.86 |
-| Pods, two nodes, four engines, `ucx_tcp` | 2 | 16,382 | 1.810 s | 1.682 s | 0.93 |
-| Pods, two nodes, four engines, `ucx_rdma` | 2 | 16,382 | 1.002 s | 0.829 s | 0.83 |
-| Pods, two nodes, two engines, `ucx_rdma` | 2 | 16,382 | 1.002 s | 0.840 s | 0.84 |
-| One SSH host, two engines, `ucx_tcp` | 2 | 8,190 | 0.936 s | 0.857 s | 0.92 |
-| Two SSH hosts, two engines, `ucx_rdma` | 4 | 16,382 | 0.905 s | 0.861 s | 0.95 |
-| Two SSH hosts, engines left to `discover`: one on each, `ucx_rdma` | 4 | 16,382 | 0.905 s | 0.806 s to 0.847 s | 0.89 to 0.94 |
-| Pods, two nodes, one engine on each by `engines.nodes` alone, `ucx_rdma` | 4 | 4,096 | 0.746 s | 0.818 s | 1.10 |
-
-The last row lies above the band. The `ucx_rdma` price, 0.05 s plus 10 GB/s, fits the runs at 16,382 tokens, and this is the only `ucx_rdma` run at 4,096. Before a `discover` passes in the run directory, `plan` counts one GPU for each of those engines and estimates 0.783 s. The measured budget also exceeds that estimate.
+Each rate is slower than the hardware's real rate, so the estimate is high. The measured budget of preflight falls between the estimate divided by 1.25 and the estimate.
 
 `plan` exits 1 when even the estimate divided by 1.25 exceeds `spec.slo.ttftS`. The message names the term that does not fit (the deadline or the prefill) and the longest calibration length that the estimate fits:
 
@@ -197,7 +161,7 @@ The last row lies above the band. The `ucx_rdma` price, 0.05 s plus 10 GB/s, fit
 narwhal: deploy plan: the first-token budget cannot fit slo.ttft_s 1.750s: the estimate first-token deadline 1.564s + prefill of 16382 tokens 0.618s + router overhead 0.050s = 2.232s is above it by more than its 25% margin. The first-token deadline does not fit: the KV of 16382 tokens crosses ucx_tcp before the first token. The longest calibration length the estimate fits is 10717; end spec.calibration.inputTokens there, or raise spec.slo.ttftS
 ```
 
-When the estimate exceeds the target but its lower end does not, `plan` warns and continues. A fleet without `spec.slo.ttftS` has no target to compare. `plan` then prints the TTFT target that it expects `fleet-limits` to derive, 1.25 times the estimate, and the result's `data.estimate` has `verdict` `derived`. Without `--model`, `plan` prints a note that it made no estimate. The prefill term is small on these layouts. A fast GPU prefills well above 100 TFLOP/s. With a large model, whose prefill dominates, the estimate can lie more than 25% above the measured budget.
+When the estimate exceeds the target but its lower end does not, `plan` warns and continues. A fleet without `spec.slo.ttftS` has no target to compare. `plan` then prints the TTFT target that it expects `fleet-limits` to derive, 1.25 times the estimate, and the result's `data.estimate` has `verdict` `derived`. Without `--model`, `plan` prints a note that it made no estimate. With a large model, whose prefill dominates, the estimate can lie more than 25% above the measured budget.
 
 ### When the first-token budget fails
 
@@ -220,7 +184,7 @@ Profiling accepts a prefill fit with up to 20% mean error. A prefill can therefo
 
 `fleet-limits` sets `slo.origin` to `derived` in the routers' fleet. It keeps the measured figures and the headroom in `slo-targets.json` in its attempt. `narwhal deploy status` prints a line such as `slo: ttft 2.871s, tpot 0.0275s, derived`, `narwhal_slo_seconds` carries `origin="derived"`, and the dashboard names the SLO line `SLO (derived)`. A target that the fleet sets is `configured` in all of these.
 
-Derived targets pass the `slo` gate by construction, because they are preflight's own figures plus headroom. They describe the fleet as measured, not what the service needs. Before a load test or production traffic, set both targets from the service requirement, as [Setting production SLOs](../measure/02-Targets-and-Freeze.md#setting-production-slos) describes. Preflight then fails a target that the fleet cannot hold. A new profile or calibration reruns `fleet-limits`, which derives the targets again.
+Derived targets pass the `slo` gate by construction. They describe the fleet as measured, not what the service needs. Before a load test or production traffic, set both targets from the service requirement, as [Setting production SLOs](../measure/02-Targets-and-Freeze.md#setting-production-slos) describes. Preflight then fails a target that the fleet cannot hold. A new profile or calibration reruns `fleet-limits`, which derives the targets again.
 
 ### Reusing or repeating the calibration
 
@@ -288,20 +252,6 @@ Preflight and router startup report the first-token calibration:
 | `engine.first_token_timeout_s` is at or below the candidate deadline          | `FAIL`             | Stops                  |
 | Every engine runs the measured process                                        | `ok` measured line | Logs the measured line |
 | One or more engines run a relaunched process with the same process generation | `ok` reused line   | Logs the reused line   |
-
-For a fleet that runs the measured processes, preflight prints:
-
-```text
-calibration
-  ok    first-token calibration measured on the running engines: candidate 1.840s, deadline 2.5s
-```
-
-For a fleet with relaunched engines `n2` and `n4`, preflight prints:
-
-```text
-calibration
-  ok    first-token calibration reused for n2, n4: launch unchanged since capture; candidate 1.840s, deadline 2.5s
-```
 
 ### Pace gate
 

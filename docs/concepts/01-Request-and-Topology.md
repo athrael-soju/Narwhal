@@ -6,7 +6,7 @@ description: Engine contract, request execution, and fleet topology for Narwhal 
 
 ## Engine contract
 
-Every engine in a fleet meets the same contract:
+Every engine meets this contract:
 
 - Speaks the configured inference-engine dialect.
 - Produces and consumes compatible key-value (KV) cache.
@@ -27,7 +27,7 @@ An SGLang engine transfers KV through the Mooncake connector, as its [runtime fi
 
 ## Engine membership
 
-The router serves the engines in its membership snapshot, and each snapshot has a generation. Generation 0 holds the fleet file's `engines`. Each [join or removal](../operate/08-Joining-and-Removing-Engines.md) replaces the snapshot with the next generation. A joined engine starts in the `role` its join request sets, `decode` by default. A removed engine leaves after it drains. A resumed restart and a standby takeover adopt the snapshot from the [state handoff](../http-api/07-Handoff-and-Lifecycle.md#membership-in-the-handoff). A router started with resume off begins again at generation 0. `--resume` or `recovery.resume` turns resume on.
+The router serves the engines in its membership snapshot, and each snapshot has a generation. Generation 0 holds the fleet file's `engines`. Each [join or removal](../operate/08-Joining-and-Removing-Engines.md) replaces the snapshot with the next generation. A joined engine starts in the `role` its join request sets, `decode` by default, and a removed engine leaves after it drains. A resumed restart and a standby takeover adopt the snapshot from the [state handoff](../http-api/07-Handoff-and-Lifecycle.md#membership-in-the-handoff). A router started with resume off begins again at generation 0. `--resume` or `recovery.resume` turns resume on.
 
 ## Request execution
 
@@ -47,11 +47,9 @@ A [retry](../configuration/02-Serving-and-Role-Control.md#waiting-engine-seats-a
 
 ## Fleet topology
 
-A fleet's topology sets how its engines divide prefill and decode work.
-
 ### Aggregated serving
 
-Every engine does both prefill and decode, with local KV. Long prefills share a scheduler with decode batches.
+Every engine does both prefill and decode, with local KV, so long prefills share a scheduler with decode batches.
 
 ![Four identical replicas, each serving prefill and decode.](../assets/architectures/aggregated.svg)
 
@@ -63,7 +61,7 @@ A fixed prefill pool and a fixed decode pool serve requests. An operator changes
 
 ### Adaptive cold-swap
 
-Engines change pools by draining and relaunching. Capacity arrives after restart, weight load, and validation.
+Engines change pools by draining and relaunching.
 
 ![One engine draining and restarting in the decode pool.](../assets/architectures/coldswap.svg)
 

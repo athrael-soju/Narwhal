@@ -1,14 +1,4 @@
-"""The local target of `narwhal deploy`: a fleet on one workstation.
-
-A `NarwhalFleet` file whose `spec.local` names a dev template defines the fleet. The run
-directory is the dev instance. It holds `fleet.yaml`, the downloads under `assets`, the
-instance files that `prepare` writes from the fleet file, `lifecycle.json`, the router token
-and one `run-*` directory for each generation of the fleet.
-
-The fleet file is the only input. `instance.json` keeps the SHA-256 of the settings that it was
-written from. When the fleet file changes, a run writes the instance again, once the fleet is
-stopped, and the stage graph reruns from `package`.
-"""
+"""The local target of `narwhal deploy`: a fleet on one workstation."""
 
 from __future__ import annotations
 
@@ -36,16 +26,12 @@ from narwhal.deployment.runner import RunResult
 from . import downloads, launch, lifecycle, template
 from .template import starts_directly
 
-# The run directory `--target local` uses unless `--run` names another, and its fleet file.
 DEFAULT_RUN = Path("runs/dev")
 FLEET_FILE = "fleet.yaml"
-# The files `prepare` writes from the fleet file.
 INSTANCE_FILES = ("instance.json", "template.json", "fleet.json", "engine-launch.json")
-# The key in `instance.json` that holds the digest of the settings it was written from.
 SETTINGS = "fleet_settings"
 DOCS = "https://athrael-soju.github.io/Narwhal/cli/Dev/"
 
-# The spec fields of the other targets, and the local field that replaces each where one does.
 REFUSED = {
     "ssh": "spec.local",
     "engines": "spec.local.model, spec.local.engineCount, spec.local.portBase and spec.local.gpus",
@@ -61,7 +47,6 @@ REFUSED = {
     "stopped": None,
     "retainRuns": None,
 }
-# The fields of spec.local that apply to one kind of template only.
 LAUNCHED_ONLY = ("tokenizerDir", "gpus", "interface", "memory")
 DIRECT_ONLY = ("accelerator", "engineBinary")
 
@@ -78,10 +63,7 @@ def installed() -> dict[str, dict[str, Any]]:
 
 
 def default_template() -> str:
-    """Return the installed template that a fleet file runs when init names none.
-
-    Its engines start directly and run on a GPU or on the CPU.
-    """
+    """Return the installed template that a fleet file runs when init names none."""
     return next(name for name, document in installed().items() if document.get("setup_default"))
 
 
@@ -145,10 +127,7 @@ class Fleet:
         return starts_directly(self.template)
 
     def settings(self) -> dict[str, Any]:
-        """Return everything that shapes the instance: the template's bytes and every field.
-
-        Paths are resolved against the fleet file's directory.
-        """
+        """Return everything that shapes the instance: the template's bytes and every field."""
         local = self.local
         local.pop("templateSha256", None)
         for name in ("engineBinary", "model", "tokenizerDir"):
@@ -262,11 +241,7 @@ def _overridden(spec: dict[str, Any], fields: dict[str, Any]) -> dict[str, Any]:
 
 
 def _router_fields(fleet: Fleet, document: dict[str, Any]) -> dict[str, Any]:
-    """Return the router fleet file with the fleet file's SLO and router settings applied.
-
-    The fleet file's settings go over the template's. A fleet file without SLO targets keeps
-    the template's.
-    """
+    """Return the router fleet file with the fleet file's SLO and router settings applied."""
     document = copy.deepcopy(document)
     slo = fleet.spec.get("slo")
     if slo is not None:
@@ -294,9 +269,6 @@ def _router_fields(fleet: Fleet, document: dict[str, Any]) -> dict[str, Any]:
                 [f"spec.slo, spec.controller, spec.serving or spec.recovery: {error}"]
             ) from None
     return document
-
-
-# Writing the fleet file.
 
 
 def fleet_text(local: dict[str, Any]) -> str:
@@ -327,11 +299,7 @@ def init(
     local: dict[str, Any] | None = None,
     get: downloads.Fetch = downloads.fetch,
 ) -> dict[str, Any]:
-    """Write `root/fleet.yaml` for `template_name` with the spec.local fields `local`.
-
-    Then download what the template pins. A fleet file that exists is kept when it is the same, and
-    refused, naming the fields that differ, when it is not.
-    """
+    """Write `root/fleet.yaml` for `template_name` with the spec.local fields `local`."""
     name = template_name or default_template()
     _, sha256 = _read_template(name, root)
     wanted = {"template": name, "templateSha256": sha256, **(local or {})}
@@ -364,14 +332,8 @@ def init(
     }
 
 
-# Preparing the instance.
-
-
 def fetch(fleet: Fleet, root: Path, get: downloads.Fetch = downloads.fetch) -> dict[str, Any]:
-    """Download what the template pins and the fleet file does not give, into `root/assets`.
-
-    Return the sources of the instance as `template.materialize` takes them, and the downloads.
-    """
+    """Download what the template pins and the fleet file does not give, into `root/assets`."""
     local = fleet.local
     base = fleet.path.parent
     assets = root / "assets"
@@ -466,11 +428,7 @@ def _stopped(root: Path) -> None:
 
 
 def prepare(fleet: Fleet, root: Path, get: downloads.Fetch = downloads.fetch) -> dict[str, Any]:
-    """Bring the instance in `root` to the fleet file's settings.
-
-    It keeps the instance when they match. Otherwise it downloads what is missing and writes the
-    instance again, which needs the fleet stopped.
-    """
+    """Bring the instance in `root` to the fleet file's settings."""
     if prepared(fleet, root):
         return {"instance": "reused", "downloaded": []}
     _stopped(root)
@@ -499,9 +457,6 @@ def prepare(fleet: Fleet, root: Path, get: downloads.Fetch = downloads.fetch) ->
                 write_private(root / name, text)
             raise
     return {"instance": "rewritten" if held else "written", "downloaded": found["downloaded"]}
-
-
-# The stage commands.
 
 
 def _state(root: Path) -> dict[str, Any] | None:
@@ -568,18 +523,12 @@ def status(root: Path) -> dict[str, Any]:
     return {**found, "record": record, "checks": checks}
 
 
-# What `init` writes in a run directory before any run prepares an instance there. A first run
-# that failed before it prepared an instance leaves the lock.
 LOCK_FILE = "lifecycle.lock"
 INIT_PATHS = (FLEET_FILE, "assets", LOCK_FILE)
 
 
 def _not_local(path: Path, *, strict: bool) -> list[str]:
-    """Return why the fleet file at `path` is no local fleet.
-
-    With `strict`, it returns every problem `check` finds. Otherwise it returns only a file that
-    names another target.
-    """
+    """Return why the fleet file at `path` is no local fleet."""
     try:
         document = read_document(path)
     except InputError as error:
@@ -626,14 +575,8 @@ def _deletable(root: Path, prepared: bool) -> None:
 
 
 def down(root: Path, *, delete: bool = False) -> dict[str, Any]:
-    """Stop the fleet's processes, and with `delete` delete the run directory too.
-
-    Deletion removes the downloads and logs. A directory is refused and left as it is when it
-    holds a fleet file of another target, or holds no instance and anything that `init` did not
-    write.
-    """
+    """Stop the fleet's processes, and with `delete` delete the run directory too."""
     if not (root / "instance.json").is_file():
-        # A run directory that init wrote and no run prepared holds nothing that runs.
         if delete and (root / FLEET_FILE).exists():
             _deletable(root, prepared=False)
             if (root / "assets").is_dir():

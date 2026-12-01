@@ -1,5 +1,3 @@
-"""Exercise the real benchmark runner and a separate client process over HTTP."""
-
 import json
 import shutil
 import sys
@@ -23,10 +21,7 @@ class RunnerTests(unittest.TestCase):
         self.base = self.serve()
 
     def serve(self, *, serving_only: bool = False) -> str:
-        """Serve the fake router, or with `serving_only` the load balancer in front of it.
-
-        The load balancer answers 404 on /narwhal/state and /metrics.
-        """
+        # The load balancer answers 404 on /narwhal/state and /metrics.
         outer = self
 
         class Handler(BaseHTTPRequestHandler):

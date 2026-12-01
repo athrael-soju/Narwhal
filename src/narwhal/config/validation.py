@@ -51,7 +51,6 @@ def validate(config: FleetConfig, source: str = "config") -> None:
         ("controller.thresholds.dwell_s", config.thresholds.dwell_s),
         ("controller.reactive.movement_margin", config.reactive_movement_margin),
         ("serving.graceful_timeout_s", config.graceful_timeout_s),
-        # 0 disables the gap bound between decode chunks.
         ("engine.decode_read_timeout_s", config.decode_read_timeout_s),
         # 0 disables the guard. A positive value caps donor residency on flips.
         ("controller.thresholds.flip_resident_guard", config.thresholds.flip_resident_guard),
@@ -79,7 +78,6 @@ def validate(config: FleetConfig, source: str = "config") -> None:
     for name, value in at_least_one:
         if value < 1:
             problems.append(f"{name} must be at least 1, got {value}")
-    # The derived budget replaces 0 in the stored config.
     if config.control_connections < 0:
         problems.append(
             f"engine.control_connections must be nonnegative, got {config.control_connections}"
@@ -185,8 +183,7 @@ def validate(config: FleetConfig, source: str = "config") -> None:
     ):
         if value < 1:
             problems.append(f"{name} must be at least 1, got {value}")
-    # Nominal count is one residual per engine per monitor pass. Slow passes
-    # and missing observations can leave fewer.
+    # Nominal count is one residual per engine per monitor pass; slow passes leave fewer.
     if config.monitor_interval_s > 0 and config.health_window_s >= 1:
         nominal_samples = math.floor(config.health_window_s / config.monitor_interval_s)
         if nominal_samples < config.health_min_samples:

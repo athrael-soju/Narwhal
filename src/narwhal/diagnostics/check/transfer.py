@@ -32,11 +32,8 @@ async def gate_hca(
 ) -> dict[str, Mapping[str, Any]]:
     """Read the HCA port of each live engine that sends KV through it, even on its own host.
 
-    The sidecar publishes the port only for a launch with no shared-memory device and no CUDA IPC.
-    An engine whose counter is unreadable fails when a live peer on its host can send it KV or
-    take KV from it. A port without the counter file skips that check instead, and `rep` records
-    the engine in `hca_unchecked`. Two readings share a host when both name it and the names
-    match, or else when their boot IDs match. The function returns the readings with a counter.
+    A port without the counter file skips the same-host check, and `rep` records the engine in
+    `hca_unchecked`.
     """
     readings: dict[str, Mapping[str, Any]] = {}
     # A line is passed, failed or None for a skipped check.
@@ -108,11 +105,7 @@ async def gate_hca(
 
 
 def _one_host(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
-    """Return whether two HCA readings come from one host.
-
-    The test uses the host name when both readings name theirs, because nodes that share a kernel
-    share its boot ID. Otherwise it uses the boot ID.
-    """
+    """Return whether two HCA readings come from one host."""
     if a.get("host") and b.get("host"):
         return bool(a["host"] == b["host"])
     return bool(a["boot_id"] == b["boot_id"])
@@ -136,7 +129,6 @@ async def gate_produce(
     print("produce")
     handoffs: dict[str, PrefillResult | None] = {}
     if client.kv.concurrent:
-        # A concurrent prefill leg completes only with its decode leg.
         for spec in cfg.engines:
             if spec.iid in live:
                 handoffs[spec.iid] = None
@@ -144,7 +136,6 @@ async def gate_produce(
             else:
                 rep.skip(f"{spec.iid} produce: unreachable")
         return handoffs
-    # A model may end the probe prompt at once, and a leg that ends there hands off nothing.
     body = {
         "model": cfg.model,
         "prompt": PROBE_PROMPT,
@@ -179,11 +170,7 @@ async def gate_consume(
     *,
     key: EngineKey | None = None,
 ) -> None:
-    """Probe each selected pair's KV handoff.
-
-    `hca` holds the readings of `gate_hca`. A pair of those engines on one host must raise the
-    producer's HCA transmit counter, which shows the KV crossed the HCA.
-    """
+    """Probe each selected pair's KV handoff."""
     hca = hca or {}
     key = key or EngineKey(cfg)
     print(f"consume ({'mesh' if mesh else 'ring'}, {repeats}x)")
@@ -201,7 +188,6 @@ async def gate_consume(
     pairs = validation_pairs([by_id[i] for i in ids], mesh)
 
     dialect = load_backend(cfg.backend).dialect
-    # A model may end the probe prompt at once.
     body = {
         "model": cfg.model,
         "prompt": PROBE_PROMPT,
@@ -249,7 +235,6 @@ async def gate_consume(
                 )
                 started = decode_started = time.monotonic()
                 tokens = 0
-                # An engine without a transfer counter reports the leg's transfer in its reply.
                 reported = evidence is not None and bool(dialect.transfer_report_headers)
                 payloads: list[dict[str, Any]] = []
                 async for batch in client.decode_handoff(
