@@ -19,7 +19,7 @@ narwhal deploy status
 narwhal deploy down
 ```
 
-`plan`, `run`, `status` and `down` keep the run in `.narwhal/runs/<fleet name>`, named after `spec.ssh.monitoring.fleetName`, unless `--run` names another directory. A Kubernetes fleet needs no `init`. The controller derives the nodes and generates the Secrets. Start from a [reference layout](../deploy/getting-started/Kubernetes.md#writing-the-fleet) and check it with `plan`:
+`plan`, `run`, `status` and `down` keep the run in `.narwhal/runs/<fleet name>`, named after `spec.ssh.monitoring.fleetName`, unless `--run` names another directory. A new fleet name moves that directory, and the run there starts from nothing while the earlier run's containers still hold the ports. While the new directory holds no run, `plan` and `run` print a `Note:` for each run directory beside it whose run deployed the same engine hosts and roles, with the `--run` that goes on with that run and the `narwhal deploy down --run` that stops it. A Kubernetes fleet needs no `init`. The controller derives the nodes and generates the Secrets. Start from a [reference layout](../deploy/getting-started/Kubernetes.md#writing-the-fleet) and check it with `plan`:
 
 ```bash
 narwhal deploy plan --target kubernetes

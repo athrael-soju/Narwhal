@@ -665,6 +665,35 @@ class DeployTests(unittest.TestCase):
         code, result = self.deploy("down")
         self.assertEqual((code, self.units()), (0, []))
 
+    def test_plan_names_the_run_a_fleet_ran_under_its_earlier_name(self):
+        # The default run directory follows spec.ssh.monitoring.fleetName.
+        self.run = self.fleet.run_directory = self.root / ".narwhal/runs/fleet-a"
+        self.run.parent.mkdir(mode=0o700, parents=True)
+        code, result = self.deploy("run")
+        self.assertEqual(code, 0, result)
+        run_id = run_record.read(self.run)["run_id"]
+        os.environ["NARWHAL_FLEET_NAME"] = "fleet-b"
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            code = fleet_files.main(["deploy", "plan", "--format", "json"])
+        result = json.loads(out.getvalue())
+        renamed = self.root / ".narwhal/runs/fleet-b"
+        self.assertEqual(result["data"]["run"], str(renamed))
+        self.assertIn(
+            f"{self.run} holds run {run_id} on these engine hosts. {renamed} holds no run yet, "
+            "as after a change of spec.ssh.monitoring.fleetName. The containers of that run can "
+            f"hold the fleet's ports. Give --run {self.run} to continue that run, or stop it "
+            f"first with narwhal deploy down --run {self.run}",
+            result["data"]["notes"],
+        )
+        # Other hosts are another fleet's.
+        os.environ["NARWHAL_NODE_2_SSH"] = "deploy@h9"
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            fleet_files.main(["deploy", "plan", "--format", "json"])
+        notes = json.loads(out.getvalue())["data"]["notes"]
+        self.assertFalse([note for note in notes if str(self.run) in note], notes)
+
     def test_plan_names_a_witness_left_on_a_host_the_fleet_no_longer_names(self):
         os.environ["NARWHAL_WITNESS_SSH"] = "deploy@h3"
         code, result = self.deploy("run")

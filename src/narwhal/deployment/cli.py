@@ -122,7 +122,8 @@ FILE_ACTIONS = tuple(name for name in DESCRIPTIONS if name not in ("init", "cach
 # file that init writes into the run directory.
 STAGE_ACTIONS = ("plan", "run", "status", "down")
 LOCAL_RUN = local_target.DEFAULT_RUN
-# The run directories of the fleets on SSH hosts and Kubernetes, by `metadata.name`.
+# The run directories of the fleets on SSH hosts and Kubernetes, by `spec.ssh.monitoring.fleetName`
+# or `metadata.namespace`.
 RUNS = Path(".narwhal/runs")
 LOCAL_FLEET = local_target.FLEET_FILE
 # The stage commands that attach on Kubernetes to the fleet the cluster holds. Helm, kubectl or a
@@ -1506,7 +1507,11 @@ def _topology_notes(args: argparse.Namespace, env: dict[str, str]) -> list[str]:
     """
     if args.target == "ssh":
         exposed = [] if getattr(args, "fleet_written", None) else _exposure(env)
-        left = stage_run.stranded(args.run.resolve(), env)
+        directory = args.run.resolve()
+        left = stage_run.stranded(directory, env)
+        # The default run directory follows the fleet's name, so a renamed fleet starts afresh.
+        if directory.parent == RUNS.resolve():
+            left += stage_run.earlier_runs(directory, env)
         return [stage_run.survival(env), *exposed, *left]
     return []
 

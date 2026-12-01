@@ -808,8 +808,8 @@ def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> di
     source = "environment"
     return {
         "access": Input.value(access, "NARWHAL_SSH_KNOWN_HOSTS and the password variables"),
-        "destinations": Input.value(destinations, "the SSH destination variables"),
-        "router_hosts": Input.value(router_hosts, "the SSH destination variables"),
+        "destinations": Input.value(destinations, DESTINATIONS),
+        "router_hosts": Input.value(router_hosts, DESTINATIONS),
         "discovery": Input.value(discovered, source),
         "model": Input.value(model, source if model else "no NARWHAL_MODEL_SOURCE"),
         "release": Input.value(_values(env, RELEASE), "spec.release"),
@@ -836,6 +836,9 @@ def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> di
     }
 
 
+DESTINATIONS = "the SSH destination variables"
+
+
 def _placed(env: Mapping[str, str], hosts: Sequence[Host], *, engines: bool) -> dict[str, Any]:
     """Return the SSH destination and the engine roles, or the other roles, of each host."""
     found: dict[str, Any] = {}
@@ -844,6 +847,46 @@ def _placed(env: Mapping[str, str], hosts: Sequence[Host], *, engines: bool) -> 
         if roles:
             found[host.id] = {"ssh": env[host.ssh_env], "roles": roles}
     return found
+
+
+def earlier_runs(directory: Path, env: Mapping[str, str]) -> list[str]:
+    """Return a note for each other run directory beside `directory` that deployed these hosts.
+
+    It applies while `directory` holds no run yet, as after the fleet's name changed and with it
+    the default run directory. A run deployed these hosts when its record's `destinations` input
+    is this fleet's, keyed under that run's salt. Its containers may hold the fleet's ports.
+    """
+    from . import run_record
+
+    if (directory / run_record.RECORD).exists() or not directory.parent.is_dir():
+        return []
+    try:
+        digest = Input.value(
+            _placed(env, discovery.derive_hosts(env), engines=True), DESTINATIONS
+        ).digest
+    except (KeyError, ValueError):
+        return []
+    notes = []
+    for other in sorted(directory.parent.iterdir()):
+        try:
+            check_directory(other)
+            secret = run_record.find_salt(other)
+            record = run_record.read(other) if secret is not None else None
+        except (OSError, ValueError):
+            continue
+        if secret is None or record is None or record["target"] != "ssh" or other == directory:
+            continue
+        if record["inputs"].get("destinations", {}).get("digest") != run_record.keyed(
+            secret, digest
+        ):
+            continue
+        notes.append(
+            f"{other} holds run {record['run_id']} on these engine hosts. {directory} holds no "
+            "run yet, as after a change of spec.ssh.monitoring.fleetName. The containers of that "
+            f"run can hold the fleet's ports. Give --run {other} to continue that run, or stop it "
+            f"first with narwhal deploy down --run {other}"
+        )
+    return notes
 
 
 def _claimed() -> dict[str, tuple[str, ...]]:
