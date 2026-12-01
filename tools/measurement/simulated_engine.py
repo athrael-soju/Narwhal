@@ -30,7 +30,6 @@ DONE_FRAME = b"data: [DONE]\n\n"
 EVENT_STREAM = "text/event-stream; charset=utf-8"
 METRICS_TYPE = "text/plain; version=0.0.4; charset=utf-8"
 BACKLOG = 4096
-# Token i carries the ID 1000 + i % 1000.
 TOKEN_IDS = tuple(b"[%d]" % (1000 + i) for i in range(1000))
 
 
@@ -316,7 +315,6 @@ class LlamacppWire:
     def __init__(self) -> None:
         # Slot files live in one directory that every engine shares.
         self.saved: set[str] = set()
-        # Engines in separate processes share their slot files through this directory.
         self.directory: Path | None = None
 
     def route(
@@ -387,13 +385,8 @@ class LlamacppWire:
 
 
 class TrtllmWire:
-    """trtllm-serve's routes.
+    """trtllm-serve's routes."""
 
-    They cover prompt-only tokenize, JSON iteration statistics and two-leg disaggregation
-    through `disaggregated_params`.
-    """
-
-    # Body fields the server refuses, as it refuses every field outside its request schema.
     REFUSED = ("return_token_ids", "stream_interval", "kv_transfer_params", "min_tokens")
 
     def route(
@@ -454,7 +447,6 @@ class TrtllmWire:
             or type(params.get("ctx_request_id")) is not int
         ):
             return error(400, "invalid disaggregated_params", "BadRequestError")
-        # A completion leg carries the IDs as its prompt, a chat leg beside its messages.
         ids = payload.get("prompt_token_ids" if "messages" in payload else "prompt")
         if not isinstance(ids, list):
             return error(400, "a generation leg continues from prompt token IDs", "BadRequestError")
@@ -512,7 +504,6 @@ class SimulatedEngine:
     ) -> None:
         self.iid = iid
         self.wire = PROTOCOLS[backend]
-        # Shared rooms make engines serve only their live role and pair the two legs.
         self.rooms = rooms
         self.transfers = 0
         self.transfer_seconds = 0.0

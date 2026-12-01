@@ -50,7 +50,6 @@ def _scalar(value: Any) -> str:
     if isinstance(value, int):
         return str(value)
     if isinstance(value, str):
-        # A JSON string is a YAML double-quoted scalar.
         return json.dumps(value)
     if value == {}:
         return "{}"
@@ -84,10 +83,7 @@ def yaml_lines(value: Any, indent: int = 0) -> list[str]:
 
 
 def crd_template() -> str:
-    """Return the chart's `crds/` file: `fleet_resource.crd()` as plain YAML.
-
-    Helm never templates the `crds/` directory.
-    """
+    """Return the chart's `crds/` file: `fleet_resource.crd()` as plain YAML."""
     return "\n".join([CRD_HEADER, *yaml_lines(fleet_resource.crd())]) + "\n"
 
 
@@ -106,14 +102,7 @@ def _define(name: str, value: str) -> str:
 
 
 def fleet_template() -> str:
-    """Return the `narwhal.fleet.*` templates that the chart's RBAC, monitoring and policy share.
-
-    They hold the fleet's API version, kind and name, the CRD and controller Lease names, the
-    gate label, the engine pods' checked-launch and attestation-port annotations, the ConfigMap
-    the controller lists the sidecars in, and the model volume rules of
-    `fleet_resource.check_model_volume`. Each pattern is a CEL raw string, so it holds no single
-    quote.
-    """
+    """Return the `narwhal.fleet.*` templates that the chart's RBAC, monitoring and policy share."""
     patterns = {
         "narwhal.fleet.hostPathRefused": fleet_resource.HOST_PATH_REFUSED,
         "narwhal.fleet.normalisedPath": fleet_resource._NORMALISED,
@@ -136,7 +125,6 @@ def fleet_template() -> str:
         "narwhal.fleet.sidecarTargets": kubernetes_objects.SIDECAR_TARGETS,
         "narwhal.fleet.sidecarTargetsKey": kubernetes_objects.SIDECAR_TARGETS_KEY,
         "narwhal.fleet.modelVolume": kubernetes_objects.MODEL_VOLUME,
-        # JSON lists, which are CEL list literals too.
         "narwhal.fleet.modelVolumeSources": json.dumps(list(MODEL_VOLUME_SOURCES)),
         "narwhal.fleet.hostNetworkGates": json.dumps(list(kubernetes_objects.HOST_NETWORK_KINDS)),
         "narwhal.fleet.modelWriteGates": json.dumps(list(kubernetes_objects.MODEL_WRITE_KINDS)),
