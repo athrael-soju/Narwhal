@@ -146,7 +146,7 @@ Status colours:
 
 In a takeover, the router that held the lease turns Fenced while it finishes its open streams. It then turns Down, and Standby once it restarts. The other router turns Active at a higher epoch.
 
-**Lease witness**, below it, shows the [`narwhal-witness`](../telemetry/03-Metrics-and-Control.md#reading-the-lease-witness) of a pair started with `--lease-url`. Each router gets a green lane while the witness counts its lease unexpired, and the Witness lane turns red while the witness's scrape fails. The lanes below give the lease epoch, the claims the witness refused in the last minute and the seconds left of a start hold. A fleet without a witness shows `No witness scraped`.
+**Lease witness**, below it, shows the [`narwhal-witness`](../telemetry/03-Metrics-and-Control.md#reading-the-lease-witness) of a pair started with `--lease-url`. Each router gets a green lane while the witness counts its lease unexpired, and the Witness lane turns red while the witness's scrape fails. The lanes below give the lease epoch, the claims the witness refused in the last minute and the seconds left of a start hold. When Prometheus scraped no witness in the selected time range, as for a fleet with a single router or a fleet on Kubernetes, the panel shows one lane labelled **This fleet has no witness**.
 
 ## Engines and engine role history
 

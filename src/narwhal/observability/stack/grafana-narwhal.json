@@ -4675,7 +4675,7 @@
         "spec": {
           "id": 113,
           "title": "Lease witness",
-          "description": "The narwhal-witness a router pair on SSH hosts elects its primary through, when it has one. Each router's lane shows when the witness counts its lease unexpired, from narwhal_witness_lease_holder, and the Witness lane shows Down while its scrape fails. The lanes below show the lease epoch, the claims the witness refused in the last minute, and the seconds left of the hold of a witness that started without its state file.",
+          "description": "The narwhal-witness a router pair on SSH hosts elects its primary through, when it has one. Each router's lane shows when the witness counts its lease unexpired, from narwhal_witness_lease_holder, and the Witness lane shows Down while its scrape fails. The lanes below show the lease epoch, the claims the witness refused in the last minute, and the seconds left of the hold of a witness that started without its state file. When Prometheus scraped no witness in the time range, as for a fleet with a single router, one lane says This fleet has no witness.",
           "data": {
             "kind": "QueryGroup",
             "spec": {
@@ -4763,6 +4763,23 @@
                       "uid": "${DS_PROMETHEUS}"
                     },
                     "refId": "E"
+                  }
+                },
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "prometheus",
+                      "spec": {
+                        "expr": "vector(0) unless on() count(max_over_time(up{job=\"narwhal-witness\"}[$__range] @ end()))",
+                        "legendFormat": "This fleet has no witness"
+                      }
+                    },
+                    "datasource": {
+                      "type": "prometheus",
+                      "uid": "${DS_PROMETHEUS}"
+                    },
+                    "refId": "F"
                   }
                 }
               ],
@@ -4891,6 +4908,28 @@
                           "mode": "fixed",
                           "fixedColor": "transparent"
                         }
+                      }
+                    ]
+                  },
+                  {
+                    "matcher": {
+                      "id": "byFrameRefID",
+                      "options": "F"
+                    },
+                    "properties": [
+                      {
+                        "id": "mappings",
+                        "value": [
+                          {
+                            "type": "value",
+                            "options": {
+                              "0": {
+                                "text": "No witness",
+                                "color": "transparent"
+                              }
+                            }
+                          }
+                        ]
                       }
                     ]
                   }
