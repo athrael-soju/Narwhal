@@ -191,7 +191,12 @@ class DirectLifecycleTests(DirectInstance):
         self.init()
         other = self.folder / "other"
         other.mkdir()
-        alive = {"name": "engine-1", "identity": {"pid": os.getpid()}}
+        leader = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True
+        )
+        self.addCleanup(leader.wait)
+        self.addCleanup(leader.kill)
+        alive = {"name": "engine-1", "identity": native_engine.process_identity(leader.pid)}
         launched = {"phase": "launched", "processes": [alive]}
         (other / "lifecycle.json").write_text(json.dumps(launched))
         lifecycle._started_elsewhere(other, record=True)
@@ -205,6 +210,10 @@ class DirectLifecycleTests(DirectInstance):
         ended.wait()
         dead = {"name": "engine-1", "identity": {"pid": ended.pid}}
         (other / "lifecycle.json").write_text(json.dumps({**launched, "processes": [dead]}))
+        self.assertFalse(lifecycle._fleet_up(other))
+        # A recorded PID that another process took after a reboot holds nothing either.
+        reused = {"name": "engine-1", "identity": {**alive["identity"], "boot_id": "other-boot"}}
+        (other / "lifecycle.json").write_text(json.dumps({**launched, "processes": [reused]}))
         self.assertFalse(lifecycle._fleet_up(other))
         # An instance whose lock is held is starting or changing.
         with lifecycle.locked(other):
