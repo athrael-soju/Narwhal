@@ -2321,6 +2321,8 @@ class KubernetesDeployment:
         # The uid of each gate Job this process created or adopted, by name: the gate reads
         # that Job alone, whatever holds its name later.
         self._uids: dict[str, str] = {}
+        # The fleet's pods being deleted on each gate Job's node as the Job was made, by name.
+        self._old_pods: dict[str, list[str]] = {}
         # The key check's salt and HMAC, until the run directory can keep them.
         self._credential: dict[str, str] | None = None
         self.state_root = state_root
@@ -3060,7 +3062,9 @@ class KubernetesDeployment:
             record(names)
         recorded: Mapping[str, str] = getattr(context, "job_uids", None) or {}
         record_uid = getattr(context, "record_job_uid", None)
-        for name, inputs, document in built:
+        for gate, (name, inputs, document) in zip(gates, built, strict=True):
+            # A refusal at admission may come from these, even once they are gone.
+            self._old_pods[name] = self.old_pods(cluster, gate.node, {}) if gate.node else []
             if isinstance(context, _LiveContext):
                 # A live check never adopts a Job: one under its name is an earlier check's.
                 self.remove(cluster, JOB, name)
@@ -3192,6 +3196,7 @@ class KubernetesDeployment:
             for pod in pods:
                 if cause := never_runs(pod, scheduled=False):
                     self.remove(cluster, JOB, name)
+                    self._refused_for_old_pods(context, cluster, gate, name, pod, cause, deadline)
                     raise GateFailed(here, f"Job {name}", 4, cause, context.directory / "logs")
             if gate.node and (
                 why := self._patient(
@@ -3243,7 +3248,8 @@ class KubernetesDeployment:
             if gate.files:
                 self._patient(name, limit, lambda: self.remove(cluster, CONFIG_MAP, name))
             raise Interrupted(f"Job {name}: {why}; the next pass runs the gate again")
-        if failed and pod and never_runs(pod, scheduled=False):
+        if failed and pod and (cause := never_runs(pod, scheduled=False)):
+            self._refused_for_old_pods(context, cluster, gate, name, pod, cause, deadline)
             # A pod the kubelet refused ran nothing, so it has no log to read.
             output = ""
         else:
@@ -3266,6 +3272,77 @@ class KubernetesDeployment:
             )
         files = {} if gate.plain else gate_files(output)
         return GateResult(name, log, output, files, pod)
+
+    def old_pods(self, cluster: Cluster, node: str, pod: Mapping[str, Any]) -> list[str]:
+        """Return the fleet's engine and gate pods, but `pod`, that are being deleted on `node`.
+
+        Such a pod holds its node's resources, such as GPUs, until the kubelet ends it. The pods
+        are found by their labels, since their StatefulSet or Job may be gone.
+        """
+        uid = (pod.get("metadata") or {}).get("uid")
+        found = set()
+        for component in (kubernetes_objects.ENGINE, kubernetes_objects.GATE):
+            for other in cluster.list(POD, kubernetes_objects.labels(component)):
+                meta = other.get("metadata") or {}
+                on_node = (other.get("spec") or {}).get("nodeName") == node
+                if on_node and meta.get("uid") != uid and meta.get("deletionTimestamp"):
+                    found.add(str(meta.get("name")))
+        return sorted(found)
+
+    def _refused_for_old_pods(
+        self,
+        context: StageContext,
+        cluster: Cluster,
+        gate: Gate,
+        name: str,
+        pod: Mapping[str, Any],
+        cause: str,
+        deadline: float,
+    ) -> None:
+        """Interrupt a gate the kubelet refused for want of what the fleet's old pods still hold.
+
+        A node that returns ends the pods deleted while it was lost only then, and refuses a new
+        pod meanwhile with `OutOf<resource>`. The gate waits for them to go, within its own and
+        its stage's limit, and the next pass runs it again. Without such a pod, now or as the Job
+        was made, the refusal is a shortage, and this returns for the caller to fail the gate.
+        """
+        reason = str((pod.get("status") or {}).get("reason") or "")
+        if not gate.node or not reason.startswith("OutOf"):
+            return
+        old = sorted({*self.old_pods(cluster, gate.node, pod), *self._old_pods.get(name, [])})
+        if not old:
+            return
+        self.remove(cluster, JOB, name)
+        if gate.files:
+            self.remove(cluster, CONFIG_MAP, name)
+        self.announce(
+            f"Job {name}: {cause}; waiting for the fleet's pods {', '.join(old)}, which node "
+            f"{gate.node} still ends, to go"
+        )
+        while left := self.old_pods(cluster, gate.node, pod):
+            if why := self.node_lost(cluster, gate.node):
+                raise NodeLost(
+                    f"Job {name} cannot run: node {gate.node} {why}; "
+                    + (
+                        self.node_gone(gate.node)
+                        if why == GONE
+                        else "the controller tries again once the node is Ready"
+                    )
+                )
+            if self.clock() > deadline:
+                raise GateFailed(
+                    gate.node,
+                    f"Job {name}",
+                    4,
+                    f"{cause}; the fleet's pods {', '.join(left)} being deleted on node "
+                    f"{gate.node} still hold it",
+                    context.directory / "logs",
+                )
+            self.pause(POLL_SECONDS)
+        raise Interrupted(
+            f"Job {name}: {cause}, while the fleet's pods {', '.join(old)} being deleted on node "
+            f"{gate.node} held its resources. They are gone, and the next pass runs the gate again"
+        )
 
     def gates(
         self, context: StageContext, gates: Sequence[Gate], into: Path | None = None

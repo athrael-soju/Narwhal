@@ -1317,6 +1317,96 @@ class NodeLossTests(KubernetesTest):
         self.assertEqual((access["status"], access["attempt"]), ("failed", 2))
         self.assertIn("gpu-b", access["failure"]["message"])
 
+    def old_engine_pod(self) -> dict:
+        """Put an engine pod on gpu-b that is being deleted and still holds the node's GPUs.
+
+        It is what a returned node runs until its kubelet ends a pod deleted while it was lost.
+        The StatefulSet that made it is gone.
+        """
+        return self.rig.store.put(
+            {
+                "apiVersion": "v1",
+                "kind": "Pod",
+                "metadata": {
+                    "name": "engine-2",
+                    "namespace": NAMESPACE,
+                    "labels": objects.labels(objects.ENGINE),
+                    "deletionTimestamp": "2026-11-28T20:28:33Z",
+                },
+                "spec": {
+                    "nodeName": "gpu-b",
+                    "containers": [
+                        {"name": "engine", "resources": {"limits": {GPU: "2"}}},
+                    ],
+                },
+                "status": {"phase": "Running"},
+            }
+        )
+
+    def test_a_job_refused_while_the_fleets_old_pod_holds_the_node_runs_again(self):
+        old = self.old_engine_pod()
+        ticks: list[float] = []
+
+        def end_the_old_pod() -> None:
+            # The kubelet ends the old pod a few polls after it refused the Job's pod.
+            ticks.append(self.rig.store.clock())
+            if len(ticks) == 5:
+                self.rig.store.remove(POD, NAMESPACE, old["metadata"]["name"])
+
+        self.rig.on_tick = end_the_old_pod
+        code, result = self.deploy("run", "--until", "discover")
+        self.rig.on_tick = None
+        self.assertEqual(code, 4, result)
+        entry = self.record()["stages"]["discover"]
+        self.assertEqual(entry["status"], "interrupted", entry)
+        self.assertIn(f"refused the pod: OutOf{GPU}", entry["failure"]["message"])
+        self.assertIn(
+            "the fleet's pods engine-2 being deleted on node gpu-b held its resources",
+            entry["failure"]["message"],
+        )
+        self.assertGreaterEqual(len(ticks), 5)
+        code, result = self.deploy("run", "--until", "discover")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(self.record()["stages"]["discover"]["status"], "passed")
+
+    def test_a_job_refused_by_an_old_pod_that_went_before_the_gate_looked_runs_again(self):
+        old = self.old_engine_pod()
+        self.rig.hold = {"discovery"}
+        ticks: list[float] = []
+
+        def end_the_old_pod_then_release() -> None:
+            # gpu-a's Job runs a while. The old pod on gpu-b goes meanwhile, after the kubelet
+            # refused the Job pinned there.
+            ticks.append(self.rig.store.clock())
+            if len(ticks) == 1:
+                self.rig.store.remove(POD, NAMESPACE, old["metadata"]["name"])
+            if len(ticks) == 3:
+                self.rig.hold = set()
+
+        self.rig.on_tick = end_the_old_pod_then_release
+        code, result = self.deploy("run", "--until", "discover")
+        self.rig.on_tick = None
+        self.assertEqual(code, 4, result)
+        entry = self.record()["stages"]["discover"]
+        self.assertEqual(entry["status"], "interrupted", entry)
+        self.assertIn("They are gone", entry["failure"]["message"])
+
+    def test_a_job_refused_while_the_fleets_old_pod_holds_the_node_waits_within_the_limit(self):
+        self.old_engine_pod()
+        fleet = copy.deepcopy(self.rig.fleet)
+        fleet["spec"]["timeouts"] = {"stages": {"discover": 300}}
+        self.rig.fleet = self.rig.store.put(fleet)
+        self.rig.env = kubernetes_target.settings_env(self.rig.fleet, self.rig.settings)
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(patch.dict(os.environ, self.rig.env, clear=True))
+        start = self.rig.store.clock()
+        code, result = self.deploy("run", "--until", "discover")
+        self.assertEqual(code, 4, result)
+        entry = self.record()["stages"]["discover"]
+        self.assertEqual(entry["status"], "timeout", entry)
+        self.assertLess(self.rig.store.clock() - start, 300 + 60)
+
     def test_an_engine_whose_node_is_lost_retries_and_starts_once_the_node_returns(self):
         self.assertEqual(self.deploy("run")[0], 0)
         self.set_ready("gpu-b", "Unknown")
