@@ -172,7 +172,7 @@ With `--calibration-base`, the run reuses each complete group of the current art
 
 On SGLang, the run switches each measured pair's engines into the roles its probes need. It does this on the engines themselves, outside the router's role control. At the end, it returns each measured engine to its starting role.
 
-Run the calibration while the members carry no client traffic. Alternatively, calibrate one member at a time, as [Calibrate under client traffic](#calibrate-under-client-traffic) describes. The pairs that include the new engine run one at a time on SGLang and at most two at a time on other backends. The run's length grows with the number of members and input lengths.
+Run the calibration while the members carry no client traffic. Alternatively, calibrate one member at a time, as [Calibrate under client traffic](#calibrate-under-client-traffic) describes. The pairs that include the new engine run one at a time on SGLang and at most two at a time on other backends.
 
 #### Calibrate under client traffic
 
@@ -214,8 +214,6 @@ cp "$BASE" "$RUN_DIR/first-token-calibration.json"
 Each run but the last exits 1 and writes an `incomplete` artifact, because `unmeasured_groups` lists the pairs of the members still to come. The last run reuses every earlier group. It writes a `complete` artifact when every group passed.
 
 A pair between two members whose URL or process generation changed needs both members drained. The run that reaches such a pair stops with the message of the router drain check. When a readmission fails, fix the cause that `GET /narwhal/lifecycle` reports and readmit the member again before you continue.
-
-Check and install `$RUN_DIR/first-token-calibration.json` as below.
 
 When the command exits 0 and the artifact's `candidate_deadline_s` is below `engine.first_token_timeout_s`, keep a copy of the current artifact and install the new one:
 
@@ -304,7 +302,7 @@ PY
 
 On HTTP 409, `error` names the rule that refused the removal. On HTTP 503 with a process-identity error, the engine stays out of placement. Repeat the request once the engine and its attestation sidecar answer.
 
-After the removal, the router sends the engine no requests. Stop the engine and its attestation sidecar through their process manager.
+Stop the engine and its attestation sidecar through their process manager.
 
 ### Update the fleet file and the profile store
 
