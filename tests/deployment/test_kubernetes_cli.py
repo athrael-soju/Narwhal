@@ -41,7 +41,7 @@ from narwhal.deployment.deploy import InputError
 from narwhal.deployment.fleet_resource import CLI_MANAGER, VolumePolicy
 from narwhal.deployment.kubernetes_target import FLEET, ApiCluster
 from narwhal.dev import cli
-from narwhal.runtime.kubernetes_api import ApiClient, Connection, Kind, Listing
+from narwhal.runtime.kubernetes_api import ApiClient, Connection, Kind, KubernetesError, Listing
 from tests.deployment import chart_fixtures, env_fleets, fleet_files, fleet_fixtures
 from tests.deployment.kubernetes_cluster import (
     JOB,
@@ -973,6 +973,25 @@ class ExportTests(WorkstationTest):
         self.assertIn(job["metadata"]["uid"], refusal["error"])
         self.assertEqual(self.mirrored(), before)
         self.assertFalse((self.run_dir / name).exists())
+
+    def test_an_export_job_the_api_server_refuses_is_answered_with_why(self):
+        self.late_attempt()
+        controller = self.controllers[0]
+        create = controller.writer.create
+
+        def refused(kind: Any, obj: Any) -> Any:
+            labels = obj["metadata"].get("labels") or {}
+            if kind.kind == "Job" and labels.get(fleet_resource.GATE_LABEL) == "export":
+                raise KubernetesError(403, "Forbidden", "exceeded quota: jobs")
+            return create(kind, obj)
+
+        controller.writer.create = refused  # type: ignore[method-assign]
+        started = self.store.clock()
+        with self.assertRaisesRegex(kubernetes_cli.ExportError, "exceeded quota: jobs"):
+            self.session().export()
+        self.assertLess(self.store.clock() - started, kubernetes_export.EXPORT_SECONDS)
+        [answer] = self.live()["status"]["exports"][-1:]
+        self.assertIn("was not created", answer["error"])
 
     def test_a_second_pod_that_claims_the_export_job_writes_nothing(self):
         name = self.late_attempt()

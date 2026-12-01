@@ -434,6 +434,31 @@ class ControllerTests(FleetRequestTest):
                 self.assertIn(str(error), answer["error"])
                 self.assertEqual("whether the router ran" in answer["error"], verb == "drain")
 
+    def test_a_request_a_restarted_controller_finds_in_flight_is_answered_with_why(self):
+        # The controller before this one took the request, named it in the status and ended.
+        for verb, engines in (("drain", ["n1"]), ("status", [])):
+            with self.subTest(verb=verb):
+                self.store.clock.advance(kubernetes_fleet.REQUEST_INTERVAL_SECONDS)
+                nonce = uuid.uuid4().hex
+                self.acting._fleet_answer(self.fleet(), {"nonce": nonce, "verb": verb})
+                restarted = kubernetes_controller.Controller(
+                    self.acting.client,
+                    writer=self.acting.writer,
+                    settings=self.acting.settings,
+                    lease=self.acting.lease,
+                    state=self.acting.state,
+                    clock=self.store.clock,
+                    monotonic=self.store.clock,
+                )
+                self.request(verb, engines, nonce=nonce)
+                self.work(restarted)
+                restarted.fleet_once()
+                [answer] = [a for a in self.answers() if a["nonce"] == nonce]
+                self.assertEqual(answer["verb"], verb)
+                self.assertIn("the controller restarted while the request ran", answer["error"])
+                self.assertEqual("whether the router ran" in answer["error"], verb == "drain")
+                self.assertEqual(self.commands, [])
+
     def test_a_request_on_a_fleet_with_a_lost_node_is_answered(self):
         # A node loss stalls the controller's passes. A fleet request must not wait on the lost node
         # either. The passes that follow keep both the loss and the answer.

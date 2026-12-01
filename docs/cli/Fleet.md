@@ -45,7 +45,7 @@ narwhal fleet status --target kubernetes --namespace <namespace>
 narwhal fleet drain n2 --target kubernetes
 ```
 
-Name the fleet with `--fleet` (its `metadata.namespace` gives the namespace), with `--namespace`, or with a `--run` directory that `narwhal deploy run --target kubernetes` made. The controller takes one request per fleet every 5 seconds and runs one at a time. A request that arrives while another runs gets the answer `a fleet request is running; retry`. The workstation then asks again under a new nonce until `--timeout`. `status.fleetRequests` keeps the last four answers. An error that points at the action log replaces a result larger than 32 KiB.
+Name the fleet with `--fleet` (its `metadata.namespace` gives the namespace), with `--namespace`, or with a `--run` directory that `narwhal deploy run --target kubernetes` made. The controller takes one request per fleet every 5 seconds and runs one at a time. A request that arrives while another runs gets the answer `a fleet request is running; retry`. The workstation then asks again under a new nonce until `--timeout`. A controller that restarts while a request runs answers it with an error once it is back, since the router may or may not have acted on it. Check with `narwhal fleet status` before you repeat a drain, readmit or reset. `status.fleetRequests` keeps the last four answers. An error that points at the action log replaces a result larger than 32 KiB.
 
 `--wait` follows a drain on SSH hosts only. On a cluster, run `narwhal fleet status --target kubernetes` until the engine reads `drained`.
 
