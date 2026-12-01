@@ -76,6 +76,21 @@ class DeviceTests(unittest.TestCase):
             [problem] = host_image.problems(proc(dev=CONTAINER_HOST_DEV_RO))
         self.assertIn(host_image.HOST_DEV_ENV, problem)
 
+    def test_the_host_dev_number_reads_in_either_stat_output_form(self) -> None:
+        # coreutils 9.0 and later print `stat -c %Hd:%Ld`, and every release prints `stat -c %d`.
+        large = CONTAINER_HOST_DEV_RO.replace(" 0:61 ", " 0:300 ")
+        for mountinfo, value in (
+            (CONTAINER_HOST_DEV_RO, "0:61"),
+            (CONTAINER_HOST_DEV_RO, "61"),
+            (large, "0:300"),
+            (large, "1048620"),
+        ):
+            with patch.dict("os.environ", {host_image.HOST_DEV_ENV: value}):
+                self.assertEqual(host_image.problems(proc(dev=mountinfo)), [], value)
+        for value in ("62", "?d:?d", "0:62"):
+            with patch.dict("os.environ", {host_image.HOST_DEV_ENV: value}):
+                self.assertEqual(len(host_image.problems(proc(dev=CONTAINER_HOST_DEV_RO))), 1)
+
     def test_only_a_read_only_bind_of_the_hosts_dev_passes(self) -> None:
         self.assertTrue(host_image.host_dev(ROOT + HOST_DEV_RO))
         # Docker's own /dev, with --device alone, holds no ACL. A writable host /dev is unsafe.
