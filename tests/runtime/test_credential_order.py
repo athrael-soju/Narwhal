@@ -1,4 +1,6 @@
+import asyncio
 import os
+import socket
 import tempfile
 import unittest
 from dataclasses import replace
@@ -10,7 +12,7 @@ import httpx
 from narwhal.config import EngineSpec
 from narwhal.engines.attestation import AttestationDocument, EngineIdentity, make_attestation
 from narwhal.engines.stream import parse_event
-from narwhal.engines.trust import EngineTrust
+from narwhal.engines.trust import EngineTrust, endpoint
 from narwhal.observability.journal import RunJournal
 from narwhal.profiling.generation import AttestationMismatch, read_generation
 from narwhal.runtime.lifecycle.identity import check_process_identities
@@ -20,6 +22,7 @@ from narwhal.runtime.monitoring import monitor_once, readmit, sweep_liveness
 from narwhal.serving.router.routing import NarwhalRouter
 from narwhal.types import Role
 from tests.fixtures import fleet, profile
+from tests.wire import EngineWire
 
 KEY_VARIABLE = "NARWHAL_TEST_ENGINE_KEY"
 KEY = "stub-engine-credential"
@@ -416,6 +419,91 @@ class ProbeAndHealthCredentialTests(CredentialOrderHarness):
         before = len(self.stub("e0").log)
         self.assertEqual(await self.router.engines.process_start(url), 300.0)
         self.assertEqual([entry for entry in self.stub("e0").log[before:] if entry[1]], [])
+
+
+class ConnectionCheckCostTests(unittest.IsolatedAsyncioTestCase):
+    """The router's per-connection identity check over real sockets."""
+
+    CHECKS = 3
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        environment = patch.dict(os.environ, {KEY_VARIABLE: KEY})
+        environment.start()
+        self.addCleanup(environment.stop)
+        self.requests = []
+        self.connections = 0
+
+    def answer(self, request):
+        keyed = "authorization" in request.headers
+        self.requests.append((request.url.path, keyed))
+        if request.url.path == "/v1/process":
+            return httpx.Response(200, json={"process_start_time_seconds": 100.0})
+        if request.url.path == "/metrics":
+            return httpx.Response(200, text="process_start_time_seconds 100.0\n")
+        return httpx.Response(200, json={"version": "0.0.0"})
+
+    async def listen(self):
+        listener = socket.socket()
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        listener.setblocking(False)
+        self.addCleanup(listener.close)
+        host, port = listener.getsockname()
+        loop = asyncio.get_running_loop()
+        wire = EngineWire(self.answer)
+        served = set()
+
+        async def accept():
+            while True:
+                sock, _ = await loop.sock_accept(listener)
+                sock.setblocking(False)
+                self.connections += 1
+                task = loop.create_task(wire._serve(sock, host, port))
+                served.add(task)
+                task.add_done_callback(served.discard)
+
+        task = loop.create_task(accept())
+        self.addCleanup(task.cancel)
+        return f"http://{host}:{port}"
+
+    async def checks(self, backend, connector):
+        url = await self.listen()
+        cfg = fleet(self.root)
+        cfg.backend, cfg.connector = backend, connector
+        cfg.engine_api_key_env = KEY_VARIABLE
+        router = NarwhalRouter(cfg, RunJournal(path=self.root / "journal.jsonl"))
+        self.addAsyncCleanup(router.engines.aclose)
+        spec = EngineSpec("e0", url, role=Role.PREFILL, attestation_url=f"{url}/v1/attestation")
+        router.attested_specs[endpoint(url)] = spec
+        router.trust.grant(url, 100.0)
+        built = []
+
+        class Counted(httpx.AsyncClient):
+            def __init__(self, *args, **kwargs):
+                built.append(self)
+                super().__init__(*args, **kwargs)
+
+        loop = asyncio.get_running_loop()
+        with patch("httpx.AsyncClient", Counted):
+            for _ in range(self.CHECKS):
+                await router.engines._vouch(url, loop.time())
+        self.addAsyncCleanup(built[0].aclose)
+        return built
+
+    async def test_each_check_sends_one_keyless_metrics_read_over_one_client(self):
+        built = await self.checks("vllm", "nixl")
+        self.assertEqual(len(built), 1)
+        self.assertEqual(self.requests, [("/metrics", False)] * self.CHECKS)
+        self.assertEqual(self.connections, self.CHECKS)
+
+    async def test_each_check_of_a_sidecar_backend_sends_one_process_read_over_one_client(self):
+        built = await self.checks("sglang", "mooncake")
+        self.assertEqual(len(built), 1)
+        self.assertEqual(self.requests, [("/v1/process", False)] * self.CHECKS)
+        self.assertEqual(self.connections, self.CHECKS)
 
 
 class GuardedIdentityTests(unittest.IsolatedAsyncioTestCase):

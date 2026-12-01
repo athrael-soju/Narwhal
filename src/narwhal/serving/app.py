@@ -348,6 +348,8 @@ def create_app(
             await asyncio.gather(*probes, return_exceptions=True)
             await router.engines.aclose()
             await router.residency_client.aclose()
+            if router.process_client is not None:
+                await router.process_client.aclose()
             # Only a router still holding the lease after cleanup writes the final handoff.
             if persist_final_state and (lease is None or lease.valid()):
                 with contextlib.suppress(OSError):

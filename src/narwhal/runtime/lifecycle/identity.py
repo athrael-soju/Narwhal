@@ -12,6 +12,7 @@ from ...engines.attestation import (
     IdentityRead,
     attest_identity,
     fetch_spec_identity,
+    process_start_over,
     read_attestation,
     read_process_start_of,
 )
@@ -61,13 +62,24 @@ async def attest_member(
 
 
 async def live_process_start(router: NarwhalRouter, url: str) -> float:
-    """Read the process start of the engine at `url` with no credential."""
+    """Read the process start of the engine at `url` with no credential, in one request.
+
+    Every read goes over the router's one `process_client`, built on the first read, and
+    opens its own TCP connection.
+    """
     spec = router.attested_specs.get(endpoint(url))
     if spec is None:
         raise ValueError(f"{url} is no engine the router attested")
-    return await read_process_start_of(
-        router.cfg, spec, transport=router.lifecycle_transport, identify=fetch_spec_identity
-    )
+    if router.process_client is None:
+        # Behind a forwarding address, a kept connection can stay with a replaced process
+        # while new connections reach its successor. So each read opens a new connection,
+        # as the data connection it vouches for did.
+        router.process_client = httpx.AsyncClient(
+            timeout=router.cfg.health_timeout_s,
+            transport=router.lifecycle_transport,
+            limits=httpx.Limits(max_keepalive_connections=0),
+        )
+    return await process_start_over(router.process_client, router.cfg, spec)
 
 
 def exclude_refused(router: NarwhalRouter, url: str) -> None:

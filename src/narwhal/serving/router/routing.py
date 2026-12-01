@@ -188,6 +188,8 @@ class NarwhalRouter:
             configured=(spec.url for spec in self.membership),
         )
         self.attested_specs: dict[str, EngineSpec] = {}
+        # Reads process starts for the connection check, with no credential.
+        self.process_client: httpx.AsyncClient | None = None
         # A new connection carries the credential once the engine's process start is attested.
         self.engines = EngineClient(
             **client_options(cfg),
