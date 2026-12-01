@@ -69,8 +69,8 @@ class FakeDocker:
         self.serial += 1
         container["started_at"] = f"2026-11-30T00:01:{self.serial:02d}.000000000Z"
         container["status"] = "running"
-        if by_policy:
-            container["restarts"] += 1
+        # Docker counts the policy's restarts. A start by hand sets the count back to 0.
+        container["restarts"] = container["restarts"] + 1 if by_policy else 0
 
     def by_id(self, container_id: str) -> tuple[str, dict] | None:
         for name, container in self.containers.items():
@@ -246,12 +246,26 @@ class ContainerTests(unittest.TestCase):
             self.containers.stop(started)
         self.assertEqual(self.docker.containers[NAME]["status"], "running")
 
-    def test_a_restart_count_below_the_record_is_a_mismatch(self):
+    def test_a_restart_count_below_the_record_without_a_new_start_is_a_mismatch(self):
         started = self.start()
         self.docker.restart(NAME)
         current = self.containers.confirm(started, lambda _: None)
         self.docker.containers[NAME]["restarts"] = 0
         self.assertEqual(self.containers.check(current).state, "mismatch")
+
+    def test_a_restart_by_hand_after_a_recorded_automatic_restart_is_the_same_container(self):
+        started = self.start()
+        self.docker.restart(NAME)
+        current = self.containers.confirm(started, lambda _: None)
+        self.docker.restart(NAME, by_policy=False)
+        observation = self.containers.check(current)
+        self.assertEqual(observation.state, "restarted")
+        self.assertIn("restarted by hand", observation.detail)
+        again = self.containers.confirm(current, lambda _: None)
+        self.assertEqual((again.container_id, again.restarts), (started.container_id, 0))
+        self.assertEqual(self.containers.check(again).state, "running")
+        # The stop of `down` takes it for the recorded container.
+        self.assertTrue(self.containers.stop(current))
 
     def test_stop_stops_and_removes_the_recorded_container_by_its_id(self):
         started = self.start()
