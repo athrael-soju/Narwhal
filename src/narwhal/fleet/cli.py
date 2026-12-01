@@ -191,7 +191,7 @@ def _check(args: argparse.Namespace) -> None:
     if args.action == "watch" and args.target == "kubernetes":
         raise ValueError(
             "watch reads each router's /narwhal/state and /metrics, which the workstation does "
-            "not reach on Kubernetes; watch a Kubernetes fleet in Grafana"
+            "not reach on Kubernetes. Watch a Kubernetes fleet in Grafana"
         )
     if args.target == "kubernetes":
         if args.router:
