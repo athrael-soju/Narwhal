@@ -1,12 +1,4 @@
-"""Kubernetes API access from inside the cluster: client, informer and workqueue.
-
-`ApiClient` runs every verb but watch through lightkube, on objects held as plain dictionaries. It
-sends each request through one transport. The transport adds the ServiceAccount token, re-reads
-the token on a 401, and retries 429 and 5xx responses with capped exponential backoff. The watch
-of `ApiClient` asks for bookmarks and ends when the server ends the request. `Informer` sees each
-end, can relist after a 410 and resumes from the last resourceVersion. `WorkQueue` coalesces keys
-the way client-go's workqueue does.
-"""
+"""Kubernetes API access from inside the cluster: client, informer and workqueue."""
 
 from __future__ import annotations
 
@@ -48,17 +40,13 @@ from lightkube.types import CascadeType, PatchType
 
 log = logging.getLogger("narwhal.kubernetes_api")
 
-# The directory the kubelet mounts a pod's ServiceAccount token, CA and namespace into.
 SERVICE_ACCOUNT = Path("/var/run/secrets/kubernetes.io/serviceaccount")
-# client-go re-reads a token file once a minute. The kubelet rotates a projected token at 80% of
-# its lifetime, so the old token stays valid well past the next read.
+# client-go re-reads a token file once a minute. The kubelet rotates a token at 80% of its lifetime.
 TOKEN_MAX_AGE_S = 60.0
 TOKEN_MAX_BYTES = 64 * 1024
-# client-go's reflector asks each watch to end after 5 to 10 minutes.
 WATCH_TIMEOUT_S = 300.0
 # A quiet watch sends nothing until the server ends it, so the read timeout must outlast it.
 WATCH_READ_MARGIN_S = 30.0
-# An informer waits this long before it watches again after a watch that ended at once.
 MIN_WATCH_S = 1.0
 # The kubelet rotates a container log at 10 MiB by default, so a whole log fits.
 LOG_MAX_BYTES = 10 * 1024 * 1024
@@ -104,9 +92,7 @@ class Unavailable(KubernetesError):
 class OutcomeUnknown(Unavailable):
     """A write met a 5xx or lost its reply: it may have taken effect.
 
-    The write is not repeated, since a repeat could report the write's own success as a 409 or
-    as already gone. Read the object again before deciding. A Lease holder treats its renewal
-    as failed and reads the Lease before the next update.
+    The write is not repeated. Read the object again before deciding.
     """
 
 
@@ -171,9 +157,6 @@ def _translate() -> Iterator[None]:
         raise KubernetesError(0, "InvalidResponse", str(exc)) from exc
     except LightkubeConfigError as exc:
         raise InClusterConfigError(str(exc)) from exc
-
-
-# Connection: the token, the CA and the server.
 
 
 class ServiceAccountToken:
@@ -275,9 +258,6 @@ def in_cluster(
     return Connection(f"https://{host}:{port}", namespace, context, token)
 
 
-# Retries.
-
-
 @dataclass(frozen=True)
 class Backoff:
     """Capped exponential delays, `base_s * 2**failures`, each shortened by up to `jitter`."""
@@ -336,8 +316,7 @@ def _retry_error(request: httpx2.Request, exc: httpx2.TransportError) -> bool:
 def _retry_status(request: httpx2.Request, response: httpx2.Response) -> bool:
     """Retry a 429 always: priority and fairness rejects it before it runs. A read retries a 5xx.
 
-    A write never retries a 5xx, even with Retry-After: the API server sends a 504 with
-    Retry-After when etcd times out, after the write may have landed.
+    A write never retries a 5xx: a 504 with Retry-After can arrive after the write landed.
     """
     return response.status_code == 429 or request.method == "GET"
 
@@ -373,7 +352,6 @@ class _Transport(httpx2.BaseTransport):
         self._sleep = sleep
 
     def handle_request(self, request: httpx2.Request) -> httpx2.Response:
-        # The token goes only to the API server's own origin.
         token = self._token if _origin(request.url) == self._origin else None
         request.headers.pop("authorization", None)
         refreshed = False
@@ -428,12 +406,8 @@ class _Transport(httpx2.BaseTransport):
         self._inner.close()
 
     def __deepcopy__(self, memo: dict[int, Any]) -> _Transport:
-        # lightkube deep-copies its connection parameters, transport included. A connection pool
-        # holds locks, and both clients must share this one, so a copy is the same transport.
+        # lightkube deep-copies its connection parameters. Both clients share one pool.
         return self
-
-
-# Kinds.
 
 
 @dataclass(frozen=True)
@@ -518,9 +492,6 @@ def _selector(pairs: Mapping[str, str] | None) -> str | None:
         if not _SELECTOR_KEY.fullmatch(name) or not _SELECTOR_VALUE.fullmatch(value):
             raise ValueError(f"selector {name}={value!r} is not a plain equality")
     return ",".join(f"{name}={value}" for name, value in sorted(pairs.items()))
-
-
-# Client.
 
 
 @dataclass(frozen=True)
@@ -696,11 +667,7 @@ class ApiClient:
     ) -> Iterator[WatchEvent]:
         """Events after `resource_version`, with bookmarks, until the server ends the request.
 
-        `fields` selects by field. For example, `{"metadata.name": name}` selects one object,
-        which an RBAC rule restricted to that name authorizes. A 410, as a response or as an
-        `ERROR` event, raises `Gone`. The server ends the watch after `timeout_s`. A connection
-        that sends nothing for `read_timeout_s` raises `Unavailable`, because a half-open
-        connection gives no other sign. The default `read_timeout_s` is `timeout_s` plus a margin.
+        A 410 raises `Gone`. A connection silent for `read_timeout_s` raises `Unavailable`.
         """
         if not resource_version:
             raise ValueError("a watch starts from the resourceVersion of a list")
@@ -810,9 +777,7 @@ class ApiClient:
     ) -> bool:
         """Delete the object and let the garbage collector remove its dependents.
 
-        Returns False when it was already gone. The API's own default for Jobs orphans their
-        pods, so a Job delete always sends `Background`. With `uid`, the API deletes only the
-        object of that uid and answers `Conflict` for another one under the name.
+        Returns False when it was already gone. With `uid`, another object raises `Conflict`.
         """
         if propagation not in PROPAGATION:
             raise ValueError(f"propagation must be one of {', '.join(PROPAGATION)}")
@@ -859,7 +824,6 @@ class ApiClient:
         if limit_bytes < 1:
             raise ValueError("a log bound must be positive")
         path = f"{POD.path(self._namespace(POD, namespace))}/{_object_name(pod)}/log"
-        # One byte past the bound tells a log at the bound from a longer one.
         params = {"limitBytes": str(limit_bytes + 1)}
         if container is not None:
             params["container"] = _label(container, "container")
@@ -903,21 +867,10 @@ def _watch_event(line: str) -> WatchEvent:
     return WatchEvent(kind, obj)
 
 
-# Informer.
-
-
 class Informer:
     """A local cache of one kind, kept by a list and then a watch.
 
-    `pump()` lists when the cache has no resourceVersion, then follows one watch request until the
-    server ends it. Bookmarks move the resourceVersion forward. A 410 clears it and lists again, so
-    the handler hears what that list changed, including deletions the expired watch never sent.
-    `resync()` replays every cached object as `SYNC` once `resync_s` has passed, without reading the
-    API.
-
-    The handler runs under the informer's lock, so it must not block. `run()` calls it from two
-    threads. The cache and resourceVersion move only after the handler accepts every change, so a
-    handler that raises hears the same changes again. The cache and `get` hand out copies.
+    The handler runs under the informer's lock, so it must not block. A raise replays changes.
     """
 
     def __init__(
@@ -989,8 +942,7 @@ class Informer:
     def run(self, stop: threading.Event) -> None:
         """Pump until `stop` is set, backing off after each failure, and resync on a timer.
 
-        An API failure resumes the watch from the last resourceVersion. Any other failure, such
-        as a handler error or an unreadable token, lists again.
+        An API failure resumes the watch. Any other failure lists again.
         """
         timer = None
         if self._resync_s is not None:
@@ -1031,7 +983,6 @@ class Informer:
                 due = self._last_resync + interval_s - self._clock()
             wait = max(due, 0.01) if self._synced else interval_s
             if failures:
-                # A failed resync stays due. Back off as run() does, but at most one interval.
                 wait = min(interval_s, self._backoff.delay(failures - 1, rng=self._rng))
             if stop.wait(wait):
                 return
@@ -1106,16 +1057,8 @@ class Informer:
             self._handler(WatchEvent(kind, copy.deepcopy(obj)))
 
 
-# Workqueue.
-
-
 class WorkQueue:
-    """Keys waiting for a worker, with client-go's workqueue rules.
-
-    A key waits at most once, so a burst of events for one object becomes one reconcile. A key
-    a worker holds is queued again only after `done`, so two workers never hold the same key.
-    `add_rate_limited` delays a key by its failure count until `forget`.
-    """
+    """Keys waiting for a worker, with client-go's workqueue rules."""
 
     def __init__(
         self,

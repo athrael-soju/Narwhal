@@ -59,7 +59,6 @@ def start(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Run the checked observability startup command."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--ready-timeout",

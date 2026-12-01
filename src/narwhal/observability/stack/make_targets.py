@@ -20,7 +20,6 @@ FLEET_ENV = "NARWHAL_FLEET_NAME"
 ALERTMANAGER_ENV = "NARWHAL_ALERTMANAGER_URL"
 SIDECAR_URLS_ENV = "NARWHAL_SIDECAR_URLS"
 WITNESS_URL_ENV = "NARWHAL_WITNESS_URL"
-# The fleet label of a stack started without a fleet name.
 DEFAULT_FLEET = "default"
 FLEET_NAME = re.compile(r"[a-z0-9][a-z0-9_.-]{0,62}")
 
@@ -29,17 +28,11 @@ FLEET_NAME = re.compile(r"[a-z0-9][a-z0-9_.-]{0,62}")
 class TargetContract:
     """Expected Prometheus router targets for one deployment."""
 
-    # The router origins Prometheus scrapes, one per router.
     routers: tuple[str, ...]
-    # The origin Prometheus reads the engine targets from.
     targets: str
-    # The attestation sidecar origins Prometheus scrapes, one per engine.
     sidecars: tuple[str, ...] = ()
-    # The `fleet` label every scraped series carries.
     fleet: str = DEFAULT_FLEET
-    # The Alertmanager Prometheus sends alerts to, as scheme, host:port and path, or None.
     alertmanager: tuple[str, str, str] | None = None
-    # The `narwhal-witness` origin a router pair elects its primary through, or None.
     witness: str | None = None
 
     @property
@@ -113,8 +106,7 @@ def load_contract(
 ) -> TargetContract:
     """Validate the router origins Prometheus scrapes and the origin of the engine targets.
 
-    One router serves its own engine targets. A router pair needs `targets_url`, an origin that
-    reaches the active router, such as the load balancer in front of the pair.
+    A router pair needs `targets_url`, an origin that reaches the active router.
     """
     routers = tuple(metrics_authority(url) for url in router_urls(urls))
     if not routers:
