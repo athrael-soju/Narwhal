@@ -1,5 +1,3 @@
-"""Check that retries and exact counts move away from engines that failed the request."""
-
 import asyncio
 import json
 from collections import Counter
@@ -16,8 +14,6 @@ FAST_RETRY = {"retry_base_s": 0.001, "retry_cap_s": 0.001}
 
 
 class RetryPlacementTests(HttpHarness):
-    """Two prefill and two decode engines. Each test injects faults by engine or by leg."""
-
     def setUp(self):
         super().setUp()
         self.cfg = fleet(self.root, engines=("e0", "e1", "e3", "e4"))
@@ -70,17 +66,14 @@ class RetryPlacementTests(HttpHarness):
         self.once = {"connect": True} if fault == "connect" else {leg: fault}
 
     def used(self, *legs):
-        """Return the engines that served the named legs, in order."""
         return [iid for iid, leg in self.legs if leg in (*legs, "connect")]
 
     def assert_counted(self):
-        """Every attempt counts each leg it sends on the engine the leg reached."""
         self.assertEqual(
             Counter(self.router.monitor.requests_sent), Counter(self.used("prefill", "decode"))
         )
 
     def attempts(self):
-        """Return the engines each failed attempt used, as the journal records them."""
         return [
             (f["phase"], f["prefill_iid"], f["decode_iid"], f["retry_reason"])
             for f in self.terminal_rows()[-1]["attempt_failures"]
@@ -122,12 +115,10 @@ class RetryPlacementTests(HttpHarness):
                 self.assert_released()
 
     def keep(self, *iids):
-        """Serve the fleet with only the named engines."""
         self.cfg.engines = [spec for spec in self.cfg.engines if spec.iid in iids]
 
     async def test_a_decode_engine_that_refuses_the_connection_keeps_its_producer(self):
-        # The decode leg never reached its engine, so the producer's KV is not suspect, and
-        # the engine left serves both legs of the retry.
+        # The decode leg never reached its engine, so the producer's KV is not suspect.
         self.keep("e0", "e3")
         self.faults = {"e3": "connect"}
         response = await self.post(self.client())
@@ -139,7 +130,6 @@ class RetryPlacementTests(HttpHarness):
         self.assert_released()
 
     async def test_an_engine_whose_decode_leg_failed_takes_no_leg_of_the_retry(self):
-        # Under aggregate fallback, the failed decode engine could otherwise take the prefill.
         self.keep("e0", "e3")
         self.faults = {"e3": "drop"}
         response = await self.post(self.client())
@@ -149,7 +139,6 @@ class RetryPlacementTests(HttpHarness):
         self.assert_released()
 
     async def test_a_retry_without_a_remaining_engine_ends_with_503(self):
-        # Pinned engines keep their roles, so decode engines cannot take the prefill legs.
         self.cfg.engines = [replace(spec, pin=True) for spec in self.cfg.engines]
         client = self.client()
         self.faults = {"e0": 503, "e1": 503}
@@ -166,7 +155,6 @@ class RetryPlacementTests(HttpHarness):
                 (3, "no_engine", "not_dispatched"),
             ],
         )
-        # The third retry never dispatched, so its reserved credit returns.
         budget = self.router.retry_budget
         self.assertEqual((budget.spent, budget.reserved), (1, 0))
         self.assert_released()

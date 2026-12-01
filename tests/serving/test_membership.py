@@ -90,7 +90,6 @@ class RouterMembershipTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("e6", router.scheduler.pinned)
             self.assertIn("e6", {inst.iid for inst in router.scheduler.live_instances()})
             self.assertEqual(router.monitor.requests_sent["e6"], 0)
-            # The joined engine takes placement like any other member.
             request = Request("r1", 64, arrived_at=router._clock())
             chosen = router.scheduler.schedule(request, exclude={"e0", "e1", "e2"})
             self.assertEqual(chosen.iid, "e6")
@@ -176,7 +175,6 @@ class RouterMembershipTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(router.verifier.sources["e5"], {""})
             self.assertEqual(router.verifier.probe_counts(), [])
             self.assertFalse(any(row[0] == "e4" for row in scheduler.availability.ejections))
-            # Every view of the router renders and the handoff it writes validates.
             state = router.state()
             self.assertNotIn("e4", state["resident"])
             self.assertNotIn("e4", state["breaker"]["failures"])
@@ -212,7 +210,6 @@ class RouterMembershipTests(unittest.IsolatedAsyncioTestCase):
             monitor.roll_interval()
             self.assertNotIn("d", monitor._last_token)
             self.assertNotIn("p", monitor._prefilled_at)
-            # Late evidence about a removed engine changes nothing.
             router.verifier.leg_failed("e3", httpx.ConnectError("gone"), prefill_iid="e0")
             router.verifier.leg_failed(
                 "e4", httpx.ReadTimeout("t"), prefill_iid="e0", decode_leg=True
@@ -345,7 +342,6 @@ class RouterMembershipTests(unittest.IsolatedAsyncioTestCase):
             router.engines.tokenize = tokenize  # type: ignore[method-assign]
             with self.assertRaises(EngineError):
                 await router.sizer.size({"prompt": "hello"})
-            # The count tried the one engine left after the first failure, then stopped.
             self.assertEqual(len(calls), 2)
 
     async def test_late_release_and_slot_cleanup_after_a_departure(self) -> None:
