@@ -16,7 +16,7 @@ The last gate starts the routers, the load balancer and the monitoring stack. Wi
 
 The pair's inputs are in [Deployment inputs](../configuration/04-Deployment-Inputs.md#router-pair). Only the monitoring stack has a command of its own. To run any other stage, use `narwhal deploy run --until <stage>` once the stages before it hold.
 
-A router pair elects its primary through a [witness](../operate/01-Start-Routers.md#electing-the-primary-through-a-witness). `narwhal deploy init --router-pair` puts the standby on the second host, and HAProxy and the witness on the third. The pair then survives the loss of any one host. `narwhal deploy plan` names the layout and the host losses that it survives.
+A router pair elects its primary through a [witness](../operate/01-Start-Routers.md#electing-the-primary-through-a-witness). `narwhal deploy init --router-pair` puts the standby on the second host, and HAProxy and the witness on the third. The routers then survive the loss of either router host, and the fleet keeps serving while two engines remain. The loss of the third host stops HAProxy and the witness. `init` writes the host losses the fleet survives into the fleet file, and `narwhal deploy plan` names the layout and the host losses that the routers survive.
 
 A fleet without `spec.ssh.standby` runs one router with no router failover, which is the default that `init` writes. `witness-start` and `load-balancer` do not run. `router-start` starts the router at `spec.ssh.router.url` without `--standby-of`, `--lease-url` or `--first-start-primary`. It waits for the router to control the fleet and measures its overhead as described below. Monitoring scrapes that router and reads its targets from it.
 

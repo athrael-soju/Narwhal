@@ -527,8 +527,9 @@ def _first_run_options(action: argparse.ArgumentParser) -> None:
         "--router-pair",
         action="store_true",
         help="run a standby router on the second host. Run HAProxy and the witness that "
-        "grants the pair's lease on the third. The fleet then survives the loss of any one "
-        "host. This needs three hosts or more (default: one router, with no failover)",
+        "grants the pair's lease on the third. The routers then survive the loss of either "
+        "router host, and the fleet file names the host losses the fleet survives. This needs "
+        "three hosts or more (default: one router, with no failover)",
     )
     first.add_argument(
         "--model-token-env",
@@ -586,9 +587,9 @@ def _init_options(action: argparse.ArgumentParser) -> None:
         "--router-pair",
         action="store_true",
         help="with --target ssh, run a standby router on the second host. Run HAProxy and the "
-        "witness that grants the pair's lease on the third. The fleet then survives the loss "
-        "of any one host. This needs three hosts or more (default: one router, with no "
-        "failover)",
+        "witness that grants the pair's lease on the third. The routers then survive the loss "
+        "of either router host, and the fleet file names the host losses the fleet survives. "
+        "This needs three hosts or more (default: one router, with no failover)",
     )
     action.add_argument(
         "--model-token-env",
