@@ -457,7 +457,7 @@ It then runs the `fabric-budget` and `fabric-edge` stages of the [stage graph](.
 | `fabric.json` | The input digests, budgets and every sample's verdicts |
 | `logs/<host-id>.log` | The scripts that ran on each host and their output |
 
-Text mode prints one line per stage instance and sample, such as `fabric-edge node-1-to-node-2 engine-1-to-engine-2: measured 96.950 Gbit/s; engine-1 needs 0.016; passed`. A stopped stage writes `narwhal: deploy fabric: <instance>: <cause>`,. With `--format json`, the result's `data` holds `out` and the contents of `fabric.json`.
+Text mode prints one line per stage instance and sample, such as `fabric-edge node-1-to-node-2 engine-1-to-engine-2: measured 96.950 Gbit/s; engine-1 needs 0.016; passed`. A stopped stage writes `narwhal: deploy fabric: <instance>: <cause>`. With `--format json`, the result's `data` holds `out` and the contents of `fabric.json`.
 
 ## Output and exit codes
 
@@ -493,8 +493,8 @@ Each option applies to these subcommands:
 - `--fleet`: every subcommand except `init` and `cache-groups`. It is optional for `status` and `down` with `--target kubernetes`.
 - `--config`: every subcommand except `init`, `plan`, `run`, `status` and `down`.
 - `--target`: `init`, `plan`, `run`, `status` and `down`.
-- `--model`: `init` and `plan`.
-- `--engine-key`, `--backend`, `--transport`, `--known-hosts`, `--jump`, `--name`, `--router-pair`, `--model-token-env` and `--interface`: `init`.
+- `--model`: `init`, `plan` and [a first `run`](#a-first-run).
+- `--engine-key`, `--backend`, `--transport`, `--known-hosts`, `--jump`, `--name`, `--router-pair`, `--model-token-env`, `--gpus-per-engine` and `--interface`: `init` and a first `run`.
 - `--release` and `--release-manifest`: `init`, `plan` and `run`.
 - `--skip-signature-check`: `init`, `plan` and `run` on SSH hosts, with `--release-manifest`.
 - `--namespace`: `status` and `down` with `--target kubernetes`.
@@ -502,7 +502,7 @@ Each option applies to these subcommands:
 - `--delete`: `down` with `--target kubernetes` or `local`.
 - `--template`, `--engine-count`, `--port-base` and `--accelerator`: `init --target local`.
 - `--alongside`: `run --target local`.
-- `--hosts`: every subcommand except `plan`, `run`, `status`, `down`, `discover` and `cache-groups`.
+- `--hosts`: `init`, a first `run`, `access`, `transfer-measure`, `fabric`, `shell` and `tunnel`.
 - `--out`: `init`, `discover`, `transfer-measure`, `cache-groups` and `fabric`.
 - `--run`: `plan`, `run`, `status`, `down`, `init --target local`, `transfer-measure`, `cache-groups`, `fabric`, `shell` and `tunnel`.
 - `--until`, `--trial` and `--reuse-from`: `plan` and `run`.
