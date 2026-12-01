@@ -269,6 +269,9 @@ class LeaseLostTests(unittest.IsolatedAsyncioTestCase):
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await task
+            # A renew the cancel interrupted still runs in its worker thread and writes into
+            # the folder, so the folder is removed only after the workers finish.
+            await asyncio.get_running_loop().shutdown_default_executor()
         self.assertEqual(stops, [])
         self.assertEqual((router.standby, router.failover_blocked), (False, ""))
         self.assertEqual(lease.epoch, epoch)
