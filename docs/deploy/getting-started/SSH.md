@@ -95,7 +95,7 @@ The standby router runs on the second host. HAProxy and [`narwhal-witness`](../.
 
 The third host needs no GPU and no checkpoint. List a small host with Docker. `init` marks it `engines: false`, places no engine on it, and gives it HAProxy and the witness wherever it comes in `--hosts`. Open port 8470 on it to both router hosts.
 
-Clients send requests to HAProxy at `spec.ssh.loadBalancer.url`, port 8080 on that host. The fleet keeps serving through the loss of any one host. [Starting the router pair](../07-Serve-and-Measure.md#starting-the-router-pair) covers the stages it adds.
+Clients send requests to HAProxy at `spec.ssh.loadBalancer.url`, port 8080 on that host. The routers survive the loss of either router host, and the fleet keeps serving while two engines remain. The loss of the third host stops HAProxy and the witness. [Starting the router pair](../07-Serve-and-Measure.md#starting-the-router-pair) covers the stages it adds.
 
 ## Checking, running and following the fleet
 

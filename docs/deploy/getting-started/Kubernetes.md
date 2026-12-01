@@ -64,7 +64,7 @@ A node that runs as a container on a shared kernel lists its HCAs without counte
 
 ### Placing the engines yourself
 
-`spec.engines.nodes`, with one entry that names each node, overrides the derived layout. Each engine takes an equal share of its node's GPUs. A `NARWHAL_NODE_<n>_GPU_IDS` entry in `spec.engines.launch` sets fewer. `plan` notes each node whose loss would leave fewer than two engines.
+`spec.engines.nodes`, with one entry that names each node, overrides the derived layout. Each engine takes `spec.engines.gpusPerEngine` GPUs, or without that field an equal share of its node's GPUs. A `NARWHAL_NODE_<n>_GPU_IDS` entry in `spec.engines.launch` sets fewer. `plan` notes each node whose loss would leave fewer than two engines.
 
 ### Long prompts over TCP
 
