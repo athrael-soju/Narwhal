@@ -333,26 +333,56 @@ class ReleasePermissionTests(unittest.TestCase):
             if ATTESTING.search(text):
                 self.assertEqual(name, "sign")
 
-    def test_each_image_and_chart_job_holds_only_what_it_uses(self) -> None:
-        self.assertEqual(
-            self.jobs["image"]["permissions"], {"contents": "read", "packages": "write"}
-        )
-        self.assertEqual(
-            self.jobs["charts"]["permissions"], {"contents": "read", "packages": "write"}
-        )
-        self.assertEqual(
-            self.jobs["manifest"]["permissions"], {"contents": "read", "packages": "read"}
-        )
-        self.assertEqual(self.jobs["attach"]["permissions"], {"contents": "write"})
-        self.assertEqual(
-            self.jobs["sign"]["permissions"],
-            {
+    def test_each_job_names_only_the_permissions_its_steps_use(self) -> None:
+        # publish labels the release PR with `gh pr edit`, a GraphQL mutation, and release-please
+        # labels its PR: both keep issues and pull-requests write.
+        expected = {
+            "inspect": {"contents": "read", "pull-requests": "read"},
+            "build": {"contents": "read"},
+            "smoke": {},
+            "publish": {"contents": "write", "pull-requests": "write", "issues": "write"},
+            "pypi": {"id-token": "write"},
+            "image": {"contents": "read", "packages": "write"},
+            "charts": {"contents": "read", "packages": "write"},
+            "manifest": {"contents": "read", "packages": "read"},
+            "sign": {
                 "contents": "read",
                 "packages": "write",
                 "id-token": "write",
                 "attestations": "write",
             },
+            "attach": {"contents": "write"},
+            "release-pr": {"contents": "write", "pull-requests": "write", "issues": "write"},
+            "release-pr-ci": {"actions": "write", "pull-requests": "read"},
+        }
+        self.assertEqual(set(self.jobs), set(expected))
+        for name, job in self.jobs.items():
+            self.assertIn("permissions", job, name)
+            self.assertEqual(job["permissions"], expected[name], name)
+
+    def test_only_the_dispatching_job_can_start_workflows(self) -> None:
+        dispatching = {
+            name
+            for name, job in self.jobs.items()
+            if "gh workflow run" in yaml.safe_dump(job.get("steps", []))
+        }
+        self.assertEqual(dispatching, {"release-pr-ci"})
+        job = self.jobs["release-pr-ci"]
+        self.assertEqual(job["needs"], "release-pr")
+        self.assertEqual(job["if"], "needs.release-pr.outputs.published == 'true'")
+        self.assertNotIn("uses", yaml.safe_dump(job["steps"]))
+        self.assertEqual(
+            self.jobs["release-pr"]["outputs"]["published"],
+            "${{ steps.first_release.outputs.published }}",
         )
+
+    def test_no_checkout_keeps_the_token(self) -> None:
+        for name, job in self.jobs.items():
+            for step in job.get("steps", []):
+                if step.get("uses", "").startswith("actions/checkout@"):
+                    self.assertIs(step["with"].get("persist-credentials"), False, name)
+
+    def test_only_the_image_chart_and_sign_jobs_write_packages(self) -> None:
         writers = {
             name
             for name, job in self.jobs.items()

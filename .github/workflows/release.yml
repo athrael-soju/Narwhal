@@ -49,6 +49,8 @@ jobs:
     if: needs.inspect.outputs.release == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -73,6 +75,7 @@ jobs:
     needs: [inspect, build]
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions: {}
     strategy:
       matrix:
         python: ['3.11', '3.12', '3.13', '3.14', '3.15']
@@ -547,11 +550,13 @@ jobs:
       contents: write
       pull-requests: write
       issues: write
-      actions: write
+    outputs:
+      published: ${{ steps.first_release.outputs.published }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
+          persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
@@ -570,14 +575,23 @@ jobs:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
           skip-github-release: true
+
+  # A workflow that GITHUB_TOKEN dispatches is the only way CI runs on a PR that the token opened.
+  release-pr-ci:
+    needs: release-pr
+    if: needs.release-pr.outputs.published == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      pull-requests: read
+    steps:
       - name: Dispatch CI on the release PR
-        if: steps.first_release.outputs.published == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           branch=release-please--branches--main
           number=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$branch" --base main --state open --json number --jq '.[0].number // empty')
           if [ -z "$number" ]; then exit 0; fi
-          # Dispatch CI explicitly for the bot-created release PR.
           gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$branch"
           gh workflow run pr-title.yml --repo "$GITHUB_REPOSITORY" --ref "$branch" -f pr_number="$number"
