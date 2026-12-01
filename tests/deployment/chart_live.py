@@ -29,6 +29,7 @@ from typing import Any
 
 from narwhal.deployment import fleet_resource, kubernetes_cli, kubernetes_export
 from narwhal.deployment import kubernetes_objects as objects
+from narwhal.deployment.launch_engine import kubernetes as launch_kubernetes
 from narwhal.serving.control_token import ROUTER_TOKEN_ENV
 
 # (API group, resource, verb, resource name or ""), as the controller's Role grants them in
@@ -939,9 +940,9 @@ def forged(release: str) -> dict[str, Case]:
     return {name: Case(case.document, case.words, FORGER) for name, case in cases.items()}
 
 
-CHECKED_ANNOTATION = "narwhal.example.com/checked-launch"
+CHECKED_ANNOTATION = launch_kubernetes.CHECKED_ANNOTATION
 CHECKED = f"sets an engine pod's {CHECKED_ANNOTATION} annotation"
-ATTESTATION_PORT_ANNOTATION = "narwhal.example.com/attestation-port"
+ATTESTATION_PORT_ANNOTATION = fleet_resource.ATTESTATION_PORT
 ATTESTATION_PORT = f"sets an engine pod's {ATTESTATION_PORT_ANNOTATION} annotation"
 ACCOUNT = "run as the controller's ServiceAccount"
 ROUTER_ACCOUNT = "run as the routers' ServiceAccount"

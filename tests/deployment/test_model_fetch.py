@@ -27,7 +27,14 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 from xml.sax.saxutils import escape
 
-from narwhal.deployment import deploy, kubernetes_objects, model_fetch, model_host, release_manifest
+from narwhal.deployment import (
+    deploy,
+    fleet_resource,
+    kubernetes_objects,
+    model_fetch,
+    model_host,
+    release_manifest,
+)
 from narwhal.deployment.deploy_graph import DEPLOY_GRAPH
 from narwhal.deployment.hosts import write_private
 from narwhal.deployment.kubernetes_graph import KUBERNETES_GRAPH
@@ -786,9 +793,8 @@ class JobTests(unittest.TestCase):
         self.assertEqual(spec["securityContext"]["seccompProfile"], {"type": "RuntimeDefault"})
         self.assertTrue(spec["securityContext"]["runAsNonRoot"])
         self.assertNotIn("hostNetwork", spec)
-        self.assertEqual(
-            job["spec"]["template"]["metadata"]["labels"]["narwhal.example.com/gate"], "model-fetch"
-        )
+        labels = job["spec"]["template"]["metadata"]["labels"]
+        self.assertEqual(labels[fleet_resource.GATE_LABEL], "model-fetch")
 
     def test_no_other_gate_writes_the_model_or_reads_its_token(self):
         with self.assertRaisesRegex(ValueError, "only a model-fetch Job writes"):

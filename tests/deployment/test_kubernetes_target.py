@@ -4105,9 +4105,8 @@ class WalkthroughTests(KubernetesTest):
                 "value": {launch_kubernetes.CHECKED_ANNOTATION: "{}"},
             },
         )
-        self.assertEqual(
-            patched[1][1]["path"], "/metadata/annotations/narwhal.example.com~1checked-launch"
-        )
+        pointer = launch_kubernetes.CHECKED_ANNOTATION.replace("/", "~1")
+        self.assertEqual(patched[1][1]["path"], f"/metadata/annotations/{pointer}")
         # A pod already holding the check is left alone, and a replaced pod gets none.
         give(
             None,

@@ -1417,7 +1417,8 @@ class StatusTests(WorkstationTest):
         # It only reads the fleet, which the fleet-editor Role grants: no export request, and
         # no run directory.
         self.assertEqual(
-            set(self.requests[before:]), {("get", "narwhal.example.com", "narwhalfleets")}
+            set(self.requests[before:]),
+            {("get", fleet_resource.GROUP, fleet_resource.PLURAL)},
         )
         self.assertFalse(self.run_dir.exists())
 
