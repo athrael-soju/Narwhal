@@ -43,12 +43,9 @@ REGISTRY_IMAGE = (
 SOURCE = "https://github.com/athrael-soju/Narwhal"
 # A closed loopback port: a proxied request fails at once. Go programs never proxy loopback.
 DEAD_PROXY = "http://127.0.0.1:9"
-# Sign with the key alone: no signing config, no Fulcio, no transparency log upload. The
-# signature is a Sigstore bundle stored as an OCI referrer, as the release workflow's are.
 OFFLINE_SIGN = (
     "--yes", "--tlog-upload=false", "--use-signing-config=false", "--new-bundle-format=true"
 )  # fmt: skip
-# Verify with the key alone, without a transparency log entry.
 OFFLINE_VERIFY = ("--insecure-ignore-tlog=true", "--new-bundle-format=true")
 
 

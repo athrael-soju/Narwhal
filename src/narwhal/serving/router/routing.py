@@ -91,35 +91,26 @@ class NarwhalRouter:
                 f"max_concurrent {max_concurrent} exceeds max_connections "
                 f"{cfg.max_connections}: admission would outrun the dispatch pool"
             )
-        # Standby takeover clears this flag after applying the primary's handoff.
         self.standby = False
-        # Set as shutdown begins: readiness and fleet-state reads refuse while requests serve.
         self.stopping = False
-        # Whether the standby's last probe found its primary controlling the fleet.
         self.primary_seen = False
         self.takeover_gap_s: float | None = None
         self.lease: RouterLease | None = None
         self.lease_epoch = 0
         self.lease_holder = ""
-        # Set while a renewal of the lease this process held failed. Once the router can reach the
-        # lease store, it serves again if the store still holds its epoch. Otherwise only a new
-        # process may control the fleet, so the router exits with `exit_status` and its supervisor
-        # starts it again as the standby.
+        # Set while a lease renewal failed: the router serves again if the store holds its epoch,
+        # otherwise it exits with `exit_status` and its supervisor restarts it as the standby.
         self.lease_lost = False
         self.exit_status = 0
-        # Orders the handoffs the router writes from its event loop and worker threads.
         self.handoff_writer: HandoffWriter | None = None
         self._failover_blocked = ""
         self._lifecycle_blocked = ""
         self.first_token_calibration = CalibrationCheck("uncalibrated")
-        # The engine set the startup checks covered, and whether its profile check was exact.
         self.checked_engines: tuple[str, ...] = ()
         self.checked_exact = True
-        # One injectable monotonic clock for scheduling and measurement.
         self._clock = clock
         self.profiles = ProfileStore(cfg.profiles_path)
-        # The only source of membership in the router process. `monitor.instances` holds each
-        # member's runtime state under the same engine IDs.
+        # The only source of membership in the router process.
         self.membership = Membership.initial(cfg.engines)
         self.residency = ResidencySubscriptions(self.membership.specs)
         self.monitor = InstanceMonitor(
@@ -132,7 +123,6 @@ class NarwhalRouter:
         )
         for spec in self.membership:
             self.monitor.add(Instance(iid=spec.iid, url=spec.url, role=spec.role))
-        # Shared-device group to its member engine IDs, from the snapshot.
         self.shared_members = self._shared_members()
         shared_groups = {
             iid: group for group, members in self.shared_members.items() for iid in members
@@ -193,16 +183,12 @@ class NarwhalRouter:
         self.lifecycle_transport = transport
         self.residency_client = httpx.AsyncClient(timeout=cfg.health_timeout_s, transport=transport)
         self.backend = load_backend(cfg.backend)
-        # The engine credential goes only to the engines this trusts: under a contract, those
-        # whose attestation verified for the process they run.
         self.trust = EngineTrust(
             attested=cfg.engine_contract is not None,
             configured=(spec.url for spec in self.membership),
         )
-        # The engine entry each attested endpoint was checked under, by endpoint.
         self.attested_specs: dict[str, EngineSpec] = {}
-        # A new connection carries the credential once the engine's process start is the
-        # attested one.
+        # A new connection carries the credential once the engine's process start is attested.
         self.engines = EngineClient(
             **client_options(cfg),
             transport=transport,
@@ -214,7 +200,6 @@ class NarwhalRouter:
         self.verifier = SuspectVerifier(self)
         self.peer_release = PeerRelease(self._clock, self.backend.fabric)
         self.transfer_refresh = TransferRefresh()
-        # Router-chosen roles let any engine serve either leg; otherwise each serves its role.
         self.role_switch = self.backend.role_switcher(cfg.connector)
         self.role_switches: set[asyncio.Task[None]] = set()
         model = self.role_switch.model
@@ -224,7 +209,6 @@ class NarwhalRouter:
             self.scheduler.switch_requires_idle = self.role_switch.requires_idle
             self.scheduler.on_flip = self._begin_switch
             self.scheduler.stale_handoff = self.stale_handoff
-        # The journal writes this into its run metadata when it opens.
         journal.extra = {
             "token_accounting": self._token_accounting(),
             "admission": self._admission_mode(),
@@ -233,11 +217,8 @@ class NarwhalRouter:
         self.slo_met = 0
         self.failed = 0
         self.refused = 0
-        # `rejected` records capacity limits. `refused` records predictive admission.
         self.rejected = 0
-        # Client disconnects settled by RequestLifecycle.finish().
         self.cancelled = 0
-        # Malformed request bodies rejected during validation.
         self.invalid_requests = 0
         self.offered = 0
         self.ingress_inflight = 0
@@ -245,30 +226,24 @@ class NarwhalRouter:
         self.loop_lag_s = 0.0
         self.sizing_delays = RecentDelays(SIZING_WINDOW_S, clock, min_samples=SIZING_MIN_SAMPLES)
         self.input_lengths = InputLengths(cfg.reactive_window_s, clock)
-        # Engine ID to the sequence limit, the KV producer lease in seconds and the launch
-        # record from its verified attestation.
         self.sequence_limits: dict[str, int] = {}
         self.monitor.sequence_limit = lambda iid: self.sequence_limits.get(iid, 0)
         self.kv_leases: dict[str, int] = {}
         self.launches: dict[str, dict[str, Any]] = {}
         self.unsized_offered = 0
         self.expired = 0
-        # Outcome counts by reason for each counted terminal state.
         self.outcome_reasons: dict[str, Counter[str]] = {
             terminal: Counter() for terminal in OUTCOME_REASONS
         }
         # The share of these totals that state handoffs carried in, which /metrics leaves out.
         self.adopted = AdoptedCounts(exported=OUTCOME_REASONS)
-        # Requests refused as a standby while its primary controlled the fleet, by reason.
         self.standby_refusals: Counter[str] = Counter()
-        # Attempt failures by request phase and failure reason.
         self.attempt_failures: Counter[tuple[str, str]] = Counter()
         self.served_after_retry = 0
         self.prefill_attempts = 0
         self.decode_attempts = 0
         self.retry_attempts = 0
         self.decode_tokens_observed = 0
-        # Measured output tokens of completed requests.
         self.output_tokens = 0
         self.upstream_seconds = {"prefill": 0.0, "decode": 0.0}
         self.ttft = slo_histogram(cfg.slo.ttft_s)
@@ -308,7 +283,6 @@ class NarwhalRouter:
             )
             for stage in QUEUE_STAGES
         }
-        # Request ID to the time it took an admission seat.
         self._seat_since: dict[str, float] = {}
         self.seat = slo_histogram(cfg.slo.ttft_s)
         self.monitoring = MonitoringLedger(
@@ -331,10 +305,7 @@ class NarwhalRouter:
     def apply_membership(self, membership: Membership) -> None:
         """Replace the snapshot and bring every per-engine table to its engine set.
 
-        This is the only writer of membership in the router process. Callers that remove engines
-        hold `lifecycle.lock` or run with no await between their checks and the change. A new member
-        starts in its spec's role with no resident work. A removed member's entries leave every
-        per-engine table.
+        Callers that remove engines hold `lifecycle.lock` or run with no await between checks.
         """
         current = self.membership
         if membership.generation <= current.generation:
@@ -359,11 +330,7 @@ class NarwhalRouter:
             self.scheduler.roles.joined(spec.iid)
 
     def adopt_membership(self, membership: Membership) -> None:
-        """Take a saved snapshot, keeping its generation, on a resumed start or a takeover.
-
-        A member whose saved spec differs from this router's is replaced. Shared-device
-        membership must match.
-        """
+        """Take a saved snapshot, keeping its generation, on a resumed start or a takeover."""
         current = self.membership
         if membership.generation < current.generation:
             raise ValueError(
@@ -394,11 +361,9 @@ class NarwhalRouter:
         for spec in added:
             self.monitor.add(Instance(iid=spec.iid, url=spec.url, role=spec.role))
             self.trust.configure(spec.url)
-            # A probe that finished after an earlier departure leaves a verification time.
             self.verifier.verified_at.pop(spec.iid, None)
         # The monitor keeps the snapshot's order, which placement iterates.
         ordered = [(iid, self.monitor.instances[iid]) for iid in membership.ids]
-        # Reorder in place, since a caller may hold the table across an await.
         self.monitor.instances.clear()
         self.monitor.instances.update(ordered)
         self.residency.sync(membership.specs)
@@ -527,7 +492,6 @@ class NarwhalRouter:
         return None
 
     def stale_handoff(self, producer: str, consumer: str) -> bool:
-        # A producer that left the fleet after its prefill leg leaves nothing to refresh against.
         instances = self.monitor.instances
         if producer not in instances or consumer not in instances:
             return False
@@ -587,7 +551,6 @@ class NarwhalRouter:
             )
             invalid.headers["x-request-id"] = rid
             return invalid
-        # Local sizing keeps rejected traffic visible without issuing probes.
         state.demand_observation = self.controller.saw_arrival(
             req.input_len, wanted_len=req.wanted_len, at=arrived
         )
@@ -599,7 +562,6 @@ class NarwhalRouter:
             return True
 
         def check() -> float | None:
-            # A waiting request leaves on a prefill hold and is priced while it waits.
             hold = placement_hold(self, Phase.PREFILL)
             if hold:
                 raise RouterHeld(hold)
@@ -626,7 +588,6 @@ class NarwhalRouter:
             state.phase = "admission"
             response = await serve_request(state, endpoint, body, headers)
         except QueueFull:
-            # A full queue is the same in-flight limit that ingress checks on arrival.
             response = overloaded_response(state, INFLIGHT_LIMIT_MESSAGE, reason="inflight_limit")
         except PlacementRefused as exc:
             response = refuse_request(state, exc)
@@ -634,7 +595,6 @@ class NarwhalRouter:
             response = not_ready_response(self, state, reason=str(exc))
         except (QueueExpired, RequestExpired) as exc:
             if failure_reason(exc, deadline_passed=self._clock() >= state.deadline) == "deadline":
-                # Ingress answers the same deadline; both give the client one body.
                 response = deadline_response(state)
             else:
                 state.finish(
@@ -675,7 +635,6 @@ class NarwhalRouter:
             "controller": "reactive",
             "token_accounting": self._token_accounting(),
             "control": self.scheduler.roles.control_snapshot(),
-            # Monitoring failures and the degraded admission gate.
             "monitoring": self.monitoring.snapshot(),
             "ha": {
                 "ready": router_ready(self),
@@ -686,7 +645,6 @@ class NarwhalRouter:
                 "blocked": self.failover_blocked,
             },
             "lifecycle": self.lifecycle.view(),
-            # The snapshot generation and the joins and leaves since this process started.
             "membership": {
                 "generation": self.membership.generation,
                 "joins": dict(self.lifecycle.membership_counts.joins),
@@ -700,7 +658,6 @@ class NarwhalRouter:
                 "waiting_prefill": len(self.dispatcher.queues[Phase.PREFILL]),
                 "waiting_decode": len(self.dispatcher.queues[Phase.DECODE]),
                 "limit": self.max_concurrent,
-                # The two signals behind the saturation 429 and the value each must stay below.
                 "loop_lag_s": self.loop_lag_s,
                 "sizing_delay_s": self.sizing_delays.median(),
                 "saturation_threshold_s": saturation_threshold(self),
@@ -713,7 +670,6 @@ class NarwhalRouter:
                 "engine_auth": self.cfg.engine_auth_mode(),
                 **self._admission_mode(),
             },
-            # Every known reason, zero until it occurs.
             "outcome_reasons": {
                 terminal: {
                     reason: counts[reason]
@@ -721,9 +677,7 @@ class NarwhalRouter:
                 }
                 for terminal, counts in self.outcome_reasons.items()
             },
-            # Per-engine prefill and decode seats and their inputs.
             "seats": seats_snapshot(self),
-            # Per-engine attested KV lease and the handoff bound derived from it.
             "handoff": handoff_snapshot(self),
             "serving": {
                 "http_retained": self.ingress_inflight,
@@ -744,7 +698,6 @@ class NarwhalRouter:
                 "output_tokens": self.output_tokens,
                 "upstream_seconds": self.upstream_seconds.copy(),
             },
-            # Connection limits for engine requests and recovery probes.
             "http_pools": {
                 "data_connections": self.cfg.max_connections,
                 "control_connections": self.engines.control_connections,
@@ -787,23 +740,18 @@ class NarwhalRouter:
             "peer_release": self.peer_release.snapshot(),
             "draining": sorted(self.scheduler.draining),
             "quarantined": self.scheduler.quarantine_list(),
-            # The same holds split into timed quarantines and inference holds.
             "holds": self._holds(),
-            # Engine failure streaks, active verification probes and transition counts.
             "breaker": {
                 **self.scheduler.breaker_snapshot(),
                 "probes": self.verifier.probe_counts(),
             },
-            # Prefix residency each sidecar reports; unknown engines are priced cold.
             "residency": self.residency.snapshot(),
             "probation": sorted(
                 self.scheduler.health.probation_set() if self.scheduler.health else []
             ),
-            # Scored and undersampled drift windows per engine.
             "health": (self.scheduler.health.window_stats() if self.scheduler.health else {}),
             "unserved": self.scheduler.unserved,
             "panic_bypasses": self.scheduler.roles.panic_bypasses,
-            # SLO outcome counts grouped into time buckets.
             "attainment": self.scheduler.outcome_summary(),
             "demand_history": self.controller.demand.history_summary(),
             "demand_evidence": self.controller.safety.consolidation_evidence_snapshot(),

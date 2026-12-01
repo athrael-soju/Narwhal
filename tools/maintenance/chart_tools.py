@@ -21,8 +21,6 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
-# Each tool: its version, its archive URL and member, and by machine the SHA-256 of the archive
-# and of the binary in it.
 TOOLS = {
     "helm": {
         "version": "v4.3.2",
@@ -52,8 +50,6 @@ TOOLS = {
         },
     },
 }
-# The tools of `make chart-e2e`: kind and kubectl are released as plain binaries, so the download
-# is the binary, and istioctl as an archive.
 E2E_TOOLS = {
     "kind": {
         "version": "v0.33.0",
@@ -74,7 +70,6 @@ E2E_TOOLS = {
             "arm64": "da160b41491cc5c5e575d78bb665810fb900f70fad666d834094b24ec56d304f",
         },
     },
-    # Installs Istio, the Gateway implementation of the gateway checks.
     "istioctl": {
         "version": "1.32.0",
         "url": "https://github.com/istio/istio/releases/download/{version}/"
@@ -90,8 +85,6 @@ E2E_TOOLS = {
         },
     },
 }
-# The signing and SBOM tools of the release workflow and `make release-dry-run`. cosign is
-# released as a plain binary, syft as an archive.
 RELEASE_TOOLS = {
     "cosign": {
         "version": "v3.1.6",
