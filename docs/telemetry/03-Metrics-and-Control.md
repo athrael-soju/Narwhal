@@ -8,7 +8,7 @@ description: Read Narwhal Prometheus metrics for scheduling, role control, laten
 
 For the JSON state document, use [`GET /narwhal/state`](../http-api/05-Live-State.md). For the Grafana panels, follow [Reading the dashboard](../observability/05-Dashboard.md).
 
-A new router process starts every counter and histogram at `0`, and `narwhal_retry_credits` at `serving.retry_budget`. It starts `narwhal_membership_generation` at the handoff's generation on resume and standby takeover when the handoff carries a changed membership, otherwise at `0`.
+A new router process starts every counter and histogram at `0` and `narwhal_retry_credits` at `serving.retry_budget`. It starts `narwhal_membership_generation` at the handoff's generation on resume and standby takeover when the handoff carries a changed membership, otherwise at `0`.
 
 On resume and standby takeover, the router adopts the request totals behind `narwhal_offered_total`, `narwhal_unsized_offered_total`, `narwhal_served_total`, `narwhal_slo_met_total`, `narwhal_expired_total`, `narwhal_invalid_requests_total`, `narwhal_failed_total`, `narwhal_unserved_total`, `narwhal_refused_total`, `narwhal_rejected_total`, `narwhal_cancelled_total` and the risk-event counts behind `narwhal_demand_evidence_risk_events_total` from the state handoff. [`GET /narwhal/state`](../http-api/05-Live-State.md) and the next handoff include the adopted totals. `/metrics` leaves them out, so each counter counts only the process's own requests and returns to `0` only on restart. To count the requests of a router pair, sum each counter over its routers.
 
@@ -16,7 +16,7 @@ A standby whose most recent probe of its primary found the primary controlling t
 
 Every other router counts the requests it refuses as rejected requests, because no live lease holder can take the retry. These routers are:
 
-- a standby whose last probe failed, such as while it waits for a killed primary's lease to expire
+- a standby whose last probe failed
 - a router that releases its lease at shutdown
 - a fenced router
 - a single router
@@ -100,7 +100,7 @@ Split by [journal reason](01-Journal.md#outcome-reasons):
 | `narwhal_expired_total` | counter | `reason` | Expiries. |
 | `narwhal_attempt_failures_total` | counter | `phase`, `reason` | Entries added to journal `attempt_failures`, present after the first failure. |
 
-The four outcome counters and `narwhal_standby_refusals_total` export every documented reason other than `unclassified` from process start, at `0` until it occurs. An `unclassified` series appears once the router counts one. Sum a counter over its `reason` or `cause` label for the process's total. `/narwhal/state` reports that total plus the count adopted from a handoff.
+These counters export every documented reason other than `unclassified` from process start, at `0` until it occurs. An `unclassified` series appears once the router counts one. Sum a counter over its `reason` or `cause` label for the process's total. `/narwhal/state` reports that total plus the count adopted from a handoff.
 
 ## Reading admission mode and retries
 
@@ -124,11 +124,11 @@ The `role` label takes these values:
 | --- | --- |
 | `active` | Controls the fleet. A router started without `--lease-path`, `--kubernetes-lease` or `--lease-url` is always active. |
 | `standby` | Shadows the active router, and takes over when the active router releases the lease or the lease expires. |
-| `fenced` | Released or lost the lease, holds a lease that has lapsed before its renewal failed, or had its takeover blocked. The `reason` of its [fleet-state refusal](../http-api/04-Inspection.md#fleet-state-reads-on-a-router-without-the-lease) gives the cause, such as `shutting down` or `lease renewal failed`. A standby whose takeover attempt found no fresh handoff, or could not reach the lease, reports `standby` again once the active router answers its probe. |
+| `fenced` | Released or lost the lease, holds a lease that has lapsed before its renewal failed, or had its takeover blocked. The `reason` of its [fleet-state refusal](../http-api/04-Inspection.md#fleet-state-reads-on-a-router-without-the-lease) gives the cause. A standby whose takeover attempt found no fresh handoff, or could not reach the lease, reports `standby` again once the active router answers its probe. |
 
 ## Reading the lease witness
 
-`narwhal-witness`, which holds the lease of a router pair started with `--lease-url`, exports these series on its own `/metrics`. Prometheus scrapes them as job `narwhal-witness` when the stack is started with `--witness-url`. Every time is on the witness host's own clock.
+`narwhal-witness` exports these series on its own `/metrics`, scraped as job `narwhal-witness` when the stack starts with `--witness-url`. Times use the witness host's clock.
 
 | Metric | Type | Labels | Value |
 | --- | --- | --- | --- |
@@ -169,7 +169,7 @@ Fields of each engine's record in [`GET /narwhal/lifecycle`](../http-api/07-Hand
 | `narwhal_engine_leaves_total{outcome="refused"}` | Each [`DELETE /narwhal/engines/{iid}`](../http-api/08-Engine-Membership.md#delete-narwhalenginesiid) answered with HTTP `409`: a removal rule refused it, or `deadline_s` is zero, negative or infinite. |
 | `narwhal_engine_leaves_total{outcome="cancelled"}` | Each leave that ended before the engine left. A readmission of the engine, a whole-wave restart hold, or a whole-wave drain replaced the engine's drain. The whole-wave drain took over the held engines while no engine was schedulable. |
 
-Both counters export every outcome from process start, at `0` until it occurs. A standby reports the generation of its own snapshot until it takes over. A resumed router and a standby that takes over adopt the handoff's generation and start both counters at `0`.
+Both counters export every outcome from process start. A standby reports the generation of its own snapshot until it takes over. A resumed router and a standby that takes over adopt the handoff's generation and start both counters at `0`.
 
 ## Inspecting scheduling and role control
 

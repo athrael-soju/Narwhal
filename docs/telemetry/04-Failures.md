@@ -6,7 +6,7 @@ description: Metrics for engine monitoring degradation and engine breaker state 
 
 ## Engine monitoring degradation
 
-The router runs a monitoring pass every `controller.monitor_interval_s` seconds. After `controller.monitor_failure_limit` consecutive passes with a failed stage, the router admits no new requests until a pass completes with every stage successful. The [stage table](../concepts/03-Failure-and-State.md#monitoring-and-readiness) names each stage and its work.
+The router runs a monitoring pass every `controller.monitor_interval_s` seconds. After `controller.monitor_failure_limit` consecutive passes with a failed stage, the router admits no new requests until a pass completes with every stage successful. The [stage table](../concepts/03-Failure-and-State.md#monitoring-and-readiness) names each stage.
 
 | Metric | Type | Labels | Meaning |
 | --- | --- | --- | --- |
@@ -19,7 +19,7 @@ The router runs a monitoring pass every `controller.monitor_interval_s` seconds.
 | `narwhal_event_loop_lag_high_water_seconds` | gauge | | Largest monitoring-deadline delay since router start. |
 | `narwhal_event_loop_busy_seconds_total` | counter | | CPU seconds the router's event-loop thread used since the monitoring loop started. |
 
-`rate(narwhal_event_loop_busy_seconds_total[5m])` is the share of wall time the event-loop thread spends on CPU, from `0` to `1`.
+`rate(narwhal_event_loop_busy_seconds_total[5m])` is the share of wall time the event-loop thread spends on CPU, `0` to `1`.
 
 ## Engine breaker state
 
@@ -79,12 +79,12 @@ On vLLM, the probe of each path tries producers in this order:
 2. One other live engine that places prefill legs. The probe picks the engine with the fewest resident prefill requests, and breaks ties by engine ID order. Prefill-role engines place prefill legs. Unpinned engines place them when no prefill-role engine is live.
 3. A standalone probe, which runs both legs on the held engine without a KV transfer.
 
-A vLLM engine held without a recorded producer, such as one held for `inference_status` evidence alone, verifies through the standalone probe.
+A vLLM engine held without a recorded producer verifies through the standalone probe.
 
 On SGLang, the probe pairs the held engine with a live peer in the other role:
 
 - A held prefill engine runs the prefill leg for each live decode engine in turn. It starts with the decode engine that has the fewest resident decode requests, and breaks ties by engine ID order. When no decode engine is live, or every one has failed its leg, the probe is `inconclusive` with the reason `no_consumer`.
-- A held decode engine tries its recorded producer while that producer is live. It then tries one other live prefill-role engine, chosen as on vLLM. A held decode engine without a recorded producer, such as one held for `inference_status` evidence alone, tries only that other engine. With no prefill-role engine live, the probe is `inconclusive` with the reason `no_producer`. When every producer it tried has failed its leg, the engine stays held until the next probe.
+- A held decode engine tries its recorded producer while that producer is live. It then tries one other live prefill-role engine, chosen as on vLLM. A held decode engine without a recorded producer, tries only that other engine. With no prefill-role engine live, the probe is `inconclusive` with the reason `no_producer`. When every producer it tried has failed its leg, the engine stays held until the next probe.
 
 When a peer leg fails, the verifier records `producer_failed` or `consumer_failed` and moves to the next peer. When a peer leg waits out the router's control pool, the probe is `inconclusive`. The verifier keeps the hold and tries again at the next probe.
 

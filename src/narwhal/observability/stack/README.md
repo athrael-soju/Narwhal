@@ -63,8 +63,6 @@ A router scrape failure withdraws the role, resident-request, pool and router-re
   </tbody>
 </table>
 
-Grafana replaces UI edits with the staged file.
-
 `make observe` builds the staged copy with `narwhal_dashboard` in `src/narwhal/observability/stack/artifacts.py`. A `<<name{selector}>>` placeholder becomes the `name` query from each backend's `dashboard_series`, with the selector applied, joined with `or`. `<<backend_badges>>` becomes the icon of each backend. To chart a new engine series, add it to a backend's `dashboard_series`. The build leaves out a panel that queries a name that no backend defines.
 
 After changing the source dashboard:
