@@ -530,6 +530,108 @@ class CheckHostTests(unittest.TestCase):
         self.assertTrue(problems[1].startswith("port 8000, where the router will listen"))
 
 
+class StartedTests(unittest.TestCase):
+    """The run's containers that no passed stage recorded, as a failed or interrupted one left."""
+
+    RUN = "a" * 32
+    ROUTER = "2" * 64
+    ENGINE = "1" * 64
+    TOKEN = "3" * 32
+
+    def check(
+        self, containers: list[dict[str, Any]], listeners: str, env: dict[str, str] | None = None
+    ) -> list[str]:
+        ports = listen_ports.wanted(env or ENV, [ROUTER_HOST])["node-1"]
+        asks = listen_ports.asked(env or ENV, ROUTER_HOST, ports, run=self.RUN)
+        files = answer(listeners, containers)
+        files["cgroups"] = (
+            f"501 0::/system.slice/docker-{self.ENGINE}.scope \n"
+            f"502 0::/system.slice/docker-{self.ROUTER}.scope \n"
+        ).encode()
+        files["launch.engine-1"] = json.dumps({"label": self.TOKEN}).encode() + b"\n"
+        ssh = FakeSSH(files)
+        problems = listen_ports.inspect_host(ssh, ROUTER_HOST, ports, {}, asks).problems  # type: ignore[arg-type]
+        return [problem.split(";")[0] for problem in problems]
+
+    def router(self, name: str, run: str) -> dict[str, Any]:
+        return {"ID": self.ROUTER, "Names": name, "Labels": f"io.narwhal.run={run},x=y"}
+
+    def engine(self, token: str) -> dict[str, Any]:
+        return {"ID": self.ENGINE, "Names": "narwhal-engine-1-0123456789ab", "Labels": token}
+
+    def test_the_host_gives_the_ownership_tokens_of_the_run_s_launch_directories(self):
+        asks = listen_ports.asked(ENV, ROUTER_HOST, [], run=self.RUN)
+        self.assertEqual(asks.launches, ("engine-1",))
+        self.assertIn(
+            f"cat Narwhal-deploy/{self.RUN}/runs/deploy/{self.RUN}/stages/engine-prepare/engine-1"
+            '/attempt-*/launch/docker-owner.json > "$d/launch.engine-1"',
+            listen_ports.script(asks),
+        )
+        # Before its first run, a run has no container to find.
+        self.assertEqual(listen_ports.asked(ENV, ROUTER_HOST, []).launches, ())
+
+    def test_the_run_s_unrecorded_containers_hold_their_ports(self):
+        listeners = ss("0.0.0.0:8001", 'users:(("vllm",pid=501,fd=3))') + ss(
+            "192.0.2.1:8000", 'users:(("narwhal-serve",pid=502,fd=3))'
+        )
+        containers = [
+            self.engine(f"io.narwhal.launch={self.TOKEN}"),
+            self.router(f"narwhal-{self.RUN}-router", self.RUN),
+        ]
+        self.assertEqual(self.check(containers, listeners), [])
+
+    def test_another_run_s_or_a_hand_started_container_holds_the_port(self):
+        listeners = ss("0.0.0.0:8001", 'users:(("vllm",pid=501,fd=3))') + ss(
+            "192.0.2.1:8000", 'users:(("narwhal-serve",pid=502,fd=3))'
+        )
+        other = "b" * 32
+        held = [
+            "port 8001, where engine-1's HTTP server will listen, is held by process vllm "
+            "(PID 501)",
+            "port 8000, where the router will listen, is held by process narwhal-serve (PID 502)",
+        ]
+        for router in (
+            self.router(f"narwhal-{other}-router", other),
+            self.router(f"narwhal-{self.RUN}-router", other),
+            {**self.router(f"narwhal-{self.RUN}-router", self.RUN), "Labels": ""},
+        ):
+            engine = self.engine(f"io.narwhal.launch={'4' * 32}")
+            self.assertEqual(self.check([engine, router], listeners), held)
+
+    def test_the_run_s_monitoring_stack_holds_its_ports_once_the_run_reached_it(self):
+        ports = listen_ports.wanted(ENV, [ROUTER_HOST])["node-1"]
+        listeners = ss("127.0.0.1:9090", 'users:(("docker-proxy",pid=77,fd=4))')
+
+        def check(directory: str, stack: bool) -> list[str]:
+            prometheus = {
+                "ID": "f" * 64,
+                "Names": "fleet-prometheus-1",
+                "Labels": f"com.docker.compose.project.working_dir={directory}",
+                "Ports": "127.0.0.1:9090->9090/tcp",
+            }
+            asks = listen_ports.asked(ENV, ROUTER_HOST, ports, run=self.RUN, stack=stack)
+            ssh = FakeSSH(answer(listeners, [prometheus]))
+            return listen_ports.inspect_host(ssh, ROUTER_HOST, ports, {}, asks).problems  # type: ignore[arg-type]
+
+        own = f"/home/deploy/Narwhal-deploy/{self.RUN}/runs/observability"
+        self.assertEqual(check(own, True), [])
+        # Before the run reached `monitoring`, a stack started from its directory is not its own,
+        # as for `down`. Nor is one started from another run's directory.
+        self.assertEqual(len(check(own, False)), 1)
+        self.assertEqual(len(check(own.replace(self.RUN, "b" * 32), True)), 1)
+
+    def test_a_port_moved_onto_another_of_the_run_s_containers_is_held(self):
+        # The router that a failed start left listens on 9191, where the fleet now puts
+        # Prometheus.
+        env = {**ENV, "NARWHAL_PROMETHEUS_LISTEN_ADDRESS": "127.0.0.1:9191"}
+        listeners = ss("127.0.0.1:9191", 'users:(("narwhal-serve",pid=502,fd=3))')
+        router = self.router(f"narwhal-{self.RUN}-router", self.RUN)
+        self.assertEqual(
+            self.check([router], listeners, env),
+            ["port 9191, where Prometheus will listen, is held by process narwhal-serve (PID 502)"],
+        )
+
+
 class RecordedTests(unittest.TestCase):
     def test_passed_stages_name_their_containers(self):
         record = {

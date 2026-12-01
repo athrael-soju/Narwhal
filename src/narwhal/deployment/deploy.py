@@ -140,6 +140,9 @@ READMIT_SECONDS = 120
 READY_POLL_SECONDS = 2
 # The engine start keeps this much of its stage limit for the commands around the wait.
 START_MARGIN_SECONDS = 60
+# A router's stop keeps this much of the `router-start` limit for the Docker commands around it,
+# such as the removal of the stopped container and the start of the next.
+ROUTER_STOP_MARGIN_SECONDS = 15
 # What a stage's live check says, once, when a container that the stage started is gone, as after
 # `down`. The record's live fact and `plan` name each instance.
 GONE = "a container it started is gone"
@@ -569,6 +572,30 @@ def _values(env: Mapping[str, str], names: Sequence[str]) -> dict[str, str]:
     return {name: env[name] for name in names if name in env}
 
 
+def _router_stop_problems(env: Mapping[str, str]) -> list[str]:
+    """Return why a router's stop could outlast the `router-start` time limit it runs under.
+
+    `down` and a router restart wait for the router's stop timeout within that limit, and keep
+    ROUTER_STOP_MARGIN_SECONDS of it for the commands around the stop.
+    """
+    try:
+        serving = router_settings.read(env).get("serving") or {}
+        stop = supervision.stop_timeout(router_settings.drain_seconds({"serving": serving}))
+        limit = stage_limit(env, "router-start")
+    except ValueError:
+        # The router settings' own check and the stage limit's report these.
+        return []
+    if stop + ROUTER_STOP_MARGIN_SECONDS <= limit:
+        return []
+    return [
+        f"spec.serving.gracefulTimeoutS gives each router a stop timeout of {stop}s, its graceful "
+        f"timeout plus {supervision.STOP_GRACE_SECONDS}s, and down and a router restart wait for "
+        f"it within the {limit:g}s router-start time limit, which must leave "
+        f"{ROUTER_STOP_MARGIN_SECONDS}s besides. Lower spec.serving.gracefulTimeoutS, or set "
+        f"spec.timeouts.stages.router-start to at least {stop + ROUTER_STOP_MARGIN_SECONDS}"
+    ]
+
+
 def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> dict[str, Input]:
     """Return the digest of every input fact of the deployment graph, after checking each input.
 
@@ -692,6 +719,7 @@ def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> di
         except ValueError as error:
             problems.append(f"{TARGETS_URL_ENV}: {error}")
     problems.extend(router_settings.problems(env))
+    problems.extend(_router_stop_problems(env))
     if problems:
         raise InputError(list(dict.fromkeys(problems)))
     access = {
@@ -3661,7 +3689,7 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
         point leaves its container findable by the label. The recorded engine is removed before
         this, so a container that still runs here is one such unrecorded start.
         """
-        launches = f"runs/deploy/{record['run_id']}/stages/engine-prepare/{role}"
+        launches = images.launches(record["run_id"], role)
         output = ssh.run(
             host,
             "down",

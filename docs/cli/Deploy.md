@@ -99,7 +99,7 @@ Before its first stage, `run` makes [the checks `plan` makes on each host](#what
 
 `plan` then [checks each host](#what-plan-checks-on-each-host). It exits with code `1` and names each host that fails a check and what to change.
 
-`plan` also estimates whether preflight's first-token budget can fit `spec.slo.ttftS`, as [Estimating the budget before the run](../deploy/06-Profile-and-Preflight.md#estimating-the-budget-before-the-run) describes. It estimates from the model's `config.json`: the one `--model` names, or else the one on engine 1's host. When the fleet leaves the engines' GPUs or transport to `discover`, `plan` prices the topology that its inspection of the engine hosts derives. When the fleet names them all, `plan` estimates from a `--model` copy before it reaches any host.
+`plan` also estimates whether preflight's first-token budget can fit `spec.slo.ttftS`, as [Estimating the budget before the run](../deploy/06-Profile-and-Preflight.md#estimating-the-budget-before-the-run) describes. It estimates from the model's `config.json`: the one `--model` names, else the one in the tree that `init` or an earlier run fetched to `spec.ssh.modelCache` from `spec.engines.model.fetch`, else the one on engine 1's host. `plan` fetches nothing itself. When the fleet leaves the engines' GPUs or transport to `discover`, `plan` prices the topology that its inspection of the engine hosts derives. When the fleet names them all, `plan` estimates from a workstation copy before it reaches any host.
 
 From the same `config.json`, `plan` refuses a model whose dtype the engines do not load, such as `float32`, while `spec.engines.launch` names no `NARWHAL_MODEL_DTYPE`. It exits with code `1` and status `failed_gate`, with the instruction `discover` would give: set the `spec.engines.launch` entry `NARWHAL_MODEL_DTYPE` to `bfloat16` or `float16`. Without a `config.json` to read, `discover` makes that refusal.
 
@@ -123,7 +123,7 @@ When the budget cannot fit, `plan` exits with code `1` and status `failed_gate`.
 | The release pins the Prometheus, Grafana and renderer images this Narwhal's monitoring stack runs | `images` |
 | The release's host image inspects the engine host's GPUs, interfaces and HCA ports, with the GPUs passed to the container, and `discover` accepts the layout | `discover` |
 
-A port passes when a container that this run recorded for that process publishes it, or when the process that listens runs in that container, as on a fleet that already serves. A port that the fleet file moved onto the listener of another process does not pass. For any other holder, `plan` names the process that `ss` shows, or the container that publishes the port or whose command or environment names it. Otherwise it lists the host's other host-network containers, because the SSH user cannot see the processes of other users.
+A port passes when a container of this run for that process publishes it, or when the process that listens runs in that container, as on a fleet that already serves. The run's containers are the ones it recorded and the ones `down` finds without a record: a router, witness, sidecar or HAProxy container named `narwhal-<run-id>-<name>` whose `io.narwhal.run` label holds the run ID, an engine container that carries the ownership label of one of that engine's launch directories in the run, and, once the run has reached `monitoring`, the monitoring containers that Compose started from the run's deployment directory. So a container that a failed or interrupted stage left passes, and the next `run` resumes at that stage, which replaces it. A port that the fleet file moved onto the listener of another process, one of the fleet's own included, does not pass. For any other holder, `plan` names the process that `ss` shows, or the container that publishes the port or whose command or environment names it. Otherwise it lists the host's other host-network containers, because the SSH user cannot see the processes of other users.
 
 An address problem lists the addresses the host holds:
 
@@ -259,7 +259,7 @@ Next  narwhal deploy status
       narwhal deploy tunnel --forward 19090:9090 --forward 13000:3000
 ```
 
-A run that stops at a stage opens that stage's gate and puts the cause in a panel, with any other instance that failed. The host log, the evidence directory, the recovery section and the command that resumes follow, each on its own line:
+A run that stops at a stage opens that stage's gate and puts the cause in a panel, with any other instance that failed. The host log, the evidence directory, the recovery section and the command that resumes follow, each on its own line. After a first run that wrote the fleet file, that command leaves out the options that wrote it, which `run` refuses once the file exists:
 
 ```text
 ✓ 1 Discover                  holds
@@ -440,7 +440,8 @@ Each remote command runs under the time limit of its stage:
 | `transfer-measure` | Each engine's handoff measurement | 900 s |
 | `fabric-budget` | Copying each representative's budget sources | 300 s |
 | `fabric-edge` | Each tool, route, GID and port check, and each server start, client run and server stop | 300 s |
-| `engine-inspect`, `engine-prepare`, `engine-probe`, `fleet-limits`, `sidecar-start`, `sidecar-verify`, `finalize-fleet`, `load-balancer`, `down` | Each host step of the stage | 300 s |
+| `engine-inspect`, `engine-prepare`, `engine-probe`, `fleet-limits`, `sidecar-start`, `sidecar-verify`, `finalize-fleet`, `load-balancer` | Each host step of the stage | 300 s |
+| `down` | Each host step, except the stops below | 300 s |
 | `engine-check`, `engine-start` | The image and checkpoint check, or the start and its wait for `/health` | 1,800 s |
 | `cache-capture`, `router-start`, `monitoring` | The cache layout capture, the router start and its checks, or the monitoring start | 600 s |
 | `fleet-inventory` | Reading the copied fleet and role environment | 60 s |
@@ -448,6 +449,8 @@ Each remote command runs under the time limit of its stage:
 | `preflight` | `narwhal-check` | 3,600 s |
 | `profile`, `calibrate` | `narwhal-profile`, or the first-token calibration | 7,200 s |
 | `trial` | Each load client run, router journal read and the KV ring | 3,600 s |
+
+`down` stops each router, the witness and each sidecar under the limit of the stage that starts it. It stops a container that a start left without a record the same way, HAProxy included. A router's stop waits for its stop timeout, `spec.serving.gracefulTimeoutS` plus 10 seconds, in `down` and when `router-start` replaces the router. `plan` and `run` refuse a fleet whose router stop timeout leaves less than 15 seconds of the `router-start` limit, and name the limit that fits.
 
 `spec.timeouts.stages.<stage>` sets the limit of one stage, by its name, as in `fabric-edge`, and `spec.timeouts.defaultSeconds` sets the limit of every stage, in seconds. For example, a checkpoint that takes longer than an hour to hash on an engine host needs:
 

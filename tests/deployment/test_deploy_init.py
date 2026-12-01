@@ -1047,3 +1047,49 @@ class NextPlanTests(unittest.TestCase):
             deploy_init.next_plan(Path("narwhal-fleet.yaml"), Path("rel/manifest.json")),
             "narwhal deploy plan --release-manifest rel/manifest.json",
         )
+
+
+class ResumeTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.root = Path(tempfile.mkdtemp())
+        cwd = os.getcwd()
+        os.chdir(self.root)
+        self.addCleanup(os.chdir, cwd)
+        parser = argparse.ArgumentParser()
+        deploy_cli.add_commands(parser.add_subparsers(dest="command"))
+        self.parser = parser
+
+    def parsed(self, argv: list[str]) -> argparse.Namespace:
+        """Return the options of `argv`, with the fleet file and run directory `run` takes."""
+        args = self.parser.parse_args(argv)
+        args.fleet = args.fleet or Path(deploy_init.FLEET_FILE)
+        args.run = args.run or deploy_cli._default_run(args)
+        return args
+
+    def test_a_first_run_resumes_without_the_options_that_wrote_the_fleet(self) -> None:
+        argv = [
+            "deploy", "run", "--hosts", "deploy@h1,deploy@h2", "--known-hosts", "kh",
+            "--model", "/models/checkpoint", "--engine-key", "--name", "fleet-b",
+            "--until", "router-start", "--concurrency", "2",
+        ]  # fmt: skip
+        args = self.parser.parse_args(argv)
+        # The first run has written the fleet, under the name it was given.
+        fleet = {"spec": {"ssh": {"monitoring": {"fleetName": "fleet-b"}}}}
+        Path(deploy_init.FLEET_FILE).write_text(yaml.safe_dump(fleet))
+        args.fleet = Path(deploy_init.FLEET_FILE)
+        args.run = deploy_cli._default_run(args)
+        args.fleet_written = {"fleet": deploy_init.FLEET_FILE}
+        with patch("sys.argv", ["narwhal", *argv]):
+            command = deploy_cli._invocation("run", args)
+        self.assertEqual(command, "narwhal deploy run --until router-start --concurrency 2")
+        # That command takes the fleet file as written, into the same run directory.
+        again = self.parsed(command.split()[1:])
+        self.assertIsNone(deploy_cli._first_run(again))
+        self.assertEqual(again.run.resolve(), args.run.resolve())
+
+    def test_a_later_run_resumes_with_the_command_as_typed(self) -> None:
+        argv = ["deploy", "run", "--run", "runs/a b", "--until", "access"]
+        args = self.parser.parse_args(argv)
+        with patch("sys.argv", ["narwhal", *argv]):
+            command = deploy_cli._invocation("run", args)
+        self.assertEqual(command, "narwhal deploy run --run 'runs/a b' --until access")

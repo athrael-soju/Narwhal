@@ -17,8 +17,9 @@ import yaml
 
 from narwhal.config import SLO
 from narwhal.deployment import cli as deploy_cli
-from narwhal.deployment import deploy, feasibility, kubernetes_target, topology
+from narwhal.deployment import deploy, feasibility, kubernetes_target, model_fetch, topology
 from narwhal.deployment.feasibility import ModelShape, Settings, estimate, slo_targets
+from narwhal.deployment.launch_engine import checkpoint
 from narwhal.deployment.release_manifest import HOST
 from narwhal.diagnostics.check.profiles import gate_slo
 from narwhal.diagnostics.check.report import Report
@@ -351,6 +352,43 @@ class SshPlanTests(unittest.TestCase):
         with patch.object(deploy_cli, "_host_config", lambda env, hosts: (None, "none yet")):
             code, result = self.deploy("plan")
         self.assertEqual(code, 0, result)
+
+    def test_plan_reads_the_dtype_of_the_tree_the_fleet_fetched_to_the_workstation(self):
+        os.environ.update(
+            {"NARWHAL_MODEL_SOURCE": "hf://owner/model", "NARWHAL_MODEL_SOURCE_REVISION": "a" * 40}
+        )
+        found = model_fetch.source(os.environ)
+        assert found is not None
+
+        def fetched() -> None:
+            raise AssertionError("plan fetched the model")
+
+        with patch.object(model_fetch, "fetch", fetched):
+            # Nothing was fetched yet: the dtype is left to discover, and plan fetches nothing.
+            code, result = self.deploy("plan")
+            self.assertEqual(code, 0, result)
+            # `init` fetched the tree into the workstation cache that the model stage reads.
+            directory = self.root / model_fetch.DEFAULT_CACHE / found.key()
+            tree = directory / "tree"
+            tree.mkdir(parents=True)
+            (tree / "config.json").write_text(json.dumps({**CONFIG, "torch_dtype": "float32"}))
+            manifest = {
+                "model_tree_sha256": os.environ["NARWHAL_MODEL_TREE_SHA256"],
+                "status_sha256": checkpoint.checkpoint_status(tree),
+            }
+            (directory / "fetched.json").write_text(json.dumps(manifest))
+            for action in ("plan", "run"):
+                code, result = self.deploy(action)
+                self.assertEqual((code, result["status"]), (1, "failed_gate"), result)
+                self.assertIn("the model's dtype float32", result["errors"][0]["message"])
+            self.assertFalse((self.run / "run.json").exists())
+            # A dtype the engines load passes, and the tree gives the first-token estimate.
+            (tree / "config.json").write_text(json.dumps(CONFIG))
+            manifest["status_sha256"] = checkpoint.checkpoint_status(tree)
+            (directory / "fetched.json").write_text(json.dumps(manifest))
+            code, result = self.deploy("plan")
+            self.assertEqual(code, 0, result)
+            self.assertIsNotNone(result["data"]["estimate"])
 
 
 class DerivedTopologyPlanTests(unittest.TestCase):

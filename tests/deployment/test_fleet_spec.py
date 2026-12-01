@@ -767,6 +767,24 @@ class RouterSettings(unittest.TestCase):
         [problem] = router_settings.problems(env)
         self.assertTrue(problem.startswith("spec.serving.maxAttempts "), problem)
 
+    def test_a_router_stop_must_fit_the_router_start_time_limit(self):
+        env = environment(Path(tempfile.mkdtemp()))
+        # 575 s drain, 10 s stop grace and 15 s for the commands around the stop: 600 s.
+        deploy.inputs({**env, **router_settings.env({"serving": {"gracefulTimeoutS": "575"}})})
+        long = {**env, **router_settings.env({"serving": {"gracefulTimeoutS": "900"}})}
+        with self.assertRaises(InputError) as raised:
+            deploy.inputs(long)
+        [problem] = raised.exception.problems
+        self.assertEqual(
+            problem,
+            "spec.serving.gracefulTimeoutS gives each router a stop timeout of 910s, its graceful "
+            "timeout plus 10s, and down and a router restart wait for it within the 600s "
+            "router-start time limit, which must leave 15s besides. Lower "
+            "spec.serving.gracefulTimeoutS, or set spec.timeouts.stages.router-start to at "
+            "least 925",
+        )
+        deploy.inputs({**long, "NARWHAL_STAGE_ROUTER_START_TIMEOUT_SECONDS": "925"})
+
     def test_a_whole_wave_fleet_plans_with_the_contract_the_run_attests(self):
         # The router needs a complete engine contract for whole-wave restarts. The run writes it.
         env = router_settings.env({"recovery": {"engineRestartPolicy": "whole_wave"}})

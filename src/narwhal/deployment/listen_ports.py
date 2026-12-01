@@ -2,7 +2,8 @@
 
 `plan` reads each host once over SSH: its Docker daemon, which `supervision.check_docker_host`
 judges, its TCP listeners and its running containers. Each port the fleet will listen on must
-be free, or held by a container the run recorded for the process that listens there. For any
+be free, or held by the run's own container of the process that listens there. That is one the
+run recorded, or one a failed or interrupted stage started, found as `down` finds it. For any
 other holder, the problem names the process, or the container when Docker publishes the port
 or the command or environment of a host-network container names it.
 
@@ -24,6 +25,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from ..observability.stack.artifacts import STATE
 from ..observability.stack.start.services import (
     DEFAULT_GRAFANA_BIND_ADDRESS,
     DEFAULT_PROMETHEUS_LISTEN_ADDRESS,
@@ -35,8 +37,8 @@ from ..observability.stack.start.services import (
 from ..observability.stack.start.services import (
     Listener as StackListener,
 )
-from ..observability.stack.start.stack import RENDERER_PORT
-from . import remote, run_record, supervision
+from ..observability.stack.start.stack import RENDERER_PORT, WORKING_DIR_LABEL
+from . import images, remote, run_record, supervision
 from .discovery import value
 from .fabric import TEST_PORT
 from .hosts import SSH, Host
@@ -57,6 +59,10 @@ _IMAGE = re.compile(r"(?:sha256:|[^\s]+@sha256:)[0-9a-f]{64}")
 _LISTED = 6
 # The host-network containers an unnamed holder may be, at most.
 _CANDIDATES = 3
+# The label of an engine container, which holds its launch directory's ownership token, and that
+# token as the launch directory's `docker-owner.json` holds it.
+_LAUNCH_LABEL = "io.narwhal.launch"
+_OWNER = re.compile(r'"label": "([0-9a-f]{32})"')
 
 # One round trip: the Docker daemon's security options, the TCP listeners from `ss`, or from
 # /proc where the host has no `ss`, the control group of each process `ss` names, which holds
@@ -238,12 +244,17 @@ class Asked:
     `names` are the host names its processes bind, which the host must resolve.
     `directories` are the checkpoint directories no model source stages, each with the engines
     that serve it, and `images` the engine images the release does not pull, each with the
-    engines that run it.
+    engines that run it. `run` is the run's ID, empty before its first run, and `launches` the
+    engines whose launch directories' ownership tokens the host gives. `stack` says whether the
+    run reached its `monitoring` stage.
     """
 
     names: tuple[str, ...] = ()
     directories: tuple[tuple[str, tuple[str, ...]], ...] = field(default=())
     images: tuple[tuple[str, tuple[str, ...]], ...] = field(default=())
+    run: str = ""
+    launches: tuple[str, ...] = ()
+    stack: bool = False
 
 
 def _is_address(text: str) -> bool:
@@ -259,12 +270,16 @@ def asked(
     host: Host,
     ports: Sequence[Port],
     pulled: Sequence[str] | None = (),
+    run: str = "",
+    stack: bool = False,
 ) -> Asked:
     """Return what `plan` asks `host`, from the ports of its roles and its engines' settings.
 
     A checkpoint directory is asked about unless a model source stages it. `pulled` holds the
     engine images the `images` stage pulls on the host, which may be absent until then. None means
-    that nothing tells which images those are, so `asked` asks about no image.
+    that nothing tells which images those are, so `asked` asks about no image. `run` is the run's
+    ID, whose engine launch directories the host is asked about, and `stack` says whether the run
+    reached its `monitoring` stage.
     """
     staged = bool(env.get(SOURCE_ENV))
     names = [
@@ -285,10 +300,14 @@ def asked(
         image = value(env, node, "ENGINE_IMAGE")
         if pulled is not None and _IMAGE.fullmatch(image) and image not in pulled:
             images.setdefault(image, []).append(role)
+    engines = tuple(role for role in host.roles if role.startswith("engine-"))
     return Asked(
         tuple(dict.fromkeys(names)),
         tuple((path, tuple(roles)) for path, roles in directories.items()),
         tuple((image, tuple(roles)) for image, roles in images.items()),
+        run,
+        engines if run else (),
+        stack and bool(run),
     )
 
 
@@ -296,9 +315,16 @@ def script(asks: Asked) -> str:
     """Return the round trip's script for a host that is asked `asks`.
 
     Each name's answer is `getent ahosts` and its status, each directory's is `absent`,
-    `empty` or `present`, and each image's the status of `docker image inspect`.
+    `empty` or `present`, and each image's the status of `docker image inspect`. Each engine of
+    `launches` gives the `docker-owner.json` of each of its launch directories.
     """
     lines = []
+    for role in asks.launches:
+        where = f"{images.remote_dir(asks.run)}/{images.launches(asks.run, role)}"
+        lines.append(
+            f"cat {shlex.quote(where)}/attempt-*/launch/docker-owner.json "
+            f'> "$d/launch.{role}" 2> /dev/null'
+        )
     for index, name in enumerate(asks.names):
         lines.append(
             f'getent ahosts {shlex.quote(name)} > "$d/name.{index}" 2> /dev/null\n'
@@ -339,6 +365,43 @@ def recorded(record: Mapping[str, Any]) -> dict[str, dict[str, set[str]]]:
         if isinstance(stack, dict) and stack.get("host"):
             names = found.setdefault(str(stack["host"]), {})
             names.setdefault("monitoring", set()).update(map(str, stack["containers"].values()))
+    return found
+
+
+def started(
+    containers: Sequence[Mapping[str, Any]],
+    run: str,
+    tokens: Mapping[str, set[str]],
+    stack: bool = False,
+) -> dict[str, set[str]]:
+    """Return the running containers that the run's stages started, by process name.
+
+    They are found as `down` finds them, recorded or not. A router, witness, sidecar or HAProxy
+    container is named `narwhal-<run>-<process>` and carries the run's label. An engine's carries
+    the ownership token of one of its launch directories, which `tokens` holds by engine. With
+    `stack`, a container that Compose started from the run's monitoring state directory is too.
+    """
+    found: dict[str, set[str]] = {}
+    if not run:
+        return found
+    prefix = f"narwhal-{run}-"
+    state = f"/{images.remote_dir(run)}/{STATE.as_posix()}"
+    for container in containers:
+        labels = dict(
+            part.partition("=")[::2] for part in str(container.get("Labels") or "").split(",")
+        )
+        cid = str(container.get("ID", ""))
+        if labels.get(supervision.RUN_LABEL) == run:
+            for listed in str(container.get("Names") or "").split(","):
+                name = listed.strip().lstrip("/")
+                process = name.removeprefix(prefix)
+                if name.startswith(prefix) and supervision.NAME.fullmatch(process):
+                    found.setdefault(process, set()).add(cid)
+        for role, owned in tokens.items():
+            if labels.get(_LAUNCH_LABEL) in owned:
+                found.setdefault(role, set()).add(cid)
+        if stack and labels.get(WORKING_DIR_LABEL, "").rstrip("/").endswith(state):
+            found.setdefault("monitoring", set()).add(cid)
     return found
 
 
@@ -629,7 +692,7 @@ def inspect_host(
     each port the fleet listens on that another process holds, each address a process binds that
     the host does not hold, and each checkpoint directory and engine image of `asks` that it
     lacks. `own` holds the run's recorded containers on the host, by process name. A port that
-    one of them holds is free for the run.
+    one of them holds, or one that `started` finds, is free for the run.
     """
     asks = asks or Asked()
     files = remote.files(ssh.run(host, "access", OPERATION, script(asks)))
@@ -651,6 +714,9 @@ def inspect_host(
     containers = [json.loads(line) for line in text("containers").splitlines() if line.strip()]
     owners = parse_cgroups(text("cgroups"))
     inspected = json.loads(text("inspect") or "[]")
+    tokens = {role: set(_OWNER.findall(text(f"launch.{role}"))) for role in asks.launches}
+    unrecorded = started(containers, asks.run, tokens, asks.stack)
+    own = {name: own.get(name, set()) | unrecorded.get(name, set()) for name in {*own, *unrecorded}}
     problems += clashes(ports)
     for port in ports:
         held = [
@@ -708,3 +774,15 @@ def recorded_in(directory: Path) -> dict[str, dict[str, set[str]]]:
     if not (directory / run_record.RECORD).is_file():
         return {}
     return recorded(run_record.read(directory))
+
+
+def run_in(directory: Path) -> tuple[str, bool]:
+    """Return the run ID of the run directory's record, and whether it reached `monitoring`.
+
+    Before the run's first run, the ID is empty.
+    """
+    if not (directory / run_record.RECORD).is_file():
+        return "", False
+    record = run_record.read(directory)
+    stages = record["stages"].values()
+    return str(record["run_id"]), any(entry["stage"] == "monitoring" for entry in stages)

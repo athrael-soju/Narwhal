@@ -1483,6 +1483,182 @@ class DeployTests(unittest.TestCase):
             error,
         )
 
+    def docker_shows(self) -> Any:
+        """Answer the port check as Docker and `ss` show what the stubbed hosts run.
+
+        Each running container holds the ports of its process. A supervised container runs as
+        `narwhal-<run ID>-<name>` with the run label. An engine container carries its launch
+        directory's ownership token, which the host's `docker-owner.json` gives. The monitoring
+        stack's containers carry their Compose working directory and publish their ports.
+        """
+        real = listen_ports.inspect_host
+
+        def token(launch: str) -> str:
+            return hashlib.sha256(launch.encode()).hexdigest()[:32]
+
+        def inspect(ssh: Any, host: Any, ports: Any, own: Any, asks: Any = None) -> Any:
+            run_id = run_record.read(self.run)["run_id"]
+            fleet = self.fleet
+            held: dict[str, dict[str, str]] = {}
+            for unit, (cid, _, _) in fleet.units.items():
+                where, name = unit.split(":", 1)
+                if where == host.id and unit not in fleet.units_exited:
+                    process = name.removeprefix(f"narwhal-{run_id}-")
+                    held[process] = {"ID": cid, "Names": name, "Labels": f"io.narwhal.run={run_id}"}
+            if "load-balancer" in fleet.containers and fleet.balancer_of[0] == host.id:
+                held["load-balancer"] = {
+                    "ID": fleet.containers["load-balancer"][0] * 2,
+                    "Names": f"narwhal-{run_id}-load-balancer",
+                    "Labels": f"io.narwhal.run={run_id}",
+                }
+            files = fleet.host_files.setdefault(host.id, {})
+            for role in (r for r in host.roles if r.startswith("engine-")):
+                launches = [
+                    launch for launch in [*fleet.used, *fleet.strays] if f"/{role}/" in launch
+                ]
+                files[f"launch.{role}"] = "".join(
+                    json.dumps({"label": token(launch)}) + "\n" for launch in launches
+                ).encode()
+                running = [
+                    (launch, cid)
+                    for launch, cid in [*fleet.used.items(), *fleet.strays.items()]
+                    if f"/{role}/" in launch
+                    and (
+                        cid in fleet.strays.values() or fleet.containers.get(role, ("",))[0] == cid
+                    )
+                ]
+                for launch, cid in running:
+                    held[role] = {
+                        "ID": cid * 2,
+                        "Names": f"narwhal-{role}-{cid[:12]}",
+                        "Labels": f"io.narwhal.launch={token(launch)}",
+                    }
+            listening, cgroups = [], []
+            stack: list[dict[str, str]] = []
+            if fleet.monitoring_up and fleet.monitoring_of[0] == host.id:
+                directory = (
+                    f"/home/deploy/Narwhal-deploy/{fleet.monitoring_of[1]}/runs/observability"
+                )
+                monitoring = [port for port in ports if port.process == "monitoring"]
+                for (cid, service), port in zip(deploy_hosts._STACK, monitoring, strict=True):
+                    stack.append(
+                        {
+                            "ID": cid,
+                            "Names": f"narwhal-{service}-1",
+                            "Labels": f"com.docker.compose.project.working_dir={directory}",
+                            "Ports": f"127.0.0.1:{port.number}->{port.number}/tcp",
+                        }
+                    )
+                    users = 'users:(("docker-proxy",pid=77,fd=4))'
+                    listening.append(f"LISTEN 0 4096 127.0.0.1:{port.number} 0.0.0.0:* {users}\n")
+            for pid, port in enumerate(ports, start=4000):
+                if port.process in held:
+                    users = f'users:(("narwhal",pid={pid},fd=3))'
+                    listening.append(f"LISTEN 0 4096 0.0.0.0:{port.number} 0.0.0.0:* {users}\n")
+                    cgroups.append(
+                        f"{pid} 0::/system.slice/docker-{held[port.process]['ID']}.scope \n"
+                    )
+            fleet.listening[host.id] = "".join(listening)
+            fleet.running[host.id] = [*held.values(), *stack]
+            files["cgroups"] = "".join(cgroups).encode()
+            checked = real(ssh, host, ports, own, asks)
+            for role in getattr(asks, "launches", ()):
+                self.assertIn(
+                    f"/stages/engine-prepare/{role}/attempt-*/launch/docker-owner.json",
+                    fleet.host_scripts[host.id],
+                )
+            return checked
+
+        return patch.object(listen_ports, "inspect_host", inspect)
+
+    def rerun_past_what_it_left(self) -> None:
+        """Plan and run again while the hosts show the containers the stopped run left.
+
+        `plan` and `run` take each of them for the run's own, and the run resumes.
+        """
+        with self.docker_shows():
+            code, result = self.deploy("plan")
+            self.assertEqual(code, 0, result)
+            code, result = self.deploy("run")
+        self.assertEqual((code, result["status"]), (0, "success"), result)
+
+    def fail_once(self, stage: str, operation: str, error: BaseException) -> Any:
+        """Raise `error` from the first host command `operation` of `stage`."""
+        real = deploy_hosts._SSH.run
+        pending = [error]
+
+        def run(ssh: Any, host: Any, at: str, called: str, *args: Any, **kwargs: Any) -> Any:
+            if pending and (at, called) == (stage, operation):
+                raise pending.pop()
+            return real(ssh, host, at, called, *args, **kwargs)
+
+        return patch.object(deploy_hosts._SSH, "run", run)
+
+    def test_a_rerun_takes_the_router_whose_start_failed_its_gate_for_its_own(self):
+        self.fleet.overhead_problem = "median router overhead 0.2000s exceeds 0.05s"
+        code, result = self.deploy("run")
+        self.assertEqual((code, result["data"]["failed_stage"]), (1, "router-start[node-1]"))
+        self.fleet.overhead_problem = None
+        self.rerun_past_what_it_left()
+
+    def test_a_rerun_takes_the_witness_whose_lease_read_failed_for_its_own(self):
+        self.fleet.witness_unreachable = {"node-2"}
+        code, result = self.deploy("run")
+        self.assertEqual((code, result["data"]["failed_stage"]), (1, "witness-start"), result)
+        self.fleet.witness_unreachable = set()
+        self.rerun_past_what_it_left()
+
+    def test_a_rerun_takes_the_load_balancer_whose_check_failed_for_its_own(self):
+        failure = hosts.RemoteError("node-1", "load-balancer", "check the router", "log", ": 503")
+        with self.fail_once("load-balancer", "check the router", failure):
+            code, result = self.deploy("run")
+        self.assertEqual((code, result["data"]["failed_stage"]), (4, "load-balancer"), result)
+        self.assertIn("load-balancer", self.fleet.containers)
+        self.rerun_past_what_it_left()
+
+    def rerun_past_an_interrupted_engine_start(self, point: str) -> None:
+        self.fleet.interrupt_start["engine-1"] = point
+        code, result = self.deploy("run", "--concurrency", "1")
+        self.assertEqual(code, 130, result)
+        self.assertTrue(self.fleet.strays or self.fleet.used)
+        self.rerun_past_what_it_left()
+
+    def test_a_rerun_takes_the_engine_an_unrecorded_start_created_for_its_own(self):
+        self.rerun_past_an_interrupted_engine_start("created")
+
+    def test_a_rerun_takes_the_engine_an_interrupted_start_left_for_its_own(self):
+        self.rerun_past_an_interrupted_engine_start("recorded")
+
+    def test_a_rerun_takes_the_sidecar_an_interrupted_start_left_for_its_own(self):
+        real = deploy_hosts._Units.start
+
+        def start(units: Any, spec: Any, **kwargs: Any) -> Any:
+            started = real(units, spec, **kwargs)
+            if spec.name == "sidecar-1" and not self.fleet.calls["interrupted sidecar"]:
+                self.fleet.calls["interrupted sidecar"] += 1
+                raise KeyboardInterrupt
+            return started
+
+        with patch.object(deploy_hosts._Units, "start", start):
+            code, result = self.deploy("run")
+        self.assertEqual(code, 130, result)
+        self.assertTrue(any(unit.endswith("-sidecar-1") for unit in self.fleet.units))
+        self.rerun_past_what_it_left()
+
+    def test_a_rerun_takes_the_monitoring_stack_an_interrupted_start_left_for_its_own(self):
+        self.fleet.interrupt_at = "read the monitoring containers"
+        code, result = self.deploy("run")
+        self.assertEqual(code, 130, result)
+        self.assertTrue(self.fleet.monitoring_up)
+        self.rerun_past_what_it_left()
+
+    def test_a_rerun_takes_the_router_an_interrupted_start_left_for_its_own(self):
+        self.fleet.interrupt_at = "ask which router controls the fleet"
+        code, result = self.deploy("run")
+        self.assertEqual(code, 130, result)
+        self.assertTrue(any(unit.endswith("-router") for unit in self.fleet.units))
+        self.rerun_past_what_it_left()
+
     def test_down_stops_what_the_run_started(self):
         self.deploy("run")
         code, result = self.deploy("down")

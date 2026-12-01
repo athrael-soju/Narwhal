@@ -38,6 +38,7 @@ from . import (
     kubernetes_cli,
     kubernetes_target,
     listen_ports,
+    model_fetch,
     progress,
     release_manifest,
     remote,
@@ -1093,6 +1094,30 @@ def _workstation_config(argument: str) -> dict[str, Any]:
     return config
 
 
+def _fetched_config(env: Mapping[str, str]) -> dict[str, Any] | None:
+    """Return the config.json of the checkpoint tree the fleet's model source fetched here.
+
+    It is the tree the `model` stage stages, which `init` or an earlier run fetched into the
+    workstation cache. Return None when the fleet fetches nothing, or nothing was fetched yet.
+    """
+    try:
+        found = model_fetch.source(env)
+    except ValueError:
+        return None
+    if found is None:
+        return None
+    engines = feasibility.engines(env)
+    expected = discovery.value(env, engines[0] if engines else 1, "MODEL_TREE_SHA256")
+    cache = Path(env.get(model_fetch.CACHE_ENV) or model_fetch.DEFAULT_CACHE).resolve()
+    pinned = expected if re.fullmatch(r"[0-9a-f]{64}", expected) else None
+    tree = model_fetch.cached(found, cache, pinned)
+    try:
+        config = json.loads((tree / "config.json").read_text()) if tree is not None else None
+    except (OSError, ValueError):
+        return None
+    return config if isinstance(config, dict) else None
+
+
 def _host_config(env: Mapping[str, str], hosts: Sequence[Host]) -> tuple[dict | None, str]:
     """Return the model configuration engine 1's host holds in its model directory, read over SSH.
 
@@ -1276,19 +1301,19 @@ def _host_checks(
     `plan` does this and `run` repeats it before its first stage. `model` is the workstation copy of
     the model's configuration that `plan --model` names.
     """
-    config: Mapping[str, Any] | None = None
     missing = "no first-token budget estimate: give --model with the model's config.json"
     estimated: _Estimated | None = None
     # On SSH hosts the estimate prices the GPUs and transport discover derives for a fleet that
     # leaves them out, which needs the hosts.
     derives = args.target == "ssh" and not feasibility.named(env)
-    if model is not None:
-        config = _workstation_config(model)
-        if not derives:
-            # A copy on the workstation is judged before any host is reached.
-            estimated = _estimate(args, env, config, missing, _estimate_field, action=action)
-            if estimated.code is not None:
-                return _Checked({}, estimated)
+    # Without --model, a fleet that fetches its checkpoint gives the tree that `init` or an
+    # earlier run fetched to this workstation, once there is one.
+    config = _workstation_config(model) if model is not None else _fetched_config(env)
+    if config is not None and not derives:
+        # A copy on the workstation is judged before any host is reached.
+        estimated = _estimate(args, env, config, missing, _estimate_field, action=action)
+        if estimated.code is not None:
+            return _Checked({}, estimated)
     problems: dict[str, list[str]] = {}
     # What `discover` would refuse of the fleet as a whole.
     refused: list[str] = []
@@ -1304,13 +1329,14 @@ def _host_checks(
         hosts = discovery.derive_hosts(env)
         ports = listen_ports.wanted(env, hosts)
         own = listen_ports.recorded_in(args.run.resolve())
+        run_id, monitored = listen_ports.run_in(args.run.resolve())
         release = getattr(args, "release_loaded", None)
         pulled = stage_run.pulled_engine_images(env, hosts, release)
         for name, problem in stage_run.refused_images(env, hosts, release).items():
             problems[name] = [fleet_spec.terms(problem)]
         usable = True
         for host in hosts:
-            asks = listen_ports.asked(env, host, ports[host.id], pulled[host.id])
+            asks = listen_ports.asked(env, host, ports[host.id], pulled[host.id], run_id, monitored)
             checked = listen_ports.inspect_host(
                 ssh, host, ports[host.id], own.get(host.id, {}), asks
             )
@@ -1488,8 +1514,23 @@ def _console(args: argparse.Namespace) -> Any:
     return progress.terminal(results.json_mode()) if args.target == "ssh" else None
 
 
-def _invocation(action: str) -> str:
-    """Return the command line that runs this command again."""
+# The options of `run` that a run after the first one takes as the first did.
+_RESUMED = ("release", "release_manifest", "until", "trial", "concurrency", "reuse_from")
+
+
+def _invocation(action: str, args: argparse.Namespace) -> str:
+    """Return the command line that runs this command again.
+
+    After a first run wrote the fleet file, it leaves out the options that wrote the file, which
+    `run` refuses once the file exists.
+    """
+    if getattr(args, "fleet_written", None):
+        kept = [
+            f" --{name.replace('_', '-')} {shlex.quote(str(value))}"
+            for name in _RESUMED
+            if (value := getattr(args, name, None)) is not None
+        ]
+        return f"narwhal deploy {action}{_scope(args)}" + "".join(kept)
     if sys.argv[1:2] == ["deploy"]:
         return shlex.join(["narwhal", *sys.argv[1:]])
     return f"narwhal deploy {action}"
@@ -1675,7 +1716,7 @@ def _run(args: argparse.Namespace, env: dict[str, str]) -> int:
                     str(evidence),
                     recovery,
                     error.others,
-                    _invocation("run"),
+                    _invocation("run", args),
                 )
             )
         if view is None or not sys.stderr.isatty():
@@ -1702,7 +1743,7 @@ def _run(args: argparse.Namespace, env: dict[str, str]) -> int:
         results.record_error("stage_cancelled", str(error), stage=error.key)
         results.set_status("interrupted")
         if view is not None:
-            view.interrupted(f"Interrupted: {error}", _invocation("run"))
+            view.interrupted(f"Interrupted: {error}", _invocation("run", args))
         if view is None or not sys.stderr.isatty():
             print(f"narwhal: deploy run: {error}", file=sys.stderr)
         # The routers show the cancelled stage. A second interrupt skips the upload.
