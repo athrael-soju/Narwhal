@@ -1,3 +1,4 @@
+import asyncio
 import contextlib
 import io
 import json
@@ -149,6 +150,23 @@ class DemoTests(DirectInstance):
         code, _, started, _, _ = self.demo_command(status="degraded")
         started.assert_called_once()
         self.assertEqual(code, 0)
+
+    def test_cancelling_the_load_ends_the_requests_in_flight(self):
+        arrived = threading.Event()
+
+        async def hang(request):
+            arrived.set()
+            await asyncio.sleep(60)
+
+        load = demo.Load("http://router.test", "served", {}, 60.0, 2, httpx.MockTransport(hang))
+        sender = threading.Thread(target=load.run, daemon=True)
+        sender.start()
+        self.assertTrue(arrived.wait(5))
+        load.cancel()
+        sender.join(5)
+        self.assertFalse(sender.is_alive())
+        self.assertIsNone(load.error)
+        self.assertTrue(load.done.is_set())
 
     def test_the_command_leaves_an_existing_fleet_file_to_its_own_settings(self):
         (self.root / target.FLEET_FILE).write_text("written by init")

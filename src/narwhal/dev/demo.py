@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import sys
 import threading
 import time
@@ -69,6 +70,8 @@ class Load:
         self.done = threading.Event()
         self.ended: float | None = None
         self.error: BaseException | None = None
+        # The running phase's task and its loop, which `cancel` stops from another thread.
+        self._running: tuple[asyncio.AbstractEventLoop, asyncio.Task[Any]] | None = None
 
     def note(self) -> str | None:
         """Return what the live view says about the load now."""
@@ -82,11 +85,22 @@ class Load:
             f"{self.concurrency} in flight"
         )
 
+    def cancel(self) -> None:
+        """Stop the load, ending the requests in flight."""
+        self.cancelled.set()
+        if (running := self._running) is not None:
+            loop, task = running
+            # The loop closes once its phase ends, and then nothing is in flight.
+            with contextlib.suppress(RuntimeError):
+                loop.call_soon_threadsafe(task.cancel)
+
     def settled(self) -> bool:
         """Whether the load ended long enough ago for its last switches to show."""
         return self.ended is not None and self.clock() - self.ended >= SETTLE_S
 
     async def _phase(self, phase: Phase) -> None:
+        if (task := asyncio.current_task()) is not None:
+            self._running = (asyncio.get_running_loop(), task)
         phase.started = self.clock()
         self.current = phase
         deadline = phase.started + self.seconds
@@ -117,6 +131,8 @@ class Load:
                 if self.cancelled.is_set():
                     break
                 asyncio.run(self._phase(phase))
+        except asyncio.CancelledError:
+            pass
         except Exception as exc:  # reported in the result
             self.error = exc
         finally:
@@ -179,7 +195,7 @@ def run(
     except KeyboardInterrupt:
         interrupted = True
     if interrupted:
-        load.cancelled.set()
+        load.cancel()
         sender.join()
     if load.error is not None:
         raise load.error
