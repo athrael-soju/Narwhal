@@ -404,6 +404,7 @@ class DistributionAttestationTests(unittest.TestCase):
         )
         self.assertIn(
             'syft scan "dir:$RUNNER_TEMP/installed" --quiet '
+            '--source-name narwhal-inference --source-version "$VERSION" '
             '--output "spdx-json@2.3=$RUNNER_TEMP/distributions-sbom.spdx.json"',
             script,
         )
@@ -445,8 +446,25 @@ class DistributionAttestationTests(unittest.TestCase):
         )
         self.assertIn(f"{command} > /dev/null", script)
         self.assertIn(f'{command} --predicate-type "$DISTRIBUTION_SBOM_TYPE" > /dev/null', script)
-        attested = self.index(self.step("Attest the distributions' SBOM"))
-        self.assertLess(attested, self.index(verify))
+        for name in (
+            "Attest the distributions' build provenance",
+            "Attest the distributions' SBOM",
+        ):
+            self.assertLess(self.index(self.step(name)), self.index(verify), name)
+
+    def test_a_retry_attests_no_distribution_that_differs_from_a_published_one(self) -> None:
+        checked = [
+            index
+            for index, step in enumerate(self.steps)
+            if "release.py check-distributions --dist dist" in step.get("run", "")
+        ]
+        self.assertEqual(len(checked), 1)
+        attesting = [
+            index for index, step in enumerate(self.steps) if ATTESTING.search(yaml.safe_dump(step))
+        ]
+        self.assertTrue(attesting)
+        self.assertLess(checked[0], min(attesting))
+        self.assertEqual(self.steps[checked[0]]["env"], {"GH_TOKEN": "${{ github.token }}"})
 
     def test_the_page_checks_the_attestations_the_sign_job_writes(self) -> None:
         text = section(KUBERNETES.read_text(), "Verifying a release")
@@ -456,6 +474,10 @@ class DistributionAttestationTests(unittest.TestCase):
         for command in checked:
             self.assertRegex(command[3], r"^narwhal_inference-<version>-py3-none-any\.whl$")
             self.assertEqual(option(command, "--repo"), "athrael-soju/Narwhal")
+            self.assertEqual(
+                option(command, "--cert-identity-regex"),
+                self.sign["env"]["CERTIFICATE_IDENTITY_REGEXP"],
+            )
         self.assertNotIn("--predicate-type", checked[0])
         self.assertEqual(
             option(checked[1], "--predicate-type"), self.sign["env"]["DISTRIBUTION_SBOM_TYPE"]

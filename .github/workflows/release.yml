@@ -401,6 +401,7 @@ jobs:
             --manifest "$RUNNER_TEMP/manifest/narwhal-release-manifest.json" \
             --image "narwhal=$IMAGE@$DIGEST" --image "narwhal-host=$HOST_IMAGE@$HOST_DIGEST" \
             --chart "narwhal=$CHARTS/narwhal@$NARWHAL_CHART_DIGEST" "${held[@]}"
+          python3 tools/maintenance/release.py check-distributions --dist dist
       - name: Write each image's SBOM
         env:
           SYFT_CHECK_FOR_APP_UPDATE: 'false'
@@ -409,7 +410,7 @@ jobs:
           syft scan "registry:$IMAGE@$DIGEST" --quiet --output "spdx-json=$RUNNER_TEMP/sbom.spdx.json"
           syft scan "registry:$HOST_IMAGE@$HOST_DIGEST" --quiet \
             --output "spdx-json=$RUNNER_TEMP/host-sbom.spdx.json"
-      # The SBOM lists what installing the wheel puts in an environment that holds nothing else.
+      # The SBOM lists the wheel installed with the constraints-dev.txt pins on CPython 3.12.
       - name: Write the distributions' SBOM
         env:
           SYFT_CHECK_FOR_APP_UPDATE: 'false'
@@ -418,6 +419,7 @@ jobs:
           python -m venv --without-pip "$RUNNER_TEMP/installed"
           python -m pip --python "$RUNNER_TEMP/installed" install dist/*.whl -c constraints-dev.txt
           syft scan "dir:$RUNNER_TEMP/installed" --quiet \
+            --source-name narwhal-inference --source-version "$VERSION" \
             --output "spdx-json@2.3=$RUNNER_TEMP/distributions-sbom.spdx.json"
       - name: Sign both images, the chart and the manifest, and attach the SBOMs
         run: |

@@ -201,6 +201,15 @@ def pypi_status(root: Path, dist: Path) -> str:
     return "matching" if set(uploaded) == expected else "partial"
 
 
+def check_distributions(root: Path, dist: Path) -> None:
+    """Refuse distributions that differ from those PyPI or the GitHub release already hold."""
+    pypi_status(root, dist)
+    release = release_by_tag(f"v{validate(root)}")
+    if release is not None:
+        files = {path.name: path for path in dist.iterdir() if path.is_file()}
+        verify_assets([asset for asset in release["assets"] if asset["name"] in files], files)
+
+
 def release_by_tag(tag: str) -> dict | None:
     pages = json.loads(
         command("gh", "api", "--paginate", "--slurp", f"repos/{REPOSITORY}/releases")
@@ -291,7 +300,10 @@ def check_title(title: str) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["check", "candidate", "publish", "pypi-status", "title"])
+    parser.add_argument(
+        "action",
+        choices=["check", "candidate", "publish", "pypi-status", "check-distributions", "title"],
+    )
     parser.add_argument("--release", action="store_true")
     parser.add_argument("--tag")
     parser.add_argument("--sha")
@@ -316,6 +328,9 @@ def main() -> None:
             with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
                 output.write(f"status={status}\n")
             print(f"PyPI release status: {status}")
+        elif args.action == "check-distributions":
+            check_distributions(root, args.dist)
+            print("Neither PyPI nor the GitHub release holds other distribution files")
         else:
             publish(root, args.dist)
     except (ValueError, subprocess.CalledProcessError) as error:

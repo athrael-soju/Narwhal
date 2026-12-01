@@ -17,6 +17,7 @@ from tools.maintenance.release import (
     api,
     candidate,
     candidate_ref,
+    check_distributions,
     pypi_status,
     release_by_tag,
     release_pr,
@@ -78,6 +79,34 @@ class ReleaseMetadataTests(unittest.TestCase):
                 mock.patch("tools.maintenance.release.urllib.request.urlopen", side_effect=missing),
             ):
                 self.assertEqual(pypi_status(root, dist), "missing")
+
+    def test_check_distributions_refuses_files_a_release_holds_with_other_bytes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            dist = root / "dist"
+            dist.mkdir()
+            wheel = dist / "narwhal_inference-0.3.0-py3-none-any.whl"
+            wheel.write_bytes(b"wheel")
+            (dist / "narwhal_inference-0.3.0.tar.gz").write_bytes(b"source")
+            digest = f"sha256:{hashlib.sha256(b'wheel').hexdigest()}"
+            manifest = {"name": "narwhal-release-manifest.json", "digest": "sha256:" + "1" * 64}
+            held = {"assets": [manifest, {"name": wheel.name, "digest": digest}]}
+            with (
+                mock.patch("tools.maintenance.release.validate", return_value="0.3.0"),
+                mock.patch("tools.maintenance.release.pypi_status", return_value="missing") as pypi,
+                mock.patch("tools.maintenance.release.release_by_tag", return_value=held) as tag,
+            ):
+                check_distributions(root, dist)
+                pypi.assert_called_once_with(root, dist)
+                tag.assert_called_once_with("v0.3.0")
+                held["assets"][1]["digest"] = "sha256:" + "0" * 64
+                with self.assertRaisesRegex(ValueError, f"asset differs: {wheel.name}"):
+                    check_distributions(root, dist)
+                tag.return_value = None
+                check_distributions(root, dist)
+                pypi.side_effect = ValueError("PyPI version 0.3.0 contains different files")
+                with self.assertRaisesRegex(ValueError, "different files"):
+                    check_distributions(root, dist)
 
     def test_published_release_is_found_in_release_list(self):
         published = {"tag_name": "v0.1.0", "draft": False, "assets": []}
