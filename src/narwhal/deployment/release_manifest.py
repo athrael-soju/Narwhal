@@ -6,9 +6,9 @@ attaches it with a keyless cosign bundle to its GitHub release. Each image entry
 platform. `image_matches` accepts an image ID only if it is the digest or the host platform's
 config digest. `engines` holds a tested engine image for each backend when the release names one.
 
-A fleet pins the manifest it deploys in `spec.release`: the version and the SHA-256 of the
-manifest's bytes. `resolve` reads the manifest from a file or from the GitHub release over
-HTTPS, and refuses bytes whose SHA-256 differs from the pin.
+A fleet pins the manifest it deploys in `spec.release`: the version and the SHA-256 of its bytes.
+`resolve` reads the manifest from a file or the GitHub release over HTTPS, refuses bytes whose
+SHA-256 differs from the pin, and with `signed` checks their bundle with cosign in `verify`.
 
 The upstream images the release names are pinned here and in `services.py`, once.
 """
@@ -18,6 +18,9 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import shutil
+import subprocess
+import tempfile
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping
@@ -35,8 +38,21 @@ FILE_NAME = "narwhal-release-manifest.json"
 # The keyless cosign bundle of the manifest, which `cosign verify-blob --bundle` checks.
 BUNDLE_NAME = FILE_NAME + ".sigstore.json"
 RELEASES = "https://github.com/athrael-soju/Narwhal/releases/download"
-# The largest manifest a deploy reads: a few kilobytes is the expected size.
+# The largest manifest or bundle a deploy reads: a few kilobytes is the expected size.
 MAX_BYTES = 1 << 20
+# The certificate of the bundle names the release workflow running on main, as its OIDC
+# identity, and GitHub Actions as the issuer of that identity.
+CERTIFICATE_IDENTITY_REGEXP = (
+    r"^https://github\.com/athrael-soju/Narwhal/\.github/workflows/release\.yml@refs/heads/main$"
+)
+CERTIFICATE_OIDC_ISSUER = "https://token.actions.githubusercontent.com"
+# The page that installs cosign and downloads the manifest with its bundle.
+SIGNATURE_PAGE = (
+    "https://athrael-soju.github.io/Narwhal/deploy/getting-started/SSH/"
+    "#verifying-the-release-manifest"
+)
+# Seconds cosign may take, which includes a refresh of Sigstore's trusted root.
+COSIGN_TIMEOUT = 120.0
 
 NARWHAL = "narwhal"
 HOST = "narwhal-host"
@@ -251,10 +267,10 @@ def parse(data: bytes, *, charts: bool = True) -> Manifest:
     )
 
 
-def release_url(version: str) -> str:
+def release_url(version: str, name: str = FILE_NAME) -> str:
     if not VERSION.fullmatch(version):
         raise ManifestError(f"release {version!r} is not MAJOR.MINOR.PATCH")
-    return f"{RELEASES}/v{version}/{FILE_NAME}"
+    return f"{RELEASES}/v{version}/{name}"
 
 
 class _HttpsOnly(urllib.request.HTTPRedirectHandler):
@@ -266,16 +282,90 @@ class _HttpsOnly(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def fetch(version: str, *, timeout: float = 30.0) -> bytes:
-    """Return the manifest of release `version`, from its GitHub release over HTTPS."""
-    url = release_url(version)
+def fetch(version: str, *, name: str = FILE_NAME, timeout: float = 30.0) -> bytes:
+    """Return the asset `name` of release `version`, the manifest by default, over HTTPS."""
+    url = release_url(version, name)
+    what = "the release manifest" if name == FILE_NAME else "the release manifest's bundle"
     opener = urllib.request.build_opener(_HttpsOnly())
     try:
         with opener.open(url, timeout=timeout) as response:
             data: bytes = response.read(MAX_BYTES + 1)
     except (urllib.error.URLError, OSError) as error:
-        raise ManifestError(f"cannot read the release manifest {url}: {error}") from None
+        raise ManifestError(f"cannot read {what} {url}: {error}") from None
     return data
+
+
+def fetch_bundle(version: str) -> bytes:
+    """Return the cosign bundle of release `version`'s manifest, from its GitHub release."""
+    return fetch(version, name=BUNDLE_NAME)
+
+
+def _download(version: str) -> str:
+    return f"gh release download v{version} --repo athrael-soju/Narwhal --pattern '{FILE_NAME}*'"
+
+
+def verify(data: bytes, bundle: bytes, version: str) -> None:
+    """Check with `cosign verify-blob` that the release workflow signed the manifest `data`.
+
+    `bundle` is the manifest's keyless cosign bundle. cosign checks the bytes the caller holds,
+    from a private directory. Raise `ManifestError` naming what is missing or what cosign
+    refused, and the command or page that fixes it.
+    """
+    cosign = shutil.which("cosign")
+    if cosign is None:
+        raise ManifestError(
+            "cosign is not on PATH, and it checks the release manifest's signature. Install "
+            f"cosign v3 as {SIGNATURE_PAGE} shows"
+        )
+    if len(bundle) > MAX_BYTES:
+        raise ManifestError(f"a release manifest's bundle is at most {MAX_BYTES} bytes")
+    with tempfile.TemporaryDirectory(prefix="narwhal-manifest-") as folder:
+        blob, signature = Path(folder) / FILE_NAME, Path(folder) / BUNDLE_NAME
+        blob.write_bytes(data)
+        signature.write_bytes(bundle)
+        command = [
+            cosign, "verify-blob", str(blob), "--bundle", str(signature),
+            "--certificate-identity-regexp", CERTIFICATE_IDENTITY_REGEXP,
+            "--certificate-oidc-issuer", CERTIFICATE_OIDC_ISSUER,
+        ]  # fmt: skip
+        try:
+            result = subprocess.run(
+                command,
+                capture_output=True,
+                text=True,
+                errors="replace",
+                timeout=COSIGN_TIMEOUT,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            raise ManifestError(
+                f"cosign verify-blob did not finish in {COSIGN_TIMEOUT:.0f} s. It reads "
+                f"Sigstore's trusted root over HTTPS, as {SIGNATURE_PAGE} describes"
+            ) from None
+        except OSError as error:
+            raise ManifestError(f"cannot run {cosign}: {error}") from None
+    if result.returncode != 0:
+        lines = [line.strip() for line in result.stderr.splitlines() if line.strip()]
+        cause = lines[-1][:300] if lines else f"exit status {result.returncode}"
+        raise ManifestError(
+            f"cosign refused the release manifest's signature: {cause}. Download the manifest "
+            f"and its bundle from the release with {_download(version)}, as {SIGNATURE_PAGE} "
+            "shows"
+        )
+
+
+def _bundle(path: Path | None, version: str, fetcher: Callable[[str], bytes]) -> bytes:
+    """Return the bundle beside the manifest file `path`, or release `version`'s."""
+    if path is None:
+        return fetcher(version)
+    beside = path.with_name(path.name + ".sigstore.json")
+    try:
+        return beside.read_bytes()
+    except FileNotFoundError:
+        raise ManifestError(
+            f"{path} has no bundle {beside}, which holds its signature. Download the manifest "
+            f"and its bundle into one directory with {_download(version)}"
+        ) from None
 
 
 def pin(fleet: Mapping[str, Any]) -> tuple[str, str] | None:
@@ -292,13 +382,16 @@ def resolve(
     version: str | None = None,
     path: Path | None = None,
     fetcher: Callable[[str], bytes] = fetch,
+    signed: bool = False,
+    bundle_fetcher: Callable[[str], bytes] = fetch_bundle,
 ) -> Manifest | None:
     """Return the release manifest a deploy of `fleet` uses, checked against `spec.release`.
 
     `path` is `--release-manifest`, a file for an air-gapped or pre-release deploy. `version` is
     `--release`. Without either, the function fetches the fleet's pinned version. A fleet with no
     `spec.release` uses no manifest. It refuses one given on the command line, because nothing
-    pins it.
+    pins it. With `signed`, `verify` checks the pinned bytes with the bundle beside `path`, or
+    the release's bundle.
     """
     pinned = pin(fleet)
     if pinned is None:
@@ -325,6 +418,8 @@ def resolve(
         raise ManifestError(
             f"the release manifest is for {found.version}, not spec.release.version {wanted}"
         )
+    if signed:
+        verify(data, _bundle(path, wanted, bundle_fetcher), wanted)
     return found
 
 

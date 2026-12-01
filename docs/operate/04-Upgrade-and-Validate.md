@@ -188,16 +188,7 @@ A 0.13.0 fleet cannot be upgraded in place. This release removes `tools/deployme
 2. Stop both routers, the 0.13.0 fleet control service if you ran one, every attestation sidecar and every engine with the supervisor that started them. `narwhal deploy` adopts none of them, and `engine-inspect` fails on an engine port that is still in use.
 3. Write a fleet file and its secrets file with `narwhal deploy init` on the 0.13.0 hosts, as [Moving from an .env to a fleet file](#moving-from-an-env-to-a-fleet-file) shows. You can also write them by hand from [Writing the fleet file](../deploy/Getting-Started.md#writing-the-fleet-file). Keep the 0.13.0 hosts and ports: the engine, attestation and side-channel ports, and the UCX TCP port range. Keep the engine image, the model name, the model and run directories and the fabric interface. `init` writes these: `spec.engines.model.treeSha256` once for every engine. `spec.release`, with the release's version and the SHA-256 of its manifest. `spec.ssh.knownHosts` and `spec.ssh.router.url`. A new `routerToken` in the secrets file. The 0.13.0 `config/ssh.known_hosts` works for `spec.ssh.knownHosts`, and a host missing from it is refused. Set the 0.13.0 SLO targets in `spec.slo`, or leave them out for `fleet-limits` to derive. For a router pair, give `init` `--router-pair` and a third host, or add `spec.ssh.standby` and the other [pair fields](../configuration/04-Deployment-Inputs.md#router-pair). A 0.13.0 pair on a lease file elects through `narwhal-witness` instead, so it needs no shared storage. Without a `NARWHAL_TRANSFER_TRANSPORT` launch entry, engines on one host take `ucx_tcp` and engines across hosts take `ucx_rdma`. `plan` names each missing field. It refuses a 0.13.0 variable that the environment still sets, such as `NARWHAL_DEPLOYMENT_REVISION`, and names what replaces it.
 
-    `init` pins the SHA-256 of the release manifest but does not check its signature. Verify the manifest with cosign v3 before you run `init`, then pass `--release-manifest narwhal-release-manifest.json` to it:
-
-    ```bash
-    gh release download v<version> --repo athrael-soju/Narwhal \
-      --pattern 'narwhal-release-manifest.json*'
-    cosign verify-blob narwhal-release-manifest.json \
-      --bundle narwhal-release-manifest.json.sigstore.json \
-      --certificate-identity-regexp '^https://github\.com/athrael-soju/Narwhal/\.github/workflows/release\.yml@refs/heads/main$' \
-      --certificate-oidc-issuer https://token.actions.githubusercontent.com
-    ```
+    `init` pins the SHA-256 of the release manifest. `plan` and `run` check its signature with cosign v3 before the first stage, as [Verifying the release manifest](../deploy/getting-started/SSH.md#verifying-the-release-manifest) describes, so install cosign on the workstation first.
 
 4. Run `narwhal deploy plan` and `narwhal deploy run`, which keep the run in a new run directory, `.narwhal/runs/<fleet name>`. The run prepares every engine from a fresh launch directory and measures the fabric, profiles and calibrates again: 0.13.0 fabric edge evidence is not reused.
 5. Send clients to `spec.ssh.loadBalancer.url`, or to `spec.ssh.router.url` with one router, and restore ingress. The HAProxy that `narwhal deploy` runs forwards only the completion, model, health, readiness and targets routes.

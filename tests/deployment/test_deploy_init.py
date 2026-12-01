@@ -1086,7 +1086,8 @@ class ResumeTests(unittest.TestCase):
         argv = [
             "deploy", "run", "--hosts", "deploy@h1,deploy@h2", "--known-hosts", "kh",
             "--model", "/models/checkpoint", "--engine-key", "--name", "fleet-b",
-            "--until", "router-start", "--concurrency", "2",
+            "--until", "router-start", "--concurrency", "2", "--release-manifest", "m.json",
+            "--skip-signature-check",
         ]  # fmt: skip
         args = self.parser.parse_args(argv)
         # The first run has written the fleet, under the name it was given.
@@ -1097,7 +1098,11 @@ class ResumeTests(unittest.TestCase):
         args.fleet_written = {"fleet": deploy_init.FLEET_FILE}
         with patch("sys.argv", ["narwhal", *argv]):
             command = deploy_cli._invocation("run", args)
-        self.assertEqual(command, "narwhal deploy run --until router-start --concurrency 2")
+        self.assertEqual(
+            command,
+            "narwhal deploy run --release-manifest m.json --skip-signature-check --until "
+            "router-start --concurrency 2",
+        )
         # That command takes the fleet file as written, into the same run directory.
         again = self.parsed(command.split()[1:])
         self.assertIsNone(deploy_cli._first_run(again))

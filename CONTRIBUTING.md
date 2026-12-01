@@ -523,7 +523,7 @@ The rehearsal does the following:
 
 cosign signs without the signing config or the transparency log. cosign, syft and helm run behind a closed loopback proxy, so nothing reaches a public registry, Fulcio or Rekor. Docker still reads from Docker Hub: the base image and `registry:3` when they are not cached, and the upstream images' manifests. The run needs Docker with buildx. At the end it removes the registry, the keys and the image tags.
 
-To check the images on another host, run `python3 tools/maintenance/release_dry_run.py --tools local/bin --registry localhost:<port> --keep <directory>`. It pushes to a registry that a forward exposes on a loopback port, and keeps the manifest, its bundle and the public key in `<directory>`.
+To check the images on another host, run `python3 tools/maintenance/release_dry_run.py --tools local/bin --registry localhost:<port> --keep <directory>`. It pushes to a registry that a forward exposes on a loopback port, and keeps the manifest, its bundle and the public key in `<directory>`. That bundle carries the throwaway key's signature, not the release workflow's, so give `narwhal deploy plan` and `run` the manifest with `--release-manifest <directory>/narwhal-release-manifest.json --skip-signature-check`.
 
 `tests/maintenance/test_release_workflow.py` checks the workflow file. It checks the release gate on every publishing job, the jobs that hold `id-token: write`, and the action pins. It also checks that the documented certificate identity matches the workflow's path.
 

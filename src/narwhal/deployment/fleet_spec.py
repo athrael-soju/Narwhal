@@ -1116,14 +1116,15 @@ def load(
     release: str | None = None,
     release_file: Path | None = None,
     fetcher: Callable[[str], bytes] = release_manifest.fetch,
+    signed: bool = False,
 ) -> Loaded:
     """Read and check the fleet file at `path` for `target`, `ssh` or `kubernetes`.
 
     Return the variables that the target reads: `ssh_env`'s on SSH hosts, and the fleet
     controller's on Kubernetes, with the workstation's settings from `environ`. With `manifest`
     (as `plan` and `run` read the fleet), a fleet with `spec.release` reads the release manifest
-    from `release_file` or `fetcher`, and it must match the pin. Other subcommands read no
-    manifest. Raise `InputError` naming every problem by field.
+    from `release_file` or `fetcher`. It must match the pin and, with `signed`, its signature.
+    Raise `InputError` naming every problem by field.
     """
     document = read_document(path)
     problems = check_document(document, target=target)
@@ -1138,7 +1139,7 @@ def load(
     if manifest:
         try:
             found_manifest = release_manifest.resolve(
-                document, version=release, path=release_file, fetcher=fetcher
+                document, version=release, path=release_file, fetcher=fetcher, signed=signed
             )
         except (release_manifest.ManifestError, OSError) as error:
             raise InputError([f"spec.release: {error}"]) from None
