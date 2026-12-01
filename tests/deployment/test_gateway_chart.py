@@ -1,10 +1,3 @@
-"""The chart behind a Gateway API Gateway.
-
-The HTTPRoute forwards exactly what HAProxy forwards, and the InferencePool's endpoint picker
-reads only the router Lease and the router pods. The tests render the chart with helm, as
-`tests.deployment.test_helm_chart` does, and skip without it.
-"""
-
 import copy
 import json
 import unittest
@@ -16,7 +9,6 @@ from tests.deployment import chart_fixtures
 from tests.deployment.test_helm_chart import CHART, HELM, Rendering, pod_templates, rules
 
 PICKER = "fleet-endpoint-picker"
-# The control and state routes a client must not reach through a Gateway.
 CONTROL_ROUTES = (
     ("GET", "/narwhal/state"),
     ("GET", "/narwhal/handoff"),
@@ -74,8 +66,7 @@ class GatewayChartTests(Rendering, unittest.TestCase):
             route = self.of(documents, "HTTPRoute")
             self.assertEqual(matched(route), set(balancer.SERVING_ROUTES))
             self.assertEqual(route["spec"]["parentRefs"], [chart_fixtures.GATEWAY])
-            # The chart reads the same file the balancer does. In the checkout it is a link. In the
-            # source distribution it is a copy, because the archive stores links as files.
+            # The source distribution holds a copy, as the archive stores links as files.
             chart_routes = CHART / "files" / balancer.ROUTES
             package_routes = source_tree.ROOT / "src/narwhal/deployment" / balancer.ROUTES
             if not source_tree.SDIST:
@@ -103,7 +94,6 @@ class GatewayChartTests(Rendering, unittest.TestCase):
         kinds = {d["kind"] for d in self.route}
         self.assertNotIn("InferencePool", kinds)
         self.assertNotIn(PICKER, {d["metadata"]["name"] for d in self.route})
-        # HAProxy alone reaches the routers, as without a Gateway.
         policy = self.of(self.route, "NetworkPolicy", "fleet-routers")
         self.assertNotIn(chart_fixtures.GATEWAY_PEERS[0], policy["spec"]["ingress"][0]["from"])
 
@@ -160,7 +150,6 @@ class GatewayChartTests(Rendering, unittest.TestCase):
         pods = [command[i + 1] for i, word in enumerate(command) if word == "--pod"]
         self.assertEqual(pods, list(objects.ROUTER_PODS))
         self.assertEqual(command[command.index("--router-port") + 1], str(objects.ROUTER_PORT))
-        # A request waits out the takeover window HAProxy holds one for.
         self.assertEqual(command[command.index("--hold-seconds") + 1], "10")
 
     def test_the_controller_holds_the_routers_to_the_pickers_margin(self):
@@ -177,7 +166,6 @@ class GatewayChartTests(Rendering, unittest.TestCase):
         values = chart_fixtures.gateway("inferencePool")
         values["gateway"]["endpointPicker"] = {"leaseSafetyMargin": 2.5}
         self.assertEqual(settings(self.render(values))["pickerLeaseSafetyMargin"], 2.5)
-        # Without a picker, no margin binds the routers.
         self.assertNotIn("pickerLeaseSafetyMargin", settings(self.route))
 
     def test_the_picker_runs_non_root_read_only_and_without_a_credential(self):
@@ -197,8 +185,6 @@ class GatewayChartTests(Rendering, unittest.TestCase):
             },
         )
         self.assertEqual(container["image"], chart_fixtures.values()["images"]["narwhal"])
-        # No engine key, control token or other Secret, and no volume of the fleet: only the
-        # projected ServiceAccount token.
         self.assertNotIn("env", container)
         self.assertNotIn("envFrom", container)
         [volume] = spec["volumes"]
@@ -241,7 +227,6 @@ class GatewayChartTests(Rendering, unittest.TestCase):
         [endpoint] = monitor["spec"]["podMetricsEndpoints"]
         self.assertEqual((endpoint["port"], endpoint["path"]), ("metrics", "/metrics"))
         self.assertIn({"targetLabel": "fleet", "replacement": "fleet"}, endpoint["relabelings"])
-        # Only the peers in networkPolicy.monitoring reach the metrics then.
         policy = self.of(documents, "NetworkPolicy", PICKER)["spec"]
         self.assertEqual(len(policy["ingress"]), 1)
 
@@ -266,7 +251,6 @@ class GatewayChartTests(Rendering, unittest.TestCase):
                 result = self.helm(values)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(message, result.stderr)
-        # Without NetworkPolicies, the picker needs no peers.
         values = chart_fixtures.gateway("inferencePool", peers=[])
         values["networkPolicy"] = {"enabled": False}
         documents = self.render(values)

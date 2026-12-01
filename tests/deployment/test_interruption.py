@@ -1,5 +1,3 @@
-"""Qualify persisted ownership with real signals and fresh recovery controllers."""
-
 import contextlib
 import hashlib
 import json
@@ -19,9 +17,7 @@ from narwhal.dev import lifecycle, template
 MODULE = "tests.deployment.interruption_harness"
 ROOT = Path(__file__).resolve().parents[2]
 
-# Seconds the controller has to reach the stage under test. It starts three cold interpreters first:
-# the controller, the helper and its worker. That takes far longer than a second on a loaded host. A
-# controller that exits early fails at once.
+# Seconds the controller has to reach the stage under test: three cold interpreters start first.
 BARRIER_S = 60
 
 
@@ -72,7 +68,6 @@ class InterruptionTests(unittest.TestCase):
                 ],
             },
         )
-        # up records the digest of every instance file as a run input.
         lifecycle.write(root / "engine-launch.json", {})
 
     def live(self, root):
@@ -107,7 +102,6 @@ class InterruptionTests(unittest.TestCase):
         controller.wait(timeout=3)
         deadline = time.monotonic() + 3
         while time.monotonic() < deadline:
-            # A stage worker outlives its dead controller while its helper runs.
             survivors = {**self.live(root), **self.stage_workers(root)}
             stages._signal(survivors, signal.SIGKILL)
             for path in (root / "registry").glob("pid-*.json"):
@@ -139,10 +133,8 @@ class InterruptionTests(unittest.TestCase):
                 )
             if selected in {"profiling", "verification"}:
                 evidence = list(root.glob("run-*/**/*.stage.json"))
-                # The controller, the helper and its worker, and, once it runs, the router pair.
                 expected = 3 if selected == "profiling" else 5
                 if evidence and len(list((root / "registry").glob("pid-*.json"))) >= expected:
-                    # Wait for the parent to observe the detached helper worker.
                     time.sleep(0.06)
                     return
             elif (root / "barrier.json").exists():
@@ -174,7 +166,6 @@ class InterruptionTests(unittest.TestCase):
                     self.assertIsInstance(json.loads(path.read_text()), dict, str(path))
                 state = lifecycle.read(root / "lifecycle.json")
                 logs = list(Path(state["run"]).glob("launch/stages/router-start/*/router.log"))
-                # Profiling runs before the router starts.
                 self.assertEqual(len(logs), 0 if selected == "profiling" else 1)
                 if logs:
                     self.assertIn("retained service", logs[0].read_text())

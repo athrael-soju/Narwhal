@@ -1,5 +1,3 @@
-"""Check workload budgets, sample rates and the evidence that binds samples to budgets."""
-
 import hashlib
 import json
 import tempfile

@@ -1,13 +1,3 @@
-"""Every NarwhalFleet the documentation shows holds only fields the CRD declares.
-
-A field the schema drops lingers in an example until someone applies it, and the API server
-then refuses it. This reads each YAML block of the documentation that holds a NarwhalFleet, a
-narwhal chart values file or a fragment of `spec.engines`, and checks it against the schema
-helm or the API server checks: every key declared, every required field present, every value
-of its type. A value that holds a `<placeholder>` is the reader's to fill, so only its key is
-checked.
-"""
-
 from __future__ import annotations
 
 import copy
@@ -69,7 +59,6 @@ def problems(document: Any, schema: dict) -> list[str]:
     for error in chart_schema.errors(document, schema):
         path, _, reason = error.partition(": ")
         value = _at(document, path)
-        # An undeclared or missing field is wrong whatever the reader fills in.
         declared = reason != "not allowed" and not reason.endswith(" is required")
         if declared and isinstance(value, str) and PLACEHOLDER.search(value):
             continue
@@ -90,20 +79,14 @@ def merged(defaults: Any, values: Any) -> Any:
 
 
 class DocFleetExampleTests(unittest.TestCase):
-    """The documentation's fleets, chart values and engine fragments against the schema."""
-
     @classmethod
     def setUpClass(cls) -> None:
         cls.spec = chart_schema.spec_schema()
-        # A fleet file for SSH hosts, which holds spec.ssh, needs none of the fields the API
-        # server requires on Kubernetes.
         cls.ssh_spec = dict(
             chart_schema.json_schema(copy.deepcopy(fleet_resource.SCHEMA["properties"]["spec"]))
         )
-        # A fleet file for this workstation holds spec.local, which the CRD does not hold.
         cls.local_spec = dict(chart_schema.json_schema(copy.deepcopy(fleet_resource.LOCAL_SPEC)))
         cls.values = json.loads((ROOT / "deploy/helm/narwhal/values.schema.json").read_text())
-        # The pages install the released chart, whose image defaults the release stamps.
         released = release_artifacts.stamp_values(
             (ROOT / "deploy/helm/narwhal/values.yaml").read_text(),
             {
@@ -113,7 +96,6 @@ class DocFleetExampleTests(unittest.TestCase):
         )
         cls.defaults = yaml.safe_load(released)
         engines = cls.spec["properties"]["engines"]
-        # A fragment of spec.engines names some of its fields, not all.
         cls.engines = {key: value for key, value in engines.items() if key != "required"}
         cls.found: list[tuple[str, str, Any, dict]] = []
         for page in pages():

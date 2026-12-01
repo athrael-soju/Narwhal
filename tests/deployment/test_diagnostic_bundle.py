@@ -1,5 +1,3 @@
-"""Keep incident evidence private, bounded and useful through individual source failures."""
-
 import asyncio
 import hashlib
 import io
@@ -102,7 +100,6 @@ class DiagnosticBundleTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_a_standby_bundle_keeps_its_state_and_lifecycle_documents(self):
-        """A router whose takeover blocked keeps its state and lifecycle as evidence."""
         cfg = fleet(self.root / "router", engines=("e0", "e1"))
         app = create_app(cfg)
         router = app.state.router
@@ -124,7 +121,6 @@ class DiagnosticBundleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(state["ha"]["blocked"], "no fresh handoff")
         lifecycle = json.loads((self.output / rows["/narwhal/lifecycle"]["file"]).read_text())
         self.assertFalse(lifecycle["router"]["controls_fleet"])
-        # Readers without the header still receive the refusal.
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://router.test"
         ) as client:
@@ -296,7 +292,6 @@ class DiagnosticBundleTests(unittest.IsolatedAsyncioTestCase):
         secrets_file.write_text(
             deploy_init.ssh_secrets_text(secrets) + "sshPasswords:\n  host-a: synthetic-password\n"
         )
-        # The same keys in a file of another name, and in JSON.
         notes = self.root / "notes.txt"
         notes.write_text("engineKey: synthetic-engine-key\nsshPasswords: synthetic-password\n")
         status = self.root / "status.json"
