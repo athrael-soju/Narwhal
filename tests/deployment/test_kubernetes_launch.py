@@ -835,6 +835,23 @@ class StartupLogTests(unittest.TestCase):
         self.assertEqual(log, expected)
         self.assertFalse(any(self.KEY in part or self.TOKEN in part for part in command))
 
+    def test_the_copy_keeps_the_start_of_the_output_and_passes_on_the_rest(self):
+        start = b"INFO resolved the attention backend\n"
+        line = b'INFO "GET /health HTTP/1.1" 200 OK\n'
+        rest = line * (pod.STARTUP_LOG_BYTES // len(line) + 1000)
+        with patch.object(pod, "STARTUP_LOG_BYTES", 4096):
+            output, log, _ = self.copy(start, rest[:3000], rest[3000:9000])
+        self.assertEqual(output, start + rest[:9000])
+        self.assertTrue(log.startswith(start))
+        self.assertEqual(log[:4096], (start + rest)[:4096])
+        self.assertTrue(log[4096:].startswith(b"\n" + pod.STARTUP_LOG_FULL))
+        self.assertLess(len(log), 4096 + 200)
+
+    def test_the_engine_volume_is_limited_to_hold_the_copy(self):
+        volume = kubernetes.ENGINE_VOLUME_LIMIT
+        self.assertTrue(volume.endswith("Mi"))
+        self.assertGreaterEqual(int(volume[:-2]) * 1024 * 1024, 2 * pod.STARTUP_LOG_BYTES)
+
     def test_the_serve_step_redacts_every_engine_launchers_credential(self):
         for name in backend_names():
             try:

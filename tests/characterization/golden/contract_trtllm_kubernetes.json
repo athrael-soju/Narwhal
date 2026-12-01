@@ -691,7 +691,9 @@
             "name": "shm"
           },
           {
-            "emptyDir": {},
+            "emptyDir": {
+              "sizeLimit": "64Mi"
+            },
             "name": "narwhal-engine"
           },
           {
