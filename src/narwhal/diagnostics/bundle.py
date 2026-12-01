@@ -31,9 +31,6 @@ SNAPSHOTS = (
     ("lifecycle", "/narwhal/lifecycle"),
     ("metrics", "/metrics"),
 )
-# A router that does not control the fleet answers the state and lifecycle reads with its own
-# documents for this header. The bundle therefore keeps the evidence of a standby or a blocked
-# takeover.
 DIAGNOSTIC_HEADERS = {"x-narwhal-diagnostic": "true"}
 _REQUEST_FILES = {"journal.jsonl", "completion.json"}
 _SECRET_KEY = re.compile(
@@ -127,7 +124,6 @@ class Redactor:
                     result[key] = self.value(item)
             return result
         if isinstance(value, list):
-            # Launch records commonly encode credential arguments as adjacent argv entries.
             result_list = []
             hide_next = False
             for item in value:
@@ -155,8 +151,6 @@ class Redactor:
                 try:
                     rows.append(json.dumps(self.value(json.loads(line)), ensure_ascii=False))
                 except ValueError:
-                    # A truncated or multiline value has no reliable closing delimiter.
-                    # All text after the start of a sensitive field is omitted.
                     matches = [_SENSITIVE_TEXT.search(line)]
                     if not self.include_request_content:
                         matches.append(_REQUEST_TEXT.search(line))
@@ -248,7 +242,6 @@ def _selected(run: Path, include_request_content: bool) -> list[Path]:
         "verify-*/*.log",
         "verify-*/*.stdout",
         "verify-*/*.stderr",
-        # A stage runner's record and each stage attempt's files, as the local target keeps them.
         "launch/run.json",
         "launch/stages/**/*.json",
         "launch/stages/**/*.log",
@@ -347,7 +340,6 @@ async def collect(
             sources.append(run)
     sources.extend(artifacts)
     sources = list(dict.fromkeys(sources))
-    # References are collected before endpoint bodies or artifact values reach the export.
     for path in sources:
         if path.suffix == ".json" and not path.is_symlink() and not _credential_file(path):
             try:

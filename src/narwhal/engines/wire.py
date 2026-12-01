@@ -47,7 +47,6 @@ class _Connection(asyncio.Protocol):
         self.closed = False
         self.idle_at = 0.0
         self.opened_at = loop.time()
-        # Whether the engine process behind the connection passed an identity check.
         self.vouched = False
         self._parser = httptools.HttpResponseParser(self)
         self._reset()
@@ -68,8 +67,6 @@ class _Connection(asyncio.Protocol):
         self._last = self._wait_started = self.loop.time()
         self._timer: asyncio.TimerHandle | None = None
         self._gap: GapTimeout = lambda: None
-
-    # asyncio.Protocol
 
     def connection_made(self, transport: asyncio.BaseTransport) -> None:
         self.transport = cast(asyncio.Transport, transport)
@@ -99,8 +96,6 @@ class _Connection(asyncio.Protocol):
                 )
             )
 
-    # httptools callbacks
-
     def on_header(self, name: bytes, value: bytes) -> None:
         self.headers.append((name.lower(), value))
 
@@ -114,8 +109,6 @@ class _Connection(asyncio.Protocol):
 
     def on_message_complete(self) -> None:
         self.complete = True
-
-    # exchange
 
     def send(self, request: bytes, gap: GapTimeout) -> None:
         self._reset()
@@ -365,10 +358,7 @@ class WireClient:
         on_connection: Callable[[], None] | None = None,
         vouch: Vouch | None = None,
     ) -> AsyncIterator[WireResponse]:
-        """Send one request and yield its response once its headers arrive.
-
-        With `vouch`, the request goes only on a connection that passed `vouch` since it opened.
-        """
+        """Send one request and yield its response once its headers arrive."""
         parts = urlsplit(url)
         host = parts.hostname or ""
         port = parts.port or 80
