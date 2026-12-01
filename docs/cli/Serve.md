@@ -62,10 +62,12 @@ A lease file never starts cold this way, because over NFS two routers can both m
 
 A holder whose renewal fails, on any lease, fences itself at once. It reports `fenced` from `/health` with HTTP 503 and `lease renewal failed` from `/ready`. It reads the lease again every `--lease-renew-interval` for one `--lease-ttl`, then every 5 seconds at most.
 
-When a read succeeds, the lease store is reachable again and the holder claims the lease. If the claim gets no answer, it waits for the store again.
+When a read succeeds, the lease store is reachable again, and the read decides what the holder does:
 
-- If the store still holds the holder's epoch, no other router controlled the fleet in between. This happens after a lease store stalls for a few seconds with no takeover. The holder logs `serves again` and controls the fleet again at that epoch.
-- Otherwise the holder never controls the fleet again in that process, because a takeover does not rebuild its scheduler, lifecycle and recovery state. It releases any new epoch its claim took, logs `the lease store answers again`, and exits with status `3`.
+- The lease still names the holder at its epoch, so no other router controlled the fleet in between. The holder claims the lease. If the claim gets no answer, it waits for the store again. The claim keeps the epoch while the lease is unexpired, as after a lease store stalls for a few seconds. Once the lease expired, as after an outage longer than `--lease-ttl`, the claim takes the next epoch. A standby that takes over later then finds the holder's handoff one epoch before its own claim. The holder logs `serves again` and controls the fleet again at the epoch its claim holds.
+- The lease names another holder or epoch, or no lease exists. The holder never controls the fleet again in that process, because a takeover does not rebuild its scheduler, lifecycle and recovery state. It leaves the lease alone, logs `the lease store answers again`, and exits with status `3`. When another router claims the lease between the read and the claim, the claim gets a later epoch, and the holder releases it and exits the same way.
+
+After an outage both routers race for the lease once the store answers. Either outcome leaves one router serving: the holder at its own epoch or the next, or the standby on the holder's last handoff.
 
 Its supervisor starts it again: Docker's restart policy on SSH hosts, or the kubelet on Kubernetes. It rejoins the pair as the standby of `--standby-of`.
 

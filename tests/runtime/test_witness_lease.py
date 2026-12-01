@@ -9,6 +9,7 @@ every probe interval, whatever its probes would find, so it presses harder than 
 """
 
 import argparse
+import asyncio
 import json
 import tempfile
 import time
@@ -20,6 +21,7 @@ from unittest.mock import patch
 import httpx
 
 from narwhal import cli
+from narwhal.runtime import standby
 from narwhal.runtime.lease import LeaseError
 from narwhal.runtime.witness import (
     DEFAULT_MAX_TTL_S,
@@ -506,9 +508,34 @@ class CaseTableTests(unittest.TestCase):
         self.assertTrue(pair.a.lease.claim())
         self.assertEqual(pair.a.lease.epoch, 1)
 
+    def test_a_primary_fenced_past_the_witness_ttl_serves_again_at_the_next_epoch(self):
+        # The witness stops answering both routers for longer than the TTL. A, the holder, reads
+        # the lease first once it returns: its own expired epoch. Its claim takes the next one,
+        # so a later takeover by B finds A's handoff one epoch before its claim.
+        pair = self.pair()
+        epoch = pair.a.lease.epoch
+        pair.a.link.cut = pair.b.link.cut = True
+        pair.run(30.0, until=lambda: pair.a.fenced)
+        pair.run(TTL + 1.0)
+        pair.a.link.cut = False
+        record = pair.a.lease.read()
+        self.assertTrue(asyncio.run(standby._kept(pair.a.lease, epoch, record)))
+        self.assertEqual(pair.a.lease.epoch, epoch + 1)
+        self.assertTrue(pair.a.lease.valid())
+        pair.b.link.cut = False
+        self.assertFalse(pair.b.lease.claim())
+        # A router that finds B's epoch leaves the lease alone.
+        pair.a.lease.release()
+        self.assertTrue(pair.b.lease.claim())
+        record = pair.a.lease.read()
+        self.assertFalse(asyncio.run(standby._kept(pair.a.lease, epoch + 1, record)))
+        assert pair.witness is not None
+        self.assertEqual(pair.witness.holder, pair.b.lease.holder)
+        self.assertEqual(pair.witness.epoch, epoch + 2)
+
     def test_a_primary_fenced_inside_the_witness_ttl_keeps_its_epoch_and_a_later_one_not(self):
-        # After a fence, the router claims again. The same epoch means no other router held the
-        # lease, and the router serves again. A new epoch makes it release and exit.
+        # After a fence, a claim keeps the epoch while the witness still holds it, and takes the
+        # next one once it expired.
         for since, kept in ((TTL - MARGIN / 2, True), (TTL + 1.0, False)):
             with self.subTest(since_last_renewal=since):
                 pair = self.pair()
