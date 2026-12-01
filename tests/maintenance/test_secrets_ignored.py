@@ -66,6 +66,9 @@ class SecretsIgnoredTests(unittest.TestCase):
                 self.assertTrue(ignored(out), out)
                 self.assertTrue(ignored(secrets), secrets)
 
+    @unittest.skipUnless(
+        (ROOT / ".dockerignore").is_file(), "the source distribution holds no image build files"
+    )
     def test_the_files_deploy_writes_by_default_stay_out_of_git_and_the_docker_context(self):
         for path in DEFAULTS:
             with self.subTest(path=path):
