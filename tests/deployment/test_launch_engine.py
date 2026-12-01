@@ -50,6 +50,9 @@ from tests.deployment.fixtures import (
     vllm_check_output,
 )
 
+# A synthetic engine key that a test engine prints in its output.
+ENGINE_KEY = "synthetic-engine-key-" + "5" * 43
+
 
 class EngineLauncherTests(unittest.TestCase):
     def test_native_backend_uses_existing_engine_plan_without_an_image(self):
@@ -739,8 +742,6 @@ class EngineLauncherTests(unittest.TestCase):
         clock = iter(range(1000))
 
         def docker(command, run, log, **kwargs):
-            if command[0] == "logs":
-                return "OSError: [Errno 98] Address already in use"
             return json.dumps(next(inspected))
 
         def urlopen(request, timeout):
@@ -754,6 +755,11 @@ class EngineLauncherTests(unittest.TestCase):
 
         with (
             patch.object(launch_start, "docker", side_effect=docker),
+            patch.object(
+                launch_start,
+                "container_output",
+                return_value="OSError: [Errno 98] Address already in use",
+            ),
             patch.object(launch_start, "urlopen", side_effect=urlopen),
             patch.object(launch_start, "launch_headers", return_value=None, create=True),
             patch.object(
@@ -794,6 +800,63 @@ class EngineLauncherTests(unittest.TestCase):
         exited = {"Running": False, "ExitCode": 1}
         with self.assertRaisesRegex(ValueError, "container exited 1: OSError: .Errno 98"):
             self.wait_ready([running, exited], 1767226200.4)
+
+    def container_output(self, stdout, status=0):
+        """Read `docker logs` of a launch whose environment holds the engine key.
+
+        The command prints `stdout` and exits with `status`. Return the text and the command.
+        """
+        with tempfile.TemporaryDirectory() as folder:
+            run = Path(folder)
+            (run / "container.env").write_text(f"VLLM_API_KEY={ENGINE_KEY}\n")
+            result = subprocess.CompletedProcess([], status, stdout=stdout.encode())
+            with patch.object(launch_docker.subprocess, "run", return_value=result) as docker:
+                text = launch_docker.container_output(
+                    run, {"engine": "vllm", "backend": "container"}, "cid", "--tail", "200"
+                )
+        return text, docker.call_args.args[0]
+
+    def test_container_output_redacts_the_engine_key(self):
+        text, command = self.container_output(f"vllm serve --api-key {ENGINE_KEY}\nready\n")
+        self.assertEqual(text, "vllm serve --api-key [REDACTED]\nready\n")
+        self.assertEqual(command, ["docker", "logs", "--tail", "200", "cid"])
+
+    def test_a_failed_container_output_read_names_its_last_line_redacted(self):
+        with self.assertRaisesRegex(ValueError, r"^docker logs exited 1: key \[REDACTED\]$"):
+            self.container_output(f"key {ENGINE_KEY}\n", status=1)
+
+    def test_an_exited_engine_fails_its_start_with_its_output_redacted(self):
+        plan = {"role": "engine-1", "endpoint": "http://127.0.0.1:8001"}
+        exited = json.dumps({"Running": False, "ExitCode": 1})
+        with (
+            patch.object(launch_start, "docker", return_value=exited),
+            patch.object(
+                launch_docker.subprocess,
+                "run",
+                return_value=subprocess.CompletedProcess(
+                    [], 0, stdout=f"ValueError: bad key {ENGINE_KEY}\n".encode()
+                ),
+            ),
+            patch.dict(os.environ, {launch_plan.API_KEY_ENV: ENGINE_KEY}),
+            self.assertRaises(ValueError) as failed,
+        ):
+            launch_start.wait_ready(Path("/unused"), plan, "cid", 5)
+        self.assertNotIn(ENGINE_KEY, str(failed.exception))
+        self.assertIn("ValueError: bad key [REDACTED]", str(failed.exception))
+
+    def test_logs_prints_the_recorded_containers_output_redacted(self):
+        with tempfile.TemporaryDirectory() as folder:
+            run = Path(folder)
+            (run / "container.env").write_text(f"VLLM_API_KEY={ENGINE_KEY}\n")
+            (run / "container.id").write_text("c" * 64 + "\n")
+            result = subprocess.CompletedProcess([], 0, stdout=f"--api-key {ENGINE_KEY}\n".encode())
+            with (
+                patch.object(launch_docker.subprocess, "run", return_value=result) as docker,
+                contextlib.redirect_stdout(io.StringIO()) as printed,
+            ):
+                launch_start.print_output(run, {"engine": "vllm", "backend": "container"})
+        self.assertEqual(printed.getvalue(), "--api-key [REDACTED]\n")
+        self.assertEqual(docker.call_args.args[0], ["docker", "logs", "--tail", "200", "c" * 64])
 
     def test_container_check_and_start_refuse_a_symlink_swapped_in_after_preparation(self):
         with tempfile.TemporaryDirectory() as folder:

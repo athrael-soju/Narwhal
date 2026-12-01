@@ -4,13 +4,41 @@ import contextlib
 import json
 import os
 import re
+import subprocess
 import time
 import uuid
 from pathlib import Path
 
+from ...command_results import redact_secrets
 from .. import stages
-from .plan import container_options, read_env
+from .plan import container_options, credentials, read_env
 from .runtime import write_private
+
+DOCKER_LOGS_SECONDS = 120
+
+
+def container_output(run: Path, plan: dict, cid: str, *options: str) -> str:
+    """Return the output and error output that `docker logs` prints for container `cid`.
+
+    `options` go to `docker logs`. The text, and the error a failed read raises, have the launch's
+    credentials redacted, so they may be recorded and printed.
+    """
+    result = subprocess.run(
+        ["docker", "logs", *options, cid],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        timeout=DOCKER_LOGS_SECONDS,
+        check=False,
+    )
+    text = result.stdout.decode("utf-8", errors="surrogateescape")
+    text = redact_secrets(text, credentials(run, plan))
+    if result.returncode:
+        shown = text.encode("utf-8", errors="surrogateescape").decode(errors="replace")
+        lines = shown.strip().splitlines()
+        raise ValueError(
+            f"docker logs exited {result.returncode}: {lines[-1] if lines else 'no output'}"
+        )
+    return text
 
 
 def _docker_owner(run: Path) -> str:

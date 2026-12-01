@@ -14,6 +14,7 @@ from urllib.request import urlopen
 
 import httpx
 
+from narwhal.command_results import redact_secrets
 from narwhal.engines.attestation import EngineIdentity, fetch_engine_identity
 from narwhal.engines.host_process import process_clock
 from narwhal.runtime.listeners import check_http_bind
@@ -24,6 +25,7 @@ from .launch_engine.check import read_checked
 from .launch_engine.plan import (
     check_model_files,
     config_files_changed,
+    credentials,
     kv_events_directory,
     launch_headers,
     load,
@@ -206,7 +208,8 @@ def _wait_ready(run: Path, plan: dict, identity: dict, seconds: int) -> None:
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         if not owns_process(identity):
-            log = (run / "startup.log").read_text(errors="replace")[-2000:]
+            log = (run / "startup.log").read_text(errors="replace")
+            log = redact_secrets(log, credentials(run, plan))[-2000:]
             raise ValueError(f"{plan['role']}: native engine exited before readiness: {log}")
         try:
             with urlopen(url, timeout=2) as response:

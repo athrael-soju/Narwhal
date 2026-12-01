@@ -11,6 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
+from narwhal.deployment import native_engine
 from narwhal.deployment.attestation_contract.evidence import read_native_start
 from narwhal.deployment.launch_engine import cli as engine_cli
 from narwhal.deployment.launch_engine.runtime import digest
@@ -339,6 +340,21 @@ class NativeEngineOwnershipTests(unittest.TestCase):
             failed = json.loads((selected[1][0] / "shared-start.json").read_text())
             self.assertEqual(failed["aggregate_delta_mib"], 11000)
             self.assertEqual(failed["gpu_after_cleanup"]["used_mib"], 6500)
+
+    def test_an_engine_that_exits_before_readiness_is_quoted_with_its_key_redacted(self):
+        key = "synthetic-engine-key-" + "7" * 43
+        with tempfile.TemporaryDirectory() as folder:
+            run = own_gpu_run(Path(folder), 1, "GPU-a")
+            (run / "engine.env").write_text(f"VLLM_API_KEY={key}\n")
+            (run / "startup.log").write_text(f"args: --api-key {key}\nRuntimeError: no GPU\n")
+            plan = json.loads((run / "launch.json").read_text())
+            with (
+                patch("narwhal.deployment.native_engine.owns_process", return_value=False),
+                self.assertRaises(ValueError) as failed,
+            ):
+                native_engine._wait_ready(run, plan, {}, 5)
+        self.assertIn("args: --api-key [REDACTED]", str(failed.exception))
+        self.assertNotIn(key, str(failed.exception))
 
 
 def own_gpu_run(folder: Path, number: int, gpu: str, **changes) -> Path:

@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import NamedTuple
 from urllib.parse import urlsplit
 
+from ...serving.control_token import ROUTER_TOKEN_ENV
 from .backend import (
     EngineLauncher,
     ModelFormats,
@@ -411,6 +412,18 @@ def launch_headers(run: Path, plan: dict) -> dict[str, str] | None:
     else:
         key = read_env(run / env_file_name(plan)).get(plan_launcher(plan).api_key_env, "")
     return {"Authorization": f"Bearer {key}"} if key else None
+
+
+def credentials(run: Path, plan: dict) -> set[str]:
+    """Return the engine's key and the routers' control token that this process holds."""
+    found = {os.environ.get(API_KEY_ENV, ""), os.environ.get(ROUTER_TOKEN_ENV, "")}
+    try:
+        headers = launch_headers(run, plan) or {}
+    except (OSError, ValueError):
+        # A launch with no environment file holds no key of its own to redact.
+        headers = {}
+    found.add(headers.get("Authorization", "").removeprefix("Bearer "))
+    return {value for value in found if value}
 
 
 def build(
