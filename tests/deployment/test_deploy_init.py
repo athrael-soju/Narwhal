@@ -541,6 +541,26 @@ class SshInitTests(unittest.TestCase):
         code, result = self.deploy("plan", "--fleet", str(out))
         self.assertEqual(code, 0, (result, self.stderr.getvalue()))
 
+    def test_a_bridge_interface_serves_the_router_and_leaves_the_kv_interface_to_discover(self):
+        observations = {
+            f"deploy@h{n}": host(f"198.51.100.{n}", f"192.0.2.{9 + n}", model=self.config)
+            for n in (1, 2)
+        }
+        observations["deploy@h2"]["bridges"] = ["fabric0"]
+        out, document, stdout = self.layout(observations, "--interface", "fabric0")
+        spec = document["spec"]
+        self.assertEqual(spec["ssh"]["router"], {"url": "http://198.51.100.1:8000"})
+        self.assertNotIn("fabricInterface", spec["engines"])
+        said = (
+            "--interface fabric0: fabric0 is a bridge on node-2, which UCX does not list as a "
+            "ucx_tcp device, so init writes no spec.engines.fabricInterface and discover gives "
+            "each engine and its sidecar the default route's interface"
+        )
+        self.assertIn(said, stdout)
+        self.assertIn(f"# {said}\n  engines:", out.read_text())
+        code, result = self.deploy("plan", "--fleet", str(out))
+        self.assertEqual(code, 0, (result, self.stderr.getvalue()))
+
     def test_interface_is_refused_where_a_host_cannot_serve_on_it(self):
         two = host("198.51.100.2", "192.0.2.11", model=self.config)
         two["interfaces"][1]["addr_info"].append({"local": "198.51.100.9", "scope": "global"})

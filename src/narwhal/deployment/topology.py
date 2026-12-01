@@ -61,6 +61,7 @@ print(
             "interfaces": json.loads(command(["ip", "-json", "address", "show"])),
             "routes": json.loads(command(["ip", "-json", "route", "show", "default"])),
             "hcas": hca_inventory(),
+            "bridges": sorted(path.parent.name for path in Path("/sys/class/net").glob("*/bridge")),
             "model": model,
         }
     )
