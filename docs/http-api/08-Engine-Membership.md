@@ -56,7 +56,7 @@ Returns HTTP `200` with the router's snapshot:
 }
 ```
 
-A router that does not control the fleet returns the HTTP `503` [fleet-state refusal](04-Inspection.md#fleet-state-reads-on-a-router-without-the-lease) in place of its snapshot. Standbys, fenced routers, and lease holders that shut down are such routers. When a standby takes over, it adopts the active router's saved snapshot. [Membership in the handoff](07-Handoff-and-Lifecycle.md#membership-in-the-handoff) describes this.
+A router that does not control the fleet returns the HTTP `503` [fleet-state refusal](04-Inspection.md#fleet-state-reads-on-a-router-without-the-lease) in place of its snapshot. Standbys, fenced routers, and lease holders that shut down are such routers. A standby that takes over adopts the active router's saved snapshot ([Membership in the handoff](07-Handoff-and-Lifecycle.md#membership-in-the-handoff)).
 
 ## `POST /narwhal/engines`
 

@@ -12,8 +12,6 @@ For the Prometheus series, use [Metrics and role controller state](../telemetry/
 
 ### Top-level fields
 
-The state document carries these top-level fields:
-
 | Field                     | Meaning                                                                                                       |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------- |
 | `schema`                  | `narwhal.state`                                                                                               |
@@ -82,8 +80,6 @@ Its other counters start at zero. Its [Prometheus counters](../telemetry/03-Metr
 
 ### `ha`
 
-The `ha` object reports the router's lease and readiness:
-
 | Field     | Meaning                                                                                  |
 | --------- | ---------------------------------------------------------------------------------------- |
 | `ready`   | `true` when the router controls the fleet and admits new work, as `/ready` reports       |
@@ -95,7 +91,7 @@ The `ha` object reports the router's lease and readiness:
 
 ### `membership`
 
-The `membership` object reports the [membership snapshot](08-Engine-Membership.md) and the changes this router process handled:
+The `membership` object reports the [membership snapshot](08-Engine-Membership.md) and the changes this process handled.
 
 | Field        | Meaning                                                                                                     |
 | ------------ | ----------------------------------------------------------------------------------------------------------- |
@@ -106,8 +102,6 @@ The `membership` object reports the [membership snapshot](08-Engine-Membership.m
 [Reading membership changes](../telemetry/03-Metrics-and-Control.md#reading-membership-changes) defines each outcome.
 
 ### `monitoring`
-
-The `monitoring` object reports the engine monitoring loop:
 
 | Field                         | Meaning                                                                                                                              |
 | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
@@ -121,8 +115,6 @@ The `monitoring` object reports the engine monitoring loop:
 | `stages`                      | Each monitoring stage's `failures`, `consecutive`, `last_class` and `last_at` (router monotonic-clock seconds of the latest failure) |
 
 ### `health`
-
-Each engine's `health` entry tracks its drift windows:
 
 | Field               | Meaning                                                            |
 | ------------------- | ------------------------------------------------------------------ |
@@ -222,8 +214,6 @@ The router takes a new snapshot when:
 
 ### `first_token_calibration`
 
-`first_token_calibration` describes the calibration that the router verified at startup:
-
 | Field                  | Meaning                                                                     |
 | ---------------------- | --------------------------------------------------------------------------- |
 | `status`               | `measured`, `reused`, or `uncalibrated`                                     |
@@ -316,8 +306,6 @@ These objects carry the pool, load, SLO, and floor state:
 | `resident.<iid>` | `prefill` and `decode` in-flight counts                                           |
 | `below_floor`    | `active`, `live_prefill`, `since`, `breaches`, `cumulative_s`                     |
 | `decode_floor`   | `min_decode`, `live_decode`, `below_floor`, `restoration_moves`                   |
-
-The `below_floor` and `decode_floor` fields hold these values:
 
 | Field                      | Meaning                                                           |
 | -------------------------- | ----------------------------------------------------------------- |
@@ -498,8 +486,6 @@ An [early decode recovery](../configuration/02-Serving-and-Role-Control.md#adjac
 | `a recent early decode recovery move holds the reverse move to prefill` | `source_shrink` move to prefill within one confirmation span of an early decode recovery move |
 
 ### Role-change history
-
-A role-change record has this form:
 
 ```json
 {

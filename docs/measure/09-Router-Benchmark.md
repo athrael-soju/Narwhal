@@ -139,8 +139,6 @@ Example ready line:
 
 ## Fleet and profiles
 
-The driver writes `fleet.json` with these settings:
-
 | Setting | Value |
 | --- | --- |
 | `model` | `simulated` |
@@ -265,8 +263,6 @@ The sweep ends after the first rate that meets one of these stop conditions:
 
 ### Scale report fields
 
-`report.json` holds these fields:
-
 | Field | Contents |
 | --- | --- |
 | `kind`, `version` | `narwhal-router-scale` and `1` |
@@ -280,7 +276,7 @@ The sweep ends after the first rate that meets one of these stop conditions:
 | `stop_detail` | Exception name and message for `sample_failed`, otherwise `null` |
 | `point` | `offered_rps`, `relayed_frames_per_s`, `requests_per_s` and `role_disagreement_s` of the highest rate with zero `saturation_rejections`, otherwise `null` |
 
-Each rate row holds these fields:
+Each rate row holds:
 
 | Field | Definition |
 | --- | --- |
@@ -297,7 +293,7 @@ Each rate row holds these fields:
 
 `busy_share` is the router's steady-window rate of `narwhal_event_loop_busy_seconds_total` when the router exports it, otherwise `null`.
 
-`scale` writes `fleet-<i>.json`, `journal-<i>.jsonl`, `state-<i>.json` and `router-<i>.log` for each router, and `fleet.json`, `profiles.json`, `pids.json`, `engine-<iid>.log`, `manifest.json`, `report.json` and `report.txt`. `manifest.json` holds the label, `routers`, settings, CPU allocation, router source path and start time. Each `rates/<rate>/` holds the client rows and logs, and `samples.json` with the samples and the router edge reads.
+`scale` writes `fleet-<i>.json`, `journal-<i>.jsonl`, `state-<i>.json` and `router-<i>.log` for each router, and `fleet.json`, `profiles.json`, `pids.json`, `engine-<iid>.log`, `manifest.json`, `report.json` and `report.txt`. Each `rates/<rate>/` holds the client rows and logs, and `samples.json` with the samples and the router edge reads.
 
 ## Options
 
@@ -367,8 +363,6 @@ The sweep ends after the first rate that meets one of these stop conditions:
 | A driver request for router state or metrics fails during the rate | `sample_failed` |
 
 ## Report fields
-
-`report.json` holds these fields:
 
 | Field | Contents |
 | --- | --- |
@@ -482,7 +476,7 @@ event_loop_busy_share
 marks
 ```
 
-`comparison.json` holds these fields:
+`comparison.json` holds:
 
 | Field | Definition |
 | --- | --- |
@@ -495,13 +489,6 @@ marks
 ## Resident decode requests
 
 Mean resident decode requests are close to rate × `--output-tokens` × `--token-interval`.
-
-Example settings with `--output-tokens 256`:
-
-| Engines | Prefill engines | Token interval (s) | TPOT target (s) | Rate (requests/s) | Mean resident decode |
-| :---: | :---: | :---: | :---: | :---: | :---: |
-| 8 | 2 | 0.004 | 0.1 | 30 | 31 |
-| 32 | 8 | 0.104 | 0.25 | 30 | 799 |
 
 ## Output files
 
