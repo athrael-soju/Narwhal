@@ -1980,6 +1980,48 @@ class DeployTests(unittest.TestCase):
             out.getvalue().splitlines(),
         )
 
+    def test_status_lists_each_container_the_run_never_recorded(self):
+        self.fleet.interrupt_at = "ask which router controls the fleet"
+        self.deploy("run")
+        run_id = run_record.read(self.run)["run_id"]
+        _, result = self.deploy("status")
+        self.assertEqual(
+            result["data"]["unrecorded"],
+            [
+                {
+                    "host": "node-1",
+                    "name": "router",
+                    "container": f"narwhal-{run_id}-router",
+                    "running": True,
+                }
+            ],
+        )
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            fleet_files.main(["deploy", "status", "--run", str(self.run)])
+        self.assertIn(
+            f"narwhal-{run_id}-router on node-1, the router: running, from a start the run never "
+            "recorded; the next narwhal deploy run or down removes it",
+            out.getvalue().splitlines(),
+        )
+        # Status removes nothing.
+        self.assertTrue(any(unit.endswith("-router") for unit in self.fleet.units))
+
+    def test_status_lists_the_engine_container_of_a_start_the_run_never_recorded(self):
+        self.fleet.interrupt_start["engine-1"] = "recorded"
+        code, result = self.deploy("run", "--concurrency", "1")
+        self.assertEqual(code, 130, result)
+        [left] = self.fleet.used.values()
+        code, result = self.deploy("status")
+        self.assertEqual(
+            result["data"]["unrecorded"],
+            [{"host": "node-1", "name": "engine-1", "container": left[:12], "running": True}],
+        )
+        code, result = self.deploy("run")
+        self.assertEqual(code, 0, result)
+        code, result = self.deploy("status")
+        self.assertEqual((code, result["data"]["unrecorded"]), (0, []), result)
+
     def test_down_removes_the_router_whose_start_failed_its_gate(self):
         # The router runs by the time the stage measures its overhead, and a failed stage
         # records no process.

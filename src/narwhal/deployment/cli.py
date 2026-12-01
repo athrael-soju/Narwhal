@@ -1955,9 +1955,15 @@ def _status(args: argparse.Namespace, env: dict[str, str]) -> int:
     if checking is not None:
         checking.finish(live, ("holds", "restarted and checked"))
     slo = _slo_row(record, directory)
+    left = _strays(deployment)
     if console is not None:
         for line in said:
             console.print(line, style="dim", soft_wrap=True, markup=False)
+    for line in left[1]:
+        if console is None:
+            print(line)
+        else:
+            console.print(line, soft_wrap=True, markup=False)
     results.set_data(
         {
             "run": str(directory),
@@ -1966,6 +1972,7 @@ def _status(args: argparse.Namespace, env: dict[str, str]) -> int:
             "stages": rows,
             "slo": slo,
             "live": live,
+            "unrecorded": left[0],
         }
     )
     # A run that stopped at a failed stage leaves the fleet incomplete, whatever else holds.
@@ -1976,6 +1983,24 @@ def _status(args: argparse.Namespace, env: dict[str, str]) -> int:
         results.set_status("degraded")
         return 3
     return 0
+
+
+def _strays(deployment: Any) -> tuple[list[dict[str, Any]] | None, list[str]]:
+    """Return the run's containers that its record does not name, and a line for each.
+
+    The result is None, with a warning line, when a host does not answer.
+    """
+    try:
+        found = deployment.strays()
+    except (RemoteError, RemoteTimeout, supervision.SupervisionError, OSError) as error:
+        return None, [f"warning: the search for containers the run never recorded failed: {error}"]
+    lines = [
+        f"{item['container']} on {item['host']}, the {item['name']}: "
+        f"{'running' if item['running'] else 'exited'}, from a start the run never recorded; "
+        "the next narwhal deploy run or down removes it"
+        for item in found
+    ]
+    return found, lines
 
 
 def _down(args: argparse.Namespace, env: dict[str, str]) -> int:

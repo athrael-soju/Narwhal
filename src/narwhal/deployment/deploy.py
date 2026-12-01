@@ -3810,7 +3810,13 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
 
     @staticmethod
     def _remove_launched(
-        ssh: SSH, host: Host, remote_dir: str, record: Mapping[str, Any], role: str
+        ssh: SSH,
+        host: Host,
+        remote_dir: str,
+        record: Mapping[str, Any],
+        role: str,
+        *,
+        remove: bool = True,
     ) -> list[tuple[bool, str]]:
         """Remove every container that a launch directory of this run's `role` started.
 
@@ -3818,13 +3824,15 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
         `narwhal-engine start` writes the directory's ownership label to `docker-owner.json` before
         `docker create`, and `container.id` before `docker start`, so a start interrupted at any
         point leaves its container findable by the label. The recorded engine is removed before
-        this, so a container that still runs here is one such unrecorded start.
+        this, so a container that still runs here is one such unrecorded start. Without `remove`,
+        each is listed and left as it is.
         """
         launches = images.launches(record["run_id"], role)
+        removal = 'docker rm --force "$cid" > /dev/null && ' if remove else ""
         output = ssh.run(
             host,
             "down",
-            f"remove the run's {role} containers",
+            f"{'remove' if remove else 'list'} the run's {role} containers",
             f"cd {shlex.quote(remote_dir)} && for launch in {shlex.quote(launches)}/attempt-*/"
             'launch; do test -d "$launch" || continue; '
             'ids=$(cat "$launch/container.id" 2> /dev/null); '
@@ -3834,13 +3842,65 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
             '"label=io.narwhal.launch=$owner" 2> /dev/null)"; '
             'for cid in $ids; do case "$cid" in *[!0-9a-f]*) continue;; esac; '
             "state=$(docker inspect --format '{{.State.Running}}' \"$cid\" 2> /dev/null) || "
-            'continue; docker rm --force "$cid" > /dev/null && echo "$state $cid"; done; '
+            f'continue; {removal}echo "$state $cid"; done; '
             "done; true",
         )
-        return [
+        found = [
             (state == "true", cid)
             for state, cid in (line.split() for line in output.splitlines() if line.strip())
         ]
+        return list(dict.fromkeys(found))
+
+    def strays(self) -> list[dict[str, Any]]:
+        """Return each container of this run on the fleet's hosts that the run record names nowhere.
+
+        These are what `down` removes besides the recorded processes, found the same way: a
+        container named for the run that carries its label, a monitoring container that Compose
+        started from the run's deployment directory once the run reached `monitoring`, and an
+        engine container of one of the run's launch directories. Each is the host, the name the
+        operator knows the process by, the container, and whether it runs. Nothing changes.
+        """
+        from . import run_record
+
+        record = run_record.read(self.directory)
+        run_id = record["run_id"]
+        entries = list(record["stages"].values())
+        known = {str(p.get("container_id", "")) for e in entries for p in e.get("processes", [])}
+        for entry in entries:
+            stack = entry.get("products", {}).get("monitoring_identity")
+            if isinstance(stack, dict):
+                known.update(map(str, stack.get("containers", {}).values()))
+        known.discard("")
+        watched = any(entry["stage"] == "monitoring" for entry in entries)
+        prepared = any(entry["stage"] == "engine-prepare" for entry in entries)
+        remote_dir = images.remote_dir(run_id)
+        ssh = self.live_ssh()
+
+        def recorded(cid: str) -> bool:
+            return any(cid.startswith(found) or found.startswith(cid) for found in known)
+
+        def search(host: Host) -> list[dict[str, Any]]:
+            found: list[dict[str, Any]] = []
+            for kind, name, ran, cid in self.unrecorded(ssh, host, run_id, stack=watched):
+                container = f"narwhal-{run_id}-{name}" if kind == "run" else cid[:12]
+                label = name if kind == "run" else f"monitoring {name}"
+                found.append({"name": label, "container": container, "running": ran, "id": cid})
+            for role in host.roles if prepared else ():
+                if role.startswith("engine-"):
+                    found += [
+                        {"name": role, "container": cid[:12], "running": ran, "id": cid}
+                        for ran, cid in self._remove_launched(
+                            ssh, host, remote_dir, record, role, remove=False
+                        )
+                    ]
+            return [
+                {"host": host.id, **{k: v for k, v in item.items() if k != "id"}}
+                for item in found
+                if not recorded(str(item["id"]))
+            ]
+
+        hosts = self.hosts()
+        return [item for found in _at_once(ssh, search, hosts, self.concurrency) for item in found]
 
 
 # The lease code the lease check runs in the host image.
