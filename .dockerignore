@@ -27,7 +27,6 @@ config/fleet-*.yaml
 **/__pycache__
 .env
 .env.*
-# Private configuration and working files, as .gitignore keeps them out of the repository.
 config/deployment.env
 config/hosts.*.json
 !config/hosts.example.json
@@ -37,8 +36,6 @@ config/fleet-control.*.json
 config/helm/
 config/*.known_hosts
 .claude/
-# narwhal deploy's default run directory, and the fleet, Secrets and known-hosts files the
-# getting-started pages write in the working directory.
 .narwhal
 narwhal-fleet.yaml
 narwhal-fleet-secrets.yaml

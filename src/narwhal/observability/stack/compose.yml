@@ -1,17 +1,12 @@
-# Run Prometheus and Grafana on a router node with `make observe`. The project directory is
-# runs/observability under the working directory, which holds the staged mounts.
-# Host networking lets Prometheus reach the configured engine addresses.
 services:
   prometheus:
     image: prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
     network_mode: host
     restart: always
     labels:
-      # `make observe` sets this from the staged config and rules. A new value recreates
-      # Prometheus.
+      # A new value recreates Prometheus.
       narwhal.prometheus-config-digest: "${NARWHAL_PROMETHEUS_CONFIG_DIGEST:-}"
     volumes:
-      # Startup stages readable configs and targets before Compose launches services.
       - ./mounts/prometheus:/etc/prometheus:ro
       - prom-data:/prometheus
     command:
@@ -25,10 +20,8 @@ services:
     restart: always
     environment:
       GF_SERVER_HTTP_ADDR: "${NARWHAL_GRAFANA_BIND_ADDRESS:-127.0.0.1}"
-      # make observe enables anonymous Viewers only when Grafana listens on a loopback address.
       GF_AUTH_ANONYMOUS_ENABLED: "${NARWHAL_GRAFANA_ANONYMOUS:-false}"
       GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
-      # make observe writes a random admin password to runs/observability/grafana-admin-password.
       GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/narwhal/grafana-admin-password
       NARWHAL_PROMETHEUS_URL: "${NARWHAL_PROMETHEUS_URL:-http://127.0.0.1:9090}"
       GF_RENDERING_SERVER_URL: "http://${NARWHAL_RENDERER_ADDRESS:-127.0.0.1:8081}/render"
@@ -40,7 +33,6 @@ services:
       - ./mounts/grafana-secrets:/run/secrets/narwhal:ro
       - grafana-data:/var/lib/grafana
 
-  # Renders panels and dashboards to PNG for Grafana on its listener host.
   renderer:
     image: grafana/grafana-image-renderer:v5.12.12@sha256:7ec15ea713a82d0cc16aaf1575b5416a6f8b178f475f4d1685e3322a5ce3fae3
     network_mode: host

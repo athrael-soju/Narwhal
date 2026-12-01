@@ -1,9 +1,3 @@
-{{- /*
-Engines that start directly from their image, as `narwhal dev` starts them on a host. Each pod
-runs the command the backend's direct start rendered, with the model volume and the directory
-every engine shares for its KV handoff files. The engines take no attestation, so their fleet
-has no engine_contract, as for the engines of `narwhal dev`.
-*/ -}}
 {{- with .Values.directEngines }}
 {{- if . }}
 {{- include "narwhal.directChecks" $ }}
@@ -15,7 +9,6 @@ metadata:
     {{- include "narwhal.labels" (dict "root" $ "component" "direct-engine") | nindent 4 }}
 spec:
   clusterIP: None
-  # The routers reach an engine by its pod name before the engine is ready.
   publishNotReadyAddresses: true
   selector:
     {{- include "narwhal.selector" (dict "root" $ "component" "direct-engine") | nindent 4 }}
@@ -39,7 +32,6 @@ spec:
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
-  # The pods are engine-1 onwards, the names of the engine roles.
   name: engine
   labels:
     {{- include "narwhal.labels" (dict "root" $ "component" "direct-engine") | nindent 4 }}
