@@ -152,14 +152,15 @@ def witness_panel() -> dict:
 
 
 class NoWitnessLaneTests(unittest.TestCase):
-    """A fleet that runs no witness gets one lane that says so, in place of an empty panel."""
+    """A fleet whose witness Prometheus does not scrape gets one lane that says so."""
 
     def lane(self) -> tuple[str, dict]:
         panel = witness_panel()
+        label = "No witness is scraped for this fleet"
         [query] = [
             query["spec"]
             for query in panel["data"]["spec"]["queries"]
-            if query["spec"]["query"]["spec"]["legendFormat"] == "This fleet has no witness"
+            if query["spec"]["query"]["spec"]["legendFormat"] == label
         ]
         [override] = [
             override

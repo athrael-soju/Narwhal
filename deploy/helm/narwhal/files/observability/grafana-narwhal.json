@@ -4691,7 +4691,7 @@
         "spec": {
           "id": 113,
           "title": "Lease witness",
-          "description": "The narwhal-witness a router pair on SSH hosts elects its primary through, when it has one. Each router's lane shows when the witness counts its lease unexpired, from narwhal_witness_lease_holder, and the Witness lane shows Down while its scrape fails. The lanes below show the lease epoch, the claims the witness refused in the last minute, and the seconds left of the hold of a witness that started without its state file. When Prometheus scraped no witness in the time range, as for a fleet with a single router, one lane says This fleet has no witness.",
+          "description": "The narwhal-witness a router pair on SSH hosts elects its primary through, when it has one. Each router's lane shows when the witness counts its lease unexpired, from narwhal_witness_lease_holder, and the Witness lane shows Down while its scrape fails. The lanes below show the lease epoch, the claims the witness refused in the last minute, and the seconds left of the hold of a witness that started without its state file. When Prometheus scraped no witness in the time range, one lane says No witness is scraped for this fleet: a single router has no witness, and a router pair shows it when the monitoring stack started without --witness-url.",
           "data": {
             "kind": "QueryGroup",
             "spec": {
@@ -4788,7 +4788,7 @@
                       "kind": "prometheus",
                       "spec": {
                         "expr": "vector(0) unless on() count(max_over_time(up{fleet=~\"$fleet\",job=\"narwhal-witness\"}[$__range] @ end()))",
-                        "legendFormat": "This fleet has no witness"
+                        "legendFormat": "No witness is scraped for this fleet"
                       }
                     },
                     "datasource": {
