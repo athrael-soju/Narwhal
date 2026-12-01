@@ -1,5 +1,3 @@
-"""Run each engine of a dev fleet on its own GPU, outside any shared_device group."""
-
 import contextlib
 import hashlib
 import io
@@ -111,7 +109,6 @@ class Instance(unittest.TestCase):
         self.assertEqual(template.instance_gpus(recorded), GPUS[:3])
 
     def test_the_memory_settings_apply_on_each_gpu(self):
-        # Three engines of 2867 MiB exceed the 7168 MiB of one GPU, and fit one per GPU.
         self.initialize(gpu_uuids=GPUS[:3], engine_count=3)
         saved = lifecycle.read(self.root / "template.json")["allocation"]
         self.assertEqual(
@@ -120,7 +117,6 @@ class Instance(unittest.TestCase):
         runtime = lifecycle.read(self.root / "engine-launch.json")["engines"]["engine-1"]["runtime"]
         self.assertEqual(option(runtime["extra_args"], "--gpu-memory-utilization"), "0.35")
         shutil.rmtree(self.root)
-        # Each GPU needs free memory for its engine's fraction and the reserve.
         self.memory["GPU-bbbb"] = {"total_mib": 8192, "used_mib": 4800}
         self.initialize(gpu_uuids=GPUS[:2])
         shutil.rmtree(self.root)
@@ -133,7 +129,6 @@ class Instance(unittest.TestCase):
         self.memory["GPU-bbbb"] = {"total_mib": 8192, "used_mib": 0}
         with self.assertRaisesRegex(ValueError, "an engine of 8000 MiB exceeds the 7168 MiB"):
             self.initialize(gpu_uuids=GPUS[:2], engine_memory_mib=8000, device_memory_mib=7168)
-        # The smallest GPU sets the fractions.
         self.memory = {uuid: {"total_mib": 16384, "used_mib": 0} for uuid in GPUS}
         self.memory["GPU-bbbb"] = {"total_mib": 8192, "used_mib": 0}
         self.initialize(gpu_uuids=GPUS[:2])
@@ -150,7 +145,6 @@ class Instance(unittest.TestCase):
             ({"gpu_uuids": ["GPU-aaaa", "GPU-aaaa"]}, "names GPU-aaaa more than once"),
             ({"gpu_uuids": ["GPU-aaaa", "0"]}, "start with GPU-"),
             ({"gpu_uuids": ["GPU-aaaa", "GPU-eeee"]}, "nvidia-smi lists no GPU GPU-eeee"),
-            # The GPUs past the engine count are checked too.
             (
                 {"gpu_uuids": ["GPU-aaaa", "GPU-bbbb", "GPU-eeee"]},
                 "nvidia-smi lists no GPU GPU-eeee",
@@ -238,7 +232,6 @@ class MultiGpuLifecycleTests(Instance):
         args = command.call_args.args[2]
         self.assertNotIn("--colocated", args)
         self.assertFalse(any(arg.startswith("--neighbour-") for arg in args))
-        # Each engine serves discarded requests before its sweep.
         self.assertEqual(args[args.index("--warmup-requests") + 1], str(launch.WARMUP_REQUESTS))
 
     def test_engines_on_one_gpu_profile_without_the_warm_up(self):
@@ -318,8 +311,6 @@ class MembershipPreconditionTests(Instance, unittest.IsolatedAsyncioTestCase):
 
 
 class DevFleetRejoinTests(test_join.JoinHarness):
-    """A member of a dev fleet on its own GPU leaves and rejoins through the join checks."""
-
     def setUp(self):
         instance = Instance()
         instance.setUp()
@@ -338,12 +329,10 @@ class DevFleetRejoinTests(test_join.JoinHarness):
             self.bind_profile(iid)
 
     def http(self, request):
-        # The harness's candidate is a member of this fleet, so its own routes answer.
         with patch.object(test_join, "NEW", self.cfg.engines[0]):
             return super().http(request)
 
     async def test_the_documented_requests_remove_and_rejoin_an_engine(self):
-        # Dev-Runtime saves the engine's entry from the fleet file and posts it back.
         fleet = json.loads(self.fleet_path.read_text())
         saved = json.dumps(next(e for e in fleet["engines"] if e["iid"] == "n3"))
         departed = next(spec for spec in self.cfg.engines if spec.iid == "n3")
@@ -391,8 +380,6 @@ if __name__ == "__main__":
 
 
 class RouterTokenTests(unittest.TestCase):
-    """The instance's router takes the exported control token, or else one of its own."""
-
     def test_an_instance_draws_its_token_once_and_keeps_it_private(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

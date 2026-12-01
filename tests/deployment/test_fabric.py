@@ -1,5 +1,3 @@
-"""Qualify directed host edges against fabric budgets on synthetic engine hosts."""
-
 import contextlib
 import hashlib
 import io
@@ -283,7 +281,6 @@ class ReuseTests(FabricTestCase):
         failed.mkdir()
         with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(fabric.BelowBudget):
             fabric.qualify(self.load(fleet, groups), fleet.ssh, failed)
-        # The operator fixes the fabric. Nothing in the link record changes.
         (fleet.ssh.home("node-2") / "rate").unlink()
         clients = len(self.clients(fleet))
         _, summary = self.qualify(fleet, groups, retained=failed)
@@ -323,20 +320,17 @@ class ReuseTests(FabricTestCase):
 
         rate("0.01")
         first, _ = self.qualify(fleet, groups)
-        # A higher budget rejects the retained rate, and the new measurement falls short.
         rate("0.001")
         second = self.root / "second"
         second.mkdir()
         with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(fabric.BelowBudget):
             plan = self.load(fleet, groups, NARWHAL_FABRIC_HANDOFFS_PER_S="10")
             fabric.qualify(plan, fleet.ssh, second, first)
-        # The budget is back where the old rate passed, but the newest sample fell short.
         clients = len(self.clients(fleet))
         rate("0.01")
         _, summary = self.qualify(fleet, groups, retained=second)
         self.assertEqual([edge["reused"] for edge in summary["edges"]], [False, False])
         self.assertEqual(len(self.clients(fleet)), clients + 2)
-        # The rejected copy is gone, so the attempt holds only the sample it measured.
         folder = second / "fabric-edge/node-1-to-node-2/engine-1-to-engine-2"
         self.assertEqual(
             sorted(path.name for path in folder.iterdir()),
@@ -513,7 +507,6 @@ class FailureTests(FabricTestCase):
         fleet = self.fleet([[1], [2]])
         home = fleet.ssh.home("node-2")
         (home / "silent-server").touch()
-        # The server never exits by itself, so the stop waits EXIT_TENTHS before it signals.
         with (
             patch("narwhal.deployment.fabric.LISTEN_TENTHS", 5),
             patch("narwhal.deployment.fabric.EXIT_TENTHS", 5),
@@ -537,7 +530,6 @@ class FailureTests(FabricTestCase):
             "#!/bin/sh\ncase \"$*\" in --version) echo 'iperf 3.16';; *) exit 1;; esac\n"
         )
         client.chmod(0o755)
-        # The server waits for a client that never came, so the stop waits EXIT_TENTHS first.
         with patch("narwhal.deployment.fabric.EXIT_TENTHS", 5):
             self.fails(fleet, RemoteError, "the iperf3 client exited with status 1")
         operations = [call[2] for call in fleet.ssh.calls]
@@ -547,8 +539,6 @@ class FailureTests(FabricTestCase):
         self.assertEqual(list((deployment / "runs/fabric").iterdir()), [])
 
 
-# A stand-in Docker client on a synthetic host: a container is a process group whose leader's
-# PID it records by name, and `run` without `--detach` runs the command in the foreground.
 DOCKER = r"""
 import os, signal, subprocess, sys, time
 from pathlib import Path
@@ -615,12 +605,6 @@ else:
 
 
 class ImageShellTests(FabricTestCase):
-    """A fabric sample through the host image.
-
-    The server runs in a detached container on the destination. The client runs in the image on
-    the source.
-    """
-
     def shell(self, fleet):
         socket_path = self.root / "docker.sock"
         server = socket.socket(socket.AF_UNIX)
@@ -692,8 +676,6 @@ class CommandTests(FabricTestCase):
         with (
             patch.dict(os.environ, {**fleet.env, **changes}),
             patch("narwhal.deployment.cli.load_hosts", return_value=fleet.hosts),
-            # The run's passed images attempt: its environment, deployment directory and role
-            # files.
             patch(
                 "narwhal.deployment.deploy.Deployment.recorded_package",
                 return_value=(
@@ -703,7 +685,6 @@ class CommandTests(FabricTestCase):
                 ),
             ),
             patch("narwhal.deployment.cli.SSH", return_value=fleet.ssh),
-            # The stubbed hosts run the image's commands on the host.
             patch("narwhal.deployment.remote.ImageShell", lambda ssh, containers: ssh),
             contextlib.redirect_stdout(io.StringIO()) as stdout,
             contextlib.redirect_stderr(io.StringIO()) as stderr,
@@ -755,7 +736,6 @@ class CommandTests(FabricTestCase):
         result = json.loads(stdout)
         self.assertEqual((code, result["status"]), (0, "success"))
         self.assertEqual(result["data"]["engines"]["engine-2"]["peer"], "engine-1")
-        # Each record names the packaged launch record that cache-groups checks it against.
         for role in ("engine-1", "engine-2"):
             launch = next(fleet.run.glob(f"*/engine-launch.{role}.json"))
             record = json.loads((measured / role / "transfer.json").read_text())
@@ -844,7 +824,6 @@ class TransferMeasurementTests(FabricTestCase):
             )
         self.assertFalse((out / "fabric-budget/engine-1/cache-layout.json").exists())
         self.assertEqual(len(summary["edges"]), 2)
-        # A group of one is sized from the measurement its engine made to a peer of its inputs.
         plan = self.load(fleet, [["engine-1"], ["engine-2"]], {
             "engine-1": transfers["engine-1"], "engine-2": measured / "engine-2/transfer.json",
         })  # fmt: skip
@@ -895,8 +874,6 @@ def _alive(pid):
 
 
 class ProbeQuotingTests(unittest.TestCase):
-    """The host probe's shell text quotes every value from the fleet or a host."""
-
     def run_probe(
         self, interface: str, device: str, ip_answers: bool = False
     ) -> tuple[subprocess.CompletedProcess, Path]:
@@ -905,8 +882,6 @@ class ProbeQuotingTests(unittest.TestCase):
         tools = root / "bin"
         tools.mkdir()
         for name in ("ip", "ss", "setsid", "ib_write_bw"):
-            # Every tool is present. `ip` fails, as for an interface the host lacks, unless it
-            # answers.
             stub = tools / name
             fails = name == "ip" and not ip_answers
             stub.write_text("#!/bin/sh\nexit 1\n" if fails else "#!/bin/sh\necho '[]'\n")

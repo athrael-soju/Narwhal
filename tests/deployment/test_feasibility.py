@@ -1,5 +1,3 @@
-"""The first-token budget estimate `plan` makes before any GPU work."""
-
 from __future__ import annotations
 
 import io
@@ -32,7 +30,6 @@ from tests.deployment import deploy_hosts, layouts, test_deploy, test_kubernetes
 from tests.deployment.deploy_hosts import inspection
 from tests.deployment.test_deploy_init import model_dir
 
-# A small dense model: 48 KiB of KV per token over every layer, about a billion active weights.
 CONFIG = {
     "hidden_size": 2048,
     "num_hidden_layers": 24,
@@ -83,11 +80,6 @@ class ShapeTests(unittest.TestCase):
 
 
 class WalkthroughTests(unittest.TestCase):
-    """The one-node walkthrough's fleet.
-
-    Lengths reach 8,190 tokens over ucx_tcp, or 16,382 with a context of 16,384.
-    """
-
     def test_long_tcp_lengths_fail_a_short_target_naming_the_deadline_and_the_longest_fit(self):
         found = estimate(ModelShape.of(CONFIG), one_node((256, 8192, 16382), 16384, ttft=1.75))
         self.assertEqual(found.verdict, "exceeds")
@@ -149,8 +141,6 @@ class WalkthroughTests(unittest.TestCase):
         self.assertIn("No calibration length fits", found.message)
 
 
-# The small hybrid model of the qualification layouts, as its config.json gives the fields the
-# estimate reads.
 QUALIFIED = {
     "hidden_size": 1024,
     "num_hidden_layers": 24,
@@ -173,13 +163,6 @@ def qualified(root: Path) -> Path:
 
 
 class MeasuredBandTests(unittest.TestCase):
-    """Preflight's measured budget on each layout lies between the estimate and its fraction.
-
-    The fraction is the estimate divided by 1 + MARGIN. The tests use a 2 s TTFT, 0.1 s margin and
-    0.05 s overhead. The layouts are engine pods on Kubernetes nodes with two GPUs an engine, and
-    engines on SSH hosts.
-    """
-
     NET, HOST = feasibility.NETWORK, feasibility.ONE_HOST
     MEASURED = (
         ("pods, one node, two engines, ucx_tcp", TCP_LENGTHS, "ucx_tcp", 2, NET, 8192, 1.154),
@@ -190,12 +173,8 @@ class MeasuredBandTests(unittest.TestCase):
         ("pods, two nodes, ucx_tcp to 4,096", (256, 4096), "ucx_tcp", 2, NET, 16384, 1.135),
         ("pods, two nodes, ucx_tcp to 14,394", (256, 8192, 14394), "ucx_tcp", 2, NET, 16384, 1.608),
         ("pods, two nodes, ucx_tcp to 16,382", RDMA_LENGTHS, "ucx_tcp", 2, NET, 16384, 1.682),
-        # Host networking: one host's engines cross ucx_tcp far faster than pods do.
         ("one SSH host, two engines, ucx_tcp", TCP_LENGTHS, "ucx_tcp", 2, HOST, 8192, 0.857),
-        # Each engine takes the four GPUs of its host.
         ("two SSH hosts, two engines, ucx_rdma", RDMA_LENGTHS, "ucx_rdma", 4, NET, 16384, 0.861),
-        # The same hosts with the engines left to discover, priced from the derived topology:
-        # one engine on each host with its four GPUs. Two runs.
         ("two SSH hosts, derived, first run", RDMA_LENGTHS, "ucx_rdma", 4, NET, 16384, 0.842),
         ("two SSH hosts, derived, second run", RDMA_LENGTHS, "ucx_rdma", 4, NET, 16384, 0.806),
     )
@@ -248,7 +227,6 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(two_hosts.transfer(), feasibility.TRANSFER["ucx_tcp"])
         pods = {name.replace("_SSH", "_KUBERNETES_NODE"): value for name, value in env.items()}
         self.assertEqual(feasibility.settings(pods).path, feasibility.NETWORK)
-        # RDMA has one price on every path.
         rdma = feasibility.settings({**env, "NARWHAL_TRANSFER_TRANSPORT": "ucx_rdma"})
         self.assertEqual(rdma.transfer(), feasibility.TRANSFER["ucx_rdma"])
         shape = ModelShape.of(QUALIFIED)
@@ -270,8 +248,6 @@ class SettingsTests(unittest.TestCase):
 
 
 class SshPlanTests(unittest.TestCase):
-    """`plan --model` on SSH hosts estimates the budget before it reaches any host."""
-
     deploy = test_deploy.DeployTests.deploy
 
     def setUp(self):
@@ -279,8 +255,6 @@ class SshPlanTests(unittest.TestCase):
         self.model = model_dir(self.root)
 
     def test_plan_fails_long_tcp_lengths_before_any_host(self):
-        # The fleet names each engine's GPUs and transport, so discover derives nothing the
-        # estimate prices.
         os.environ.update(
             {
                 "NARWHAL_TRANSFER_TRANSPORT": "ucx_tcp",
@@ -348,7 +322,6 @@ class SshPlanTests(unittest.TestCase):
                 os.environ["NARWHAL_MODEL_DTYPE"] = "float16"
                 code, result = self.deploy("plan", "--model", str(self.model))
                 self.assertEqual(code, 0, result)
-        # The dtype of a multimodal model's language model counts, as in discover.
         (self.model / "config.json").write_text(
             json.dumps({**config, "text_config": {**config, "dtype": "float32"}})
         )
@@ -362,7 +335,6 @@ class SshPlanTests(unittest.TestCase):
             code, result = self.deploy("plan")
             self.assertEqual((code, result["status"]), (1, "failed_gate"), result)
             self.assertIn("the model's dtype float32", result["errors"][0]["message"])
-        # A host that holds no configuration yet leaves the dtype to discover.
         with patch.object(deploy_cli, "_host_config", lambda env, hosts: (None, "none yet")):
             code, result = self.deploy("plan")
         self.assertEqual(code, 0, result)
@@ -378,10 +350,8 @@ class SshPlanTests(unittest.TestCase):
             raise AssertionError("plan fetched the model")
 
         with patch.object(model_fetch, "fetch", fetched):
-            # Nothing was fetched yet: the dtype is left to discover, and plan fetches nothing.
             code, result = self.deploy("plan")
             self.assertEqual(code, 0, result)
-            # `init` fetched the tree into the workstation cache that the model stage reads.
             directory = self.root / model_fetch.DEFAULT_CACHE / found.key()
             tree = directory / "tree"
             tree.mkdir(parents=True)
@@ -396,7 +366,6 @@ class SshPlanTests(unittest.TestCase):
                 self.assertEqual((code, result["status"]), (1, "failed_gate"), result)
                 self.assertIn("the model's dtype float32", result["errors"][0]["message"])
             self.assertFalse((self.run / "run.json").exists())
-            # A dtype the engines load passes, and the tree gives the first-token estimate.
             (tree / "config.json").write_text(json.dumps(CONFIG))
             manifest["status_sha256"] = checkpoint.checkpoint_status(tree)
             (directory / "fetched.json").write_text(json.dumps(manifest))
@@ -406,18 +375,12 @@ class SshPlanTests(unittest.TestCase):
 
 
 class DerivedTopologyPlanTests(unittest.TestCase):
-    """`plan --model` prices the topology `discover` will derive.
-
-    The SSH hosts' fleet leaves the engines' GPUs and transport to `discover`.
-    """
-
     deploy = test_deploy.DeployTests.deploy
     PROBE = "inspect GPUs, interfaces and HCAs"
 
     def setUp(self):
         test_deploy.DeployTests.setUp(self)
         self.model = qualified(self.root)
-        # One of the live fleets: two hosts, one engine on each, lengths to 16,382 tokens.
         os.environ.update(
             {
                 "NARWHAL_CALIBRATION_INPUT_TOKENS": ",".join(map(str, RDMA_LENGTHS)),
@@ -427,10 +390,7 @@ class DerivedTopologyPlanTests(unittest.TestCase):
         )
 
     def hosts(self, gpus: int, *, without_image: str = "") -> None:
-        """Give each engine host the release's host image, except `without_image`.
-
-        The probe finds `gpus` GPUs and an ACTIVE HCA port on each.
-        """
+        """Give each engine host the release's host image, except `without_image`."""
         release = self.fleet.release
         for n, host in enumerate(("node-1", "node-2"), start=1):
             if host != without_image:
@@ -438,8 +398,6 @@ class DerivedTopologyPlanTests(unittest.TestCase):
             self.fleet.inspected[host] = inspection(gpus, f"198.51.100.{n}")
 
     def test_the_estimate_prices_the_gpus_and_transport_discover_derives(self):
-        # A one-GPU count puts even the low end of the estimate above this target. The four GPUs
-        # discover gives each engine fit it.
         os.environ["NARWHAL_TTFT_S"] = "0.95"
         self.hosts(4)
         code, result = self.deploy("plan", "--model", str(self.model))
@@ -457,8 +415,6 @@ class DerivedTopologyPlanTests(unittest.TestCase):
             "on the engine with the fewest, and KV over ucx_rdma",
             result["data"]["notes"],
         )
-        # Each engine host was inspected in the host image it held, by its ID, and nothing was
-        # pulled.
         self.assertEqual(self.fleet.calls[self.PROBE], 2)
         self.assertEqual(self.fleet.pulled, [])
         host_image = self.fleet.release.images[HOST].digest
@@ -479,10 +435,7 @@ class DerivedTopologyPlanTests(unittest.TestCase):
 
 
 class _Hosts:
-    """SSH hosts that hold the release's host image and report `observed` to the topology probe.
-
-    They record each operation and wrapped script.
-    """
+    """SSH hosts that hold the release's host image and report `observed` to the topology probe."""
 
     def __init__(self, observed: dict) -> None:
         self.release = deploy_hosts.manifest()
@@ -503,8 +456,6 @@ class _Hosts:
 
 
 class PlannedTopologyTests(unittest.TestCase):
-    """The topology `plan` prices on SSH hosts is the one `discover` derives from them."""
-
     def plan(self, destinations: list[str], gpus: int, lengths: tuple[int, ...], context: int):
         env = {f"NARWHAL_NODE_{n}_SSH": d for n, d in enumerate(destinations, start=1)}
         env |= {
@@ -523,7 +474,6 @@ class PlannedTopologyTests(unittest.TestCase):
         hosts, found = self.plan(["deploy@h1", "deploy@h2"], 4, RDMA_LENGTHS, 16384)
         self.assertEqual((found.settings.gpus, found.settings.transport), (4, "ucx_rdma"))
         self.assertEqual(round(found.terms.total_s, 3), 0.905)
-        # The probe ran in the host image the host holds, by its ID, and pulled nothing.
         probes = [script for _, operation, script in hosts.ran if operation.startswith("inspect")]
         self.assertEqual(len(probes), 2)
         for script in probes:
@@ -542,11 +492,9 @@ class PlannedTopologyTests(unittest.TestCase):
         mixed = inspection(2, "198.51.100.1")
         mixed["gpus"][1]["name"] = "Other GPU"
         env = {"NARWHAL_NODE_1_SSH": "deploy@h1", "NARWHAL_NODE_2_SSH": "deploy@h1"}
-        # Each engine takes one GPU, so the two engines differ in product.
         hosts = _Hosts(mixed)
         with self.assertRaisesRegex(ValueError, "the engines need one GPU product, and they have"):
             deploy.planned_topology(env, hosts, hosts.release)
-        # One engine that takes both GPUs spans both products.
         env = {"NARWHAL_NODE_1_SSH": "deploy@h1", "NARWHAL_NODE_2_SSH": "deploy@h2"}
         with self.assertRaisesRegex(
             ValueError,
@@ -555,7 +503,6 @@ class PlannedTopologyTests(unittest.TestCase):
             r"NARWHAL_NODE_1_GPU_IDS",
         ):
             deploy.planned_topology(env, hosts, hosts.release)
-        # GPU IDs of one product pass.
         env |= {"NARWHAL_NODE_1_GPU_IDS": "0", "NARWHAL_NODE_2_GPU_IDS": "0"}
         deploy.planned_topology(env, hosts, hosts.release)
 
@@ -568,11 +515,6 @@ class PlannedTopologyTests(unittest.TestCase):
 
 
 class RecordedTopologyTests(unittest.TestCase):
-    """`plan` prices the topology the run's last `discover` derived.
-
-    On Kubernetes, the controller derives the topology from nodes the workstation does not read.
-    """
-
     ENV: ClassVar[dict[str, str]] = {
         "NARWHAL_CALIBRATION_INPUT_TOKENS": "256,4096",
         "NARWHAL_NODE_1_KUBERNETES_NODE": "gpu-a",
@@ -593,7 +535,6 @@ class RecordedTopologyTests(unittest.TestCase):
         found = feasibility.settings(priced)
         self.assertEqual((found.gpus, found.transport), (4, "ucx_rdma"))
         self.assertIn("the run's last discover derived: 4 GPUs", note)
-        # A value the fleet sets outranks the recorded one.
         own = {**self.ENV, "NARWHAL_NODE_2_GPU_IDS": "0"}
         with (
             tempfile.TemporaryDirectory() as folder,
@@ -624,8 +565,6 @@ class PlanRig(test_kubernetes_cli.WorkstationTest):
 
 
 class KubernetesPlanTests(PlanRig):
-    """`plan --target kubernetes --model` on the Kubernetes reference layout."""
-
     def one_node(self, *, ttft: str, context: int, lengths: list[int]) -> Path:
         layout = layouts.BY_NAME["kubernetes"]
         filled = layouts.replace(layouts.document(layout), layouts.synthetic(layout))
@@ -652,8 +591,6 @@ class KubernetesPlanTests(PlanRig):
 
 
 class DerivedTargetTests(unittest.TestCase):
-    """`fleet-limits` derives the SLO targets a fleet leaves out from its own measurements."""
-
     DEADLINE, OVERHEAD, LONGEST = 1.0, 0.05, 8192
 
     def setUp(self):
@@ -663,7 +600,6 @@ class DerivedTargetTests(unittest.TestCase):
         self.cfg.first_token_timeout_s = self.DEADLINE
         self.first, self.second = (spec.iid for spec in self.cfg.engines)
         store = ProfileStore(self.cfg.profiles_path)
-        # The second engine prefills and decodes slower. Each target must price it.
         store.put(fixtures.profile(self.second, ttft_c=0.5, tpot_intercept=0.004))
         self.store = store
         self.fleet = {
@@ -703,7 +639,6 @@ class DerivedTargetTests(unittest.TestCase):
         slow = self.store.get(self.second)
         assert slow is not None
         budget = self.DEADLINE + slow.prefill_time(self.LONGEST) + self.OVERHEAD
-        # Its largest measured cohort: 16 requests holding 100,000 KV tokens.
         interval = slow.token_interval(100_000, 16)
         found = self.targets()
         self.assertEqual(found.origin, feasibility.DERIVED)

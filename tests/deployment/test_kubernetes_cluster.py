@@ -1,5 +1,3 @@
-"""The stub Kubernetes API behaves as the API server does where the controller relies on it."""
-
 import copy
 import importlib.util
 import json
@@ -41,8 +39,6 @@ FLEET = custom_kind(
 )
 GATE = "example.com/placement"
 _ITEM = {"type": "object", "properties": {"name": {"type": "string"}, "image": {"type": "string"}}}
-# A structural schema in the shape of a NarwhalFleet. It stands in for the CRD in the narwhal
-# chart's crds/ directory, so the store's own tests do not follow the fleet's schema.
 FLEET_SCHEMA = {
     "type": "object",
     "properties": {
@@ -174,7 +170,6 @@ class StoreTest(unittest.TestCase):
         self.clock = Clock()
         self.store = ObjectStore(self.clock)
         self.store.define_crd(FLEET_CRD)
-        # A watch from resourceVersion "0" starts anywhere, so the tests start after a write.
         self.store.create({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": NS}})
         for name in ("gpu-a", "gpu-b"):
             self.store.create(node(name))
@@ -257,7 +252,6 @@ class ResourceVersionTests(StoreTest):
         with self.refused(503, "ServiceUnavailable"):
             self.store.create(config_map("a"))
         self.assertEqual(self.store.list(CONFIG_MAP, NS)["items"], [])
-        # The write lands, then the connection drops: a retry finds it already there.
         self.store.fail("create", CONFIG_MAP, name="a", code=504, commit=True)
         with self.refused(504):
             self.store.create(config_map("a"))
@@ -290,7 +284,6 @@ class GenerationTests(StoreTest):
         observed = self.store.patch(FLEET, NS, "fleet", status, subresource="status")
         self.assertEqual(observed["metadata"]["generation"], 2)
         self.assertEqual(observed["status"], status["status"])
-        # A status write leaves the spec alone.
         spec = {"spec": {"slo": {"ttftS": 9}}, "status": {"serving": False}}
         self.store.patch(FLEET, NS, "fleet", spec, subresource="status")
         current = self.store.get(FLEET, NS, "fleet")
@@ -442,12 +435,10 @@ class GarbageCollectionTests(StoreTest):
         self.store.delete(FLEET, NS, "fleet", propagation_policy="Background")
         with self.refused(404):
             self.store.get(FLEET, NS, "fleet")
-        # Until the collector runs, the Job and its pod remain.
         self.store.get(JOB, NS, "gate")
         self.store.settle()
         with self.refused(404):
             self.store.get(JOB, NS, "gate")
-        # The pod terminates for its grace period, then goes.
         self.assertIn(
             "deletionTimestamp", self.store.get(POD, NS, gate_pod["metadata"]["name"])["metadata"]
         )
@@ -494,7 +485,6 @@ class GarbageCollectionTests(StoreTest):
         self.store.settle()
         with self.refused(404):
             self.store.get(FLEET, NS, "fleet")
-        # The dependent was deleted too, and its own finalizer holds it.
         self.assertIn("deletionTimestamp", self.store.get(CONFIG_MAP, NS, "free")["metadata"])
 
     def test_an_owner_reference_must_name_its_owner_in_full(self):
@@ -547,7 +537,6 @@ class GarbageCollectionTests(StoreTest):
         with self.assertRaisesRegex(AssertionError, "must send Background"):
             self.store.delete(JOB, NS, "gate")
         self.assertEqual(self.store.deletes, [Deletion("Job", NS, "gate", None)])
-        # The API default orphans a Job's pods, which is why the strict check exists.
         self.store.strict_job_deletes = False
         self.store.delete(JOB, NS, "gate")
         self.store.settle()
@@ -575,7 +564,6 @@ class FinalizerTests(StoreTest):
         self.assertEqual(
             self.store.get(CONFIG_MAP, NS, "a")["metadata"]["finalizers"], ["example.com/cleanup"]
         )
-        # A second delete changes nothing.
         self.assertEqual(
             self.store.delete(CONFIG_MAP, NS, "a")["metadata"]["resourceVersion"],
             terminating["metadata"]["resourceVersion"],
@@ -632,7 +620,6 @@ class ServerSideApplyTests(StoreTest):
             self.store.apply(config_map("a", {"x": "2"}), field_manager="narwhal-cli")
         self.assertIn('conflict with "helm": .data.x', refusal.exception.message)
         self.assertEqual(refusal.exception.causes[0]["field"], ".data.x")
-        # The same value shares the field.
         shared = self.store.apply(config_map("a", {"x": "1"}), field_manager="narwhal-cli")
         self.assertEqual(managers_of(shared, "data.x"), {"helm", "narwhal-cli"})
         forced = self.store.apply(
@@ -658,7 +645,6 @@ class ServerSideApplyTests(StoreTest):
             "engines": [{"name": "a", "image": "a:1"}],
         }
         self.store.apply(fleet(first), field_manager="one")
-        # The schema gives `containers` no list type, so one manager owns the whole list.
         with self.refused(409) as refusal:
             self.store.apply(
                 fleet({"containers": [{"name": "b", "image": "b:1"}]}), field_manager="two"
@@ -719,7 +705,6 @@ class ServerSideApplyTests(StoreTest):
             (entry["subresource"], entry["fieldsV1"]),
             ("status", {"f:status": {".": {}, "f:serving": {}}}),
         )
-        # Status in an apply to the object itself is dropped.
         ignored = self.store.apply(
             {**fleet({"slo": {"ttftS": 4}}), "status": {"serving": False}},
             field_manager="narwhal-cli",
@@ -824,7 +809,6 @@ class JobTests(StoreTest):
         [done] = self.store.list(POD, NS)["items"]
         self.assertNotIn("finalizers", done["metadata"])
         self.assertEqual(self.store.get(JOB, NS, "gate")["status"]["succeeded"], 1)
-        # A finished pod is deleted at once.
         self.store.delete(POD, NS, done["metadata"]["name"])
         self.assertEqual(self.store.list(POD, NS)["items"], [])
 
@@ -939,7 +923,6 @@ class SchedulingTests(StoreTest):
         self.assertEqual(
             (placed["spec"]["nodeName"], placed["status"]["phase"]), ("gpu-b", "Running")
         )
-        # Once scheduled, the pod's affinity is fixed.
         with self.refused(422):
             self.store.patch(
                 POD,
@@ -1014,7 +997,6 @@ class SchedulingTests(StoreTest):
             "by-field": {
                 "affinity": required(matchFields=[expression("metadata.name", "In", "gpu-b")])
             },
-            # metadata.name is a field, not a label.
             "name-as-label": {
                 "affinity": required(matchExpressions=[expression("metadata.name", "In", "gpu-a")])
             },
@@ -1042,7 +1024,6 @@ class SchedulingTests(StoreTest):
         self.store.settle()
         refused = self.store.get(POD, NS, "bound")["status"]
         self.assertEqual((refused["phase"], refused["reason"]), ("Failed", "NodeAffinity"))
-        # No kubelet runs a pod bound to a node the cluster lacks.
         self.assertEqual(self.store.get(POD, NS, "nowhere")["status"], {"phase": "Pending"})
 
     def test_a_pod_that_was_never_gated_takes_no_node_affinity(self):
@@ -1074,7 +1055,6 @@ class SchedulingTests(StoreTest):
         self.assertEqual(pods["engine-1"]["spec"]["subdomain"], "engine")
         self.store.delete(POD, NS, "engine-1")
         self.store.settle()
-        # The StatefulSet waits for the old pod to go before it makes its replacement.
         self.assertEqual(
             self.store.get(POD, NS, "engine-1")["metadata"]["uid"],
             pods["engine-1"]["metadata"]["uid"],
@@ -1234,7 +1214,6 @@ class LeaseTests(StoreTest):
         seen = self.store.get(LEASE, NS, "narwhal-router")
         held["spec"]["renewTime"] = "2026-11-27T10:00:02.000000Z"
         self.store.replace(held)
-        # The standby read before the renewal: its takeover loses.
         seen["spec"].update(holderIdentity="router-1", leaseTransitions=1)
         with self.refused(409, "Conflict"):
             self.store.replace(seen)
@@ -1345,7 +1324,6 @@ class TransportTests(StoreTest):
         self.assertEqual(self.http.get("/version").json()["gitVersion"], "v1.37.3")
 
     def test_a_copied_transport_reaches_the_same_store(self):
-        # lightkube deep-copies the transport it is given.
         transport = self.store.transport()
         self.assertIs(copy.deepcopy(transport), transport)
         with httpx2.Client(transport=copy.deepcopy(transport), base_url="https://stub") as client:
@@ -1459,8 +1437,6 @@ class TransportTests(StoreTest):
 
 @unittest.skipUnless(importlib.util.find_spec("lightkube"), "lightkube is not installed")
 class LightkubeTests(StoreTest):
-    """The client `runtime/kubernetes_api.py` uses runs against the store unchanged."""
-
     def test_lightkube_reads_writes_applies_watches_and_deletes(self):
         from lightkube import ApiError as LightkubeError
         from lightkube import Client, KubeConfig
@@ -1515,8 +1491,6 @@ class LightkubeTests(StoreTest):
 
 @unittest.skipUnless(importlib.util.find_spec("lightkube"), "lightkube is not installed")
 class ApiClientTests(StoreTest):
-    """`runtime/kubernetes_api.py` runs on the store through its transport."""
-
     def test_the_controller_client_lists_watches_applies_and_deletes_on_the_store(self):
         from narwhal.runtime import kubernetes_api
 
@@ -1566,7 +1540,6 @@ class RigTests(unittest.TestCase):
         self.assertEqual(probe["metadata"]["ownerReferences"][0]["uid"], stored["metadata"]["uid"])
         self.assertIn(b"narwhal-interfaces", cluster.log(probe["metadata"]["name"], "gate"))
         self.assertEqual(rig.jobs["probe"]["entry"]["kind"], "fabric-probe")
-        # Gate pods are the Jobs', not the workloads the tests count.
         self.assertEqual(list(rig.pods), [])
 
 
