@@ -554,7 +554,7 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
         [logo] = [item for item in items if item["x"] == 0]
         panel = spec["elements"][logo["element"]["name"]]["spec"]
         self.assertEqual((logo["width"], panel["vizConfig"]["kind"]), (3, "text"))
-        self.assertEqual({(item["y"], item["height"]) for item in items}, {(0, 5)})
+        self.assertEqual({(item["y"], item["height"]) for item in items}, {(0, 4)})
         self.assertNotIn("transparent", panel)
         content = panel["vizConfig"]["spec"]["options"]["content"]
         self.assertEqual(content.count("<img "), 1)
@@ -846,9 +846,7 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
                 "Expired",
             ],
         )
-        self.assertEqual(
-            latency_columns, ["TTFT SLO used", "TPOT SLO used", "TTFT p95", "TPOT p95"]
-        )
+        self.assertEqual(latency_columns, ["TTFT %SLO", "TPOT %SLO", "TTFT p95", "TPOT p95"])
         met, ended = requests["Within SLO"].split(" / ", 1)
         self.assertIn("narwhal_slo_met_total", met)
         missed, dropped_ended = requests["Dropped"].split(" / ", 1)
@@ -876,12 +874,12 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("[$__range]", expr)
             self.assertNotIn("$__rate_interval", expr)
         for metric in ("ttft", "tpot"):
-            share = latency[f"{metric.upper()} SLO used"]
+            share = latency[f"{metric.upper()} %SLO"]
             self.assertIn(f"narwhal_{metric}_seconds_bucket", share)
             self.assertIn(f'metric="{metric}"', share)
         self.assertTrue(latency["TPOT p95"].endswith(" * 1000"))
         for metric in ("ttft", "tpot"):
-            share = latency[f"{metric.upper()} SLO used"]
+            share = latency[f"{metric.upper()} %SLO"]
             self.assertIn("sum by (slo, le)", share)
             self.assertIn("/ on(slo)", share)
             self.assertIn("max_over_time(narwhal_slo_seconds{", share)
@@ -890,12 +888,12 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
         for styles, name in (
             (request_styles, "Within SLO"),
             (request_styles, "Dropped"),
-            (latency_styles, "TTFT SLO used"),
-            (latency_styles, "TPOT SLO used"),
+            (latency_styles, "TTFT %SLO"),
+            (latency_styles, "TPOT %SLO"),
         ):
             self.assertEqual(styles[name]["unit"], "percentunit")
             self.assertEqual(styles[name]["custom.cellOptions"]["type"], "color-background")
-        for name in ("TTFT SLO used", "TPOT SLO used"):
+        for name in ("TTFT %SLO", "TPOT %SLO"):
             steps = latency_styles[name]["thresholds"]["steps"]
             self.assertEqual(
                 [(step["color"], step["value"]) for step in steps],
@@ -947,9 +945,9 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
         grid = {item["spec"]["element"]["name"]: item["spec"] for item in layout_items(spec)}
         self.assertEqual(grid["panel-37"]["y"], grid["panel-11"]["y"])
         self.assertEqual(
-            (grid["panel-11"]["x"], grid["panel-11"]["width"], grid["panel-37"]["x"]), (0, 18, 18)
+            (grid["panel-11"]["x"], grid["panel-11"]["width"], grid["panel-37"]["x"]), (0, 16, 16)
         )
-        self.assertEqual(grid["panel-37"]["width"], 6)
+        self.assertEqual(grid["panel-37"]["width"], 8)
         self.assertEqual(grid["panel-8"]["y"], grid["panel-7"]["y"])
         self.assertEqual(
             (grid["panel-7"]["x"], grid["panel-7"]["width"], grid["panel-8"]["x"]), (0, 16, 16)

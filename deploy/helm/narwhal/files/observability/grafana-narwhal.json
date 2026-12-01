@@ -3082,7 +3082,7 @@
         "spec": {
           "id": 106,
           "title": "Latency",
-          "description": "95th-percentile TTFT and TPOT on the selected router over the displayed interval. TTFT SLO used and TPOT SLO used give each percentile as a share of the SLO the router configuration had: 100% is the SLO, amber from 80% and red from 100%. TTFT p95 and TPOT p95 give the same percentiles as times. With several configurations in the interval, each column shows the largest.",
+          "description": "95th-percentile TTFT and TPOT on the selected router over the displayed interval. TTFT %SLO and TPOT %SLO give each percentile as a share of the SLO the router configuration had: 100% is the SLO, amber from 80% and red from 100%. TTFT p95 and TPOT p95 give the same percentiles as times. With several configurations in the interval, each column shows the largest.",
           "data": {
             "kind": "QueryGroup",
             "spec": {
@@ -3187,8 +3187,8 @@
                         "Value #D": 3
                       },
                       "renameByName": {
-                        "Value #A": "TTFT SLO used",
-                        "Value #B": "TPOT SLO used",
+                        "Value #A": "TTFT %SLO",
+                        "Value #B": "TPOT %SLO",
                         "Value #C": "TTFT p95",
                         "Value #D": "TPOT p95"
                       }
@@ -3234,7 +3234,7 @@
                   {
                     "matcher": {
                       "id": "byName",
-                      "options": "TTFT SLO used"
+                      "options": "TTFT %SLO"
                     },
                     "properties": [
                       {
@@ -3283,7 +3283,7 @@
                   {
                     "matcher": {
                       "id": "byName",
-                      "options": "TPOT SLO used"
+                      "options": "TPOT %SLO"
                     },
                     "properties": [
                       {
@@ -5081,7 +5081,7 @@
                         "x": 0,
                         "y": 0,
                         "width": 3,
-                        "height": 5,
+                        "height": 4,
                         "element": {
                           "kind": "ElementReference",
                           "name": "panel-32"
@@ -5094,7 +5094,7 @@
                         "x": 3,
                         "y": 0,
                         "width": 13,
-                        "height": 5,
+                        "height": 4,
                         "element": {
                           "kind": "ElementReference",
                           "name": "panel-105"
@@ -5107,7 +5107,7 @@
                         "x": 16,
                         "y": 0,
                         "width": 5,
-                        "height": 5,
+                        "height": 4,
                         "element": {
                           "kind": "ElementReference",
                           "name": "panel-106"
@@ -5120,7 +5120,7 @@
                         "x": 21,
                         "y": 0,
                         "width": 3,
-                        "height": 5,
+                        "height": 4,
                         "element": {
                           "kind": "ElementReference",
                           "name": "panel-1"
@@ -5240,7 +5240,7 @@
                       "spec": {
                         "x": 0,
                         "y": 0,
-                        "width": 18,
+                        "width": 16,
                         "height": 9,
                         "element": {
                           "kind": "ElementReference",
@@ -5251,9 +5251,9 @@
                     {
                       "kind": "GridLayoutItem",
                       "spec": {
-                        "x": 18,
+                        "x": 16,
                         "y": 0,
-                        "width": 6,
+                        "width": 8,
                         "height": 5,
                         "element": {
                           "kind": "ElementReference",
@@ -5264,9 +5264,9 @@
                     {
                       "kind": "GridLayoutItem",
                       "spec": {
-                        "x": 18,
+                        "x": 16,
                         "y": 5,
-                        "width": 6,
+                        "width": 8,
                         "height": 4,
                         "element": {
                           "kind": "ElementReference",

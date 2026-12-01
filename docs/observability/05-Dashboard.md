@@ -125,10 +125,10 @@ Ended requests are those with outcome completed, failed, refused, rejected, expi
 
 | Latency column               | Shows                                                                                                                       |
 | ---------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| TTFT SLO used, TPOT SLO used | Share of the SLO that the 95th-percentile time to first token and time per output token use. 100% is the SLO the router ran with |
+| TTFT %SLO, TPOT %SLO | Share of the SLO that the 95th-percentile time to first token and time per output token use. 100% is the SLO the router ran with |
 | TTFT p95, TPOT p95           | The same percentiles as times                                                                                               |
 
-A **TPOT SLO used** of 99% means p95 TPOT sits just inside the SLO. The cell turns yellow from 80%, close to a breach, and red from 100%, where 5% or more of the requests missed the SLO.
+A **TPOT %SLO** of 99% means p95 TPOT sits just inside the SLO. The cell turns yellow from 80%, close to a breach, and red from 100%, where 5% or more of the requests missed the SLO.
 
 The router's time to first token runs from request arrival to the end of prefill, as in [Latency and token throughput](#latency-and-token-throughput). A client's first token also waits for the KV handoff and the first decode step, so a client measures a longer time.
 
@@ -138,7 +138,7 @@ Status colours:
 | ------------------------------- | ----------- | ----------- | -------------------- |
 | Within SLO                      | 95% or more | 90% to 95%  | below 90%            |
 | Dropped                         | below 1%    | 1% to 5%    | 5% or more           |
-| TTFT SLO used and TPOT SLO used | below 80%   | 80% to 100% | 100% or more         |
+| TTFT %SLO and TPOT %SLO | below 80%   | 80% to 100% | 100% or more         |
 | Admission                       | Ready       |             | Not ready or Offline |
 | Alerts                          | 0           |             | 1 or more            |
 
