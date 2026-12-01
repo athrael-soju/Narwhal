@@ -4,6 +4,8 @@ description: Validate every Narwhal release with drills on an idle fleet.
 
 # Release drills
 
+The drills use engines and routers that your own supervisor starts. On a fleet that `narwhal deploy` runs, replace each supervisor step with `narwhal deploy run --run <run>`, as [Engine restart and process replacement](03-Restart-Engines.md#on-a-fleet-that-narwhal-deploy-runs) describes. Drain and readmit with [`narwhal fleet`](../cli/Fleet.md).
+
 ## Validating every release
 
 Run the release drills on an idle fleet with external admission closed:

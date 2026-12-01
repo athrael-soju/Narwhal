@@ -4,6 +4,8 @@ description: Fail over to the standby Narwhal router and roll back a router rele
 
 # Router failover and rollback
 
+The steps are for routers you start yourself. The note under them gives the `narwhal deploy` counterpart. On Kubernetes, the Lease picks the holder and the kubelet restarts a failed router, as [Node loss](../deploy/Kubernetes.md#node-loss) describes.
+
 ## Router failover
 
 ### Primary router failed

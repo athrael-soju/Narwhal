@@ -4,6 +4,8 @@ description: Interpret Narwhal router health, readiness and placement state duri
 
 # Router state and placement monitoring
 
+This page covers every fleet. On a fleet that `narwhal deploy` runs, `narwhal fleet status` prints each router's readiness, the lease holder and each engine's state, on SSH hosts and on Kubernetes. [`narwhal fleet`](../cli/Fleet.md) describes it.
+
 ## Interpreting router state
 
 ### `/health`
