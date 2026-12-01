@@ -1380,12 +1380,14 @@ def _host_checks(
         usable = True
         # The ports outgoing connections take on each host, which no UCX listener can count on.
         local: dict[str, frozenset[int]] = {}
+        offsets: dict[str, tuple[float, float] | None] = {}
         for host in hosts:
             asks = listen_ports.asked(env, host, ports[host.id], pulled[host.id], run_id, monitored)
             checked = listen_ports.inspect_host(
                 ssh, host, ports[host.id], own.get(host.id, {}), asks
             )
             local[host.id] = checked.local
+            offsets[host.id] = checked.offset
             problems.setdefault(host.id, []).extend(
                 fleet_spec.terms(problem) for problem in checked.problems
             )
@@ -1405,6 +1407,9 @@ def _host_checks(
                 problems.setdefault(name, []).append(problem)
             if inspected.fleet:
                 refused.append(fleet_spec.terms(inspected.fleet))
+        if stage_run.paired(env):
+            for name, problem in listen_ports.clock_problems(hosts, offsets).items():
+                problems.setdefault(name, []).append(problem)
         derived = inspected.derived if inspected is not None else None
         values = topology.overlay(env, derived.values) if derived is not None else env
         tcp = _tcp_engines(values, hosts)

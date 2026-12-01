@@ -1322,6 +1322,24 @@ class DeployTests(unittest.TestCase):
         self.fleet.host_files["node-2"]["reserved"] = b"20000-20099\n"
         self.assertEqual(self.deploy("plan")[0], 0)
 
+    def test_plan_names_a_router_host_whose_clock_the_witness_would_refuse(self):
+        # The witness runs on node-1, the load balancer's host, and the standby on node-2.
+        now = time.time()
+        later = f"{now + 120:.9f}\n".encode()
+        self.fleet.host_files["node-1"] = {"clock": f"{now:.9f}\n".encode()}
+        self.fleet.host_files["node-2"] = {"clock": later}
+        code, result = self.deploy("plan")
+        self.assertEqual((code, result["status"]), (1, "failed_gate"), result)
+        [error] = result["errors"]
+        self.assertRegex(
+            error["message"],
+            r"^node-2: this host's clock runs at least 1[0-2][0-9]\.[0-9]s ahead of the clock of "
+            r"node-1, where the witness runs, which refuses a request signed more than 30s from "
+            r"its own clock; synchronise the hosts' clocks, as with NTP$",
+        )
+        self.fleet.host_files["node-1"] = {"clock": later}
+        self.assertEqual(self.deploy("plan")[0], 0)
+
     def test_plan_names_an_address_a_host_does_not_hold(self):
         # A router at an address of another host fails in `plan`, before router-start, profiling and
         # calibration.

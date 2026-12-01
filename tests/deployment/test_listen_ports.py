@@ -454,6 +454,53 @@ class UcxRangeTests(unittest.TestCase):
         )
 
 
+class ClockTests(unittest.TestCase):
+    """A router host's clock lies within the witness's signature window of the witness host's."""
+
+    HOSTS = (ROUTER_HOST, STANDBY_HOST, BALANCER_HOST)
+
+    def test_the_offset_is_bounded_by_the_round_trip(self):
+        self.assertEqual(listen_ports.clock_offset("1000.500000000\n", 990.0, 991.0), (9.5, 10.5))
+        # A `date` without %N gives whole seconds.
+        self.assertEqual(listen_ports.clock_offset("1000.N\n", 990.0, 991.0), (9.0, 11.0))
+        self.assertIsNone(listen_ports.clock_offset("", 990.0, 991.0))
+
+    def test_a_router_host_past_the_window_is_named(self):
+        offsets = {"node-1": (40.0, 41.0), "node-2": (-0.5, 0.5), "node-3": (0.0, 0.5)}
+        self.assertEqual(
+            listen_ports.clock_problems(self.HOSTS, offsets),
+            {
+                "node-1": "this host's clock runs at least 39.5s ahead of the clock of node-3, "
+                "where the witness runs, which refuses a request signed more than 30s from its "
+                "own clock; synchronise the hosts' clocks, as with NTP"
+            },
+        )
+        behind = {**offsets, "node-1": (0.0, 0.5), "node-2": (-35.0, -34.0)}
+        [problem] = listen_ports.clock_problems(self.HOSTS, behind).values()
+        self.assertIn("runs at least 34.0s behind the clock of node-3", problem)
+
+    def test_a_difference_the_round_trip_may_explain_or_no_time_passes(self):
+        # The bounds allow a difference of 30 s.
+        offsets = {"node-1": (25.0, 31.0), "node-2": (0.0, 0.1), "node-3": (0.0, 1.0)}
+        self.assertEqual(listen_ports.clock_problems(self.HOSTS, offsets), {})
+        self.assertEqual(
+            listen_ports.clock_problems(self.HOSTS, {"node-1": (99.0, 99.0), "node-3": None}), {}
+        )
+
+    def test_the_host_s_clock_comes_with_the_one_round_trip(self):
+        times = iter([1000.0, 1002.0])
+        files = {**answer(), "clock": b"1100.250000000\n"}
+        checked = listen_ports.inspect_host(
+            FakeSSH(files),
+            ROUTER_HOST,
+            [],
+            {},
+            clock=lambda: next(times),  # type: ignore[arg-type]
+        )
+        self.assertEqual(checked.offset, (98.25, 100.25))
+        self.assertIn("date +%s.%N", listen_ports.script(listen_ports.Asked()))
+
+
 class CheckHostTests(unittest.TestCase):
     def check(self, files: dict[str, bytes], own: dict[str, set[str]] | None = None) -> list[str]:
         ports = listen_ports.wanted(ENV, [ROUTER_HOST])["node-1"]

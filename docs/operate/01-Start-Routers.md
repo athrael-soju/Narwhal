@@ -142,7 +142,7 @@ narwhal-serve \
 
 Start the standby on the second host with the same `--lease-url`, `--router-id router-b` and `--standby-of http://router-a:8000`.
 
-The witness decides every claim, so no lease decision compares one host's clock with another's. The hosts' wall clocks must agree only within the 30 seconds a [signed request](../cli/Witness.md#signed-requests) may be off. A router past that cannot reach the witness and fences.
+The witness decides every claim, so no lease decision compares one host's clock with another's. The hosts' wall clocks must agree only within the 30 seconds a [signed request](../cli/Witness.md#signed-requests) may be off. A router past that cannot reach the witness and fences. On SSH hosts, `narwhal deploy plan` reads the clocks of both router hosts and the witness host, and refuses a router host whose clock lies further than that from the witness host's.
 
 - The holder controls the fleet until `--lease-ttl` less `--lease-safety-margin` after it sent its last renewal that the witness granted: 4 seconds with the defaults. When the witness does not answer, the holder keeps serving until that deadline and then fences itself.
 - The witness counts the TTL from when it granted that renewal, which is later. It grants the lease to another router only after the TTL expires on its own clock. The holder therefore stops at least `--lease-safety-margin` seconds before the standby can take over. This holds while the clocks' rates differ by less than `--lease-safety-margin` over twice `--lease-ttl`, 10 % with the defaults.

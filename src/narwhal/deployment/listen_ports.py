@@ -20,7 +20,8 @@ import json
 import re
 import shlex
 import subprocess
-from collections.abc import Mapping, Sequence
+import time
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -39,6 +40,7 @@ from ..observability.stack.start.services import (
     Listener as StackListener,
 )
 from ..observability.stack.start.stack import RENDERER_PORT, WORKING_DIR_LABEL
+from ..runtime.witness import SIGNATURE_WINDOW_S
 from . import images, remote, run_record, supervision
 from .discovery import value
 from .fabric import TEST_PORT
@@ -68,9 +70,9 @@ _OWNER = re.compile(r'"label": "([0-9a-f]{32})"')
 # One round trip: the Docker daemon's security options, the TCP listeners from `ss`, or from
 # /proc where the host has no `ss`, the control group of each process `ss` names, which holds
 # its container's ID, the running containers, the addresses the host holds, from `ip` or
-# `hostname -I`, and the local port range outgoing connections take their source ports from,
-# with the ports reserved from it. Each comes back as a file. `script` adds what a host is asked
-# besides, before the files are printed.
+# `hostname -I`, the local port range outgoing connections take their source ports from, with
+# the ports reserved from it, and the host's wall clock. Each comes back as a file. `script`
+# adds what a host is asked besides, before the files are printed.
 _READ = r"""set -u
 d=$(mktemp -d) || exit 4
 trap 'rm -rf "$d"' EXIT
@@ -96,6 +98,7 @@ else
 fi
 cat /proc/sys/net/ipv4/ip_local_port_range > "$d/ephemeral" 2> /dev/null
 cat /proc/sys/net/ipv4/ip_local_reserved_ports > "$d/reserved" 2> /dev/null
+date +%s.%N > "$d/clock" 2> /dev/null
 """
 _PRINT = r"""for f in "$d"/*; do
   printf 'narwhal-file %s %s\n' "${f##*/}" "$(base64 -w 0 < "$f")"
@@ -678,11 +681,63 @@ class Checked:
 
     No step in the host image can run there without the daemon. `local` holds the ports outgoing
     connections take their source ports from, which is empty where the host did not say.
+    `offset` bounds how far the host's wall clock runs ahead of this workstation's, in seconds,
+    and is None where the host gave no time.
     """
 
     problems: list[str]
     docker: bool
     local: frozenset[int] = frozenset()
+    offset: tuple[float, float] | None = None
+
+
+def clock_offset(text: str, sent: float, answered: float) -> tuple[float, float] | None:
+    """Return the bounds of a host's clock offset from its `date +%s.%N` output.
+
+    The host read its clock between `sent` and `answered` on this workstation's clock. A `date`
+    without `%N` gives whole seconds. The result is None for output that holds no time.
+    """
+    whole, _, fraction = text.strip().partition(".")
+    if not whole.isdecimal():
+        return None
+    if fraction.isdecimal():
+        low = high = float(f"{whole}.{fraction}")
+    else:
+        low, high = float(whole), float(whole) + 1
+    return low - answered, high - sent
+
+
+def clock_problems(
+    hosts: Sequence[Host], offsets: Mapping[str, tuple[float, float] | None]
+) -> dict[str, str]:
+    """Return, by router host, a clock too far from the witness host's for a signed request.
+
+    The witness refuses a request signed more than `SIGNATURE_WINDOW_S` from its own clock. Only
+    a difference that the bounds of both offsets show is a problem. A host that gave no time is
+    not judged.
+    """
+    owner = {role: host.id for host in hosts for role in host.roles}
+    witness = owner.get("witness", "")
+    them = offsets.get(witness)
+    found: dict[str, str] = {}
+    if them is None:
+        return found
+    for role in ("router", "standby-router"):
+        host = owner.get(role)
+        ours = offsets.get(host or "")
+        if host is None or host == witness or ours is None or host in found:
+            continue
+        ahead, behind = ours[0] - them[1], them[0] - ours[1]
+        if max(ahead, behind) <= SIGNATURE_WINDOW_S:
+            continue
+        way = "ahead of" if ahead > behind else "behind"
+        found[host] = (
+            f"this host's clock runs at least {max(ahead, behind):.1f}s {way} the clock of "
+            f"{witness}, where the witness runs, which refuses a request signed more than "
+            f"{SIGNATURE_WINDOW_S:g}s from its own clock; synchronise the hosts' clocks, as "
+            "with NTP"
+        )
+    return found
 
 
 def local_ports(span: str, reserved: str) -> frozenset[int]:
@@ -770,6 +825,7 @@ def inspect_host(
     ports: Sequence[Port],
     own: Mapping[str, set[str]],
     asks: Asked | None = None,
+    clock: Callable[[], float] = time.time,
 ) -> Checked:
     """Return what keeps `host` from running the fleet.
 
@@ -780,7 +836,9 @@ def inspect_host(
     one of them holds, or one that `started` finds, is free for the run.
     """
     asks = asks or Asked()
+    sent_at = clock()
     files = remote.files(ssh.run(host, "access", OPERATION, script(asks)))
+    received_at = clock()
 
     def text(name: str) -> str:
         return files.get(name, b"").decode(errors="replace")
@@ -851,7 +909,12 @@ def inspect_host(
                 "and the release does not pull it; pull or load it there, or set "
                 "NARWHAL_ENGINE_IMAGE to an image the host holds"
             )
-    return Checked(problems, docker, local_ports(text("ephemeral"), text("reserved")))
+    return Checked(
+        problems,
+        docker,
+        local_ports(text("ephemeral"), text("reserved")),
+        clock_offset(text("clock"), sent_at, received_at),
+    )
 
 
 def recorded_in(directory: Path) -> dict[str, dict[str, set[str]]]:
