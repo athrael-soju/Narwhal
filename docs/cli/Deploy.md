@@ -123,6 +123,7 @@ When the budget cannot fit, `plan` exits with code `1` and status `failed_gate`.
 | The checkpoint directory exists and holds a file, unless `spec.engines.model.fetch` stages it | `discover` |
 | The engine image is on the host, unless it is the release's tested image, which `images` pulls | `discover` |
 | The release pins the Prometheus, Grafana and renderer images this Narwhal's monitoring stack runs | `images` |
+| On the primary router's host, no monitoring stack that another run started runs as the fleet's Compose project, `narwhal-observability-<fleet name>`. Fleets that leave out `spec.ssh.monitoring.fleetName` all take the name `default`, so the monitoring stage of a second one would take over the first one's containers and volumes | `monitoring` |
 | The release's host image inspects the engine host's GPUs, interfaces and HCA ports, with the GPUs passed to the container, and `discover` accepts the layout | `discover` |
 | The engines' GPUs, as the inspection lists them, are of one product, and so are each engine's own | `discover` |
 | Each engine's `url` in `spec.ssh.engines` is `http://HOST:PORT` with no path, its `attestationUrl` is `http://HOST:PORT/v1/attestation`, and its `address` is an IP address without brackets or a port | `discover` |

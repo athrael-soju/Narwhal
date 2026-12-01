@@ -28,6 +28,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from ..observability.stack.artifacts import STATE
+from ..observability.stack.make_targets import DEFAULT_FLEET
 from ..observability.stack.start.services import (
     DEFAULT_GRAFANA_BIND_ADDRESS,
     DEFAULT_PROMETHEUS_LISTEN_ADDRESS,
@@ -39,7 +40,12 @@ from ..observability.stack.start.services import (
 from ..observability.stack.start.services import (
     Listener as StackListener,
 )
-from ..observability.stack.start.stack import RENDERER_PORT, WORKING_DIR_LABEL
+from ..observability.stack.start.stack import (
+    PROJECT_LABEL,
+    RENDERER_PORT,
+    WORKING_DIR_LABEL,
+    project_name,
+)
 from ..runtime.witness import SIGNATURE_WINDOW_S
 from . import images, remote, run_record, supervision
 from .discovery import value
@@ -253,7 +259,8 @@ class Asked:
     that serve it, and `images` the engine images the release does not pull, each with the
     engines that run it. `run` is the run's ID, empty before its first run, and `launches` the
     engines whose launch directories' ownership tokens the host gives. `stack` says whether the
-    run reached its `monitoring` stage.
+    run reached its `monitoring` stage, and `project` names the Compose project of the
+    monitoring stack on the primary router's host.
     """
 
     names: tuple[str, ...] = ()
@@ -262,6 +269,7 @@ class Asked:
     run: str = ""
     launches: tuple[str, ...] = ()
     stack: bool = False
+    project: str = ""
 
 
 def _is_address(text: str) -> bool:
@@ -308,6 +316,7 @@ def asked(
         if pulled is not None and _IMAGE.fullmatch(image) and image not in pulled:
             images.setdefault(image, []).append(role)
     engines = tuple(role for role in host.roles if role.startswith("engine-"))
+    fleet = env.get("NARWHAL_FLEET_NAME") or DEFAULT_FLEET
     return Asked(
         tuple(dict.fromkeys(names)),
         tuple((path, tuple(roles)) for path, roles in directories.items()),
@@ -315,6 +324,7 @@ def asked(
         run,
         engines if run else (),
         stack and bool(run),
+        project_name(fleet) if "router" in host.roles else "",
     )
 
 
@@ -392,11 +402,9 @@ def started(
     if not run:
         return found
     prefix = f"narwhal-{run}-"
-    state = f"/{images.remote_dir(run)}/{STATE.as_posix()}"
+    state = _state(run)
     for container in containers:
-        labels = dict(
-            part.partition("=")[::2] for part in str(container.get("Labels") or "").split(",")
-        )
+        labels = _labels(container)
         cid = str(container.get("ID", ""))
         if labels.get(supervision.RUN_LABEL) == run:
             for listed in str(container.get("Names") or "").split(","):
@@ -410,6 +418,37 @@ def started(
         if stack and labels.get(WORKING_DIR_LABEL, "").rstrip("/").endswith(state):
             found.setdefault("monitoring", set()).add(cid)
     return found
+
+
+def _labels(container: Mapping[str, Any]) -> dict[str, str]:
+    """Return a container's labels, as `docker ps` lists them."""
+    return dict(part.partition("=")[::2] for part in str(container.get("Labels") or "").split(","))
+
+
+def _state(run: str) -> str:
+    """Return the end of the path of the run's monitoring state directory on a host."""
+    return f"/{images.remote_dir(run)}/{STATE.as_posix()}"
+
+
+def shared_project(containers: Sequence[Mapping[str, Any]], project: str, run: str) -> list[str]:
+    """Return a problem when another monitoring stack runs as the Compose project `project`.
+
+    The monitoring stage starts the stack under that project, so Compose would take over the other
+    stack's containers and volumes. A stack that Compose started from the run's own state
+    directory is the run's. Fleets that leave out `spec.ssh.monitoring.fleetName` share one name.
+    """
+    for container in containers:
+        labels = _labels(container)
+        where = labels.get(WORKING_DIR_LABEL, "").rstrip("/")
+        if labels.get(PROJECT_LABEL) != project or (run and where.endswith(_state(run))):
+            continue
+        return [
+            f"the Compose project {project} runs a monitoring stack from {where or 'elsewhere'}, "
+            "which is not this run's, and the monitoring stage would take over its containers "
+            "and volumes; give spec.ssh.monitoring.fleetName a name that no other fleet on this "
+            f"host uses, or remove that stack with docker compose -p {project} rm --stop --force"
+        ]
+    return []
 
 
 def parse_ss(text: str) -> list[Listener]:
@@ -861,6 +900,8 @@ def inspect_host(
     unrecorded = started(containers, asks.run, tokens, asks.stack)
     own = {name: own.get(name, set()) | unrecorded.get(name, set()) for name in {*own, *unrecorded}}
     problems += clashes(ports)
+    if asks.project:
+        problems += shared_project(containers, asks.project, asks.run)
     for port in ports:
         held = [
             listener
