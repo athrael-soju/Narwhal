@@ -1,5 +1,3 @@
-"""`narwhal deploy run --trial` against stubbed hosts, engines, load client and Prometheus."""
-
 import contextlib
 import hashlib
 import io
@@ -78,10 +76,7 @@ class CapacityTrialTests(unittest.TestCase):
             {row["series"] for row in trial["series"]},
             {"engine", "request", "token", "role", "pool-load"},
         )
-        # The stage closes its Prometheus client once the checks are done.
         self.assertEqual((self.fleet.prometheus_open, self.fleet.prometheus_closed), (1, 1))
-        # The workload is prepared once, then each rate runs in order with the trial's limits,
-        # through the load balancer's forward.
         self.assertEqual([argv[3] for argv in self.fleet.load_argv], ["prepare", "run", "run"])
         prepare = dict(
             zip(self.fleet.load_argv[0][4::2], self.fleet.load_argv[0][5::2], strict=True)
@@ -101,13 +96,9 @@ class CapacityTrialTests(unittest.TestCase):
             self.assertEqual(
                 self.fleet._forwarded(run["--unix-socket"]), ("node-1", "10.0.0.1:8080")
             )
-            # The drain reads go to the controlling router, which the load balancer does not
-            # forward them to.
             self.assertEqual(
                 self.fleet._forwarded(run["--state-socket"]), ("node-1", "10.0.0.1:8000")
             )
-        # Each router and Prometheus on the primary's host are forwarded, and every forward is
-        # closed before the KV ring.
         reached = {
             (host, name, f"{address}:{port}")
             for host, sockets in self.fleet.forwards
@@ -122,13 +113,11 @@ class CapacityTrialTests(unittest.TestCase):
                 ("node-1", "prometheus", "127.0.0.1:9090"),
             },
         )
-        # Each rate records the router that held control before and after it.
         for rate in trial["rates"]:
             control = {"router": "node-1", "epoch": 1, "holder": "node-1-1"}
             self.assertEqual(rate["control"], {"before": control, "after": control})
         self.assertEqual(self.fleet.open_forwards, 0)
         self.assertEqual(self.fleet.calls["ring"], 1)
-        # Every series query is scoped to the fleet.
         self.assertTrue(all('fleet="fleet-a"' in query for query in self.fleet.queries))
         attempt = self.attempt()
         for name in (
@@ -151,7 +140,6 @@ class CapacityTrialTests(unittest.TestCase):
         reconciled = json.loads((attempt / "rate-0.5/reconcile.json").read_text())
         self.assertEqual(reconciled["diagnostics"], [])
         self.assertEqual(reconciled["journal"]["terminal"], 5)
-        # The status the routers export covers the trial.
         status = json.loads((self.run / "deployment-status.json").read_text())
         self.assertIn("trial", {stage["stage"] for stage in status["stages"]})
 
@@ -165,7 +153,6 @@ class CapacityTrialTests(unittest.TestCase):
         code, result = self.deploy("run", "--trial", str(self.trial))
         self.assertEqual((code, result["data"]["ran"]), (0, ["trial"]), result)
         self.assertEqual(self.client_runs()[-1]["--rate"], "2")
-        # A run without --trial stops at the monitoring stack and leaves the trial alone.
         code, result = self.deploy("run")
         self.assertEqual((code, result["data"]["ran"]), (0, []))
         self.assertNotIn("trial", result["data"])
@@ -192,7 +179,6 @@ class CapacityTrialTests(unittest.TestCase):
 
     def test_plan_and_run_refuse_a_trial_unless_the_inputs_turn_prefix_caching_off(self):
         for value in (None, "true"):
-            # Unset for every engine, or turned on again for engine 2 alone.
             env = {k: v for k, v in self.env.items() if k != "NARWHAL_PREFIX_CACHING"}
             if value:
                 env.update(NARWHAL_PREFIX_CACHING="false", NARWHAL_NODE_2_PREFIX_CACHING=value)
@@ -252,7 +238,6 @@ class CapacityTrialTests(unittest.TestCase):
         self.assertEqual(self.fleet.calls["ring"], 0)
         [rate] = result["data"]["trial"]["rates"]
         self.assertEqual((rate["passed"], rate["reconciled"]), (False, True))
-        # The forwards close when the stage fails.
         self.assertEqual(self.fleet.open_forwards, 0)
 
     def test_a_blocked_load_client_fails_the_stage_without_a_verdict(self):
@@ -286,8 +271,7 @@ class CapacityTrialTests(unittest.TestCase):
         )
 
     def test_the_series_window_starts_once_a_restarted_prometheus_scraped_every_target(self):
-        # `monitoring` started Prometheus again just before the trial. The window must not reach
-        # back before its first scrapes, or every series misses scrapes it never made.
+        # The window must not reach back before Prometheus's first scrapes.
         self.fleet.prometheus_start = time.time() - deploy.capacity.FIRST_SCRAPES_S - 2
         code, result = self.deploy("run", "--trial", str(self.trial))
         self.assertEqual(code, 0, result)
@@ -301,7 +285,6 @@ class CapacityTrialTests(unittest.TestCase):
             waits.append(seconds)
 
         def prometheus_started(socket):
-            # Prometheus started half a second before the stage first asks.
             started.append(started[0] if started else time.time() - 0.5)
             return started[-1]
 
@@ -365,7 +348,6 @@ class CapacityTrialTests(unittest.TestCase):
         checked = deploy.inputs
 
         def inputs_then_edit(*args, **kwargs):
-            # The file changes on disk after the run took its inputs, before the stage reads it.
             found = checked(*args, **kwargs)
             self.trial.write_bytes(changed)
             return found

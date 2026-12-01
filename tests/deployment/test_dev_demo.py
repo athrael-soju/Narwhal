@@ -70,7 +70,6 @@ class DemoTests(DirectInstance):
         self.assertEqual(result["failed"], prompts["failed"])
         self.assertEqual(result["split"], {"prefill": 1, "decode": 3})
         self.assertEqual(result["role_switches"], 7)
-        # Long replies cycle the short prompts. Long prompts ask for two tokens.
         first, last = self.bodies[0], self.bodies[-1]
         self.assertEqual(first["max_tokens"], demo.REPLY_TOKENS)
         self.assertEqual(first["model"], "served")
@@ -138,7 +137,6 @@ class DemoTests(DirectInstance):
         init.assert_not_called()
         started.assert_not_called()
         self.assertEqual(code, 0)
-        # A fleet file that changed since the instance was prepared starts the fleet again.
         code, _, started, _, _ = self.demo_command(prepared=False)
         started.assert_called_once()
         self.assertEqual(code, 0)
