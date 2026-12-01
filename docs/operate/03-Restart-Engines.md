@@ -4,6 +4,8 @@ description: Restart Narwhal engines one at a time or in waves and detect proces
 
 # Engine restart and process replacement
 
+The steps below are for engines that you start and stop by hand. [On a fleet that `narwhal deploy` runs](#on-a-fleet-that-narwhal-deploy-runs) gives the SSH hosts steps. On either target, `narwhal fleet drain` and `narwhal fleet readmit` drain and readmit an engine at the lease holder, as [`narwhal fleet`](../cli/Fleet.md) describes.
+
 Prerequisites:
 
 - a management host with `curl`, Python 3, and access to the router's private control endpoints

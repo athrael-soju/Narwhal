@@ -8,6 +8,8 @@ description: Collect a private bundle of Narwhal router state and local artifact
 
 The collector sends the header `X-Narwhal-Diagnostic: true`, which only `/narwhal/state` and `/narwhal/lifecycle` honour. A standby or fenced router then returns its own documents from those two routes. They hold the failover block and lease state. The router does not return the HTTP 503 [fleet-state refusal](http-api/04-Inspection.md#fleet-state-reads-on-a-router-without-the-lease).
 
+Give `--router` a router's own address, not the load balancer's. The load balancer answers `/narwhal/state`, `/narwhal/lifecycle` and `/metrics` with HTTP 404. Collect from each router of a pair: a standby returns its own documents. On SSH hosts, reach a router at its own address with `narwhal deploy tunnel --remote-address <router address> --forward <local port>:<router port>`, as [Tunnelling router, Prometheus, and Grafana](deploy/07-Serve-and-Measure.md#tunnelling-router-prometheus-and-grafana-to-the-workstation) shows. On Kubernetes, the Lease `narwhal-router` names the holder in its `holderIdentity`, which starts with the pod name, `router-0` or `router-1`. A `kubectl port-forward` to a router pod fails, because routers listen on the pod address. Run the command in that pod with `kubectl exec <pod> -c router`, at `http://$NARWHAL_POD_IP:8000`.
+
 1. Create the parent directory.
 2. Run the collector with a fresh `--out` path per router.
 

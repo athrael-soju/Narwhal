@@ -4,6 +4,8 @@ description: Define the production boundary and start a Narwhal primary and stan
 
 # Production boundary and router pair
 
+The production boundary covers SSH hosts and Kubernetes. The router-pair procedures start routers by hand. `narwhal deploy run` starts them on SSH hosts and the fleet controller starts them on Kubernetes.
+
 ## Production boundary
 
 On SSH hosts, `narwhal deploy` starts and supervises the fleet's processes, and the site keeps the hosts and everything around the fleet:

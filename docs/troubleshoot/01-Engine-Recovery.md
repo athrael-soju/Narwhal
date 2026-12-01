@@ -4,6 +4,8 @@ description: Recover failed engines and whole engine waves in a Narwhal fleet.
 
 # Engine and whole-wave recovery
 
+The steps are for a fleet you supervise yourself. On a fleet that `narwhal deploy` runs, follow the `narwhal deploy run --run <run>` paragraph under [One engine failed unexpectedly](#one-engine-failed-unexpectedly). On Kubernetes, the kubelet restarts a failed container, as [Engine restarts](../deploy/Kubernetes.md#engine-restarts) describes.
+
 Prerequisites:
 
 - the management host from [Engine restart and process replacement](../operate/03-Restart-Engines.md) for lifecycle requests

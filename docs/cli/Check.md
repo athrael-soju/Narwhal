@@ -46,7 +46,7 @@ Options for first-token calibration. `--calibrate-first-token` requires `--input
 | `--samples N` | 100 | Fresh handoffs per pair and input length. | At least 100 for valid evidence |
 | `--calibration-base PATH` | none | Previous calibration artifact. Calibration reuses its complete groups and measures the rest. | An artifact with the same model, contract, `--input-tokens` and `--samples` |
 | `--pairs-with IID` | none | Measure only the groups that include this engine. The artifact lists the other groups it lacks in `unmeasured_groups`. | An engine in the fleet file |
-| `--router-url URL` | none | The active router. Before its first probe, the run stops unless this router reports each measured engine as drained or outside its fleet. | `http://` or `https://` URL |
+| `--router-url URL` | none | The active router, at the lease holder's own address. Before its first probe, the run stops unless this router reports each measured engine as drained or outside its fleet. | `http://` or `https://` URL |
 
 ## Preflight
 
@@ -154,7 +154,9 @@ With `--calibration-base`, calibration reuses a base group that completed every 
 
 With `--pairs-with`, calibration measures only the groups that include the named engine and that it would otherwise measure. It leaves the rest out of `groups` and `attempts`, lists them in `unmeasured_groups`, and writes an `incomplete` artifact. Pass that artifact as `--calibration-base` to the next run. A run that measures every remaining group writes a `complete` artifact.
 
-With `--router-url`, calibration reads the router's `/narwhal/engines` and `/narwhal/lifecycle` before its first probe. It stops with exit code 1 unless each engine it would measure is outside the router's fleet, or drained and `ready_to_stop`. The [router drain check](Profile.md#router-drain-check) of `narwhal-profile` applies the same condition. A run under client traffic uses this check, so that the probes and any role switches meet no client request.
+With `--router-url`, calibration reads the router's `/narwhal/engines` and `/narwhal/lifecycle` before its first probe. It stops with exit code 1 unless each engine it would measure is outside the router's fleet, or drained and `ready_to_stop`. The [router drain check](Profile.md#router-drain-check) of `narwhal-profile` applies the same condition.
+
+Give `--router-url` the lease holder's own address, not the load balancer's. A standby answers `/narwhal/engines` with HTTP 503, the load balancer answers it with HTTP 404, and the check exits with code 1. On SSH hosts, reach a router at its own address with `narwhal deploy tunnel --remote-address <router address> --forward <local port>:<router port>`, as [Tunnelling router, Prometheus, and Grafana](../deploy/07-Serve-and-Measure.md#tunnelling-router-prometheus-and-grafana-to-the-workstation) shows. On Kubernetes, the Lease `narwhal-router` names the holder in its `holderIdentity`, which starts with the pod name, `router-0` or `router-1`. A `kubectl port-forward` to a router pod fails, because routers listen on the pod address. Run the command in that pod with `kubectl exec <pod> -c router`, at `http://$NARWHAL_POD_IP:8000`. A run under client traffic uses this check, so that the probes and any role switches meet no client request.
 
 ### Calibration artifact
 

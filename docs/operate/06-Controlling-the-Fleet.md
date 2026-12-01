@@ -4,7 +4,7 @@ description: Drain, readmit and reset engines of a deployed fleet with narwhal f
 
 # Controlling the fleet
 
-`narwhal fleet` changes a running fleet at the router that holds the lease. It drains and readmits engines, reports how the fleet differs from the fleet file its routers loaded, and returns the fleet to that file. Each action is one command with a command result and a line in the run's action log:
+`narwhal fleet` changes a fleet that `narwhal deploy` runs at the router that holds the lease. For routers you start yourself, give `--router`. It drains and readmits engines, reports how the fleet differs from the fleet file its routers loaded, and returns the fleet to that file. Each action is one command with a command result and a line in the run's action log:
 
 ```bash
 narwhal fleet status
