@@ -9,8 +9,7 @@ from dataclasses import dataclass
 
 GRAFANA_PORT = 3000
 COMMAND_TIMEOUT_S = 10.0
-# Each image is pinned by tag and registry digest, as compose.yml names it. A test keeps the two
-# files and the versions in step.
+# Pinned by tag and registry digest as in compose.yml. A test keeps the two in step.
 PROMETHEUS_IMAGE = (
     "prom/prometheus:v3.16.0"
     "@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06"
@@ -32,20 +31,16 @@ class StartupError(RuntimeError):
 
 @dataclass(frozen=True)
 class Listener:
-    """Configured host listener for one Compose service."""
-
     host: str
     port: int
 
     @property
     def display(self) -> str:
-        """Return an unambiguous address and port."""
         host = f"[{self.host}]" if ":" in self.host and not self.host.startswith("[") else self.host
         return f"{host}:{self.port}"
 
     @property
     def authority(self) -> str:
-        """Return an HTTP authority reachable from the host."""
         host = self.host
         if host in {"", "0.0.0.0"}:
             host = "127.0.0.1"
@@ -57,14 +52,11 @@ class Listener:
 
     @property
     def url(self) -> str:
-        """Return an HTTP URL reachable from the host."""
         return f"http://{self.authority}"
 
 
 @dataclass(frozen=True)
 class Service:
-    """Expected Compose identity and HTTP contract for one service."""
-
     name: str
     label: str
     listener: Listener
@@ -74,8 +66,6 @@ class Service:
 
 @dataclass(frozen=True)
 class Container:
-    """Compose container identity used during readiness polling."""
-
     cid: str
     image: str
     status: str
@@ -83,7 +73,6 @@ class Container:
     listener: str
 
 
-# A host name: labels of letters, digits and hyphens, joined by dots.
 _HOST_NAME = re.compile(
     r"[A-Za-z0-9]([-A-Za-z0-9]*[A-Za-z0-9])?(\.[A-Za-z0-9]([-A-Za-z0-9]*[A-Za-z0-9])?)*"
 )
@@ -99,10 +88,7 @@ def bindable(host: str) -> bool:
 
 
 def loopback(host: str) -> bool:
-    """Return whether `host` is `localhost` or a loopback IP address.
-
-    Any other host name counts as reachable from the network.
-    """
+    """Return whether `host` is `localhost` or a loopback IP address."""
     if host == "localhost":
         return True
     try:
@@ -136,22 +122,16 @@ def parse_prometheus_listener(value: str) -> Listener:
     return Listener(host, port)
 
 
-# The listeners the stack takes when the fleet sets none.
 DEFAULT_PROMETHEUS_LISTEN_ADDRESS = "127.0.0.1:9090"
 DEFAULT_GRAFANA_BIND_ADDRESS = "127.0.0.1"
 
 
 def grafana_bind_host(value: str) -> str:
-    """Return the host Grafana listens on, from an address with no port.
-
-    The address is a name, an IPv4 address, or an IPv6 address, bare or in brackets. Grafana always
-    listens on `GRAFANA_PORT`, so the function refuses an address that carries a port.
-    """
+    """Return the host Grafana listens on, from an address with no port."""
     raw = value.strip()
     if not raw:
         raise StartupError("NARWHAL_GRAFANA_BIND_ADDRESS requires an address")
-    # One colon marks `host:port`. A bracketed address followed by `:` also carries a port. A bare
-    # IPv6 address has two or more colons.
+    # `host:port` has one colon, or `:` after a bracketed address. Bare IPv6 has two or more.
     bracketed = raw.startswith("[") and raw.endswith("]")
     if not bracketed and (raw.startswith("[") or raw.count(":") == 1):
         raise StartupError(

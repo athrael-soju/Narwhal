@@ -31,12 +31,8 @@ BASE = Path(__file__).resolve().parents[1]
 COMPOSE_FILE = BASE / "compose.yml"
 RENDERER_PORT = 8081
 RENDERER_TOKEN = MOUNTS.parent / "renderer-token"
-# Grafana's admin password is private to the operator, like the renderer token. The mount hands a
-# copy to the Grafana container, whose user cannot read the private file. The mounts directory
-# itself is private to the operator.
 ADMIN_PASSWORD = "grafana-admin-password"
 ADMIN_PASSWORD_MOUNT = Path("mounts") / "grafana-secrets"
-# Prometheus reads these staged files only at start.
 PROMETHEUS_CONFIG = (
     MOUNTS / "prometheus" / "prometheus.yml",
     MOUNTS / "prometheus" / "prometheus-alerts.yml",
@@ -46,21 +42,12 @@ PROJECT_PREFIX = "narwhal-observability-"
 PROJECT_LABEL = "com.docker.compose.project"
 WORKING_DIR_LABEL = "com.docker.compose.project.working_dir"
 LISTED_LABELS = (PROJECT_LABEL, WORKING_DIR_LABEL)
-# Release 0.13.0 ran the stack as this project from `<checkout>/tools/observability`, on the same
-# host ports.
 LEGACY_PROJECT = "observability"
 LEGACY_DIRECTORY = Path("tools") / "observability"
 
 
 def project_name(fleet: str) -> str:
-    """Return the Compose project of a fleet's monitoring stack.
-
-    Stacks of different fleets on one host keep their own containers and volumes.
-
-    Compose accepts lowercase letters, digits, `_` and `-`. For a fleet name with another character,
-    such as `.`, the function replaces that character and appends a digest of the name, so two such
-    names stay apart.
-    """
+    """Return the Compose project of a fleet's monitoring stack."""
     name = re.sub(r"[^a-z0-9_-]", "-", fleet.lower())
     if name != fleet:
         name += "-" + hashlib.sha256(fleet.encode()).hexdigest()[:8]
@@ -68,8 +55,6 @@ def project_name(fleet: str) -> str:
 
 
 class Stack(Protocol):
-    """Compose operations consumed by the startup checks."""
-
     def retire_others(self) -> None:
         """Remove the containers another project started from this stack's state directory."""
 
@@ -124,7 +109,6 @@ class ComposeStack:
         prometheus, grafana = configured_services(self._compose_env)
         self._compose_env["NARWHAL_PROMETHEUS_URL"] = prometheus.listener.url
         self._compose_env["NARWHAL_GRAFANA_URL"] = grafana.listener.url
-        # Anyone who reaches a listener beyond loopback signs in to read the dashboards.
         self._compose_env["NARWHAL_GRAFANA_ANONYMOUS"] = (
             "true" if loopback(grafana.listener.host) else "false"
         )
@@ -160,11 +144,7 @@ class ComposeStack:
         )
 
     def retire_others(self) -> None:
-        """Remove the containers of other projects that run this stack.
-
-        These are the same stack under another fleet name from this state directory, and the
-        `observability` project of release 0.13.0 from any checkout. Their volumes stay.
-        """
+        """Remove the containers of other projects that run this stack. Their volumes stay."""
         directory = str(STATE.resolve())
         listed = self._runner(
             [
@@ -220,9 +200,7 @@ class ComposeStack:
     def protect_grafana(self) -> None:
         """Reset Grafana's admin password to the private one.
 
-        Grafana reads `GF_SECURITY_ADMIN_PASSWORD__FILE` only when it creates its database. A
-        database from an earlier start keeps its password, such as the default `admin`. The
-        password goes to the reset on standard input, never on a command line.
+        Grafana reads `GF_SECURITY_ADMIN_PASSWORD__FILE` only when it creates its database.
         """
         self._runner(
             [
@@ -245,7 +223,6 @@ class ComposeStack:
         )
 
     def grafana_headers(self) -> dict[str, str]:
-        """Return the headers that sign a request in to Grafana as `admin`."""
         login = f"admin:{admin_password(self._password_path)}".encode()
         return {"Authorization": "Basic " + base64.b64encode(login).decode()}
 
@@ -312,11 +289,7 @@ def admin_password(path: Path) -> str:
 
 
 def stage_admin_password(path: Path, mount: Path) -> None:
-    """Copy the admin password into the directory the Grafana container mounts.
-
-    Grafana runs as its own user, which cannot read the operator's private file, so the copy is
-    readable. The mounts directory above it is private to the operator.
-    """
+    """Copy the admin password into the directory the Grafana container mounts."""
     password = admin_password(path)
     mount.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     if mount.is_symlink():

@@ -1,10 +1,4 @@
-"""Restart counts of supervised processes, as the supervisor reports them.
-
-On SSH hosts, `narwhal deploy run` starts each sidecar and router as a container that the
-restart policy of Docker restarts. It names the container in `NARWHAL_SUPERVISOR_CONTAINER`, so
-the process reads the `RestartCount` of its container through the Docker socket. In a Kubernetes
-pod, the `restartCount` of each container comes from the pod status.
-"""
+"""Restart counts of supervised processes, as the supervisor reports them."""
 
 from __future__ import annotations
 
@@ -14,7 +8,6 @@ import time
 from collections.abc import Callable
 
 CONTAINER_ENV = "NARWHAL_SUPERVISOR_CONTAINER"
-# Seconds a read restart count stays current, so a scrape every few seconds costs one read.
 CACHE_S = 15.0
 
 

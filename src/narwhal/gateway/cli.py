@@ -1,10 +1,4 @@
-"""Run the endpoint picker in a pod: `python -m narwhal.gateway.cli`.
-
-It reads the router Lease and the router pods through the ServiceAccount of the pod. It serves
-the external processing stream of the gateway and the gRPC health service on `--grpc-port`,
-and Prometheus metrics on `--metrics-port`. SIGTERM marks it not ready. It stops once the open
-streams end, or after `--grace` seconds.
-"""
+"""Run the endpoint picker in a pod: `python -m narwhal.gateway.cli`."""
 
 from __future__ import annotations
 

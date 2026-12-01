@@ -31,7 +31,6 @@ class HttpGet(Protocol):
 def http_get(
     url: str, timeout_s: float, *, headers: Mapping[str, str] | None = None
 ) -> tuple[int, str]:
-    """Fetch one local document, sending `headers` with the request."""
     sent = {"User-Agent": "narwhal-observe/1", **(headers or {})}
     request = urllib.request.Request(url, headers=sent)
     with urllib.request.urlopen(request, timeout=timeout_s) as response:
@@ -39,7 +38,6 @@ def http_get(
 
 
 def _expressions(value: object) -> list[str]:
-    """Return every Prometheus expression embedded in a dashboard document."""
     if isinstance(value, dict):
         found = [value["expr"]] if isinstance(value.get("expr"), str) else []
         for child in value.values():
@@ -115,7 +113,6 @@ def _verify_http(service: Service, get: HttpGet) -> None:
 def _verify_grafana(
     service: Service, get: HttpGet, prometheus_url: str, headers: Mapping[str, str]
 ) -> None:
-    """Check Grafana's datasource and dashboard, signed in with `headers`."""
     base = service.listener.url
     status, body = get(f"{base}/api/datasources/name/Prometheus", 2.0, headers=headers)
     datasource = json.loads(body)
@@ -133,11 +130,7 @@ def _verify_grafana(
 
 
 def _verify_renderer(grafana: Service, get: HttpGet) -> None:
-    """Check that the image renderer answers its health check where Grafana sends renders.
-
-    The renderer listens on Grafana's address at RENDERER_PORT, or on loopback where Grafana
-    listens on every address. Its `/healthz` answers `OK` without the renderer token.
-    """
+    """Check that the image renderer answers its health check where Grafana sends renders."""
     url = Listener(grafana.listener.host, RENDERER_PORT).url + "/healthz"
     status, body = get(url, 2.0)
     if status != 200 or body.strip() != "OK":
@@ -151,8 +144,7 @@ def _verify_targets(
 ) -> list[str]:
     """Require the deployed target identities, scrape health and router readiness.
 
-    Return a warning for each router of a pair whose scrape fails while another router is up
-    and ready.
+    Return a warning for each router of a pair whose scrape fails while another router is ready.
     """
     base = prometheus.listener.url
     status, body = get(f"{base}/api/v1/targets", 2.0)
@@ -181,7 +173,6 @@ def _verify_targets(
         if health == "up":
             up.append(authority)
         elif health == "down" and len(contract.routers) > 1:
-            # The other router of the pair can serve while this one is down.
             warnings.append(problem)
         else:
             raise StartupError(problem)
@@ -230,8 +221,7 @@ def _verify_targets(
         instance = metric.get("instance") if isinstance(metric, dict) else None
         if isinstance(instance, str) and isinstance(value, list) and len(value) == 2:
             ready[instance] = value[1]
-    # Prometheus answers a target's last sample for 5 minutes, including one from a router that
-    # stopped or that a previous configuration named, so only the answering routers count.
+    # Prometheus answers a target's last sample for 5 minutes, so only the answering routers count.
     ready = {instance: value for instance, value in ready.items() if instance in up}
     if sorted(ready) != sorted(up):
         raise StartupError(
@@ -258,7 +248,6 @@ def _refusal(body: str) -> str:
 
 
 def _scrape_authority(value: object) -> str:
-    """Return the authority from one Prometheus scrape URL."""
     if not isinstance(value, str):
         raise StartupError("Prometheus target requires scrapeUrl")
     parsed = urllib.parse.urlsplit(value)
@@ -308,12 +297,7 @@ def wait_ready(
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Container]:
-    """Wait for the launched containers and their versioned HTTP contracts.
-
-    Once Grafana answers its health check, the stack sets its admin password, and the
-    datasource and dashboard checks sign in with it. Grafana is ready once its image renderer
-    answers too.
-    """
+    """Wait for the launched containers and their versioned HTTP contracts."""
     prometheus = next(service for service in services if service.name == "prometheus")
     prometheus_url = prometheus.listener.url
     launched: dict[str, Container] = {}
