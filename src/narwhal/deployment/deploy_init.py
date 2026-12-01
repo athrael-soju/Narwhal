@@ -18,6 +18,7 @@ import os
 import re
 import shlex
 import uuid
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from itertools import pairwise
@@ -48,7 +49,7 @@ from .launch_engine.plan import (
     model_context_length,
     unloadable_dtype,
 )
-from .topology import PROBE, RDMA, TCP, Engine, Machine, host_machine, layout
+from .topology import PROBE, RDMA, SERVING_ENGINES, TCP, Engine, Machine, host_machine, layout
 
 DOCS = "https://athrael-soju.github.io/Narwhal/"
 FLEET_PAGE = DOCS + "deploy/NarwhalFleet/"
@@ -849,7 +850,8 @@ def ssh_section(
     )
     serving = {router.name}
     if derived.router_pair:
-        serving |= _router_pair(tree, router, listed)
+        held = Counter(derived.nodes().values())
+        serving |= _router_pair(tree, router, listed, held)
     # A host that runs no engine must run a router, HAProxy or the witness: `plan` refuses a
     # host of the fleet file that runs nothing.
     idle = [
@@ -895,14 +897,18 @@ def _pair_hosts(count: int) -> None:
 
 
 def _router_pair(
-    tree: _Tree, router: Machine, hosts: Sequence[tuple[Machine, str, bool]]
+    tree: _Tree,
+    router: Machine,
+    hosts: Sequence[tuple[Machine, str, bool]],
+    engines: Mapping[str, int],
 ) -> set[str]:
     """Place the router pair, with `--router-pair`, and return the names of the two hosts it uses.
 
     The pair is a standby router on another host than the primary's, and HAProxy and the witness
-    that grants the pair's lease on a third, so the fleet survives the loss of any one host.
+    that grants the pair's lease on a third, so the routers survive the loss of either router host.
     HAProxy and the witness take the first host without engines where one is listed, else the
-    third host. The standby takes the first host left.
+    third host. The standby takes the first host left. `engines` counts the engines of each host
+    by name, which the note of the host losses the fleet survives reads.
     """
     _pair_hosts(len(hosts))
     others = [machine for machine, _, _ in hosts if machine.name != router.name]
@@ -919,7 +925,8 @@ def _router_pair(
     tree.note(
         (*here, "standby"),
         f"From --router-pair: the standby router runs on {standby.label}, and HAProxy and the "
-        f"witness on {balancer.label}, so the pair survives the loss of any one host.",
+        f"witness on {balancer.label}. "
+        + _survival([machine for machine, _, _ in hosts], balancer, engines),
     )
     tree.put(
         (*here, "standby", "host"), standby.name, "--router-pair: a host besides the primary's"
@@ -947,6 +954,29 @@ def _router_pair(
         "--router-pair: the load balancer's host, which runs neither router",
     )
     return {standby.name, balancer.name}
+
+
+def _survival(hosts: Sequence[Machine], balancer: Machine, engines: Mapping[str, int]) -> str:
+    """Return which single host losses a router pair's fleet survives.
+
+    The fleet serves while HAProxy and the witness on `balancer`, a router and SERVING_ENGINES
+    engines remain. The two routers run on two other hosts, so either router host's loss leaves one.
+    """
+    total = sum(engines.values())
+    short = [
+        machine.label
+        for machine in hosts
+        if machine.name != balancer.name and total - engines.get(machine.name, 0) < SERVING_ENGINES
+    ]
+    kept = [
+        machine.label
+        for machine in hosts
+        if machine.name != balancer.name and machine.label not in short
+    ]
+    text = f"The fleet keeps serving through the loss of {' or '.join(kept) or 'no single host'}."
+    if short:
+        text += f" The loss of {' or '.join(short)} leaves fewer than {SERVING_ENGINES} engines."
+    return text + f" The loss of {balancer.label} stops HAProxy and the witness."
 
 
 def _host_directories(tree: _Tree, derived: Derivation) -> None:

@@ -111,7 +111,16 @@ from .remote import Container, ImageShell
 from .reuse import Read, host_fingerprint
 from .role_env import ROUTER_OPTIONAL, read_environment
 from .run_record import PASSED, key
-from .runner import Input, Outcome, Refreshed, Runner, Spent, StageContext, check_directory
+from .runner import (
+    Input,
+    Outcome,
+    Refreshed,
+    Runner,
+    Spent,
+    StageContext,
+    Unobserved,
+    check_directory,
+)
 
 # `narwhal deploy run` ends at the monitoring stack, or with `--trial` at the capacity trial.
 LAST_STAGE = "monitoring"
@@ -342,6 +351,10 @@ def limits_slo(
     fleet["slo"] = targets.fleet()
     _private(context.directory / feasibility.SLO_EVIDENCE, targets.evidence())
     return targets
+
+
+class Unpassed(ValueError):
+    """The run record holds no passed attempt of a stage that a step reads."""
 
 
 class Uninspected(ValueError):
@@ -795,8 +808,8 @@ def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> di
     source = "environment"
     return {
         "access": Input.value(access, "NARWHAL_SSH_KNOWN_HOSTS and the password variables"),
-        "destinations": Input.value(destinations, "the SSH destination variables"),
-        "router_hosts": Input.value(router_hosts, "the SSH destination variables"),
+        "destinations": Input.value(destinations, DESTINATIONS),
+        "router_hosts": Input.value(router_hosts, DESTINATIONS),
         "discovery": Input.value(discovered, source),
         "model": Input.value(model, source if model else "no NARWHAL_MODEL_SOURCE"),
         "release": Input.value(_values(env, RELEASE), "spec.release"),
@@ -823,6 +836,9 @@ def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> di
     }
 
 
+DESTINATIONS = "the SSH destination variables"
+
+
 def _placed(env: Mapping[str, str], hosts: Sequence[Host], *, engines: bool) -> dict[str, Any]:
     """Return the SSH destination and the engine roles, or the other roles, of each host."""
     found: dict[str, Any] = {}
@@ -831,6 +847,46 @@ def _placed(env: Mapping[str, str], hosts: Sequence[Host], *, engines: bool) -> 
         if roles:
             found[host.id] = {"ssh": env[host.ssh_env], "roles": roles}
     return found
+
+
+def earlier_runs(directory: Path, env: Mapping[str, str]) -> list[str]:
+    """Return a note for each other run directory beside `directory` that deployed these hosts.
+
+    It applies while `directory` holds no run yet, as after the fleet's name changed and with it
+    the default run directory. A run deployed these hosts when its record's `destinations` input
+    is this fleet's, keyed under that run's salt. Its containers may hold the fleet's ports.
+    """
+    from . import run_record
+
+    if (directory / run_record.RECORD).exists() or not directory.parent.is_dir():
+        return []
+    try:
+        digest = Input.value(
+            _placed(env, discovery.derive_hosts(env), engines=True), DESTINATIONS
+        ).digest
+    except (KeyError, ValueError):
+        return []
+    notes = []
+    for other in sorted(directory.parent.iterdir()):
+        try:
+            check_directory(other)
+            secret = run_record.find_salt(other)
+            record = run_record.read(other) if secret is not None else None
+        except (OSError, ValueError):
+            continue
+        if secret is None or record is None or record["target"] != "ssh" or other == directory:
+            continue
+        if record["inputs"].get("destinations", {}).get("digest") != run_record.keyed(
+            secret, digest
+        ):
+            continue
+        notes.append(
+            f"{other} holds run {record['run_id']} on these engine hosts. {directory} holds no "
+            "run yet, as after a change of spec.ssh.monitoring.fleetName. The containers of that "
+            f"run can hold the fleet's ports. Give --run {other} to continue that run, or stop it "
+            f"first with narwhal deploy down --run {other}"
+        )
+    return notes
 
 
 def _claimed() -> dict[str, tuple[str, ...]]:
@@ -1029,21 +1085,42 @@ class Deployment:
             actions=actions,
             topology=Topology(self),
             probes={
-                "staged_model": self.model_staged,
-                "host_images": self._hosted(self.host_images_now),
-                "launch": self._hosted(self.launch_usable, role=True),
-                "engine_identity": self._hosted(self.engine_running, role=True),
-                "link": self.link_now,
-                "sidecar_identity": self._hosted(self.sidecar_running, role=True),
-                "router_identity": self._hosted(self.router_running),
-                "witness_identity": self._hosted(self.witness_running),
-                "load_balancer_identity": self._hosted(self.balancer_running),
-                "monitoring_identity": self._hosted(self.monitoring_running),
+                fact: self._readable(probe)
+                for fact, probe in {
+                    "staged_model": self.model_staged,
+                    "host_images": self._hosted(self.host_images_now),
+                    "launch": self._hosted(self.launch_usable, role=True),
+                    "engine_identity": self._hosted(self.engine_running, role=True),
+                    "link": self.link_now,
+                    "sidecar_identity": self._hosted(self.sidecar_running, role=True),
+                    "router_identity": self._hosted(self.router_running),
+                    "witness_identity": self._hosted(self.witness_running),
+                    "load_balancer_identity": self._hosted(self.balancer_running),
+                    "monitoring_identity": self._hosted(self.monitoring_running),
+                }.items()
             },
             fingerprint=host_fingerprints,
             concurrency=self.concurrency,
             observer=self.reporter,
         )
+
+    def _readable(self, probe: Callable[[str, Any], Any]) -> Callable[[str, Any], Any]:
+        """Return `probe`, which a dry pass leaves unobserved while a stage it reads has not passed.
+
+        A rerun that stopped at `discover` or `roles` leaves the record without the files the live
+        checks read. `plan` would run that stage first, so it keeps the recorded value and says it
+        did not observe it.
+        """
+
+        def probed(instance: str, recorded: Any) -> Any:
+            try:
+                return probe(instance, recorded)
+            except Unpassed:
+                if not self.dry:
+                    raise
+                return Unobserved(recorded)
+
+        return probed
 
     def _hosted(
         self, probe: Callable[[str, Any], Any], *, role: bool = False
@@ -1100,7 +1177,7 @@ class Deployment:
 
         entry = run_record.read(self.directory)["stages"].get(key(stage, instance))
         if entry is None or entry["status"] != PASSED:
-            raise ValueError(f"{key(stage, instance)} has not passed in {self.directory}")
+            raise Unpassed(f"{key(stage, instance)} has not passed in {self.directory}")
         return self.directory / entry["directory"]
 
     def stage_env(self, discovered: Path) -> dict[str, str]:
@@ -1932,12 +2009,16 @@ class Deployment:
         The fleet file moved the process there, so this attempt starts it on `owner` and its
         record names `owner` alone: nothing else would stop the one the earlier attempt left,
         which keeps its port and, for a witness, a second lease. A host the fleet no longer
-        names is out of reach; `down` reports what it recorded there.
+        names is out of reach. The record holds no destination for it, so the stage says how to
+        stop the process there by hand, as `plan` does.
         """
         hosts = {host.id: host for host in self.hosts()}
         for record in (context.previous or {}).get("processes", []):
             earlier = hosts.get(str(record.get("host", "")))
-            if earlier is None or earlier.id == owner.id:
+            if earlier is None:
+                self.announce(f"{context.stage}: {stranded_note(record, context.run_id)}")
+                continue
+            if earlier.id == owner.id:
                 continue
             self._stop_recorded(
                 context, ssh, earlier, record, f"which the fleet moved to {owner.id}"
@@ -1966,25 +2047,49 @@ class Deployment:
     def _stop_former_routers(self, context: StageContext, ssh: SSH) -> None:
         """Stop the router an earlier pass started on a host that is no longer a router host.
 
-        A router's instance is its host, so a router role that moved leaves the earlier
-        instance's record passed and its router running, still a member of the pair's lease.
-        No stage runs for that instance again, so the primary's start stops it first.
+        A router's instance is its host, so a router role that moved, or a router the fleet
+        dropped, leaves the earlier instance's router running, still a member of the pair's lease.
+        No stage runs for that instance again, so the primary's start stops it first and drops the
+        instance's stages from the record. A fleet that drops the pair also drops its load balancer
+        and witness, which stop the same way. A process on a host the fleet file no longer names is
+        out of reach, so its record stays for `plan` and `down` to name.
         """
         from . import run_record
 
         routers = {
             host.id for host in self.hosts() if any(role in ROUTER_ROLES for role in host.roles)
         }
-        hosts = {host.id: host for host in self.hosts()}
+        paired_now = paired(self.env)
+        left: dict[str, list[tuple[str, str]]] = {}
+        processes: dict[str, list[Mapping[str, Any]]] = {}
         for entry in run_record.read(self.directory)["stages"].values():
-            if entry["stage"] != context.stage or entry["instance"] in routers:
+            if entry["scope"] == ROUTER and entry["instance"] not in routers:
+                group = f"router {entry['instance']}"
+            elif entry["stage"] in ("load-balancer", "witness-start") and not paired_now:
+                group = entry["stage"]
+            else:
                 continue
-            for record in entry.get("processes", []):
-                former = hosts.get(str(record.get("host", "")))
-                if former is not None and former.id not in routers:
-                    self._stop_recorded(
-                        context, ssh, former, record, "which is no longer a router host"
-                    )
+            left.setdefault(group, []).append((entry["stage"], entry["instance"]))
+            if entry["stage"] in (context.stage, "load-balancer", "witness-start"):
+                processes.setdefault(group, []).extend(entry.get("processes", []))
+        hosts = {host.id: host for host in self.hosts()}
+        # The load balancer first, so it sends nothing to a router that stops.
+        for group in sorted(left, key=lambda name: name != "load-balancer"):
+            reached = True
+            for record in processes.get(group, []):
+                host = hosts.get(str(record.get("host", "")))
+                if host is None:
+                    reached = False
+                    continue
+                why = (
+                    "which is no longer a router host"
+                    if group.startswith("router")
+                    else "which the fleet no longer runs"
+                )
+                self._stop_recorded(context, ssh, host, record, why)
+            if reached:
+                for stage, instance in left[group]:
+                    context.forget(stage, instance)
 
     @staticmethod
     def _stop_earlier(context: StageContext, units: supervision.Containers, name: str) -> bool:
@@ -3748,7 +3853,13 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
 
     @staticmethod
     def _remove_launched(
-        ssh: SSH, host: Host, remote_dir: str, record: Mapping[str, Any], role: str
+        ssh: SSH,
+        host: Host,
+        remote_dir: str,
+        record: Mapping[str, Any],
+        role: str,
+        *,
+        remove: bool = True,
     ) -> list[tuple[bool, str]]:
         """Remove every container that a launch directory of this run's `role` started.
 
@@ -3756,13 +3867,15 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
         `narwhal-engine start` writes the directory's ownership label to `docker-owner.json` before
         `docker create`, and `container.id` before `docker start`, so a start interrupted at any
         point leaves its container findable by the label. The recorded engine is removed before
-        this, so a container that still runs here is one such unrecorded start.
+        this, so a container that still runs here is one such unrecorded start. Without `remove`,
+        each is listed and left as it is.
         """
         launches = images.launches(record["run_id"], role)
+        removal = 'docker rm --force "$cid" > /dev/null && ' if remove else ""
         output = ssh.run(
             host,
             "down",
-            f"remove the run's {role} containers",
+            f"{'remove' if remove else 'list'} the run's {role} containers",
             f"cd {shlex.quote(remote_dir)} && for launch in {shlex.quote(launches)}/attempt-*/"
             'launch; do test -d "$launch" || continue; '
             'ids=$(cat "$launch/container.id" 2> /dev/null); '
@@ -3772,13 +3885,65 @@ cat {launch}/container-start.json 2> /dev/null || echo '{{}}'
             '"label=io.narwhal.launch=$owner" 2> /dev/null)"; '
             'for cid in $ids; do case "$cid" in *[!0-9a-f]*) continue;; esac; '
             "state=$(docker inspect --format '{{.State.Running}}' \"$cid\" 2> /dev/null) || "
-            'continue; docker rm --force "$cid" > /dev/null && echo "$state $cid"; done; '
+            f'continue; {removal}echo "$state $cid"; done; '
             "done; true",
         )
-        return [
+        found = [
             (state == "true", cid)
             for state, cid in (line.split() for line in output.splitlines() if line.strip())
         ]
+        return list(dict.fromkeys(found))
+
+    def strays(self) -> list[dict[str, Any]]:
+        """Return each container of this run on the fleet's hosts that the run record names nowhere.
+
+        These are what `down` removes besides the recorded processes, found the same way: a
+        container named for the run that carries its label, a monitoring container that Compose
+        started from the run's deployment directory once the run reached `monitoring`, and an
+        engine container of one of the run's launch directories. Each is the host, the name the
+        operator knows the process by, the container, and whether it runs. Nothing changes.
+        """
+        from . import run_record
+
+        record = run_record.read(self.directory)
+        run_id = record["run_id"]
+        entries = list(record["stages"].values())
+        known = {str(p.get("container_id", "")) for e in entries for p in e.get("processes", [])}
+        for entry in entries:
+            stack = entry.get("products", {}).get("monitoring_identity")
+            if isinstance(stack, dict):
+                known.update(map(str, stack.get("containers", {}).values()))
+        known.discard("")
+        watched = any(entry["stage"] == "monitoring" for entry in entries)
+        prepared = any(entry["stage"] == "engine-prepare" for entry in entries)
+        remote_dir = images.remote_dir(run_id)
+        ssh = self.live_ssh()
+
+        def recorded(cid: str) -> bool:
+            return any(cid.startswith(found) or found.startswith(cid) for found in known)
+
+        def search(host: Host) -> list[dict[str, Any]]:
+            found: list[dict[str, Any]] = []
+            for kind, name, ran, cid in self.unrecorded(ssh, host, run_id, stack=watched):
+                container = f"narwhal-{run_id}-{name}" if kind == "run" else cid[:12]
+                label = name if kind == "run" else f"monitoring {name}"
+                found.append({"name": label, "container": container, "running": ran, "id": cid})
+            for role in host.roles if prepared else ():
+                if role.startswith("engine-"):
+                    found += [
+                        {"name": role, "container": cid[:12], "running": ran, "id": cid}
+                        for ran, cid in self._remove_launched(
+                            ssh, host, remote_dir, record, role, remove=False
+                        )
+                    ]
+            return [
+                {"host": host.id, **{k: v for k, v in item.items() if k != "id"}}
+                for item in found
+                if not recorded(str(item["id"]))
+            ]
+
+        hosts = self.hosts()
+        return [item for found in _at_once(ssh, search, hosts, self.concurrency) for item in found]
 
 
 # The lease code the lease check runs in the host image.
@@ -3820,6 +3985,48 @@ def _at_once(
         if not done and value is not None:
             raise value
     return [value for _, value in made]
+
+
+def _container_of(process: Mapping[str, Any], run_id: str) -> str:
+    """Return the name or ID by which `docker` reaches a recorded process's container."""
+    if process.get("container"):
+        return str(process["container"])
+    if process.get("name") == "load-balancer":
+        return f"narwhal-{run_id}-load-balancer"
+    return str(process.get("container_id", ""))[:12]
+
+
+def stranded_note(process: Mapping[str, Any], run_id: str) -> str:
+    """Return what to run to stop a recorded process on a host the fleet file no longer names."""
+    name = str(process["name"]).replace("-", " ")
+    container = shlex.quote(_container_of(process, run_id))
+    return (
+        f"the {name} that the run started on {process['host']} may still run there, and the fleet "
+        f"file no longer names that host; run `docker stop {container} && docker rm {container}` "
+        "on it to stop the process"
+    )
+
+
+def stranded(directory: Path, env: Mapping[str, str]) -> list[str]:
+    """Return a note for each process the run record names on a host the fleet does not name.
+
+    The record keeps each process's host by its ID alone, with no SSH destination, so no step can
+    reach that host. Before the first run, or for a record `plan` refuses, it returns nothing.
+    """
+    from . import run_record
+
+    try:
+        record = run_record.read(directory)
+        named = {host.id for host in discovery.derive_hosts(env)}
+    except (OSError, ValueError):
+        return []
+    notes = [
+        stranded_note(process, record["run_id"])
+        for entry in record["stages"].values()
+        for process in entry.get("processes", [])
+        if str(process.get("host", "")) not in named
+    ]
+    return list(dict.fromkeys(notes))
 
 
 def recorded_roles(directory: Path) -> Path:

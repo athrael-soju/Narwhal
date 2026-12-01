@@ -95,18 +95,19 @@ Before it checks the listeners, the start command removes the containers of any 
 | Grafana datasource       | The `Prometheus` datasource points at the Prometheus listener                                                                       |
 | Dashboard                | `narwhal-router` loads from Grafana's `dashboard.grafana.app/v2beta1` API with its `router` selector defaulting to All (regex `.*`) |
 | Dashboard router queries | Every router-scoped query uses `instance=~"$router"`, with at least one present                                                     |
+| Image renderer           | `/healthz` answers `OK` at port `8081` on Grafana's address, or on loopback where Grafana listens on every address                  |
 | `narwhal-router` job     | One healthy target at each router origin in `NARWHAL_ROUTER_URL`. For a pair, one router can be down while the other answers         |
 | `engines` job            | One healthy target per engine in `/narwhal/targets` at the engine targets origin, labelled with its `iid`                           |
 | Router readiness         | Every router that answers its scrape reports `narwhal_router_ready`, and exactly one reports `1`                                    |
 
 Each startup stage has a deadline:
 
-| Startup stage                                                          | Deadline                              |
-| ---------------------------------------------------------------------- | ------------------------------------- |
-| Listener checks and each Docker inspection command                     | 10 seconds                            |
-| Initial image pulls and container creation                             | 5 minutes                             |
-| Prometheus and Grafana HTTP checks, including datasource and dashboard | 60 seconds after the containers start |
-| Target health and `narwhal_router_ready`                               | 60 seconds after the HTTP checks pass |
+| Startup stage                                                                    | Deadline                              |
+| -------------------------------------------------------------------------------- | ------------------------------------- |
+| Listener checks and each Docker inspection command                               | 10 seconds                            |
+| Initial image pulls and container creation                                       | 5 minutes                             |
+| Prometheus and Grafana HTTP checks, including datasource, dashboard and renderer | 60 seconds after the containers start |
+| Target health and `narwhal_router_ready`                                         | 60 seconds after the HTTP checks pass |
 
 ## Verifying Prometheus targets
 

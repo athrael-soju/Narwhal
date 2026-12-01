@@ -665,6 +665,58 @@ class DeployTests(unittest.TestCase):
         code, result = self.deploy("down")
         self.assertEqual((code, self.units()), (0, []))
 
+    def test_plan_names_the_run_a_fleet_ran_under_its_earlier_name(self):
+        # The default run directory follows spec.ssh.monitoring.fleetName.
+        self.run = self.fleet.run_directory = self.root / ".narwhal/runs/fleet-a"
+        self.run.parent.mkdir(mode=0o700, parents=True)
+        code, result = self.deploy("run")
+        self.assertEqual(code, 0, result)
+        run_id = run_record.read(self.run)["run_id"]
+        os.environ["NARWHAL_FLEET_NAME"] = "fleet-b"
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            code = fleet_files.main(["deploy", "plan", "--format", "json"])
+        result = json.loads(out.getvalue())
+        renamed = self.root / ".narwhal/runs/fleet-b"
+        self.assertEqual(result["data"]["run"], str(renamed))
+        self.assertIn(
+            f"{self.run} holds run {run_id} on these engine hosts. {renamed} holds no run yet, "
+            "as after a change of spec.ssh.monitoring.fleetName. The containers of that run can "
+            f"hold the fleet's ports. Give --run {self.run} to continue that run, or stop it "
+            f"first with narwhal deploy down --run {self.run}",
+            result["data"]["notes"],
+        )
+        # Other hosts are another fleet's.
+        os.environ["NARWHAL_NODE_2_SSH"] = "deploy@h9"
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            fleet_files.main(["deploy", "plan", "--format", "json"])
+        notes = json.loads(out.getvalue())["data"]["notes"]
+        self.assertFalse([note for note in notes if str(self.run) in note], notes)
+
+    def test_plan_names_a_witness_left_on_a_host_the_fleet_no_longer_names(self):
+        os.environ["NARWHAL_WITNESS_SSH"] = "deploy@h3"
+        code, result = self.deploy("run")
+        self.assertEqual(code, 0, result)
+        self.assertIn("witness:witness", self.units())
+        run_id = run_record.read(self.run)["run_id"]
+        # The fleet file drops the witness's host, so the witness moves to the balancer's host.
+        del os.environ["NARWHAL_WITNESS_SSH"]
+        note = (
+            "the witness that the run started on witness may still run there, and the fleet file "
+            f"no longer names that host; run `docker stop narwhal-{run_id}-witness && docker rm "
+            f"narwhal-{run_id}-witness` on it to stop the process"
+        )
+        code, result = self.deploy("plan")
+        self.assertEqual(code, 0, result)
+        self.assertIn(note, result["data"]["notes"])
+        code, result = self.deploy("run")
+        self.assertEqual(code, 0, result)
+        self.assertIn(f"witness-start: {note}", self.stderr.getvalue())
+        # No step reaches that host, so the witness it holds stays until stopped there.
+        self.assertIn("witness:witness", self.units())
+        self.assertIn("node-1:witness", self.units())
+
     def test_a_standby_moved_to_another_host_leaves_the_pair_s_lease(self):
         code, result = self.deploy("run")
         self.assertEqual(code, 0, result)
@@ -681,11 +733,44 @@ class DeployTests(unittest.TestCase):
                 [u for u in self.units() if u.endswith(":router")],
                 ["node-1:router", "standby-router:router"],
             )
-            # Its record stays, since no stage runs for that host's router again; status
-            # does not count what it left as a fault of the fleet that runs.
+            # The run drops each stage of node-2's router from its record, so status and later
+            # runs no longer see it.
+            stages = run_record.read(self.run)["stages"]
+            self.assertEqual(
+                [name for name in stages if name.endswith("[node-2]")],
+                ["access[node-2]", "images[node-2]", "roles[node-2]"],
+            )
             code, result = self.deploy("status")
             self.assertEqual(code, 0, result["data"]["live"])
             self.assertNotIn("router_identity[node-2]", [r["key"] for r in result["data"]["live"]])
+            code, result = self.deploy("down")
+            self.assertEqual(code, 0, result)
+            self.assertNotIn(
+                ("router", "node-2"), [(p["name"], p["host"]) for p in result["data"]["processes"]]
+            )
+
+    def test_a_router_pair_the_fleet_drops_stops_with_its_load_balancer_and_witness(self):
+        code, result = self.deploy("run")
+        self.assertEqual(code, 0, result)
+        balancer = self.fleet.containers["load-balancer"][0]
+        for name in (
+            "NARWHAL_STANDBY_ROUTER_SSH",
+            "NARWHAL_STANDBY_ROUTER_URL",
+            "NARWHAL_LOAD_BALANCER_URL",
+            "NARWHAL_WITNESS_URL",
+        ):
+            del os.environ[name]
+        code, result = self.deploy("run")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(self.units(), ["node-1:1", "node-1:router", "node-2:2"])
+        self.assertIn(balancer, self.fleet.removed)
+        stages = run_record.read(self.run)["stages"]
+        self.assertEqual(
+            [name for name in stages if name.startswith(("router-start", "witness", "load"))],
+            ["router-start[node-1]"],
+        )
+        code, result = self.deploy("status")
+        self.assertEqual(code, 0, result)
 
     def test_a_load_balancer_moved_to_another_host_stops_on_the_first(self):
         code, result = self.deploy("run")
@@ -1102,6 +1187,32 @@ class DeployTests(unittest.TestCase):
         self.assertNotIn("engine-prepare[engine-1]", self.ran(result))
         self.assertIn("engine-check[engine-1]", self.ran(result))
         self.assertEqual(self.fleet.calls["engine-prepare[engine-1]"], 1)
+
+    def stop_a_rerun_at(self, stopped: str, target: Any, at: str) -> dict:
+        """Run the fleet, then rerun it for a new engine image until `target.at` fails.
+
+        Return the plan made after it.
+        """
+        code, result = self.deploy("run")
+        self.assertEqual(code, 0, result)
+        # A new engine image reruns discover and every stage after it.
+        os.environ["NARWHAL_ENGINE_IMAGE"] = "sha256:" + "d" * 64
+        with patch.object(target, at, side_effect=ValueError("stubbed failure")):
+            code, result = self.deploy("run")
+        self.assertEqual(result["errors"][0]["stage"], stopped)
+        code, result = self.deploy("plan")
+        self.assertEqual((code, result["status"]), (0, "success"), result)
+        rows = {row["stage"]: row for row in result["data"]["stages"]}
+        self.assertTrue(rows[stopped]["runs"])
+        return rows
+
+    def test_plan_after_a_rerun_that_stopped_at_discover_runs_from_there(self):
+        rows = self.stop_a_rerun_at("discover", deploy.discovery, "discover")
+        self.assertTrue(rows["router-start[node-1]"]["runs"])
+
+    def test_plan_after_a_rerun_that_stopped_at_roles_runs_from_there(self):
+        rows = self.stop_a_rerun_at("roles[node-1]", deploy.images, "copy")
+        self.assertTrue(rows["router-start[node-1]"]["runs"])
 
     def test_every_engine_that_fails_a_concurrent_stage_is_reported(self):
         # Both engines check at once, so both fail. The first in instance order is the error.
@@ -1897,6 +2008,48 @@ class DeployTests(unittest.TestCase):
             "recorded",
             out.getvalue().splitlines(),
         )
+
+    def test_status_lists_each_container_the_run_never_recorded(self):
+        self.fleet.interrupt_at = "ask which router controls the fleet"
+        self.deploy("run")
+        run_id = run_record.read(self.run)["run_id"]
+        _, result = self.deploy("status")
+        self.assertEqual(
+            result["data"]["unrecorded"],
+            [
+                {
+                    "host": "node-1",
+                    "name": "router",
+                    "container": f"narwhal-{run_id}-router",
+                    "running": True,
+                }
+            ],
+        )
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            fleet_files.main(["deploy", "status", "--run", str(self.run)])
+        self.assertIn(
+            f"narwhal-{run_id}-router on node-1, the router: running, from a start the run never "
+            "recorded; the next narwhal deploy run or down removes it",
+            out.getvalue().splitlines(),
+        )
+        # Status removes nothing.
+        self.assertTrue(any(unit.endswith("-router") for unit in self.fleet.units))
+
+    def test_status_lists_the_engine_container_of_a_start_the_run_never_recorded(self):
+        self.fleet.interrupt_start["engine-1"] = "recorded"
+        code, result = self.deploy("run", "--concurrency", "1")
+        self.assertEqual(code, 130, result)
+        [left] = self.fleet.used.values()
+        code, result = self.deploy("status")
+        self.assertEqual(
+            result["data"]["unrecorded"],
+            [{"host": "node-1", "name": "engine-1", "container": left[:12], "running": True}],
+        )
+        code, result = self.deploy("run")
+        self.assertEqual(code, 0, result)
+        code, result = self.deploy("status")
+        self.assertEqual((code, result["data"]["unrecorded"]), (0, []), result)
 
     def test_down_removes_the_router_whose_start_failed_its_gate(self):
         # The router runs by the time the stage measures its overhead, and a failed stage

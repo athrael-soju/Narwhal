@@ -994,6 +994,18 @@ class _SSH:
                 lines.append(f"true {cid}")
             fleet.removed += [line.split()[1] for line in lines]
             return "\n".join(lines)
+        if operation.startswith("list the run's engine-") and operation.endswith(" containers"):
+            # As the removal above finds them, and left in place.
+            role = operation.split()[3]
+            assert "docker rm" not in script, script
+            lines = [f"false {cid}" for cid, owner in fleet.exited.items() if owner == role]
+            lines += [
+                f"false {cid}" for launch, cid in fleet.strays.items() if f"/{role}/" in launch
+            ]
+            cid, _ = fleet.containers.get(role, ("", ""))
+            if cid in fleet.used.values():
+                lines.append(f"true {cid}")
+            return "\n".join(lines)
         if operation.startswith("remove ") and operation.endswith(" container"):
             for role, (cid, _) in list(fleet.containers.items()):
                 if cid in script:

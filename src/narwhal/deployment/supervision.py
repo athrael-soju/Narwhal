@@ -138,8 +138,8 @@ class DockerContainer:
 
     `container` is its name, and `container_id` names that container and no later one of the same
     name. `started_at` is Docker's `State.StartedAt`, which moves on every restart, by the policy or
-    by hand. `restarts` is its `RestartCount`, which counts the policy's restarts only. `image_id`
-    is the image the container runs.
+    by hand. `restarts` is its `RestartCount`, which counts the policy's restarts since the last
+    start by hand. `image_id` is the image the container runs.
     """
 
     container: str
@@ -488,7 +488,9 @@ class Containers(Supervisor[DockerContainer]):
                 f"{name} is container {state.container_id[:12]}, not the recorded "
                 f"{recorded.container_id[:12]}: it was started again after the record",
             )
-        if state.restarts < recorded.restarts:
+        # A start by hand, such as `docker restart`, sets the count back to 0 and moves the start
+        # time. A count below the record without a new start is not this container's.
+        if state.restarts < recorded.restarts and state.started_at == recorded.started_at:
             return Observation(
                 "mismatch",
                 f"{name} reports {state.restarts} automatic restarts, fewer than the recorded "

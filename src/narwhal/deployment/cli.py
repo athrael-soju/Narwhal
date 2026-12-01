@@ -122,7 +122,8 @@ FILE_ACTIONS = tuple(name for name in DESCRIPTIONS if name not in ("init", "cach
 # file that init writes into the run directory.
 STAGE_ACTIONS = ("plan", "run", "status", "down")
 LOCAL_RUN = local_target.DEFAULT_RUN
-# The run directories of the fleets on SSH hosts and Kubernetes, by `metadata.name`.
+# The run directories of the fleets on SSH hosts and Kubernetes, by `spec.ssh.monitoring.fleetName`
+# or `metadata.namespace`.
 RUNS = Path(".narwhal/runs")
 LOCAL_FLEET = local_target.FLEET_FILE
 # The stage commands that attach on Kubernetes to the fleet the cluster holds. Helm, kubectl or a
@@ -526,8 +527,9 @@ def _first_run_options(action: argparse.ArgumentParser) -> None:
         "--router-pair",
         action="store_true",
         help="run a standby router on the second host. Run HAProxy and the witness that "
-        "grants the pair's lease on the third. The fleet then survives the loss of any one "
-        "host. This needs three hosts or more (default: one router, with no failover)",
+        "grants the pair's lease on the third. The routers then survive the loss of either "
+        "router host, and the fleet file names the host losses the fleet survives. This needs "
+        "three hosts or more (default: one router, with no failover)",
     )
     first.add_argument(
         "--model-token-env",
@@ -585,9 +587,9 @@ def _init_options(action: argparse.ArgumentParser) -> None:
         "--router-pair",
         action="store_true",
         help="with --target ssh, run a standby router on the second host. Run HAProxy and the "
-        "witness that grants the pair's lease on the third. The fleet then survives the loss "
-        "of any one host. This needs three hosts or more (default: one router, with no "
-        "failover)",
+        "witness that grants the pair's lease on the third. The routers then survive the loss "
+        "of either router host, and the fleet file names the host losses the fleet survives. "
+        "This needs three hosts or more (default: one router, with no failover)",
     )
     action.add_argument(
         "--model-token-env",
@@ -1500,10 +1502,18 @@ def _stage_failure(error: StageFailed) -> tuple[str, str, int]:
 
 
 def _topology_notes(args: argparse.Namespace, env: dict[str, str]) -> list[str]:
-    """Return what the inventory leaves out that an operator should know before a run."""
+    """Return what the inventory leaves out that an operator should know before a run.
+
+    That includes each process the run started on a host the fleet file no longer names.
+    """
     if args.target == "ssh":
         exposed = [] if getattr(args, "fleet_written", None) else _exposure(env)
-        return [stage_run.survival(env), *exposed]
+        directory = args.run.resolve()
+        left = stage_run.stranded(directory, env)
+        # The default run directory follows the fleet's name, so a renamed fleet starts afresh.
+        if directory.parent == RUNS.resolve():
+            left += stage_run.earlier_runs(directory, env)
+        return [stage_run.survival(env), *exposed, *left]
     return []
 
 
@@ -1951,9 +1961,15 @@ def _status(args: argparse.Namespace, env: dict[str, str]) -> int:
     if checking is not None:
         checking.finish(live, ("holds", "restarted and checked"))
     slo = _slo_row(record, directory)
+    left = _strays(deployment) if args.target == "ssh" else (None, [])
     if console is not None:
         for line in said:
             console.print(line, style="dim", soft_wrap=True, markup=False)
+    for line in left[1]:
+        if console is None:
+            print(line)
+        else:
+            console.print(line, soft_wrap=True, markup=False)
     results.set_data(
         {
             "run": str(directory),
@@ -1962,6 +1978,7 @@ def _status(args: argparse.Namespace, env: dict[str, str]) -> int:
             "stages": rows,
             "slo": slo,
             "live": live,
+            **({"unrecorded": left[0]} if args.target == "ssh" else {}),
         }
     )
     # A run that stopped at a failed stage leaves the fleet incomplete, whatever else holds.
@@ -1972,6 +1989,24 @@ def _status(args: argparse.Namespace, env: dict[str, str]) -> int:
         results.set_status("degraded")
         return 3
     return 0
+
+
+def _strays(deployment: Any) -> tuple[list[dict[str, Any]] | None, list[str]]:
+    """Return the run's containers that its record does not name, and a line for each.
+
+    The result is None, with a warning line, when a host does not answer.
+    """
+    try:
+        found = deployment.strays()
+    except (RemoteError, RemoteTimeout, supervision.SupervisionError, OSError) as error:
+        return None, [f"warning: the search for containers the run never recorded failed: {error}"]
+    lines = [
+        f"{item['container']} on {item['host']}, the {item['name']}: "
+        f"{'running' if item['running'] else 'exited'}, from a start the run never recorded; "
+        "the next narwhal deploy run or down removes it"
+        for item in found
+    ]
+    return found, lines
 
 
 def _down(args: argparse.Namespace, env: dict[str, str]) -> int:

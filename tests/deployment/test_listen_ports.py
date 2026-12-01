@@ -165,6 +165,7 @@ class AskedTests(unittest.TestCase):
                 ("router.example", "grafana.example"),
                 (("/models/served", ("engine-1",)),),
                 ((self.IMAGE, ("engine-1",)),),
+                project="narwhal-observability-default",
             ),
         )
 
@@ -731,6 +732,38 @@ class StartedTests(unittest.TestCase):
         # as for `down`. Nor is one started from another run's directory.
         self.assertEqual(len(check(own, False)), 1)
         self.assertEqual(len(check(own.replace(self.RUN, "b" * 32), True)), 1)
+
+    def test_another_stack_under_the_fleet_s_compose_project_is_a_problem(self):
+        # Fleets without spec.ssh.monitoring.fleetName take the project of the name `default`.
+        # The other stack listens on other addresses, so no port check would see it.
+        ports = listen_ports.wanted(ENV, [ROUTER_HOST])["node-1"]
+        own = f"/home/deploy/Narwhal-deploy/{self.RUN}/runs/observability"
+        other = own.replace(self.RUN, "b" * 32)
+
+        def check(env: dict[str, str], directory: str, host: Host = ROUTER_HOST) -> list[str]:
+            grafana = {
+                "ID": "f" * 64,
+                "Names": "narwhal-observability-default-grafana-1",
+                "Labels": f"com.docker.compose.project=narwhal-observability-default,"
+                f"com.docker.compose.project.working_dir={directory}",
+            }
+            asks = listen_ports.asked(env, host, ports, run=self.RUN, stack=True)
+            ssh = FakeSSH(answer("", [grafana]))
+            problems = listen_ports.inspect_host(ssh, host, ports, {}, asks).problems  # type: ignore[arg-type]
+            return [problem.split(";")[0] for problem in problems]
+
+        self.assertEqual(
+            check(ENV, other),
+            [
+                f"the Compose project narwhal-observability-default runs a monitoring stack from "
+                f"{other}, which is not this run's, and the monitoring stage would take over its "
+                "containers and volumes"
+            ],
+        )
+        # The run's own stack, another fleet name, or a host without the stack pass.
+        self.assertEqual(check(ENV, own), [])
+        self.assertEqual(check({**ENV, "NARWHAL_FLEET_NAME": "fleet-b"}, other), [])
+        self.assertEqual(check(ENV, other, STANDBY_HOST), [])
 
     def test_a_port_moved_onto_another_of_the_run_s_containers_is_held(self):
         # The router that a failed start left listens on 9191, where the fleet now puts

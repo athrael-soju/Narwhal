@@ -83,6 +83,8 @@ def _healthy_get(url: str, timeout_s: float, *, headers: object = None) -> tuple
         return 200, json.dumps({"type": "prometheus", "url": "http://127.0.0.1:9090"})
     if url.endswith(observe_readiness.DASHBOARD_PATH):
         return 200, json.dumps(_dashboard())
+    if url == "http://127.0.0.1:8081/healthz":
+        return 200, "OK"
     raise AssertionError(url)
 
 
@@ -422,6 +424,41 @@ class ReadinessTests(unittest.TestCase):
                 observe_readiness.DASHBOARD_PATH: login,
             },
         )
+
+    def test_grafana_is_ready_once_its_image_renderer_answers(self) -> None:
+        stack = FakeStack({"prometheus": [self.prometheus], "grafana": [self.grafana]})
+        answers = [(503, "starting"), (200, "OK")]
+        asked: list[str] = []
+
+        def get(url: str, timeout_s: float, *, headers: object = None) -> tuple[int, str]:
+            if url.endswith("/healthz"):
+                asked.append(url)
+                return answers.pop(0)
+            return _healthy_get(url, timeout_s)
+
+        observe_readiness.wait_ready(self.services, stack, get=get, sleep=lambda _: None)
+        self.assertEqual(asked, ["http://127.0.0.1:8081/healthz"] * 2)
+
+    def test_a_renderer_that_never_answers_fails_readiness(self) -> None:
+        stack = FakeStack({"prometheus": [self.prometheus], "grafana": [self.grafana]})
+        ticks = iter(range(100))
+
+        def get(url: str, timeout_s: float, *, headers: object = None) -> tuple[int, str]:
+            if url.endswith("/healthz"):
+                raise urllib.error.URLError("connection refused")
+            return _healthy_get(url, timeout_s)
+
+        with self.assertRaisesRegex(
+            observe_services.StartupError, "Grafana: <urlopen error connection refused>"
+        ):
+            observe_readiness.wait_ready(
+                self.services,
+                stack,
+                get=get,
+                timeout_s=3,
+                clock=lambda: float(next(ticks)),
+                sleep=lambda _: None,
+            )
 
     def test_expected_image_is_required(self) -> None:
         stack = FakeStack(

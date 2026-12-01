@@ -588,6 +588,14 @@ class SshInitTests(unittest.TestCase):
             for n in range(1, 4)
         }
         out, document, _ = self.layout(observations, "--router-pair")
+        # Three engines, one on each host: a router host's loss leaves two, and the loss of
+        # node-3 takes HAProxy and the witness.
+        self.assertIn(
+            "From --router-pair: the standby router runs on node-2, and HAProxy and the witness "
+            "on node-3. The fleet keeps serving through the loss of node-1 or node-2. The loss "
+            "of node-3 stops HAProxy and the witness.",
+            " ".join(out.read_text().replace("#", " ").split()),
+        )
         ssh = document["spec"]["ssh"]
         self.assertEqual(ssh["router"], {"url": "http://192.0.2.10:8000"})
         self.assertEqual(ssh["standby"], {"host": "node-2", "url": "http://192.0.2.11:8000"})
@@ -673,6 +681,12 @@ class SshInitTests(unittest.TestCase):
         self.assertEqual(ssh["lease"], {"witnessHost": "node-1"})
         self.assertIn("node-1 has no GPU, so it runs no engine", stdout)
         self.assertIn("the host has no GPU, so it runs no engine", out.read_text())
+        # Two engines, one on each engine host: no single host's loss leaves the fleet serving.
+        self.assertIn(
+            "The fleet keeps serving through the loss of no single host. The loss of node-2 or "
+            "node-3 leaves fewer than 2 engines. The loss of node-1 stops HAProxy and the witness.",
+            " ".join(out.read_text().replace("#", " ").split()),
+        )
         code, result = self.deploy("plan", "--fleet", str(out))
         self.assertEqual(code, 0, (result, self.stderr.getvalue()))
 

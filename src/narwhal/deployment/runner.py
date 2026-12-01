@@ -534,6 +534,15 @@ class StageContext:
         """
         return self._run.record["stages"].get(key(self.stage, instance))
 
+    def forget(self, stage: str, instance: str = "") -> None:
+        """Drop the record of a stage instance that the stage no longer runs for.
+
+        An instance that left the topology, such as a router host that left the pair, or a stage
+        that lost its capability, never runs again. The action calls this once it has stopped
+        what that instance started.
+        """
+        self._run.forget(stage, instance)
+
     def product(self, fact: str, instance: str = "") -> Any:
         """Return the current value of a fact that a stage before this one produced."""
         producer = self._run.graph.producer(fact)
@@ -1764,7 +1773,7 @@ class _Run:
                 self.values[fact_key] = current
                 if current is None:
                     reasons.append(f"{fact_key} is gone")
-        current_digests = self._digests(spec, instance)
+        current_digests = self._digests(spec, instance, waiting=True)
         recorded = previous["input_digests"] if not self.dry else refreshed["input_digests"]
         reasons += [
             f"{name} changed"
@@ -1824,17 +1833,29 @@ class _Run:
                 ):
                     entry.update(status=INVALIDATED, invalidation=f"{fact_key} changed")
 
-    def _digests(self, spec: Stage, instance: str, *, starting: bool = False) -> dict[str, str]:
+    def _digests(
+        self, spec: Stage, instance: str, *, starting: bool = False, waiting: bool = False
+    ) -> dict[str, str]:
         """Return the digest of every fact instance whose change reruns this stage instance.
 
         `starting` leaves out the facts the stage produces itself, which only its attempt decides,
-        as an attempt that has not returned yet records them.
+        as an attempt that has not returned yet records them. With `waiting`, a plan counts the
+        facts of a stage that would run first as unknown, even where it cannot list their instances.
         """
         digests = {}
         for fact, rerun in self.graph.reruns_of(spec.name):
             if starting and fact.kind != INPUT and self.graph.producer(fact.name) == spec.name:
                 continue
-            for source in self._sources(fact, rerun, spec, instance):
+            try:
+                sources = self._sources(fact, rerun, spec, instance)
+            except (ValueError, KeyError, OSError):
+                # A plan cannot list the instances of a stage that runs first. That run decides
+                # the fact.
+                if not (waiting and self.dry and self.graph.producer(fact.name) in self.pending):
+                    raise
+                self.unknown.append(key(fact.name, "*"))
+                continue
+            for source in sources:
                 fact_key = key(fact.name, source)
                 if self.dry and fact.kind != INPUT and fact_key not in self.values:
                     self.unknown.append(fact_key)
@@ -2246,6 +2267,14 @@ class _Run:
         }
         products = json.loads(json.dumps(source["products"]))
         self._passed(spec, instance, previous, entry, outputs, frozenset(), products, reused)
+
+    def forget(self, stage: str, instance: str) -> None:
+        """Drop the record entry of `stage` for `instance`, which the stage no longer runs for."""
+        if instance in self._stage_instances(self.graph.stages[stage]):
+            raise ValueError(f"{key(stage, instance)} still runs, so its record stays")
+        with self._writing():
+            if self.record["stages"].pop(key(stage, instance), None) is not None:
+                run_record.write(self.directory, self.record)
 
     def record_jobs(self, name: str, jobs: Sequence[str]) -> None:
         """Add Job names to a running attempt's record, and write it before any is created."""
