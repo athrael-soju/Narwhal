@@ -113,6 +113,16 @@ cosign verify ghcr.io/athrael-soju/narwhal@sha256:<digest> ghcr.io/athrael-soju/
 
 cosign fails unless each signature's certificate names the release workflow running on `main` and the signature is in Sigstore's transparency log. The same flags with `cosign verify-attestation --type spdxjson` check each image's SBOM. `gh attestation verify oci://ghcr.io/athrael-soju/narwhal@sha256:<digest> --repo athrael-soju/Narwhal` checks the SLSA build provenance of the Narwhal image.
 
+The wheel and the source archive each carry SLSA build provenance and an SPDX SBOM of the environment that installing the wheel produces. Check both for a downloaded file:
+
+```bash
+gh attestation verify narwhal_inference-<version>-py3-none-any.whl --repo athrael-soju/Narwhal
+gh attestation verify narwhal_inference-<version>-py3-none-any.whl --repo athrael-soju/Narwhal \
+  --predicate-type https://spdx.dev/Document/v2.3
+```
+
+PyPI holds its own publish attestation for each file at `https://pypi.org/integrity/narwhal-inference/<version>/<file>/provenance`.
+
 ### The release manifest
 
 Each GitHub release carries `narwhal-release-manifest.json`, a `narwhal.release-manifest` document that names every image and the chart of the release by digest, and its keyless cosign bundle. Download both from the release and verify the bundle with the same identity:

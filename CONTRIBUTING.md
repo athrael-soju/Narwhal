@@ -441,7 +441,7 @@ python3 tools/maintenance/release.py check --release
 
 The check fails unless the package, citation, manifest and changelog versions agree.
 
-After the release PR merges, the release workflow builds, signs and checks the images, the chart and the release manifest. Then it publishes the reviewed wheel and source archive to GitHub and PyPI, so a failed image build leaves no published version. It publishes only from a public repository whose `NARWHAL_RELEASES_ENABLED` variable is `true`. The `pypi` job runs last, after `attach`, and the `pypi` environment requires a maintainer's approval. Approve it once the images, chart and manifest are public, since the CLI that PyPI ships pulls them.
+After the release PR merges, the release workflow builds, signs and checks the images, the chart and the release manifest. Then it publishes the reviewed wheel and source archive to GitHub and PyPI, so a failed image build leaves no published version. It publishes only from a public repository whose `NARWHAL_RELEASES_ENABLED` variable is `true`. The `pypi` job runs last, after `attach`, and the `pypi` environment requires a maintainer's approval. Approve it once the images, chart and manifest are public, since the CLI that PyPI ships pulls them. `pypi` uploads the files that `sign` attested, and trusted publishing adds PyPI's own attestation for each.
 
 ## Image and chart publishing
 
@@ -455,8 +455,9 @@ Before the `publish` job creates the GitHub release, the same workflow publishes
     2. It signs both images and the chart keylessly with cosign, as the workflow's GitHub OIDC identity.
     3. It attaches each image's SPDX SBOM from syft as a signed attestation.
     4. It attests each image's SLSA build provenance.
-    5. It signs the manifest into `narwhal-release-manifest.json.sigstore.json` with `cosign sign-blob`.
-    6. It runs the `cosign verify` and `cosign verify-blob` of [Verifying a release](docs/deploy/Kubernetes.md#verifying-a-release).
+    5. It installs the wheel into an empty environment and writes that environment's SPDX SBOM with syft. It attests the wheel's and the source archive's SLSA build provenance and that SBOM with `actions/attest`.
+    6. It signs the manifest into `narwhal-release-manifest.json.sigstore.json` with `cosign sign-blob`.
+    7. It runs the `cosign verify`, `cosign verify-blob` and `gh attestation verify` checks of [Verifying a release](docs/deploy/Kubernetes.md#verifying-a-release).
 
   Apart from `pypi`, `sign` is the only job that can request an OIDC token.
 - `attach` uploads the manifest and its bundle to the GitHub release. It skips an asset that is already there. It fails if the release holds a manifest with other bytes, because a fleet pins its SHA-256.

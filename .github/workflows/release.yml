@@ -355,6 +355,7 @@ jobs:
       NARWHAL_CHART_DIGEST: ${{ needs.charts.outputs.narwhal }}
       CERTIFICATE_IDENTITY_REGEXP: '^https://github\.com/athrael-soju/Narwhal/\.github/workflows/release\.yml@refs/heads/main$'
       CERTIFICATE_OIDC_ISSUER: https://token.actions.githubusercontent.com
+      DISTRIBUTION_SBOM_TYPE: https://spdx.dev/Document/v2.3
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -364,6 +365,13 @@ jobs:
         with:
           name: release-manifest
           path: ${{ runner.temp }}/manifest
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-distributions
+          path: dist
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
       - name: Install the pinned cosign and syft
         run: |
           python3 tools/maintenance/chart_tools.py --release "$RUNNER_TEMP/tools"
@@ -401,6 +409,16 @@ jobs:
           syft scan "registry:$IMAGE@$DIGEST" --quiet --output "spdx-json=$RUNNER_TEMP/sbom.spdx.json"
           syft scan "registry:$HOST_IMAGE@$HOST_DIGEST" --quiet \
             --output "spdx-json=$RUNNER_TEMP/host-sbom.spdx.json"
+      # The SBOM lists what installing the wheel puts in an environment that holds nothing else.
+      - name: Write the distributions' SBOM
+        env:
+          SYFT_CHECK_FOR_APP_UPDATE: 'false'
+        run: |
+          set -euo pipefail
+          python -m venv --without-pip "$RUNNER_TEMP/installed"
+          python -m pip --python "$RUNNER_TEMP/installed" install dist/*.whl -c constraints-dev.txt
+          syft scan "dir:$RUNNER_TEMP/installed" --quiet \
+            --output "spdx-json@2.3=$RUNNER_TEMP/distributions-sbom.spdx.json"
       - name: Sign both images, the chart and the manifest, and attach the SBOMs
         run: |
           set -euo pipefail
@@ -426,7 +444,18 @@ jobs:
           subject-name: ghcr.io/athrael-soju/narwhal-host
           subject-digest: ${{ needs.image.outputs.host-digest }}
           push-to-registry: true
+      - name: Attest the distributions' build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/*
+      - name: Attest the distributions' SBOM
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/*
+          sbom-path: ${{ runner.temp }}/distributions-sbom.spdx.json
       - name: Verify each signature as the deployment page does
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           for reference in "$IMAGE@$DIGEST" "$HOST_IMAGE@$HOST_DIGEST" \
@@ -444,6 +473,13 @@ jobs:
             --bundle "$RUNNER_TEMP/manifest/narwhal-release-manifest.json.sigstore.json" \
             --certificate-identity-regexp "$CERTIFICATE_IDENTITY_REGEXP" \
             --certificate-oidc-issuer "$CERTIFICATE_OIDC_ISSUER"
+          for file in dist/*; do
+            gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" \
+              --cert-identity-regex "$CERTIFICATE_IDENTITY_REGEXP" > /dev/null
+            gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" \
+              --cert-identity-regex "$CERTIFICATE_IDENTITY_REGEXP" \
+              --predicate-type "$DISTRIBUTION_SBOM_TYPE" > /dev/null
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-manifest-bundle
