@@ -20,9 +20,15 @@ PUBLISHING_RUN = re.compile(
     r"\bdocker push\b|\bhelm push\b|push-chart|\bcosign (?:sign|attest)\b|release\.py publish"
     r"|\bgh release upload\b"
 )
-PUBLISHING_ACTIONS = ("pypa/gh-action-pypi-publish@", "actions/attest-build-provenance@")
+PUBLISHING_ACTIONS = (
+    "pypa/gh-action-pypi-publish@",
+    "actions/attest-build-provenance@",
+    "actions/attest@",
+)
+ATTESTING = re.compile(r"\bcosign (?:sign|attest)\b|actions/attest(?:-build-provenance)?@")
 # Each action's release on its release page when the pins were last checked.
 CHECKED_ACTIONS = {
+    "actions/attest": (4, 2, 2),
     "actions/attest-build-provenance": (4, 2, 2),
     "actions/checkout": (7, 0, 1),
     "actions/configure-pages": (6, 0, 0),
@@ -324,7 +330,7 @@ class ReleasePermissionTests(unittest.TestCase):
         self.assertEqual(self.jobs["pypi"]["permissions"], {"id-token": "write"})
         for name, job in self.jobs.items():
             text = yaml.safe_dump(job.get("steps", []))
-            if re.search(r"\bcosign (?:sign|attest)\b|attest-build-provenance", text):
+            if ATTESTING.search(text):
                 self.assertEqual(name, "sign")
 
     def test_each_image_and_chart_job_holds_only_what_it_uses(self) -> None:
@@ -353,6 +359,129 @@ class ReleasePermissionTests(unittest.TestCase):
             if (job.get("permissions") or {}).get("packages") == "write"
         }
         self.assertEqual(writers, {"image", "charts", "sign"})
+
+
+class DistributionAttestationTests(unittest.TestCase):
+    def setUp(self) -> None:
+        jobs = load(RELEASE)["jobs"]
+        self.sign = jobs["sign"]
+        self.pypi = jobs["pypi"]
+        self.steps = self.sign["steps"]
+
+    def step(self, name: str) -> dict:
+        [found] = [step for step in self.steps if step.get("name") == name]
+        return found
+
+    def index(self, step: dict) -> int:
+        return self.steps.index(step)
+
+    def downloads(self, job: dict) -> list[dict]:
+        return [
+            step["with"]
+            for step in job["steps"]
+            if step.get("uses", "").startswith("actions/download-artifact@")
+            and step["with"]["name"] == "release-distributions"
+        ]
+
+    def test_the_sign_job_attests_the_distributions_pypi_publishes(self) -> None:
+        self.assertEqual(
+            self.downloads(self.sign), [{"name": "release-distributions", "path": "dist"}]
+        )
+        self.assertEqual(
+            self.downloads(self.pypi), [{"name": "release-distributions", "path": "dist"}]
+        )
+        self.assertNotIn("packages-dir", self.pypi["steps"][-1].get("with", {}))
+
+    def test_the_sbom_lists_an_environment_that_holds_only_the_wheel(self) -> None:
+        script = " ".join(
+            self.step("Write the distributions' SBOM")["run"].replace("\\\n", " ").split()
+        )
+        self.assertIn('python -m venv --without-pip "$RUNNER_TEMP/installed"', script)
+        self.assertIn(
+            'python -m pip --python "$RUNNER_TEMP/installed" install dist/*.whl '
+            "-c constraints-dev.txt",
+            script,
+        )
+        self.assertIn(
+            'syft scan "dir:$RUNNER_TEMP/installed" --quiet '
+            '--source-name narwhal-inference --source-version "$VERSION" '
+            '--output "spdx-json@2.3=$RUNNER_TEMP/distributions-sbom.spdx.json"',
+            script,
+        )
+        python = [
+            index
+            for index, step in enumerate(self.steps)
+            if step.get("uses", "").startswith("actions/setup-python@")
+        ]
+        self.assertEqual(len(python), 1)
+        self.assertLess(python[0], self.index(self.step("Write the distributions' SBOM")))
+
+    def test_provenance_and_the_sbom_name_every_distribution(self) -> None:
+        provenance = self.step("Attest the distributions' build provenance")
+        sbom = self.step("Attest the distributions' SBOM")
+        for step in (provenance, sbom):
+            self.assertTrue(step["uses"].startswith("actions/attest@"), step)
+            self.assertEqual(step["with"]["subject-path"], "dist/*")
+        self.assertEqual(set(provenance["with"]), {"subject-path"})
+        self.assertEqual(
+            sbom["with"]["sbom-path"], "${{ runner.temp }}/distributions-sbom.spdx.json"
+        )
+        self.assertLess(self.index(self.step("Write the distributions' SBOM")), self.index(sbom))
+
+    def test_the_sbom_type_is_the_one_syft_writes(self) -> None:
+        # actions/attest names an SPDX SBOM's predicate after the document's spdxVersion.
+        self.assertEqual(
+            self.sign["env"]["DISTRIBUTION_SBOM_TYPE"], "https://spdx.dev/Document/v2.3"
+        )
+        self.assertIn("spdx-json@2.3=", self.step("Write the distributions' SBOM")["run"])
+
+    def test_the_sign_job_verifies_both_attestations_of_each_distribution(self) -> None:
+        verify = self.step("Verify each signature as the deployment page does")
+        self.assertEqual(verify["env"], {"GH_TOKEN": "${{ github.token }}"})
+        script = " ".join(verify["run"].replace("\\\n", " ").split())
+        self.assertIn("for file in dist/*; do", script)
+        command = (
+            'gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" '
+            '--cert-identity-regex "$CERTIFICATE_IDENTITY_REGEXP"'
+        )
+        self.assertIn(f"{command} > /dev/null", script)
+        self.assertIn(f'{command} --predicate-type "$DISTRIBUTION_SBOM_TYPE" > /dev/null', script)
+        for name in (
+            "Attest the distributions' build provenance",
+            "Attest the distributions' SBOM",
+        ):
+            self.assertLess(self.index(self.step(name)), self.index(verify), name)
+
+    def test_a_retry_attests_no_distribution_that_differs_from_a_published_one(self) -> None:
+        checked = [
+            index
+            for index, step in enumerate(self.steps)
+            if "release.py check-distributions --dist dist" in step.get("run", "")
+        ]
+        self.assertEqual(len(checked), 1)
+        attesting = [
+            index for index, step in enumerate(self.steps) if ATTESTING.search(yaml.safe_dump(step))
+        ]
+        self.assertTrue(attesting)
+        self.assertLess(checked[0], min(attesting))
+        self.assertEqual(self.steps[checked[0]]["env"], {"GH_TOKEN": "${{ github.token }}"})
+
+    def test_the_page_checks_the_attestations_the_sign_job_writes(self) -> None:
+        text = section(KUBERNETES.read_text(), "Verifying a release")
+        commands = re.findall(r"(?m)^gh attestation verify (?:[^\n]*\\\n)*[^\n]*$", text)
+        checked = [shlex.split(command.replace("\\\n", " ")) for command in commands]
+        self.assertEqual(len(checked), 2, commands)
+        for command in checked:
+            self.assertRegex(command[3], r"^narwhal_inference-<version>-py3-none-any\.whl$")
+            self.assertEqual(option(command, "--repo"), "athrael-soju/Narwhal")
+            self.assertEqual(
+                option(command, "--cert-identity-regex"),
+                self.sign["env"]["CERTIFICATE_IDENTITY_REGEXP"],
+            )
+        self.assertNotIn("--predicate-type", checked[0])
+        self.assertEqual(
+            option(checked[1], "--predicate-type"), self.sign["env"]["DISTRIBUTION_SBOM_TYPE"]
+        )
 
 
 class ActionPinTests(unittest.TestCase):
