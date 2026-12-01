@@ -1,17 +1,4 @@
-"""The narwhal chart's RBAC and admission policy, as an API server applies them.
-
-Unit tests read the rendered chart. They cannot ask an API server what a Role grants or run the
-admission policy's CEL. `check(kubectl, namespace, release)` does both on a cluster where the chart
-is installed and returns every case where the server decided otherwise. Each object goes in with
-`kubectl create --dry-run=server`, which stores nothing. `check` binds roles to the users `FORGER`
-and `WORKSTATION`, creates the RuntimeClass `UNLISTED`, and removes all three when it ends.
-`check_lifecycle` uninstalls, installs, upgrades, uninstalls and installs a release again with the
-policy present, and checks that every workload makes its pods.
-
-`python -m tests.deployment.chart_live --kubeconfig PATH --namespace NS --release NAME [--policy
-JSON] [--lifecycle CHART VALUES --upgrade-set KEY=VALUE]` runs the checks against an installed
-release whose model volume values are `--policy`. The lifecycle runs first when requested.
-"""
+"""The narwhal chart's RBAC and admission policy, as an API server applies them."""
 
 from __future__ import annotations
 
@@ -32,8 +19,6 @@ from narwhal.deployment import kubernetes_objects as objects
 from narwhal.deployment.launch_engine import kubernetes as launch_kubernetes
 from narwhal.serving.control_token import ROUTER_TOKEN_ENV
 
-# (API group, resource, verb, resource name or ""), as the controller's Role grants them in
-# its namespace, and its ClusterRole cluster-wide.
 FLEETS = (fleet_resource.GROUP, fleet_resource.PLURAL)
 CONTROLLER_RULES: frozenset[tuple[str, str, str, str]] = frozenset(
     {
@@ -57,14 +42,12 @@ CONTROLLER_RULES: frozenset[tuple[str, str, str, str]] = frozenset(
             ("coordination.k8s.io", "leases", verb, fleet_resource.CONTROLLER_LEASE)
             for verb in ("get", "update")
         ),
-        # router-start reads the router Lease's holder.
         ("coordination.k8s.io", "leases", "get", objects.ROUTER_LEASE),
     }
 )
 
 
 def cluster_rules(namespace: str) -> frozenset[tuple[str, str, str, str]]:
-    """Return what the controller's ClusterRole grants for a release in `namespace`."""
     policy = f"{namespace}-narwhal"
     return frozenset(
         {
@@ -77,8 +60,6 @@ def cluster_rules(namespace: str) -> frozenset[tuple[str, str, str, str]]:
     )
 
 
-# What the controller's Secrets Role grants: create, which RBAC cannot limit to a name, and get
-# on the Secrets it generates.
 SECRET_RULES: frozenset[tuple[str, str, str, str]] = frozenset(
     {
         ("", "secrets", "create", ""),
@@ -88,7 +69,6 @@ SECRET_RULES: frozenset[tuple[str, str, str, str]] = frozenset(
 
 
 def secret_policy_rules(namespace: str) -> frozenset[tuple[str, str, str, str]]:
-    """Return what the controller's Secret policy ClusterRole grants in `namespace`."""
     policy = f"{namespace}-narwhal-secrets"
     return frozenset(
         ("admissionregistration.k8s.io", resource, "get", policy)
@@ -96,12 +76,10 @@ def secret_policy_rules(namespace: str) -> frozenset[tuple[str, str, str, str]]:
     )
 
 
-# What the controller must not do, in its namespace unless the entry says cluster-wide.
 FORBIDDEN: tuple[tuple[str, str, str, str], ...] = (
     ("", "secrets", "get", ""),
     ("", "secrets", "list", ""),
     ("", "secrets", "watch", ""),
-    # Only the Secrets it generates, which it never changes.
     ("", "secrets", "get", "grafana-admin"),
     *(("", "secrets", verb, "") for verb in ("update", "patch", "delete")),
     ("", "pods/exec", "create", ""),
@@ -129,8 +107,6 @@ FORBIDDEN: tuple[tuple[str, str, str, str], ...] = (
     ("admissionregistration.k8s.io", "validatingadmissionpolicies", "update", ""),
     ("apiextensions.k8s.io", "customresourcedefinitions", "update", fleet_resource.CRD_NAME),
 )
-# What the routers' Role grants, and what it must not: the chart makes the router Lease, so
-# the routers create none, which RBAC could not limit to their own.
 ROUTER_RULES: frozenset[tuple[str, str, str, str]] = frozenset(
     ("coordination.k8s.io", "leases", verb, objects.ROUTER_LEASE) for verb in ("get", "update")
 )
@@ -157,19 +133,12 @@ NARWHAL = "registry.example/narwhal@sha256:" + "a" * 64
 OWNER = objects.Owner("fleet", "0b6f4c1e-5d1a-4c55-9f7e-3a1f0f5e9a11", "example")
 CLAIM = {"persistentVolumeClaim": {"claimName": "models", "readOnly": True}}
 RUNTIME_DEFAULT = {"seccompProfile": {"type": "RuntimeDefault"}}
-# A user with the namespace's edit role, and a RuntimeClass the chart's values do not list.
 FORGER = "chart-live-forger"
-# A workstation's identity that may also create Jobs, whose Jobs must still not run as the
-# controller or the routers or mount the state claim.
 WORKSTATION = "chart-live-workstation"
-# The user and group of every engine pod container but the attestation sidecar.
 ROOT = {"runAsUser": 0, "runAsGroup": 0}
-# What an engine pod's checkpoint step adds, to hand the evidence directory to the sidecar.
 CHECKPOINT_CAPABILITIES = ("CHOWN", "FOWNER")
-# The router pods' component label, which the routers' NetworkPolicy admits.
 ROUTER = "router"
 UNLISTED = "chart-live-unlisted"
-# The Kubernetes controller that makes a pod or ReplicaSet for each owner kind.
 MAKERS = {
     "StatefulSet": "statefulset-controller",
     "Job": "job-controller",
@@ -180,10 +149,7 @@ MAKERS = {
 
 @dataclass(frozen=True)
 class Case:
-    """An object, who sends it, and for a refusal the words the policy's message names.
-
-    The sender is the cluster admin when None.
-    """
+    """An object, who sends it, and for a refusal the words the policy's message names."""
 
     document: dict
     words: str = ""
@@ -195,10 +161,7 @@ def controller(namespace: str, release: str) -> str:
 
 
 def made_by(document: Mapping[str, Any], owner: str, name: str = "owner") -> Case:
-    """Return `document` with a controlling owner of kind `owner`, sent by that owner's controller.
-
-    The owner's kind decides which controller sends it.
-    """
+    """Return `document` with a controlling owner of kind `owner`, sent by its controller."""
     made = copy.deepcopy(dict(document))
     api = {"Job": "batch/v1"}.get(owner, "apps/v1")
     made["metadata"]["ownerReferences"] = [
@@ -230,7 +193,6 @@ def _container(**fields: Any) -> dict:
 
 
 def _plain(**fields: Any) -> dict:
-    """Return a pod spec the policy admits, changed by `fields`."""
     return {
         "restartPolicy": "Never",
         "securityContext": copy.deepcopy(RUNTIME_DEFAULT),
@@ -240,11 +202,7 @@ def _plain(**fields: Any) -> dict:
 
 
 def pod_of(document: Mapping[str, Any], name: str) -> dict:
-    """Return the pod a Job, StatefulSet or ReplicaSet makes from its template.
-
-    A StatefulSet's pod also gets a volume for each of its volume claim templates, the claim
-    `<template>-<pod>`.
-    """
+    """Return the pod a Job, StatefulSet or ReplicaSet makes from its template."""
     template = document["spec"]["template"]
     spec = copy.deepcopy(template["spec"])
     for claim in document["spec"].get("volumeClaimTemplates") or []:
@@ -261,7 +219,6 @@ def pod_of(document: Mapping[str, Any], name: str) -> dict:
 
 
 def replica_set(deployment: Mapping[str, Any]) -> dict:
-    """Return the ReplicaSet the Deployment controller makes for `deployment`."""
     spec = deployment["spec"]
     return {
         "apiVersion": "apps/v1",
@@ -294,7 +251,6 @@ def _gate(kind: str, **fields: Any) -> objects.GateJob:
     if kind in objects.HOST_NETWORK_KINDS:
         settings["host_network"] = True
     if kind in objects.MODEL_WRITE_KINDS:
-        # The model Job writes the model volume, as the model stage makes it.
         settings.update(model_volume=CLAIM, model_writes=True)
     settings.update(fields)
     return objects.GateJob(**settings)
@@ -313,7 +269,6 @@ def _without_key(values: dict) -> dict:
 
 
 def _engine_pod(release: str, change: Callable[[dict], object] = lambda spec: None) -> dict:
-    """Return a pod labelled as an engine on the host network, changed by `change`."""
     pod = _pod("engine-x", objects.ENGINE, _plain(hostNetwork=True))
     del pod["spec"]["securityContext"]
     pod["spec"]["serviceAccountName"] = f"{release}-engine"
@@ -322,7 +277,6 @@ def _engine_pod(release: str, change: Callable[[dict], object] = lambda spec: No
 
 
 def _fleet(state_claim: str = "narwhal-state", account: str = "narwhal-engine") -> objects.Fleet:
-    """Return the fleet whose objects the cases build."""
     return objects.Fleet(
         owner=OWNER,
         narwhal_image=NARWHAL,
@@ -341,19 +295,13 @@ def admitted(
     engines: Mapping[str, Any] | None = None,
     state_claim: str = "narwhal-state",
 ) -> dict[str, Case]:
-    """Return the objects the controller's builders make for a fleet in `release`.
-
-    Each object is sent as the controller, and a pod of each workload as the controller of its
-    owner. The workloads are every gate kind, HAProxy and, with `engines` values, the engine
-    StatefulSet.
-    """
+    """Return the objects the controller's builders make for a fleet in `release`."""
     account = f"{release}-engine"
     fleet = _fleet(state_claim, account)
     workloads = [
         objects.job(fleet, _gate(kind, service_account=kind == objects.ACCOUNT_KIND))
         for kind in objects.GATE_KINDS
     ]
-    # A Narwhal gate mounts its own directories of the state volume, each by its subPath.
     workloads.append(objects.job(fleet, _gate("preflight", name="preflight-dirs", state=WORK)))
     workloads += [d for d in objects.haproxy(fleet) if d["kind"] == "Deployment"]
     if engines is not None:
@@ -390,7 +338,6 @@ def admitted(
         found["an engine pod with a non-root sidecar"] = made_by(
             hardened(pod_of(statefulset, "engine-2")), "StatefulSet", "engine"
         )
-    # The router pair, as the controller applies it, reading its fleet files from an emptyDir.
     router = _workload(
         "StatefulSet",
         "chart-live-router",
@@ -404,15 +351,12 @@ def admitted(
     found["a router StatefulSet's pod"] = made_by(
         pod_of(router, "chart-live-router-0"), "StatefulSet", "chart-live-router"
     )
-    # The router StatefulSet runs as the routers' ServiceAccount, and so do the pods the
-    # StatefulSet controller makes for it.
     as_router = copy.deepcopy(router)
     as_router["spec"]["template"]["spec"]["serviceAccountName"] = objects.ROUTER_ACCOUNT
     found["a router StatefulSet as the routers' ServiceAccount"] = Case(as_router, user=sender)
     found["a router pod as the routers' ServiceAccount"] = made_by(
         pod_of(as_router, "chart-live-router-1"), "StatefulSet", objects.ROUTER_SET
     )
-    # The router pair as the builders make it, on emptyDir volumes, the default, and on claims.
     routed = dataclasses.replace(
         fleet, control_token=objects.ApiKey(ROUTER_TOKEN_ENV, "router-token", "token")
     )
@@ -426,12 +370,9 @@ def admitted(
         found[f"a built router pod on {volumes}"] = made_by(
             pod_of(built, objects.ROUTER_PODS[0]), "StatefulSet", objects.ROUTER_SET
         )
-    # An export Job, as the controller makes it from its own image, and its pod.
     export = _export(namespace, claim=state_claim)
     found["an export Job"] = Case(export, user=sender)
     found["an export Job's pod"] = made_by(pod_of(export, "export-pod"), "Job", "export")
-    # The controller's own Deployment makes ReplicaSets and pods that run as its ServiceAccount and
-    # mount the state claim. Helm applies the Deployment, which the lifecycle check makes.
     own = _workload(
         "Deployment",
         f"{release}-controller",
@@ -451,15 +392,12 @@ def admitted(
         "ReplicaSet",
         f"{release}-controller-chartlive",
     )
-    # A ROCm engine, which requests an AMD GPU, runs without a seccomp filter, as Docker's
-    # ROCm launch does.
     found["an unconfined AMD GPU engine pod with IPC_LOCK"] = made_by(
         _engine_pod(release, _unconfined(ROCM_GPU)), "StatefulSet", "engine"
     )
     return found
 
 
-# An AMD GPU, the one resource that lets an engine pod run without a seccomp filter.
 ROCM_GPU = {"amd.com/gpu": "1"}
 
 
@@ -475,12 +413,7 @@ def _unconfined(limits: Mapping[str, str]) -> Callable[[dict], object]:
 
 
 def hardened(pod: Mapping[str, Any], sidecar_user: int = 10002, group: int = 10001) -> dict:
-    """Return an engine pod with its attestation sidecar running as `sidecar_user` in `group`.
-
-    `group` is the controller's. The engine steps run as root and keep only IPC_LOCK. The checkpoint
-    step runs as root and keeps only CHOWN and FOWNER, to hand the pod's evidence directory to the
-    sidecar.
-    """
+    """Return an engine pod with its attestation sidecar running as `sidecar_user` in `group`."""
     found = copy.deepcopy(dict(pod))
     spec = found["spec"]
     for container in [*spec["initContainers"], *spec["containers"]]:
@@ -523,7 +456,6 @@ def _model(source: Mapping[str, Any], read_only: bool = True) -> dict:
 
 
 def _workload(kind: str, name: str, labels: Mapping[str, str], spec: Mapping[str, Any]) -> dict:
-    """Return a Job, StatefulSet or Deployment of one pod template."""
     api = "batch/v1" if kind == "Job" else "apps/v1"
     template_spec = copy.deepcopy(dict(spec))
     if kind != "Job":
@@ -548,14 +480,12 @@ IMAGE = "change an image of the controller's pod or of a pod the controller made
 # The image a pod update swaps in, named by digest so that only the image rule refuses it.
 SWAPPED = "registry.example/narwhal@sha256:" + "b" * 64
 RELABEL = "no one removes or changes the app.kubernetes.io/component="
-# An attempt's work directory and the fleet-limits directory a preflight gate reads.
 WORK_DIR = "deploy/run/stages/preflight/attempt-1"
 LIMITS = "deploy/run/stages/fleet-limits/attempt-1"
 WORK = {WORK_DIR: True, LIMITS: False}
 
 
 def _state_mount(path: str | None, *, read_only: bool = False) -> dict:
-    """Return a mount of the state claim's volume `state`, by subPath `path` or at its root."""
     mount: dict[str, Any] = {"name": "state", "mountPath": f"/narwhal-state/{path or ''}"}
     if path is not None:
         mount["subPath"] = path
@@ -569,7 +499,6 @@ def _export(
     change: Callable[[list[dict]], object] = lambda mounts: None,
     claim: str = "narwhal-state",
 ) -> dict:
-    """Return an export Job as the controller makes it, its mounts changed by `change`."""
     request = kubernetes_export.Request("0" * 32, {}, "")
     export = kubernetes_export.job(
         OWNER,
@@ -586,15 +515,11 @@ def _export(
 
 
 def refused(release: str, namespace: str = "example") -> dict[str, Case]:
-    """Return the objects the policy must refuse whoever sends them, and the Jobs it refuses too.
-
-    The Jobs are refused even from the controller of `release` in `namespace`.
-    """
+    """Return the objects the policy must refuse whoever sends them, and the Jobs it refuses too."""
     gate = objects.labels(objects.GATE, gate="preflight")
     fabric = objects.labels(objects.GATE, gate="fabric-server")
 
     def engine(change: Callable[[dict], object], words: str) -> Case:
-        # Sent as the StatefulSet controller, so the pod passes as an engine but for `change`.
         made = made_by(_engine_pod(release, change), "StatefulSet", "engine")
         return Case(made.document, words, made.user)
 
@@ -717,7 +642,6 @@ def refused(release: str, namespace: str = "example") -> dict[str, Case]:
         "host PID, engine": engine(lambda s: s.update(hostPID=True), "process"),
         "host IPC": pod(_plain(hostIPC=True), "process or IPC"),
         "unconfined seccomp, pod": context("seccomp", seccompProfile={"type": "Unconfined"}),
-        # The engine image's own probe cannot drop the filter on another GPU.
         "an unconfined engine pod without an AMD GPU": engine(
             _unconfined({"nvidia.com/gpu": "1"}), "seccomp"
         ),
@@ -761,12 +685,10 @@ def refused(release: str, namespace: str = "example") -> dict[str, Case]:
             "volume data",
         ),
         "a writable model volume": Case(_pod("model", None, _model(CLAIM, False)), "read-only"),
-        # Only the model-fetch gate writes the model volume, not another gate of the controller.
         "a writable model volume, a preflight gate's pod": Case(
             writer.document, "read-only", writer.user
         ),
     }
-    # The controller's own Jobs mount only directories of the state claim, by subPath.
     root = objects.job(_fleet(), _gate("state", name="state-root"))
     root["spec"]["template"]["spec"]["containers"][0]["volumeMounts"].append(
         {"name": objects.STATE_VOLUME, "mountPath": objects.STATE_MOUNT}
@@ -793,8 +715,6 @@ def refused(release: str, namespace: str = "example") -> dict[str, Case]:
     cases["an export Job that writes the run record"] = Case(
         _export(namespace, lambda mounts: mounts[0].pop("readOnly")), SUBPATH, sender
     )
-    # No long-running pod of the controller's mounts the state claim, so none hangs its node's
-    # shutdown on a lost NFS server. Only gate Jobs and the controller's own pods do.
     state = [{"name": "state", "persistentVolumeClaim": {"claimName": "narwhal-state"}}]
     on_state = _plain(
         volumes=state,
@@ -822,7 +742,6 @@ def refused(release: str, namespace: str = "example") -> dict[str, Case]:
     cases["an engine pod made with a checked launch"] = Case(
         checked.document, CHECKED, checked.user
     )
-    # The same holds for the sidecar's port, which the cluster's Prometheus scrapes on the node.
     ported = made_by(_pod("engine-p", objects.ENGINE, _plain()), "StatefulSet", "engine")
     ported.document["metadata"]["annotations"] = {ATTESTATION_PORT_ANNOTATION: "22"}
     cases["an engine pod made with an attestation port"] = Case(
@@ -842,10 +761,7 @@ def refused(release: str, namespace: str = "example") -> dict[str, Case]:
 
 
 def forged(release: str) -> dict[str, Case]:
-    """Return what a user with the namespace's edit role sends with the controller's object labels.
-
-    The policy refuses each.
-    """
+    """Return what a user with the namespace's edit role sends with the controller's labels."""
     fabric = objects.labels(objects.GATE, gate="fabric-server")
     engine = objects.labels(objects.ENGINE)
     reserved = "only the fleet controller's workloads carry"
@@ -898,7 +814,6 @@ def forged(release: str) -> dict[str, Case]:
         "a Deployment with the HAProxy label": Case(
             _workload("Deployment", "proxy", objects.labels(objects.HAPROXY), _plain()), reserved
         ),
-        # A pod that would pass for an export Job's pod, whose log the workstation reads.
         "a pod naming an export Job as its controller": Case(
             made_by(_pod("export-x", None, _plain()), "Job", "export-x").document, JOB_POD
         ),
@@ -950,10 +865,7 @@ STATE = "mount the state claim"
 
 
 def workstation_refused(release: str, state_claim: str = "narwhal-state") -> dict[str, Case]:
-    """Return Jobs and pods that would hand their sender the controller's token or state secrets.
-
-    A workstation that may create Jobs sends them, or a user with `edit`. The policy refuses each.
-    """
+    """Return Jobs and pods that would hand their sender the controller's token or state secrets."""
     account = _plain(serviceAccountName=f"{release}-controller")
     state = {"name": "state", "persistentVolumeClaim": {"claimName": state_claim}}
     mounted = _plain(
@@ -997,7 +909,6 @@ def workstation_refused(release: str, state_claim: str = "narwhal-state") -> dic
             ACCOUNT,
             FORGER,
         ),
-        # The routers' token renews the router Lease, so only the router pods hold it.
         "a Job as the routers' ServiceAccount": Case(
             _workload("Job", "as-router", plain, router), ROUTER_ACCOUNT, WORKSTATION
         ),
@@ -1016,7 +927,6 @@ def workstation_refused(release: str, state_claim: str = "narwhal-state") -> dic
     return cases
 
 
-# Model volume sources, against which the admission policy and `check_model_volume` agree.
 MODEL_VOLUMES: tuple[dict, ...] = (
     CLAIM,
     *(
@@ -1052,8 +962,6 @@ MODEL_VOLUMES: tuple[dict, ...] = (
     {"csi": {"driver": "csi.example.com", "readOnly": True}},
     {"csi": {"driver": "hostpath.csi.k8s.io", "readOnly": True}},
 )
-# The chart's model volume values: its defaults, every source with lists, and hostPath without
-# a prefix.
 POLICIES: tuple[dict[str, list[str]], ...] = (
     {"modelVolumeSources": ["persistentVolumeClaim"]},
     {
@@ -1063,7 +971,6 @@ POLICIES: tuple[dict[str, list[str]], ...] = (
         "modelNfsPathPrefixes": ["/exports/models"],
         "modelCsiDrivers": ["csi.example.com"],
     },
-    # nfs and its server listed, but no exported directory.
     {"modelVolumeSources": ["nfs"], "modelNfsServers": ["nfs.example.com"]},
     {"modelVolumeSources": ["hostPath"]},
 )
@@ -1187,7 +1094,6 @@ def check_admission(
 
 
 def check_relabel(run: Run, namespace: str) -> list[str]:
-    """Check that the forger cannot give a pod it creates the gate label or the job-name label."""
     case = Case(_pod("chart-live-relabel", None, _plain()), user=FORGER)
     ok, error = _create(run, namespace, case, dry_run=False)
     if not ok:
@@ -1221,7 +1127,6 @@ def check_relabel(run: Run, namespace: str) -> list[str]:
 
 
 def _add_ephemeral(run: Run, namespace: str, pod: str) -> tuple[bool, str]:
-    """Add an ephemeral container to `pod` as the cluster admin, with --dry-run=server."""
     patch = {"spec": {"ephemeralContainers": [_container(name="debug")]}}
     result = run(
         [
@@ -1242,10 +1147,7 @@ def _add_ephemeral(run: Run, namespace: str, pod: str) -> tuple[bool, str]:
 
 
 def _swap_image(run: Run, namespace: str, pod: str, user: str | None) -> tuple[bool, str]:
-    """Change the image of `pod`'s first container as `user`, or as the cluster admin.
-
-    The patch uses --dry-run=server.
-    """
+    """Change the image of `pod`'s first container as `user`, or as the cluster admin."""
     patch = [{"op": "replace", "path": "/spec/containers/0/image", "value": SWAPPED}]
     result = run(
         [
@@ -1278,7 +1180,6 @@ def _first_pod(run: Run, namespace: str, selector: str, timeout_s: float = 60) -
 
 
 def _unlabel(run: Run, namespace: str, pod: str) -> tuple[bool, str]:
-    """Take the component label off `pod` as the cluster admin, with --dry-run=server."""
     result = run(
         [
             "label",
@@ -1295,13 +1196,7 @@ def _unlabel(run: Run, namespace: str, pod: str) -> tuple[bool, str]:
 
 
 def check_ephemeral(run: Run, namespace: str, release: str) -> list[str]:
-    """Check which pods accept an ephemeral container or a new image.
-
-    The controller's pod, a gate Job's pod (even after an attempt to take its component label off)
-    and a pod that runs as the engines' ServiceAccount refuse an ephemeral container, and refuse a
-    new image from the forger. The cluster admin may change a gate pod's image. A plain pod accepts
-    both from anyone.
-    """
+    """Check which pods accept an ephemeral container or a new image."""
     found = []
 
     def swap_refused(pod: str, what: str) -> None:
@@ -1412,10 +1307,7 @@ def _binding(name: str, namespace: str, kind: str, role: str, user: str) -> dict
 
 @contextmanager
 def _fixtures(run: Run, namespace: str, release: str) -> Iterator[None]:
-    """Create the forger's edit role, the workstation's roles and the unlisted RuntimeClass.
-
-    They exist for the duration of the checks.
-    """
+    """Create the forger's edit role, the workstation's roles and the unlisted RuntimeClass."""
     binding = _binding(FORGER, namespace, "ClusterRole", "edit", FORGER)
     workstation_role = {
         "apiVersion": "rbac.authorization.k8s.io/v1",
@@ -1464,7 +1356,6 @@ def check(
     with _fixtures(run, namespace, release):
         return [
             *check_rbac(run, namespace, release),
-            # The builders' objects mount a claim as the model volume.
             *(check_admission(run, namespace, release, engines) if allows(policy, CLAIM) else []),
             *check_relabel(run, namespace),
             *check_ephemeral(run, namespace, release),
@@ -1473,10 +1364,7 @@ def check(
 
 
 def _workloads_created(run: Run, namespace: str, release: str) -> str:
-    """Return '' once every Deployment and StatefulSet of `release` has made all its pods.
-
-    Otherwise return what is missing, with the events of any pod the API server refused.
-    """
+    """Return '' once every Deployment and StatefulSet of `release` has made all its pods."""
     selector = f"app.kubernetes.io/instance={release}"
     result = run(
         ["get", "deployments,statefulsets", "-n", namespace, "-l", selector, "-o", "json"], None
@@ -1516,19 +1404,12 @@ def check_lifecycle(
     upgrade: Sequence[str],
     wait: float = 90.0,
 ) -> list[str]:
-    """Uninstall the installed `release`, then install, upgrade, uninstall and install it again.
-
-    Every step runs with the namespace's admission policy present, and the second uninstall waits
-    for a foreground delete. `install` is the chart and values arguments of each install. `upgrade`
-    is those of the upgrade, which should change the workloads' pod templates. After each install
-    and upgrade, every workload of the release must make its pods.
-    """
+    """Uninstall the installed `release`, then install, upgrade, uninstall and install it again."""
     policy = f"{namespace}-narwhal"
     steps = (
         ("uninstall", ["uninstall", release, "-n", namespace]),
         ("install", ["install", release, *install, "-n", namespace]),
         ("upgrade", ["upgrade", release, *upgrade, "-n", namespace]),
-        # The garbage collector removes the finalizer of each foreground delete as itself.
         (
             "uninstall in the foreground",
             ["uninstall", release, "-n", namespace, "--cascade", "foreground", "--wait"],

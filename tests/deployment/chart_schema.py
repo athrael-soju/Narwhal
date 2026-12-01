@@ -1,9 +1,4 @@
-"""Check a value against a JSON schema, as helm and the API server do.
-
-The tests check many fleets against the CRD's schema, too many to send each to a server. This
-checks the keywords the schema uses and refuses one it does not know, so a schema change cannot
-pass here unchecked.
-"""
+"""Check a value against a JSON schema, as helm and the API server do."""
 
 from __future__ import annotations
 
@@ -126,11 +121,7 @@ def _counted(keyword: str) -> str:
 
 
 def json_schema(node: Any) -> Any:
-    """Return a CRD's structural schema as JSON schema.
-
-    It drops the `x-kubernetes-` extensions and formats and refuses every property it does not name,
-    as `kubectl --validate` does.
-    """
+    """Return a CRD's structural schema as JSON schema."""
     if isinstance(node, list):
         return [json_schema(item) for item in node]
     if not isinstance(node, dict):
@@ -149,10 +140,7 @@ def json_schema(node: Any) -> Any:
 
 
 def spec_schema() -> dict:
-    """Return the JSON schema of a fleet's `spec` on Kubernetes, without the CEL rules.
-
-    Only the API server runs CEL, so the fields its rules require there are required here too.
-    """
+    """Return the JSON schema of a fleet's `spec` on Kubernetes, without the CEL rules."""
     from narwhal.deployment import fleet_resource
 
     schema = dict(json_schema(copy.deepcopy(fleet_resource.SCHEMA["properties"]["spec"])))

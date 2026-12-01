@@ -109,8 +109,6 @@ def controller(root: Path, selected: str) -> None:
             launch._profiles(context.directory, lifecycle.read(root / "fleet.json"), self.spec)
 
     def start_router(self, context):
-        # The router stage of a launched fleet, with a synthetic service as its router. The
-        # verify stage after it reads the fleet file the router loads.
         lifecycle.write(self.run / "fleet.json", lifecycle.read(root / "fleet.json"))
         url = self.config["router_url"]
         argv = [sys.executable, "-m", MODULE, "service", str(registry)]
@@ -133,7 +131,6 @@ def controller(root: Path, selected: str) -> None:
             barrier(root, selected)
         return Outcome({"router_identity": dict(outcome.processes[0])}, outcome.processes)
 
-    # The stages before the router's pass at once. The router and profiling run their helpers.
     stubs = {
         "package": lambda self, context: fleet(context),
         "prepare_engine": lambda self, context: Outcome(
@@ -169,13 +166,11 @@ def controller(root: Path, selected: str) -> None:
             patch.object(Path, "replace", replace),
         ):
             stack.enter_context(patched)
-        # The verify stage, the graph's last, runs the preflight helper after the router starts.
         lifecycle.up(root)
 
 
 def wait_workers(registry: Path, count: int) -> None:
     deadline = time.monotonic() + 4
-    # The registry also holds the controller's own identity.
     while len(list(registry.glob("pid-*.json"))) < count + 1:
         if time.monotonic() >= deadline:
             raise TimeoutError("synthetic workers did not register")

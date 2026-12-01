@@ -125,7 +125,6 @@ def attestation_evidence(run: Path, attempt: Path, plan: dict, container_id: str
     (attempt / "metrics.txt").write_text(f"process_start_time_seconds {CONTAINER_STARTED_S}\n")
 
 
-# The connector class the runtime check resolves for NixlConnector, as its probe logs it.
 RESOLVED_CONNECTOR = "vllm.distributed.kv_transfer.kv_connector.v1.nixl.connector.NixlPullConnector"
 
 
@@ -135,7 +134,6 @@ def engine_answers(reference: Path) -> EngineAnswers:
         return {key: value for key, value in record.items() if key not in bound}
 
     binding = ("plan_sha256", "image_id", "container_id")
-    # Each inspection prints one tagged record, as its script in the image would.
     printed = {
         MODEL_DIMENSIONS_CAPTURE_TAG: captured(
             "model-dimensions.live.json", "image_id", "container_id", "model_revision"
