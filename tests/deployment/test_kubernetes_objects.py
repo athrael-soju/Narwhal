@@ -657,6 +657,16 @@ class EngineTests(unittest.TestCase):
         discovery = template(objects.job(self.fleet, gate(entry("discover-node-a"))))
         self.assertIn(model, discovery["volumes"])
 
+    def test_the_engine_pods_carry_the_fleets_tolerations(self):
+        self.assertNotIn(
+            "tolerations", template(by_name(self.documents)[("StatefulSet", "engine")])
+        )
+        tolerations = ({"key": "example.com/dedicated", "operator": "Exists"},)
+        tolerant = objects.engines(self.fleet_with(tolerations=tolerations), self.values)
+        engines = by_name(tolerant)[("StatefulSet", "engine")]
+        self.assertEqual(template(engines)["tolerations"], list(tolerations))
+        self.assertEqual(policy_refusals(engines), [])
+
     def fleet_with(self, **overrides: Any) -> Fleet:
         settings = {name: getattr(self.fleet, name) for name in self.fleet.__dataclass_fields__}
         settings.update(overrides)
@@ -699,6 +709,19 @@ class GateTests(unittest.TestCase):
         [container] = spec["containers"]
         self.assertEqual(container["image"], chart_fixtures.FABRIC_IMAGE)
         self.assertEqual(container["resources"]["limits"], {"rdma.example.com/hca": "1"})
+
+    def test_a_gate_pinned_to_a_node_carries_the_fleets_tolerations(self):
+        tolerations = ({"key": "example.com/dedicated", "value": "inference"},)
+        tolerant = fleet(tolerations=tolerations)
+        for name, pinned in (("fabric-node-a-node-b-server", True), ("preflight", False)):
+            with self.subTest(name):
+                spec = template(objects.job(tolerant, gate(entry(name))))
+                self.assertEqual("nodeName" in spec, pinned)
+                if pinned:
+                    self.assertEqual(spec["tolerations"], list(tolerations))
+                else:
+                    self.assertNotIn("tolerations", spec)
+                self.assertNotIn("tolerations", template(objects.job(fleet(), gate(entry(name)))))
 
     def test_a_gates_command_and_variables_reach_its_shell_as_written(self):
         # The kubelet expands `$$` to `$` and `$(NAME)` to a variable the container defines.

@@ -506,6 +506,11 @@ class Rules(unittest.TestCase):
         released = fleet_fixtures.full_fleet()
         released["spec"]["release"] = {"version": "1.2.3", "manifestSha256": "a" * 64}
         documents.append(released)
+        tolerated = fleet_fixtures.full_fleet()
+        tolerated["spec"]["engines"]["tolerations"] = [
+            {"key": "example.com/dedicated", "operator": "Equal", "value": "inference"}
+        ]
+        documents.append(tolerated)
         checked = set()
         for document in documents:
             for path, value in strings(document["spec"], "spec"):
@@ -954,6 +959,34 @@ class ControllerDefaultTests(unittest.TestCase):
                 kubernetes_target.node_choice(env)
         with self.assertRaisesRegex(ValueError, "nodeCount"):
             kubernetes_target.node_choice({fleet_resource.NODE_COUNT_ENV: "0"})
+
+    def test_tolerations_reach_the_controller_and_rerun_access(self) -> None:
+        tolerations = [
+            {"key": "example.com/dedicated", "operator": "Equal", "value": "inference"},
+            {"key": "maintenance", "operator": "Exists", "effect": "NoExecute"},
+        ]
+        env = self.env(lambda d: d["spec"]["engines"].update(tolerations=tolerations))
+        self.assertEqual(kubernetes_target.tolerations(env), tolerations)
+        self.assertEqual(kubernetes_target.fact_of(fleet_resource.TOLERATIONS_ENV), "cluster")
+        self.assertEqual(kubernetes_target.tolerations(self.env(lambda d: None)), [])
+        toleration = at("spec.engines.tolerations")["items"]
+        self.assertIn(
+            "has(self.key) || (has(self.operator) && self.operator == 'Exists')", rules(toleration)
+        )
+        self.assertIn(
+            "!has(self.tolerationSeconds) || (has(self.effect) && self.effect == 'NoExecute')",
+            rules(toleration),
+        )
+        self.assertEqual(fleet_resource.TARGET_ONLY["spec.engines.tolerations"], "Kubernetes")
+
+    def test_ssh_hosts_refuse_tolerations(self) -> None:
+        from narwhal.deployment import fleet_spec
+
+        document = fleet_fixtures.changed(
+            lambda d: d["spec"]["engines"].update(tolerations=[{"operator": "Exists"}])
+        )
+        problems = fleet_spec.check_document(document, target="ssh")
+        self.assertTrue(any(p.startswith("spec.engines.tolerations chooses") for p in problems))
 
     def test_ssh_hosts_still_need_the_image_and_the_tree(self) -> None:
         from narwhal.deployment import fleet_spec

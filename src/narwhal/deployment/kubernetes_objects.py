@@ -397,7 +397,8 @@ class Fleet:
     `engine_account` is the engines' ServiceAccount, which the chart makes. `rdma_resource` and
     `model_volume` are the engines' RDMA resource name and model volume source. `run_as_user` and
     `run_as_group` are the non-root IDs the routers and every gate in the Narwhal image run as, the
-    chart's `controller.runAsUser` and `runAsGroup`.
+    chart's `controller.runAsUser` and `runAsGroup`. `tolerations` are the fleet's
+    `spec.engines.tolerations`, which the engine pods and the gate Jobs pinned to a node carry.
     """
 
     owner: Owner
@@ -416,6 +417,7 @@ class Fleet:
     haproxy_replicas: int = 1
     run_as_user: int = 10001
     run_as_group: int = 10001
+    tolerations: tuple[Mapping[str, Any], ...] = ()
 
     def __post_init__(self) -> None:
         _digest(self.narwhal_image, "the Narwhal image")
@@ -441,6 +443,8 @@ class Fleet:
             # 0 is root; Kubernetes takes IDs up to 2^31 - 1.
             if type(value) is not int or not 0 < value < 2**31:
                 raise ValueError(f"the routers run as a non-root {what} ID, not {value!r}")
+        if not all(isinstance(toleration, Mapping) for toleration in self.tolerations):
+            raise ValueError("each toleration must be an object")
 
 
 def _volume_source(source: Mapping[str, Any], what: str) -> None:
@@ -485,7 +489,8 @@ def engines(
 
     `values` are `engine_set.statefulset_values` of every engine's launch. With `placement`, which
     must name a node for every engine role, each pod waits at the placement scheduling gate until
-    the target pins it to that node. The pods mount no claim but the model's.
+    the target pins it to that node. The pods mount no claim but the model's, and carry the fleet's
+    tolerations.
     """
     owner = fleet.owner
     engine_set.check(
@@ -536,6 +541,8 @@ def engines(
                 )
             _name(placement[role], f"{role}'s node")
         spec["schedulingGates"] = [{"name": PLACEMENT_GATE}]
+    if fleet.tolerations:
+        spec["tolerations"] = [*spec.get("tolerations", []), *map(dict, fleet.tolerations)]
     documents: list[dict[str, Any]] = []
     for item in values["configMaps"]:
         name = _name(item["metadata"]["name"], "an engine ConfigMap")
@@ -706,7 +713,8 @@ def job(fleet: Fleet, gate: GateJob) -> dict[str, Any]:
     """Return the Job of one gate, which runs once within its time limit.
 
     Only the gates that call engines get the engine API key, and only a sidecar-verify Job
-    gets a ServiceAccount token. A gate in no image of its own runs the controller's.
+    gets a ServiceAccount token. A gate in no image of its own runs the controller's. A gate
+    pinned to a node carries the fleet's tolerations.
     """
     fabric = gate.kind.startswith("fabric-")
     # A probe reads the host's interfaces and routes, and holds the fleet's RDMA resource, as
@@ -804,6 +812,9 @@ def job(fleet: Fleet, gate: GateJob) -> dict[str, Any]:
         spec["automountServiceAccountToken"] = False
     if gate.node:
         spec["nodeName"] = gate.node
+        # A gate on an engine node passes the taints the engine pods tolerate.
+        if fleet.tolerations:
+            spec["tolerations"] = [dict(toleration) for toleration in fleet.tolerations]
     if gate.runtime_class:
         spec["runtimeClassName"] = gate.runtime_class
     if fabric or gate.host_network:

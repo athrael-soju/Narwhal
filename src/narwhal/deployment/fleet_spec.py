@@ -632,7 +632,7 @@ def check_document(document: Mapping[str, Any], *, target: str) -> list[str]:
         problems.extend(
             f"spec.engines.{name} chooses Kubernetes nodes; on SSH hosts spec.ssh.hosts lists "
             "the engine hosts"
-            for name in ("nodeCount", "nodeSelector")
+            for name in ("nodeCount", "nodeSelector", "tolerations")
             if name in engines
         )
     if target == "ssh" and isinstance(spec, dict) and "reuseFrom" in spec:

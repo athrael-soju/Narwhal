@@ -466,6 +466,38 @@ class NodeSelectionTests(unittest.TestCase):
         _, skipped = topology.node_machines([*nodes, other], (), "nvidia.com/gpu")
         self.assertEqual(len(skipped), 1)
 
+    def test_a_taint_the_fleet_tolerates_keeps_the_node(self):
+        dedicated = {"key": "dedicated", "value": "inference", "effect": "NoSchedule"}
+        nodes = [
+            gpu_node("gpu-a", dedicated),
+            gpu_node("gpu-b", {"key": "maintenance", "effect": "NoExecute"}),
+        ]
+        tolerations = [{"key": "dedicated", "operator": "Equal", "value": "inference"}]
+        machines, skipped = topology.node_machines(nodes, (), "nvidia.com/gpu", tolerations)
+        self.assertEqual([m.name for m in machines], ["gpu-a"])
+        self.assertEqual(len(skipped), 1)
+        self.assertIn("node gpu-b carries the taint maintenance:NoExecute", skipped[0])
+
+    def test_a_toleration_matches_a_taint_as_the_scheduler_does(self):
+        taint = {"key": "dedicated", "value": "inference", "effect": "NoSchedule"}
+        for toleration, matches in (
+            ({"key": "dedicated", "operator": "Equal", "value": "inference"}, True),
+            # Equal is the default operator.
+            ({"key": "dedicated", "value": "inference", "effect": "NoSchedule"}, True),
+            ({"key": "dedicated", "operator": "Exists"}, True),
+            ({"operator": "Exists"}, True),
+            ({"operator": "Exists", "effect": "NoSchedule"}, True),
+            ({"key": "dedicated", "value": "training"}, False),
+            ({"key": "dedicated", "operator": "Exists", "effect": "NoExecute"}, False),
+            ({"key": "other", "operator": "Exists"}, False),
+            ({"operator": "Exists", "effect": "NoExecute"}, False),
+        ):
+            with self.subTest(toleration):
+                self.assertEqual(topology.tolerates(toleration, taint), matches)
+                node = gpu_node("gpu-a", taint)
+                found = topology.untolerated(node, (), [toleration])
+                self.assertEqual(found, [] if matches else ["dedicated=inference:NoSchedule"])
+
     def test_every_gpu_node_tainted_names_no_node(self):
         nodes = [gpu_node("gpu-a", {"key": "dedicated", "effect": "NoSchedule"})]
         with self.assertRaisesRegex(ValueError, "no Ready, schedulable node with a GPU resource"):

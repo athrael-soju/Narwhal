@@ -423,17 +423,33 @@ _EXCLUDING = ("NoSchedule", "NoExecute")
 CONDITION_TAINTS = "node.kubernetes.io/"
 
 
-def untolerated(node: Mapping[str, Any], resources: Sequence[str] = ()) -> list[str]:
+def tolerates(toleration: Mapping[str, Any], taint: Mapping[str, Any]) -> bool:
+    """Return whether `toleration` matches `taint`, as the Kubernetes scheduler matches them."""
+    effect, key = toleration.get("effect") or "", toleration.get("key") or ""
+    if (effect and effect != taint.get("effect")) or (key and key != taint.get("key")):
+        return False
+    if toleration.get("operator") == "Exists":
+        return True
+    return (toleration.get("value") or "") == (taint.get("value") or "")
+
+
+def untolerated(
+    node: Mapping[str, Any],
+    resources: Sequence[str] = (),
+    tolerations: Sequence[Mapping[str, Any]] = (),
+) -> list[str]:
     """Return each taint of `node` that keeps the engine pods off it, as `key[=value]:effect`.
 
-    Engine pods carry no toleration of their own, so every NoSchedule and NoExecute taint counts. A
-    taint whose key is one of `resources`, the extended resources the pods request, does not count.
-    Clusters that taint a GPU node by its resource name, such as `nvidia.com/gpu`, add the
+    Every NoSchedule and NoExecute taint counts unless one of `tolerations`, the fleet's, matches
+    it. A taint whose key is one of `resources`, the extended resources the pods request, does not
+    count. Clusters that taint a GPU node by its resource name, such as `nvidia.com/gpu`, add the
     toleration to each pod that requests the resource.
     """
     found = []
     for taint in (node.get("spec") or {}).get("taints") or []:
         key, effect = str(taint.get("key") or ""), str(taint.get("effect") or "")
+        if any(tolerates(toleration, taint) for toleration in tolerations):
+            continue
         if effect in _EXCLUDING and key not in resources:
             value = f"={taint['value']}" if taint.get("value") else ""
             found.append(f"{key}{value}:{effect}")
@@ -450,12 +466,16 @@ def tainted(taints: Sequence[str]) -> str:
 
 
 def node_machines(
-    nodes: Sequence[Mapping[str, Any]], chosen: Sequence[str], gpu_resource: str = ""
+    nodes: Sequence[Mapping[str, Any]],
+    chosen: Sequence[str],
+    gpu_resource: str = "",
+    tolerations: Sequence[Mapping[str, Any]] = (),
 ) -> tuple[list[Machine], list[str]]:
     """Return the Ready, schedulable GPU nodes (or the `chosen` ones) and the nodes skipped.
 
     `gpu_resource`, when the fleet names it, is the GPU resource each node must offer. A node whose
-    taints keep the engine pods off it is not schedulable for them.
+    taints keep the engine pods off it, which carry the fleet's `tolerations`, is not schedulable
+    for them.
     """
     machines, skipped = [], []
     by_name = {str(node["metadata"]["name"]): node for node in nodes}
@@ -472,7 +492,7 @@ def node_machines(
         if not gpus:
             why = why or f"offers no {gpu_resource or 'GPU resource'}"
         rdma = _resource(allocatable, _rdma)
-        if not why and (taints := untolerated(node, [*gpus, *rdma])):
+        if not why and (taints := untolerated(node, [*gpus, *rdma], tolerations)):
             why = tainted(taints)
         if why:
             if chosen:

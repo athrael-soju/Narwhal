@@ -3081,6 +3081,34 @@ class DerivedTopologyTests(KubernetesTest):
             ["gpu-a", "gpu-b"],
         )
 
+    def test_a_gpu_node_with_a_taint_the_fleet_tolerates_runs_engines(self):
+        self.taint("gpu-c", key="dedicated", value="training", effect="NoSchedule")
+        tolerations = [
+            {"key": "dedicated", "operator": "Equal", "value": "training", "effect": "NoSchedule"}
+        ]
+        self.without_nodes(tolerations=tolerations)
+        code, result = self.deploy("run", "--until", "engine-start")
+        self.assertEqual(code, 0, result)
+        inventory = json.loads(self.record_file("access", "access.json"))["inventory"]
+        self.assertEqual([entry["node"] for entry in inventory], ["gpu-a", "gpu-b", "gpu-c"])
+        # Each Job pinned to a node, and each engine pod, tolerates the taint.
+        pinned = [job["job"] for job in self.rig.jobs.values() if job["entry"].get("node")]
+        self.assertIn("gpu-c", {job["entry"].get("node") for job in self.rig.jobs.values()})
+        for job in pinned:
+            self.assertEqual(job["spec"]["template"]["spec"]["tolerations"], tolerations)
+        engines = self.rig.store.get(STATEFUL_SET, NAMESPACE, "engine")
+        self.assertEqual(engines["spec"]["template"]["spec"]["tolerations"], tolerations)
+
+    def test_a_named_node_with_a_taint_the_fleet_tolerates_passes_access(self):
+        self.taint("gpu-b", key="dedicated", value="training", effect="NoSchedule")
+        tolerated = copy.deepcopy(self.rig.fleet)
+        tolerated["spec"]["engines"]["tolerations"] = [{"key": "dedicated", "operator": "Exists"}]
+        self.rig.fleet = self.rig.store.put(tolerated)
+        self.rig.env = kubernetes_target.settings_env(self.rig.fleet, self.rig.settings)
+        with patch.dict(os.environ, self.rig.env, clear=True):
+            code, result = self.deploy("run", "--until", "access")
+        self.assertEqual(code, 0, result)
+
     def test_a_named_node_with_a_taint_fails_access_and_names_it(self):
         self.taint("gpu-b", key="dedicated", value="training", effect="NoSchedule")
         code, result = self.deploy("run", "--until", "discover")
