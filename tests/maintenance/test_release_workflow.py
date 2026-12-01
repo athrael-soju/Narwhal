@@ -40,8 +40,18 @@ CHECKED_ACTIONS = {
     "amannn/action-semantic-pull-request": (6, 1, 4),
     "github/codeql-action": (4, 39, 5),
     "googleapis/release-please-action": (5, 0, 0),
+    "ossf/scorecard-action": (2, 6, 0),
     "pypa/gh-action-pypi-publish": (1, 14, 3),
 }
+SCORECARD = WORKFLOWS / "scorecard.yml"
+# The steps api.scorecard.dev accepts in a job that publishes results.
+SCORECARD_ACTIONS = (
+    "actions/checkout",
+    "actions/upload-artifact",
+    "github/codeql-action/upload-sarif",
+    "ossf/scorecard-action",
+    "step-security/harden-runner",
+)
 STATUS_FUNCTIONS = re.compile(r"\b(?:always|failure|cancelled)\(\)")
 PINNED = re.compile(r"^[\w.-]+/[\w.-]+(?:/[\w./-]+)?@[0-9a-f]{40}$")
 
@@ -100,6 +110,28 @@ def id_token_jobs(workflow: dict) -> set[str]:
         for name, job in workflow["jobs"].items()
         if (job.get("permissions") or {}).get("id-token") == "write"
     }
+
+
+def scorecard_violations(workflow: dict) -> list[str]:
+    """Return the workflow's breaches of api.scorecard.dev's rules for published results."""
+    found = [key for key in ("env", "defaults") if key in workflow]
+    if any(value == "write" for value in (workflow.get("permissions") or {}).values()):
+        found.append("workflow write permission")
+    for name, job in workflow["jobs"].items():
+        steps = job.get("steps", [])
+        if not any(step.get("uses", "").startswith("ossf/scorecard-action@") for step in steps):
+            if (job.get("permissions") or {}).get("id-token") == "write":
+                found.append(f"{name}: id-token")
+            continue
+        found += [
+            f"{name}: {key}" for key in ("env", "defaults", "container", "services") if key in job
+        ]
+        if not str(job.get("runs-on", "")).startswith("ubuntu-"):
+            found.append(f"{name}: runs-on")
+        for step in steps:
+            if step.get("uses", "").split("@")[0] not in SCORECARD_ACTIONS:
+                found.append(f"{name}: {step.get('uses') or step.get('run')}")
+    return found
 
 
 def documented_cosign_verify() -> list[str]:
@@ -558,6 +590,57 @@ class ActionPinTests(unittest.TestCase):
     def test_the_pin_check_refuses_a_tag_or_branch(self) -> None:
         for action in ("actions/checkout@v7", "actions/checkout@main", "actions/checkout@3d3c42e"):
             self.assertIsNone(PINNED.match(action), action)
+
+
+class ScorecardTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.workflow = load(SCORECARD)
+        self.job = self.workflow["jobs"]["analysis"]
+
+    def test_scorecard_runs_on_main_and_publishes_its_results(self) -> None:
+        on = triggers(self.workflow)
+        self.assertEqual(set(on), {"branch_protection_rule", "push", "schedule"})
+        self.assertEqual(on["push"], {"branches": ["main"]})
+        [scorecard] = [
+            step for step in self.job["steps"] if step["uses"].startswith("ossf/scorecard-action@")
+        ]
+        self.assertIs(scorecard["with"]["publish_results"], True)
+        sarif = scorecard["with"]["results_file"]
+        uploads = [s["with"] for s in self.job["steps"] if "upload-sarif@" in s["uses"]]
+        self.assertEqual(uploads, [{"sarif_file": sarif}])
+
+    def test_the_workflow_meets_the_rules_for_published_results(self) -> None:
+        self.assertEqual(scorecard_violations(self.workflow), [])
+        self.assertEqual(self.workflow["permissions"], {})
+        self.assertEqual(self.job["permissions"], {"security-events": "write", "id-token": "write"})
+        for step in self.job["steps"]:
+            if step["uses"].startswith("actions/checkout@"):
+                self.assertIs(step["with"]["persist-credentials"], False)
+
+    def test_the_rule_check_catches_each_breach(self) -> None:
+        breaches = {
+            "env": lambda w: w.update(env={"A": "1"}),
+            "workflow write permission": lambda w: w.update(permissions={"contents": "write"}),
+            "analysis: container": lambda w: w["jobs"]["analysis"].update(container="alpine"),
+            "analysis: runs-on": lambda w: w["jobs"]["analysis"].update({"runs-on": "self-hosted"}),
+            "analysis: echo": lambda w: w["jobs"]["analysis"]["steps"].append({"run": "echo"}),
+            "other: id-token": lambda w: w["jobs"].update(
+                other={"permissions": {"id-token": "write"}, "steps": []}
+            ),
+        }
+        for expected, breach in breaches.items():
+            workflow = copy.deepcopy(self.workflow)
+            breach(workflow)
+            self.assertEqual(scorecard_violations(workflow), [expected])
+
+    def test_the_readme_shows_the_published_score(self) -> None:
+        repository = "github.com/athrael-soju/Narwhal"
+        readme = (ROOT / "README.md").read_text()
+        self.assertIn(
+            f'<a href="https://scorecard.dev/viewer/?uri={repository}">'
+            f'<img src="https://api.scorecard.dev/projects/{repository}/badge"',
+            readme,
+        )
 
 
 class KeylessIdentityTests(unittest.TestCase):
