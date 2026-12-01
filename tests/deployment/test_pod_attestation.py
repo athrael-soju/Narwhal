@@ -597,6 +597,7 @@ class ServedEvidenceTests(unittest.TestCase):
         self.assertFalse(pod_evidence.authorized({"Authorization": "Bearer k"}, None))
         self.assertFalse(pod_evidence.authorized({"Authorization": "Bearer k"}, "Bearer x"))
         self.assertTrue(pod_evidence.authorized({"authorization": "Bearer k"}, "Bearer k"))
+        self.assertFalse(pod_evidence.authorized({"Authorization": "Bearer k"}, "Bearer \u00e9"))
 
     def test_an_answer_that_names_a_path_outside_the_copy_is_refused(self):
         for name in ("../x", "/etc/passwd", "a/../../b"):
