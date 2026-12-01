@@ -1103,6 +1103,32 @@ class DeployTests(unittest.TestCase):
         self.assertIn("engine-check[engine-1]", self.ran(result))
         self.assertEqual(self.fleet.calls["engine-prepare[engine-1]"], 1)
 
+    def stop_a_rerun_at(self, stopped: str, target: Any, at: str) -> dict:
+        """Run the fleet, then rerun it for a new engine image until `target.at` fails.
+
+        Return the plan made after it.
+        """
+        code, result = self.deploy("run")
+        self.assertEqual(code, 0, result)
+        # A new engine image reruns discover and every stage after it.
+        os.environ["NARWHAL_ENGINE_IMAGE"] = "sha256:" + "d" * 64
+        with patch.object(target, at, side_effect=ValueError("stubbed failure")):
+            code, result = self.deploy("run")
+        self.assertEqual(result["errors"][0]["stage"], stopped)
+        code, result = self.deploy("plan")
+        self.assertEqual((code, result["status"]), (0, "success"), result)
+        rows = {row["stage"]: row for row in result["data"]["stages"]}
+        self.assertTrue(rows[stopped]["runs"])
+        return rows
+
+    def test_plan_after_a_rerun_that_stopped_at_discover_runs_from_there(self):
+        rows = self.stop_a_rerun_at("discover", deploy.discovery, "discover")
+        self.assertTrue(rows["router-start[node-1]"]["runs"])
+
+    def test_plan_after_a_rerun_that_stopped_at_roles_runs_from_there(self):
+        rows = self.stop_a_rerun_at("roles[node-1]", deploy.images, "copy")
+        self.assertTrue(rows["router-start[node-1]"]["runs"])
+
     def test_every_engine_that_fails_a_concurrent_stage_is_reported(self):
         # Both engines check at once, so both fail. The first in instance order is the error.
         self.fleet.fail_stage = "engine-check"

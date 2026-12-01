@@ -111,7 +111,16 @@ from .remote import Container, ImageShell
 from .reuse import Read, host_fingerprint
 from .role_env import ROUTER_OPTIONAL, read_environment
 from .run_record import PASSED, key
-from .runner import Input, Outcome, Refreshed, Runner, Spent, StageContext, check_directory
+from .runner import (
+    Input,
+    Outcome,
+    Refreshed,
+    Runner,
+    Spent,
+    StageContext,
+    Unobserved,
+    check_directory,
+)
 
 # `narwhal deploy run` ends at the monitoring stack, or with `--trial` at the capacity trial.
 LAST_STAGE = "monitoring"
@@ -342,6 +351,10 @@ def limits_slo(
     fleet["slo"] = targets.fleet()
     _private(context.directory / feasibility.SLO_EVIDENCE, targets.evidence())
     return targets
+
+
+class Unpassed(ValueError):
+    """The run record holds no passed attempt of a stage that a step reads."""
 
 
 class Uninspected(ValueError):
@@ -1029,21 +1042,42 @@ class Deployment:
             actions=actions,
             topology=Topology(self),
             probes={
-                "staged_model": self.model_staged,
-                "host_images": self._hosted(self.host_images_now),
-                "launch": self._hosted(self.launch_usable, role=True),
-                "engine_identity": self._hosted(self.engine_running, role=True),
-                "link": self.link_now,
-                "sidecar_identity": self._hosted(self.sidecar_running, role=True),
-                "router_identity": self._hosted(self.router_running),
-                "witness_identity": self._hosted(self.witness_running),
-                "load_balancer_identity": self._hosted(self.balancer_running),
-                "monitoring_identity": self._hosted(self.monitoring_running),
+                fact: self._readable(probe)
+                for fact, probe in {
+                    "staged_model": self.model_staged,
+                    "host_images": self._hosted(self.host_images_now),
+                    "launch": self._hosted(self.launch_usable, role=True),
+                    "engine_identity": self._hosted(self.engine_running, role=True),
+                    "link": self.link_now,
+                    "sidecar_identity": self._hosted(self.sidecar_running, role=True),
+                    "router_identity": self._hosted(self.router_running),
+                    "witness_identity": self._hosted(self.witness_running),
+                    "load_balancer_identity": self._hosted(self.balancer_running),
+                    "monitoring_identity": self._hosted(self.monitoring_running),
+                }.items()
             },
             fingerprint=host_fingerprints,
             concurrency=self.concurrency,
             observer=self.reporter,
         )
+
+    def _readable(self, probe: Callable[[str, Any], Any]) -> Callable[[str, Any], Any]:
+        """Return `probe`, which a dry pass leaves unobserved while a stage it reads has not passed.
+
+        A rerun that stopped at `discover` or `roles` leaves the record without the files the live
+        checks read. `plan` would run that stage first, so it keeps the recorded value and says it
+        did not observe it.
+        """
+
+        def probed(instance: str, recorded: Any) -> Any:
+            try:
+                return probe(instance, recorded)
+            except Unpassed:
+                if not self.dry:
+                    raise
+                return Unobserved(recorded)
+
+        return probed
 
     def _hosted(
         self, probe: Callable[[str, Any], Any], *, role: bool = False
@@ -1100,7 +1134,7 @@ class Deployment:
 
         entry = run_record.read(self.directory)["stages"].get(key(stage, instance))
         if entry is None or entry["status"] != PASSED:
-            raise ValueError(f"{key(stage, instance)} has not passed in {self.directory}")
+            raise Unpassed(f"{key(stage, instance)} has not passed in {self.directory}")
         return self.directory / entry["directory"]
 
     def stage_env(self, discovered: Path) -> dict[str, str]:

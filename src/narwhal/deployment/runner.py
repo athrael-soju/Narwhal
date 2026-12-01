@@ -1764,7 +1764,7 @@ class _Run:
                 self.values[fact_key] = current
                 if current is None:
                     reasons.append(f"{fact_key} is gone")
-        current_digests = self._digests(spec, instance)
+        current_digests = self._digests(spec, instance, waiting=True)
         recorded = previous["input_digests"] if not self.dry else refreshed["input_digests"]
         reasons += [
             f"{name} changed"
@@ -1824,17 +1824,29 @@ class _Run:
                 ):
                     entry.update(status=INVALIDATED, invalidation=f"{fact_key} changed")
 
-    def _digests(self, spec: Stage, instance: str, *, starting: bool = False) -> dict[str, str]:
+    def _digests(
+        self, spec: Stage, instance: str, *, starting: bool = False, waiting: bool = False
+    ) -> dict[str, str]:
         """Return the digest of every fact instance whose change reruns this stage instance.
 
         `starting` leaves out the facts the stage produces itself, which only its attempt decides,
-        as an attempt that has not returned yet records them.
+        as an attempt that has not returned yet records them. With `waiting`, a plan counts the
+        facts of a stage that would run first as unknown, even where it cannot list their instances.
         """
         digests = {}
         for fact, rerun in self.graph.reruns_of(spec.name):
             if starting and fact.kind != INPUT and self.graph.producer(fact.name) == spec.name:
                 continue
-            for source in self._sources(fact, rerun, spec, instance):
+            try:
+                sources = self._sources(fact, rerun, spec, instance)
+            except (ValueError, KeyError, OSError):
+                # A plan cannot list the instances of a stage that runs first. That run decides
+                # the fact.
+                if not (waiting and self.dry and self.graph.producer(fact.name) in self.pending):
+                    raise
+                self.unknown.append(key(fact.name, "*"))
+                continue
+            for source in sources:
                 fact_key = key(fact.name, source)
                 if self.dry and fact.kind != INPUT and fact_key not in self.values:
                     self.unknown.append(fact_key)
