@@ -2,10 +2,99 @@
 
 ## [0.50.0](https://github.com/athrael-soju/Narwhal/compare/v0.13.0...v0.50.0) (2026-12-01)
 
+Narwhal 0.50.0 deploys a disaggregated inference fleet with one command, on SSH hosts or on Kubernetes, and operates it once it serves. Up to 0.13.0, a fleet was assembled by hand from scripts, an `.env` file and a separate fleet control service. This release replaces all of that with one fleet file, one CLI and one stage graph that every target runs. It also hardens the fleet: signed releases, attested engine connections and stricter checks before anything changes on a host.
+
+The version jumps from 0.13 to 0.50 because this release completes the deployment half of the road to 1.0. It holds two milestones: automated fleet deployment (#484, #529) and structure and hardening (#661, #675).
+
+### Highlights
+
+* **One command from hosts to a serving fleet.** `narwhal deploy run` takes SSH hosts from discovery to a serving fleet with its router, Prometheus and Grafana, and prints the router's URL and the derived SLO when it is done.
+* **One fleet file for every target.** A `NarwhalFleet` file describes a fleet on SSH hosts, on a Kubernetes cluster or on one workstation. `narwhal deploy init` writes it from what it discovers on the hosts.
+* **A Kubernetes operator.** One Helm chart installs the `NarwhalFleet` CRD and a controller that runs the same stages from `kubectl apply`.
+* **`narwhal fleet`** drains, readmits, resets and inspects a running fleet on every target, and `narwhal fleet watch` shows its roles, load and latency live.
+* **A signed supply chain.** Every image and the chart are pinned by digest in a release manifest that cosign signs. `narwhal deploy` verifies it before it reaches a host.
+* **Attested engine connections.** The engine key travels only on a connection to the engine process the fleet attested.
+
+### Deploying a fleet
+
+`narwhal deploy` runs a fleet through seven groups of stages: discover, install, validate engines, qualify the fabric, attest, profile and preflight, then serve and measure. Each stage records its inputs and evidence in the run directory.
+
+* **`init`** reads the hosts over SSH, read-only, and writes `narwhal-fleet.yaml` with the engines, ports, transfer backend and model, and `narwhal-fleet-secrets.yaml` (mode 0600) with the router token and, with `--engine-key`, the engine key. `--interface` serves the router, engines and sidecars on a chosen interface. `--router-pair` on three hosts or more adds a standby router, HAProxy and a witness on a host that needs no GPU.
+* **`plan`** reads each host once and names what a later stage would refuse, without changing anything: ports in use, UCX port ranges inside the host's local port range or shared between engines, the checkpoint directory, GPU passthrough, the first-token budget, a router clock too far from the witness's, wildcard or malformed addresses, another monitoring stack, and input forms that `discover` refuses.
+* **`run`** resumes an interrupted run at its stage and reruns only the stages whose inputs changed, so editing the fleet file and running again applies the change. A first `run` that names its hosts writes the fleet file as `init` does. A live view shows each stage group, its progress and the host step in flight.
+* **`status`, `down` and `tunnel`** read the run's state on the hosts, stop what the run started, and forward the router, Prometheus and Grafana to the workstation. `narwhal-engine logs` prints a recorded container's output, redacted.
+* **Hosts need Docker and a GPU runtime, not Python.** Host steps run from the release's host image, and the `images` stage pulls the release's images by digest.
+* **Evidence.** Each stage writes its evidence under the run, and `--reuse-from` takes evidence from an earlier run where its inputs still hold.
+
+### Running on Kubernetes
+
+* One chart, `oci://ghcr.io/athrael-soju/charts/narwhal`, installs the `NarwhalFleet` CRD (`narwhal-inference.com/v1alpha1`, experimental), the controller, its RBAC, an admission policy, ServiceMonitors, and optionally Prometheus and Grafana.
+* The controller runs the stage graph as Jobs, pins each engine pod to the node discovery measured it on, and reports progress in the fleet's status and conditions. It holds a Lease that it gives up after a pass that shows no progress, and reruns a gate that a returning node refused.
+* The admission policy refuses fleet pods whose images are not pinned by registry digest, and image changes on pods the controller made by anyone but the controller and the installer.
+* `spec.engines.tolerations` runs engines on tainted GPU nodes, and `spec.engines.gpusPerEngine` sets each engine's GPUs.
+* Traffic reaches the routers through HAProxy, a Gateway API `HTTPRoute` or an `InferencePool`.
+* `narwhal deploy --target kubernetes` applies the fleet file and follows it, and `narwhal fleet` acts through the controller, so the workstation never reaches a router directly.
+* Requires Kubernetes 1.35 or later.
+
+### Operating a fleet
+
+* **`narwhal fleet status | drain | readmit | reset`** replace the fleet control service on every target. A drain that readmission could not undo is refused.
+* **`narwhal fleet watch`** draws each engine's role and requests in flight, time to first token and time per output token at the median and the 95th percentile, throughput, role switches and the controller's last decision, from the router that controls the fleet. It follows a router takeover.
+* **Router pair.** The standby takes over through the witness's lease. A router that loses its lease is fenced: `/health` answers 503 and the process exits 3 so its supervisor restarts it as a standby. The state handoff between routers is signed.
+* **Engine recovery.** A refused connection takes an engine out of placement until it attests again, and a whole-wave restart readmits every engine.
+
+### Security and supply chain
+
+* **Release manifest.** The release workflow builds the images with SBOMs and SLSA provenance, pushes the chart, and writes `narwhal-release-manifest.json`, which pins every Narwhal and upstream image by digest. cosign signs it keylessly from the release workflow. On SSH hosts, `init`, `plan` and `run` verify it with `cosign verify-blob` before they contact a host. [Verifying a release](https://athrael-soju.github.io/Narwhal/deploy/Kubernetes/#verifying-a-release) gives the manual checks.
+* **Engine key.** The router, the attestation sidecar, `narwhal-check` and `narwhal-profile` read the engine's process identity on each new connection, and send the key only to the process the fleet attested. A restarted engine gets no key and no request until it attests again. Health checks never carry the key.
+* **Keys and tokens.** The router token is required, and both it and the engine key must hold at least 32 random bytes. Kubernetes stops a fleet whose engine key Secret is weak before any stage runs.
+* **Redaction.** Engine and container output from SSH hosts and Kubernetes pods passes the same secret redaction.
+* **Grafana.** Anonymous access is limited to loopback. Elsewhere, readers sign in with the generated admin password.
+
+### Observability
+
+* The monitoring stack ships in the package and starts with every fleet. Prometheus scrapes the routers, engines, sidecars and witness. Engines that serve metrics only with the key are scraped through their sidecar.
+* The Narwhal Orchestrator dashboard leads with requests within the SLO, latency against the SLO and the router's state, then each engine's role, state, load, KV cache and prefix hits, latency and token throughput, request outcomes, fleet events, pool assignments and the deployment's stages.
+* New alerts: `NarwhalNoRouterReady` and `NarwhalWatchdog`. The metrics contract is version 4.
+
+### Workstation development
+
+* `narwhal deploy --target local` runs a dev fleet on one workstation through the same stages, on Linux or WSL2.
+* `narwhal dev ask`, `watch` and `demo` exercise it. `narwhal dev demo` brings up a fleet and shows its roles change in one command.
+
+### Upgrading from 0.13.0
+
+1. Install 0.50.0 and [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) v3 on the workstation.
+2. Run `narwhal deploy init` against your hosts to write the fleet file and its secrets. It replaces `.env` and the `NARWHAL_*` deployment variables, which `plan` and `run` now refuse by name.
+3. Run `narwhal deploy plan`, fix what it names, then `narwhal deploy run`.
+
+[Upgrade and rollback](https://athrael-soju.github.io/Narwhal/operate/04-Upgrade-and-Validate/) covers moving a fleet that 0.13.0 deployed by hand. A 0.13.0 router pair cannot hand off to a 0.50.0 router: stop both routers, then start both on the new release.
 
 ### ⚠ BREAKING CHANGES
 
-* **deploy:** `tools/deployment/`, the `.env` deployment variables, the fleet control service and the `narwhal dev` lifecycle subcommands are removed in favour of `narwhal deploy` and the fleet file. A deploy on SSH hosts needs `cosign` and the manifest's bundle. `plan` refuses more fleets before a run starts. Error lines and exit codes of deploy input refusals changed. #529 and #675 list each change and its upgrade step.
+#529 and #675 give the upgrade step for each change.
+
+* **Deployment tooling:** `tools/deployment/` and `tools/measurement/load_trial.py` are removed in favour of `narwhal deploy` subcommands and `python -m narwhal.deployment.load_trial`. The `.env` file and the `NARWHAL_*` deployment variables are retired. Hosts need a rootful Docker daemon, and a host with a first-seen SSH key is refused.
+* **Fleet control:** the fleet control service, its console and its configuration are removed. `narwhal fleet` and `narwhal deploy` replace them.
+* **`narwhal dev`:** `setup`, `init`, `up`, `verify`, `status` and `down` are retired in favour of `narwhal deploy --target local`. `--instance` becomes `--run`, and results name `data.run`.
+* **Router:** `NARWHAL_ROUTER_TOKEN` is required. The handoff is format version 2, which a 0.13.0 router cannot read. `/health` answers 503 when fenced. Control bodies over 64 KiB get 413. `POST /narwhal/lifecycle/drain` answers 409 on a fleet without a complete engine contract.
+* **Engines:** `launch.json` gains `served_model_name`, so launch directories from 0.13.0 are prepared again. `ucx_rdma` refuses `transfer.gpu_tls: cuda`. Engines that take a key are scraped through their sidecar, so their `instance` label is the sidecar's address.
+* **Release verification:** `init`, `plan` and `run` on SSH hosts need `cosign` and the manifest's signature bundle, or `--skip-signature-check` for a manifest you built.
+* **`plan`** refuses UCX ranges inside the local port range or shared between engines of a host, a router clock more than 30 s from the witness's, wildcard or malformed addresses, and another monitoring stack under the fleet's Compose project.
+* **Kubernetes:** a fleet whose engine key holds fewer than 32 random bytes stops with `InputRefused`.
+* **Monitoring:** the stack runs from the package, Grafana's admin password is random, and `narwhal_slo_seconds` gains an `origin` label.
+* **Command results:** deploy text failures name the subcommand, a refused `down --delete` exits 2, and `plan` reports an unreachable host as `failed_gate` with one error per host.
+
+### Known limitations
+
+* The Kubernetes operator and its API are experimental. A new release redeploys from the `images` stage, with no rolling upgrade.
+* After a host reboot, engines stay down until `narwhal deploy run` runs again.
+* `plan` does not yet check free disk space or GPU memory.
+* The router pair, the witness and engine restarts under load are covered by tests and earlier live runs, and are next in line for live qualification (#677).
+
+### How it was tested
+
+Each change has a unit test that fails without it, and `make check` with Helm (4,948 tests) and CI pass on the merged code. Live runs deployed fleets from an empty directory on SSH hosts with one command, resumed interrupted runs, served traffic through the router with monitoring up, and ran the chart's end-to-end checks on a kind cluster. AIPerf compared the new router with the 0.13.0 router on the same engines, and a time-to-first-token regression it found is fixed in this release.
 
 ### Features
 
