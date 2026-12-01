@@ -49,7 +49,9 @@ and IPC_LOCK.
   Windows host process or a RuntimeClass outside runtimeClassNames. Every pod but an engine pod that
   requests an amd.com GPU resource runs the RuntimeDefault or a Localhost seccomp profile. That
   engine pod may run unconfined, as the ROCm launch does.
-- Every image is named by registry digest.
+- Every image is named by registry digest. An update may change a pod's images, so only the
+  controller and a requester who may update this policy change an image of a pod that the ephemeral
+  container rule closes. The controller replaces a pod by deleting it.
 - An engine pod's containers run as the users the controller gives them, whatever the engine image
   sets. The attestation sidecar runs as sidecarUser in controller.runAsGroup, and every other
   container runs as root, user and group 0. The pod sets no supplementary group and no fsGroup. An
@@ -294,6 +296,29 @@ spec:
               && v.persistentVolumeClaim.claimName == '{{ include "narwhal.stateClaim" . }}')
               .map(v, v.name)
           : []
+    # The controller's pod and the pods the controller made, by what no update changes: the
+    # component label the pod had, its ServiceAccount, the host network and the state claim.
+    - name: guarded
+      expression: |-
+        variables.oldComponent in variables.kinds
+          || variables.serviceAccount in ['{{ $controllerName }}', '{{ $routerName }}', '{{ $engineAccount }}']
+          || (has(variables.spec.hostNetwork) && variables.spec.hostNetwork)
+          || size(variables.stateVolumes) > 0
+    # The images of a pod's containers and init containers, in order, which an update may change.
+    - name: images
+      expression: |-
+        variables.podUpdate
+          ? object.spec.containers.map(c, has(c.image) ? c.image : '')
+            + (has(object.spec.initContainers)
+                ? object.spec.initContainers.map(c, has(c.image) ? c.image : '') : [])
+          : []
+    - name: oldImages
+      expression: |-
+        variables.podUpdate
+          ? oldObject.spec.containers.map(c, has(c.image) ? c.image : '')
+            + (has(oldObject.spec.initContainers)
+                ? oldObject.spec.initContainers.map(c, has(c.image) ? c.image : '') : [])
+          : []
     - name: ephemeralChanged
       expression: |-
         variables.podUpdate
@@ -507,13 +532,13 @@ spec:
           || variables.attestationPort == variables.oldAttestationPort
       message: only the fleet controller sets an engine pod's {{ include "narwhal.fleet.attestationPortAnnotation" . }} annotation
       reason: Forbidden
-    - expression: |-
-        !variables.ephemeralChanged
-          || !(variables.oldComponent in variables.kinds
-               || variables.serviceAccount in ['{{ $controllerName }}', '{{ $routerName }}', '{{ $engineAccount }}']
-               || (has(variables.spec.hostNetwork) && variables.spec.hostNetwork)
-               || size(variables.stateVolumes) > 0)
+    - expression: "!variables.ephemeralChanged || !variables.guarded"
       message: no one adds an ephemeral container to the controller's pod or to a pod the controller made
+      reason: Forbidden
+    - expression: |-
+        !variables.podUpdate || !variables.guarded || variables.images == variables.oldImages
+          || variables.requester == '{{ $controller }}' || variables.installer
+      message: only the fleet controller and the chart's installer change an image of the controller's pod or of a pod the controller made
       reason: Forbidden
     - expression: |-
         object.kind != 'Pod'

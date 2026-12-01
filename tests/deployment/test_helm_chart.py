@@ -959,14 +959,45 @@ class ChartTests(Rendering, unittest.TestCase):
         # The ephemeral rule also reads fields no update changes: the routers' token renews
         # the router Lease, and an engine pod is on the host network.
         [ephemeral] = [v for v in validations if "variables.ephemeralChanged" in v]
+        self.assertIn("!variables.guarded", ephemeral)
+        variables = {v["name"]: v["expression"] for v in document["spec"]["variables"]}
+        guarded = variables["guarded"]
         accounts = [CONTROLLER, objects.ROUTER_ACCOUNT, ENGINE_ACCOUNT]
         self.assertIn(
             "variables.serviceAccount in [" + ", ".join(f"'{a}'" for a in accounts) + "]",
-            ephemeral,
+            guarded,
         )
-        self.assertIn("variables.spec.hostNetwork", ephemeral)
-        self.assertIn("size(variables.stateVolumes) > 0", ephemeral)
-        self.assertIn("variables.oldComponent in variables.kinds", ephemeral)
+        self.assertIn("variables.spec.hostNetwork", guarded)
+        self.assertIn("size(variables.stateVolumes) > 0", guarded)
+        self.assertIn("variables.oldComponent in variables.kinds", guarded)
+
+    def test_only_the_controller_and_the_installer_change_an_image_of_a_guarded_pod(self):
+        # An update may change the image of a pod's containers and init containers. On a pod the
+        # ephemeral rule closes, only the controller and the chart's installer may change one.
+        document = self.find("ValidatingAdmissionPolicy", POD_POLICY)
+        variables = {v["name"]: v["expression"] for v in document["spec"]["variables"]}
+        for name, source in (("images", "object"), ("oldImages", "oldObject")):
+            with self.subTest(variable=name):
+                expression = variables[name]
+                self.assertTrue(expression.startswith("variables.podUpdate"), expression)
+                self.assertIn(f"{source}.spec.containers.map(c, has(c.image) ? c.image", expression)
+                self.assertIn(
+                    f"{source}.spec.initContainers.map(c, has(c.image) ? c.image", expression
+                )
+        controller = f"system:serviceaccount:{chart_fixtures.NAMESPACE}:{CONTROLLER}"
+        [rule] = [
+            v
+            for v in document["spec"]["validations"]
+            if "variables.images == variables.oldImages" in v["expression"]
+        ]
+        expression = rule["expression"]
+        self.assertTrue(
+            expression.startswith("!variables.podUpdate || !variables.guarded ||"), expression
+        )
+        self.assertIn(f"variables.requester == '{controller}'", expression)
+        self.assertIn("variables.installer", expression)
+        self.assertIn(chart_live.IMAGE, rule["message"])
+        self.assertEqual(rule["reason"], "Forbidden")
 
     def test_helm_applies_no_workload_whose_label_the_policy_reserves(self):
         # Helm applies the chart's workloads as the installing user, whom the policy does not trust.
