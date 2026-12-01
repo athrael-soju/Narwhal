@@ -512,8 +512,8 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
             [row["title"] for row in rows],
             [
                 "Headline",
-                "Latency and token throughput",
                 "Engines",
+                "Latency and token throughput",
                 "Request outcomes and fleet events",
                 "Pool assignments",
                 "Pool pressure, admission and queue depth",
@@ -535,8 +535,9 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
                 )
             ]
 
+        self.assertEqual(titles(rows[1]), ["", "Engine role history"])
         self.assertEqual(
-            titles(rows[1]), ["Time to first token", "Time per output token", "Token throughput"]
+            titles(rows[2]), ["Time to first token", "Time per output token", "Token throughput"]
         )
         self.assertEqual(titles(rows[-1]), ["Router roles", "Lease witness"])
         for row in rows:
@@ -544,18 +545,21 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
                 with self.subTest(row=row["title"], panel=item["spec"]["element"]["name"]):
                     self.assertLessEqual(item["spec"]["x"] + item["spec"]["width"], 24)
 
-    def test_the_logo_tile_opens_the_headline_row(self):
+    def test_the_logo_block_opens_the_headline_row_at_the_tiles_height(self):
         spec = dashboard()["spec"]
-        [logo] = [
+        items = [
             item["spec"]
             for item in spec["layout"]["spec"]["rows"][0]["spec"]["layout"]["spec"]["items"]
-            if item["spec"]["x"] == 0
         ]
+        [logo] = [item for item in items if item["x"] == 0]
         panel = spec["elements"][logo["element"]["name"]]["spec"]
-        self.assertEqual((logo["width"], panel["vizConfig"]["kind"]), (2, "text"))
+        self.assertEqual((logo["width"], panel["vizConfig"]["kind"]), (3, "text"))
+        self.assertEqual({(item["y"], item["height"]) for item in items}, {(0, 4)})
+        self.assertNotIn("transparent", panel)
         content = panel["vizConfig"]["spec"]["options"]["content"]
         self.assertEqual(content.count("<img "), 1)
         self.assertIn('alt="Narwhal"', content)
+        self.assertIn("border-left:4px solid #43C9C5", content)
 
     def test_target_down_alerts_leave_the_tool_job_out(self):
         selectors = [
@@ -796,12 +800,15 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
             item["spec"]["element"]["name"]: item["spec"]["width"]
             for item in spec["layout"]["spec"]["rows"][0]["spec"]["layout"]["spec"]["items"]
         }
-        self.assertEqual([widths[name] for _, name in row], [12, 6, 4])
+        self.assertEqual([widths[name] for _, name in row], [13, 5, 3])
         self.assertEqual(sum(widths.values()), 24)
         router = elements[row[2][1]]["spec"]["vizConfig"]["spec"]["options"]
+        # Each value gets its own box, with its name in small text on the line above it.
         self.assertEqual(
-            (router["orientation"], router["textMode"]), ("horizontal", "value_and_name")
+            (router["orientation"], router["textMode"], router["wideLayout"]),
+            ("horizontal", "value_and_name", False),
         )
+        self.assertLess(router["text"]["titleSize"], router["text"]["valueSize"])
 
         def columns(name):
             panel = elements[name]["spec"]
@@ -830,7 +837,7 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
             [
                 "Within SLO",
                 "Offered",
-                "Completed",
+                "Served",
                 "Cancelled",
                 "Dropped",
                 "Refused",
@@ -839,9 +846,7 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
                 "Expired",
             ],
         )
-        self.assertEqual(
-            latency_columns, ["TTFT SLO used", "TPOT SLO used", "TTFT p95", "TPOT p95"]
-        )
+        self.assertEqual(latency_columns, ["TTFT %SLO", "TPOT %SLO", "TTFT p95", "TPOT p95"])
         met, ended = requests["Within SLO"].split(" / ", 1)
         self.assertIn("narwhal_slo_met_total", met)
         missed, dropped_ended = requests["Dropped"].split(" / ", 1)
@@ -853,7 +858,7 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("narwhal_offered_total", total)
         counts = {
             "Offered": "offered",
-            "Completed": "served",
+            "Served": "served",
             "Cancelled": "cancelled",
             "Refused": "refused",
             "Rejected": "rejected",
@@ -869,24 +874,26 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("[$__range]", expr)
             self.assertNotIn("$__rate_interval", expr)
         for metric in ("ttft", "tpot"):
-            share = latency[f"{metric.upper()} SLO used"]
+            share = latency[f"{metric.upper()} %SLO"]
             self.assertIn(f"narwhal_{metric}_seconds_bucket", share)
             self.assertIn(f'metric="{metric}"', share)
         self.assertTrue(latency["TPOT p95"].endswith(" * 1000"))
         for metric in ("ttft", "tpot"):
-            share = latency[f"{metric.upper()} SLO used"]
+            share = latency[f"{metric.upper()} %SLO"]
             self.assertIn("sum by (slo, le)", share)
             self.assertIn("/ on(slo)", share)
             self.assertIn("max_over_time(narwhal_slo_seconds{", share)
+        # A fixed width fits the Cancelled header at 1600 px. The other columns share the rest.
+        self.assertEqual(request_styles["Cancelled"]["custom.width"], 78)
         for styles, name in (
             (request_styles, "Within SLO"),
             (request_styles, "Dropped"),
-            (latency_styles, "TTFT SLO used"),
-            (latency_styles, "TPOT SLO used"),
+            (latency_styles, "TTFT %SLO"),
+            (latency_styles, "TPOT %SLO"),
         ):
             self.assertEqual(styles[name]["unit"], "percentunit")
             self.assertEqual(styles[name]["custom.cellOptions"]["type"], "color-background")
-        for name in ("TTFT SLO used", "TPOT SLO used"):
+        for name in ("TTFT %SLO", "TPOT %SLO"):
             steps = latency_styles[name]["thresholds"]["steps"]
             self.assertEqual(
                 [(step["color"], step["value"]) for step in steps],
@@ -938,9 +945,9 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
         grid = {item["spec"]["element"]["name"]: item["spec"] for item in layout_items(spec)}
         self.assertEqual(grid["panel-37"]["y"], grid["panel-11"]["y"])
         self.assertEqual(
-            (grid["panel-11"]["x"], grid["panel-11"]["width"], grid["panel-37"]["x"]), (0, 18, 18)
+            (grid["panel-11"]["x"], grid["panel-11"]["width"], grid["panel-37"]["x"]), (0, 16, 16)
         )
-        self.assertEqual(grid["panel-37"]["width"], 6)
+        self.assertEqual(grid["panel-37"]["width"], 8)
         self.assertEqual(grid["panel-8"]["y"], grid["panel-7"]["y"])
         self.assertEqual(
             (grid["panel-7"]["x"], grid["panel-7"]["width"], grid["panel-8"]["x"]), (0, 16, 16)

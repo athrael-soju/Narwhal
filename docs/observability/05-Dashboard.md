@@ -112,12 +112,12 @@ The charts and the headline row colour request outcomes, alerts, status values a
 
 The Narwhal logo opens the row and links to the project repository. The **Requests** and **Latency** tables beside it summarise the selected time range.
 
-**Router** gives each value its own line, with its name on the left. A line for each selected router, named by its instance, shows whether the router admits traffic. The **Alerts** line counts the Narwhal page and warning alerts firing now, so a healthy fleet shows 0. The count leaves out `NarwhalWatchdog`, which always fires, as [Monitor](../operate/02-Monitor.md) describes. When no selected router answered its scrape in the last 15 seconds, **Router** shows each one as Offline.
+**Router** gives each value its own box, with its name in small text above it. A box for each selected router, named by its instance, shows whether the router admits traffic. The **Alerts** box counts the Narwhal page and warning alerts firing now, so a healthy fleet shows 0. The count leaves out `NarwhalWatchdog`, which always fires, as [Monitor](../operate/02-Monitor.md) describes. When no selected router answered its scrape in the last 15 seconds, **Router** shows each one as Offline.
 
 | Requests column                    | Shows                                                                          |
 | ---------------------------------- | ------------------------------------------------------------------------------ |
 | Within SLO                         | Share of ended requests that met both the TTFT and TPOT SLOs                   |
-| Offered, Completed, Cancelled      | Requests clients sent, requests completed and requests their clients abandoned |
+| Offered, Served, Cancelled         | Requests clients sent, requests completed and requests their clients abandoned |
 | Dropped                            | Share of ended requests with outcome refused, rejected, failed or expired         |
 | Refused, Rejected, Failed, Expired | The count of each dropped outcome                                              |
 
@@ -125,10 +125,10 @@ Ended requests are those with outcome completed, failed, refused, rejected, expi
 
 | Latency column               | Shows                                                                                                                       |
 | ---------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| TTFT SLO used, TPOT SLO used | Share of the SLO that the 95th-percentile time to first token and time per output token use. 100% is the SLO the router ran with |
+| TTFT %SLO, TPOT %SLO | Share of the SLO that the 95th-percentile time to first token and time per output token use. 100% is the SLO the router ran with |
 | TTFT p95, TPOT p95           | The same percentiles as times                                                                                               |
 
-A **TPOT SLO used** of 99% means p95 TPOT sits just inside the SLO. The cell turns yellow from 80%, close to a breach, and red from 100%, where 5% or more of the requests missed the SLO.
+A **TPOT %SLO** of 99% means p95 TPOT sits just inside the SLO. The cell turns yellow from 80%, close to a breach, and red from 100%, where 5% or more of the requests missed the SLO.
 
 The router's time to first token runs from request arrival to the end of prefill, as in [Latency and token throughput](#latency-and-token-throughput). A client's first token also waits for the KV handoff and the first decode step, so a client measures a longer time.
 
@@ -138,15 +138,9 @@ Status colours:
 | ------------------------------- | ----------- | ----------- | -------------------- |
 | Within SLO                      | 95% or more | 90% to 95%  | below 90%            |
 | Dropped                         | below 1%    | 1% to 5%    | 5% or more           |
-| TTFT SLO used and TPOT SLO used | below 80%   | 80% to 100% | 100% or more         |
+| TTFT %SLO and TPOT %SLO | below 80%   | 80% to 100% | 100% or more         |
 | Admission                       | Ready       |             | Not ready or Offline |
 | Alerts                          | 0           |             | 1 or more            |
-
-## Latency and token throughput
-
-**Time to first token** plots the p50, p95 and p99 time from router arrival to the end of prefill. **Time per output token** plots the same percentiles of each ended request's average time between output tokens after prefill. Each panel draws the selected router's SLO as a dashed red line. When p95 is above that line, more than 5% of requests in the window missed the SLO.
-
-**Token throughput** plots two rates: prompt tokens the engines prefill (**Prefill/s**) and output tokens the router observes (**Decode/s**). Prefill/s leaves out engines in the decode role, which count each prompt they receive or already hold. On vLLM, it counts the `local_compute` and `local_cache_hit` prompt tokens, or `vllm:prompt_tokens_total` on engines that report only the total. On SGLang and TensorRT-LLM, it counts `sglang:prompt_tokens_total` or `trtllm_prompt_tokens_total`.
 
 ## Engines and engine role history
 
@@ -175,6 +169,12 @@ The **Resident** and **Running** bars scale to the busiest engine.
 | Tokens/s       | Prompt tokens prefilled per second on prefill engines, and output tokens per second on decode and colocated engines                                                                                    |
 
 In **Engine role history**, teal means Prefill, blue means Decode and violet means Colocated. A change between roles is a role flip. While an engine is out of service, its row takes the colour of its **State** cell in the engine table.
+
+## Latency and token throughput
+
+**Time to first token** plots the p50, p95 and p99 time from router arrival to the end of prefill. **Time per output token** plots the same percentiles of each ended request's average time between output tokens after prefill. Each panel draws the selected router's SLO as a dashed red line. When p95 is above that line, more than 5% of requests in the window missed the SLO.
+
+**Token throughput** plots two rates: prompt tokens the engines prefill (**Prefill/s**) and output tokens the router observes (**Decode/s**). Prefill/s leaves out engines in the decode role, which count each prompt they receive or already hold. On vLLM, it counts the `local_compute` and `local_cache_hit` prompt tokens, or `vllm:prompt_tokens_total` on engines that report only the total. On SGLang and TensorRT-LLM, it counts `sglang:prompt_tokens_total` or `trtllm_prompt_tokens_total`.
 
 ## Request outcomes and fleet events
 
