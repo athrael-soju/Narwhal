@@ -1303,6 +1303,19 @@ class DeployTests(unittest.TestCase):
         self.assertEqual(sum(self.fleet.calls.values()), 0)
         self.assertFalse(self.run.exists())
 
+    def test_plan_and_run_refuse_a_missing_reuse_from_before_any_host(self):
+        missing = self.root / "no-such-run"
+        with patch.object(listen_ports, "inspect_host", side_effect=AssertionError("host")):
+            for action in ("plan", "run"):
+                with self.subTest(action=action):
+                    code, result = self.deploy(action, "--reuse-from", str(missing))
+                    self.assertEqual((code, result["status"]), (2, "invalid_input"), result)
+                    self.assertIn(
+                        f"{missing} is not a run directory to reuse",
+                        result["errors"][0]["message"],
+                    )
+        self.assertFalse(self.run.exists())
+
     def test_plan_names_the_field_of_each_input_the_stages_refuse(self):
         os.environ["NARWHAL_TTFT_S"] = "0"
         code, result = self.deploy("plan")

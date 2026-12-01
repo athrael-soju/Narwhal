@@ -57,6 +57,7 @@ from .runner import (
     RunLocked,
     StageFailed,
     check_directory,
+    check_source,
     stale_notice,
 )
 
@@ -1458,6 +1459,7 @@ def _plan(args: argparse.Namespace, env: dict[str, str]) -> int:
     inputs = _inputs(args, env)
     if inputs is None:
         return 2
+    _check_reuse_from(args)
     checked = _host_checks(args, env, args.model, "plan")
     problems, estimated = checked.problems, checked.estimated
     refused, unchecked = checked.refused, checked.unchecked
@@ -1541,6 +1543,12 @@ def _exposure(env: Mapping[str, str]) -> list[str]:
 def _reuse_from(args: argparse.Namespace) -> Path | None:
     """Return the earlier run directory `--reuse-from` names on SSH hosts."""
     return Path(args.reuse_from) if args.reuse_from else None
+
+
+def _check_reuse_from(args: argparse.Namespace) -> None:
+    """Refuse a `--reuse-from` directory that is no earlier run directory, before any host."""
+    if (source := _reuse_from(args)) is not None:
+        check_source(source, args.run)
 
 
 def _until(args: argparse.Namespace) -> str:
@@ -1704,6 +1712,7 @@ def _run(args: argparse.Namespace, env: dict[str, str]) -> int:
     inputs = _inputs(args, env)
     if inputs is None:
         return 2
+    _check_reuse_from(args)
     wrote = getattr(args, "fleet_written", None)
     first = {"fleet_written": wrote} if wrote else {}
     directory = args.run.resolve()
