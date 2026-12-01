@@ -198,7 +198,7 @@ On SSH hosts, when standard output is a terminal, `run` draws the run as one vie
        ⢿⡇⣿⣆⣄ ⣴⣿⠿⠛⠛⠛⠻⢿⣷⣤⡀          served-model · context 8192
         ⠁⠻⣿⣿⣷⣌⢀⡀     ⠈⠻⣿⣆         router  not started
           ⠈⠘⣿⣿⣿⣿  ⣿⡷   ⠘⣿⣧⣄⡀
-     ⢀⡀     ⠈⡙⠋⠁        ⢹⣿⣿⣿⣦⡀    ━━━━━━━━━━╸                    7 of 23 stages  3:20
+     ⢀⡀     ⠈⡙⠋⠁        ⢹⣿⣿⣿⣦⡀    ━━━━━━━━━━╸              7 of up to 24 stages  3:20
   ⢀⣀⣀⣿⣿⡆     ⢸⣆         ⢸⣿⣿⣿⣿⣷
   ⠹⣿⣿⣿⣿⠇     ⣼⡟      ⢠⣷⡀⣸⣿⠇
     ⠉⠙⣷⣀ ⠠⠤⠴⠟⠋     ⢀⣰⣿⣿⣷⣿⠏
@@ -224,9 +224,9 @@ images: node-1 holds engine-vllm, grafana, grafana-image-renderer, narwhal-host,
 ▸ node-1: wait for the engine's health endpoint (engine-start)
 ```
 
-The heading names the fleet, its release, hosts, engines, model and context. It names the router's address once `router-start` has passed. The bar under it covers every stage of the run. A running stage counts by the share of its instances that are settled. The logo needs 38 rows and 96 columns. A shorter or narrower terminal gets a smaller one. A terminal under 30 rows or 80 columns gets the heading's text alone.
+The heading names the fleet, its release, hosts, engines, model and context. It names the router's address once `router-start` has passed. The bar under it covers every stage of the run. A running stage counts by the share of its instances that are settled. A stage that runs for no instance on this fleet, such as `model` without a model source, is not counted. The cache groups and the fabric edges come from the outputs of earlier stages, so the count reads `up to` until the run reaches `fabric-budget` and `fabric-edge`. The logo needs 38 rows and 96 columns. A shorter or narrower terminal gets a smaller one. A terminal under 30 rows or 80 columns gets the heading's text alone.
 
-Each of the seven gates takes one line. It shows `holds` while its recorded results hold, or how many of its stages and instances ran and how long they took. The gate that is running lists its stages. The stages of some gates interleave in the stage graph, as `access` and `discover` of Discover do with `images` and `roles` of Install. Between two such stages a gate is marked `·` with how many of its stages are done and the stage it waits for, such as `1 of 2 stages, waits for discover`.
+Each of the seven gates takes one line. It shows `holds` while its recorded results hold, or how many of its stages and instances ran and how long they took. It counts the stages the same way as the bar, as in `1 of up to 2 stages` for Qualify fabric once `fabric-budget` has passed. The gate that is running lists its stages. The stages of some gates interleave in the stage graph, as `access` and `discover` of Discover do with `images` and `roles` of Install. Between two such stages a gate is marked `·` with how many of its stages are done and the stage it waits for, such as `1 of 2 stages, waits for discover`.
 
 A stage that runs once for each engine or host shows a block for each instance. The block is low while the instance waits, pulsing while it runs, full once it holds or has passed, and red where it stopped. A stage of more than 16 instances shows a bar. The line also counts the settled instances and names those running now. It gives its time so far, with `of ~1:15` when the run record holds earlier attempts to estimate from. A stage that waits to run again gives the reason, such as `sidecar_identity[*] is gone` after `down`. An instance that runs again after a failed or interrupted attempt shows its attempt, as `engine-4 retry 3`.
 

@@ -171,7 +171,8 @@ When an instance of a concurrent stage fails, the instances that already run fin
 | Change | Recorded as | Reruns |
 | --- | --- | --- |
 | SSH credentials, jump host or expected host keys | The hosts that have a password, `spec.ssh.jump` and the SHA-256 of the `spec.ssh.knownHosts` file | `access` |
-| SSH destination or roles of a host | Every host's SSH destination and roles | `access`, `images`, `model` on runs with a model source, `discover` and every stage after it |
+| SSH destination or engines of an engine host | Each engine host's SSH destination and engine roles | `access`, `images`, `model` on runs with a model source, `discover` and every stage after it |
+| Router, load balancer or witness host, or its SSH destination | The SSH destination and roles of each host that runs a router, the load balancer or the witness | `access`, `images`, `discover`, `roles`, `fleet-inventory`, `finalize-fleet`, `fleet-limits`, `preflight`, `witness-start` on fleets with a standby router, `router-start`, `load-balancer` on fleets with a standby router, `monitoring`, `trial` |
 | Hardware, model, image, checkpoint, launch policy, route or transport | The engine, model, port, fabric interface and launch fields of the fleet file, the live image ID and the checkpoint tree digest | `discover` and every stage after it |
 | Model source, revision or endpoint, or the checkpoint's digest or directory | `spec.engines.model.fetch` without its token, `spec.engines.model.treeSha256`, and each engine's model directory | `model` on runs with a model source |
 | Staged checkpoint changed or removed on an engine host | The file status fingerprint of each engine host's model directory, checked live on every run | `model` on runs with a model source, `discover` and every stage after it |
@@ -216,7 +217,7 @@ narwhal deploy run --run .narwhal/runs/second-fleet --reuse-from .narwhal/runs/f
 The runner copies only the stages marked `Yes` under `Reusable` in the stage table. Everything that proves the live fleet runs again in the new directory: discovery, the engine checks, fabric qualification, attestation, preflight and the routers. Before `profile` or `calibrate` runs, the runner compares the digests that would rerun it, as the rerun table lists, with the earlier run's record of the stage:
 
 - The discovery inputs, which hold the model tree digest, the engine image, the launch policy and the transport.
-- The SSH destinations and roles of every host, which fix the fleet layout.
+- The SSH destination and engine roles of every engine host, which fix the engines' layout.
 - The approved release.
 - The profiling inputs for `profile` and the calibration inputs for `calibrate`.
 - Each engine's attested binding digest and engine contract. They cover its launch settings, image and model. They leave out what each launch names afresh, such as the container name, the pod and the run directory. An unchanged fleet therefore attests the same binding in every run.

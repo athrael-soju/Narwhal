@@ -333,11 +333,36 @@ FACTS = (
         "destinations",
         INPUT,
         WORKSTATION,
-        "SSH destination or roles of a host",
-        "Every host's SSH destination and roles",
+        "SSH destination or engines of an engine host",
+        "Each engine host's SSH destination and engine roles",
         # Discovery groups the roles into hosts by destination and records each host's
         # hardware, and the model stage stages the checkpoint on the hosts that record lists.
         (Rerun("access"), Rerun("images"), Rerun("model"), _onward("discover")),
+    ),
+    # Discovery's inventory, the role files, the routers' fleet files and every stage that starts
+    # or checks a router, the load balancer or the witness follow these hosts. No engine stage does.
+    Fact(
+        "router_hosts",
+        INPUT,
+        WORKSTATION,
+        "Router, load balancer or witness host, or its SSH destination",
+        "The SSH destination and roles of each host that runs a router, the load balancer or "
+        "the witness",
+        _reruns(
+            "access",
+            "images",
+            "discover",
+            "roles",
+            "fleet-inventory",
+            "finalize-fleet",
+            "fleet-limits",
+            "preflight",
+            "witness-start",
+            "router-start",
+            "load-balancer",
+            "monitoring",
+            "trial",
+        ),
     ),
     Fact(
         "discovery",
