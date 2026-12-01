@@ -11,7 +11,6 @@ from ...deployment.direct_start import DirectEngine, DirectStart, NominalFigures
 
 VERSION_TIMEOUT_S = 20
 _BUILD = re.compile(r"\(build (\d+), commit ([0-9a-f]+)\)")
-# Requests of about a hundred prompt tokens keep startup in seconds.
 PROBE_PROMPT = " ".join(["The quick brown fox jumps over the lazy dog."] * 12)
 PROBE_OUTPUT_TOKENS = 16
 
@@ -46,7 +45,6 @@ class LlamacppDirect(DirectStart):
             )
         except (OSError, subprocess.SubprocessError) as exc:
             raise ValueError(f"{binary} --version failed: {exc}") from exc
-        # The server prints its version on stderr.
         found = _BUILD.search(result.stdout + result.stderr)
         if result.returncode or found is None:
             lines = (result.stderr or result.stdout).strip().splitlines()

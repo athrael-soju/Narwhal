@@ -1,13 +1,6 @@
 """Serve and fetch the evidence a Kubernetes engine pod keeps in its own directory.
 
-The pod's directory is an emptyDir, so no gate Job can mount it. The attestation sidecar
-serves what the gates read there on `EVIDENCE_PATH`: the records the checkpoint and
-runtime-check steps wrote, and for each engine container its published attempt or the record
-of why it published none. It serves nothing it keeps private, such as an attempt that holds
-the engine's key. With an engine key, only a caller that sends the key reads it.
-
-`fetch` runs in a gate Job. It asks the sidecar until the evidence the gate waits for is there,
-and writes it beneath a directory laid out as the pod's own.
+The pod's directory is an emptyDir no gate Job can mount; the sidecar serves what the gates read.
 """
 
 from __future__ import annotations
@@ -36,9 +29,7 @@ from .pod_engine import CONTAINERS
 SCHEMA = "narwhal.pod-evidence"
 SCHEMA_VERSION = 1
 RECORDS = (pod_steps.CHECKPOINT_RECORD, pod_steps.RUNTIME_RECORD)
-# A served file's path within the pod's directory: plain parts only.
 _RELATIVE = re.compile(r"(?:[A-Za-z0-9_.+-]+/)*[A-Za-z0-9_.+-]+")
-# How often a gate asks the sidecar again.
 FETCH_POLL_S = 2.0
 
 
@@ -85,8 +76,7 @@ def document(pod_evidence: Path) -> dict[str, Any]:
 def authorized(expected: Mapping[str, str] | None, sent: str | None) -> bool:
     """Return whether a request may read the evidence.
 
-    Any request may read it for an engine without a key. Otherwise the request's Authorization
-    header must be the engine's.
+    An engine without a key serves any request; otherwise the Authorization header must be its key.
     """
     key = next((v for k, v in (expected or {}).items() if k.lower() == "authorization"), "")
     if not key:

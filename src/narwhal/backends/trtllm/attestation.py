@@ -20,7 +20,6 @@ from ...deployment.launch_engine.plan import launch_headers, option
 from .identity import SERVER_INFO_PATH, VERSION_PATH
 from .plan import CONFIG_FILE
 
-# /server_info fields kept in the server evidence.
 SERVER_FIELDS = ("tokens_per_block", "max_batch_size", "kv_cache_hash_algo")
 # Flags whose values change per launch. A native launch's config path names its run directory.
 LAUNCH_VARYING_FLAGS = frozenset(("--host", "--port", "--served_model_name", "--config"))

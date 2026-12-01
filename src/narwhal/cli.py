@@ -25,17 +25,12 @@ from .runtime.standby import MAX_HANDOFF_AGE_S
 from .serving.app import create_app
 from .serving.control_token import read_token
 
-# uvicorn logs its shutdown steps here.
 server_log = logging.getLogger("uvicorn.error")
 
-# Seconds that a stopping router keeps serving after its readiness fails and before it stops
-# listening. The shipped HAProxy configuration checks every 0.2 s. It therefore takes the
-# router out of rotation before the router closes a connection that HAProxy might open or reuse.
+# Seconds a stopping router serves after readiness fails, so the 0.2 s HAProxy check drops it.
 SHUTDOWN_DRAIN_S = 0.5
-# The status of a router whose startup checks failed, as of any operation failure.
 STARTUP_FAILED_EXIT = 1
 
-# Map uvicorn's trace level to logging's DEBUG.
 
 LOG_LEVELS = {
     "critical": "CRITICAL",
@@ -50,10 +45,7 @@ LOG_LEVELS = {
 def _first_start(args: argparse.Namespace) -> bool:
     """Return whether a `--first-start-primary` router starts as the primary and claims the lease.
 
-    It does when no lease exists, when a lease file or witness lease is free or expired longer
-    ago than `--standby-max-handoff-age`, or when a Kubernetes Lease exists that no router ever
-    held (epoch 0, no holder). Any other Kubernetes Lease starts the router as the standby, as
-    does a lease it cannot read.
+    Any other Kubernetes Lease, or one it cannot read, starts the router as the standby.
     """
     try:
         lease: RouterLease
@@ -85,8 +77,6 @@ def _first_start(args: argparse.Namespace) -> bool:
             )
         record = lease.read()
     except (LeaseError, ValueError):
-        # A missing directory, witness file or ServiceAccount, an unreachable witness, or a
-        # lease that this version cannot read.
         return False
     if args.kubernetes_lease:
         # Every claim and creation sets leaseTransitions to 1 or more, and a release keeps it.
@@ -319,8 +309,7 @@ def serve(argv: list[str] | None = None) -> int:
             check_witness(args.lease_ttl, args.lease_safety_margin)
         except ValueError as exc:
             ap.error(f"--lease-url: {exc}")
-    # A first start claims the lease. If another router claims it first, this router shadows
-    # that router.
+    # A first start claims the lease; if another router claims it first, this router shadows it.
     claim_first = bool(args.first_start_primary and _first_start(args))
     try:
         app = create_app(
@@ -354,7 +343,6 @@ def serve(argv: list[str] | None = None) -> int:
         ),
     )
     server = YieldingServer(config, drain_s=args.shutdown_drain)
-    # A router that lost its lease stops the server, and exits with the status it set.
     app.state.stop_server = functools.partial(setattr, server, "should_exit", True)
     try:
         server.run()
@@ -382,10 +370,7 @@ class YieldingServer(uvicorn.Server):
     async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
         """Run uvicorn's shutdown, releasing the lease before the open requests drain.
 
-        The router fails its readiness and fleet-state reads, then serves every request for
-        `drain_s` seconds while the load balancer takes it out of rotation. Only then does it
-        stop listening. Closing earlier resets connections that the load balancer has just
-        opened, and the client receives HTTP 502. The steps follow `uvicorn.Server.shutdown`.
+        Closing earlier resets connections the load balancer just opened, giving clients HTTP 502.
         """
         state = getattr(self.config.app, "state", None)
         yield_control = getattr(state, "yield_control", None)

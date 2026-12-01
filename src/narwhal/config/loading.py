@@ -40,7 +40,6 @@ def load(path: str | Path) -> FleetConfig:
             problems.append(f"missing required key {key!r}")
     if problems:
         raise ValueError(f"{path}: " + "; ".join(problems))
-    # Invalid values read as placeholders until every problem is collected.
     engines = []
     if not isinstance(raw["engines"], list):
         problems.append("engines must be a list")
@@ -518,8 +517,7 @@ _SHARED_DEVICE_KEYS = {"group", "gpu_uuid", "device_allowance", "gpu_memory_util
 def read_engine_spec(raw: object, label: str = "engine", *, strict: bool = True) -> EngineSpec:
     """Read one engine entry as the fleet file holds it. Raise ValueError naming each problem.
 
-    With `strict` false, the reader ignores keys that this release does not know. A document that
-    a later release wrote may carry them.
+    With `strict` false, the reader ignores keys that this release does not know.
     """
     problems: list[str] = []
     spec = _read_engine(problems, label, raw, strict=strict)

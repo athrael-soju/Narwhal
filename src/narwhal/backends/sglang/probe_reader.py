@@ -1,7 +1,6 @@
 """Read the SGLang runtime probe's output.
 
-A Kubernetes engine pod runs this module with the engine image's Python, so it imports only the
-standard library.
+The engine image's Python runs this module, so it imports only the standard library.
 """
 
 from __future__ import annotations
@@ -9,7 +8,6 @@ from __future__ import annotations
 import json
 
 VERSION_LABEL = "SGLang"
-# The tag the launch wrapper's `_check` prints before its record.
 SETTINGS_TAG = "NARWHAL_IMAGE_RUNTIME="
 
 

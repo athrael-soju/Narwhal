@@ -19,14 +19,12 @@ if TYPE_CHECKING:
 
 GROUP = "narwhal.backends"
 DEFAULT_BACKEND = "vllm"
-# Retired names of the KV side-channel port variable, without the NARWHAL_ prefix.
 RETIRED_SIDE_CHANNEL_PORTS = ("NIXL_SIDE_CHANNEL_PORT", "SGLANG_BOOTSTRAP_PORT")
 
 
 @dataclass(frozen=True)
 class EngineBackend:
     name: str
-    # The engine's name in operator output, such as "vLLM".
     label: str
     dialect: EngineDialect
     connectors: Mapping[str, KvHandoff]
@@ -38,17 +36,12 @@ class EngineBackend:
     # None for a backend whose engines the launch tools do not start.
     launcher: Callable[[], EngineLauncher] | None = field(repr=False)
     role_switch: RoleSwitcher = field(repr=False)
-    # A small PNG of the engine's logo for operator views.
     icon: bytes = field(default=b"", repr=False)
-    # Starts the backend's engines as plain processes for a local development fleet.
     direct: Callable[[], DirectStart] | None = field(default=None, repr=False)
-    # Tokens the engine's live context falls below the context it is launched with.
     context_shortfall: int = 0
-    # The engine image that the backend's release qualification ran, as a tag and a registry
-    # digest. A release pins it in its manifest. It is "" for a backend that a release does not pin.
+    # Tag and registry digest of the qualified engine image; "" when a release does not pin it.
     tested_image: str = ""
-    # Launch entries that the backend's discovery requires and no host provides. Each entry is a
-    # (name, value) pair that `narwhal deploy init` writes as a documented starting value.
+    # (name, value) pairs that `narwhal deploy init` writes as documented starting values.
     launch_defaults: tuple[tuple[str, str], ...] = ()
 
     def role_switcher(self, connector: str) -> RoleSwitcher:
