@@ -28,6 +28,7 @@ import shlex
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -146,6 +147,7 @@ from .runner import (
     Unobserved,
     check_directory,
 )
+from .stages import StageTimeout
 from .topology import GONE, SERVING_ENGINES, node_not_ready
 
 TARGET = "kubernetes"
@@ -516,6 +518,22 @@ def stage_seconds(env: Mapping[str, str], stage: str) -> float | None:
         if value.isdecimal():
             return float(value)
     return None
+
+
+@dataclass(frozen=True)
+class _Limit:
+    """The spec.timeouts limit of the stage attempt a thread runs, and when it ends."""
+
+    where: str
+    seconds: float
+    deadline: float
+    evidence: Path
+
+
+TIMEOUT_RECOVERY = (
+    "raise the stage's limit in spec.timeouts, or fix what held it, then set the fleet's "
+    "requested-at annotation"
+)
 
 
 # What the runner may do in the fleet's namespace and in the cluster. Each entry is a verb a
@@ -2150,18 +2168,26 @@ class _Action:
         where = key(self.name, context.instance)
         resumed = " (resumed)" if context.resumed else ""
         deployment.announce(f"{where}: attempt {context.attempt}{resumed}")
-        deployment.begin(context)
-        deployment.save_credential()
-        if context.resumed:
-            _empty(context.directory)
-        else:
-            deployment.remove_stale(context)
+        seconds = stage_seconds(deployment.env, self.name)
+        if seconds is not None:
+            evidence = context.directory / "logs"
+            limit = _Limit(where, seconds, deployment.clock() + seconds, evidence)
+            deployment.limits.current = limit
         try:
-            outcome = self.action(context)
-        except Exception as error:
-            name_fields(error)
-            raise
-        deployment.clean_up(context)
+            deployment.begin(context)
+            deployment.save_credential()
+            if context.resumed:
+                _empty(context.directory)
+            else:
+                deployment.remove_stale(context)
+            try:
+                outcome = self.action(context)
+            except Exception as error:
+                name_fields(error)
+                raise
+            deployment.clean_up(context)
+        finally:
+            deployment.limits.current = None
         deployment.announce(f"{where}: passed")
         return outcome
 
@@ -2257,6 +2283,8 @@ class KubernetesDeployment:
         self.key_checked_at: float | None = None
         # The variables of the topology discover derived, once read or derived.
         self._topology: dict[str, str] | None = None
+        # The spec.timeouts limit of the stage attempt each thread runs, as `current`.
+        self.limits = threading.local()
 
     # The runner.
 
@@ -2788,7 +2816,36 @@ class KubernetesDeployment:
         while left():
             if self.clock() > deadline:
                 raise ValueError(f"{what} was not deleted within {GONE_SECONDS}s")
-            self.sleep(POLL_SECONDS)
+            self.pause(POLL_SECONDS)
+
+    def pause(self, seconds: float) -> None:
+        """Wait `seconds` between two reads of a wait, unless the stage attempt ran out of time."""
+        self.check_limit()
+        self.sleep(seconds)
+
+    def check_limit(self) -> None:
+        """Raise `StageTimeout` once the stage attempt this thread runs is past its limit.
+
+        spec.timeouts sets the limit. An attempt of a stage it sets none for runs on.
+        """
+        limit: _Limit | None = getattr(self.limits, "current", None)
+        if limit is not None and self.clock() >= limit.deadline:
+            raise StageTimeout(
+                limit.where,
+                {
+                    "budget_seconds": limit.seconds,
+                    "evidence": str(limit.evidence),
+                    "recovery": TIMEOUT_RECOVERY,
+                },
+            )
+
+    def limited(self, seconds: float) -> float:
+        """Return how long a wait or Job of the running stage attempt may take.
+
+        That is the limit spec.timeouts sets for the stage, else `seconds`, the wait's own.
+        """
+        limit: _Limit | None = getattr(self.limits, "current", None)
+        return seconds if limit is None else limit.seconds
 
     # Jobs across restarts.
 
@@ -2893,15 +2950,18 @@ class KubernetesDeployment:
 
     def _gate_job(self, context: StageContext, gate: Gate, name: str) -> GateJob:
         keep = self.state_dir(context).removeprefix(f"{STATE}/") + f"/jobs/{name}"
-        return self._gate_job_at(gate, name, keep, context.run_id)
+        seconds = int(self.limited(JOB_SECONDS[gate.kind]))
+        return self._gate_job_at(gate, name, keep, context.run_id, seconds)
 
     @staticmethod
-    def _gate_job_at(gate: Gate, name: str, keep: str, run: str | None) -> GateJob:
+    def _gate_job_at(
+        gate: Gate, name: str, keep: str, run: str | None, seconds: int | None = None
+    ) -> GateJob:
         return GateJob(
             name=name,
             kind=gate.kind,
             command=["sh", "-c", _KEEP, "sh", *gate.command],
-            deadline_seconds=JOB_SECONDS[gate.kind],
+            deadline_seconds=seconds or JOB_SECONDS[gate.kind],
             keep=keep,
             node=gate.node,
             env=dict(gate.env),
@@ -3009,7 +3069,7 @@ class KubernetesDeployment:
                         f"Job {name}: its log could not be read ({error}); the next pass "
                         "adopts the Job and reads it again"
                     ) from error
-                self.sleep(backoff)
+                self.pause(backoff)
                 backoff = min(backoff * 2, BACKOFF_SECONDS)
         raise AssertionError("unreachable")
 
@@ -3029,7 +3089,7 @@ class KubernetesDeployment:
                         f"Job {name}: the API was unavailable for {self.clock() - started:.0f}s; "
                         "the next pass adopts the Job"
                     ) from error
-                self.sleep(backoff)
+                self.pause(backoff)
                 backoff = min(backoff * 2, BACKOFF_SECONDS)
 
     def _cancel(self, context: StageContext, cluster: Cluster) -> None:
@@ -3057,7 +3117,7 @@ class KubernetesDeployment:
         """
         cluster = self.cluster(context)
         here = where or gate.node or "cluster"
-        limit = JOB_SECONDS[gate.kind] + GRACE_SECONDS
+        limit = self.limited(JOB_SECONDS[gate.kind]) + GRACE_SECONDS
         deadline = self.clock() + limit
         while True:
             if getattr(context, "cancelled", False):
@@ -3098,6 +3158,7 @@ class KubernetesDeployment:
                     )
                 )
             if self.clock() > deadline:
+                self.check_limit()
                 raise GateFailed(
                     here,
                     f"Job {name}",
@@ -3105,11 +3166,13 @@ class KubernetesDeployment:
                     "did not finish within its time limit",
                     context.directory / "logs",
                 )
-            self.sleep(POLL_SECONDS)
+            self.pause(POLL_SECONDS)
         failed = conditions.get("Failed", {}).get("status") == "True"
         if failed and conditions["Failed"].get("reason") == "DeadlineExceeded":
             # The Job controller ended its pods at the Job's deadline and left no log to read.
-            # The Job ran out of time, as one whose image never pulled does.
+            # The Job ran out of time, as one whose image never pulled does. A Job started
+            # within its stage's attempt with the stage's limit takes the stage past it too.
+            self.check_limit()
             raise GateFailed(
                 here,
                 f"Job {name}",
@@ -4162,7 +4225,8 @@ class KubernetesDeployment:
                 pod = self._wait_pod(context, role, lambda p: p["metadata"].get("uid") != old)
         self._pin(cluster, self._wait_pod(context, role, lambda p: True), role)
         identity = None
-        deadline = self.clock() + START_SECONDS
+        seconds = self.limited(START_SECONDS)
+        deadline = self.clock() + seconds
         while identity is None:
             pod = cluster.get(POD, role)
             if pod is not None:
@@ -4204,10 +4268,10 @@ class KubernetesDeployment:
                     self.node(role),
                     f"{role} start",
                     124,
-                    f"the engine container did not become ready within {START_SECONDS}s",
+                    f"the engine container did not become ready within {seconds:g}s",
                     context.directory / "logs",
                 )
-            self.sleep(POLL_SECONDS)
+            self.pause(POLL_SECONDS)
         assert pod is not None
         node = pod.get("spec", {}).get("nodeName", "")
         _private(
@@ -4322,7 +4386,7 @@ class KubernetesDeployment:
                     why,
                     context.directory / "logs",
                 )
-            self.sleep(POLL_SECONDS)
+            self.pause(POLL_SECONDS)
         assert statefulset is not None
         return statefulset
 
@@ -4339,7 +4403,7 @@ class KubernetesDeployment:
                 raise GateFailed(
                     "cluster", f"pod {name}", 124, "no new pod started", context.directory / "logs"
                 )
-            self.sleep(POLL_SECONDS)
+            self.pause(POLL_SECONDS)
 
     # engine-check
 
@@ -4639,7 +4703,7 @@ class KubernetesDeployment:
         role = context.instance
         engine = context.product("engine_identity", role)
         cluster = self.cluster(context)
-        deadline = self.clock() + START_SECONDS
+        deadline = self.clock() + self.limited(START_SECONDS)
         while True:
             pod = cluster.get(POD, role) or {}
             if pod.get("metadata", {}).get("uid") != engine["pod_uid"]:
@@ -4661,7 +4725,7 @@ class KubernetesDeployment:
                     "the attestation sidecar did not become ready",
                     context.directory / "logs",
                 )
-            self.sleep(POLL_SECONDS)
+            self.pause(POLL_SECONDS)
         value = {"pod": role, "pod_uid": engine["pod_uid"], "node": engine["node"], **identity}
         return Outcome(
             {"sidecar_identity": value},
@@ -4951,7 +5015,8 @@ class KubernetesDeployment:
         _private(context.directory / "objects.json", _redacted(objects))
         for document in objects:
             self.apply(cluster, document)
-        deadline = self.clock() + ROUTER_SECONDS
+        seconds = self.limited(ROUTER_SECONDS)
+        deadline = self.clock() + seconds
         # When each router pod, by uid, was first found with no node to run on.
         waiting: dict[str, float] = {}
         while True:
@@ -4979,10 +5044,10 @@ class KubernetesDeployment:
                     "cluster",
                     "router pair",
                     124,
-                    f"the router pair did not roll out within {ROUTER_SECONDS}s: {pending}",
+                    f"the router pair did not roll out within {seconds:g}s: {pending}",
                     context.directory / "logs",
                 )
-            self.sleep(POLL_SECONDS)
+            self.pause(POLL_SECONDS)
         _private(context.directory / "router.json", state)
         self._prune_router_files(cluster, objects)
         self._router_responses(context, completion=True)
@@ -5484,7 +5549,7 @@ test "$status" -eq 0 ||
         )
         [server_name] = deployment.start_gates(context, [server_gate])
         cluster = deployment.cluster(context)
-        deadline = deployment.clock() + JOB_SECONDS["fabric-server"]
+        deadline = deployment.clock() + deployment.limited(JOB_SECONDS["fabric-server"])
         while True:
             job = cluster.get(JOB, server_name) or {}
             replaced = bool(job) and bool(deployment.replaced(server_name, job))
@@ -5508,7 +5573,7 @@ test "$status" -eq 0 ||
                     "the server did not listen",
                     context.directory / "logs",
                 )
-            deployment.sleep(POLL_SECONDS)
+            deployment.pause(POLL_SECONDS)
         if getattr(context, "resumed", False) and _finished(cluster.get(JOB, server_name)):
             following = deployment.next_job_name(context, "fabric-client")
             if cluster.get(JOB, following) is None:

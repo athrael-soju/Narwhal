@@ -54,6 +54,7 @@ from tests.deployment.kubernetes_cluster import (
     Exit,
     Reject,
     Rig,
+    Run,
     Wait,
     emitted,
     instance_of,
@@ -3090,6 +3091,50 @@ class DerivedTopologyTests(KubernetesTest):
         self.assertNotEqual(code, 0)
         self.assertIn("the engine nodes hold different checkpoint trees", json.dumps(result))
         self.assertFalse((self.run / kubernetes_target.TREE_PIN_FILE).exists())
+
+
+class StageTimeoutTests(KubernetesTest):
+    """spec.timeouts limits each stage attempt, and each Job it runs, as on SSH hosts."""
+
+    def limit(self, **stages: int) -> None:
+        fleet = copy.deepcopy(self.rig.fleet)
+        fleet["spec"]["timeouts"] = {"stages": stages}
+        self.rig.fleet = self.rig.store.put(fleet)
+        self.rig.env = kubernetes_target.settings_env(self.rig.fleet, self.rig.settings)
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(patch.dict(os.environ, self.rig.env, clear=True))
+
+    def test_a_stage_past_its_limit_ends_as_a_timeout(self):
+        self.limit(profile=30)
+        self.rig.hold = {"profile"}
+        start = self.rig.store.clock()
+        code, result = self.deploy("run")
+        self.assertEqual(code, 4, result)
+        self.assertEqual(result["errors"][0]["code"], "stage_timeout")
+        self.assertEqual(self.record()["stages"]["profile"]["status"], "timeout")
+        self.assertIn("profile exhausted 30s", result["errors"][0]["message"])
+        self.assertLess(self.rig.store.clock() - start, kubernetes_target.JOB_SECONDS["profile"])
+        [profile] = self.entries("profile")
+        self.assertEqual(profile["deadlineSeconds"], 30)
+
+    def test_a_limit_above_a_jobs_own_lets_the_job_run_that_long(self):
+        self.limit(profile=18000)
+        self.assertEqual(self.deploy("run")[0], 0)
+        [profile] = self.entries("profile")
+        self.assertEqual(profile["deadlineSeconds"], 18000)
+        # A stage the fleet sets no limit for keeps its Jobs' own.
+        [preflight] = self.entries("preflight")
+        self.assertEqual(preflight["deadlineSeconds"], kubernetes_target.JOB_SECONDS["preflight"])
+
+    def test_an_engine_start_past_its_limit_ends_as_a_timeout(self):
+        self.limit(**{"engine-start": 60})
+        self.rig.pod_outcomes["engine-1"] = Run(ready=False)
+        start = self.rig.store.clock()
+        code, result = self.deploy("run")
+        self.assertEqual(code, 4, result)
+        self.assertEqual(self.record()["stages"]["engine-start[engine-1]"]["status"], "timeout")
+        self.assertLess(self.rig.store.clock() - start, kubernetes_target.START_SECONDS)
 
 
 class ReleaseTests(KubernetesTest):
