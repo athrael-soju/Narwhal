@@ -17,7 +17,6 @@ OutputEstimates = tuple[dict[tuple[int, int], float], dict[int, float]]
 CAPACITY_STEPS_PER_OCTAVE = 16
 
 
-# Arrival shapes priced, and profile and prefill-pool sets kept, before a memo starts over.
 _PRICE_MEMO_LIMIT = 65536
 _PRICE_MEMO_SETS = 64
 
@@ -29,7 +28,6 @@ class Demand:
     arrivals: int
     output_observations: int
     complete: bool = True
-    # Arrivals with a prompt longer than some profile's prefill sweep.
     arrivals_beyond_profile: int = 0
     # Offers turned away before sizing, or still being read, in the span.
     unsized_offers: int = 0
@@ -70,12 +68,10 @@ class DemandModel:
         self._clock = clock
         self.window_s = window_s
         self._estimates: tuple[float, OutputEstimates, int] | None = None
-        # Expected output by input and requested length under `_estimates`.
         self._estimated: dict[tuple[int, int], int] = {}
         # Output estimates from the last history without shape overflow.
         self._learned: OutputEstimates = ({}, {})
-        # Arrival prices by shape for each set of profiles and prefill pool priced. Each entry
-        # keeps its profiles, so their identities stay unique while the entry lives.
+        # Each entry keeps its profiles, so their identities stay unique while the entry lives.
         self._arrival_prices: dict[
             tuple[tuple[int, ...], frozenset[str] | None],
             tuple[
@@ -242,8 +238,7 @@ class DemandModel:
     ) -> Demand:
         """Return the demand, pricing unsized offers at the mean price of the span's parsed offers.
 
-        Cached arrivals take warm prices from engines in `prefill_iids`, or from every engine
-        when it is None.
+        Cached arrivals take warm prices from engines in `prefill_iids`, or every engine when None.
         """
         window = horizon_s if horizon_s is not None else window_s
         span = min(window, max(step_s, now - self.started_at))
@@ -253,7 +248,6 @@ class DemandModel:
         demand_complete = bool(profiles) and (parsed > 0 or not unsized)
         prefill = 0.0
         beyond = 0
-        # Price per arrival shape, and whether the prompt is longer than some profile's sweep.
         prices = self._prices_for(profiles, prefill_iids)
         if profiles:
             for row in self.arrivals.rows(h0):
@@ -301,7 +295,6 @@ class DemandModel:
                 capacities[key] = self._shape_capacity(profiles, key, correction)
             capacity = capacities[key]
             if not capacity:
-                # A bucket without capacity prices the exact shape.
                 if exact not in exact_capacities:
                     exact_capacities[exact] = self._shape_capacity(profiles, exact, correction)
                 capacity = exact_capacities[exact]
@@ -466,8 +459,7 @@ class DemandModel:
     ) -> int:
         """Return the expected output tokens of a request shape.
 
-        The requested cap applies until three matching requests finish. Then the median
-        delivered fraction applies.
+        The requested cap applies until three matching requests finish; then the median fraction.
         """
         input_bucket = self._shape_bucket(input_len)
         ratios, outputs = self._output_estimates() if estimates is None else estimates

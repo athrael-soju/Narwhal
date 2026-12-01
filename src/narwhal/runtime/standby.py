@@ -1,5 +1,3 @@
-"""Lease-fenced warm-standby polling and takeover."""
-
 from __future__ import annotations
 
 import asyncio
@@ -26,9 +24,7 @@ log = logging.getLogger("narwhal.standby")
 PROBE_INTERVAL_S = 0.25
 TAKEOVER_AFTER = 4
 MAX_HANDOFF_AGE_S = 30.0
-# The status a router exits with once it lost its lease, so that its supervisor restarts it.
 LEASE_LOST_EXIT = 3
-# The longest wait between reads of an unreachable lease store by a fenced router.
 STORE_RETRY_MAX_S = 5.0
 
 
@@ -48,10 +44,7 @@ def control_ready(router: NarwhalRouter) -> bool:
 
 
 def lease_role(router: NarwhalRouter) -> str:
-    """Return `active`, `standby` or `fenced`, the lease role `/health` and `/metrics` report.
-
-    A router is fenced while a failover block holds it or its own lease has lapsed.
-    """
+    """Return `active`, `standby` or `fenced`, the lease role `/health` and `/metrics` report."""
     lease: RouterLease | None = router.lease
     lapsed = not router.standby and lease is not None and not lease.valid()
     if router.failover_blocked or lapsed:
@@ -60,12 +53,7 @@ def lease_role(router: NarwhalRouter) -> str:
 
 
 def refusals_retried(router: NarwhalRouter) -> bool:
-    """Return whether the load balancer can retry this router's refusals on a live lease holder.
-
-    Only a standby whose last probe found its primary controlling the fleet knows of one. Every
-    other router counts a request it refuses as a client outcome, because no other router may
-    take the retry.
-    """
+    """Return whether the load balancer can retry this router's refusals on a live lease holder."""
     return router.standby and router.primary_seen
 
 
@@ -87,10 +75,8 @@ async def lease_renew_loop(
 ) -> None:
     """Renew owned epochs in a worker thread, and fence the router on any renewal failure.
 
-    After a fence, the router reads the lease once the store answers. If no other router claimed it
-    since this router's epoch, the router claims it again and serves at the epoch the claim holds.
-    Otherwise, or when the loop stops on an error, the router stays fenced, sets `exit_status` to
-    `LEASE_LOST_EXIT` and calls `on_lost`, which stops the server.
+    A router that cannot claim the lease again stays fenced, sets `exit_status` to
+    `LEASE_LOST_EXIT` and calls `on_lost`.
     """
     lease = router.lease
     if lease is None:
@@ -117,17 +103,13 @@ async def lease_renew_loop(
 
 
 async def _renew_until_lost(router: NarwhalRouter, lease: RouterLease, interval_s: float) -> None:
-    """Renew the lease, and return once a fence finds that another router claimed it since.
-
-    A renewal that raises counts as a failed renewal.
-    """
+    """Renew the lease, and return once a fence finds that another router claimed it since."""
     while True:
         await asyncio.sleep(interval_s)
         if not lease.owned:
             continue
         if hasattr(lease, "held"):
-            # A Kubernetes Lease carries the engines the holder keeps out of placement, so
-            # the fleet controller counts only the engines that serve.
+            # A Kubernetes Lease carries the engines the holder keeps out of placement.
             lease.held = router.lifecycle.held_out() if not router.standby else {}
         try:
             renewed = await asyncio.to_thread(lease.renew)
@@ -165,9 +147,7 @@ async def _renew_until_lost(router: NarwhalRouter, lease: RouterLease, interval_
 async def _kept(lease: RouterLease, epoch: int, record: LeaseRecord | None) -> bool | None:
     """Claim the lease again after a fence at `epoch`, unless another router claimed it since.
 
-    `record` is the lease as the store last answered. The claim keeps `epoch` while the lease is
-    unexpired and takes `epoch + 1` once it expired. Return whether it got one of those two. Release
-    a claim that got any other epoch. Return None for a claim the store did not answer.
+    Return None for a claim the store did not answer.
     """
     if record is None or record.holder != lease.holder or record.epoch != epoch:
         return False
@@ -184,11 +164,7 @@ async def _kept(lease: RouterLease, epoch: int, record: LeaseRecord | None) -> b
 
 
 async def _lease_store_answers(lease: RouterLease, interval_s: float) -> LeaseRecord | None:
-    """Return the lease once a read of it succeeds.
-
-    Retry every `interval_s` for the lease's lifetime, while the store may still hold this router's
-    epoch. After that, retry with backoff up to `STORE_RETRY_MAX_S` between reads.
-    """
+    """Return the lease once a read of it succeeds."""
     delay = interval_s
     waiting = False
     steady_until = time.monotonic() + float(getattr(lease, "ttl_s", 0.0))
@@ -217,9 +193,7 @@ def _fresh(doc: dict[str, Any] | None, max_age_s: float) -> bool:
 def _cold(lease: RouterLease, max_age_s: float) -> bool:
     """Return whether the pair starts cold.
 
-    That holds when the lease is absent, or expired longer ago than a handoff stays fresh, so no
-    router of the pair holds state worth taking over. Only a lease whose `cold_start` is true takes
-    it. A lease file never starts cold.
+    Only a lease whose `cold_start` is true starts cold.
     """
     if not getattr(lease, "cold_start", False):
         return False
@@ -230,9 +204,7 @@ def _cold(lease: RouterLease, max_age_s: float) -> bool:
 async def _takeover_problem(router: NarwhalRouter, report: handoff_state.HandoffReport) -> str:
     """Return why the router cannot serve the engine set the handoff left it, or "".
 
-    The startup checks covered `router.checked_engines`. When the takeover serves another set, or
-    the startup profile check allowed extra profiles, the calibration and profile-set checks run
-    again over the served set. Ejected and draining engines are not read; recovery probes them.
+    Ejected and draining engines are not read; recovery probes them.
     """
     served = tuple(router.membership.ids)
     if served == router.checked_engines and router.checked_exact:
@@ -241,7 +213,6 @@ async def _takeover_problem(router: NarwhalRouter, report: handoff_state.Handoff
     if problem := engine_set_problem(router.profiles, served, "served", exact=exact):
         return problem
     if served == router.checked_engines:
-        # The startup calibration check covered this set.
         router.checked_exact = True
         return ""
     scheduler = router.scheduler
@@ -276,11 +247,7 @@ async def standby_loop(
 ) -> None:
     """Shadow an active primary and claim its expired lease before takeover.
 
-    A valid primary lease blocks takeover even when the primary HTTP path is lost. The standby
-    accepts only a handoff signed under the pair's control `token`, and no older than the last one
-    it accepted or than `max_handoff_age_s`. Once the loop ends, no probe vouches for the primary,
-    so the router counts its refusals as client outcomes again. A loop that stops on an error sets
-    `failover_blocked` to name it.
+    A loop that stops on an error sets `failover_blocked` to name it.
     """
     try:
         await _shadow(
@@ -319,14 +286,10 @@ async def _shadow(
         # A handoff an earlier release saved here is no takeover state, and must not end the loop.
         log.warning("ignoring the saved handoff at %s: %s", router.cfg.state_path, exc)
         doc = None
-    # The time of the newest handoff this loop accepted. An older one is a replay.
     accepted_at = float("-inf")
-    # The reason the last handoff was refused, logged once per change.
     refused = ""
-    # The reason, when the last refusal found the primary on an incompatible release.
     incompatible = ""
     misses = 0
-    # The block a failed takeover attempt set while the loop keeps shadowing, or "".
     transient = ""
     last_good = time.monotonic()
     async with httpx.AsyncClient(timeout=probe_interval_s * 0.8, transport=transport) as client:
@@ -382,7 +345,6 @@ async def _shadow(
                 router.primary_seen = True
                 last_good = time.monotonic()
                 if router.failover_blocked == transient:
-                    # Shadowing resumed, so the standby can take over again.
                     router.failover_blocked = transient = ""
                 with contextlib.suppress(OSError):
                     await handoff_state.publish(router, doc)
@@ -394,8 +356,7 @@ async def _shadow(
                         _cold, lease, max_handoff_age_s
                     )
                     if not (fresh_handoff or cold):
-                        # Name a primary on an incompatible release. Behind one, a standby on a
-                        # lease file never serves: it never starts the pair cold (see `_cold`).
+                        # Behind an incompatible primary, a standby on a lease file never serves.
                         router.failover_blocked = transient = (
                             f"no fresh handoff: {incompatible}"
                             if incompatible
@@ -441,8 +402,7 @@ async def _take_control(
 ) -> None:
     """Serve on the lease this standby just claimed.
 
-    Serve from the handoff `doc` or, on a cold start, from the router's own configuration. Any check
-    that fails leaves a blocked standby and releases the lease.
+    Any check that fails leaves a blocked standby and releases the lease.
     """
     try:
         report = handoff_state.HandoffReport(applied=False, why="cold start")

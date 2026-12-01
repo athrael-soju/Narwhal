@@ -1,13 +1,3 @@
-"""A router lease held at `narwhal-witness`, for a router pair on SSH hosts without shared storage.
-
-The witness alone decides a claim, and no clock is compared with another host's. A holder is `valid`
-until its own monotonic time at its last granted request, plus `ttl_s - safety_margin_s`. The
-witness counts the TTL from later, so the holder stops first. Every request is signed with the
-control token, and an answer counts only once its signature proves the witness answered that
-request. A refusal, HTTP 409, is a lost or held lease. A request with no answer changes nothing
-here. A claim raises `LeaseError`, and a renewal keeps the lease while its deadline holds.
-"""
-
 from __future__ import annotations
 
 import json
@@ -84,12 +74,7 @@ class _SignedBeforeStart(Exception):
 
 
 class WitnessLease:
-    """Coordinate one active router through the lease `narwhal-witness` holds.
-
-    It offers `FileLease`'s interface. Its methods block on the witness for at most the request
-    timeout, so the router calls them off its event loop; `valid` never blocks. One lock orders
-    the calls of every thread.
-    """
+    """Coordinate one active router through the lease `narwhal-witness` holds."""
 
     # A standby may start the pair cold: every claim is decided at the one witness.
     cold_start = True
@@ -124,7 +109,6 @@ class WitnessLease:
         self._lock = threading.Lock()
         self._owned = False
         self._valid_until = 0.0
-        # The highest epoch this router has seen, so the witness never grants a lower one.
         self._seen_epoch = 0
         # The witness's last start, from its signed refusal: no request is signed before it.
         self._stamp_floor = 0.0
@@ -144,10 +128,7 @@ class WitnessLease:
         return self._owned and self._monotonic_clock() < self._valid_until
 
     def serving_delay(self) -> float:
-        """Return zero, since a granted claim is valid at once.
-
-        The witness holds back a lease it cannot vouch for.
-        """
+        """Return zero, since a granted claim is valid at once."""
         return 0.0
 
     # Requests.
@@ -198,7 +179,6 @@ class WitnessLease:
         """Keep the lease, and return whether this router still holds it.
 
         A renewal the witness does not answer returns True while the deadline lasts. The deadline
-        moves only with a granted renewal, counted from when it was sent.
         """
         with self._lock:
             if not self._live():
@@ -250,8 +230,7 @@ class WitnessLease:
             return self._send_once(method, path, body)
         except _SignedBeforeStart as refused:
             # This clock runs behind the restarted witness's: sign from its start instead. A
-            # request signed then cannot have been heard before the start, so no replay of one
-            # signed earlier becomes possible.
+            # This clock runs behind the restarted witness's: sign from its start instead.
             if refused.started_at - self._wall_clock() > SIGNATURE_WINDOW_S:
                 raise LeaseError(
                     f"the witness at {self.url} refused the request: {refused}"

@@ -100,7 +100,6 @@ class ConsolidationSafety:
         self._risk_since: float | None = None
         self._risk_kind: str | None = None
         self._risk_events: dict[str, int] = {"first_token_timeout": 0, "p_to_d_recovery": 0}
-        # The last state snapshot, keyed by demand bucket and risk start.
         self._snapshot: tuple[tuple[int, float | None], dict[str, object]] | None = None
 
     def note_risk_event(self, kind: str, at: float | None = None) -> None:
@@ -170,10 +169,7 @@ class ConsolidationSafety:
         )
 
     def consolidation_evidence_snapshot(self) -> dict[str, object]:
-        """Return the evidence, reusing the first capture within one demand bucket and risk window.
-
-        Frequent scrapes price the demand window once per bucket.
-        """
+        """Return the evidence, reusing the first capture within one demand bucket and risk."""
         now = self._clock()
         key = (math.floor(now / self.demand.arrivals.bucket_s), self._risk_since)
         if self._snapshot is None or self._snapshot[0] != key:
@@ -186,10 +182,7 @@ class ConsolidationSafety:
         return out
 
     def risk_handoff(self) -> dict[str, object] | None:
-        """Return the risk kind, age and event counts, or None without a risk.
-
-        The receiver collects fresh arrivals to close its evidence window.
-        """
+        """Return the risk kind, age and event counts, or None without a risk."""
         if self._risk_since is None:
             return None
         return {
