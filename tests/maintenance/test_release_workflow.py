@@ -11,18 +11,18 @@ from pathlib import Path
 
 import yaml
 
+from narwhal.deployment import release_manifest
+
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
 RELEASE = WORKFLOWS / "release.yml"
 KUBERNETES = ROOT / "docs" / "deploy" / "Kubernetes.md"
 # The getting-started pages, one per Kubernetes layout, each installing the released charts.
 LAYOUTS = [ROOT / "docs" / "deploy" / "getting-started" / "Kubernetes.md"]
-# The pages that tell an operator to verify the release manifest before a deploy pins it.
-MANIFEST_PAGES = [
-    KUBERNETES,
-    ROOT / "docs" / "deploy" / "getting-started" / "SSH.md",
-    ROOT / "docs" / "operate" / "04-Upgrade-and-Validate.md",
-]
+# The pages that tell an operator to verify the release manifest before a deploy pins it. On SSH
+# hosts `narwhal deploy` verifies it itself.
+MANIFEST_PAGES = [KUBERNETES]
+SSH_PAGE = ROOT / "docs" / "deploy" / "getting-started" / "SSH.md"
 RELEASE_GATE = "needs.inspect.outputs.release == 'true'"
 # A step that writes to a registry, a package index or a release, or that signs.
 PUBLISHING_RUN = re.compile(
@@ -458,6 +458,23 @@ class KeylessIdentityTests(unittest.TestCase):
                     option(verify, "--certificate-oidc-issuer"),
                     self.sign["env"]["CERTIFICATE_OIDC_ISSUER"],
                 )
+
+    def test_narwhal_deploy_checks_the_manifest_as_the_sign_job_does(self) -> None:
+        self.assertEqual(
+            release_manifest.CERTIFICATE_IDENTITY_REGEXP,
+            self.sign["env"]["CERTIFICATE_IDENTITY_REGEXP"],
+        )
+        self.assertEqual(
+            release_manifest.CERTIFICATE_OIDC_ISSUER, self.sign["env"]["CERTIFICATE_OIDC_ISSUER"]
+        )
+        steps = "\n".join(step.get("run", "") for step in self.sign["steps"])
+        self.assertIn(f'--bundle "$RUNNER_TEMP/manifest/{release_manifest.BUNDLE_NAME}"', steps)
+
+    def test_the_signature_refusals_name_a_section_of_the_ssh_page(self) -> None:
+        page, _, anchor = release_manifest.SIGNATURE_PAGE.partition("#")
+        self.assertTrue(page.endswith("/deploy/getting-started/SSH/"), page)
+        headings = re.findall(r"(?m)^#{2,3} (.+)$", SSH_PAGE.read_text())
+        self.assertIn(anchor, [re.sub(r"[^a-z0-9]+", "-", h.lower()).strip("-") for h in headings])
 
     def test_the_pages_install_and_verify_what_the_workflow_publishes(self) -> None:
         image = self.sign["env"]["IMAGE"]

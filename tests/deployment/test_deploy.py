@@ -31,6 +31,7 @@ from narwhal.deployment import (
     hosts,
     images,
     listen_ports,
+    release_manifest,
     remote,
     run_record,
     supervision,
@@ -41,10 +42,12 @@ from narwhal.observability.stack.start import cli as stack_cli
 from narwhal.profiling.calibration import MIN_SAMPLES_PER_GROUP
 from narwhal.serving.control_token import ROUTER_TOKEN_ENV
 from tests import CONTROL_TOKEN
-from tests.deployment import deploy_hosts, fleet_files
+from tests.deployment import deploy_hosts, fleet_files, test_release_manifest
 from tests.deployment.deploy_hosts import Fleet
 
 ENGINES = ("engine-1", "engine-2")
+# The real manifest check, which the stubbed hosts replace with the fleet's own manifest.
+RESOLVE = release_manifest.resolve
 # The real step runner, which the stubbed hosts replace.
 RUN_STEP = remote.run
 EDGES = ("node-1-to-node-2", "node-2-to-node-1")
@@ -1295,6 +1298,95 @@ class DeployTests(unittest.TestCase):
                     RUN_STEP(Shell(), step, Path(tempfile.mkdtemp()))
                 # Exit 4 is an operational error. Only a Narwhal command's 1 rejects a gate.
                 self.assertEqual(caught.exception.context["exit_status"], 4)
+
+    def signed_release(self, status: int) -> Path:
+        """Pin the fleet to a manifest beside its bundle, and put a cosign exiting `status` first.
+
+        The real manifest check runs. Return the manifest file.
+        """
+        data = test_release_manifest.encode(test_release_manifest.document())
+        manifest = self.root / "release" / release_manifest.FILE_NAME
+        manifest.parent.mkdir()
+        manifest.write_bytes(data)
+        manifest.with_name(release_manifest.BUNDLE_NAME).write_text("{}")
+        cosign = test_release_manifest.fake_cosign(
+            self.root / "bin", status, "Error: none of the expected identities matched\n"
+        )
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        pin = {
+            "NARWHAL_RELEASE_MANIFEST_SHA256": release_manifest.sha256(data),
+            "PATH": str(cosign),
+        }
+        stack.enter_context(patch.dict(os.environ, pin))
+        stack.enter_context(patch.object(release_manifest, "resolve", RESOLVE))
+        return manifest
+
+    def test_plan_refuses_a_manifest_cosign_refuses_before_any_host(self):
+        manifest = self.signed_release(1)
+        code, result = self.deploy("plan", "--release-manifest", str(manifest))
+        self.assertEqual((code, result["status"]), (2, "invalid_input"), result)
+        [error] = result["errors"]
+        self.assertTrue(
+            error["message"].startswith(
+                "spec.release: cosign refused the release manifest's signature: Error: none of "
+                "the expected identities matched. Download the manifest and its bundle"
+            ),
+            error,
+        )
+        self.assertEqual(len(test_release_manifest.cosign_calls(self.root / "bin")), 1)
+        self.assertEqual(sum(self.fleet.calls.values()), 0)
+        self.assertFalse(self.run.exists())
+
+    def test_plan_without_cosign_refuses_and_names_the_install_page(self):
+        manifest = self.signed_release(0)
+        (self.root / "bin" / "cosign").unlink()
+        code, result = self.deploy("plan", "--release-manifest", str(manifest))
+        self.assertEqual((code, result["status"]), (2, "invalid_input"), result)
+        [error] = result["errors"]
+        self.assertIn("cosign is not on PATH", error["message"])
+        self.assertIn(release_manifest.SIGNATURE_PAGE, error["message"])
+        self.assertEqual(sum(self.fleet.calls.values()), 0)
+
+    def test_plan_and_run_check_the_signature_unless_skipped_with_a_note_each_time(self):
+        manifest = self.root / release_manifest.FILE_NAME
+        manifest.write_bytes(self.fleet.release.encode())
+        signed: list[bool] = []
+
+        def resolve(document: dict, **options: Any) -> release_manifest.Manifest:
+            signed.append(options["signed"])
+            return self.fleet.release
+
+        out = io.StringIO()
+        skip = ["--release-manifest", str(manifest), "--skip-signature-check"]
+        with patch.object(release_manifest, "resolve", resolve):
+            for action, options in (("plan", []), ("plan", skip), ("plan", skip), ("run", skip)):
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                    code = fleet_files.main(["deploy", action, "--run", str(self.run), *options])
+                self.assertEqual(code, 0, out.getvalue())
+        self.assertEqual(signed, [True, False, False, False])
+        note = (
+            f"Note: --skip-signature-check: the release manifest {manifest} deploys without a "
+            "check of its signature, as a manifest built locally"
+        )
+        self.assertEqual(out.getvalue().count(note), 3, out.getvalue())
+
+    def test_the_signature_check_is_skipped_only_for_a_manifest_file_on_ssh_hosts(self):
+        code, result = self.deploy("plan", "--skip-signature-check")
+        self.assertEqual((code, result["status"]), (2, "invalid_input"))
+        self.assertEqual(
+            result["errors"][0]["message"],
+            "--skip-signature-check needs --release-manifest FILE: only a manifest built "
+            "locally has no release signature, and the GitHub release's manifest has one",
+        )
+        code, result = self.deploy(
+            "plan", "--target", "kubernetes", "--fleet", os.devnull, "--release-manifest",
+            "m.json", "--skip-signature-check",
+        )  # fmt: skip
+        self.assertEqual((code, result["status"]), (2, "invalid_input"))
+        self.assertIn(
+            "--skip-signature-check applies on SSH hosts only", result["errors"][0]["message"]
+        )
 
     def test_plan_names_every_missing_input_before_any_host(self):
         path, _ = fleet_files.write(os.environ, self.root / "fleet-file")

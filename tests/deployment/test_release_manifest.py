@@ -3,9 +3,12 @@
 import contextlib
 import io
 import json
+import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 from narwhal.deployment import fleet_resource, release_manifest
@@ -51,6 +54,43 @@ def document(version: str = "1.2.3") -> dict:
 
 def encode(value: dict) -> bytes:
     return (json.dumps(value, indent=2) + "\n").encode()
+
+
+# A cosign that logs each call and its blob and bundle, then exits with the status that the
+# file `status` beside it holds, writing `stderr` from beside it.
+FAKE_COSIGN = """#!{python} -I
+import json, sys
+from pathlib import Path
+here = Path(__file__).parent
+args = sys.argv[1:]
+call = {{
+    "args": args,
+    "blob": Path(args[1]).read_text(),
+    "bundle": Path(args[args.index("--bundle") + 1]).read_text(),
+}}
+with open(here / "calls.jsonl", "a") as log:
+    log.write(json.dumps(call) + "\\n")
+sys.stderr.write((here / "stderr").read_text())
+sys.exit(int((here / "status").read_text()))
+"""
+
+
+def fake_cosign(directory: Path, status: int = 0, stderr: str = "") -> Path:
+    """Write a fake `cosign` into `directory` and return the directory, to put on PATH."""
+    directory.mkdir(parents=True, exist_ok=True)
+    cosign = directory / "cosign"
+    cosign.write_text(FAKE_COSIGN.format(python=sys.executable))
+    cosign.chmod(0o755)
+    (directory / "status").write_text(str(status))
+    (directory / "stderr").write_text(stderr)
+    return directory
+
+
+def cosign_calls(directory: Path) -> list[dict]:
+    log = directory / "calls.jsonl"
+    if not log.exists():
+        return []
+    return [json.loads(line) for line in log.read_text().splitlines()]
 
 
 def fleet(data: bytes | None = None, version: str = "1.2.3") -> dict:
@@ -214,12 +254,126 @@ class ResolveTests(unittest.TestCase):
         )
 
 
+class SignatureTests(unittest.TestCase):
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.data = encode(document())
+        self.path = self.root / release_manifest.FILE_NAME
+        self.path.write_bytes(self.data)
+        self.bundle = self.root / release_manifest.BUNDLE_NAME
+        self.bundle.write_text('{"mediaType": "synthetic bundle"}')
+        self.bin = self.root / "bin"
+
+    def cosign(self, status: int = 0, stderr: str = "") -> None:
+        fake_cosign(self.bin, status, stderr)
+        path = patch.dict(os.environ, {"PATH": str(self.bin)})
+        path.start()
+        self.addCleanup(path.stop)
+
+    def resolve(self, **options: Any) -> release_manifest.Manifest | None:
+        return release_manifest.resolve(fleet(self.data), signed=True, **options)
+
+    def test_cosign_checks_the_pinned_bytes_with_the_bundle_beside_the_file(self) -> None:
+        self.cosign()
+        found = self.resolve(path=self.path)
+        assert found is not None
+        self.assertEqual(found.version, "1.2.3")
+        [call] = cosign_calls(self.bin)
+        blob, bundle = call["args"][1], call["args"][3]
+        self.assertEqual(
+            call["args"],
+            [
+                "verify-blob", blob, "--bundle", bundle,
+                "--certificate-identity-regexp",
+                r"^https://github\.com/athrael-soju/Narwhal/\.github/workflows/release\.yml"
+                r"@refs/heads/main$",
+                "--certificate-oidc-issuer", "https://token.actions.githubusercontent.com",
+            ],
+        )  # fmt: skip
+        self.assertEqual(call["blob"].encode(), self.data)
+        self.assertEqual(call["bundle"], self.bundle.read_text())
+        # cosign reads a private copy of the pinned bytes, which is gone once it returns.
+        self.assertNotEqual(Path(blob), self.path)
+        self.assertFalse(Path(blob).exists())
+
+    def test_a_fetched_manifest_is_checked_with_its_release_s_bundle(self) -> None:
+        self.cosign()
+        asked: list[str] = []
+
+        def bundle(version: str) -> bytes:
+            asked.append(version)
+            return b'{"mediaType": "release bundle"}'
+
+        self.resolve(fetcher=lambda version: self.data, bundle_fetcher=bundle)
+        self.assertEqual(asked, ["1.2.3"])
+        [call] = cosign_calls(self.bin)
+        self.assertEqual(call["bundle"], '{"mediaType": "release bundle"}')
+
+    def test_a_refused_signature_names_cosign_s_reason_and_the_download(self) -> None:
+        self.cosign(1, "Error: none of the expected identities matched\nmain.go:74: error\n")
+        with self.assertRaises(ManifestError) as caught:
+            self.resolve(path=self.path)
+        message = str(caught.exception)
+        self.assertIn("cosign refused the release manifest's signature: main.go:74: error", message)
+        self.assertIn(
+            "gh release download v1.2.3 --repo athrael-soju/Narwhal "
+            "--pattern 'narwhal-release-manifest.json*'",
+            message,
+        )
+        self.assertIn(release_manifest.SIGNATURE_PAGE, message)
+
+    def test_without_cosign_on_path_the_check_names_the_install_page(self) -> None:
+        self.bin.mkdir()
+        with (
+            patch.dict(os.environ, {"PATH": str(self.bin)}),
+            self.assertRaises(ManifestError) as caught,
+        ):
+            self.resolve(path=self.path)
+        self.assertEqual(
+            str(caught.exception),
+            "cosign is not on PATH, and it checks the release manifest's signature. Install "
+            f"cosign v3 as {release_manifest.SIGNATURE_PAGE} shows",
+        )
+
+    def test_a_file_without_its_bundle_names_the_bundle_and_the_download(self) -> None:
+        self.cosign()
+        self.bundle.unlink()
+        with self.assertRaises(ManifestError) as caught:
+            self.resolve(path=self.path)
+        self.assertEqual(
+            str(caught.exception),
+            f"{self.path} has no bundle {self.bundle}, which holds its signature. Download the "
+            "manifest and its bundle into one directory with gh release download v1.2.3 --repo "
+            "athrael-soju/Narwhal --pattern 'narwhal-release-manifest.json*'",
+        )
+        self.assertEqual(cosign_calls(self.bin), [])
+
+    def test_an_unsigned_resolve_runs_no_cosign(self) -> None:
+        self.cosign(1)
+        release_manifest.resolve(fleet(self.data), path=self.path)
+        self.assertEqual(cosign_calls(self.bin), [])
+
+    def test_the_pin_is_checked_before_the_signature(self) -> None:
+        self.cosign()
+        self.path.write_bytes(self.data + b"\n")
+        with self.assertRaisesRegex(ManifestError, "not spec.release.manifestSha256"):
+            self.resolve(path=self.path)
+        self.assertEqual(cosign_calls(self.bin), [])
+
+
 class FetchTests(unittest.TestCase):
     def test_the_release_url_is_the_github_release_asset(self) -> None:
         self.assertEqual(
             release_manifest.release_url("1.2.3"),
             "https://github.com/athrael-soju/Narwhal/releases/download/v1.2.3/"
             "narwhal-release-manifest.json",
+        )
+        self.assertEqual(
+            release_manifest.release_url("1.2.3", release_manifest.BUNDLE_NAME),
+            "https://github.com/athrael-soju/Narwhal/releases/download/v1.2.3/"
+            "narwhal-release-manifest.json.sigstore.json",
         )
         with self.assertRaisesRegex(ManifestError, "MAJOR.MINOR.PATCH"):
             release_manifest.release_url("main")
@@ -237,6 +391,18 @@ class FetchTests(unittest.TestCase):
             self.assertRaisesRegex(ManifestError, "releases/download/v1.2.3/.*down"),
         ):
             release_manifest.fetch("1.2.3")
+
+    def test_the_bundle_comes_from_the_same_release(self) -> None:
+        with (
+            patch.object(
+                release_manifest.urllib.request.OpenerDirector, "open", side_effect=OSError("down")
+            ),
+            self.assertRaisesRegex(
+                ManifestError,
+                "the release manifest's bundle .*/v1.2.3/narwhal-release-manifest.json.sigstore",
+            ),
+        ):
+            release_manifest.fetch_bundle("1.2.3")
 
 
 class FleetFieldTests(unittest.TestCase):
@@ -270,7 +436,11 @@ class CommandTests(unittest.TestCase):
         self.assertIn("not allowed with argument --release", err)
 
     def test_a_local_fleet_takes_no_release(self) -> None:
-        for option in (["--release", "1.2.3"], ["--release-manifest", "m.json"]):
+        for option in (
+            ["--release", "1.2.3"],
+            ["--release-manifest", "m.json"],
+            ["--skip-signature-check"],
+        ):
             code, err = self.run_cli(["deploy", "plan", "--target", "local", *option])
             self.assertEqual(code, 2, option)
             self.assertIn(f"{option[0]} does not apply to --target local", err)

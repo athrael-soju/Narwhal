@@ -330,7 +330,16 @@ def add_commands(commands: Any) -> None:
                     metavar="FILE",
                     help="read the release manifest from FILE instead of the GitHub release. "
                     f"FILE is a {release_manifest.FILE_NAME} copied for an air-gapped or "
-                    "pre-release deploy. Its SHA-256 must equal spec.release.manifestSha256",
+                    "pre-release deploy. Its SHA-256 must equal spec.release.manifestSha256, "
+                    "and on SSH hosts cosign checks its signature with the bundle "
+                    "FILE.sigstore.json beside it",
+                )
+                action.add_argument(
+                    "--skip-signature-check",
+                    action="store_true",
+                    help="on SSH hosts, deploy the --release-manifest FILE without checking its "
+                    "signature, for a manifest a maintainer built locally. plan and run print "
+                    "a note each time",
                 )
                 action.add_argument(
                     "--until",
@@ -575,7 +584,14 @@ def _init_options(action: argparse.ArgumentParser) -> None:
         type=Path,
         metavar="FILE",
         help="with --target ssh, read the release manifest from FILE. FILE is a "
-        f"{release_manifest.FILE_NAME} copied for an air-gapped or pre-release deploy",
+        f"{release_manifest.FILE_NAME} copied for an air-gapped or pre-release deploy. cosign "
+        "checks its signature with the bundle FILE.sigstore.json beside it",
+    )
+    action.add_argument(
+        "--skip-signature-check",
+        action="store_true",
+        help="with --target ssh, write the fleet from the --release-manifest FILE without "
+        "checking its signature, for a manifest a maintainer built locally. init prints a note",
     )
     action.add_argument(
         "--name",
@@ -732,9 +748,13 @@ def _write_fleet(
             "--model: name the checkpoint directory every engine host holds, or the hf:// or "
             "s3:// source to fetch"
         )
+    if args.skip_signature_check and args.release_manifest is None:
+        refused.append(_NEEDS_FILE)
     if refused:
         _invalid(refused)
         return None
+    if args.skip_signature_check:
+        print(f"Note: {_unsigned(args)}")
     with progress.working(console, "Reading the hosts") as step:
         written = deploy_init.ssh_init(
             out,
@@ -751,6 +771,7 @@ def _write_fleet(
             name=args.name,
             router_pair=args.router_pair,
             gpus_per_engine=args.gpus_per_engine,
+            signed=not args.skip_signature_check,
             step=step,
         )
     results.add_artifact("fleet", written.out)
@@ -965,6 +986,25 @@ def _check_trial(args: argparse.Namespace) -> None:
             "--concurrency applies on SSH hosts only; the other targets run one stage "
             "instance at a time"
         )
+
+
+_NEEDS_FILE = (
+    "--skip-signature-check needs --release-manifest FILE: only a manifest built locally has no "
+    "release signature, and the GitHub release's manifest has one"
+)
+
+
+def _check_signature(args: argparse.Namespace) -> None:
+    """Refuse `--skip-signature-check` off SSH hosts or without `--release-manifest`."""
+    if not args.skip_signature_check:
+        return
+    if args.target != "ssh":
+        raise ValueError(
+            "--skip-signature-check applies on SSH hosts only: plan and run check no release "
+            "manifest signature on the other targets"
+        )
+    if args.release_manifest is None:
+        raise ValueError(_NEEDS_FILE)
 
 
 def _deployment(args: argparse.Namespace, env: dict[str, str], *, dry: bool = False) -> Any:
@@ -1501,6 +1541,14 @@ def _stage_failure(error: StageFailed) -> tuple[str, str, int]:
     return "error", "operation_failed", 4
 
 
+def _unsigned(args: argparse.Namespace) -> str:
+    """Return the note `plan` and `run` print each time `--skip-signature-check` applies."""
+    return (
+        f"--skip-signature-check: the release manifest {args.release_manifest} deploys without "
+        "a check of its signature, as a manifest built locally"
+    )
+
+
 def _topology_notes(args: argparse.Namespace, env: dict[str, str]) -> list[str]:
     """Return what the inventory leaves out that an operator should know before a run.
 
@@ -1585,7 +1633,15 @@ def _console(args: argparse.Namespace) -> Any:
 
 
 # The options of `run` that a run after the first one takes as the first did.
-_RESUMED = ("release", "release_manifest", "until", "trial", "concurrency", "reuse_from")
+_RESUMED = (
+    "release",
+    "release_manifest",
+    "skip_signature_check",
+    "until",
+    "trial",
+    "concurrency",
+    "reuse_from",
+)
 
 
 def _invocation(action: str, args: argparse.Namespace) -> str:
@@ -1596,9 +1652,10 @@ def _invocation(action: str, args: argparse.Namespace) -> str:
     """
     if getattr(args, "fleet_written", None):
         kept = [
-            f" --{name.replace('_', '-')} {shlex.quote(str(value))}"
+            f" --{name.replace('_', '-')}"
+            + ("" if value is True else f" {shlex.quote(str(value))}")
             for name in _RESUMED
-            if (value := getattr(args, name, None)) is not None
+            if (value := getattr(args, name, None)) is not None and value is not False
         ]
         return f"narwhal deploy {action}{_scope(args)}" + "".join(kept)
     if sys.argv[1:2] == ["deploy"]:
@@ -2086,6 +2143,7 @@ def _local_init(args: argparse.Namespace, directory: Path) -> int:
             "transport",
             "release",
             "release_manifest",
+            "skip_signature_check",
             "model_token_env",
             "router_pair",
         )
@@ -2838,6 +2896,7 @@ def _check_options(args: argparse.Namespace) -> None:
             "reuse_from",
             "release",
             "release_manifest",
+            "skip_signature_check",
             "concurrency",
         ):
             if getattr(args, option, None):
@@ -2871,6 +2930,7 @@ def _check_options(args: argparse.Namespace) -> None:
         raise ValueError("--alongside starts a fleet beside another; use it with --target local")
     if args.action in ("plan", "run"):
         _check_trial(args)
+        _check_signature(args)
     if args.target != "kubernetes":
         for option in ("timeout", "delete", "namespace"):
             if getattr(args, option, None):
@@ -2968,17 +3028,24 @@ def _environment(args: argparse.Namespace, environ: Mapping[str, str]) -> dict[s
                 )
                 return None
         try:
+            planned = args.action in ("plan", "run")
+            skipped = bool(getattr(args, "skip_signature_check", False))
+            # A first run checked the manifest in init, and the pin holds those bytes.
+            written = bool(getattr(args, "fleet_written", None))
             loaded = fleet_spec.load(
                 args.fleet,
                 target=target,
                 environ=environ,
-                manifest=args.action in ("plan", "run"),
+                manifest=planned,
                 release=getattr(args, "release", None),
                 release_file=getattr(args, "release_manifest", None),
+                signed=planned and target == "ssh" and not skipped and not written,
             )
             args.fleet_document = loaded.document
             args.release_loaded = loaded.release
             env.update(loaded.env)
+            if skipped and not written:
+                print(f"Note: {_unsigned(args)}")
         except fleet_spec.EnvFileRefused as error:
             _invalid(error.problems)
             return None
