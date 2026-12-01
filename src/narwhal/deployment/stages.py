@@ -19,10 +19,7 @@ from pathlib import Path
 
 
 def write_evidence(path: Path, record: dict) -> None:
-    """Replace a private record at mode 0600, so a crash leaves the old or the new record whole.
-
-    The record reaches the disk before the rename, and the rename before the function returns.
-    """
+    """Replace a private record at mode 0600, so a crash leaves the old or the new record whole."""
     temporary = path.with_name(f".{path.name}-{uuid.uuid4().hex}")
     try:
         with os.fdopen(
@@ -87,7 +84,6 @@ def cancellation() -> Iterator[None]:
 
 @contextlib.contextmanager
 def _reaper() -> Iterator[None]:
-    # A Linux subreaper adopts grandchildren, and termination consumes their wait status.
     libc = ctypes.CDLL(None, use_errno=True)
     previous = ctypes.c_int()
     if libc.prctl(37, ctypes.byref(previous), 0, 0, 0) or libc.prctl(36, 1, 0, 0, 0):
@@ -263,11 +259,7 @@ def recover(path: Path) -> dict:
 
 
 def cancel(child: subprocess.Popen, *, stage: str, evidence: Path) -> dict:
-    """Stop a child started in its own session, and every descendant it left, then record it.
-
-    The cleanup uses the same grace and kill budgets as `run`, and `evidence` gets a cancelled
-    stage record that `recover` and `active` read.
-    """
+    """Stop a child started in its own session, and every descendant it left, then record it."""
     owned: dict[int, int] = {}
     with _reaper():
         cleanup = _cleanup(
@@ -368,8 +360,6 @@ def run(
                 _discover(owned, child.pid)
                 context.update(pid=child.pid, processes=owned, status="running")
                 write_evidence(evidence, context)
-                # The worker starts the helper only after the evidence names it.
-                # It exits on its own when this controller dies before then.
                 start_path.touch(mode=0o600)
                 while child.poll() is None:
                     previous_count = len(owned)
