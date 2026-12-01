@@ -120,8 +120,8 @@ def options(container: Container, *, home: str | None = None) -> str:
         f'--group-add "$(stat -c %g {socket})" -e HOME="$home" '
         f'-v {socket}:{socket} -v /dev:/dev:ro -v "$root:$root"',
         # The host's /dev device number, which the image's entry point checks the bind against
-        # where the host's /dev is no devtmpfs.
-        'set -- "$@" -e NARWHAL_HOST_DEV="$(stat -c %Hd:%Ld /dev 2>/dev/null || true)"',
+        # where the host's /dev is no devtmpfs. Every coreutils release prints `%d`.
+        'set -- "$@" -e NARWHAL_HOST_DEV="$(stat -c %d /dev 2>/dev/null || true)"',
     ]
     if container.events:
         lines += [

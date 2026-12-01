@@ -189,6 +189,11 @@ class ContainerTests(unittest.TestCase):
         self.assertIn('--device "$device"', text)
         self.assertIn('elif test -e /dev/nvidiactl; then set -- "$@" --gpus all; fi', text)
 
+    def test_the_host_dev_number_comes_from_a_stat_format_every_coreutils_prints(self):
+        text = remote.options(remote.Container("sha256:" + "e" * 64, "Narwhal-deploy/x"))
+        self.assertIn('NARWHAL_HOST_DEV="$(stat -c %d /dev', text)
+        self.assertNotIn("%Hd", text)
+
     def test_an_unknown_accelerator_kind_is_refused(self):
         with self.assertRaisesRegex(ValueError, "gpus must be one of cuda, rocm, auto"):
             remote.Container("sha256:" + "e" * 64, "Narwhal-deploy/x", gpus="tpu")
