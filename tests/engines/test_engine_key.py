@@ -1,5 +1,3 @@
-"""A tool's connection carries the engine key only after the engine process check."""
-
 import asyncio
 import os
 import socket
@@ -24,13 +22,9 @@ BODY = {"model": "stub", "prompt": "x"}
 
 
 class EngineKeyTests(unittest.IsolatedAsyncioTestCase):
-    """Engines answer on loopback ports and record each request they get."""
-
     def setUp(self):
-        # The process start each engine reports, by port, and whether it reports one.
         self.live = {}
         self.metrics = True
-        # (port, path, keyed) for every request that reached an engine.
         self.seen = []
         self.wire = EngineWire(self.answer)
         self.addAsyncCleanup(self.wire.aclose)
@@ -57,7 +51,6 @@ class EngineKeyTests(unittest.IsolatedAsyncioTestCase):
         return httpx.Response(200, json={})
 
     async def listen(self, start=100.0):
-        """Serve an engine on a loopback port and return its base URL."""
         listener = socket.socket()
         listener.bind(("127.0.0.1", 0))
         listener.listen()
@@ -164,7 +157,6 @@ class EngineKeyTests(unittest.IsolatedAsyncioTestCase):
         transport = key.transport(httpx.AsyncHTTPTransport())
         self.addAsyncCleanup(transport.aclose)
         own = httpx.Request("GET", f"{first}/v1/models", headers=key.headers)
-        # A peer leg goes to the other engine with the extensions of the request it pairs.
         peer = httpx.Request(
             "GET", f"{second}/v1/models", headers=key.headers, extensions=own.extensions
         )

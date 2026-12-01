@@ -44,10 +44,7 @@ def sha256(data: bytes) -> str:
 
 
 def strict(schema: Any) -> Any:
-    """Return `schema` with every object that lists its properties closed to others.
-
-    The exception is where the CRD keeps unknown fields.
-    """
+    """Return `schema` with every object that lists its properties closed to others."""
     if isinstance(schema, list):
         return [strict(item) for item in schema]
     if not isinstance(schema, dict):
@@ -63,10 +60,7 @@ def strict(schema: Any) -> Any:
 
 
 def schemas(documents: Iterable[Any]) -> dict[str, dict]:
-    """Return each served version's schema of the CRDs among `documents`.
-
-    The keys are the schemas' paths under the schema directory.
-    """
+    """Return each served version's schema of the CRDs among `documents`."""
     found = {}
     for document in documents:
         if not isinstance(document, dict) or document.get("kind") != "CustomResourceDefinition":

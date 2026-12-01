@@ -79,11 +79,7 @@ def _process_stat(pid: int) -> tuple[str, int, int, int]:
 
 
 def group_members(identity: dict) -> dict[int, int]:
-    """Return the live members of the recorded leader's session, by pid and start ticks.
-
-    The members stay visible after the leader exits. A leader pid that names another process
-    yields none.
-    """
+    """Return the live members of the recorded leader's session, by pid and start ticks."""
     if Path("/proc/sys/kernel/random/boot_id").read_text().strip() != identity["boot_id"]:
         return {}
     leader = identity["pid"]
@@ -138,7 +134,6 @@ def _checked_plan(run: Path, plan: dict) -> dict:
         raise ValueError("model config changed after launch preparation")
     if not Path(plan["model_path"]).exists() or model_file_changed(plan):
         raise ValueError("model file changed after launch preparation")
-    # The file status check covers a model file that model_sha256 names.
     check_model_files(plan)
     if cache_capture(plan_launcher(plan)) is not None and (
         digest(run / "hook/sitecustomize.py") != plan["cache_capture_sha256"]
@@ -265,7 +260,6 @@ def stop(run: Path) -> None:
     )
 
 
-# Files that show a launch directory already started an engine.
 STARTUP_RECORDS = ("shared-start.json", "native-start.json", "container.id", "native-process.json")
 
 
@@ -334,8 +328,6 @@ def start_each(runs: list[Path], ready_seconds: int = READY_SECONDS) -> None:
 
 
 def _start(selected: list[tuple[Path, dict]], ready_seconds: int, *, shared: bool) -> None:
-    # A shared start bounds its GPU's growth from the first reading. An engine on its own GPU
-    # needs free memory for its fraction only.
     record_name = "shared-start.json" if shared else "native-start.json"
     started: list[Path] = []
     baseline_used: int | None = None

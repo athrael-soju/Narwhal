@@ -1,5 +1,3 @@
-"""The dashboard the Helm chart's Grafana serves is the one `make observe` renders."""
-
 import json
 import unittest
 

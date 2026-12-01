@@ -1,5 +1,3 @@
-"""Skip, rerun, interruption, tampering and locking of the stage runner on the deployment graph."""
-
 import contextlib
 import io
 import json
@@ -48,7 +46,6 @@ TOPOLOGY = StaticTopology(
         "group": {"engine-1": ("group-1",), "engine-2": ("group-2",)},
         "group_edges": {"engine-1": ("node-1-to-node-2",), "engine-2": ("node-2-to-node-1",)},
     },
-    # engine-1's backend captures a cache layout; engine-2's handoffs are measured.
     capabilities={
         "cache_capture": ("engine-1",),
         "transfer_measurement": ("engine-2",),
@@ -197,12 +194,10 @@ def instances(stage):
 
 
 def scope_instances(scope):
-    """Return a scope's instances: the one unnamed instance for a single scope."""
     return ("",) if DEPLOY_GRAPH.scopes[scope].single else TOPOLOGY.instances(scope)
 
 
 def expected(fact, instance=""):
-    """Return the stage instances that a change of one fact instance reruns."""
     keys = set()
     for how, names in ROWS[fact].items():
         for stage in names:
@@ -224,7 +219,6 @@ def ran(result):
 
 
 def runs(result):
-    """How many times each stage instance ran."""
     return Counter(decision.key for decision in result.decisions if decision.ran)
 
 
@@ -240,8 +234,6 @@ PROCESSES = (
 
 
 class Fleet:
-    """Stub stage bodies. Each attempt writes its evidence and returns the fleet's values."""
-
     def __init__(self, concurrency=1):
         self.concurrency = concurrency
         self.inputs = {name: Input.value(name, "test") for name in facts(INPUT)}
@@ -250,10 +242,7 @@ class Fleet:
         self.started = 0
         self.interrupt = None
         self.cleaned = []
-        # Live facts whose stage starts a new process, with a new identity, on every rerun.
         self.fresh = ()
-        # Seconds each attempt takes, and the most attempts of each stage seen running at once.
-        # An attempt of a stage in `barriers` waits there for the stage's other instances.
         self.pause = 0.0
         self.barriers = {}
         self.lock = threading.Lock()
@@ -401,7 +390,6 @@ class RunnerTests(unittest.TestCase):
 
     def test_inspect_lists_the_stage_instances_in_the_graph_s_order(self):
         self.baseline()
-        # A later run that adds a host records its instances after every earlier one.
         record = self.record()
         added = ("access[node-2]", "router-start[router-host]", "witness-start")
         record["stages"] = {
@@ -413,7 +401,6 @@ class RunnerTests(unittest.TestCase):
         found, checks = self.fleet.runner(self.directory).inspect(refresh=False)
         stages = [entry["stage"] for entry in found["stages"].values()]
         self.assertEqual(stages, sorted(stages, key=ORDER.index))
-        # Each stage keeps its instances in the order the run recorded them.
         access = [name for name in found["stages"] if name.startswith("access[")]
         self.assertEqual(access[-1], "access[node-2]")
         self.assertLess(access.index("access[node-1]"), access.index("access[node-2]"))
@@ -465,10 +452,6 @@ class RunnerTests(unittest.TestCase):
         )
 
     def assert_plan_matches_run(self, probes=None):
-        """Check that the plan names every stage instance the next run runs.
-
-        Only a product that may change makes the plan name more.
-        """
         build = self.fleet.runner(self.directory)
         if probes:
             build.probes.update(probes)
@@ -484,7 +467,6 @@ class RunnerTests(unittest.TestCase):
 
     def test_plan_names_what_run_runs_after_each_change(self):
         self.baseline()
-        # Each rerun of a stage that starts a process starts a new one, as on a host.
         self.fleet.fresh = PROCESSES
         for fact in facts(INPUT):
             with self.subTest(input=fact):
@@ -499,8 +481,6 @@ class RunnerTests(unittest.TestCase):
 
     def test_plan_reruns_the_readers_of_a_process_a_rerun_replaces(self):
         self.baseline()
-        # The launch directory is gone while the engine still answers with its old identity.
-        # The rerun of engine-start starts a new process, so its readers run after it.
         self.fleet.fresh = PROCESSES
         self.fleet.live[("launch", "engine-1")] = None
         planned, _ = self.assert_plan_matches_run()
@@ -556,11 +536,9 @@ class RunnerTests(unittest.TestCase):
             engine = instances(producer)[0]
             with self.subTest(fact=fact, engine=engine):
                 if producer == "discover":
-                    # A discovery input reruns discover, which then reports a changed topology.
                     restart = expected("discovery")
                     self.fleet.inputs["discovery"] = Input.value(fact + "-changed", "test")
                 else:
-                    # An engine restart reruns the producer, which then reports a changed value.
                     restart = expected("engine_identity", engine)
                     self.fleet.live[("engine_identity", engine)] = {"restarted": fact}
                 self.assertIn(key(producer, engine), restart)
@@ -709,8 +687,6 @@ class RunnerTests(unittest.TestCase):
                 )
                 fleet.interrupt = None
                 result = fleet.run(directory)
-                # The interrupted instance is the stage's first, so its whole stage and every
-                # later stage run; every earlier stage is skipped.
                 self.assertEqual(
                     ran(result),
                     {key(later, other) for later in ORDER[index:] for other in instances(later)},
@@ -722,10 +698,6 @@ class RunnerTests(unittest.TestCase):
                 )
 
     def signal_during_write(self, sig, when):
-        """Raise `sig` inside the first record write that `when` selects.
-
-        It stays held until after.
-        """
         write = run_record.write
         fired = []
 
@@ -892,8 +864,6 @@ class RunnerTests(unittest.TestCase):
 
 
 class ConcurrentRunnerTests(RunnerTests):
-    """The deployment graph's rerun rules, with its concurrent stages' instances run at once."""
-
     def setUp(self):
         super().setUp()
         self.fleet = Fleet(concurrency=4)
@@ -934,7 +904,6 @@ class ConcurrentRunnerTests(RunnerTests):
 
     def test_concurrency_one_records_what_concurrent_instances_record(self):
         def shape(record):
-            # The stub numbers live identities in the order the attempts reach it.
             return [
                 (
                     name,
@@ -962,7 +931,6 @@ class ConcurrentRunnerTests(RunnerTests):
         self.assertEqual(shape(self.record()), shape(serial_record))
 
 
-# Four engines, whose `together` stage runs at once and whose `alone` stage does not.
 ENGINES = ("engine-1", "engine-2", "engine-3", "engine-4")
 CONCURRENT_GRAPH = StageGraph(
     scopes=(
@@ -998,18 +966,13 @@ CONCURRENT_GRAPH = StageGraph(
 
 
 class Engines:
-    """Stub actions for CONCURRENT_GRAPH that note how many instances run at once."""
-
     def __init__(self):
         self.lock = threading.Lock()
         self.running = Counter()
         self.peak = Counter()
         self.started = []
-        # Seconds an instance of `together` takes, and the instances that fail, at once or
-        # after their pause.
         self.pause = {}
         self.failing = set()
-        # A barrier every `together` instance, or every live check, must reach together.
         self.barrier = None
         self.check_barrier = None
         self.checks = []
@@ -1079,7 +1042,6 @@ class ConcurrentStageTests(unittest.TestCase):
         return run_record.read(self.directory)
 
     def test_every_instance_of_a_concurrent_stage_runs_at_once(self):
-        # Serially, the first instance would wait at the barrier for the others and break it.
         self.engines.barrier = threading.Barrier(len(ENGINES), timeout=10)
         result, _ = self.engines.run(self.directory)
         self.assertEqual(self.engines.peak["together"], len(ENGINES))
@@ -1104,7 +1066,6 @@ class ConcurrentStageTests(unittest.TestCase):
         )
 
     def test_instances_finishing_out_of_order_are_recorded_and_printed_in_instance_order(self):
-        # The first engine finishes last.
         self.engines.pause = {"engine-1": 0.6, "engine-2": 0.4, "engine-3": 0.2, "engine-4": 0.0}
         result, lines = self.engines.run(self.directory)
         record = self.record()
@@ -1133,7 +1094,6 @@ class ConcurrentStageTests(unittest.TestCase):
         self.assertIn("engine-1 failed", str(caught.exception))
         stages = self.record()["stages"]
         self.assertEqual(stages["together[engine-1]"]["status"], "failed")
-        # The running instance finished and kept its evidence. No other started.
         self.assertEqual(stages["together[engine-2]"]["status"], "passed")
         self.assertEqual(
             [output["path"] for output in stages["together[engine-2]"]["outputs"]],
@@ -1153,7 +1113,6 @@ class ConcurrentStageTests(unittest.TestCase):
 
     def test_several_failures_report_the_first_in_instance_order(self):
         self.engines.failing = {"engine-1", "engine-2", "engine-3"}
-        # Every instance starts before the first failure, and the first engine fails last.
         self.engines.barrier = threading.Barrier(len(ENGINES), timeout=10)
         self.engines.pause = {"engine-1": 0.4}
         with self.assertRaises(StageFailed) as caught:
@@ -1169,7 +1128,6 @@ class ConcurrentStageTests(unittest.TestCase):
         action = self.engines.action("together")
 
         def together(context):
-            # The stop comes once two instances run.
             both.wait()
             stop.request()
             return action(context)
@@ -1219,7 +1177,6 @@ class ConcurrentStageTests(unittest.TestCase):
 
     def test_live_checks_of_a_concurrent_stage_run_at_once(self):
         self.engines.run(self.directory)
-        # Serially, the first check would wait at the barrier for the others and break it.
         self.engines.check_barrier = threading.Barrier(len(ENGINES), timeout=10)
         result, lines = self.engines.run(self.directory)
         self.assertEqual(ran(result), set())
@@ -1316,8 +1273,6 @@ class ConcurrentStageTests(unittest.TestCase):
 
 
 class LiveOutputTests(unittest.TestCase):
-    """Files that a stage's processes keep writing, such as their logs."""
-
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
@@ -1558,8 +1513,6 @@ class HeldWriteTests(unittest.TestCase):
 
 
 class HeldHandlerTests(unittest.TestCase):
-    """A signal that lands while `_held()` swaps handlers leaves both handlers restored."""
-
     def setUp(self):
         def interrupt(signum, frame):
             raise KeyboardInterrupt(signal.Signals(signum).name)

@@ -1,9 +1,3 @@
-"""`narwhal deploy --target local`: a fleet on this workstation from a NarwhalFleet file.
-
-The fleet runs simulated llama.cpp engines and a real router, as the direct dev tests run them,
-so `run` takes it through every stage of the graph to the `verify` stage.
-"""
-
 import contextlib
 import copy
 import hashlib
@@ -35,7 +29,6 @@ INSTALLED = "direct-ernie45-03b-v1.json"
 
 
 def run_cli(*argv):
-    """Run `narwhal` with JSON results. Return the exit code and the result document."""
     with (
         contextlib.redirect_stdout(io.StringIO()) as output,
         contextlib.redirect_stderr(io.StringIO()) as errors,
@@ -226,7 +219,6 @@ class InitTests(LocalFleet):
         )
         assets = self.run_dir / "assets"
         self.assertEqual(calls, [("engine", "none", assets), ("model", assets)])
-        # The same init keeps the file. Another value is refused, naming the field.
         code, result = run_cli(
             "deploy",
             "init",
@@ -306,7 +298,6 @@ class LocalRunTests(LocalFleet):
         self.assertTrue(all(s["status"] == "passed" for s in record["stages"].values()))
         verified = Path(record["stages"]["verify"]["products"]["verification"]["evidence"])
         self.assertTrue((verified / "routed.json").is_file())
-        # The fleet file's SLO and router settings replace the template's.
         router = json.loads((run / "fleet.json").read_text())
         self.assertEqual(router["slo"], {"ttft_s": 4.5, "tpot_s": 0.25})
         self.assertEqual(router["serving"]["admission"], "predictive")
@@ -317,7 +308,6 @@ class LocalRunTests(LocalFleet):
         self.assertEqual([row["stage"] for row in result["data"]["stages"]], list(order))
         self.assertTrue(all(row["state"] == "holds" for row in result["data"]["live"]))
 
-        # Every recorded result holds, verify's live check included, so nothing reruns.
         code, result = self.deploy("plan")
         self.assertEqual(code, 0, result)
         self.assertEqual(result["data"]["instance"], "reused")
@@ -331,7 +321,6 @@ class LocalRunTests(LocalFleet):
             dict.fromkeys(order, 1),
         )
 
-        # verify runs again once its live check no longer holds.
         with patch.object(launch._Launch, "verification_holds", return_value=None):
             code, result = self.deploy("plan")
         self.assertEqual(code, 0, result)
@@ -402,7 +391,6 @@ class LocalRunTests(LocalFleet):
         self.assertFalse(self.run_dir.exists())
 
     def foreign_config(self, document):
-        """Return a `config` directory as the SSH and Kubernetes pages have init write it."""
         config = self.folder / "config"
         config.mkdir()
         (config / target.FLEET_FILE).write_text(yaml.safe_dump(document))
@@ -449,7 +437,6 @@ class LocalRunTests(LocalFleet):
 
     def test_down_delete_removes_a_run_directory_whose_first_run_failed_before_preparing(self):
         self.write()
-        # The failed run took the lifecycle lock and prepared no instance.
         with lifecycle.locked(self.run_dir):
             pass
         code, result = self.deploy("down", "--delete")

@@ -1,5 +1,3 @@
-"""Reusing a reusable stage's evidence from an earlier run directory: `--reuse-from`."""
-
 from __future__ import annotations
 
 import contextlib
@@ -116,7 +114,6 @@ class Rig:
         self.contract = {"engine": "contract"}
         self.links = {edge: {"transport": "rdma", "route": edge} for edge in EDGES}
         self.calls: dict[str, int] = {}
-        # Each placed copy: the stage, its attempt and the paths of its files.
         self.placed: list[tuple[str, int, set[str]]] = []
         self.place_error: Exception | None = None
 
@@ -237,11 +234,7 @@ class ReuseTests(unittest.TestCase):
         self.rig.calls.clear()
 
     def assert_reruns(self, stages: set[str], mismatch: str) -> None:
-        """Assert that a run reusing the first's evidence reruns exactly `stages`.
-
-        Only profile and calibrate can rerun. Each rerun stage names `mismatch` among its
-        differences.
-        """
+        """Assert that a run reusing the first's evidence reruns exactly `stages`."""
         result = self.rig.run("second", reuse_from="first")
         found = decisions(result)
         record = run_record.read(self.root / "second")
@@ -268,7 +261,6 @@ class ReuseTests(unittest.TestCase):
         )
         self.assertEqual(self.rig.calls.get("profile"), None)
         self.assertEqual(self.rig.calls.get("calibrate"), None)
-        # Everything that proves the live fleet ran again, and the limits read the copies.
         for name in ("discover", "attest", "fabric", "limits"):
             self.assertGreaterEqual(self.rig.calls[name], 1, name)
         source = run_record.read(self.root / "first")
@@ -283,7 +275,6 @@ class ReuseTests(unittest.TestCase):
             self.assertEqual(reused["run"], str((self.root / "first").resolve()))
             self.assertEqual(reused["measured_at"], source["stages"][stage]["ended_at"])
             self.assertEqual(entry["reasons"], ["no attempt yet"])
-            # Inputs and fingerprints are keyed under this run's salt. Products are not.
             self.assertEqual(
                 reused["digests"]["discovery"],
                 run_record.keyed(salt, self.rig.inputs()["discovery"].digest),
@@ -292,7 +283,6 @@ class ReuseTests(unittest.TestCase):
             self.assertTrue(
                 reused["digests"]["host_fingerprint[engine-2]"].startswith("hmac-sha256:")
             )
-            # Copied, not linked, and recorded under this run's salt.
             for theirs, ours in zip(
                 source["stages"][stage]["outputs"], entry["outputs"], strict=True
             ):
@@ -314,14 +304,11 @@ class ReuseTests(unittest.TestCase):
         )
         limits = json.loads((self.root / "second/stages/limits/attempt-1/fleet.json").read_text())
         self.assertIn("launch-engine-1", limits["profiles"])
-        # The copies hold, so the next run of the second directory skips both.
         self.rig.calls.clear()
         again = self.rig.run("second", reuse_from="first")
         self.assertEqual([d.key for d in again.decisions if d.ran or d.reuse], [])
 
     def test_a_pass_restarted_after_the_copy_still_reports_the_reuse(self):
-        # A spent launch restarts the pass after profile and calibrate were copied. The new pass
-        # finds both holding, and the run says it reused them.
         limits, spent = self.rig.limits, []
 
         def spends_once(context: StageContext) -> Outcome:
@@ -340,8 +327,6 @@ class ReuseTests(unittest.TestCase):
         self.assertTrue(found["limits"].ran)
 
     def test_a_cluster_run_names_the_evidence_its_fleet_reused(self):
-        # On Kubernetes the workstation follows the controller's run and reads its mirrored
-        # record, which says which stages copied an earlier run's evidence.
         self.rig.run("second", reuse_from="first")
         first = run_record.read(self.root / "first")["run_id"]
         out = io.StringIO()
@@ -376,7 +361,6 @@ class ReuseTests(unittest.TestCase):
                 self.rig.calls.clear()
 
     def test_a_record_that_holds_no_driver_versions_blocks_reuse(self):
-        # A run whose discovery read no drivers cannot show that they are unchanged.
         shutil.rmtree(self.root / "first")
         self.rig.drivers["engine-1"] = None
         self.rig.run("first")
@@ -421,7 +405,6 @@ class ReuseTests(unittest.TestCase):
         self.assert_reruns({"calibrate"}, "calibration differs")
 
     def test_a_changed_slo_reuses_both_and_reruns_the_limits(self):
-        # The SLO feeds only the limits, which every new run directory runs.
         self.rig.values["slo"] = {"ttft_s": 9}
         self.assert_reruns(set(), "")
         self.assertEqual(self.rig.calls["limits"], 1)
@@ -430,7 +413,6 @@ class ReuseTests(unittest.TestCase):
         self.rig.run("second", reuse_from="first")
         second = self.root / "second"
         copied = tree(second / "stages/profile/attempt-1")
-        # The runner ended while it copied, leaving the attempt running, with no Job.
         record = run_record.read(second)
         record["stages"]["profile"].update(
             status=run_record.RUNNING, ended_at=None, outputs=[], products={}, reused=None
@@ -440,7 +422,6 @@ class ReuseTests(unittest.TestCase):
         measure = self.rig.profile
 
         def profile(context: StageContext) -> Outcome:
-            # As a Kubernetes action does, a resumed attempt clears its directory first.
             if context.resumed:
                 resumed.append(context.attempt)
                 for path in context.directory.iterdir():
@@ -461,7 +442,6 @@ class ReuseTests(unittest.TestCase):
 
     def test_the_target_places_each_copy_where_its_later_stages_read_it(self):
         self.rig.run("second", reuse_from="first")
-        # The first run, which measured both stages, placed nothing.
         self.assertEqual(
             self.rig.placed,
             [
@@ -492,7 +472,6 @@ class ReuseTests(unittest.TestCase):
         self.assertFalse(target.exists())
         reuse.write(target, [reuse.Evidence("a/b.json", b"x", 0o640)])
         self.assertEqual(stat.S_IMODE((target / "a/b.json").stat().st_mode), 0o640)
-        # A directory that exists already, as one a copy that ended part way left, is refused.
         with self.assertRaises(FileExistsError):
             reuse.write(target, [])
 
@@ -535,7 +514,6 @@ class ReuseTests(unittest.TestCase):
         found = decisions(self.rig.plan("second", reuse_from="first"))
         check = found["profile"].reuse
         assert check is not None
-        # A new run directory decides the attestations and fingerprints only as it runs.
         self.assertEqual(check.mismatches, ())
         self.assertIn("binding[engine-1]", check.pending)
         self.assertIn("the host fingerprints, which discover records", check.pending)
@@ -584,10 +562,8 @@ class StructureTests(unittest.TestCase):
             reusable = {name for name, stage in graph_.stages.items() if stage.reusable}
             self.assertEqual(reusable, {"profile", "calibrate"})
         for graph_ in (DEPLOY_GRAPH, KUBERNETES_GRAPH):
-            # Fetching the model writes to the live hosts or volume, so it runs in every run.
             for name in ("model", "fabric-budget", "fabric-edge", "attest-capture", "preflight"):
                 self.assertFalse(graph_.stages[name].reusable, name)
-        # The witness holds the router pair's lease on a live host, so every run starts it.
         self.assertFalse(DEPLOY_GRAPH.stages["witness-start"].reusable)
 
     def test_fabric_and_attestation_run_in_every_new_run(self):
@@ -634,11 +610,7 @@ class StructureTests(unittest.TestCase):
 
 
 def prepared_launch(root: Path, run: str, **settings: str) -> tuple[str, str]:
-    """Discover engine-1 into run directory `run`, prepare its launch, and return its identity.
-
-    It does what `discover` and `engine-prepare` do in each new run. The return value is the
-    container name and attested binding.
-    """
+    """Discover engine-1 into run directory `run`, prepare its launch, and return its identity."""
     env = {**environment(Path("/synthetic")), **settings}
     observations = {}
     for node in (1, 2):
@@ -668,8 +640,6 @@ def prepared_launch(root: Path, run: str, **settings: str) -> tuple[str, str]:
 
 
 class PreparedLaunchTests(unittest.TestCase):
-    """Reuse decided on the bindings two real discover and prepare passes attest."""
-
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
@@ -683,7 +653,6 @@ class PreparedLaunchTests(unittest.TestCase):
 
     def test_preparing_an_unchanged_fleet_again_reuses_its_evidence(self):
         name, binding = prepared_launch(self.root / "launches", "uid-2")
-        # Each prepare names its own container, and both attest one launch.
         self.assertNotEqual(name, self.first[0])
         self.rig.binding["engine-1"] = binding
         found = decisions(self.rig.run("second", reuse_from="first"))
@@ -699,7 +668,6 @@ class PreparedLaunchTests(unittest.TestCase):
         record = run_record.read(self.root / "runs/second")
         for stage in ("profile", "calibrate"):
             self.assertTrue(found[stage].ran, stage)
-            # The record says why reuse failed, for `status` and the fleet's condition.
             self.assertIn(
                 f"reuse of run {record_id(self.root / 'runs/first')} blocked: "
                 "binding[engine-1] differs",

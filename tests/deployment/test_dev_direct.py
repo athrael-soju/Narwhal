@@ -31,8 +31,6 @@ VERSION = "version: 1.0.0-dev (build 12365, commit ae93877c8)\nbuilt with a comp
 
 
 class Simulated(DirectStart):
-    """Starts the simulated engine in place of an engine binary."""
-
     # The port of an engine that exits at once.
     crash: int | None = None
 
@@ -205,17 +203,14 @@ class DirectLifecycleTests(DirectInstance):
         self.assertFalse((self.root / "lifecycle.json").exists())
         self.assertEqual(lifecycle.up(self.root, alongside=True)["status"], "ready")
         self.stop()
-        # A fleet whose processes ended holds nothing, though its record says launched.
         ended = subprocess.Popen([sys.executable, "-c", ""])
         ended.wait()
         dead = {"name": "engine-1", "identity": {"pid": ended.pid}}
         (other / "lifecycle.json").write_text(json.dumps({**launched, "processes": [dead]}))
         self.assertFalse(lifecycle._fleet_up(other))
-        # A recorded PID that another process took after a reboot holds nothing either.
         reused = {"name": "engine-1", "identity": {**alive["identity"], "boot_id": "other-boot"}}
         (other / "lifecycle.json").write_text(json.dumps({**launched, "processes": [reused]}))
         self.assertFalse(lifecycle._fleet_up(other))
-        # An instance whose lock is held is starting or changing.
         with lifecycle.locked(other):
             self.assertTrue(lifecycle._fleet_up(other))
         (other / "lifecycle.json").write_text(json.dumps({"phase": "stopped", "processes": []}))
@@ -236,14 +231,12 @@ class DirectLifecycleTests(DirectInstance):
             (profiles[0].ttft_b, profiles[0].tpot_intercept, profiles[0].decode_max_requests),
             (0.0001, 0.002, 2),
         )
-        # The verify stage kept the routed reply in its attempt directory.
         evidence = Path(launch.verification(run))
         self.assertEqual(evidence, run / "launch/stages/verify/attempt-1")
         self.assertTrue(json.loads((evidence / "routed.json").read_text())["reply"].strip())
         status = lifecycle.status(self.root)
         self.assertEqual((status["status"], status["problems"]), ("ready", []))
         self.assertEqual(sorted(status["processes"]), ["engine-1", "engine-2", "router"])
-        # A run on a fleet that is up checks it again and skips what still holds.
         again = lifecycle.up(self.root)
         self.assertEqual((again["status"], again["run"]), ("ready", started["run"]))
         record = run_record.read(run / launch.RECORD)
@@ -337,13 +330,11 @@ class DirectLifecycleTests(DirectInstance):
                 return NominalFigures(reply["factor"] * 0.001, reply["factor"] * 0.01, 8192, 2)
 
         def handle(request: httpx.Request) -> httpx.Response:
-            # Every request of the fleet is in flight before any of them returns.
             together.wait()
             host = request.url.host
             with lock:
                 served[host] = served.get(host, 0) + 1
                 nth = served[host]
-            # The first engine's replies report 1 and 3, the second engine's 10 and 30.
             return httpx.Response(200, json={"factor": (1 if host == "e1" else 10) * (2 * nth - 1)})
 
         fleet = {"model": "m", "engines": [{"iid": f"n{i}", "url": f"http://e{i}"} for i in (1, 2)]}
@@ -394,7 +385,6 @@ class DirectLifecycleTests(DirectInstance):
         ):
             lifecycle.up(self.root)
         state = json.loads((self.root / "lifecycle.json").read_text())
-        # The failed stage stopped the engine it started, so the run holds nothing to resume.
         self.assertEqual(state["phase"], "failed")
         self.assertIn("became healthy", state["failure"]["message"])
         self.assertEqual(state["processes"], [])
@@ -438,7 +428,6 @@ class DirectLifecycleTests(DirectInstance):
         self.assertEqual(sorted(engines), ["engine-1", "engine-2"])
         self.assertTrue(all(map(native_engine.owns_process, engines.values())))
         self.assertEqual(lifecycle.status(self.root)["status"], "degraded")
-        # The engines keep logging and saving KV slots while the run waits. Neither restarts them.
         attempt = Path(state["run"]) / "launch/stages/engine-start/attempt-1"
         for name in engines:
             with (attempt / f"{name}.log").open("a") as log:
@@ -454,7 +443,6 @@ class DirectLifecycleTests(DirectInstance):
         resumed = {record["name"]: record["identity"] for record in state["processes"]}
         self.assertEqual({name: resumed[name] for name in engines}, engines)
         self.assertEqual(lifecycle.status(self.root)["status"], "ready")
-        # A stopped run starts afresh.
         lifecycle.down(self.root)
         self.assertNotEqual(lifecycle.up(self.root)["run"], launched["run"])
 
@@ -472,7 +460,6 @@ class DirectLifecycleTests(DirectInstance):
         status = lifecycle.status(self.root)
         self.assertEqual(status["status"], "degraded")
         self.assertIn(state["failure"]["message"], status["problems"])
-        # The engines and the router kept running, so the next run resumes at verify.
         with contextlib.redirect_stderr(io.StringIO()) as progress:
             self.assertEqual(lifecycle.up(self.root)["status"], "ready")
         self.assertIn(f"resuming {state['run']} at verify", progress.getvalue())

@@ -50,15 +50,12 @@ async def resolve(host, port):
 
 
 def stub_dns(case, resolver=resolve):
-    """Answer the drain check's host lookups from `resolver` for the rest of `case`."""
     patcher = patch.object(drain_probe, "_resolve", side_effect=resolver)
     patcher.start()
     case.addCleanup(patcher.stop)
 
 
 class RouterDrainTests(unittest.IsolatedAsyncioTestCase):
-    """An SGLang sweep reads the router's drain state before it switches any engine."""
-
     def setUp(self):
         stub_dns(self)
         switcher = load_backend("sglang").role_switcher("mooncake")
@@ -74,10 +71,7 @@ class RouterDrainTests(unittest.IsolatedAsyncioTestCase):
         return cfg
 
     async def sweep(self, members=None, *, cfg=None, controls=True, router=None, **options):
-        """Profile e0, whose peer is e1, behind a router whose members map ID to record.
-
-        By default the router serves e1 to e3 and e0 is the joining engine.
-        """
+        """Profile e0, whose peer is e1, behind a router whose members map ID to record."""
         if members is None:
             members = {"e1": record(), "e2": record(), "e3": record()}
         with tempfile.TemporaryDirectory() as folder:
@@ -128,7 +122,6 @@ class RouterDrainTests(unittest.IsolatedAsyncioTestCase):
     def assert_refused(self, outcome, kind, message):
         self.assertIsInstance(outcome, kind)
         self.assertRegex(str(outcome), message)
-        # The engines received nothing: no role read, switch, cache reset or request.
         self.assertEqual(self.engine_paths, set())
         self.measure.assert_not_called()
         self.assertFalse(self.stored)
@@ -188,7 +181,6 @@ class RouterDrainTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(name):
                 members = {"e1": peer} if peer is not None else {}
                 if peer is None:
-                    # The router lists e1 as a member, but its lifecycle document omits it.
                     outcome = await self.sweep(
                         {"e1": record()},
                         router_url=ROUTER,
@@ -227,19 +219,16 @@ class RouterDrainTests(unittest.IsolatedAsyncioTestCase):
         self.assert_refused(outcome, RuntimeError, r"peer e1 \(router member n2\) is active")
 
     async def test_a_held_member_whose_peer_is_a_serving_member(self):
-        """A replacement: the router holds the target, and its peer serves the fleet."""
         replaced = record("drained", ready=True, accepts=False)
         members = {"e0": replaced, "e1": record(), "e2": record(), "e3": record()}
         outcome = await self.sweep(members, router_url=ROUTER)
         self.assert_refused(outcome, RuntimeError, r"has not drained: peer e1 is active\.")
         self.assertIn("lists that engine right after it", str(outcome))
-        # A spare engine outside the fleet, listed right after the target, takes the peer leg.
         with tempfile.TemporaryDirectory() as folder:
             cfg = self.fleet(Path(folder))
             e0, *rest = cfg.engines
             spare = replace(rest[0], iid="spare", url="http://spare.invalid:8000")
             cfg.engines = [e0, spare, *rest]
-            # The sweep's own output is captured, so the notice is read from the print call.
             with patch.object(drain_probe, "print", create=True) as printed:
                 outcome = await self.sweep(members, cfg=cfg, router_url=ROUTER)
         self.assertEqual(outcome, 0)
@@ -248,7 +237,6 @@ class RouterDrainTests(unittest.IsolatedAsyncioTestCase):
         printed.assert_called_once_with(
             f"  router {ROUTER} has no member with the ID or URL of: spare"
         )
-        # In a whole-wave drain every member is held, so the fleet's own peer serves.
         wave = dict.fromkeys(("e0", "e1", "e2", "e3"), DRAINED)
         self.assertEqual(await self.sweep(wave, router_url=ROUTER), 0)
 
@@ -312,14 +300,11 @@ class RouterDrainTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_busy_group_neighbour_is_refused_under_colocated_only(self):
         with tempfile.TemporaryDirectory() as folder:
-            # e0 and e1 prefill, e2 and e3 decode. e0 pairs with e2, and e1 and e3 carry load.
             cfg = split_fleet(Path(folder), 2)
         members = {"e1": DRAINED, "e2": DRAINED, "e3": record()}
         outcome = await self.sweep(members, cfg=cfg, router_url=ROUTER, colocated_workload=WORKLOAD)
         self.assert_refused(outcome, RuntimeError, r"has not drained: peer e3 is active\.")
-        # The target's peers come from its GPU group, so a spare outside the fleet cannot serve.
         self.assertNotIn("outside the router's fleet", str(outcome))
-        # The same refusal without --colocated offers the spare.
         outcome = await self.sweep({"e1": record()}, router_url=ROUTER)
         self.assertIn("lists that engine right after it", str(outcome))
 
@@ -336,7 +321,6 @@ class RouterDrainTests(unittest.IsolatedAsyncioTestCase):
                     check = AsyncMock()
                     with (
                         patch.object(fleet_probe, "refuse_undrained", new=check),
-                        # The sweep's first engine contact comes after the drain check.
                         patch.object(fleet_probe, "paired_transport", side_effect=Stop),
                         contextlib.redirect_stdout(io.StringIO()),
                         self.assertRaises(Stop),
@@ -392,7 +376,6 @@ class MemberMatchTests(unittest.IsolatedAsyncioTestCase):
             self.assertRaisesRegex(RuntimeError, r"peer e1 \(router member n2\) is active\."),
         ):
             await drain_probe.refuse_undrained(ROUTER, [spec], set(), 5.0)
-        # Another port on the same host is another engine.
         other = replace(spec, url="http://localhost:8101", iid="e2")
         with (
             patch.object(drain_probe.httpx, "AsyncClient", routed(router)),
@@ -448,8 +431,6 @@ class MemberMatchTests(unittest.IsolatedAsyncioTestCase):
 
 
 class LiveRouterTests(unittest.IsolatedAsyncioTestCase):
-    """The check reads the documents a real router serves."""
-
     def setUp(self):
         stub_dns(self)
 

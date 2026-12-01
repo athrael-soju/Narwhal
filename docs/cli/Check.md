@@ -4,11 +4,7 @@ description: Run the narwhal-check deployment preflight gates, from engine reach
 
 # `narwhal-check`
 
-`narwhal-check` checks the running engines and their measured profiles before you start the router. It has three modes:
-
-- **Preflight**, the default, runs a fixed sequence of gates against the fleet.
-- **Evidence** records the KV transfers of every directed pair with `--evidence-out`, or checks a saved record with `--verify-evidence`.
-- **Calibration** measures first-token times of fresh KV handoffs with `--calibrate-first-token`.
+`narwhal-check` checks the running engines and their measured profiles before you start the router. It runs preflight by default, records or verifies KV evidence with `--evidence-out` and `--verify-evidence`, and measures first-token times with `--calibrate-first-token`.
 
 ## Options
 
@@ -68,9 +64,9 @@ Under `recovery.engine_restart_policy: individual` on vLLM, preflight warns betw
 
 When `pace`, `contract`, profile generation or `model` fails on an engine, preflight skips `produce` and `consume`.
 
-With `engine.engine_api_key_env` set, a request that carries the engine key goes only to the engine process that preflight first found at that address. On a connection that finds another process start, or none it can read, the request fails, and its gate reports the engine as it reports any failed request. [Engine authentication](../configuration/03-Recovery-and-Validation.md#engine-authentication-and-protocol-adapters) describes the check. Calibration and `--verify-evidence` check their connections the same way.
+With `engine.engine_api_key_env` set, a request that carries the engine key goes only to the engine process that preflight first found at that address. A connection that finds another process start, or none it can read, fails the request. [Engine authentication](../configuration/03-Recovery-and-Validation.md#engine-authentication-and-protocol-adapters) describes the check. Calibration and `--verify-evidence` check their connections the same way.
 
-On SGLang, each timed `pace` request runs its decode leg on a peer, and its time includes that leg. The peer is the first other live engine. `pace` and `consume` switch engines into the roles each request needs. At the end, preflight returns every engine to its starting role. A failed return shows as a `FAIL` on `role restore`. Calibration switches engines the same way and also returns every engine to its starting role. A failed return prints `role restore failed` and exits with status 1.
+On SGLang, each timed `pace` request runs its decode leg on a peer, the first other live engine, and its time includes that leg. `pace`, `consume` and calibration switch engines into the roles each request needs, and return every engine to its starting role at the end. A failed return shows as a `FAIL` on `role restore` in preflight. Calibration prints `role restore failed` and exits with status 1.
 
 ### KV transfer probes
 
@@ -78,7 +74,7 @@ A KV probe sends the prompt `"benchmark " * 64` and asks for four output tokens 
 
 On vLLM, `produce` runs a prefill on each engine and checks that it returns handoff parameters. `consume` then moves KV from producer to consumer. It uses every ordered pair that role pins permit. With `--ring`, it uses rotating pairs that give every consumer a producer. On SGLang, `produce` defers to `consume`, which checks each pair's whole transfer.
 
-A probe passes when the consumer produces at least one token within `serving.request_timeout_s`. The first token must arrive within `engine.first_token_timeout_s`. On SGLang, it must arrive within the smaller of that value and 30 seconds. When the first token misses its deadline, `narwhal-check` fails the pair and reports the deadline. The transfer stays unconfirmed. Run [first-token calibration](#first-token-calibration) after a miss.
+A probe passes when the consumer produces at least one token within `serving.request_timeout_s`. The first token must arrive within `engine.first_token_timeout_s`. On SGLang, it must arrive within the smaller of that value and 30 seconds. When the first token misses its deadline, `narwhal-check` fails the pair and reports the deadline. Run [first-token calibration](#first-token-calibration) after a miss.
 
 ### Same-host HCA path
 
@@ -104,7 +100,7 @@ The counter holds every byte the port sent between the two readings, including t
 
 ## Recording and verifying KV evidence
 
-KV evidence ties each directed pair's transfers to specific engine processes. Both evidence options need an `engine_contract` in the fleet configuration. `--evidence-out` probes the full mesh, so it excludes `--ring`, `--no-kv` and `--verify-evidence`.
+Both evidence options need an `engine_contract` in the fleet configuration. `--evidence-out` probes the full mesh, so it excludes `--ring`, `--no-kv` and `--verify-evidence`.
 
 ```bash
 narwhal-check --fleet fleet.json --repeats 3 --evidence-out runs/kv-evidence.json
@@ -131,11 +127,9 @@ The run fails in any of these cases:
 - A pair has fewer passing records than the saved repeat count, or lacks token and transfer evidence.
 - An engine's process changed during the saved run or differs from it now.
 
-After an engine restart or a configuration change, record new evidence.
-
 ## First-token calibration
 
-Calibration measures how long fresh KV handoffs take to produce their first token. It reports a candidate deadline that `engine.first_token_timeout_s` must exceed. Before you record evidence for a fleet, run calibration as the [calibration guide](../deploy/06-Profile-and-Preflight.md#calibrating-the-first-token-deadline) describes.
+Calibration reports a candidate deadline that `engine.first_token_timeout_s` must exceed. Run it before you record evidence, as the [calibration guide](../deploy/06-Profile-and-Preflight.md#calibrating-the-first-token-deadline) describes.
 
 Calibration probes every directed pair, so it excludes the evidence options, `--ring`, `--no-kv`, and a `--repeats` value other than 1. Include the longest input the service admits in `--input-tokens`, and keep the output file under `runs/`.
 
@@ -158,7 +152,7 @@ With `--pairs-with`, calibration measures only the groups that include the named
 
 With `--router-url`, calibration reads the router's `/narwhal/engines` and `/narwhal/lifecycle` before its first probe. It stops with exit code 1 unless each engine it would measure is outside the router's fleet, or drained and `ready_to_stop`. The [router drain check](Profile.md#router-drain-check) of `narwhal-profile` applies the same condition.
 
-Give `--router-url` the lease holder's own address, not the load balancer's. A standby answers `/narwhal/engines` with HTTP 503, the load balancer answers it with HTTP 404, and the check exits with code 1. On SSH hosts, reach a router at its own address with `narwhal deploy tunnel --remote-address <router address> --forward <local port>:<router port>`, as [Tunnelling router, Prometheus, and Grafana](../deploy/07-Serve-and-Measure.md#tunnelling-router-prometheus-and-grafana-to-the-workstation) shows. On Kubernetes, the Lease `narwhal-router` names the holder in its `holderIdentity`, which starts with the pod name, `router-0` or `router-1`. A `kubectl port-forward` to a router pod fails, because routers listen on the pod address. Run the command in that pod with `kubectl exec <pod> -c router`, at `http://$NARWHAL_POD_IP:8000`. A run under client traffic uses this check, so that the probes and any role switches meet no client request.
+Give `--router-url` the lease holder's own address, not the load balancer's, as [Router drain check](Profile.md#router-drain-check) describes. A standby answers `/narwhal/engines` with HTTP 503 and the load balancer with HTTP 404, and the check exits with code 1.
 
 ### Calibration artifact
 
@@ -226,7 +220,7 @@ In JSON mode, `data.first_token_calibration` holds:
 
 ## The `slo` gate
 
-The `slo` gate checks each engine's profile against the SLO targets. An engine without a profile is skipped. When every check passes, the gate reports the batch tokens the engine holds at the TPOT target and the request count behind them.
+An engine without a profile is skipped. When every check passes, the gate reports the batch tokens the engine holds at the TPOT target and the request count behind them.
 
 | Check | Fails when |
 | --- | --- |
@@ -235,7 +229,7 @@ The `slo` gate checks each engine's profile against the SLO targets. An engine w
 | TTFT | `slo.ttft_s` is at or below the profile's single-token prefill time. |
 | First-token budget | With a `measured` or `reused` calibration, `engine.first_token_timeout_s` plus the slowest profiled engine's prefill of the longest calibrated input plus `slo.router_overhead_s` exceeds `slo.ttft_s`. |
 
-Preflight prints the targets at the start of its output with their [`slo.origin`](../configuration/01-Fleet-Schema.md#minimal-fleet-definition), such as `slo:   ttft <= 2.5s, tpot <= 0.1s, configured`. Targets that `fleet-limits` [derives](../deploy/06-Profile-and-Preflight.md#deriving-the-targets) hold these figures with headroom, so they pass.
+Preflight prints the targets at the start of its output with their [`slo.origin`](../configuration/01-Fleet-Schema.md#minimal-fleet-definition), such as `slo:   ttft <= 2.5s, tpot <= 0.1s, configured`.
 
 ## Exit codes
 

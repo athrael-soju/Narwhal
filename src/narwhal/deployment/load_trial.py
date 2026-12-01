@@ -47,11 +47,7 @@ def digest(path: Path) -> str:
 
 
 def provenance() -> dict:
-    """Return where and from which build the client ran.
-
-    That is the Narwhal version, the Git description of a checkout, the package's source digest
-    and this module's SHA-256.
-    """
+    """Return where and from which build the client ran."""
     meta = build.stamp()["meta"]
     return {
         "host": platform.node(),
@@ -430,9 +426,7 @@ async def run_trial(
 ) -> int:
     """Offer the workload through `client`.
 
-    The drain state comes through `state`, the controlling router's own client, or through
-    `client` when it reaches the router. `state_base` is the origin of the drain reads, `base`
-    by default.
+    The drain state comes through `state`, or through `client` when it reaches the router.
     """
     state = state or client
     state_base = state_base or base

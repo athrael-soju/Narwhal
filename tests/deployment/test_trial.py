@@ -1,5 +1,3 @@
-"""The capacity trial's definition, prerequisites, router samples and Prometheus series checks."""
-
 import hashlib
 import http.server
 import json
@@ -140,7 +138,6 @@ class PrerequisiteTests(unittest.TestCase):
                 "n4: one request's 8320 tokens exceed the profiled 8000 resident KV tokens",
             ],
         )
-        # A nominal profile records no measured ranges.
         self.assertEqual(trial.domain_problems(definition, [{"iid": "n5", "nominal": True}]), [])
         self.assertEqual(
             trial.domain_problems(definition, []), ["the profile store holds no profiles"]
@@ -199,11 +196,7 @@ class RouterSampleTests(unittest.TestCase):
 
 @contextmanager
 def unix_server(routes: dict[str, tuple[str, str]]) -> Iterator[tuple[Path, list[tuple]]]:
-    """Serve `routes` on a Unix socket.
-
-    Each route maps a path to its content type and body. Yield the socket and each request's
-    path, query and diagnostic header.
-    """
+    """Serve `routes` on a Unix socket."""
     seen: list[tuple] = []
 
     class Handler(http.server.BaseHTTPRequestHandler):
@@ -262,7 +255,6 @@ class UnixSocketTests(unittest.TestCase):
         with unix_server(routes) as (socket, seen):
             with trial.prometheus_at(socket) as query:
                 self.assertEqual(query("up"), [])
-            # The block closed its client, so the next query has no connection to use.
             with self.assertRaises(RuntimeError):
                 query("up")
         self.assertEqual(seen, [("/api/v1/query", "query=up", None)])
@@ -280,7 +272,6 @@ class UnixSocketTests(unittest.TestCase):
 
 
 def sample(router: str, ha: dict | None, after: dict | None = None) -> dict:
-    """Build a router sample whose two state reads report `ha` and then `after`."""
     state = {"journal_run": "j1", **({"ha": ha} if ha is not None else {})}
     return {"router": router, "state": state, "ha_after": (ha or {}) if after is None else after}
 

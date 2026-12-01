@@ -1,10 +1,4 @@
-"""What `narwhal deploy` shows its operator: plain lines, or a live view in a terminal.
-
-`Reporter` prints the plain lines of a run. `View` hears the same events from the stage runner and
-draws them with Rich, grouped by the gates of `docs/Deploy.md`: one line for a gate whose stages
-hold or have passed, and one line per stage for the gate that is running. The tables that `plan`,
-`status` and `down` print in a terminal are here too.
-"""
+"""What `narwhal deploy` shows its operator: plain lines, or a live view in a terminal."""
 
 from __future__ import annotations
 
@@ -34,21 +28,12 @@ from .graph import Stage
 from .run_record import PASSED, key
 from .runner import Decision, Observer
 
-# Redraws of the live view each second: enough for its spinners to turn smoothly.
 REFRESH_PER_SECOND = 12.5
-# The width of the bar that shows how many of a stage's instances are settled, and the most
-# instances a lane shows one block each for before the bar takes its place.
 BAR_WIDTH = 12
 LANE = 16
-# The terminal rows the live view needs to head itself with the large logo, and with the small one.
-# A shorter terminal gets the heading's text alone.
 TALL, SHORT = 38, 30
-# The colours the views share with `narwhal dev watch`: cyan and magenta for the fleet's two
-# kinds of work, and white for the third fact beside them.
 CHIPS = ("cyan", "magenta", "white")
-# Findings the live view keeps in sight, the latest last. The summary lists every one.
 LIVE_FINDINGS = 4
-# Instances named on a running stage's line before the rest are counted.
 NAMED = 3
 
 PENDING, HOLDS, REUSED, ACTIVE, DONE, STOPPED = (
@@ -60,9 +45,7 @@ PENDING, HOLDS, REUSED, ACTIVE, DONE, STOPPED = (
     "stopped",
 )
 _SETTLED = (HOLDS, REUSED, DONE)
-# A gate between its stages whose next stage waits for a stage of another gate.
 WAITING = "waiting"
-# The colour of what is under way and of what a bar or a lane has filled: the tusk's.
 _ACCENT = "bright_cyan"
 _STYLES = {
     PENDING: "dim",
@@ -73,7 +56,6 @@ _STYLES = {
     DONE: "green",
     STOPPED: "red",
 }
-# A stage's or gate's name: plain while it runs or has stopped, dim once settled or not begun.
 _NAME_STYLES = {
     PENDING: "dim",
     WAITING: "",
@@ -83,7 +65,6 @@ _NAME_STYLES = {
     DONE: "",
     STOPPED: "bold",
 }
-# Each state's mark, and its spelling for a terminal that cannot show the first.
 _MARKS = {
     PENDING: ("·", "."),
     WAITING: ("·", "."),
@@ -99,10 +80,7 @@ _RETRY = re.compile(r"attempt \d+ (?!passed)\w+|resumes interrupted attempt \d+"
 
 
 class Reporter(Observer):
-    """Report a run as the plain lines `narwhal deploy run` prints outside a terminal.
-
-    It prints one line when an attempt starts and one when it passes, each through `emit`.
-    """
+    """Report a run as the plain lines `narwhal deploy run` prints outside a terminal."""
 
     def __init__(self, emit: Callable[[str], None]) -> None:
         self.emit = emit
@@ -118,12 +96,7 @@ class Reporter(Observer):
 
 
 def terminal(json: bool) -> Console | None:
-    """Return the console of a live view, or None where the plain lines belong.
-
-    The plain lines belong with `--format json`, when standard output is no terminal, and in a
-    terminal that cannot redraw, such as `TERM=dumb`. `NO_COLOR` keeps the view and drops its
-    colours.
-    """
+    """Return the console of a live view, or None where the plain lines belong."""
     if json:
         return None
     console = Console(file=sys.stdout, highlight=False, markup=False)
@@ -131,10 +104,7 @@ def terminal(json: bool) -> Console | None:
 
 
 def gate(stage: Stage) -> tuple[int, str]:
-    """Return the gate a stage belongs to, by the number and name of its gate page.
-
-    A stage whose page has neither is in no gate.
-    """
+    """Return the gate a stage belongs to, by the number and name of its gate page."""
     found = _GATE_PAGE.fullmatch(stage.page.partition("#")[0])
     if found is None:
         return 0, ""
@@ -143,7 +113,6 @@ def gate(stage: Stage) -> tuple[int, str]:
 
 
 def split(name: str) -> tuple[str, str]:
-    """Split a record key into its stage and instance."""
     found = _KEY.fullmatch(name)
     return (found[1], found[2] or "") if found else (name, "")
 
@@ -160,19 +129,12 @@ def counted(count: int, noun: str) -> str:
 
 
 def generic(text: str, instance: str) -> str:
-    """Return `text` with each mention of `instance` in brackets replaced.
-
-    The reasons of a stage's instances then compare equal when only the instance differs.
-    """
+    """Return `text` with each mention of `instance` in brackets replaced."""
     return text.replace(f"[{instance}]", "[*]") if instance else text
 
 
 def brief(reasons: Sequence[str]) -> list[str]:
-    """Return the reasons a stage runs, shortened to fit a table.
-
-    A fact that is gone is not also said to have changed, and a stage that follows another says only
-    which.
-    """
+    """Return the reasons a stage runs, shortened to fit a table."""
     gone = {reason.removesuffix(" is gone") for reason in reasons if reason.endswith(" is gone")}
     found: list[str] = []
     for reason in reasons:
@@ -190,11 +152,7 @@ def _mark(console: Console, state: str) -> Text:
 
 
 def _grid(*, ellipsis: bool = False) -> Table:
-    """Build the table of gates and stages.
-
-    Each row holds a gate's mark, a name, a count, what there is to say, and a time. A live table
-    cuts what does not fit. A printed table folds it.
-    """
+    """Build the table of gates and stages."""
     grid = Table.grid(padding=(0, 1), expand=True)
     grid.add_column(no_wrap=True)
     grid.add_column(no_wrap=True)
@@ -205,11 +163,7 @@ def _grid(*, ellipsis: bool = False) -> Table:
 
 
 class _Lines:
-    """A text stream that hands each whole line written to it to `sink`.
-
-    It stands in for standard output while a live view is drawn, so what a stage prints does not
-    scroll the view away.
-    """
+    """A text stream that hands each whole line written to it to `sink`."""
 
     def __init__(self, sink: Callable[[str], None]) -> None:
         self._sink = sink
@@ -242,11 +196,7 @@ class _Instance:
 
 @dataclass
 class _Row:
-    """One stage of the run, with its instances, why it runs and how long they took.
-
-    The times come from the attempts the run record holds. A stage is `known` when the run's inputs
-    decide its instances before the pass reaches it.
-    """
+    """One stage of the run, with its instances, why it runs and how long they took."""
 
     stage: Stage
     gate: tuple[int, str]
@@ -258,12 +208,10 @@ class _Row:
 
     @property
     def unknown(self) -> bool:
-        """Whether the stage's instances come from a stage that has not run yet."""
         return not (self.reached or self.known)
 
     @property
     def shown(self) -> bool:
-        """Whether the stage runs, or may run, for an instance."""
         return bool(self.instances) or self.unknown
 
     def count(self, *states: str) -> int:
@@ -290,10 +238,7 @@ class _Row:
         return last - min(begun)
 
     def estimate(self, concurrency: int) -> float | None:
-        """Return how long the instances this pass runs take together.
-
-        The time is the median of the earlier attempts the record holds, or None without one.
-        """
+        """Return how long the instances this pass runs take together."""
         runs = self.count(PENDING, ACTIVE, DONE)
         if not self.earlier or not runs:
             return None
@@ -303,12 +248,7 @@ class _Row:
 
 @dataclass(frozen=True)
 class Heading:
-    """What heads the live view beside the logo.
-
-    It holds the fleet, its release and hosts, a few facts as chips and further lines. Once
-    `serving`, the stage that starts the router, has passed, it also holds the address the fleet
-    answers on.
-    """
+    """What heads the live view beside the logo."""
 
     fleet: str = ""
     release: str = ""
@@ -334,13 +274,7 @@ class Failure:
 
 
 class View(Reporter):
-    """A run in a terminal: a live table of the gates and their stages, then a summary.
-
-    The summary stays in the scrollback. The runner's threads report into the view and Rich redraws
-    it, so every method takes the lock. `hidden` lists the endings of notes the table already shows,
-    such as a stage whose container is gone and so runs again. `now` times the stages, and
-    `refresh_per_second` of 0 redraws at each event instead of on a clock.
-    """
+    """A run in a terminal: a live table of the gates and their stages, then a summary."""
 
     def __init__(
         self,
@@ -362,23 +296,16 @@ class View(Reporter):
         self.hidden = tuple(hidden)
         self.now = now
         self.rows: dict[str, _Row] = {}
-        # Each finding with how many more lines differed from it only in their numbers.
         self.findings: list[list[Any]] = []
         self.run_id = ""
         self.began = now()
         self._lock = threading.RLock()
-        # Rich redraws the view on its own clock. With no clock, each event redraws it.
         self._timed = refresh_per_second > 0
-        # A view on a clock turns a spinner beside what runs and draws a bar of each stage's
-        # instances. A view redrawn at each event keeps the marks, which read the same in a log.
         self.animated = self._timed if animated is None else animated
         self._spinner = Spinner(
             "line" if console.options.ascii_only else "dots", style=_STYLES[ACTIVE]
         )
-        # The last line a stage printed, which the view shows until the next one.
         self.latest = ""
-        # The view takes standard output and error for itself while it is drawn: a stage's
-        # lines would otherwise scroll it away.
         self._live = Live(
             console=console,
             get_renderable=self.frame,
@@ -389,8 +316,6 @@ class View(Reporter):
             redirect_stderr=False,
         )
         self._shown = False
-
-    # The run's events.
 
     def begin(
         self,
@@ -403,7 +328,6 @@ class View(Reporter):
             for stage in stages:
                 shown = self.rows.setdefault(stage.name, _Row(stage, gate(stage)))
                 if stage.name in instances:
-                    # A stage of no instance is left out. The others show each instance waiting.
                     shown.known = True
                     for instance in instances[stage.name]:
                         shown.instances.setdefault(instance, _Instance())
@@ -459,10 +383,7 @@ class View(Reporter):
         self.refresh()
 
     def note(self, line: str) -> None:
-        """Keep a line a stage reports.
-
-        Lines that differ only in their numbers, as each engine's does, count as one finding.
-        """
+        """Keep a line a stage reports."""
         line = line.rstrip()
         if not line or line.endswith(self.hidden):
             return
@@ -477,10 +398,7 @@ class View(Reporter):
         self.refresh()
 
     def activity(self, line: str) -> None:
-        """Show a line a stage printed until its next one.
-
-        The run's logs keep it. The summary leaves it out.
-        """
+        """Show a line a stage printed until its next one."""
         line = line.strip()
         if line:
             with self._lock:
@@ -493,12 +411,7 @@ class View(Reporter):
         self.activity(f"{host}: {operation or stage}" + (f" ({stage})" if operation else ""))
 
     def progress(self) -> tuple[float, int, int]:
-        """Return how far the run is.
-
-        The result is the stages settled, each running stage counted by the share of its instances
-        that are, then the stages settled and the stages in all. The count in all holds each stage
-        whose instances are not known yet.
-        """
+        """Return the settled stages (a running one by its share), settled count and total."""
         rows = [row for row in self.rows.values() if row.shown]
         done = 0.0
         settled = 0
@@ -511,16 +424,11 @@ class View(Reporter):
         return done, settled, len(rows)
 
     def take(self, pattern: re.Pattern[str]) -> list[re.Match[str]]:
-        """Remove the findings `pattern` matches and return the matches.
-
-        The caller shows them another way in a summary.
-        """
+        """Remove the findings `pattern` matches and return the matches."""
         with self._lock:
             found = [(finding, pattern.match(finding[0])) for finding in self.findings]
             self.findings = [finding for finding, match in found if match is None]
         return [match for _, match in found if match is not None]
-
-    # Drawing.
 
     def mark(self, state: str, *, live: bool = False) -> RenderableType:
         """Return the mark of `state`: a spinner for what is running in an animated view."""
@@ -539,11 +447,7 @@ class View(Reporter):
         return ", ".join(names[:NAMED]) + (f" +{more}" if more > 0 else "")
 
     def _lane(self, row: _Row, now: float) -> Text:
-        """Return a stage's instances as one block each.
-
-        A block is low while the stage waits, pulses while it runs, is full once it is settled, and
-        is red where it stopped.
-        """
+        """Return a stage's instances as one block each."""
         lane = Text(no_wrap=True)
         ascii_only = self.console.options.ascii_only
         pulse = int(now * 4) % 2
@@ -563,11 +467,7 @@ class View(Reporter):
     def _stage_cells(
         self, row: _Row, now: float, *, live: bool = False
     ) -> tuple[RenderableType, ...]:
-        """Return one stage's line.
-
-        The line holds its mark and name, how many of its instances are settled, what it is doing,
-        and how long it has taken.
-        """
+        """Return one stage's line."""
         total = len(row.instances)
         state = row.state
         elapsed = row.elapsed(now)
@@ -584,15 +484,12 @@ class View(Reporter):
             detail = "reuses an earlier run's evidence" if state == REUSED else "holds"
         took = clock(elapsed) if elapsed is not None else ""
         if state == ACTIVE and took and (estimate := row.estimate(self.concurrency)):
-            # Against how long the stage took before.
             took += f" of ~{clock(estimate)}"
         name = Table.grid(padding=(0, 1))
         name.add_row(self.mark(state, live=live), Text(row.stage.name, style=_NAME_STYLES[state]))
         settled = row.count(*_SETTLED)
         count: RenderableType = Text(f"{settled}/{total}" if total > 1 else "", style="dim")
         if live and self.animated and total > 1:
-            # One block for each instance, as the role lanes of `narwhal dev watch`; a bar
-            # for more instances than a lane has room for.
             shown: RenderableType = (
                 self._lane(row, now)
                 if total <= LANE
@@ -616,13 +513,7 @@ class View(Reporter):
     def _gate_cells(
         self, title: str, rows: Sequence[_Row], now: float
     ) -> tuple[tuple[RenderableType, ...], str]:
-        """Return one gate's line and its state.
-
-        The state is stopped with a stopped stage, and running while one of its stages runs or
-        until every stage is settled. A gate whose next stage runs after an unsettled stage of
-        another gate is waiting instead, as `Install` waits for `discover` of `Discover`.
-        Otherwise the state is what its stages did.
-        """
+        """Return one gate's line and its state."""
         shown = [row for row in rows if row.shown]
         states = {row.state for row in shown} or {HOLDS}
         others = ""
@@ -677,10 +568,7 @@ class View(Reporter):
         )
 
     def table(self, *, final: bool = False) -> Table:
-        """Return the gates, each on one line, with the stages of a gate that is running or stopped.
-
-        The final table opens only a gate that stopped.
-        """
+        """Return the gates, one line each, with the stages of a gate that is running or stopped."""
         now = self.now()
         grid = _grid(ellipsis=True)
         gates: dict[tuple[int, str], list[_Row]] = {}
@@ -692,8 +580,6 @@ class View(Reporter):
                 grid.add_row(self.mark(state, live=not final), *cells)
                 if state != STOPPED and (state != ACTIVE or final):
                     continue
-            # A graph without gate pages lists its stages. The final table leaves out the
-            # stages the run never reached.
             for row in rows:
                 if row.shown and (row.reached or not final):
                     grid.add_row("", *self._stage_cells(row, now, live=not final))
@@ -733,10 +619,7 @@ class View(Reporter):
             return Group(*parts, *latest)
 
     def _overall(self) -> Table:
-        """Return one bar over every stage of the run.
-
-        The bar shows how many stages are settled and how long the run has taken.
-        """
+        """Return one bar over every stage of the run."""
         done, settled, total = self.progress()
         rows = [row for row in self.rows.values() if row.shown]
         overall = Table.grid(padding=(0, 1), expand=True)
@@ -757,13 +640,7 @@ class View(Reporter):
         return overall
 
     def _head(self) -> RenderableType:
-        """Return what heads the live view.
-
-        With a heading, the view shows the logo beside the fleet's facts and the overall bar, as
-        `narwhal dev watch` heads its own. The logo is the large one in a tall terminal, the small
-        one in a shorter one, and left out where there is no room. Without a heading, the view shows
-        the title, and the bar under it in an animated view.
-        """
+        """Return what heads the live view."""
         run = f"  run {self.run_id[:8]}" if self.run_id else ""
         title = Text.assemble(
             (self.title, "bold"), (f"{run}  {clock(self.now() - self.began)}", "dim")
@@ -821,19 +698,12 @@ class View(Reporter):
         if self._shown and not self._timed:
             self._live.refresh()
 
-    # Starting and ending.
-
     @contextmanager
     def shown(self) -> Iterator[View]:
-        """Draw the live view for the block.
-
-        It is erased as the block ends, so what the caller prints next, such as the summary, takes
-        its place.
-        """
+        """Draw the live view for the block."""
         self.began = self.now()
         self._shown = True
         streams = (sys.stdout, sys.stderr)
-        # A line a stage prints shows until its next one, and a warning stays as a finding.
         sys.stdout, sys.stderr = cast(Any, _Lines(self.activity)), cast(Any, _Lines(self.note))
         hosts.watch(self.command)
         self._live.start(refresh=True)
@@ -854,11 +724,7 @@ class View(Reporter):
     def succeeded(
         self, title: str, facts: Sequence[tuple[str, str]], commands: Sequence[str] = ()
     ) -> None:
-        """Print the summary of a run that reached its last stage.
-
-        The summary holds the gates, the findings, `facts` in a panel named `title`, and the
-        commands that come next.
-        """
+        """Print the summary of a run that reached its last stage."""
         self._summary()
         width = self.console.size.width
         art = None
@@ -867,7 +733,6 @@ class View(Reporter):
         if art is None:
             panel = Panel(_pairs(facts), title=Text(title), title_align="left", expand=False)
         else:
-            # The card a run ends on mirrors the heading it began under.
             body = Table.grid(padding=(0, 4))
             said = Group(Text(title, style=f"bold {_STYLES[DONE]}"), Text(""), _pairs(facts))
             body.add_row(logo.art(art), said)
@@ -887,11 +752,7 @@ class View(Reporter):
             )
 
     def failed(self, failure: Failure) -> None:
-        """Print the summary of a run that stopped at a stage.
-
-        The cause is in a panel. The paths, the recovery page and the command that resumes follow it
-        on lines of their own, so each can be copied whole.
-        """
+        """Print the summary of a run that stopped at a stage."""
         self._summary()
         cause = Text(failure.cause)
         if failure.others:
@@ -939,10 +800,7 @@ def _pairs(facts: Sequence[tuple[str, str]]) -> Table:
 
 @contextmanager
 def working(console: Console | None, text: str) -> Iterator[Callable[[str], None]]:
-    """Show `text` beside a spinner while the block runs, and yield the function that replaces it.
-
-    The function replaces the text as the work moves on. Without a console nothing is shown.
-    """
+    """Show `text` beside a spinner while the block runs; yield the function that replaces it."""
     if console is None:
         yield lambda _: None
         return
@@ -957,11 +815,7 @@ def print_written(
     notes: Sequence[str],
     warnings: Sequence[str],
 ) -> None:
-    """Print the fleet file init wrote as a few labelled lines.
-
-    Lines follow on what the operator should know and act on. Each value's source is a comment in
-    the file itself.
-    """
+    """Print the fleet file init wrote as a few labelled lines."""
     console.print(Text.assemble(_mark(console, DONE), " ", (f"Wrote {out}", "bold")))
     console.print(Padding(_pairs(facts), (0, 0, 0, 2)))
     console.print(Text(f"  Each value's source is a comment in {out}.", style="dim"))
@@ -986,17 +840,10 @@ def print_checked(console: Console, hosts: Sequence[str], notes: Sequence[str]) 
         console.print(Text(f"  {note}", style="dim"))
 
 
-# `plan`, `status` and `down` in a terminal.
-
-
 def _by_gate(
     stages: Sequence[Stage], rows: Sequence[Mapping[str, Any]]
 ) -> list[tuple[str, list[tuple[str, list[Mapping[str, Any]]]]]]:
-    """Return the result rows of `plan` or `status`, grouped by gate and stage.
-
-    Each gate's heading comes with its stages in the order of `stages`, each with its instances'
-    rows. Rows of a stage the graph does not know come last, under no heading.
-    """
+    """Return the result rows of `plan` or `status`, grouped by gate and stage."""
     order = {stage.name: (gate(stage), index) for index, stage in enumerate(stages)}
     by_stage: dict[str, list[Mapping[str, Any]]] = {}
     for row in rows:
@@ -1020,11 +867,7 @@ def _count(found: Sequence[Mapping[str, Any]], counted: Sequence[Any]) -> str:
 def print_plan(
     console: Console, stages: Sequence[Stage], rows: Sequence[Mapping[str, Any]]
 ) -> None:
-    """Print what `plan` decided, a line for each stage under its gate.
-
-    Each line says whether the stage runs, for how many of its instances, and why. `rows` are the
-    result's `stages`, each with the reuse it compared, if any, as `line`.
-    """
+    """Print what `plan` decided, a line for each stage under its gate."""
     grid = _grid()
     for heading, found in _by_gate(stages, rows):
         runs = any(row["runs"] for _, group in found for row in group)
@@ -1056,17 +899,12 @@ def print_plan(
 def print_status(
     console: Console, stages: Sequence[Stage], rows: Sequence[Mapping[str, Any]]
 ) -> None:
-    """Print a run's record, a line for each stage under its gate.
-
-    Only each stage instance that did not pass is shown in full, with its failure and its evidence.
-    `rows` are the result's `stages`.
-    """
+    """Print a run's record, a line for each stage under its gate."""
     grid = _grid()
     trouble: list[Mapping[str, Any]] = []
     for heading, found in _by_gate(stages, rows):
         failed = any(row["status"] != PASSED for _, group in found for row in group)
         if heading and not failed:
-            # A gate whose stages all passed takes one line, as it does when a run ends.
             count = sum(len(group) for _, group in found)
             said = "passed: " + counted(len(found), "stage")
             if count > len(found):
@@ -1112,10 +950,7 @@ def print_status(
 
 
 def print_live(console: Console, live: Sequence[Mapping[str, Any]], fine: Sequence[str]) -> None:
-    """Print how many of a run's live checks hold, and each one whose state is not in `fine`.
-
-    Each failing check comes with what it found.
-    """
+    """Print how many of a run's live checks hold, and each one whose state is not in `fine`."""
     if not live:
         return
     held = [check for check in live if check["state"] in fine]
@@ -1129,12 +964,7 @@ def print_live(console: Console, live: Sequence[Mapping[str, Any]], fine: Sequen
 
 
 class Checking:
-    """The live checks of `status` in a terminal, as they are made.
-
-    It shows a lane for each kind of fact the run recorded, one block for each engine, host or
-    router it is checked on, and the host command under way. `Runner.inspect` reports into it from
-    its threads.
-    """
+    """The live checks of `status` in a terminal, as they are made."""
 
     def __init__(self, console: Console) -> None:
         self.console = console
@@ -1226,11 +1056,7 @@ class Checking:
             hosts.watch(None)
 
     def finish(self, live: Sequence[Mapping[str, Any]], fine: Sequence[str]) -> None:
-        """Print each kind of check with what it found.
-
-        A block shows each one that holds, a red one each that does not, then the count and every
-        check that needs a look.
-        """
+        """Print each kind of check with what it found."""
         with self._lock:
             for check in live:
                 fact, instance = split(check["key"])
@@ -1244,11 +1070,7 @@ class Checking:
 
 
 def stopped_lines(processes: Sequence[Mapping[str, Any]]) -> list[str]:
-    """Return the lines for what `down` stopped, one for each host.
-
-    A line lists the host's processes by kind, with how many of each, then those that were not
-    running and the containers it removed besides.
-    """
+    """Return the lines for what `down` stopped, one for each host."""
     hosts: dict[str, list[Mapping[str, Any]]] = {}
     for process in processes:
         hosts.setdefault(str(process["host"]), []).append(process)
@@ -1290,11 +1112,7 @@ def _kinds(kinds: Mapping[str, int]) -> str:
 
 
 class Stopping(Reporter):
-    """`down` in a terminal: a status line that names each process as it stops.
-
-    `down` stops several processes at once, so `stopped` takes a lock: the line counts each one
-    and names the last.
-    """
+    """`down` in a terminal: a status line that names each process as it stops."""
 
     def __init__(self, console: Console) -> None:
         super().__init__(lambda line: None)

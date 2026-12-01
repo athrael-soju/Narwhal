@@ -36,11 +36,7 @@ BOOT = "boot-1"
 
 
 class FakeDocker:
-    """A Docker daemon's containers, reached through the `Runner` interface.
-
-    `start` in an argument list creates the container `argv[1]` from the environment file
-    `argv[2]`, as `remote.supervised_argv`'s command does. Other commands run on this host.
-    """
+    """`start` creates container `argv[1]` from env file `argv[2]`; other commands run here."""
 
     def __init__(self) -> None:
         self.containers: dict[str, dict] = {}
@@ -264,7 +260,6 @@ class ContainerTests(unittest.TestCase):
         again = self.containers.confirm(current, lambda _: None)
         self.assertEqual((again.container_id, again.restarts), (started.container_id, 0))
         self.assertEqual(self.containers.check(again).state, "running")
-        # The stop of `down` takes it for the recorded container.
         self.assertTrue(self.containers.stop(current))
 
     def test_stop_stops_and_removes_the_recorded_container_by_its_id(self):

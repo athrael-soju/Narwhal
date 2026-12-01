@@ -4,7 +4,7 @@ description: Deploy vLLM, SGLang or TensorRT-LLM engines on SSH hosts with narwh
 
 # Deploying a fleet
 
-`narwhal deploy run` takes engine hosts that hold a staged checkpoint and engine image to a serving fleet. It checks, starts and attests the engines. It qualifies the fabric, profiles and calibrates the engines, and passes preflight. It ends with one router, or a router pair behind HAProxy, and the monitoring stack running. It runs from a management workstation, needs no shell on a host and asks no questions. [Getting started](deploy/Getting-Started.md) takes a first fleet through it on one host or several.
+`narwhal deploy run` takes engine hosts that hold a staged checkpoint and engine image to a serving fleet. It checks, starts and attests the engines, qualifies the fabric, profiles and calibrates the engines, and passes preflight. It ends with one router, or a router pair behind HAProxy, and the monitoring stack running. It runs from a management workstation and needs no shell on a host. [Getting started](deploy/Getting-Started.md) takes a first fleet through it on one host or several.
 
 From the directory that holds `narwhal-fleet.yaml`, which [`narwhal deploy init`](deploy/getting-started/SSH.md#writing-the-fleet-with-init) writes:
 
@@ -15,7 +15,7 @@ narwhal deploy status
 narwhal deploy down
 ```
 
-`plan` checks every input before it touches a host. Then it logs in to each host and checks these points:
+`plan` checks every input, then logs in to each host and checks these points:
 
 - The SSH user reaches a rootful Docker daemon.
 - Each port the fleet listens on is free.
@@ -24,7 +24,7 @@ narwhal deploy down
 
 On an engine host that holds the release's host image, `plan` also inspects the GPUs from that image, as `discover` will. It prints each stage with whether `run` would run it and why.
 
-`run` runs every stage of the [stage table](#rerunning-after-a-change) in order and records each attempt in the run directory. It stops at the first stage that fails and prints the cause, the recovery section and the evidence directory. Fix the cause and run `run` again. It resumes at that stage and skips every stage whose inputs, outputs and live processes still verify. `status` reports each stage and checks every process the run started. `down` stops only those processes. Each keeps the run in `.narwhal/runs/<fleet name>`. `--fleet` and `--run` name another fleet file or run directory. [`narwhal deploy`](cli/Deploy.md) lists every option and exit code.
+`run` runs every stage of the [stage table](#rerunning-after-a-change) in order and records each attempt in the run directory. It stops at the first stage that fails and prints the cause, the recovery section and the evidence directory. Fix the cause and run `run` again. It resumes at that stage and skips every stage whose inputs, outputs and live processes still verify. `status` reports each stage and checks every process the run started. `down` stops only those processes. Each keeps the run in `.narwhal/runs/<fleet name>`; `--fleet` and `--run` name another fleet file or run directory. [`narwhal deploy`](cli/Deploy.md) lists every option and exit code.
 
 With `--trial`, `run` continues past the monitoring stack with the [capacity trial](deploy/07-Serve-and-Measure.md#running-the-initial-capacity-trial) of the workload and thresholds in the trial file:
 
@@ -32,11 +32,11 @@ With `--trial`, `run` continues past the monitoring stack with the [capacity tri
 narwhal deploy run --trial config/capacity-trial.json
 ```
 
-On Kubernetes, a `NarwhalFleet` resource holds the inputs and a fleet controller in the cluster runs the stages, as [Deploying on Kubernetes](deploy/Kubernetes.md) describes. `narwhal deploy --target kubernetes` does three things from the workstation. It applies that resource server-side, unless another field manager owns its spec. It follows the resource's status. It copies the evidence back through export Jobs that the controller makes on the workstation's request.
+On Kubernetes, a `NarwhalFleet` resource holds the inputs and a fleet controller in the cluster runs the stages, as [Deploying on Kubernetes](deploy/Kubernetes.md) describes. `narwhal deploy --target kubernetes` applies that resource server-side, unless another field manager owns its spec, follows its status, and copies the evidence back through export Jobs that the controller makes.
 
 ## Requirements
 
-Deploy one model per fleet. Its engines need a compatible KV layout, KV transfer between every eligible producer and consumer, and one active role controller. vLLM transfers KV through NIXL `kv_both`. SGLang transfers KV through the `mooncake` connector. TensorRT-LLM transfers KV through its C++ cache transceiver, over UCX or NIXL. `narwhal deploy` runs container engines.
+Deploy one model per fleet. Its engines need a compatible KV layout, KV transfer between every eligible producer and consumer, and one active role controller. vLLM transfers KV through NIXL `kv_both`, SGLang through the `mooncake` connector, and TensorRT-LLM through its C++ cache transceiver, over UCX or NIXL. `narwhal deploy` runs container engines.
 
 | Host | What `narwhal deploy` runs there | What the host needs |
 | --- | --- | --- |
@@ -48,11 +48,11 @@ One host can hold every role. Preparing a host needs root, which `narwhal deploy
 
 ### Deployment record
 
-The run directory is the deployment record. `run.json` records each stage instance's latest attempt. It holds the inputs as digests, the SHA-256 of every file the attempt wrote and the identity of every process it started. Earlier attempts' directories stay under `stages/`. Each attempt's directory holds its evidence and the log of every command it ran on a host. Archive the run directory with the fleet file, its secrets file and the known-hosts file. Replace private addresses, paths, and credentials with stable aliases before exporting evidence.
+The run directory is the deployment record. `run.json` records each stage instance's latest attempt: the inputs as digests, the SHA-256 of every file it wrote and the identity of every process it started. Earlier attempts stay under `stages/`. Archive the run directory with the fleet file, its secrets file and the known-hosts file. Replace private addresses, paths, and credentials with stable aliases before exporting evidence.
 
 ## Deployment sequence
 
-The stages fall into seven gates. Each gate page lists its stages with what they run, their inputs, their evidence and their recovery, and the command that runs each stage alone.
+The stages fall into seven gates. Each gate page lists its stages, inputs, evidence, recovery, and the command that runs each stage alone.
 
 <div class="grid cards" markdown>
 
@@ -102,27 +102,23 @@ The stages fall into seven gates. Each gate page lists its stages with what they
 
 After the capacity trial passes, run [advisory mode](configuration/02-Serving-and-Role-Control.md#advisory-rollout) on representative traffic before you allow production role movement.
 
-Turn it on with `spec.controller.advisory: true` in the fleet file and run `narwhal deploy run`, which reruns `fleet-limits`, `preflight`, `router-start` and `trial`. Set it back to `false` the same way to let the controller move roles.
+Turn it on with `spec.controller.advisory: true` and run `narwhal deploy run`, which reruns `fleet-limits`, `preflight`, `router-start` and `trial`. Set it back to `false` the same way to let the controller move roles.
 
 ### Running one stage alone
 
-`run --until <stage>` stops after that stage. `run` skips stages whose result holds. On a run that passed up to there, it runs only the stages that changed. Each gate page also gives the command that a stage runs. You can run it alone, usually in the [role shell](deploy/02-Install.md#opening-a-role-shell) of the stage's host. A command that you run alone writes where you point it and changes nothing in the run record.
+`run --until <stage>` stops after that stage. Each gate page also gives the command that a stage runs. You can run it alone, usually in the [role shell](deploy/02-Install.md#opening-a-role-shell) of the stage's host. It writes where you point it and changes nothing in the run record.
 
 ### Rerunning after a change
 
-Each stage in the first table runs one section of a gate page. The stage runner writes a [run record](telemetry/06-Deployment-Runs.md) of every stage. The record holds the stage's input digests and the SHA-256 of each file it wrote. On the next run it skips a stage whose last attempt passed, whose digests match and whose files did not change. Before that, it checks engine, sidecar and router processes and fabric routes live. A stage whose process is gone runs again.
+The stage runner writes a [run record](telemetry/06-Deployment-Runs.md) of every stage, with its input digests and the SHA-256 of each file it wrote. On the next run it skips a stage whose last attempt passed, whose digests match and whose files did not change, after it checks engine, sidecar and router processes and fabric routes live. A stage whose process is gone runs again.
 
-A change reruns the stages its row lists and no others. A change that touches several rows reruns all of them. For example, an engine restart that changes the engine's attested binding digest reruns the engine process row and the binding digest row. A changed output file reruns its stage and every stage after it.
+A change reruns the stages its row lists and no others. A change that touches several rows reruns all of them. A changed output file reruns its stage and every stage after it.
 
-When an engine's container stops or restarts, its launch directory is also spent. A launch directory starts one recorded engine. `engine-prepare` writes a fresh directory. Then `engine-check` and `engine-start` run from it, and the engine process row follows.
+A launch directory starts one recorded engine. When an engine's container stops or restarts, `engine-prepare` writes a fresh directory, then `engine-check` and `engine-start` run from it.
 
 An interrupted `engine-start` records no engine. The next run resumes at `engine-start` from the same directory, as [Preparing, checking, and starting each engine](deploy/03-Validate-Engines.md#preparing-checking-and-starting-each-engine) describes.
 
-A fresh directory of an unchanged launch record attests the same planned launch. The binding digest row adds its stages only when the live captures differ.
-
-A stage marked concurrent runs its instances at once, up to [`run --concurrency`](cli/Deploy.md#options), 8 by default. Each instance works on its own host or engine and measures nothing another instance could disturb.
-
-Every host command opens its own SSH connection. At most 8 of them [log in at once](cli/Deploy.md#host-keys-and-time-limits) whatever the concurrency, under OpenSSH's default `MaxStartups` of 10.
+A stage marked concurrent runs its instances at once, up to [`run --concurrency`](cli/Deploy.md#options), 8 by default.
 
 Some stages take turns:
 
@@ -132,7 +128,7 @@ Some stages take turns:
 - `fabric-budget` is a short read for each cache group.
 - `router-start` starts the primary router before the standby.
 
-When an instance of a concurrent stage fails, the instances that already run finish and keep their evidence, and no other instance starts. The next run reruns only the instances that did not pass.
+When an instance of a concurrent stage fails, running instances finish and keep their evidence, and no other instance starts. The next run reruns only the instances that did not pass.
 
 <!-- Generated from src/narwhal/deployment/deploy_graph.py by tools/maintenance/stage_graph_doc.py. Edit the graph, then run the tool. -->
 
@@ -206,7 +202,7 @@ When an instance of a concurrent stage fails, the instances that already run fin
 
 ### Reusing profiles and calibration
 
-A redeploy into a new run directory can copy `profile` and `calibrate` from an earlier run instead of measuring the engines again. Stop the old fleet, then name its run directory with `--reuse-from`:
+A redeploy into a new run directory can copy `profile` and `calibrate` from an earlier run. Stop the old fleet, then name its run directory with `--reuse-from`:
 
 ```bash
 narwhal deploy down
@@ -214,13 +210,13 @@ narwhal deploy plan --run .narwhal/runs/second-fleet --reuse-from .narwhal/runs/
 narwhal deploy run --run .narwhal/runs/second-fleet --reuse-from .narwhal/runs/first-fleet
 ```
 
-The runner copies only the stages marked `Yes` under `Reusable` in the stage table. Everything that proves the live fleet runs again in the new directory: discovery, the engine checks, fabric qualification, attestation, preflight and the routers. Before `profile` or `calibrate` runs, the runner compares the digests that would rerun it, as the rerun table lists, with the earlier run's record of the stage:
+The runner copies only the stages marked `Yes` under `Reusable` in the stage table. Everything else runs again in the new directory. Before `profile` or `calibrate` runs, the runner compares the digests that would rerun it, as the rerun table lists, with the earlier run's record of the stage:
 
 - The discovery inputs, which hold the model tree digest, the engine image, the launch policy and the transport.
 - The SSH destination and engine roles of every engine host, which fix the engines' layout.
 - The approved release.
 - The profiling inputs for `profile` and the calibration inputs for `calibrate`.
-- Each engine's attested binding digest and engine contract. They cover its launch settings, image and model. They leave out what each launch names afresh, such as the container name, the pod and the run directory. An unchanged fleet therefore attests the same binding in every run.
+- Each engine's attested binding digest and engine contract. They leave out what each launch names afresh, such as the container name, the pod and the run directory.
 - for `calibrate`, the link fingerprint of every directed edge, which covers the transport and routes.
 
 The runner also compares each engine host's fingerprint in the discovery records of the two runs. The fingerprint holds these fields:
@@ -234,29 +230,23 @@ The runner also compares each engine host's fingerprint in the discovery records
 - each RDMA HCA's firmware version
 - the fabric interface's name, link type, hardware address, MTU and addresses
 
-A driver or firmware upgrade therefore blocks reuse. The mismatch names the field, as in `host_fingerprint[engine-1] differs in gpu_driver`. A run whose discovery did not read these versions has none to compare, so it cannot be a source.
+A driver or firmware upgrade blocks reuse. The mismatch names the field, as in `host_fingerprint[engine-1] differs in gpu_driver`. A run whose discovery did not read these versions cannot be a source.
 
-When every digest matches, the runner reads the stage's files from the earlier run. It checks each file against the digest, size and mode in the record, and copies it into a new attempt directory. It links nothing and writes nothing in the earlier run directory. The earlier run directory must pass the same owner and mode check as `--run`.
+When every digest matches, the runner checks each file of the stage against the digest, size and mode in the earlier run's record and copies it into a new attempt directory. It writes nothing in the earlier run directory, which must pass the same owner and mode check as `--run`. A mismatch runs the stage normally. If a runner or controller stops during a copy, the next pass copies again into a new attempt directory.
 
-A mismatch, or a file that does not match its record, runs the stage normally. The runner copies a stage whole or runs it. If a runner or controller stops during a copy, the next pass copies again into a new attempt directory. No pass clears a copied attempt as partial output.
-
-The SLO targets and the first-token margin feed only `fleet-limits`, which every new run directory runs, so they never block reuse. `fleet-limits` writes the routers' fleet file with this run's paths.
+The SLO targets and the first-token margin feed only `fleet-limits`, which every new run directory runs, so they never block reuse.
 
 The run record keeps a copied stage as `passed`. Its `reused` field names the earlier run, its attempt, the time that run measured the evidence, and the digests compared.
 
 `plan` prints `reuses run <id>'s evidence` for a stage it would copy. For a stage with a mismatch, it prints `reuse of run <id> blocked:` with every mismatch. A stage that runs because reuse failed records that line among its reasons. `status` and the fleet's stage condition then name the mismatch.
 
-A new run directory has no attestations or routes yet. `plan` then compares only the inputs. It prints `reuses run <id>'s evidence if ... match` with the facts that `run` decides.
-
-`status` prints `reused from run <id>`. The dashboard's **Reused evidence** panel lists the copied stages.
+A new run directory has no attestations or routes yet, so `plan` compares only the inputs and prints `reuses run <id>'s evidence if ... match` with the facts that `run` decides. `status` prints `reused from run <id>`.
 
 On Kubernetes, `spec.reuseFrom` names an earlier fleet's UID from `status.previousRuns`, and `--reuse-from <uid>` with `--target kubernetes` sets it. On SSH hosts the earlier run is a directory, so `--reuse-from` names it. `narwhal deploy` refuses a fleet file that sets `spec.reuseFrom`. The controller compares and copies on its pass, as [Reusing an earlier fleet's evidence](deploy/Kubernetes.md#reusing-an-earlier-fleets-evidence) describes.
 
 ## Evidence and recovery
 
-Each attempt writes its evidence to `stages/<stage>/<instance>/attempt-<n>/` in the run directory. A stage that runs once per run writes to `stages/<stage>/attempt-<n>/`. The log of every command the attempt ran on each host is in `logs/<host-id>.log`.
-
-On a host, the attempt works in `runs/deploy/<run-id>/` of the same path under the deployment directory. The files it names come back to the workstation, including those of a failed attempt. `narwhal deploy status` prints each stage's evidence directory. Each gate page lists the files.
+Each attempt writes its evidence to `stages/<stage>/<instance>/attempt-<n>/` in the run directory, or `stages/<stage>/attempt-<n>/` for a stage that runs once per run. The log of every command the attempt ran on each host is in `logs/<host-id>.log`. On a host, the attempt works in `runs/deploy/<run-id>/` under the deployment directory, and the files it names come back to the workstation, including those of a failed attempt. `narwhal deploy status` prints each stage's evidence directory.
 
 A failed stage prints the link to its section, whose recovery applies:
 
@@ -272,15 +262,15 @@ A failed stage prints the link to its section, whose recovery applies:
 
 ## After a host reboot
 
-`narwhal deploy` does not bring a fleet back after a host reboots. The sidecar, router, witness and HAProxy containers run with Docker's `on-failure` policy, which does not restart a container when the Docker daemon starts. The engine containers have no restart policy. All of these containers stay stopped. The monitoring containers run with the `always` policy, so Docker starts them when it starts. The host's own mount configuration, such as `/etc/fstab`, must mount the lease directory again.
+`narwhal deploy` does not bring a fleet back after a host reboots. The sidecar, router, witness and HAProxy containers run with Docker's `on-failure` policy and the engine containers with none, so they stay stopped. The monitoring containers run with `always`, so Docker starts them. The host's own mount configuration, such as `/etc/fstab`, must mount the lease directory again.
 
 While an engine host is down, `NarwhalHostDown` fires, and while the standby router's host is down, `NarwhalStandbyRouterDown`, as [Monitor](operate/02-Monitor.md) lists. Prometheus runs on the primary router's host, so no rule fires while that host is down. Route `NarwhalWatchdog` to a dead man's switch outside the fleet.
 
-When the hosts are back, run `narwhal deploy run` again. It finds each recorded process gone. It prepares and starts the engines from fresh launch directories. It captures and verifies their attestations, starts the sidecars, finalizes the fleet, runs preflight and starts the routers. It profiles and calibrates again only when an engine's attested binding digest changed. `router-start` refuses a host whose lease directory comes back without the shared mount.
+When the hosts are back, run `narwhal deploy run` again. It finds each recorded process gone and restarts the fleet from fresh launch directories. It profiles and calibrates again only when an engine's attested binding digest changed. `router-start` refuses a host whose lease directory comes back without the shared mount.
 
 ## Deploying a new release
 
-`narwhal deploy` has no rolling upgrade. A new release is a new `spec.release`: its version and the SHA-256 of its manifest. The next `run` repeats `images` and every stage after it. It pulls the new images on every host, inspects, prepares, starts and attests every engine again, profiles, calibrates and restarts the routers. `engine-inspect` stops the running engines and sidecars first, so the fleet serves nothing until `router-start` passes. [Upgrade and rollback](operate/04-Upgrade-and-Validate.md) covers the router pair.
+`narwhal deploy` has no rolling upgrade. A new release is a new `spec.release`: its version and the SHA-256 of its manifest. The next `run` repeats `images` and every stage after it. `engine-inspect` stops the running engines and sidecars first, so the fleet serves nothing until `router-start` passes. [Upgrade and rollback](operate/04-Upgrade-and-Validate.md) covers the router pair.
 
 To move a fleet that 0.13.0 deployed by hand onto `narwhal deploy`, follow [Upgrading from 0.13.0](operate/04-Upgrade-and-Validate.md#upgrading-from-0130).
 
@@ -296,7 +286,7 @@ To move a fleet that 0.13.0 deployed by hand onto `narwhal deploy`, follow [Upgr
 | HAProxy | `docker logs narwhal-<run-id>-load-balancer` on the load balancer's host |
 | Prometheus and Grafana | `docker logs` of each container of the Compose project `narwhal-observability-<fleet name>` on the primary router's host |
 
-Docker keeps the output of each supervised container across its automatic restarts. The containers are `narwhal-<run-id>-router`, `narwhal-<run-id>-sidecar-<n>` and `narwhal-<run-id>-witness`. Read the output on the host with `docker logs <container>`. Read the restart count with `docker inspect --format '{{.RestartCount}}' <container>`. The run ID is the run record's `run_id`. The daemon's log driver decides where Docker keeps the output and how it rotates. Docker recommends the `local` driver, which rotates by default.
+Docker keeps the output of `narwhal-<run-id>-router`, `narwhal-<run-id>-sidecar-<n>` and `narwhal-<run-id>-witness` across their automatic restarts. Read the restart count with `docker inspect --format '{{.RestartCount}}' <container>`. The run ID is the run record's `run_id`.
 
 ## Runtime and tooling references
 

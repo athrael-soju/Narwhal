@@ -70,14 +70,11 @@ async def run(
     print(f"fleet: {len(cfg.engines)} engines, model {cfg.model}")
     print(f"slo:   ttft <= {cfg.slo.ttft_s}s, tpot <= {cfg.slo.tpot_s}s, {cfg.slo.origin}")
     rep = report or Report()
-    # Every connection of the run that carries the engine key passes its process check.
     key = EngineKey(cfg)
     client = EngineClient(**client_options(cfg), **key.engine_options())
     # The gates switch engines to place each pair. A running router keeps the roles it set.
     switcher = load_backend(cfg.backend).role_switcher(cfg.connector)
     roles: dict[str, tuple[Role, Mapping[str, Any] | None]] = {}
-    # Reach, calibration, contract, profile, generation, model, pace, tokenize, produce,
-    # consume and SLO, then the evidence check when evidence is written.
     activity.plan(11 + (evidence_out is not None))
     activity.use(spec.iid for spec in cfg.engines)
     try:

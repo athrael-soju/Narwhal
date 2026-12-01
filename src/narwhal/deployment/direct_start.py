@@ -23,9 +23,7 @@ class DirectEngine:
     served_name: str
     host: str
     port: int
-    # The template's runtime section.
     runtime: dict[str, Any]
-    # A directory every engine of the fleet reads and writes.
     shared_dir: Path
     accelerated: bool
     threads: int
@@ -40,7 +38,6 @@ class NominalFigures:
 
 
 class DirectStart(ABC):
-    # The variable from which the engine server reads its API key, or None when it takes none.
     key_variable: str | None = None
 
     @abstractmethod
@@ -53,10 +50,7 @@ class DirectStart(ABC):
     def environment(
         self, binary: Path, inherited: Mapping[str, str] | None = None
     ) -> dict[str, str]:
-        """Return the variables the engine process needs in addition to `inherited`.
-
-        `inherited` defaults to the caller's environment.
-        """
+        """Return the variables the engine process needs in addition to `inherited`."""
         return {}
 
     @abstractmethod
@@ -78,11 +72,7 @@ def measure(
     runtime: dict,
     headers: Mapping[str, str] | None = None,
 ) -> dict[str, NominalFigures]:
-    """Each engine's figures with every engine serving its full number of requests.
-
-    Engines that share a device are measured together, because an engine measured alone
-    reports a speed it loses as soon as its neighbours serve. Each request carries `headers`.
-    """
+    """Each engine's figures with every engine serving its full number of requests."""
     endpoint, body = start.probe(fleet["model"])
     each = start.probe_requests(runtime)
     if each < 1:
@@ -104,12 +94,10 @@ def measure(
     try:
         pending = [pool.submit(one, engine) for engine in engines]
         wait(pending, return_when=FIRST_EXCEPTION)
-        # A failed request raises here while the others may still be in flight.
         measured = [future.result() for future in pending if future.done()]
         if len(measured) != len(pending):
             raise ValueError("an engine measurement ended early")
     finally:
-        # Closing the client ends requests still in flight, so a hung engine holds nothing.
         pool.shutdown(wait=False, cancel_futures=True)
         client.close()
     figures = {}

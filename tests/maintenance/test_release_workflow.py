@@ -1,8 +1,3 @@
-"""The release workflow publishes only on a release and signs only in one job.
-
-It pins every action and signs as the identity the Kubernetes deployment page verifies.
-"""
-
 import copy
 import re
 import shlex
@@ -17,14 +12,10 @@ ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
 RELEASE = WORKFLOWS / "release.yml"
 KUBERNETES = ROOT / "docs" / "deploy" / "Kubernetes.md"
-# The getting-started pages, one per Kubernetes layout, each installing the released charts.
 LAYOUTS = [ROOT / "docs" / "deploy" / "getting-started" / "Kubernetes.md"]
-# The pages that tell an operator to verify the release manifest before a deploy pins it. On SSH
-# hosts `narwhal deploy` verifies it itself.
 MANIFEST_PAGES = [KUBERNETES]
 SSH_PAGE = ROOT / "docs" / "deploy" / "getting-started" / "SSH.md"
 RELEASE_GATE = "needs.inspect.outputs.release == 'true'"
-# A step that writes to a registry, a package index or a release, or that signs.
 PUBLISHING_RUN = re.compile(
     r"\bdocker push\b|\bhelm push\b|push-chart|\bcosign (?:sign|attest)\b|release\.py publish"
     r"|\bgh release upload\b"
@@ -65,7 +56,6 @@ def needs(job: dict) -> list[str]:
 
 
 def upstream(jobs: dict, name: str) -> set[str]:
-    """Return every job that job `name` waits for, directly or through its needs."""
     found: set[str] = set()
     for need in needs(jobs[name]):
         found |= {need} | upstream(jobs, need)
@@ -81,11 +71,9 @@ def publishes(job: dict) -> bool:
 
 
 def gated(jobs: dict, name: str) -> bool:
-    """Whether job `name` runs only after inspect found a release commit.
-
-    A job is skipped when a job it needs was skipped, unless its condition calls a status function.
-    The gate therefore holds in the job's own condition or through every path of its needs.
-    """
+    """Return whether job `name` runs only after inspect found a release commit."""
+    # A job is skipped when a job it needs was skipped, unless its condition calls a status
+    # function.
     job = jobs[name]
     condition = str(job.get("if", ""))
     if RELEASE_GATE in condition and "inspect" in needs(job):
@@ -109,7 +97,6 @@ def id_token_jobs(workflow: dict) -> set[str]:
 
 
 def documented_cosign_verify() -> list[str]:
-    """Return the `cosign verify` command of the Kubernetes page, as arguments."""
     text = KUBERNETES.read_text()
     commands = re.findall(r"(?m)^cosign verify (?:[^\n]*\\\n)*[^\n]*$", text)
     if len(commands) != 1:
@@ -118,7 +105,6 @@ def documented_cosign_verify() -> list[str]:
 
 
 def section(text: str, heading: str, level: int = 3) -> str:
-    """Return the body of the `heading` section at `level`, up to the next heading of any level."""
     found = re.search(rf"(?ms)^{'#' * level} {re.escape(heading)}\n(.*?)(?=^#{{1,3}} )", text)
     if found is None:
         raise AssertionError(f"no section {heading!r}")
@@ -154,14 +140,11 @@ class ReleaseTriggerTests(unittest.TestCase):
         self.assertEqual(set(needs(self.jobs["image"])), {"inspect", "build", "smoke"})
         self.assertEqual(set(needs(self.jobs["manifest"])), {"inspect", "image", "charts"})
         self.assertEqual(set(needs(self.jobs["sign"])), {"inspect", "image", "charts", "manifest"})
-        # The release gets the manifest only once its bundle is signed.
         self.assertEqual(
             set(needs(self.jobs["attach"])), {"inspect", "publish", "manifest", "sign"}
         )
 
     def test_pypi_and_the_github_release_wait_for_the_signed_images_and_manifest(self) -> None:
-        # PyPI and a published GitHub release never take a version twice. Every job that writes
-        # to either runs after the images, the chart and the manifest are built and signed.
         artifacts = {"image", "charts", "manifest", "sign"}
         for name in ("publish", "pypi", "attach", "release-pr"):
             self.assertLessEqual(artifacts, upstream(self.jobs, name), name)
@@ -226,7 +209,6 @@ class ReleaseTriggerTests(unittest.TestCase):
             ]
             self.assertTrue(installed, name)
             self.assertLess(python[0], installed[0], name)
-            # Nothing in the install step holds a credential.
             self.assertNotIn("env", before[installed[0]], name)
         self.assertEqual(writers, ["charts", "manifest"])
 
@@ -241,22 +223,18 @@ class ReleaseTriggerTests(unittest.TestCase):
             text = "\n".join(step.get("run", "") for step in self.jobs[job]["steps"])
             return " ".join(text.replace("\\\n", " ").split())
 
-        # Each image is built and pushed only when GHCR holds no image at the version, and an
-        # image it holds must come from the release commit.
         image = script("image")
         self.assertIn('published "$image:$VERSION" --revision "$SHA")', image)
         held, built = image.split(" else ", 1)
         self.assertNotIn("docker push", held)
         self.assertIn('docker push "$image:$VERSION"', built)
         self.assertEqual(image.count("docker push"), 1)
-        # A chart GHCR holds is pulled and checked against the images, never pushed again.
         charts = script("charts")
         self.assertIn('published "${CHARTS#oci://}/$chart:$VERSION")', charts)
         self.assertIn('verify --manifest "$RUNNER_TEMP/images.json" "$RUNNER_TEMP/kept"', charts)
         kept, pushed = charts.split("Kept ${CHARTS#oci://}", 1)
         self.assertNotIn("push-chart", kept)
         self.assertIn("push-chart", pushed.split(" else ", 1)[1])
-        # The release keeps the manifest it holds, and uploads only the missing assets.
         attached = script("attach")
         self.assertIn('cmp -s "attached/$file" "manifest/$file"', attached)
         self.assertIn(
@@ -285,7 +263,6 @@ class ReleaseTriggerTests(unittest.TestCase):
             'held=(--held "$RUNNER_TEMP/held/narwhal-release-manifest.json")',
         ):
             self.assertIn(argument, script)
-        # Only a release that does not exist yet reads as one that holds no manifest.
         self.assertIn('elif ! grep -q "release not found"', script)
         env = self.jobs["sign"]["env"]
         self.assertEqual(env["VERSION"], "${{ needs.inspect.outputs.version }}")
@@ -424,7 +401,6 @@ class KeylessIdentityTests(unittest.TestCase):
         ref = re.search(r"github\.ref == '([^']+)'", inspect)
         assert repository is not None and ref is not None
         self.repository, self.ref = repository[1], ref[1]
-        # The identity Fulcio certifies for a run of this workflow file.
         self.identity = (
             f"https://github.com/{self.repository}/{RELEASE.relative_to(ROOT).as_posix()}"
             f"@{self.ref}"
@@ -527,7 +503,6 @@ class KeylessIdentityTests(unittest.TestCase):
                 self.assertIn("#verifying-a-release", install)
                 self.assertNotIn("deploy/helm/", install)
                 self.assertNotIn("docker build", install)
-                # The released chart takes no values file and leaves the images to itself.
                 self.assertNotIn("--values", install)
                 self.assertNotIn("images.narwhal", install)
 

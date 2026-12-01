@@ -1,12 +1,10 @@
 PYTHON ?= python3
 
-# Package targets use the project virtual environment.
 VENV_PYTHON ?= .venv/bin/python
 
 # A VENV_PYTHON override disables automatic `.venv` creation.
 BOOTSTRAP := $(filter .venv/bin/python,$(VENV_PYTHON))
 
-# A venv that `uv venv` made has no pip, so uv installs into it.
 venv_install = if $(VENV_PYTHON) -m pip --version >/dev/null 2>&1; then \
 	  $(VENV_PYTHON) -m pip install $(1); \
 	else \
@@ -120,19 +118,9 @@ docs-serve: $(BOOTSTRAP)
 docs-build: $(BOOTSTRAP)
 	$(VENV_PYTHON) -m mkdocs build --strict --clean
 
-# Start the provisioned Prometheus and Grafana services.
 observe: $(BOOTSTRAP)
 	$(VENV_PYTHON) -m narwhal.observability.stack.start.cli
 
-# The Helm chart. The checks render it with the release's image stamps alone, as the released chart
-# installs with no values file. They also render it for the synthetic fleet of the chart tests, with
-# the bundled Prometheus and Grafana and with the cluster's. They validate the output against the
-# Kubernetes API schemas of CHART_KUBE_VERSION and the pinned Prometheus Operator CRDs that
-# tools/maintenance/operator_schemas.py writes. For the release behind a Gateway in each mode, they
-# also validate against the pinned Gateway API and Inference Extension CRDs that
-# tools/maintenance/gateway_crds.py writes. kubeconform has no schema for a
-# CustomResourceDefinition, so the chart's test compares the CRD in its crds/ directory with the one
-# fleet_resource defines.
 CHART := deploy/helm/narwhal
 CHART_TOOLS := local/bin
 CHART_SCHEMAS := local/schemas
@@ -166,14 +154,11 @@ chart-check: $(BOOTSTRAP) chart-tools
 chart-e2e-tools:
 	$(PYTHON) tools/maintenance/chart_tools.py --e2e $(CHART_TOOLS)
 
-# Needs Docker and about 3 GB of memory. Creates and deletes its own kind cluster.
+# Needs Docker and about 3 GB of memory.
 chart-e2e: $(BOOTSTRAP) chart-e2e-tools
 	$(VENV_PYTHON) tools/maintenance/chart_e2e.py --tools $(CHART_TOOLS)
 
-# Rehearses the release workflow's image, chart and manifest publishing against a registry:3
-# container on a loopback port, with a throwaway cosign key. Needs Docker with buildx. Writes
-# nothing to a public registry or transparency log, and removes the registry, the keys and the image
-# tags at the end.
+# Needs Docker with buildx.
 RELEASE_TOOLS ?= $(CHART_TOOLS)
 
 release-tools:

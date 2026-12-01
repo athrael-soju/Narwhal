@@ -29,7 +29,6 @@ from tools.maintenance import unit_weights
 ROOT = Path(__file__).resolve().parents[2]
 WEIGHTS_FILE = Path(unit_weights.__file__)
 MAX_JOBS = 4
-# A module that takes less than this in one process weighs DEFAULT_WEIGHT.
 WEIGH_FLOOR_S = 1.0
 
 # Lists each discovered module and its test count as JSON, in discovery order. A module that
@@ -65,7 +64,6 @@ DURATION = re.compile(r"^([0-9.]+)s\s+\S+ \(([\w.]+)\.\w+\.\w+\)")
 @dataclass
 class Shard:
     modules: list[str]
-    # The module the shard took first, its heaviest.
     heaviest: str = ""
     weight: float = 0.0
     expected: int = 0
@@ -117,10 +115,7 @@ def plan(
     weights: dict[str, float],
     default: float,
 ) -> list[Shard]:
-    """Split `modules` into at most `jobs` shards, heaviest module first.
-
-    Each module goes to the lightest shard, and each shard keeps its modules in discovery order.
-    """
+    """Split `modules` into at most `jobs` shards, heaviest module first."""
     order = {module: index for index, (module, _) in enumerate(modules)}
     counts = dict(modules)
     shards = [Shard([]) for _ in range(max(1, min(jobs, len(modules))))]
@@ -165,7 +160,6 @@ def failures(output: str) -> str:
     if start is None:
         return "\n".join(lines[-80:])
     end = next((i for i in range(len(lines) - 1, start, -1) if RAN.match(lines[i])), len(lines))
-    # The rule unittest prints above its summary.
     if end < len(lines) and lines[end - 1].startswith("-" * 70):
         end -= 1
     return "\n".join(lines[start:end]).rstrip()

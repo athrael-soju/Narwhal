@@ -13,7 +13,6 @@ NO_ROUTER = "narwhal_endpoint_picker_no_router_total"
 LEASE_CHANGES = "narwhal_endpoint_picker_lease_changes_total"
 HELD = "narwhal_endpoint_picker_held_total"
 SYNCED = "narwhal_endpoint_picker_synced"
-# The most a scrape request may send before its blank line.
 REQUEST_LIMIT = 8192
 
 

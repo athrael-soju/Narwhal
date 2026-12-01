@@ -1,13 +1,6 @@
 """The live identity of an engine container in a Kubernetes pod.
 
-The attestation sidecar runs as a second container in the engine pod. The pod shares one
-process namespace, so the sidecar sees the engine's process: its ID, its start ticks and its
-cgroup path, which carries the engine container's runtime ID. The Kubernetes API reports the
-same container ID for the engine container, with its image ID and start time. Together they
-bind the engine process to its container and image as `docker inspect` binds a container.
-
-The API is reached with the pod's service account token and CA, through the standard library
-only. The service account needs `get` on pods in its own namespace.
+The service account needs `get` on pods in its own namespace.
 """
 
 from __future__ import annotations
@@ -29,7 +22,6 @@ PROC = Path("/proc")
 SERVICE_ACCOUNT = Path("/var/run/secrets/kubernetes.io/serviceaccount")
 API_SERVER = "https://kubernetes.default.svc"
 API_TIMEOUT_S = 10.0
-# The engine container's name in the pod specification.
 ENGINE_CONTAINER = "engine"
 # The kernel's boot time and the kubelet's startedAt have one-second resolution, so two
 # readings of one moment can differ by this many seconds.
@@ -56,18 +48,14 @@ class PodIdentity:
     pod: str
     pod_uid: str
     node: str
-    # The pod address, which is its node's address under host networking.
     pod_ip: str
     container: str
-    # The runtime that reports the container, such as containerd, and its container ID.
     runtime: str
     container_id: str
-    # The image the pod status reports, and its immutable digest.
     image: str
     image_id: str
     started_at: str
     restart_count: int
-    # The engine process in the pod's process namespace: the container's first process.
     pid: int
     start_ticks: int
     process_start_time_seconds: float
@@ -98,7 +86,6 @@ def read_pod(namespace: str, name: str) -> dict:
             "whose container mounts its service account token and CA"
         ) from error
     url = f"{API_SERVER}/api/v1/namespaces/{quote(namespace, safe='')}/pods/{quote(name, safe='')}"
-    # The URL is the API server's fixed https address.
     request = urllib.request.Request(  # noqa: S310
         url, headers={"Authorization": f"Bearer {token}", "Accept": "application/json"}
     )
@@ -178,13 +165,7 @@ def cgroup_container(pid: int) -> str | None:
 
 
 def container_process(container_id: str) -> tuple[int, int]:
-    """Return the process ID and start ticks of a container's first process.
-
-    In a pod that shares its process namespace, the container runtime starts each container's
-    first process from outside the namespace, so it has parent ID 0. So does each process that
-    `kubectl exec` starts in the container, but those start later. A container with no process
-    here has ended, although the API can still report it running for a moment.
-    """
+    """Return the process ID and start ticks of a container's first process."""
     first = []
     seen = False
     for entry in PROC.iterdir():
@@ -196,7 +177,6 @@ def container_process(container_id: str) -> tuple[int, int]:
                 continue
             state, parent, ticks = process_stat(pid)
         except (OSError, IndexError, ValueError):
-            # The process ended while the scan read it.
             continue
         seen = True
         if parent == 0 and state not in ("Z", "X"):
@@ -227,13 +207,7 @@ def read_identity(
     image: str,
     container: str = ENGINE_CONTAINER,
 ) -> PodIdentity:
-    """Return the live identity of `container` in this pod, checked through the API and /proc.
-
-    The pod must be the one with UID `pod_uid`, share its process namespace and run the
-    container. The pod specification must name `image`, a `<repository>@sha256:<hex>` reference,
-    for the container, and the container must run that digest. The container's first process
-    must be visible here and must not have started after the container.
-    """
+    """Return the live identity of `container` in this pod, checked through the API and /proc."""
     pod = read_pod(namespace, pod_name)
     metadata, spec = pod.get("metadata", {}), pod.get("spec", {})
     if metadata.get("uid") != pod_uid:
@@ -289,11 +263,7 @@ def read_identity(
 
 
 def live_process(container_id: str, pid: int, ticks: int) -> float:
-    """Return the start of process `pid` while it runs as the first process of the container.
-
-    The container is `container_id` and the process has the start ticks `ticks`. Raise an error
-    once the process has ended or been replaced.
-    """
+    """Return the start of process `pid` while it runs as the first process of the container."""
     try:
         state, parent, observed = process_stat(pid)
         bound = cgroup_container(pid) == container_id
@@ -305,9 +275,6 @@ def live_process(container_id: str, pid: int, ticks: int) -> float:
 
 
 def pod_clock(container_id: str) -> Callable[[], float]:
-    """Return the clock of a container's first process, found in this process namespace now.
-
-    The clock raises once that process ends, so a restarted container never stands in for it.
-    """
+    """Return the clock of a container's first process, found in this process namespace now."""
     pid, ticks = container_process(container_id)
     return lambda: live_process(container_id, pid, ticks)

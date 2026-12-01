@@ -57,12 +57,7 @@ PAGES = {
 
 
 def capabilities() -> dict[str, str]:
-    """Where each capability-limited stage runs: the backends whose launcher has it.
-
-    A capability is named as the `launch_engine.backend` function that finds it on a launcher.
-    This build may have no such function, or no backend may have the capability. The page then
-    gives the capability's meaning from the graph instead of backend names.
-    """
+    """Where each capability-limited stage runs: the backends whose launcher has it."""
     labels = {}
     for capability, meaning in CAPABILITIES.items():
         finder = getattr(launch_backend, capability, None)

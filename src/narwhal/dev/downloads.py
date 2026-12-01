@@ -1,9 +1,4 @@
-"""Download the files that a dev template pins, each checked against its SHA-256.
-
-These are the build of an engine that starts directly, the model file or checkpoint, and the
-tokenizer files. `narwhal deploy run --target local` reaches here through `target.prepare`
-until a fetch stage downloads them.
-"""
+"""Download the files that a dev template pins, each checked against its SHA-256."""
 
 from __future__ import annotations
 
@@ -134,15 +129,12 @@ def _engine(engine: dict, name: str, assets: Path, get: Fetch) -> tuple[Path, li
     marker = target / ".extracted"
     expected = json.dumps([archive["sha256"] for archive in archives])
     if not marker.is_file() or marker.read_text() != expected:
-        # A tree from an interrupted run or from other archives never mixes with this one.
         staging = assets / f"engine-{name}.partial"
         for stale in (target, staging):
             shutil.rmtree(stale, ignore_errors=True)
         for archive in archives:
             try:
                 with tarfile.open(assets / archive["name"]) as bundle:
-                    # The data filter refuses members that leave the target or carry device
-                    # nodes.
                     bundle.extractall(staging, filter="data")
             except tarfile.TarError as exc:
                 raise ValueError(f"{archive['name']} cannot be unpacked: {exc}") from exc
@@ -154,7 +146,6 @@ def _engine(engine: dict, name: str, assets: Path, get: Fetch) -> tuple[Path, li
             f"the {name} engine build holds {len(binaries)} files named {engine['binary']}"
         )
     binary = binaries[0]
-    # A runtime archive unpacks its shared libraries beside the build's directory.
     for library in sorted(target.rglob("*.so*")):
         beside = binary.parent / library.name
         if (
@@ -175,11 +166,7 @@ def hub_snapshot(repository: str, revision: str) -> Path:
 def pinned_tree(
     repository: str, revision: str, files: dict[str, str], assets: Path, get: Fetch
 ) -> tuple[Path, list[str]]:
-    """Return a directory that holds `files`, each matching its SHA-256, and what was downloaded.
-
-    The directory is the Hugging Face cache's snapshot when it holds them all. Otherwise it is a
-    directory under `assets` that the files are downloaded to.
-    """
+    """Return a directory that holds `files`, each matching its SHA-256, and what was downloaded."""
     cached = hub_snapshot(repository, revision)
     if all(
         (cached / name).is_file() and _sha256(cached / name) == sha for name, sha in files.items()

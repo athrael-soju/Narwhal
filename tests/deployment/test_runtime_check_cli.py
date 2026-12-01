@@ -1,5 +1,3 @@
-"""Keep repeated CLI runtime inspections bound to their prepared serving inputs."""
-
 import contextlib
 import io
 import json

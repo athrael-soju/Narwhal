@@ -1,18 +1,4 @@
-"""Qualify every directed edge between engine hosts against the budgets of its source roles.
-
-These functions run the fabric stages of the deployment graph:
-
-- `transfer-measure` measures the KV handoffs of each engine whose backend sizes budgets from
-  measured handoffs. It runs before the cache groups are derived.
-- `fabric-budget` sizes each cache group's budget.
-- `fabric-edge` checks the tools, routes and RDMA GID tables of one directed host edge, then
-  samples the edge with `iperf3` or `ib_write_bw`, or reuses a retained sample when the link
-  record is unchanged. It records the sample against the budget of every source role behind
-  the link.
-
-Engine roles that share a host, an address, an interface and, on RDMA, an HCA port share one
-fabric endpoint, so a directed host pair whose hosts each have one endpoint has one sample.
-"""
+"""Qualify every directed edge between engine hosts against the budgets of its source roles."""
 
 from __future__ import annotations
 
@@ -52,11 +38,8 @@ from .role_env import read_environment
 TRANSFER_MEASURE = "transfer-measure"
 FABRIC_BUDGET = "fabric-budget"
 FABRIC_EDGE = "fabric-edge"
-# The engine hosts' kernel view of their RDMA devices. Tests point it elsewhere.
 INFINIBAND = "/sys/class/infiniband"
-# The measurement tool of each transport and the package that provides it.
 TOOLS = {"ucx_tcp": ("iperf3", "iperf3"), "ucx_rdma": ("ib_write_bw", "perftest")}
-# The other commands a host needs, and their packages.
 HOST_TOOLS = (("ip", "iproute2"), ("ss", "iproute2"), ("setsid", "util-linux"))
 TCP_OMIT_S = 3
 TCP_DURATION_S = 10
@@ -67,13 +50,11 @@ SERVER_WINDOW_S = 60
 # Tenths of a second the server start waits for its listener, and the server stop for its exit.
 LISTEN_TENTHS = 100
 EXIT_TENTHS = 50
-# The values of `RDMA_ROCE_MODE`, and the GID type and link layer each requires.
 ROCE_MODES = {
     "v2": ("RoCE v2", "Ethernet"),
     "v1": ("IB/RoCE v1", "Ethernet"),
     "infiniband": ("IB/RoCE v1", "InfiniBand"),
 }
-# The `Link type` a perftest report gives for each link layer.
 REPORT_LINK = {"Ethernet": "Ethernet", "InfiniBand": "IB"}
 # The route fields that identify a route. Cache fields such as `expires` change by themselves.
 ROUTE_FIELDS = ("dst", "from", "gateway", "via", "dev", "prefsrc", "table")
@@ -90,7 +71,6 @@ TRANSFER_FILES = ("before.prom", "after.prom", "transfer.json")
 # The launch inputs that decide an engine's KV cache. A measured engine's decode peer has the
 # same values, so the peer accepts its handoffs and resizes for decode as it would.
 CACHE_INPUTS = ("accelerator", "tensor_parallel_size", "gpu_visibility_env", "runtime")
-# Recovery sections of the fabric gate page.
 _PAGE = "deploy/04-Qualify-Fabric.md"
 BELOW_BUDGET = _PAGE + "#troubleshooting-an-edge-below-its-budget"
 
@@ -188,10 +168,7 @@ class Fabric:
     workload: Workload
     test_port: int
     remote_dir: str
-    # Each representative's captured `cache-layout.json`, on a backend that captures it.
     layouts: Mapping[str, bytes]
-    # Each representative's `transfer.json` with the metric snapshots beside it, on a backend
-    # that measures its handoffs.
     transfers: Mapping[str, Mapping[str, bytes]]
 
     def group(self, role: str) -> Group:
@@ -346,10 +323,7 @@ def read_engines(hosts: Sequence[Host], run: Path) -> dict[str, Engine]:
 
 
 def transfer_files(role: str, data: bytes, path: Path, prompt_tokens: int) -> dict[str, bytes]:
-    """Check a `transfer.json` and read the metric snapshots beside it at `path`.
-
-    `prompt_tokens` is the workload's prompt length, which the measurement must have used.
-    """
+    """Check a `transfer.json` and read the metric snapshots beside it at `path`."""
     try:
         files = {name: (path.parent / name).read_bytes() for name in TRANSFER_FILES[:2]}
     except OSError as error:
@@ -370,8 +344,7 @@ def read_groups(path: Path, engines: Mapping[str, Engine]) -> tuple[tuple[Group,
     """Read the cache groups of `narwhal deploy cache-groups`, checked against the package.
 
     Returns the groups, each led by its representative, and each representative's geometry
-    source. The source is the cache layout or the transfer record that the groups came from,
-    with the file's path. Every role's packaged launch record must be the one the groups read.
+    source.
     """
     try:
         document = json.loads(path.read_text())
@@ -417,11 +390,7 @@ def load(
     env: Mapping[str, str],
     groups_path: Path,
 ) -> Fabric:
-    """Read the engines of an installed package, and the cache groups derived from it.
-
-    `groups_path` is the `cache-groups.json` that `narwhal deploy cache-groups` wrote. Its
-    representatives' cache layouts and transfer records size the budgets.
-    """
+    """Read the engines of an installed package, and the cache groups derived from it."""
     workload, port = inputs(env)
     engines = read_engines(hosts, run)
     for role, engine in engines.items():
@@ -460,12 +429,7 @@ def load(
 
 
 def decode_peers(engines: Mapping[str, Engine]) -> dict[str, str]:
-    """Choose the decode peer of each engine that measures its handoffs.
-
-    The peer is the next engine role, in role order and wrapping around, among the measuring
-    engines with the same image, model configuration and cache launch inputs. An engine with no
-    such peer cannot be measured. Its cache group could hold no other engine.
-    """
+    """Choose the decode peer of each engine that measures its handoffs."""
     measuring = sorted(
         (engine for engine in engines.values() if engine.measures_transfer),
         key=lambda engine: _node(engine.role),
@@ -521,8 +485,7 @@ def measure_transfer(
 ) -> str:
     """Run `transfer-measure` for one engine, with `peer` switched to decode.
 
-    Writes `before.prom`, `after.prom` and `transfer.json` to `directory`. Returns the
-    SHA-256 of `transfer.json`, which is the stage's `handoff_geometry` product.
+    Returns the SHA-256 of `transfer.json`, which is the stage's `handoff_geometry` product.
     """
     role = engine.role
     prefill = engine.env.get(f"NARWHAL_NODE_{_node(role)}_URL", "")
@@ -636,12 +599,7 @@ def measure(
 
 
 def group_budget(fabric: Fabric, ssh: SSH, group: Group, directory: Path) -> dict:
-    """Run `fabric-budget` for one cache group and return its budget.
-
-    Copies the representative's model configuration and launch record from its host into
-    `directory`. Also copies the `cache-layout.json` or `transfer-measure` files that the
-    groups came from. Then writes `budget.json` there.
-    """
+    """Run `fabric-budget` for one cache group and return its budget."""
     engine = fabric.engines[group.name]
     names = ["model-config.json", "engine-launch.json"]
     script = (
@@ -694,7 +652,6 @@ def _probe_script(fabric: Fabric, local: Endpoint, peer: Endpoint) -> str:
         f"need {name} {package_name}" for name, package_name in (*HOST_TOOLS, (tool, package))
     )
     interface, address, target = map(shlex.quote, (local.interface, local.address, peer.address))
-    # Every value from the fleet or a host reaches the shell quoted, in the messages too.
     no_interface = shlex.quote(f"the host has no interface {local.interface}")
     no_route = shlex.quote(f"no route from {local.address} to {peer.address}: ")
     script = f"""need() {{
@@ -869,8 +826,7 @@ class Observation:
 def observe(fabric: Fabric, ssh: SSH, edge: Edge) -> tuple[Observation, ...]:
     """Check the tools, routes and GID tables behind each sample of `edge`, without sampling.
 
-    Returns each sample's current link record. The `link` product of `fabric-edge` is the
-    fingerprint of each record, so this function is also the stage's live check.
+    Returns each sample's current link record.
     """
     observations = []
     for sample in edge.samples:
@@ -1025,7 +981,6 @@ rm -rf {scratch}
 """
     )
     try:
-        # A start that fails or runs out of time may already have left a server running.
         ssh.run(destination, FABRIC_EDGE, f"{where} {server[0]} server on {destination.id}", start)
         report = ssh.run(
             sample.source.host,
@@ -1103,14 +1058,7 @@ def _sample_name(sample: Sample) -> str:
 
 
 def _retained(folder: Path | None, name: str, fingerprint: str) -> tuple[Path, Path] | None:
-    """Return a retained sample and one of its evidence files that hold for `fingerprint`.
-
-    Only the newest verdict of the retained attempt counts. That verdict is on the sample the
-    attempt measured, or else on the sample it reused, and every verdict on it must have
-    passed. The operator can fix a sample below a budget by changing MTU, flow control or
-    cabling, and the link record does not hold those. So the function measures such a sample
-    again.
-    """
+    """Return a retained sample and one of its evidence files that hold for `fingerprint`."""
     if folder is None:
         return None
     for root in (folder, folder / "retained"):
@@ -1151,11 +1099,7 @@ def qualify_edge(
 ) -> list[dict[str, Any]]:
     """Run `fabric-edge` for one directed host edge and return each sample's results.
 
-    `budgets` maps each engine role to its cache group's `budget.json`. `retained` is an earlier
-    attempt directory of this edge. If a sample's link record matches a retained sample's evidence,
-    the function compares that evidence with the current budgets and does not measure the sample
-    again. It appends each sample's result to `results` as the sample completes. It raises
-    `BelowBudget` after it writes the evidence of a sample below a role's budget.
+    It raises `BelowBudget` after it writes the evidence of a sample below a role's budget.
     """
     directory.mkdir(mode=0o700, parents=True)
     results = [] if results is None else results
@@ -1188,15 +1132,11 @@ def qualify_edge(
                     folder / f"{role}.comparison.json",
                 )
             if not all(record["passed"] for record in records.values()):
-                # The retained rate is below a current budget. Measure the link again and
-                # keep only the new sample's verdicts in this attempt.
                 shutil.rmtree(kept)
                 for role in records:
                     (folder / f"{role}.comparison.json").unlink()
                 found, records = None, {}
         if found is None:
-            # A runner that starts a sample's server and client itself samples the edge. The
-            # Kubernetes target does this with Jobs. An SSH host runs both from one session each.
             sampler = getattr(ssh, "sample", None)
             data = (
                 sampler(fabric, where, sample) if sampler else _sample(fabric, ssh, where, sample)

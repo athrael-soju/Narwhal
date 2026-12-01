@@ -1,5 +1,3 @@
-"""Shipped images, the Narwhal image and the distributions hold only pinned, tracked inputs."""
-
 import json
 import os
 import re
@@ -130,7 +128,6 @@ class NarwhalImageTests(unittest.TestCase):
         self.assertEqual({base for base, _ in stages}, {stages[0][0]})
         self.assertRegex(stages[0][0], r"^python:3\.15-slim-trixie@sha256:[0-9a-f]{64}$")
         self.assertEqual(len(re.findall(r"(?m)^FROM ", self.text)), 4)
-        # The narwhal image stays the default target.
         self.assertTrue(self.text.rstrip().endswith('CMD ["narwhal-serve", "--help"]'))
 
     def test_every_pip_install_uses_the_constraints(self) -> None:
@@ -180,7 +177,6 @@ class ConstraintTests(unittest.TestCase):
                 if not child.marker or child.marker.evaluate({"extra": ""}):
                     pending.append(child)
         self.assertIn("pydantic-core", seen)
-        # The image installs the gateway extra, whose packages the constraints pin as well.
         for item in project["project"]["optional-dependencies"]["gateway"]:
             parsed = Requirement(item)
             self.assertIn(pins.get(canonicalize_name(parsed.name)), parsed.specifier, item)
@@ -238,7 +234,6 @@ class BuildContextTests(unittest.TestCase):
 
 
 def copy_tracked(destination: Path) -> None:
-    """Copy the working tree's tracked files, keeping symlinks, to `destination`."""
     for name in tracked():
         source = ROOT / name
         target = destination / name
@@ -250,7 +245,6 @@ def copy_tracked(destination: Path) -> None:
 
 
 class DistributionTests(unittest.TestCase):
-    # Untracked files an operator could leave in a checkout, in each directory a build reads.
     PLANTED = (
         "deploy/helm/narwhal/values.prod.yaml",
         "deploy/helm/narwhal/templates/values.local.yaml",
@@ -302,14 +296,12 @@ class DistributionTests(unittest.TestCase):
         files = set(tracked())
         generated = {name for name in self.sdist if ".egg-info/" in name}
         self.assertEqual(self.sdist - files - generated, {"PKG-INFO", "setup.cfg"})
-        # The sdist's tests run from it, so it holds every file they read under tests/.
         shipped = {name for name in files if name.startswith(("deploy/", "tests/"))}
         self.assertEqual(shipped - self.sdist, set())
 
 
 class PublicationTests(unittest.TestCase):
     def check(self, files: dict[str, bool]) -> subprocess.CompletedProcess[str]:
-        """Run the publication check on a repository that stages `files`, forced when True."""
         with tempfile.TemporaryDirectory() as directory:
             repository = Path(directory)
             env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}

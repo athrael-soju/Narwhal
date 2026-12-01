@@ -404,7 +404,6 @@ class ConfigTests(unittest.TestCase):
         ):
             with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, message):
                 replace(policy, **changes).validate()
-        # Retries and the queue need no configured handoff age. The attested lease bounds it.
         replace(policy, max_attempts=3, queue_capacity=1, queue_timeout_s=1).validate()
         with self.assertRaisesRegex(ValueError, "unknown serving key 'handoff_timeout_s'"):
             self.load({**self.raw, "serving": {"handoff_timeout_s": 5}})

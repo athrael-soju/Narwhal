@@ -21,9 +21,7 @@ if TYPE_CHECKING:
 class LiveProbe:
     """What `narwhal-engine probe` reads from a live engine after its health, version and models.
 
-    `process_start` reads the process start from the engine's /metrics text. None means the
-    engine publishes no process start there. `completion` is False for an engine that serves
-    a completion only with a peer engine for the other leg.
+    `completion` is False for an engine that serves a completion only with a peer engine.
     """
 
     process_start: Callable[[str], float] | None
@@ -35,29 +33,20 @@ class EngineLauncher(ABC):
     runtime_script: ClassVar[Path]
     side_channel: ClassVar[str]
     api_key_env: ClassVar[str]
-    # Discovery pins the image distributions whose names fully match this pattern, and copies
-    # image variables with these prefixes except the launcher-managed ones.
+    # Discovery pins distributions that fully match this and copies variables with these prefixes.
     image_packages: ClassVar[str]
     environment_prefixes: ClassVar[tuple[str, ...]]
     managed_environment: ClassVar[frozenset[str]]
     launch_settings: ClassVar[LaunchSettings]
-    # Runtime check output: the pass summary and the cache line's name.
     check_summary: ClassVar[str]
     prefix_cache_name: ClassVar[str]
-    # Standalone module that reads the probe's output. It defines VERSION_LABEL and
-    # probe_result(plan, environment, output), and imports only the standard library, so a
-    # Kubernetes engine pod runs it as the offline check does.
+    # Standalone, standard-library-only: VERSION_LABEL and probe_result(plan, environment, output).
     probe_reader: ClassVar[ModuleType]
-    # Standalone module that defines inspections(plan, plan_sha256), the interpreter arguments
-    # of each attestation inspection that runs with the engine image's Python, by name. It
-    # imports only the standard library, so a Kubernetes engine container runs each one before
-    # its engine starts. None when the backend's captures run no such inspection.
+    # Standalone, standard-library-only: inspections(plan, plan_sha256). None if none run.
     pod_inspections: ClassVar[ModuleType | None] = None
-    # Flags whose values change per launch. The attested launch arguments omit their values.
     launch_varying_flags: ClassVar[frozenset[str]]
     live_probe: ClassVar[LiveProbe]
-    # Discovery settings that take one value for the fleet. The launcher refuses a
-    # NARWHAL_NODE_<n>_ override.
+    # One value for the fleet; the launcher refuses a NARWHAL_NODE_<n>_ override.
     fleet_settings: ClassVar[frozenset[str]] = frozenset()
 
     @abstractmethod
@@ -136,7 +125,6 @@ class CacheCapture(ABC):
 
     # Delivered as the launch hook's sitecustomize.py, pinned in the plan and enabled at start.
     cache_hook: ClassVar[Path]
-    # Whether capture-cache also reads a native launch's records from its launch directory.
     native_capture: ClassVar[bool] = False
 
     @abstractmethod
@@ -146,9 +134,7 @@ class CacheCapture(ABC):
 class TransferMeasurement(ABC):
     """Optional launcher capability: KV handoff payloads measured between two live engines.
 
-    Engine hosts run `transfer_tool` as a copy checked by its SHA-256, with the host's own
-    Python and only the standard library. It writes the transfer record that the fabric
-    budget's `calculate --transfer-record` sizes a budget from.
+    Engine hosts run `transfer_tool` with their own Python: standard library only.
     """
 
     transfer_tool: ClassVar[Path]
@@ -184,8 +170,7 @@ class LiveModelDimensions(ABC):
 class ModelFormats(ABC):
     """Optional capability: a launch may name a model file, not only a directory."""
 
-    # Discovery also pins the image distributions whose names fully match this pattern when
-    # the deployment names a model file. None pins no further distribution.
+    # Discovery also pins distributions that fully match this pattern when a model file is named.
     model_file_packages: ClassVar[str | None] = None
 
     @abstractmethod

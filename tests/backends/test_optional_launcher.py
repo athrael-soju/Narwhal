@@ -8,7 +8,6 @@ from narwhal.deployment.launch_engine.backend import launcher
 from tests.backends import contract, test_contract
 
 BARE = dataclasses.replace(load("vllm"), launcher=None)
-# The contract tests that read the launcher.
 LAUNCH_TESTS = {
     "VllmContractTests": {
         "test_launcher_offline_surface",

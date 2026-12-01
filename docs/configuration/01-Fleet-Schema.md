@@ -115,9 +115,7 @@ The group's `gpu_memory_utilization` values sum to at most its `device_allowance
 
 ## Engine shape and compatibility contract
 
-Every production fleet needs a complete `engine_contract`.
-
-An `engine_contract` needs `engine_version` and `connector`. It is complete when every other [contract field](#contract-fields) that the fleet's `engine.backend` attests holds a nonempty string, a positive integer or a boolean. `image_digest` is optional. On vLLM, `enforce_handshake_compat` defaults to `true`, the only value it accepts. On SGLang, leave `connector_version`, `cross_layers_blocks`, `hybrid_kv_cache_manager`, `kv_role`, `transfer_mode` and `enforce_handshake_compat` unset. Loading fails when one of them is `true`, a nonempty string or a positive integer.
+Every production fleet needs a complete `engine_contract`. It needs `engine_version` and `connector`. It is complete when every other [contract field](#contract-fields) that the fleet's `engine.backend` attests holds a nonempty string, a positive integer or a boolean. `image_digest` is optional. On vLLM, `enforce_handshake_compat` defaults to `true`, the only value it accepts. On SGLang, leave `connector_version`, `cross_layers_blocks`, `hybrid_kv_cache_manager`, `kv_role`, `transfer_mode` and `enforce_handshake_compat` unset. Loading fails when one of them is `true`, a nonempty string or a positive integer.
 
 With an incomplete `engine_contract`, a lifecycle drain fails with `lifecycle drain requires a complete engine_contract`, and readmission fails with `readmission requires a complete engine_contract`.
 
@@ -133,7 +131,7 @@ The optional `hardware` block needs all three fields when present.
 
 ### Contract fields
 
-The attestation generator derives each field from the deployed engine. Fields that name only vLLM sources stay unset on SGLang. On TensorRT-LLM, `attention_backend`, `connector_version`, `cross_layers_blocks`, `hybrid_kv_cache_manager`, `kv_role`, `transfer_mode` and `enforce_handshake_compat` stay unset, and the other fields come from the sources below.
+Fields that name only vLLM sources stay unset on SGLang. On TensorRT-LLM, `attention_backend`, `connector_version`, `cross_layers_blocks`, `hybrid_kv_cache_manager`, `kv_role`, `transfer_mode` and `enforce_handshake_compat` stay unset, and the other fields come from the sources below.
 
 | Field                      | Default           | Requirement                                                                                                                                    |
 | -------------------------- | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -158,12 +156,7 @@ The attestation generator derives each field from the deployed engine. Fields th
 
 On SGLang and TensorRT-LLM, `head_size` falls back to `hidden_size` divided by `num_attention_heads`, and `kv_heads` falls back to `num_attention_heads`. Both read the model's `text_config` when it has one.
 
-[Capturing the attestation](../deploy/05-Attest.md#capturing-the-attestation) reads every contract value from the deployed engine. On vLLM, the sources are:
-
-- the live engine, for the model dimensions
-- the installed connector, for `connector_version` and the `enforce_handshake_compat` default
-- the live cache layout, for `cross_layers_blocks`
-- the connector class that the factory resolved and the startup log confirms, for `transfer_mode`
+[Capturing the attestation](../deploy/05-Attest.md#capturing-the-attestation) reads every contract value from the deployed engine.
 
 ### Attestation
 
@@ -171,7 +164,7 @@ The [attestation capture](../deploy/05-Attest.md) writes `engine-attestation.jso
 
 To fill in the fleet contract, start the sidecars and run [`finalize-fleet`](../deploy/05-Attest.md#finalizing-the-fleet-contract) in the router shell.
 
-Each [attestation document](https://github.com/athrael-soju/Narwhal/blob/main/config/engine-attestation.example.json) declares this identity:
+Each [attestation document](https://github.com/athrael-soju/Narwhal/blob/main/config/engine-attestation.example.json) declares:
 
 ```json
 {
@@ -213,9 +206,6 @@ The process generation is the identity that saved profiles and first-token calib
 
 A restarted engine keeps its first-token calibration only when its sidecar reports launch evidence and its launch has not changed.
 
-Treat an HTTP 503 as a changed engine process:
-
-1. Check the engine's HTTP endpoints.
-2. Restart the sidecar through its process manager.
+Treat an HTTP 503 as a changed engine process: check the engine's HTTP endpoints, then restart the sidecar through its process manager.
 
 An attested-field or process-start-time mismatch fails `narwhal-check` and skips its produce and consume KV-transfer probes.

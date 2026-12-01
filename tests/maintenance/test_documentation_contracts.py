@@ -99,8 +99,6 @@ class DocumentationContractTests(unittest.TestCase):
         sections = {}
         for page in (ROOT / "docs/cli").glob("*.md"):
             content = page.read_text()
-            # A page may title a script's subcommand, such as `narwhal dev`, so one script's
-            # options can span several pages.
             heading = re.search(r"^# `(narwhal(?:-[^` ]+)?)(?: [a-z]+)?`\n", content, re.M)
             self.assertIsNotNone(heading, page)
             sections[heading.group(1)] = sections.get(heading.group(1), "") + content
@@ -177,7 +175,6 @@ class DocumentationContractTests(unittest.TestCase):
         for page in sorted((ROOT / "docs/http-api").glob("*.md")):
             for status, error_type in error_table_rows(page.read_text()):
                 with self.subTest(page=page.name, status=status, error_type=error_type):
-                    # One row names one status and one error type.
                     status_match = re.fullmatch(r"`(\d{3})`", status)
                     type_match = re.fullmatch(r"`([a-z_]+)`", error_type)
                     self.assertIsNotNone(status_match)

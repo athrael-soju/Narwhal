@@ -1,9 +1,3 @@
-"""Fake routers of a pair for `narwhal fleet`.
-
-They share the fleet's membership and lifecycle state, as the routers of a pair share it through
-their handoff. They answer fleet-state reads and actions only while they hold the lease.
-"""
-
 from __future__ import annotations
 
 import contextlib
@@ -35,22 +29,14 @@ def entry(iid: str, role: str = "decode") -> dict[str, Any]:
 
 
 class Fleet:
-    """The state the routers of a pair share through their handoff.
-
-    It holds membership, each engine's lifecycle state and the breaker's ejections.
-    """
-
     def __init__(self, engines: list[dict[str, Any]]) -> None:
         self.members = {e["iid"]: dict(e) for e in engines}
         self.states = dict.fromkeys(self.members, "active")
         self.errors: dict[str, str] = {}
         self.ejected: set[str] = set()
-        # Engines the breaker holds out of placement before its probe ejects them.
         self.quarantined: set[str] = set()
-        # Blocked engines the router reports need a new process.
         self.relaunch: set[str] = set()
         self.generation = 1
-        # Lifecycle reads that leave a draining engine draining, and the state it ends in.
         self.drain_reads = 0
         self.drain_to = "drained"
         # Requests the router refuses, by (path, engine): (status, error).
@@ -58,12 +44,6 @@ class Fleet:
 
 
 class Router:
-    """One fake router of the pair.
-
-    It answers fleet-state reads and actions only while it holds the lease, and refuses an action
-    without the control token.
-    """
-
     def __init__(self, url: str, fleet: Fleet, *, controls: bool, token: str = TOKEN) -> None:
         self.url = url
         self.fleet = fleet
@@ -177,11 +157,7 @@ class Router:
 
 
 class Pair:
-    """Both routers at their own addresses.
-
-    `takeover` hands the lease from the router that holds it to the other once the request it
-    selects has been answered.
-    """
+    """`takeover` hands the lease to the other router once its selected request is answered."""
 
     def __init__(
         self,
@@ -213,10 +189,7 @@ class Pair:
 
 
 class _Handler(http.server.BaseHTTPRequestHandler):
-    """The handler of one HTTP request on a Unix socket, answered with a fake router's response.
-
-    The request's Host header names the router, as a forward to its host would reach it.
-    """
+    """The request's Host header names the router, as a forward to its host would reach it."""
 
     protocol_version = "HTTP/1.1"
 
@@ -246,8 +219,6 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 
 @dataclass
 class Forwarded:
-    """What a fake `SSH.forward` holds: its sockets, and a `check` that fails once `ended`."""
-
     sockets: Mapping[str, Path]
     host: str
     log: Path
@@ -260,14 +231,7 @@ class Forwarded:
 
 @dataclass
 class ForwardingSSH:
-    """A stand-in for `SSH`.
-
-    Each forward is a Unix socket that serves the fake routers of `handle`. A request reaches a
-    router only through the forward to its host.
-
-    `refuse` lists the hosts whose forward fails as `ssh` does when it cannot connect, and `ended`
-    the hosts whose forward's `ssh` has exited by the time it is checked.
-    """
+    """`refuse` hosts fail to connect as `ssh` does; `ended` hosts have an exited `ssh`."""
 
     handle: Callable[[httpx.Request], httpx.Response]
     directory: Path
@@ -293,7 +257,6 @@ class ForwardingSSH:
             )
             raise RemoteError(host.id, stage, "forward router.sock", log, ": ssh exited 255")
         if host.id in self.ended:
-            # Its sockets accept nothing: the forward's ssh has ended.
             log.write_text(
                 "\n[forwards of fleet]\nrouter.sock:192.0.2.10:8000\n"
                 "Connection to 192.0.2.10 closed by remote host.\n"

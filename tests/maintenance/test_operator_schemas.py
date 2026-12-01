@@ -1,8 +1,3 @@
-"""`make chart-check` validates the chart's monitors against Prometheus Operator schemas.
-
-The schemas come only from the pinned CRDs and refuse fields the CRDs do not name.
-"""
-
 import hashlib
 import importlib.util
 import io
@@ -88,7 +83,6 @@ class OperatorSchemaTests(unittest.TestCase):
         spec = schema["properties"]["spec"]
         self.assertIs(spec["additionalProperties"], False)
         self.assertEqual(spec["properties"]["matchType"]["enum"], ["!=", "=", "=~"])
-        # A field that keeps unknown fields stays open.
         self.assertNotIn("additionalProperties", spec["properties"]["extra"])
 
     def test_only_the_pinned_download_is_used(self):
@@ -98,11 +92,9 @@ class OperatorSchemaTests(unittest.TestCase):
         self.assertEqual(list(self.directory.iterdir()), [])
         with self.urlopen(CRDS):
             operator_schemas.install(self.directory)
-        # The pinned download stays and is not fetched again.
         with self.urlopen(b"unused"):
             operator_schemas.install(self.directory)
         self.assertEqual(len(self.downloads), 2)
-        # A changed download in the directory is fetched again.
         (self.directory / operator_schemas.BUNDLE).write_bytes(b"changed")
         with self.urlopen(CRDS):
             operator_schemas.install(self.directory)

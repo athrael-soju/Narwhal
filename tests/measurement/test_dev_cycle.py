@@ -1,5 +1,3 @@
-"""Check role-history replay and keep overload acceptance separate from latency."""
-
 import copy
 import io
 import json

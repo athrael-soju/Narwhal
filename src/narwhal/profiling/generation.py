@@ -53,12 +53,7 @@ async def read_generation(
     transport: httpx.AsyncBaseTransport | None = None,
     key: EngineKey | None = None,
 ) -> GenerationEvidence:
-    """Read the engine's process generation. Under a contract, read its verified attestation.
-
-    Under a contract the attestation verifies before any request carries the engine credential.
-    The credential goes only to an engine whose identity routes need it. With `key`, a
-    connection carries it only after the process check of `key`.
-    """
+    """Read the engine's process generation. Under a contract, read its verified attestation."""
     contract = cfg.engine_contract
     if timeout_s is None:
         timeout_s = cfg.health_timeout_s
@@ -114,10 +109,7 @@ def nominal_problem(store: ProfileStore, iid: str) -> str | None:
 def profile_generation_problems(
     store: ProfileStore, iid: str, live: str, *, contract: bool
 ) -> list[str]:
-    """Return why the engine's profiles do not fit its live generation `live`.
-
-    `contract` says whether the fleet declares an engine contract.
-    """
+    """Return why the engine's profiles do not fit its live generation `live`."""
     if not store.profiles_for_engine(iid):
         return [f"{iid} has no loaded profile; reprofile before admission"]
     if contract and (problem := nominal_problem(store, iid)):

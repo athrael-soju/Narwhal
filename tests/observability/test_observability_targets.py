@@ -1,5 +1,3 @@
-"""Regression tests for Prometheus target generation."""
-
 from __future__ import annotations
 
 import json

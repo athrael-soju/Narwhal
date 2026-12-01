@@ -34,8 +34,7 @@ class SglangLauncher(EngineLauncher, TransferMeasurement):
     prefix_cache_name = "The radix cache"
     launch_varying_flags = attestation.LAUNCH_VARYING_FLAGS
     probe_reader: ClassVar[ModuleType] = probe_reader
-    # SGLang publishes no process start over HTTP, and serves a completion only with a
-    # peer engine for the other leg.
+    # SGLang publishes no process start over HTTP and serves a completion only with a peer engine.
     live_probe = LiveProbe(None, completion=False)
 
     def validate_runtime(self, runtime: dict) -> None:
@@ -52,7 +51,6 @@ class SglangLauncher(EngineLauncher, TransferMeasurement):
     def engine_env(
         self, host: str, side_channel_port: int, api_key: str, bind_host: str | None = None
     ) -> dict[str, str]:
-        # The bootstrap server listens on the HTTP bind address.
         bootstrap = host if bind_host in (None, "0.0.0.0", "::") else bind_host
         return {
             BOOTSTRAP_HOST_ENV: bootstrap,

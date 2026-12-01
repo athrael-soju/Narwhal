@@ -6,8 +6,6 @@ description: Recovery procedures and reference GPU qualification checks for Narw
 
 Recover a development fleet after a failed stage by following [Stage deadlines and recovery](../Dev-Runtime.md#stage-deadlines-and-recovery). After an interrupted Docker command, follow [Docker command reconciliation](#docker-command-reconciliation). After an interrupted `narwhal deploy run --target local` process, follow [Interrupted `run` process](#interrupted-run-process).
 
-Two optional checks qualify recovery on the reference GPU. The [timeout check](#reference-gpu-timeout-check) covers a startup budget that expires, and the [interruption check](#reference-gpu-interruption-check) covers SIGINT and SIGKILL.
-
 ## Docker command reconciliation
 
 Each Docker create or run carries two labels. `io.narwhal.launch` holds the launch token from `docker-owner.json`, and `io.narwhal.operation` holds a unique operation token.
@@ -59,8 +57,6 @@ A few cases need more from you:
 - Service leader exited with a worker surviving: `status` lists the surviving group. Inspect the worker's identity.
 
 `status` reports `degraded` after a SIGKILL during the service readiness wait, and reports `degraded` with the failed `verify` stage after a SIGTERM during the verification helper.
-
-Stage documents record each observed descendant's boot ID and process start ticks.
 
 When the `run` process dies abruptly, `status` lists matching interrupted helpers in `stage_processes`. `down` terminates the helper supervisor process tree. Both commands retain stdout, stderr, and command evidence.
 

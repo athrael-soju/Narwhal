@@ -1,9 +1,3 @@
-{{- /*
-A drain or other eviction takes at most one HAProxy pod at a time. With two pods, the default on
-engines that span two nodes, one keeps serving. The controller makes the HAProxy Deployment. The
-chart holds its budget, as it holds the routers' NetworkPolicy, so the controller needs no
-permission over disruption budgets.
-*/ -}}
 {{- if .Values.haproxy.disruptionBudget.enabled }}
 apiVersion: policy/v1
 kind: PodDisruptionBudget

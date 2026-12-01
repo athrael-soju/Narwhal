@@ -19,7 +19,7 @@ Before the first `narwhal deploy run`, write the fleet file, its secrets file an
 
 ## Writing the fleet file
 
-`narwhal deploy` reads its inputs from one [NarwhalFleet](NarwhalFleet.md) file, `narwhal-fleet.yaml` unless `--fleet` names another. It reads its secrets from the file that `spec.ssh.secretsFile` names, `narwhal-fleet-secrets.yaml` as `init` writes them. A source checkout ignores both. To start by hand, copy `config/fleet.example.yaml` and `config/fleet-secrets.example.yaml`. [Getting started](Getting-Started.md#writing-the-fleet-file) walks through one.
+`narwhal deploy` reads its inputs from one [NarwhalFleet](NarwhalFleet.md) file, `narwhal-fleet.yaml` unless `--fleet` names another. It reads its secrets from the file that `spec.ssh.secretsFile` names, `narwhal-fleet-secrets.yaml` as `init` writes them. A source checkout ignores both. To start by hand, copy `config/fleet.example.yaml` and `config/fleet-secrets.example.yaml`.
 
 `discover` derives the engines from `spec.ssh.hosts`. Every host runs the fewest engines that give the fleet two, each with an equal share of the host's GPUs, as [Engine topology](../configuration/04-Deployment-Inputs.md#engine-topology) describes.
 
@@ -27,21 +27,11 @@ To place the engines yourself, give each one an entry of `spec.engines.nodes` wh
 
 A host's `destination` is `user@host`, `ssh://user@host:port`, or an OpenSSH alias carrying the username, port, and identity. `narwhal deploy` ignores a jump host in your SSH config. Set `spec.ssh.jump` instead, as in [Jump host](../configuration/04-Deployment-Inputs.md#jump-host). Engines and routers that name one host share its entry and credential.
 
-For password authentication, put the host's password under `sshPasswords` in the secrets file, keyed by the host's name. Key authentication uses the configured identity or the SSH agent, and never prompts. Load a key that has a passphrase into the agent first.
+For password authentication, put the host's password under `sshPasswords` in the secrets file, keyed by the host's name. Key authentication never prompts, so load a key that has a passphrase into the agent first.
 
-Set `spec.ssh.knownHosts` to a known-hosts file that holds the key of every destination and of the jump host. Collect each key from a source you trust, such as the provider console, and check its fingerprint before you add it. Every `narwhal deploy` command checks each host's key against this file before it logs in, and never adds or changes a key in it.
+Set `spec.ssh.knownHosts` to a known-hosts file that holds the key of every destination and of the jump host. Every `narwhal deploy` command checks each host's key against this file before it logs in, and never adds or changes a key in it. [Known-hosts handling](../configuration/04-Deployment-Inputs.md#known-hosts-handling) says how to fill it.
 
-Default service URLs use the global address on the engine's fabric interface: the one `discover` derives, or `spec.engines.fabricInterface` or the engine's own in `spec.engines.nodes`. The engine listens at `http://<address>:<engine port>`, and the attestation service at `http://<address>:<attestation port>/v1/attestation`.
-
-Overrides for one engine, in its entry of `spec.ssh.engines`, where `engine` is its number:
-
-| Field | Use when |
-| --- | --- |
-| `address` | The interface has several global addresses |
-| `url` | The engine service is reachable through another address |
-| `attestationUrl` | The attestation service is reachable through another address |
-
-An engine bound to other ports sets them in `ports` of its entry of `spec.engines.nodes`.
+[Engine endpoints](../configuration/05-Engine-Launch.md#engine-endpoints-generated-from-node-environments) lists the service URLs and the overrides for one engine.
 
 ## Fetching the checkpoint
 
@@ -56,7 +46,7 @@ When you set `spec.engines.model.fetch`, the `model` stage fetches the checkpoin
 
 `endpoint` points a `hf://` source at a Hub mirror, or an `s3://` source at a store other than AWS, such as `https://minio.example.com`. It must use `https`.
 
-For a private repository or bucket, put the token in `modelToken` in the secrets file. An object storage token is `<access key ID>:<secret access key>`, with `:<session token>` after them for temporary credentials. The token stays in the workstation's `narwhal deploy` process. It goes only into request headers, to the host it was issued for. A redirect to another host, as from the Hub to its download servers, carries no token. The token never reaches an engine host, a command line, a log or the run record.
+For a private repository or bucket, put the token in `modelToken` in the secrets file. An object storage token is `<access key ID>:<secret access key>`, with `:<session token>` after them for temporary credentials. The token goes only into request headers, to the host it was issued for. A redirect to another host, as from the Hub to its download servers, carries no token. It never reaches an engine host, a command line, a log or the run record.
 
 ```yaml
 spec:
@@ -71,13 +61,13 @@ spec:
     modelDir: /srv/models/<model>
 ```
 
-The stage fetches on the workstation, not on each host. The token stays on the workstation, the source serves the checkpoint once, and the stage checks the tree's digest before any host receives it. Every byte crosses the workstation's link to each host. For a large checkpoint behind a slow workstation link, use a `host:` source on shared storage, or stage the checkpoint by hand.
+Every byte crosses the workstation's link to each host. For a large checkpoint behind a slow link, use a `host:` source on shared storage, or stage the checkpoint by hand.
 
 The fetch writes to `spec.ssh.modelCache`, `runs/models` by default, with one directory per source and revision. Each file downloads beside its place as `<name>.narwhal-part`. The fetch renames it into place when it is whole and matches the size and the SHA-256 or Git blob ID the Hub lists.
 
 A fetch that stops part way resumes each part with a range request on the next run. It resumes only onto the version it started from. That version is the SHA-256 or Git blob ID the Hub lists, or the object's ETag. The resumed request also sends the ETag as `If-Range`. A part of another version, or of an object storage source that lists no ETag, downloads again from the start.
 
-The cache records each file's version and the SHA-256 of the bytes that arrived, in `files/` beside the tree. A cached file stays only while the source lists the same version and the file holds those bytes. A corrected object of the same size downloads again.
+The cache records each file's version and the SHA-256 of the bytes that arrived, in `files/` beside the tree. A cached file stays only while the source lists the same version and the file holds those bytes.
 
 The tree counts as fetched when its digest equals `spec.engines.model.treeSha256`. When it differs, the fetch downloads again, once, each file whose bytes differ from its record. It also downloads again each file of a source that names no version. It fails if the digest still differs. A cache that holds the expected tree, unchanged, is used without a new fetch.
 
@@ -89,11 +79,9 @@ A host whose directory already holds the tree keeps it and receives nothing. The
 
 To learn a new checkpoint's digest, set `spec.engines.model.treeSha256` to 64 zeros and run `narwhal deploy run --until model`. The stage fetches the tree, checks each file against the source's listing, and fails with the tree's digest. Record the source and revision in the private record and set the digest in the fleet file. Then run again. The cache keeps the files, so the second run only hashes them.
 
-The stage's inputs are the source, the revision, the endpoint, the region, the tree digest and each engine's model directory. A change to any of them runs the stage again. A change to the token or the cache does not. Every run also reads the file status of each staged directory, without reading a file. It runs the stage again for a directory whose files changed or went, followed by `discover` and every stage after it.
+A change to the [stage's inputs](../configuration/04-Deployment-Inputs.md#model-fetch-inputs) runs it again. Every run also reads the file status of each staged directory, without reading a file. It runs the stage again for a directory whose files changed or went, followed by `discover` and every stage after it.
 
 The record of each host's staged directory is `staged.json`, in `stages/model/attempt-<n>/`. The host commands log to `logs/<host-id>.log` there.
-
-With no `spec.engines.model.fetch`, the stage does not run, and the checkpoint is yours to stage.
 
 ## Staging and identifying the checkpoint
 
@@ -109,8 +97,7 @@ For an empty directory with a Hugging Face source:
     hf download "$MODEL_REPO_ID" --revision "$MODEL_REVISION" --local-dir "$MODEL_DIR"
     ```
 
-4. Record the repository ID and commit SHA in the private record.
-5. Compute the checkpoint's tree digest on one engine host. `narwhal deploy init` computes it on every host and writes it, as [SSH hosts](getting-started/SSH.md#writing-the-fleet-with-init) describes. To compute it yourself, run the digest module on the host in the release's `narwhal-host` image, with `HOST_IMAGE` its reference from the [release manifest](Kubernetes.md#the-release-manifest):
+4. Compute the checkpoint's tree digest on one engine host. `narwhal deploy init` computes it on every host and writes it, as [SSH hosts](getting-started/SSH.md#writing-the-fleet-with-init) describes. To compute it yourself, run the digest module on the host in the release's `narwhal-host` image, with `HOST_IMAGE` its reference from the [release manifest](Kubernetes.md#the-release-manifest):
 
     ```bash
     echo "{\"model_dir\": \"$MODEL_DIR\"}" | docker run --rm -i --userns host \
@@ -120,7 +107,7 @@ For an empty directory with a Hugging Face source:
 
     The image refuses to run without the host's user namespace and its `/dev` mounted read-only, as every host step runs. On a host that is itself a container, such as an LXD instance, `/dev` is a tmpfs. Add `-e NARWHAL_HOST_DEV="$(stat -c %d /dev)"` to the command so the image accepts it.
 
-6. Set `spec.engines.model.treeSha256` to the output's `model_tree_sha256`.
+5. Set `spec.engines.model.treeSha256` to the output's `model_tree_sha256`.
 
 Discovery hashes every regular file in each engine's model directory and refuses an engine whose tree digest differs from `spec.engines.model.treeSha256`. It also compares the path, size, and SHA-256 of every file across replicas. The comparison excludes the root `README.md` and the `.cache/huggingface/` metadata.
 
@@ -146,7 +133,6 @@ A vLLM fleet can serve a GGUF file from an engine image that includes `vllm-gguf
     For a model with a multimodal projector, add the projector's file name after `"$GGUF_FILE"`. The GGUF plugin reads the projector from the directory of the GGUF file.
 
 4. Set `spec.engines.model.file` to the GGUF file's path below the model directory, such as `<file>.gguf`.
-5. Record both repository IDs and commit SHAs in the private record.
 
 When an engine host keeps the model in another directory, set `modelDir` in that engine's entry of `spec.ssh.engines`. `model.file` is then below that directory. Every engine's directory must hold the same files, so `spec.engines.model.treeSha256` covers them all.
 
@@ -220,7 +206,7 @@ Build the image once, then copy it to the engine hosts:
 - The first inspection lists the GPUs with `nvidia-smi` or `rocminfo`, the interfaces and default routes with `ip`, and the HCA ports in `/sys/class/infiniband`. From these, `discover` derives the [engine topology](../configuration/04-Deployment-Inputs.md#engine-topology) that the fleet leaves out.
 - The second inspects the GPUs, the engine image and the checkpoint, and checks each checkpoint against `spec.engines.model.treeSha256`.
 
-It writes its output to `stages/discover/attempt-<n>/`: the generated configuration in `config/` and the inspection records in `discovery/`. Both are listed under [Discovery output](#discovery-output). Every later stage reads these files, never the ones in your `config/` directory.
+It writes its output to `stages/discover/attempt-<n>/`: the generated configuration in `config/` and the inspection records in `discovery/`. Every later stage reads these files, never the ones in your `config/` directory.
 
 Its inputs are every field of the fleet that no later stage claims, which [Deployment run inputs](../configuration/04-Deployment-Inputs.md#deployment-run-inputs) describes. A change to the hardware, model, image, checkpoint, launch policy, route or transport repeats discovery and every stage after it.
 
@@ -243,11 +229,9 @@ narwhal deploy discover --out runs/discovery/first-fleet
 narwhal deploy access
 ```
 
-Run alone, `discover` writes the generated configuration to the directory `--config` names, `config` by default, and its inspection records to `--out`. It prints `Generated private configuration in config; the subcommands read config/deployment.env from there`. The subcommands that run alone after it read `deployment.env` from `--config` themselves. `access` reads the inventory that discovery wrote, logs in once per physical host, prints each host ID with its roles, and saves the `hostname` output under `runs/access-<id>/`.
+Run alone, `discover` writes the generated configuration to the directory `--config` names, `config` by default, and its inspection records to `--out`. The subcommands that run alone after it read `deployment.env` from `--config` themselves. `access` reads the inventory that discovery wrote, logs in once per physical host, prints each host ID with its roles, and saves the `hostname` output under `runs/access-<id>/`.
 
 ### Discovery output
-
-Discovery reads the checkpoint's `config.json` and `tokenizer_config.json` and sets the [custom-code and convolutional-state launch settings](../configuration/05-Engine-Launch.md#runtime-launch-records-and-image-verification).
 
 Discovery writes the generated configuration at mode 0600, in `config/` of the `discover` attempt:
 
@@ -272,7 +256,7 @@ The inspection records, in `discovery/` at mode 0700:
 
 ## Confirming the launch policy
 
-Each engine takes the GPU IDs that `discover` derives: `spec.engines.gpusPerEngine` GPUs, or without that field an equal share of its host's GPUs, with tensor parallelism set to that count. A `NARWHAL_GPU_IDS` or `NARWHAL_NODE_<n>_GPU_IDS` entry in `spec.engines.launch` replaces them. Engines that share a host need disjoint lists. Every replica must have the same accelerator product, GPU count, and TP size.
+Each engine takes the GPU IDs that `discover` derives, as [Engine topology](../configuration/04-Deployment-Inputs.md#engine-topology) describes, with tensor parallelism set to that count. A `NARWHAL_GPU_IDS` or `NARWHAL_NODE_<n>_GPU_IDS` entry in `spec.engines.launch` replaces them. Engines that share a host need disjoint lists. Every replica must have the same accelerator product, GPU count, and TP size.
 
 Default serving policy:
 
@@ -329,8 +313,8 @@ Discovery writes the maximum context to `runtime.context_length` and `NARWHAL_EN
 
 A failed remote command prints `<host-id>: blocked at <operation>; inspect <log>`.
 
-- When the `model` stage cannot fetch or stage the checkpoint, the message names the reason in the same place, as in `<host-id>: blocked at stage the checkpoint: the tree's digest <digest> differs from NARWHAL_MODEL_TREE_SHA256 <digest>; inspect <log>`. A fetch on the workstation names the file or the source.
-- When discovery cannot hash a model directory, the message names the reason after the operation, as in `<host-id>: blocked at hash checkpoint files: checkpoint entry resolves outside the model directory: <file>; inspect <log>`.
+- When the `model` stage cannot fetch or stage the checkpoint, the message names the reason after the operation. A fetch on the workstation names the file or the source.
+- When discovery cannot hash a model directory, the message names the reason after the operation.
 - A command that exceeds its stage's time limit prints `<host-id>: <operation> exceeded the <limit> <stage> time limit; inspect <log>`. [Host keys and time limits](../cli/Deploy.md#host-keys-and-time-limits) lists the limits and how to raise one.
 
 If an input is missing, set the field the message names.

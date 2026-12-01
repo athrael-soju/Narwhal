@@ -21,11 +21,7 @@ def listener(host, *, v6only=None, port=0):
 
 @contextmanager
 def held(host, *free, v6only=None):
-    """Hold `host` on a port that each address in `free` could also bind when it was chosen.
-
-    Another process on a busy host can hold the port on another address or family. The port
-    is taken again when a probe of `free` loses that race.
-    """
+    """Hold `host` on a port that each address in `free` could also bind when it was chosen."""
     for _ in range(20):
         with listener(host, v6only=v6only) as port:
             try:

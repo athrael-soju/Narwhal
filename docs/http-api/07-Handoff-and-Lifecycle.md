@@ -24,8 +24,6 @@ A refused document counts as a missed probe. The standby logs the reason once ea
 
 ### Handoff fields
 
-The handoff document carries these fields:
-
 | Field               | Meaning                                                                               |
 | ------------------- | ------------------------------------------------------------------------------------- |
 | `schema`            | `narwhal.handoff`                                                                     |
@@ -54,8 +52,6 @@ The handoff document carries these fields:
 | `events` | Risk-event counts by kind     |
 
 ### Restored and process-local state
-
-A new router process applies each handoff field as follows:
 
 | State                                                                                    | New router process                                       |
 | ---------------------------------------------------------------------------------------- | -------------------------------------------------------- |
@@ -174,7 +170,7 @@ The drain route returns these error statuses:
 | `503` | The router became fenced during the drain                                |
 | `503` | Process-identity capture failed, with the target held out of placement   |
 
-Repeat the drain request after a process-identity capture failure.
+Repeat the request after a process-identity capture failure.
 
 ## Readmitting engines
 

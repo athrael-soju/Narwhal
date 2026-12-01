@@ -18,7 +18,7 @@ spec:
 
 Decimal fields are strings, as elsewhere in the spec. `plan` checks each value as the router does and names the field it refuses, such as `spec.serving.maxAttempts must be an integer between 1 and 3`. Do not edit the fleet file that `fleet-limits` wrote. That is a changed stage output, and the next run writes it again.
 
-On routers you start yourself, restart the router after you change a fleet setting. On a router pair, install the changed fleet file on both router hosts. Restart the standby first and the primary second, so that the router that takes the lease runs the new value. Defaults and bounds are in [Serving and role control](../configuration/02-Serving-and-Role-Control.md). Client responses are in [Admission and refusal semantics](../http-api/02-Admission-and-Responses.md#admission-and-refusal-semantics) and [engine failure handling](../http-api/03-Backend-and-Failures.md#engine-failure-handling).
+On routers you start yourself, restart the router after you change a fleet setting. On a router pair, install the changed fleet file on both router hosts. Restart the standby first and the primary second, so that the router that takes the lease runs the new value. Defaults and bounds are in [Serving and role control](../configuration/02-Serving-and-Role-Control.md).
 
 ## Admission mode
 
@@ -69,4 +69,3 @@ Compare the candidate value with the current one under the same request mix and 
 3. Classify the outcomes as in [Fleet overload with healthy engines](../Troubleshoot.md#classify-outcomes-by-reason).
 4. Compare completed requests and requests meeting the SLO (`narwhal_served_total` and `narwhal_slo_met_total`) with the run at the current value.
 
-The [dashboard](../observability/05-Dashboard.md#pool-pressure-admission-and-queue-depth) shows admission in-flight, queue depth, waits and retry credits.

@@ -52,16 +52,10 @@ ATTESTATION_PATH = "/v1/attestation"
 PROCESS_PATH = "/v1/process"
 RESIDENCY_PATH = "/v1/residency"
 HCA_PATH = "/v1/hca"
-# A Kubernetes engine pod's records and published attestation. Its sidecar serves them to the
-# gate Jobs, because the pod keeps them in an emptyDir that no Job mounts.
 EVIDENCE_PATH = "/v1/pod-evidence"
-# The engine's own metrics, which the sidecar reads with the engine's key where the engine
-# guards its routes.
 ENGINE_METRICS_PATH = "/v1/engine-metrics"
-# The kernel's RDMA device tree, and the file that identifies the running host boot.
 INFINIBAND = Path("/sys/class/infiniband")
 BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
-# Socket names inside the launch plan's cache-event directory. The launcher uses the same.
 EVENTS_SOCKET = "events.sock"
 REPLAY_SOCKET = "replay.sock"
 
@@ -304,10 +298,6 @@ async def attest_identity(
 ) -> AttestedIdentity:
     """Read the live identity of `spec` and verify its attestation, `payload`, against it.
 
-    The version and process start are read with no credential where the engine serves them
-    without one. Otherwise the engine gets `headers`, the fleet's engine headers by default. The
-    check holds when `payload` verifies against the contract and the sidecar's process start and,
-    with `trusted_start`, that start is the one the caller trusted. `identify` reads the identity.
     Unreadable evidence raises `httpx.HTTPError` or `ValueError`.
     """
     contract = cfg.engine_contract
@@ -374,11 +364,7 @@ async def read_process_start_of(
     transport: httpx.AsyncBaseTransport | None = None,
     identify: IdentityRead | None = None,
 ) -> float:
-    """Read the engine's live process start with no credential, from the engine or its sidecar.
-
-    `identify` reads an engine that publishes its process start, as `fetch_spec_identity` does
-    by default.
-    """
+    """Read the engine's live process start with no credential, from the engine or its sidecar."""
     timeout = cfg.health_timeout_s if timeout_s is None else timeout_s
     if not load_backend(cfg.backend).identity.reports_process_start:
         if not spec.attestation_url:
@@ -413,11 +399,7 @@ async def read_hca_counters(
     timeout_s: float = 5.0,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> dict[str, Any] | None:
-    """Read the engine's HCA port counters from its sidecar, or None when it sends KV through none.
-
-    A reading whose counter the sidecar could not read has a null `port_xmit_data` and its
-    `counter_error`.
-    """
+    """Read the engine's HCA port counters from its sidecar, or None without a port."""
     url = httpx.URL(attestation_url).copy_with(path=HCA_PATH, query=None)
     async with httpx.AsyncClient(timeout=timeout_s, transport=transport) as client:
         response = await client.get(url)
@@ -458,11 +440,6 @@ def attested_launch(payload: Any) -> dict[str, Any]:
     return launch if isinstance(launch, dict) else {}
 
 
-# The attested launch fields that must match across the fleet: the SHA-256 of the config.json
-# of the checkpoint, the digest of every model file that the launch reads, and the SHA-256 of
-# a model file that the launch names. A launch that names no model file attests no
-# model_sha256, and the absent field compares as None. model_revision is a label, so the
-# comparison leaves it out.
 MODEL_IDENTITY_FIELDS = ("model_config_sha256", "model_tree_sha256", "model_sha256")
 
 
@@ -483,7 +460,6 @@ def model_disagreement(models: Mapping[str, Mapping[str, Any]]) -> str:
 
 
 def attested_option(payload: Any, name: str) -> str | None:
-    # The first value of a launch flag, given as `name value` or `name=value`.
     args = attested_launch(payload).get("args")
     if not isinstance(args, list):
         return None
@@ -505,7 +481,6 @@ async def attested_launches(
     timeout_s: float,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> dict[str, dict[str, Any]]:
-    # Each engine's attested launch record holds its handoff and role-switch settings.
     launches: dict[str, dict[str, Any]] = {}
     async with httpx.AsyncClient(timeout=timeout_s, transport=transport) as client:
         for spec in specs:
@@ -615,11 +590,7 @@ def verify_attestation(
 
 @dataclass(frozen=True)
 class HcaPort:
-    """The RDMA device port that an engine sends its KV through, and the host it is on.
-
-    `host` names the host of the engine where the deployment knows it, such as the node of a
-    Kubernetes engine pod. The boot ID of the kernel tells apart engines that have no `host`.
-    """
+    """The RDMA device port that an engine sends its KV through, and the host it is on."""
 
     device: str
     port: int
@@ -633,13 +604,7 @@ class HcaPort:
         return cls(match[1], int(match[2]))
 
     def counters(self) -> dict[str, Any]:
-        """Return the port's transmit counter, the host's boot ID and its name when it has one.
-
-        The counter is in the 4-octet words of the kernel. A counter that cannot be read leaves
-        `port_xmit_data` null and names the reason in `counter_error`. The port and the host
-        still tell which engines share the host. An RDMA device that a network namespace other
-        than the host's sees has no port counters.
-        """
+        """Return the port's transmit counter, the host's boot ID and its name when it has one."""
         boot_id = BOOT_ID.read_text().strip()
         if not boot_id:
             raise ValueError(f"{BOOT_ID} is empty")
@@ -696,16 +661,8 @@ def build_app(
     evidence: Callable[[], dict[str, Any]] | None = None,
     metrics_path: str | None = None,
 ) -> FastAPI:
-    """Return the sidecar app.
-
-    `headers` is the engine's authorization header. It goes only to an engine that guards its
-    routes, on a connection whose engine process start the sidecar found to be the bound one.
-    With `evidence`, a pod's sidecar serves the pod's evidence on EVIDENCE_PATH to a caller that
-    sends `headers` when the engine has a key. With `metrics_path`, it serves the engine's
-    metrics from that route on ENGINE_METRICS_PATH.
-    """
+    """Return the sidecar app."""
     app = FastAPI(title="narwhal-engine-attestation")
-    # Each sidecar process serves its own epoch.
     epoch = uuid4().hex
     identity_reader = reader or load_backend(DEFAULT_BACKEND).identity
     guarded = identity_reader.identity_needs_key and bool(headers)
@@ -721,7 +678,6 @@ def build_app(
         if await asyncio.to_thread(process) != bound_identity.process_start_time_seconds:
             raise changed()
 
-    # Each connection that carries the key opens to the bound process.
     keyed_hooks = connection_hooks(bound_process)
 
     async def current_identity() -> EngineIdentity:
@@ -865,16 +821,11 @@ def _kubelet(pod: str | None) -> Callable[[], dict[str, int]] | None:
     return restarts.Cached(lambda: restarts.pod_restarts(read_pod(namespace, name)))
 
 
-# How often a pod sidecar checks that the engine process it serves still runs.
 POD_WATCH_S = 1.0
 
 
 def watch_process(process: Callable[[], float]) -> None:
-    """Stop this sidecar once the engine process that `process` clocks has ended.
-
-    In a pod, the kubelet then restarts the sidecar, which serves the replacement engine
-    container's own attestation.
-    """
+    """Stop this sidecar once the engine process that `process` clocks has ended."""
 
     def watch() -> None:
         while True:
@@ -895,13 +846,7 @@ def main(
     engine_headers: Mapping[str, str] | None = None,
     evidence: Callable[[], dict[str, Any]] | None = None,
 ) -> int:
-    """Run the sidecar.
-
-    `engine_headers` is the engine's authorization header, for the identity reads that need it.
-    The contract tool passes the headers of its launch. Without it, the header holds
-    the key in the variable that `--engine-key-env` names. `evidence` is the evidence of a pod
-    sidecar, which `build_app` serves.
-    """
+    """Run the sidecar."""
     parser = argparse.ArgumentParser(description=__doc__)
     add_version_argument(parser)
     parser.add_argument("--document", required=True, help="attestation document JSON")

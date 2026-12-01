@@ -1,12 +1,3 @@
-"""`plan` checks the format of every SSH fleet field before it reaches a host.
-
-The fleet schema gives most fields a pattern of their own. A few take any printable text, and
-for those the schema checks nothing: a stage would be the first to parse the value, minutes
-into a run. Each such field is read from the schema here, so a field added later is checked
-without a list to keep. Given a value of no format at all, either `plan` refuses it on the
-workstation, naming the field, or the field is free text for the reason `FREE_TEXT` states.
-"""
-
 from __future__ import annotations
 
 import copy
@@ -22,17 +13,13 @@ from narwhal.deployment.deploy import InputError
 from tests.deployment import fleet_files
 from tests.deployment.deploy_hosts import environment
 
-# The patterns that bar control characters and nothing else.
 ANY_TEXT = (fleet_resource._PRINTABLE, fleet_resource._PATH)
-# No address, URL, absolute path or existing file, and printable, so the schema takes it.
 SHAPELESS = "]] no/format: at, all [["
-# The fields that take any printable text by design, and why.
 FREE_TEXT = {
     "spec.engines.model.name": "the served model name is the operator's to choose",
     "spec.engines.launch[].value": "the variable the entry names gives the value its format",
     "spec.ssh.modelCache": "any workstation path will do: the model stage creates it",
 }
-# An item of each list a field lies in, for a fleet that has none.
 ITEMS: dict[str, dict[str, Any]] = {
     "spec.ssh.engines[]": {"engine": 1},
     "spec.engines.launch[]": {"name": "NARWHAL_KV_CACHE_GB"},
@@ -99,7 +86,6 @@ class FormatTests(unittest.TestCase):
 
     def test_a_value_of_no_format_is_refused_or_the_field_is_free_text(self):
         fields = any_text_fields()
-        # The schema has such fields. An empty list would pass without checking any.
         self.assertIn("spec.ssh.monitoring.grafanaBindAddress", fields)
         for field in fields:
             with self.subTest(field=field):

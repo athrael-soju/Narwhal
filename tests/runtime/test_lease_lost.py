@@ -1,10 +1,3 @@
-"""A router whose lease renewal failed serves again once the store answers.
-
-It serves again only if no other router claimed the lease since its epoch. Otherwise it exits, and
-its supervisor starts it again as the standby. Meanwhile its /health tells its pod's readiness
-probe.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -24,10 +17,7 @@ from tests.fixtures import fleet
 
 
 class LostLease:
-    """A lease this router held, whose every renewal fails.
-
-    The store answers a read only after `unreachable` reads, with `record`.
-    """
+    """A lease this router held, whose every renewal fails."""
 
     holder = "router-0:4f2a"
     epoch = 3
@@ -75,7 +65,6 @@ class LostLease:
 
 
 def own_record(epoch: int = 3) -> LeaseRecord:
-    """Return the lease as this router left it at `epoch`, expired."""
     return LeaseRecord(epoch, LostLease.holder, 100.0, 95.0)
 
 
@@ -93,8 +82,6 @@ def fenced_router(lease: LostLease | FileLease) -> types.SimpleNamespace:
 
 class LeaseLostTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_fenced_router_waits_for_the_lease_store_then_asks_to_exit(self):
-        # A router fenced while its node was cut off stops answering 503 once the node returns and
-        # the store answers. Otherwise the pair has no standby until someone deletes its pod.
         lease = LostLease(unreachable=3)
         router = fenced_router(lease)
         stops: list[int] = []
@@ -110,7 +97,6 @@ class LeaseLostTests(unittest.IsolatedAsyncioTestCase):
                 ),
                 timeout=5,
             )
-        # It is fenced at once, and asks to stop only once a read reached the store.
         self.assertTrue(router.standby)
         self.assertTrue(router.lease_lost)
         self.assertEqual(router.failover_blocked, "lease renewal failed")
@@ -124,9 +110,6 @@ class LeaseLostTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("exiting with status 3", lines[2])
 
     async def test_a_router_whose_own_lease_expired_serves_again_at_the_next_epoch(self):
-        # The store still names this router at its epoch, so no other router held the lease, and
-        # this router's state is still the fleet's. The claim takes the next epoch, and a standby
-        # that took over later would carry this router's handoff of that epoch.
         lease = LostLease(unreachable=0, claims=4, record=own_record())
         lease.failed_claims = 2
         router = fenced_router(lease)
@@ -146,7 +129,6 @@ class LeaseLostTests(unittest.IsolatedAsyncioTestCase):
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await task
-        # A claim the store failed waits for the store again, and decides nothing.
         self.assertEqual((lease.reads, lease.claimed), (3, 3))
         self.assertEqual(lease.released, [])
         self.assertEqual(stops, [])
@@ -175,7 +157,6 @@ class LeaseLostTests(unittest.IsolatedAsyncioTestCase):
                         ),
                         timeout=5,
                     )
-                # No claim takes an epoch that the standby's handoff would then not precede.
                 self.assertEqual((lease.claimed, lease.released), (0, []))
                 self.assertEqual(stops, [standby.LEASE_LOST_EXIT])
 
@@ -229,7 +210,6 @@ class LeaseLostTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("lease renewal stopped", logged.output[-1])
 
     async def test_a_claim_that_finds_another_epoch_after_the_read_is_released(self):
-        # Another router claimed and released the lease between the read and the claim.
         lease = LostLease(unreachable=0, claims=5, record=own_record())
         router = fenced_router(lease)
         stops: list[int] = []
@@ -246,8 +226,6 @@ class LeaseLostTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(stops, [standby.LEASE_LOST_EXIT])
 
     async def test_a_lease_file_whose_storage_returns_in_time_keeps_the_router_serving(self):
-        # A new primary that fences while its lease store stalls must not restart when no other
-        # router has taken the lease, or clients meet no router for seconds.
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         storage = Path(folder.name) / "lease"
@@ -286,7 +264,6 @@ class LeaseLostTests(unittest.IsolatedAsyncioTestCase):
             async with asyncio.timeout(5):
                 while router.lease_lost:
                     await asyncio.sleep(0.01)
-            # It renews again at its epoch.
             await asyncio.sleep(0.1)
             self.assertFalse(task.done())
             task.cancel()
@@ -299,8 +276,6 @@ class LeaseLostTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("serves again", logged.records[-1].getMessage())
 
     async def test_a_lease_file_that_expired_in_an_outage_keeps_the_router_at_the_next_epoch(self):
-        # The storage stalls for both routers past the lease's expiry. The fenced router reads it
-        # first once it returns. Its claim takes the next epoch, and the peer finds it held.
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         storage = Path(folder.name) / "lease"
@@ -351,8 +326,6 @@ class LeaseLostTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(lease.valid())
 
     async def test_a_lease_file_whose_storage_returns_ends_the_fenced_router_too(self):
-        # On SSH hosts the lease file's directory lies on shared storage the host can lose.
-        # Another router took the lease while it was gone.
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         storage = Path(folder.name) / "lease"
@@ -384,7 +357,6 @@ class LeaseLostTests(unittest.IsolatedAsyncioTestCase):
                     await asyncio.sleep(0.01)
             await asyncio.sleep(0.1)
             self.assertEqual(stops, [])
-            # The peer, which still reaches the storage, claims the lease once it expires.
             peer = FileLease(lost / "lease.json", "router-b:9c1e", 3.0, safety_margin_s=1.0)
             await asyncio.sleep(3.1)
             self.assertTrue(peer.claim())
@@ -448,7 +420,6 @@ class LostLeaseHealthTests(unittest.IsolatedAsyncioTestCase):
         self.router.standby = True
         response = await self.client.get("/health")
         self.assertEqual((response.status_code, response.json()["status"]), (200, "standby"))
-        # A transient takeover block on a standby keeps its pod Ready.
         self.router.failover_blocked = "no fresh handoff"
         response = await self.client.get("/health")
         self.assertEqual((response.status_code, response.json()["status"]), (200, "fenced"))

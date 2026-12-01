@@ -7,7 +7,6 @@ import os
 from pathlib import Path
 from typing import Any
 
-# Mounted into engine images and copied into each launch's serving hook.
 LAUNCHER = Path(__file__)
 
 
@@ -41,7 +40,6 @@ def cache_groups(groups: list) -> list[dict]:
             kind = type(layer).__name__
             extra = 0
             if kind == "MambaSpec":
-                # Bound an aligned state's previous/current pages and checkpoint slots.
                 extra = (
                     1
                     + layer.num_speculative_blocks

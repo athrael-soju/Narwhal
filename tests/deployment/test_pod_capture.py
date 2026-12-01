@@ -1,5 +1,3 @@
-"""A Kubernetes engine pod's attestation, captured and served by its sidecar from a checked pod."""
-
 import contextlib
 import io
 import json
@@ -59,11 +57,6 @@ def engine_identity(container_id: str = ENGINE_ID) -> PodIdentity:
 
 
 class PodCaptureTests(unittest.TestCase):
-    """The sidecar of a vLLM engine pod whose init containers and engine step passed.
-
-    The records `narwhal-engine check` wrote passed too.
-    """
-
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -74,8 +67,6 @@ class PodCaptureTests(unittest.TestCase):
         self.run_dir, plan, _ = prepared(
             root / "plan", launcher, self.fixtures, backend="kubernetes"
         )
-        # What the engine image answers: the runtime probe's output, the inspections' output,
-        # the cache capture hook's layout and the engine's startup log.
         reference = root / "reference"
         reference.mkdir()
         self.fixtures.attestation_evidence(self.run_dir, reference, plan, ENGINE_ID)
@@ -100,7 +91,6 @@ class PodCaptureTests(unittest.TestCase):
                 "stderr": "",
             }
         (directory / pod.INSPECTIONS_RECORD).write_text(json.dumps(records))
-        # The hook also records the plan and runtime it ran under.
         layout = json.loads((self.run_dir / "cache-layout.json").read_text())
         (self.run_dir / "cache-layout.json").unlink()
         layout.update(
@@ -124,7 +114,6 @@ class PodCaptureTests(unittest.TestCase):
         stack.enter_context(
             patch.dict(
                 os.environ,
-                # The sidecar holds the engine API key from its Secret, as its pod spec gives it.
                 {
                     "NARWHAL_POD_NAME": "engine-1",
                     pod.POD_UID_ENV: POD_UID,
@@ -134,8 +123,6 @@ class PodCaptureTests(unittest.TestCase):
         )
         stack.enter_context(self.live.serving())
         stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
-        # The fleet controller gave the pod the check of its records in its annotation, which
-        # the sidecar reads through the API.
         self.annotations = {
             kubernetes.CHECKED_ANNOTATION: (self.run_dir / "checked.json").read_text()
         }
@@ -154,7 +141,6 @@ class PodCaptureTests(unittest.TestCase):
         return contextlib.nullcontext()
 
     def launch_files(self) -> Path:
-        """Return the launch files the sidecar mounts from its launch ConfigMap, before a check."""
         files = self.pod.root / "launch-files"
         files.mkdir(exist_ok=True)
         for name in kubernetes.LAUNCH_FILES:
@@ -162,10 +148,7 @@ class PodCaptureTests(unittest.TestCase):
         return files
 
     def read_identity(self, namespace, name, uid, image) -> PodIdentity:
-        """Report the pod as the API and the shared process namespace do.
-
-        Each read takes the next identity, and the last one stays.
-        """
+        """Each read takes the next identity, and the last one stays."""
         if (namespace, name, uid, image) != ("engines", "engine-1", POD_UID, IMAGE):
             raise AssertionError(f"read another pod: {namespace}/{name} {uid} {image}")
         return self.identities.pop(0) if len(self.identities) > 1 else self.identities[0]
@@ -184,7 +167,6 @@ class PodCaptureTests(unittest.TestCase):
         identity = json.loads((document.parent / "pod-identity.json").read_text())
         self.assertEqual(identity["container_id"], ENGINE_ID)
         self.assertEqual(identity["transfer_device"], self.checked["transfer_device"])
-        # The document attests the evidence the published attempt holds.
         live = attested(self.run_dir, document.parent)[0]
         self.assertEqual(live, record)
 
@@ -196,8 +178,6 @@ class PodCaptureTests(unittest.TestCase):
         ):
             self.assertEqual(sidecar.serve(files, self.pod.state), 0)
         [arguments] = served.call_args.args
-        # It served the pod's evidence on the attestation port while it waited and captured,
-        # to callers with the engine's key, and the attestation app serves it after.
         [(host, port, evidence, headers)] = self.early
         self.assertEqual((host, port, evidence), ("", 8010, self.pod.state))
         self.assertEqual(headers, {"Authorization": f"Bearer {SECRET_VALUE}"})
@@ -206,7 +186,6 @@ class PodCaptureTests(unittest.TestCase):
         self.assertIn(
             f"{pod_engine.CONTAINERS}/{ENGINE_ID}/{capture_module.PUBLISHED}", served_files
         )
-        # The launch it attests is the mounted files and the check from the annotation.
         launch = self.pod.state / sidecar.POD_LAUNCH
         self.assertEqual(
             (launch / "checked.json").read_text(), (self.run_dir / "checked.json").read_text()
@@ -220,12 +199,10 @@ class PodCaptureTests(unittest.TestCase):
         self.assertEqual(option("--document"), str(document))
         self.assertEqual(option("--host"), POD_IP)
         self.assertEqual(option("--engine-pod-container"), ENGINE_ID)
-        # The HCA the device plugin allocated to the pod, which the check of the pod recorded.
         self.assertEqual(self.checked["transfer_device"]["ucx_net_devices"], "hca0:1")
         self.assertEqual(option("--hca"), "hca0:1")
         # Nodes can share a kernel and its boot ID, so the reading names the pod's node.
         self.assertEqual(option("--hca-host"), NODE)
-        # A second start of the sidecar serves the attempt the container published.
         with (
             patch.object(sidecar, "engine_ready", return_value=True),
             patch.object(sidecar, "attest_main", return_value=0) as again,
@@ -236,7 +213,6 @@ class PodCaptureTests(unittest.TestCase):
         self.assertEqual(again.call_args.args, served.call_args.args)
 
     def test_the_published_attempt_is_readable_by_the_sidecars_group_alone(self):
-        # The gate Jobs that copy and verify it run as another user, with this group.
         document = self.capture()
         home = pod_engine.engine_home(self.pod.state, ENGINE_ID)
         attempt = document.parent
@@ -267,7 +243,6 @@ class PodCaptureTests(unittest.TestCase):
             ),
             self.assertRaisesRegex(ValueError, "holds the engine's credential in startup.log"),
         ):
-            # The engine's startup log names its key, and the redaction misses it.
             directory = self.pod.path(pod.ENGINE) / ENGINE_PROCESS
             log = self.fixtures.startup_log + f"api_key={SECRET_VALUE}\n"
             replace_private(directory / pod.STARTUP_LOG, log.encode())
@@ -277,14 +252,12 @@ class PodCaptureTests(unittest.TestCase):
         for path in [attempt, *attempt.rglob("*")]:
             with self.subTest(path=path.name):
                 self.assertEqual(path.stat().st_mode & 0o077, 0)
-        # The gates read why, which names the file and not the key.
         refusal = home / capture_module.REFUSED
         self.assertEqual(refusal.stat().st_mode & 0o777, 0o640)
         self.assertNotIn(SECRET_VALUE, refusal.read_text())
         self.assertIn("startup.log", json.loads(refusal.read_text())["files"])
 
     def test_a_link_planted_in_the_pods_directory_is_refused(self):
-        # The engine container can write the pod's directory.
         elsewhere = self.pod.state.parent / "elsewhere"
         elsewhere.mkdir()
         (self.pod.state / pod_engine.CONTAINERS).symlink_to(elsewhere)
@@ -318,7 +291,6 @@ class PodCaptureTests(unittest.TestCase):
                 self.assertEqual(path.stat().st_mode & 0o077, 0)
 
     def test_model_files_changed_after_the_checkpoint_are_not_attested(self):
-        # A model file rewritten in place, here with its own content.
         config = self.pod.path(pod.MODEL) / "config.json"
         config.write_bytes(config.read_bytes())
         status = config.stat()
@@ -329,7 +301,6 @@ class PodCaptureTests(unittest.TestCase):
         self.assertFalse((home / capture_module.PUBLISHED).exists())
 
     def test_a_container_that_starts_again_during_the_capture_publishes_nothing(self):
-        # The capture finds container A, and the next reads find its restart B.
         self.identities = [engine_identity(), engine_identity(RESTARTED_ID)]
         with self.assertRaisesRegex(CaptureFailed, "started again during the capture"):
             self.capture()

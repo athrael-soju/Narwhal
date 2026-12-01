@@ -8,14 +8,12 @@ import httpx
 
 from ..types import Role, RoleModel
 
-# An engine-side switch to decode captures decode graphs, which takes seconds, and longer on the
-# first capture on a GPU, which builds the decode attention kernels.
+# Decode graph capture takes seconds, longer on a GPU's first capture.
 ROLE_SWITCH_TIMEOUT_S = 60.0
 
 
 class RoleSwitcher(ABC):
     model: ClassVar[RoleModel]
-    # Whether the engine refuses a switch while it holds requests.
     requires_idle: ClassVar[bool] = False
     # The connectors whose engines switch roles; None means every connector.
     connectors: ClassVar[frozenset[str] | None] = None
@@ -98,7 +96,6 @@ class EngineHeldRoles(RoleSwitcher):
     model = RoleModel.ENGINE
 
     def __init__(self) -> None:
-        # Times each engine entered prefill through this switcher.
         self._generations: dict[str, int] = {}
         # Per decode engine, the producer generations it took handoffs from since its last switch.
         self._received: dict[str, dict[str, int]] = {}
@@ -146,8 +143,7 @@ class EngineHeldRoles(RoleSwitcher):
         return received is None or received.get(source, generation) != generation
 
     def forget(self, base: str) -> None:
-        # A consumer that rejoins starts stale for every producer. A producer that rejoins
-        # opens a new endpoint, so every consumer that took its handoffs reads as stale.
+        # A rejoining engine reads as stale to every peer.
         base = base.rstrip("/")
         self._received.pop(base, None)
         self._generations[base] = self._generations.get(base, 0) + 1

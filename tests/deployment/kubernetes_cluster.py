@@ -1,17 +1,3 @@
-"""A stubbed Kubernetes cluster for `narwhal deploy --target kubernetes` and controller tests.
-
-`ObjectStore` is an in-memory Kubernetes API server. It models resourceVersions and conflicts,
-watches from an event log (410 Gone once a resourceVersion expires), owner-reference garbage
-collection, finalizers, server-side apply with `managedFields`, Jobs, Leases, a scheduler, a kubelet
-and CRD pruning. Tests call its Python verbs or reach it over HTTP with `lightkube.Client(config,
-transport=store.transport())`. `fail()` injects API failures and `settle()` runs the controllers
-until the cluster stops changing.
-
-`Rig` holds one fleet's cluster across the runs of a test. The target reaches the store through
-`kubernetes_target.ApiCluster`, and the store's controllers run before every request and on every
-wait. The rig patches the library functions the SSH tests stub.
-"""
-
 from __future__ import annotations
 
 import base64
@@ -53,19 +39,12 @@ from narwhal.serving.control_token import ROUTER_TOKEN_ENV, token_problem
 
 
 def _clone(value: Any) -> Any:
-    """Return a deep copy of `value`, equal to the copy `copy.deepcopy` makes.
-
-    The store copies every object it hands out or keeps. A pickle round trip copies these plain JSON
-    documents several times faster.
-    """
     return pickle.loads(pickle.dumps(value, pickle.HIGHEST_PROTOCOL))
 
 
 def _same(value: Any) -> Any:
     return value
 
-
-# The API server's refusals.
 
 _REASONS = {
     400: "BadRequest",
@@ -84,8 +63,6 @@ _REASONS = {
 
 
 class ApiError(Exception):
-    """A refusal, with the `Status` object the API server sends for it."""
-
     def __init__(
         self,
         code: int,
@@ -122,26 +99,16 @@ class ApiError(Exception):
         return status
 
 
-# Kinds.
-
-
 @dataclass(frozen=True)
 class Kind:
-    """One API resource: where it is served and which server semantics it has."""
-
     group: str
     version: str
     kind: str
     plural: str
     namespaced: bool = True
-    # A `status` subresource: writes to the object leave status alone, and the reverse.
     status: bool = False
-    # A change outside metadata and status increments `metadata.generation`.
     generation: bool = False
-    # The propagation policy of a delete that names none.
     propagation: str = "Background"
-    # A custom resource. Its CRD's structural schema prunes unknown fields and sets the server-side
-    # apply type of its lists. It takes no strategic merge patch.
     custom: bool = False
     schema: Any = field(default=None, compare=False, hash=False)
 
@@ -151,16 +118,10 @@ class Kind:
 
     @property
     def resource(self) -> str:
-        """The name the API server's messages use, such as `jobs.batch`."""
         return f"{self.plural}.{self.group}" if self.group else self.plural
 
     def list_type(self, names: Sequence[str], items: Sequence[Any]) -> tuple[str, ...] | str | None:
-        """Return how server-side apply treats the list at field path `names`.
-
-        The result is the keys of a map list, "set", or None for an atomic list. A custom resource's
-        lists outside its metadata are atomic unless its schema says `x-kubernetes-list-type: map`
-        or `set`.
-        """
+        """Return how server-side apply treats the list at `names`: map keys, "set", or None."""
         if not self.custom or tuple(names[:1]) == ("metadata",):
             return "set" if names[-1] in _SET_LISTS else _list_keys(names[-1], items)
         node = _schema_at(self.schema, names)
@@ -186,7 +147,6 @@ NODE = Kind("", "v1", "Node", "nodes", namespaced=False, status=True)
 NAMESPACE_KIND = Kind("", "v1", "Namespace", "namespaces", namespaced=False, status=True)
 STATEFUL_SET = Kind("apps", "v1", "StatefulSet", "statefulsets", status=True, generation=True)
 DEPLOYMENT = Kind("apps", "v1", "Deployment", "deployments", status=True, generation=True)
-# The API default for a Job delete orphans its pods.
 JOB = Kind("batch", "v1", "Job", "jobs", status=True, generation=True, propagation="Orphan")
 LEASE = Kind("coordination.k8s.io", "v1", "Lease", "leases")
 CRD = Kind(
@@ -224,11 +184,6 @@ def custom_kind(
     namespaced: bool = True,
     schema: Mapping[str, Any] | None = None,
 ) -> Kind:
-    """Return a custom resource kind with a status subresource.
-
-    It behaves as a CRD with `subresources.status` serves it. `schema` is its structural
-    `openAPIV3Schema`.
-    """
     return Kind(
         group,
         version,
@@ -243,7 +198,6 @@ def custom_kind(
 
 
 def node(name: str, **labels: str) -> dict:
-    """Return a Node as its kubelet registers it, with the `kubernetes.io/hostname` label."""
     return {
         "apiVersion": "v1",
         "kind": "Node",
@@ -251,11 +205,8 @@ def node(name: str, **labels: str) -> dict:
     }
 
 
-# The Ready condition a kubelet that reports in sets on its Node.
 NODE_READY = {"type": "Ready", "status": "True"}
 
-
-# Time.
 
 START = datetime(2026, 11, 27, 10, 0, tzinfo=UTC).timestamp()
 
@@ -278,11 +229,8 @@ def _time(seconds: float) -> str:
 
 
 def _micro_time(seconds: float) -> str:
-    """Return a Lease's MicroTime for `seconds`."""
     return datetime.fromtimestamp(seconds, UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
-
-# Selectors.
 
 _REQUIREMENT = re.compile(
     r"^\s*(?P<not>!)?\s*(?P<key>[A-Za-z0-9./_-]+)\s*"
@@ -307,7 +255,6 @@ def _split_requirements(text: str) -> list[str]:
 
 
 def match_labels(text: str | None) -> Callable[[Mapping[str, str]], bool]:
-    """Return a test for an object's labels from a selector's string form."""
     if not text:
         return lambda labels: True
     tests: list[Callable[[Mapping[str, str]], bool]] = []
@@ -338,7 +285,6 @@ def match_labels(text: str | None) -> Callable[[Mapping[str, str]], bool]:
 
 
 def selector_matches(selector: Mapping[str, Any] | None, labels: Mapping[str, str]) -> bool:
-    """Whether a `LabelSelector` object (matchLabels, matchExpressions) selects `labels`."""
     if not selector:
         return False
     for key, value in (selector.get("matchLabels") or {}).items():
@@ -357,7 +303,6 @@ def selector_matches(selector: Mapping[str, Any] | None, labels: Mapping[str, st
     return True
 
 
-# The field selectors each kind serves, beyond metadata.name and metadata.namespace.
 _FIELD_LABELS = {
     "Pod": {
         "spec.nodeName",
@@ -403,11 +348,7 @@ def match_fields(kind: Kind, text: str | None) -> Callable[[Mapping[str, Any]], 
     return lambda obj: all(test(obj) for test in tests)
 
 
-# Field sets, as server-side apply tracks them.
-#
-# A path names one field in FieldsV1 form: `f:<name>` for a map key, `k:{...}` for the item of an
-# associative list, `v:<json>` for a member of a set. Lists the table below names merge by those
-# keys. Every other list is atomic: its manager owns it and replaces it as a whole.
+# FieldsV1 paths: `f:<name>` map key, `k:{...}` list item, `v:<json>` set member.
 
 _LIST_KEYS: dict[str, tuple[str, ...]] = {
     "conditions": ("type",),
@@ -428,7 +369,6 @@ _LIST_KEYS: dict[str, tuple[str, ...]] = {
     "volumes": ("name",),
 }
 _SET_LISTS = {"finalizers"}
-# Metadata the server owns: never in a field set, never changed by a client write.
 _SERVER_METADATA = (
     "name",
     "namespace",
@@ -471,7 +411,6 @@ def _item_path(item: Mapping[str, Any], keys: tuple[str, ...]) -> str:
 def _fields(
     value: Any, kind: Kind, path: FieldPath = (), names: tuple[str, ...] = ()
 ) -> dict[FieldPath, bool]:
-    """Each field path in `value`, mapped to whether it is a leaf: a scalar or atomic list."""
     out: dict[FieldPath, bool] = {}
     if not isinstance(value, dict):
         return out
@@ -518,7 +457,6 @@ def _step(value: Any, element: str) -> Any:
 
 @functools.cache
 def _element(text: str) -> Any:
-    """Return a list element's key or value as its field path spells it, without changing it."""
     return json.loads(text)
 
 
@@ -531,11 +469,6 @@ def _lookup(value: Any, path: FieldPath) -> Any:
 
 
 class _Finder:
-    """A `_lookup` in one document that is not changed while it is searched.
-
-    Field paths share their prefixes, so each prefix is walked once.
-    """
-
     def __init__(self, document: Any) -> None:
         self._found: dict[FieldPath, Any] = {(): document}
 
@@ -562,7 +495,6 @@ def _remove_path(obj: Any, path: FieldPath) -> None:
 
 
 def _merge_applied(live: Any, applied: Any, kind: Kind, names: tuple[str, ...] = ()) -> Any:
-    """Return `applied` merged into `live`: maps by key, map lists by item key."""
     if isinstance(applied, dict) and isinstance(live, dict):
         out = dict(live)
         for key, value in applied.items():
@@ -588,9 +520,6 @@ def _merge_applied(live: Any, applied: Any, kind: Kind, names: tuple[str, ...] =
     return _clone(applied)
 
 
-# Structural schemas: what a CRD's `openAPIV3Schema` keeps of a custom resource.
-
-# ObjectMeta's fields. The API server drops any other field under metadata.
 _OBJECT_META = {
     "name",
     "generateName",
@@ -647,10 +576,6 @@ def _prune_value(value: Any, schema: Mapping[str, Any], at: str, warnings: list[
 
 
 def prune(schema: Mapping[str, Any], obj: dict) -> list[str]:
-    """Drop the fields of a custom resource that its structural schema does not know.
-
-    Pruning happens in place. Return the warnings the API server sends for the dropped fields.
-    """
     warnings: list[str] = []
     meta = obj.get("metadata")
     if isinstance(meta, dict):
@@ -663,9 +588,6 @@ def prune(schema: Mapping[str, Any], obj: dict) -> list[str]:
         if key not in body:
             del obj[key]
     return warnings
-
-
-# Node selection, as the scheduler and the kubelet's admission check it.
 
 
 def _requirement(requirement: Mapping[str, Any], present: bool, value: Any) -> bool:
@@ -689,14 +611,12 @@ def _requirement(requirement: Mapping[str, Any], present: bool, value: Any) -> b
 
 def _term_matches(term: Mapping[str, Any], labels: Mapping[str, str], name: str) -> bool:
     expressions, fields = term.get("matchExpressions") or [], term.get("matchFields") or []
-    # An empty term selects no node.
     if not expressions and not fields:
         return False
     for requirement in expressions:
         key = requirement.get("key", "")
         if not _requirement(requirement, key in labels, labels.get(key)):
             return False
-    # metadata.name is the one node field. It is not a label.
     return all(
         requirement.get("key") == "metadata.name" and _requirement(requirement, True, name)
         for requirement in fields
@@ -704,7 +624,6 @@ def _term_matches(term: Mapping[str, Any], labels: Mapping[str, str], name: str)
 
 
 def node_fits(spec: Mapping[str, Any], node: Mapping[str, Any]) -> bool:
-    """Whether a pod's node selector and required node affinity admit `node`."""
     labels, name = node["metadata"].get("labels") or {}, node["metadata"]["name"]
     if any(labels.get(key) != value for key, value in (spec.get("nodeSelector") or {}).items()):
         return False
@@ -751,7 +670,6 @@ def _decode_fields(trie: Mapping[str, Any], at: FieldPath = ()) -> set[FieldPath
 
 
 def _dotted(path: FieldPath) -> str:
-    """Return a path as the API server's conflict messages print it: `.spec.replicas`."""
     out = ""
     for element in path:
         prefix, _, rest = element.partition(":")
@@ -801,16 +719,12 @@ def _managers(obj: Mapping[str, Any]) -> list[_Manager]:
 
 
 def managers_of(obj: Mapping[str, Any], path: str) -> set[str]:
-    """Return the managers that own a field of `obj` or below it, given as `spec.replicas`."""
     prefix = tuple(f"f:{name}" for name in path.split("."))
     return {
         manager.manager
         for manager in _managers(obj)
         if any(owned[: len(prefix)] == prefix for owned in manager.fields)
     }
-
-
-# Patches.
 
 
 def _pointer(text: str) -> list[str]:
@@ -833,7 +747,6 @@ def _resolve(doc: Any, parts: Sequence[str], text: str) -> Any:
 
 
 def json_patch(doc: Any, operations: Sequence[Mapping[str, Any]]) -> Any:
-    """Return an RFC 6902 patch of a copy of `doc`, applied all or nothing."""
     doc = _clone(doc)
     for operation in operations:
         op, text = operation.get("op"), str(operation.get("path", ""))
@@ -881,7 +794,6 @@ def json_patch(doc: Any, operations: Sequence[Mapping[str, Any]]) -> Any:
 
 
 def merge_patch(target: Any, patch: Any) -> Any:
-    """Return the RFC 7386 merge patch of `target` by `patch`."""
     if not isinstance(patch, dict):
         return _clone(patch)
     out = dict(target) if isinstance(target, dict) else {}
@@ -902,11 +814,6 @@ def _directives(value: Any) -> Any:
 
 
 def strategic_merge_patch(target: Any, patch: Any, name: str = "") -> Any:
-    """Return a strategic merge patch of `target` by `patch`.
-
-    Lists with merge keys merge by key. `$patch: delete` and `$patch: replace` act as the API server
-    applies them.
-    """
     if not isinstance(patch, dict):
         return _directives(patch)
     if patch.get("$patch") == "replace":
@@ -945,8 +852,6 @@ def _strategic_list(live: list, patch: list, name: str) -> list:
     return out
 
 
-# Validation.
-
 _SUBDOMAIN = re.compile(r"[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*")
 _DNS_LABEL = re.compile(r"[a-z0-9]([-a-z0-9]*[a-z0-9])?")
 _LABEL_VALUE = re.compile(r"(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])?")
@@ -955,7 +860,6 @@ _MICRO_TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,9})?(Z|[+-]\d\d
 # A ConfigMap holds at most 1 MiB.
 CONFIG_MAP_BYTES = 1024 * 1024
 _RESTART_POLICIES = ("Always", "OnFailure", "Never")
-# Pod spec fields an update may change, and the API server's refusal of any other.
 _POD_UPDATE = (
     "pod updates may not change fields other than `spec.containers[*].image`,"
     "`spec.initContainers[*].image`,`spec.activeDeadlineSeconds`,`spec.tolerations` (only "
@@ -1051,7 +955,6 @@ def _validate_pod_spec(spec: Mapping[str, Any], at: str) -> list[tuple[str, str]
 
 
 def _validate_pod_update(old: Mapping[str, Any], new: Mapping[str, Any]) -> list[tuple[str, str]]:
-    """Return the API server's errors for a pod spec update, including gates and node affinity."""
     before, after = old.get("spec", {}), new.get("spec", {})
     gates = [gate["name"] for gate in before.get("schedulingGates") or []]
     kept = [gate["name"] for gate in after.get("schedulingGates") or []]
@@ -1075,7 +978,6 @@ def _validate_pod_update(old: Mapping[str, Any], new: Mapping[str, Any]) -> list
                 container["image"] = images[container["name"]]
     if "activeDeadlineSeconds" in after:
         candidate["activeDeadlineSeconds"] = after["activeDeadlineSeconds"]
-    # Tolerations may only be added: every existing one must remain.
     tolerations = after.get("tolerations") or []
     if all(toleration in tolerations for toleration in before.get("tolerations") or []):
         if "tolerations" in after:
@@ -1083,8 +985,6 @@ def _validate_pod_update(old: Mapping[str, Any], new: Mapping[str, Any]) -> list
         else:
             candidate.pop("tolerations", None)
     if gates:
-        # A pod held at a scheduling gate may take a node selector and node affinity it did not
-        # have, so a controller can pin it before it schedules.
         selector = after.get("nodeSelector")
         if selector is not None and all(
             selector.get(k) == v for k, v in (before.get("nodeSelector") or {}).items()
@@ -1231,48 +1131,32 @@ def _invalid(kind: Kind, name: str, causes: Sequence[tuple[str, str]]) -> ApiErr
     )
 
 
-# The kubelet's outcomes for one pod. `ObjectStore.kubelet` returns one for each pod it runs.
-
-
 @dataclass(frozen=True)
 class Run:
-    """The containers start and keep running. A Job's pod stays active."""
-
     ready: bool = True
     log: str = ""
 
 
 @dataclass(frozen=True)
 class Exit:
-    """The containers run, then exit with `code`, having printed `log`."""
-
     code: int = 0
     log: str = ""
 
 
 @dataclass(frozen=True)
 class Wait:
-    """A container cannot start, as with `CreateContainerConfigError`: the pod stays Pending."""
-
     reason: str
     message: str = ""
 
 
 @dataclass(frozen=True)
 class Reject:
-    """The kubelet refuses the pod at admission, as with `OutOfnvidia.com/gpu`: it fails."""
-
     reason: str
     message: str = ""
 
 
 @dataclass(frozen=True)
 class Evict:
-    """The kubelet ends the pod for its node's sake, as for disk pressure or a shutdown.
-
-    The pod fails with `reason` and the DisruptionTarget condition.
-    """
-
     reason: str = "Evicted"
     message: str = "The node was low on resource: ephemeral-storage."
 
@@ -1281,11 +1165,6 @@ Outcome = Run | Exit | Wait | Reject | Evict
 
 
 def default_kubelet(pod: Mapping[str, Any]) -> Outcome:
-    """Return the outcome of a pod under the default kubelet.
-
-    A Job's pod exits 0 and every other pod runs. A deleted pod keeps running until its grace period
-    ends, as a process that ignores SIGTERM does.
-    """
     meta = pod.get("metadata", {})
     if meta.get("deletionTimestamp"):
         return Run()
@@ -1294,7 +1173,6 @@ def default_kubelet(pod: Mapping[str, Any]) -> Outcome:
 
 
 def image_id(image: str) -> str:
-    """Return the image ID the runtime reports, which is the image's digest form."""
     name, at, digest = image.partition("@")
     repository = re.sub(r":[^/:]+$", "", name)
     return (
@@ -1304,8 +1182,6 @@ def image_id(image: str) -> str:
 
 @dataclass(frozen=True)
 class Deletion:
-    """One client delete, with the propagation policy it sent."""
-
     kind: str
     namespace: str
     name: str
@@ -1346,7 +1222,6 @@ _FAULT_MESSAGES = {
     504: "the server was unable to return a response in the time allotted",
 }
 _SYSTEM = "kube-controller-manager"
-# The finalizer the Job controller keeps on each pod until it has counted it.
 TRACKING = "batch.kubernetes.io/job-tracking"
 _UNKNOWN_FORMAT = (
     "the body of the request was in an unknown format - accepted media types include: "
@@ -1358,11 +1233,6 @@ _GENERATE = "bcdfghjklmnpqrstvwxz2456789"
 
 
 class StoreTransport(httpx2.MockTransport):
-    """An httpx2 transport onto one store.
-
-    lightkube deep-copies the transport it is given, and a copy must still reach the same store.
-    """
-
     def __deepcopy__(self, memo: dict) -> StoreTransport:
         return self
 
@@ -1377,13 +1247,6 @@ def _locked(method: Callable[..., Any]) -> Callable[..., Any]:
 
 
 class ObjectStore:
-    """An in-memory Kubernetes API server and the controllers a test needs behind it.
-
-    Every verb returns copies. Writes that change nothing keep the object's resourceVersion and
-    send no watch event, as the API server does. Controllers, the scheduler, the kubelet and the
-    garbage collector run only in `settle()`, so a test sees the cluster between their steps.
-    """
-
     def __init__(
         self, clock: Callable[[], float] | None = None, kinds: Sequence[Kind] = KINDS
     ) -> None:
@@ -1400,7 +1263,6 @@ class ObjectStore:
         self._pages: dict[str, tuple[int, list[dict]]] = {}
         self._logs: dict[tuple[str, str, str], str] = {}
         self._warnings: list[str] = []
-        # The warnings of the last call, as the API server sends them in `Warning` headers.
         self.last_warnings: list[str] = []
         self._random = random.Random(0)
         self.faults: list[_Fault] = []
@@ -1408,14 +1270,9 @@ class ObjectStore:
         self.validators: dict[Kind, list[Callable[[dict, dict | None], None]]] = {}
         self.kubelet: Callable[[dict], Outcome] = default_kubelet
         self.version = "v1.37.3"
-        # A Job delete that does not send Background fails the test: the API default for Jobs
-        # orphans their pods.
+        # The API default for a Job delete orphans its pods, so a non-Background delete fails.
         self.strict_job_deletes = True
-        # StatefulSets and Deployments, as (kind, name), whose controller a test holds. That
-        # controller has not seen their latest spec, so their status and pods stay as they were.
         self.held: set[tuple[str, str]] = set()
-
-    # Kinds and keys.
 
     def define(self, kind: Kind) -> Kind:
         self._objects.setdefault(kind, {})
@@ -1424,10 +1281,6 @@ class ObjectStore:
         return kind
 
     def define_crd(self, crd: Mapping[str, Any]) -> Kind:
-        """Serve the custom resource that a CustomResourceDefinition describes, and store the CRD.
-
-        The resource is served at the CRD's storage version, with that version's schema.
-        """
         spec = crd["spec"]
         version = next(v for v in spec["versions"] if v.get("storage"))
         kind = Kind(
@@ -1446,7 +1299,6 @@ class ObjectStore:
         return kind
 
     def _registered(self, kind: Kind) -> Kind:
-        """Return the kind as the store serves it, with its schema."""
         found = self._kinds.get((kind.api_version, kind.kind))
         if found is None:
             raise ApiError(404, f"the server could not find the requested resource {kind.resource}")
@@ -1478,10 +1330,7 @@ class ObjectStore:
 
     @property
     def resource_version(self) -> str:
-        """The latest resourceVersion the store has written."""
         return str(self._rv)
-
-    # Faults.
 
     def fail(
         self,
@@ -1494,10 +1343,7 @@ class ObjectStore:
         times: int = 1,
         commit: bool = False,
     ) -> None:
-        """Refuse the next `times` calls of `verb` on `kind` and `name` with `code`.
-
-        With `commit`, each call takes effect first, as when the connection drops before the reply.
-        """
+        """Refuse the next `times` calls of `verb` on `kind` and `name` with `code`."""
         text = message or _FAULT_MESSAGES.get(code, "injected failure")
         self.faults.append(_Fault(verb, kind, name, code, text, times, commit))
 
@@ -1528,8 +1374,6 @@ class ObjectStore:
                 raise fault.error()
             return result
 
-    # Reads.
-
     def get(self, kind: Kind, namespace: str | None, name: str) -> dict:
         kind = self._registered(kind)
         return self._call("get", kind, name, lambda: _clone(self._live(kind, namespace, name)))
@@ -1544,11 +1388,6 @@ class ObjectStore:
         limit: int | None = None,
         continue_: str | None = None,
     ) -> dict:
-        """Return a List object.
-
-        With `limit`, a `continue` token reads the next page of the same snapshot. The token expires
-        with the resourceVersion it was taken at.
-        """
         kind = self._registered(kind)
 
         def run() -> dict:
@@ -1571,7 +1410,6 @@ class ObjectStore:
                 self._pages[token] = (rv, rest)
                 metadata["continue"] = token
                 metadata["remainingItemCount"] = len(rest)
-            # The API server leaves apiVersion and kind off a list's items.
             out = [
                 {k: v for k, v in item.items() if k not in ("apiVersion", "kind")} for item in page
             ]
@@ -1607,11 +1445,6 @@ class ObjectStore:
         field_selector: str | None = None,
         bookmarks: bool = False,
     ) -> list[dict]:
-        """Return the watch events after `resource_version`, as a watch delivers them.
-
-        Without a resourceVersion, the current objects arrive as ADDED. An expired resourceVersion
-        raises 410 Gone, and the client lists again.
-        """
         kind = self._registered(kind)
 
         def run() -> list[dict]:
@@ -1669,7 +1502,6 @@ class ObjectStore:
 
     @_locked
     def compact(self) -> None:
-        """Expire every resourceVersion up to the current one, as etcd compaction does."""
         self._compacted = self._rv
         self._events = []
 
@@ -1704,8 +1536,6 @@ class ObjectStore:
 
         return self._call("logs", POD, pod, run)
 
-    # Writes.
-
     def create(
         self, obj: Mapping[str, Any], *, field_manager: str = "test", dry_run: bool = False
     ) -> dict:
@@ -1723,10 +1553,6 @@ class ObjectStore:
         subresource: str = "",
         dry_run: bool = False,
     ) -> dict:
-        """Update an object (PUT).
-
-        A resourceVersion in `obj` must be the live one.
-        """
         kind = self.kind_of(obj)
         meta = obj.get("metadata", {})
 
@@ -1750,11 +1576,6 @@ class ObjectStore:
         subresource: str = "",
         dry_run: bool = False,
     ) -> dict:
-        """Patch an object with a `json`, `merge` or `strategic` merge patch.
-
-        The patch applies all or nothing. A resourceVersion the patch sets must be the live one. A
-        custom resource takes no strategic merge patch.
-        """
         kind = self._registered(kind)
 
         def run() -> dict:
@@ -1798,12 +1619,6 @@ class ObjectStore:
         subresource: str = "",
         dry_run: bool = False,
     ) -> dict:
-        """Apply an object server-side as `field_manager`.
-
-        A field another manager owns with another value is a conflict unless `force` takes it over.
-        A field this manager applied before and no longer applies goes, unless another manager owns
-        it.
-        """
         if not field_manager:
             raise ApiError(
                 400,
@@ -1830,13 +1645,6 @@ class ObjectStore:
         grace_period: int | None = None,
         dry_run: bool = False,
     ) -> dict:
-        """Delete the object.
-
-        Its finalizers hold it, terminating, until they are removed. `Background` leaves its
-        dependents to the garbage collector, `Orphan` removes their owner references first, and
-        `Foreground` deletes them before the owner. A pod on a node terminates for
-        `terminationGracePeriodSeconds` unless `grace_period` sets it, and 0 forces it out at once.
-        """
         kind = self._registered(kind)
 
         def run() -> dict:
@@ -1864,11 +1672,8 @@ class ObjectStore:
 
         return self._call("delete", kind, name, run)
 
-    # Out-of-band changes: what another client or an etcd edit does, with no validation.
-
     @_locked
     def put(self, obj: Mapping[str, Any]) -> dict:
-        """Store `obj` as it is, with a new resourceVersion and a watch event."""
         kind = self.kind_of(obj)
         new = _clone(dict(obj))
         meta = new.setdefault("metadata", {})
@@ -1883,18 +1688,13 @@ class ObjectStore:
 
     @_locked
     def remove(self, kind: Kind, namespace: str | None, name: str) -> None:
-        """Remove the object at once, as an etcd edit does, past its finalizers."""
         kind = self._registered(kind)
         obj = self._live(kind, namespace, name)
         self._remove(kind, _clone(obj))
 
     @_locked
     def live(self, kind: Kind, namespace: str | None = None) -> list[dict]:
-        """Return the stored objects themselves, oldest first.
-
-        Changing one in place is an out-of-band edit: it takes no resourceVersion and sends no watch
-        event.
-        """
+        """Return the stored objects themselves, oldest first."""
         kind = self._registered(kind)
         return [
             obj for (ns, _), obj in self._objects[kind].items() if not namespace or ns == namespace
@@ -1902,7 +1702,6 @@ class ObjectStore:
 
     @_locked
     def restart_container(self, namespace: str, pod: str, container: str) -> dict:
-        """Restart one running container, which gets a new container ID and start."""
         old = self._live(POD, namespace, pod)
         new = _clone(old)
         for status in new.get("status", {}).get("containerStatuses") or []:
@@ -1919,8 +1718,6 @@ class ObjectStore:
                 status["state"] = {"running": {"startedAt": self._now()}}
         self._system(POD, old, new, "kubelet")
         return _clone(self._live(POD, namespace, pod))
-
-    # The write pipeline.
 
     def _conflict(self, kind: Kind, name: str) -> ApiError:
         return ApiError(
@@ -1983,10 +1780,6 @@ class ObjectStore:
     def _view(
         self, kind: Kind, obj: Mapping[str, Any] | None, subresource: str, *, copy: bool = True
     ) -> dict:
-        """Return the part of `obj` that a write to `subresource` manages.
-
-        Without `copy`, the view shares its values with `obj`, for a caller that only reads it.
-        """
         if obj is None:
             return {}
         take = _clone if copy else _same
@@ -2007,7 +1800,6 @@ class ObjectStore:
     def _track(
         self, kind: Kind, old: dict | None, new: dict, manager: str, subresource: str
     ) -> None:
-        """Give `manager` an Update entry for the fields this write changed."""
         managers = _managers(new)
         before = self._view(kind, old, subresource, copy=False)
         after = self._view(kind, new, subresource, copy=False)
@@ -2044,10 +1836,6 @@ class ObjectStore:
 
     @staticmethod
     def _comparable(obj: Mapping[str, Any]) -> dict:
-        """Return `obj` without what every write changes, to compare and never to change.
-
-        Only the maps that lose a key are copies.
-        """
         out = dict(obj)
         if "metadata" in out:
             meta = out["metadata"] = dict(out["metadata"])
@@ -2251,9 +2039,7 @@ class ObjectStore:
         return _clone(new)
 
     def _system(self, kind: Kind, old: dict, new: dict, manager: str) -> None:
-        """Write as a controller, scheduler or kubelet does: no validation or generation."""
         if new == old:
-            # Most controller passes change nothing, and an unchanged write keeps the object.
             return
         new["metadata"]["managedFields"] = _clone(old["metadata"].get("managedFields") or [])
         self._track(kind, old, new, manager, "")
@@ -2309,7 +2095,6 @@ class ObjectStore:
                 [(other, path)] = conflicts
                 detail = f"1 conflict: conflict with {named(other)}: {_dotted(path)}"
             else:
-                # The API server groups several conflicts by manager, in manager order.
                 paths: dict[str, list[str]] = {}
                 for other, path in conflicts:
                     paths.setdefault(named(other), []).append(_dotted(path))
@@ -2391,11 +2176,9 @@ class ObjectStore:
             grace = spec.get("terminationGracePeriodSeconds", 30)
             if grace_period is not None:
                 grace = grace_period
-            # A pod no kubelet runs, or one that finished, goes at once.
             if not spec.get("nodeName") or phase in ("Succeeded", "Failed"):
                 grace = 0
         if meta.get("deletionTimestamp"):
-            # Deleting again may only shorten a pod's grace period.
             current = meta.get("deletionGracePeriodSeconds") or 0
             if dry_run or kind != POD or grace_period is None or grace_period >= current:
                 return _clone(obj)
@@ -2417,15 +2200,8 @@ class ObjectStore:
         self._commit(kind, new, obj)
         return _clone(new)
 
-    # The cluster behind the API.
-
     @_locked
     def settle(self, limit: int = 500) -> None:
-        """Run the controllers, scheduler, kubelet and garbage collector until nothing changes.
-
-        The controllers are the Job and StatefulSet controllers. Each makes one step per object per
-        pass, so watches see every transition.
-        """
         for _ in range(limit):
             before = self._rv
             self._collect()
@@ -2469,10 +2245,6 @@ class ObjectStore:
         self._system(kind, obj, new, manager)
 
     def _collect(self) -> None:
-        """Run the garbage collector.
-
-        It identifies an owner by apiVersion, kind, name and uid.
-        """
         for kind, stored in self._all():
             obj = self._current(kind, stored)
             if obj is None or not obj["metadata"].get("deletionTimestamp"):
@@ -2491,7 +2263,6 @@ class ObjectStore:
                     self._system(dependent_kind, dependent, new, "kube-garbage-collector")
                 self._drop_finalizer(kind, obj, "orphan")
             elif "foregroundDeletion" in finalizers:
-                # Every dependent goes, but only those that block owner deletion hold the owner.
                 dependents = self._dependents(uid)
                 blocking = []
                 for dependent_kind, dependent in dependents:
@@ -2514,8 +2285,6 @@ class ObjectStore:
             namespace = obj["metadata"].get("namespace", "")
 
             def alive(ref: Mapping[str, Any], namespace: str = namespace) -> bool:
-                # An owner is the object the reference names in full. An object in another namespace
-                # does not count.
                 owner = uids.get(ref.get("uid", ""))
                 if owner is None:
                     return False
@@ -2601,7 +2370,6 @@ class ObjectStore:
 
     def _run_jobs(self) -> None:
         jobs = {job["metadata"]["uid"] for job in self._objects[JOB].values()}
-        # A pod whose Job is gone keeps no tracking finalizer.
         for pod in list(self._objects[POD].values()):
             refs = pod["metadata"].get("ownerReferences") or []
             if TRACKING in (pod["metadata"].get("finalizers") or []) and not any(
@@ -2615,7 +2383,6 @@ class ObjectStore:
                 c.get("type") in ("Complete", "Failed") and c.get("status") == "True"
                 for c in status.get("conditions") or []
             )
-            # The controller counts each finished pod once, then releases its finalizer.
             counted = [
                 pod
                 for pod in pods
@@ -2713,7 +2480,6 @@ class ObjectStore:
         return self._create(POD, pod, _SYSTEM, False)
 
     def _run_deployments(self) -> None:
-        """Roll out each Deployment spec at once, and make no pods."""
         for deployment in list(self._objects[DEPLOYMENT].values()):
             meta = deployment["metadata"]
             if meta.get("deletionTimestamp") or (DEPLOYMENT.kind, meta["name"]) in self.held:
@@ -2870,11 +2636,6 @@ class ObjectStore:
             self._system(POD, pod, new, "kube-scheduler")
 
     def _run_pods(self) -> None:
-        """Run each node's kubelet.
-
-        A pod bound to a node the cluster lacks never runs. A node whose Ready condition is not
-        True, as a lost one, starts, ends and reports no pod.
-        """
         nodes = {node["metadata"]["name"]: node for node in self._objects[NODE].values()}
         for pod in list(self._objects[POD].values()):
             spec, status = pod.get("spec") or {}, pod.get("status") or {}
@@ -2902,11 +2663,6 @@ class ObjectStore:
                 self._system(POD, pod, _clone(new), "kubelet")
 
     def _short(self, pod: Mapping[str, Any], host: Mapping[str, Any]) -> Reject | None:
-        """Return the kubelet's refusal of a pod whose extended resources exceed the node's.
-
-        The result is None when the pod fits. Extended resources are those such as GPUs. The pod's
-        limits count with those of the pods running on its node.
-        """
         allocatable = (host.get("status") or {}).get("allocatable") or {}
 
         def limits(of: Mapping[str, Any]) -> Counter[str]:
@@ -2939,7 +2695,6 @@ class ObjectStore:
         return None
 
     def _terminate(self, pod: dict, phase: str) -> None:
-        """Stop a deleted pod's containers: when they exit, or when the grace period ends."""
         meta = pod["metadata"]
         if not meta.get("deletionGracePeriodSeconds"):
             return
@@ -2954,17 +2709,11 @@ class ObjectStore:
             new = _clone(pod)
             if phase not in ("Succeeded", "Failed"):
                 new.setdefault("status", {})["phase"] = "Failed"
-        # The kubelet's final delete: the pod goes once its finalizers do.
         new["metadata"]["deletionGracePeriodSeconds"] = 0
         new["metadata"]["deletionTimestamp"] = self._now()
         self._system(POD, pod, new, "kubelet")
 
     def _pod_status(self, pod: dict, phase: str, outcome: Outcome) -> dict | None:
-        """Return `pod` with the status `outcome` gives it, or None when nothing is reported.
-
-        Only its status is a copy. The rest is the stored pod's own, which the caller copies before
-        it writes.
-        """
         new = {**pod, "status": _clone(pod.get("status") or {})}
         status = new["status"]
         spec = pod.get("spec") or {}
@@ -3091,10 +2840,7 @@ class ObjectStore:
         status["conditions"] = conditions
         return new
 
-    # HTTP.
-
     def transport(self) -> StoreTransport:
-        """Return an httpx2 transport that serves the store, for lightkube's `Client`."""
         return StoreTransport(self.handle)
 
     def handle(self, request: httpx2.Request) -> httpx2.Response:
@@ -3104,7 +2850,6 @@ class ObjectStore:
                 response = self._serve(request)
             except ApiError as error:
                 response = httpx2.Response(error.code, json=error.status())
-            # The API server's warnings, such as the unknown fields it pruned.
             warnings = [("Warning", f"299 - {json.dumps(text)}") for text in self.last_warnings]
             if not warnings:
                 return response
@@ -3310,7 +3055,6 @@ def _body(request: httpx2.Request) -> Any:
 
 
 def _normalize(kind: Kind, obj: dict) -> None:
-    """Drop the empty lists the API server's serialization omits."""
     if kind == POD and obj.get("spec", {}).get("schedulingGates") == []:
         del obj["spec"]["schedulingGates"]
     meta = obj.get("metadata", {})
@@ -3320,7 +3064,6 @@ def _normalize(kind: Kind, obj: dict) -> None:
 
 
 def _removable(obj: Mapping[str, Any]) -> bool:
-    """Report whether a deleted object goes, once it has no finalizers and no grace period left."""
     meta = obj["metadata"]
     return bool(
         meta.get("deletionTimestamp")
@@ -3334,8 +3077,6 @@ def _pod_ready(pod: Mapping[str, Any]) -> bool:
     return any(c.get("type") == "Ready" and c.get("status") == "True" for c in conditions)
 
 
-# The Kubernetes target's rig, over the store.
-
 NAMESPACE = "fleet"
 NODES = {"engine-1": "gpu-a", "engine-2": "gpu-b"}
 IMAGE = "registry.example/engine@sha256:" + "e" * 64
@@ -3348,20 +3089,16 @@ SECRET = "engine-key-value-" + "k" * 30
 CHART = Path(__file__).resolve().parents[2] / "deploy/helm/narwhal"
 SECRET_NAME = "engine-key-v1"
 SECRET_KEY = "api-key"
-# The routers' control token, which only its Secret holds.
 CONTROL_SECRET = "c7" * 32
 CONTROL_SECRET_NAME = "router-token-v1"
 CONTROL_SECRET_KEY = "token"
 GPU = "gpu.example.com/gpu"
 RDMA = "rdma.example.com/hca"
 STATE_CLAIM = "narwhal-state"
-# The engines' ServiceAccount and the sidecars' user, as the chart's settings name them.
 ENGINE_ACCOUNT = "narwhal-engine"
 SIDECAR_USER = 10002
-# The gate kinds whose commands call an engine's API.
 ENGINE_CALLERS = {
     "key-check",
-    # They read an engine pod's evidence from its attestation sidecar, with the engine's key.
     "engine-check",
     "pod-evidence",
     "transfer-measure",
@@ -3372,19 +3109,15 @@ ENGINE_CALLERS = {
     "preflight",
 }
 COMPONENT = "app.kubernetes.io/component"
-# The cluster's nodes: the engines' nodes, the node a misplaced engine pod lands on, and the
-# routers' node.
 CLUSTER_NODES = (*NODES.values(), "gpu-c", "cpu-a")
 SERVER = "https://kubernetes.stub"
 
 
 def keyed_kinds() -> set[str]:
-    """Return the gate kinds whose Jobs get the engine API key, as the controller builds them."""
     return set(kubernetes_objects.CREDENTIAL_KINDS)
 
 
 def environment() -> dict[str, str]:
-    """Return the deployment variables of the stub's two-engine fleet, with one fabric interface."""
     return {
         "NARWHAL_KUBERNETES_NAMESPACE": NAMESPACE,
         "NARWHAL_KUBERNETES_GPU_RESOURCE": GPU,
@@ -3425,7 +3158,6 @@ def environment() -> dict[str, str]:
 
 
 def emitted(files: Mapping[str, bytes]) -> str:
-    """Return the log `kubernetes_gate run` prints for `files`."""
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         kubernetes_gate.emit(dict(files))
@@ -3442,12 +3174,6 @@ def _returns(command: Sequence[str]) -> dict[str, str]:
 
 
 class _Objects(MutableMapping[str, dict]):
-    """One kind's objects in the rig's namespace, by name, as test_kubernetes_target reads them.
-
-    Reading gives the stored object itself, so a test's in-place edit is an out-of-band change.
-    Setting stores an object as it is. Deleting removes it at once.
-    """
-
     def __init__(
         self, store: ObjectStore, kind: Kind, keep: Callable[[dict], bool] = lambda obj: True
     ) -> None:
@@ -3485,7 +3211,6 @@ class _Objects(MutableMapping[str, dict]):
 
 
 def _workload(pod: Mapping[str, Any]) -> bool:
-    """Report whether a pod is one the fleet's StatefulSets run, not a Job's."""
     return not any(r.get("kind") == "Job" for r in pod["metadata"].get("ownerReferences") or [])
 
 
@@ -3493,8 +3218,7 @@ def _gate_inputs(config_map: Mapping[str, Any]) -> bool:
     return (config_map["metadata"].get("labels") or {}).get(COMPONENT) == kubernetes_objects.GATE
 
 
-# The kubelet's expansion of a container's command and environment: `$$` is `$`, and `$(NAME)`
-# is the value of a variable the container defines before it, or stays as written.
+# `$$` is `$`; `$(NAME)` is a variable the container defines before it, or stays as written.
 EXPANSION = re.compile(r"\$\$|\$\(([A-Za-z_][A-Za-z0-9_]*)\)")
 
 
@@ -3503,7 +3227,6 @@ def kubelet_expand(value: str, defined: Mapping[str, str]) -> str:
 
 
 def expanded(container: Mapping[str, Any]) -> tuple[list[str], list[dict]]:
-    """Return the command and environment a container's process gets once expanded."""
     defined: dict[str, str] = {}
     env = []
     for item in container.get("env") or []:
@@ -3515,11 +3238,6 @@ def expanded(container: Mapping[str, Any]) -> tuple[list[str], list[dict]]:
 
 
 def entry_of(job: Mapping[str, Any]) -> dict:
-    """Return a gate Job in the shape of a chart gate entry.
-
-    The entry holds the job's name and kind, the command and environment its process gets, node,
-    image, resources other than the RDMA device, model volume and mounts.
-    """
     spec = job["spec"]["template"]["spec"]
     [container] = spec["containers"]
     command, env = expanded(container)
@@ -3557,14 +3275,11 @@ def entry_of(job: Mapping[str, Any]) -> dict:
 
 @dataclass
 class _Gate:
-    """What one gate Job's pod does when the kubelet runs it."""
-
     entry: dict
     outcome: Outcome | None = None
 
 
 def _ignored(spec: Mapping[str, Any], pod: Mapping[str, Any]) -> bool:
-    """Return whether the Job's pod failure policy ignores the failed pod, by its conditions."""
     if (pod.get("status") or {}).get("phase") != "Failed":
         return False
     held = {
@@ -3581,13 +3296,6 @@ def _ignored(spec: Mapping[str, Any], pod: Mapping[str, Any]) -> bool:
 
 
 class Rig:
-    """The cluster's state across the runs of one test, and what each Job saw.
-
-    The target reaches the store through `ApiCluster` over HTTP. The store's controllers, its
-    scheduler and its kubelet run before every request and on every wait, as a cluster's run
-    beside its API server.
-    """
-
     def __init__(self, root: Path) -> None:
         from tests.deployment import fleet_fixtures
 
@@ -3602,7 +3310,6 @@ class Rig:
         self.store.define_crd(fleet_resource.crd())
         fleet = fleet_fixtures.fleet()
         fleet["metadata"].pop("uid")
-        # The stub's engines on two nodes send KV over the transport they name.
         fleet["spec"]["engines"]["launch"] = [
             {"name": "NARWHAL_TRANSFER_TRANSPORT", "value": "ucx_tcp"}
         ]
@@ -3620,15 +3327,12 @@ class Rig:
                     "data": {key: base64.b64encode(value.encode()).decode()},
                 }
             )
-        # The engine image the prepared plans name, as the last engine objects read it.
         self.engine_image = IMAGE
-        # The controller's settings, as the narwhal chart writes controller.json.
         self.settings = {
             "fleet": "narwhal",
             "stateClaim": STATE_CLAIM,
             "engineServiceAccount": ENGINE_ACCOUNT,
             "sidecarUser": SIDECAR_USER,
-            # The controller's own image, which the chart pins and every Narwhal Job runs.
             "image": NARWHAL_IMAGE,
             "runAsUser": 10001,
             "runAsGroup": 10001,
@@ -3640,64 +3344,36 @@ class Rig:
             self.store.validators.setdefault(kind, []).append(self._workload_created)
         self.pods: MutableMapping[str, dict] = _Objects(self.store, POD, _workload)
         self.config_maps: MutableMapping[str, dict] = _Objects(self.store, CONFIG_MAP, _gate_inputs)
-        # Every gate Job created, oldest first: its chart-shaped entry and what its pod did.
         self.jobs: dict[str, dict] = {}
-        # Every gate Job creation the API server stored, a Job made again included.
         self.created: list[dict] = []
-        # Every Job, StatefulSet and Deployment as the API server first stores it.
         self.workloads: list[dict] = []
         self._gates: dict[str, _Gate] = {}
-        # Each Job's inputs ConfigMap as the Job found it.
         self.inputs: dict[str, dict] = {}
         self.kinds: list[str] = []
-        # Each gate Job, StatefulSet and Deployment as it is created: ("Job", kind) or
-        # (kind, name).
         self.timeline: list[tuple[str, str]] = []
-        # Called on each wait of the target, before the cluster moves on.
         self.on_tick: Callable[[], None] | None = None
-        # Each delete's name and the uid it named as its precondition, or None.
         self.preconditions: list[tuple[str, str | None]] = []
-        # Until this time on the store's clock, every request meets a 503.
         self.outage_until = 0.0
-        # Whether a Ready router takes the router Lease when its holder no longer runs, as the
-        # routers elect a primary. The holder, as (pod, pod uid, router container ID).
         self.elect = True
         self.holder: tuple[str, str, str] | None = None
-        # A node selector the router pods take instead of their node, to wait for one.
         self.router_selector: dict[str, str] | None = None
         self.calls: Counter[str] = Counter()
-        # Each request's RBAC verb and resource, as `(verb, group, resource)`.
         self.requests: list[tuple[str, str, str]] = []
         self.routes: dict[str, str] = {}
         self.fail_kind: str | None = None
         self.fail_status = 1
         self.truncate_kind: str | None = None
-        # Gate kinds whose pods run until a test releases them.
         self.hold: set[str] = set()
-        # The Secret and key the engines read their API key from.
         self.secret = {"name": SECRET_NAME, "key": SECRET_KEY}
-        # The Secret and key the routers read their control token from.
         self.control_secret = {"name": CONTROL_SECRET_NAME, "key": CONTROL_SECRET_KEY}
-        # Jobs by name a test let finish although their kind is held.
         self.released: set[str] = set()
-        # Gate kinds whose pods meet an outcome of the test's.
         self.outcomes: dict[str, Outcome] = {}
-        # The state volume, where the fleet controller mounts it. While a test sets it, each gate
-        # that returns its work directory as `host/` leaves its files there. The state gate of
-        # fleet-limits copies the files its script names from there.
         self.state: Path | None = None
-        # Pods by name whose kubelet gives an outcome of the test's.
         self.pod_outcomes: dict[str, Outcome] = {}
-        # The first pod of each name or gate kind here that the kubelet runs, which it ends.
         self.evictions: dict[str, Evict] = {}
-        # The KV cache layout each engine's live cache resolves.
         self.layouts: dict[str, str] = {}
-        # Engine pods a scheduler places off their node, once.
         self.misplace: dict[str, str] = {}
-        # The host-network TCP ports another workload listens on, by node.
         self.listening: dict[str, tuple[int, ...]] = {}
-        # Pods another controller adds its own scheduling gate to, ahead of the placement
-        # gate, once, between the run's read and its patch.
         self.gate_ahead: set[str] = set()
         self.transport = StoreTransport(self._handle)
         self._client = ApiClient(
@@ -3706,8 +3382,6 @@ class Rig:
             transport=self.transport,
             sleep=lambda seconds: None,
         )
-
-    # The cluster as the target reaches it.
 
     def cluster(self, env: Mapping[str, str], logs: Path) -> kubernetes_target.ApiCluster:
         return kubernetes_target.ApiCluster(self._client)
@@ -3723,7 +3397,6 @@ class Rig:
 
     def _handle(self, request: httpx2.Request) -> httpx2.Response:
         if self.store.clock() < self.outage_until:
-            # The API server is down: the load balancer in front of it answers.
             self.calls["refused in the outage"] += 1
             return httpx2.Response(503, text="no healthy upstream")
         self._before(request)
@@ -3737,11 +3410,6 @@ class Rig:
         return self.store.handle(request)
 
     def _elect(self) -> None:
-        """Give the router Lease to the first Ready router once its holder's process is gone.
-
-        The Lease is stamped as a router writes it: `<pod>:<process>` and the time it took the
-        Lease.
-        """
         running = {}
         for name in kubernetes_target.ROUTERS:
             pod = self.store._objects[POD].get((NAMESPACE, name))
@@ -3774,7 +3442,6 @@ class Rig:
         )
 
     def _before(self, request: httpx2.Request) -> None:
-        """Out-of-band changes the test asked for, made just before the request they race."""
         for role, elsewhere in list(self.misplace.items()):
             pod = self.store._objects[POD].get((NAMESPACE, role))
             if pod is not None and pod["spec"].get("schedulingGates"):
@@ -3793,25 +3460,21 @@ class Rig:
                 self.store.put(pod)
 
     def _created(self, obj: dict, old: dict | None) -> None:
-        """Record each Job, and each gate Job's entry, as the API server first stores it."""
         if old is not None:
             return
         self.workloads.append(_clone(obj))
         gate = (obj["metadata"].get("labels") or {}).get(fleet_resource.GATE_LABEL)
-        # An export Job is no stage's gate; the workstation tests run its pods.
         if gate is None or gate == "export":
             return
         entry = entry_of(obj)
         self.created.append(entry)
         if entry["name"] in self.jobs:
-            # A Job made again under its name, after the earlier one went.
             self._gates[entry["name"]] = _Gate(entry)
             self.jobs[entry["name"]] = {"entry": entry, "job": _clone(obj)}
             return
         self.kinds.append(entry["kind"])
         self.timeline.append(("Job", entry["kind"]))
         if entry["kind"] == "fabric-client" and "fabric-server" in self.hold:
-            # The client starts while its server listens. The server then serves it and ends.
             servers = [
                 job
                 for job in self.store.live(JOB, NAMESPACE)
@@ -3836,15 +3499,9 @@ class Rig:
         return list(self.store.live(JOB, NAMESPACE))
 
     def kubelet(self, pod: Mapping[str, Any]) -> Outcome:
-        """Return the outcome of a pod under the stub's kubelet.
-
-        A gate Job's pod prints its command's log and exits as its gate decides. Every other pod
-        runs.
-        """
         name = pod["metadata"]["name"]
         job = (pod["metadata"].get("labels") or {}).get("job-name")
         if pod["metadata"].get("deletionTimestamp"):
-            # Engines, routers and Jobs stop on SIGTERM.
             return Exit(0)
         if job is None or job not in self._gates:
             if name in self.evictions:
@@ -3860,7 +3517,6 @@ class Rig:
         return gate.outcome
 
     def gate_outcome(self, entry: Mapping[str, Any]) -> Exit:
-        """Return what a gate's command does in the cluster as it stands when its pod starts."""
         routers = all(
             name in self.pods and _pod_ready(self.pods[name]) for name in kubernetes_target.ROUTERS
         )
@@ -3890,11 +3546,6 @@ class Rig:
         return self.state / path.removeprefix(f"{kubernetes_target.STATE}/")
 
     def copy_on_state(self, entry: Mapping[str, Any]) -> str:
-        """Run the `cp` lines of the state gate's script that copy from the state volume.
-
-        Check each copy against the script's pins. Return what the shell would print on the first
-        failure, or "".
-        """
         [script] = [part for part in entry["command"] if "sha256sum --check" in part]
         state = f"{kubernetes_target.STATE}/"
         for line in script.splitlines():
@@ -3916,11 +3567,6 @@ class Rig:
         return ""
 
     def _keyed(self, entry: Mapping[str, Any]) -> bool:
-        """Report whether a Job that calls the engines has the key.
-
-        The key comes from the fleet's Secret in its own variable, and through its role file to the
-        variable the engine tools read.
-        """
         files = self.files(entry)
         role_files = [data for name, data in files.items() if Path(name).name.startswith(".env")]
         needs = entry["kind"] in ENGINE_CALLERS or any(
@@ -3936,14 +3582,11 @@ class Rig:
         return held and exported
 
     def files(self, entry: Mapping[str, Any]) -> dict[str, bytes]:
-        """Return the files a gate's inputs ConfigMap gave it."""
         config_map = self.inputs.get(entry["name"]) or {}
         data = config_map.get("binaryData", {})
         if kubernetes_gate.INPUTS in data:
             return unpack(config_map)
         return {name: base64.b64decode(value) for name, value in data.items()}
-
-    # The gates' outputs.
 
     def outputs(self, entry: Mapping[str, Any]) -> dict[str, bytes]:
         kind = entry["kind"]
@@ -3961,7 +3604,6 @@ class Rig:
                 files["launch/launch.json"] = json.dumps({"entry": entry["name"]}).encode()
                 files["launch/kubernetes.json"] = b"{}"
             elif name == "checked.json":
-                # The check names the pod whose records the sidecar served: the live pod.
                 pod = self.pods.get(_role(self, entry)) or {}
                 uid = pod.get("metadata", {}).get("uid")
                 files[name] = json.dumps({"identity": {}, "pod_uid": uid}).encode()
@@ -3997,12 +3639,6 @@ class Rig:
         return files
 
     def key_hmacs(self, entry: Mapping[str, Any]) -> dict[str, Any]:
-        """Return what a key check reports under the salt its inputs gave it.
-
-        The report holds the HMAC of the key in the engines' Secret now, whether that key holds
-        fewer than 32 random bytes, and the HMAC of the token in the routers' Secret when its Job
-        holds that.
-        """
         salt = bytes.fromhex(self.files(entry)["salt"].decode())
         reported: dict[str, Any] = {"hmac_sha256": self.secret_hmac(self.secret, salt)}
         reported[kubernetes_target.ENGINE_KEY_WEAK] = token_problem(self.secret_value()) is not None
@@ -4012,7 +3648,6 @@ class Rig:
         return reported
 
     def secret_value(self, reference: Mapping[str, str] | None = None) -> str:
-        """Return the value in the engines' Secret, or in the Secret `reference` names."""
         reference = reference or self.secret
         secret = self.store.get(SECRET_KIND, NAMESPACE, reference["name"])
         return base64.b64decode(secret["data"][reference["key"]]).decode()
@@ -4023,7 +3658,6 @@ class Rig:
         return hmac.new(salt, value, hashlib.sha256).hexdigest()
 
     def set_key(self, value: str, reference: Mapping[str, str] | None = None) -> None:
-        """Edit the key in the engines' Secret, or in the Secret `reference` names, in place."""
         reference = reference or self.secret
         secret = _clone(self.store.get(SECRET_KIND, NAMESPACE, reference["name"]))
         secret["data"][reference["key"]] = base64.b64encode(value.encode()).decode()
@@ -4032,7 +3666,6 @@ class Rig:
     def log(self, entry: Mapping[str, Any]) -> str:
         kind = entry["kind"]
         if kind == "fabric-probe":
-            # The TCP ports another workload listens on, on the node's host network.
             ports = "".join(
                 f"{kubernetes_target.LISTENING} {port:04X}\n"
                 for port in self.listening.get(entry["node"], ())
@@ -4089,7 +3722,6 @@ class Rig:
             engine_objects = target.KubernetesDeployment.engine_objects
 
             def engines(deployment: target.KubernetesDeployment) -> list[dict]:
-                # The prepared plans name the engine image the fleet's variables give.
                 self.engine_image = deployment.env.get("NARWHAL_ENGINE_IMAGE") or IMAGE
                 return engine_objects(deployment)
 
@@ -4108,11 +3740,6 @@ class Rig:
             yield
 
     def statefulset_values(self, runs: Sequence[Path]) -> dict:
-        """Return engine set values as `engine_set.statefulset_values` returns them.
-
-        The values are for one pod template whose containers read the engine API key from the
-        fleet's Secret.
-        """
         digest = hashlib.sha256(b"".join((Path(r) / "launch.json").read_bytes() for r in runs))
         key = {"secretKeyRef": dict(self.secret)}
         return {
@@ -4146,8 +3773,6 @@ class Rig:
                         "image": None,
                         "resources": None,
                         "env": [{"name": "VLLM_API_KEY", "valueFrom": key}],
-                        # The users and seccomp profile the launch gives them on a GPU
-                        # other than AMD's, which the admission policy holds.
                         "securityContext": {
                             "runAsUser": 0,
                             "runAsGroup": 0,
@@ -4201,7 +3826,6 @@ class Rig:
 
 
 def _rbac(request: httpx2.Request) -> tuple[str, str, str]:
-    """Return the RBAC verb, API group and resource a request needs."""
     parts = [part for part in request.url.path.split("/") if part]
     group = "" if parts[:1] == ["api"] else parts[1]
     rest = parts[2:] if parts[:1] == ["api"] else parts[3:]
@@ -4231,11 +3855,6 @@ _ROUTERS = kubernetes_objects.routers
 def placed_routers(
     rig: Rig, fleet: kubernetes_objects.Fleet, settings: kubernetes_objects.Routers
 ) -> list[dict[str, Any]]:
-    """Return the controller's router pair.
-
-    The routers sit on the routers' node or, with `rig.router_selector`, on any node the scheduler
-    finds with those labels.
-    """
     documents = _ROUTERS(fleet, settings)
     for document in documents:
         if document["kind"] == "StatefulSet":
@@ -4251,7 +3870,6 @@ def _write_records(self: kubernetes_target.KubernetesDeployment, context, observ
     config = context.directory / "config"
     config.mkdir(mode=0o700)
     package = context.directory / "package"
-    # One folder for each node, holding each of its engines' files, as `package` writes them.
     for host in self.hosts():
         folder = package / host.id
         folder.mkdir(mode=0o700, parents=True)
@@ -4273,10 +3891,6 @@ def _write_records(self: kubernetes_target.KubernetesDeployment, context, observ
 
 
 def instance_of(entry: Mapping[str, Any]) -> str:
-    """Return the stage instance a gate Job ran for, from its keep directory.
-
-    A stage that runs once returns "".
-    """
     parts = entry["keep"].split("/")
     if "stages" not in parts:
         return ""
@@ -4290,8 +3904,6 @@ def _role(rig: Rig, entry: Mapping[str, Any]) -> str:
 
 
 class _Registration:
-    """A launcher that registers the layout its live cache resolved."""
-
     def cache_layout(self, source: Path) -> str:
         return str(json.loads(Path(source).read_text())["ranks"][0]["kv_cache_layout"])
 
@@ -4363,7 +3975,6 @@ def _document(path: Path) -> _Document:
 
 
 def unpack(config_map: Mapping[str, Any]) -> dict[str, bytes]:
-    """Return the files of a gate's inputs ConfigMap."""
     data = base64.b64decode(config_map["binaryData"][kubernetes_gate.INPUTS])
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
         return {

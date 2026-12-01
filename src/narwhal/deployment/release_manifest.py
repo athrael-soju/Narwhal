@@ -1,17 +1,4 @@
-"""The release manifest: every image and chart one Narwhal release pins, by digest.
-
-A release writes `narwhal-release-manifest.json`, a `narwhal.release-manifest` document, and
-attaches it with a keyless cosign bundle to its GitHub release. Each image entry holds the
-`reference` a host or cluster pulls, its `digest`, and a `manifest` and `image_id` for each
-platform. `image_matches` accepts an image ID only if it is the digest or the host platform's
-config digest. `engines` holds a tested engine image for each backend when the release names one.
-
-A fleet pins the manifest it deploys in `spec.release`: the version and the SHA-256 of its bytes.
-`resolve` reads the manifest from a file or the GitHub release over HTTPS, refuses bytes whose
-SHA-256 differs from the pin, and with `signed` checks their bundle with cosign in `verify`.
-
-The upstream images the release names are pinned here and in `services.py`, once.
-"""
+"""The release manifest: every image and chart one Narwhal release pins, by digest."""
 
 from __future__ import annotations
 
@@ -35,39 +22,30 @@ from ..observability.stack.start import services
 SCHEMA = "narwhal.release-manifest"
 SCHEMA_VERSION = 1
 FILE_NAME = "narwhal-release-manifest.json"
-# The keyless cosign bundle of the manifest, which `cosign verify-blob --bundle` checks.
 BUNDLE_NAME = FILE_NAME + ".sigstore.json"
 RELEASES = "https://github.com/athrael-soju/Narwhal/releases/download"
-# The largest manifest or bundle a deploy reads: a few kilobytes is the expected size.
 MAX_BYTES = 1 << 20
-# The certificate of the bundle names the release workflow running on main, as its OIDC
-# identity, and GitHub Actions as the issuer of that identity.
 CERTIFICATE_IDENTITY_REGEXP = (
     r"^https://github\.com/athrael-soju/Narwhal/\.github/workflows/release\.yml@refs/heads/main$"
 )
 CERTIFICATE_OIDC_ISSUER = "https://token.actions.githubusercontent.com"
-# The page that installs cosign and downloads the manifest with its bundle.
 SIGNATURE_PAGE = (
     "https://athrael-soju.github.io/Narwhal/deploy/getting-started/SSH/"
     "#verifying-the-release-manifest"
 )
-# Seconds cosign may take, which includes a refresh of Sigstore's trusted root.
 COSIGN_TIMEOUT = 120.0
 
 NARWHAL = "narwhal"
 HOST = "narwhal-host"
-# The HAProxy image the shipped deploy/ha/haproxy.cfg is checked with, by takeover_check.
 HAPROXY_IMAGE = (
     "haproxy:3.4-alpine@sha256:8aa6458a9d22a8364a2d2ee9ce93de0cc4a2789e3cf63f0b44adc972863724d7"
 )
-# The third-party images of a release, by tag and registry digest.
 UPSTREAM: dict[str, str] = {
     "haproxy": HAPROXY_IMAGE,
     "prometheus": services.PROMETHEUS_IMAGE,
     "grafana": services.GRAFANA_IMAGE,
     "grafana-image-renderer": services.RENDERER_IMAGE,
 }
-# The images the release builds from its commit, then every image a manifest must name.
 BUILT = (NARWHAL, HOST)
 IMAGES = (*BUILT, *UPSTREAM)
 CHARTS = ("narwhal",)
@@ -102,8 +80,8 @@ class Image:
     def matches(self, image_id: str, platform: str) -> bool:
         """Return whether `image_id`, a pulled image's `.Id` on `platform`, is this image.
 
-        The `.Id` is the digest under the containerd image store and the platform's config
-        digest under the classic one.
+        The  is the digest under the containerd image store and the platform's config digest
+        under the classic one.
         """
         found = self.platforms.get(platform)
         return image_id == self.digest or (found is not None and image_id == found.image_id)
@@ -159,10 +137,7 @@ class Manifest:
 
 
 def tested_engines() -> dict[str, str]:
-    """Return the engine image each backend's release qualification ran, by backend name.
-
-    A release pins it under `engines` and `init` writes it into spec.engines.image.
-    """
+    """Return the engine image each backend's release qualification ran, by backend name."""
     from ..backends import load, names
 
     found = {name: load(name).tested_image for name in names()}
@@ -222,8 +197,7 @@ def image(value: Any, where: str) -> Image:
 def parse(data: bytes, *, charts: bool = True) -> Manifest:
     """Return the manifest `data` holds.
 
-    Raise `ManifestError` naming the first problem. With `charts` false, a manifest that names
-    no chart yet passes, as the release's chart packaging reads it before the charts exist.
+    Raise `ManifestError` naming the first problem.
     """
     if len(data) > MAX_BYTES:
         raise ManifestError(f"a release manifest is at most {MAX_BYTES} bytes")
@@ -305,12 +279,7 @@ def _download(version: str) -> str:
 
 
 def verify(data: bytes, bundle: bytes, version: str) -> None:
-    """Check with `cosign verify-blob` that the release workflow signed the manifest `data`.
-
-    `bundle` is the manifest's keyless cosign bundle. cosign checks the bytes the caller holds,
-    from a private directory. Raise `ManifestError` naming what is missing or what cosign
-    refused, and the command or page that fixes it.
-    """
+    """Check with `cosign verify-blob` that the release workflow signed the manifest `data`."""
     cosign = shutil.which("cosign")
     if cosign is None:
         raise ManifestError(
@@ -385,14 +354,7 @@ def resolve(
     signed: bool = False,
     bundle_fetcher: Callable[[str], bytes] = fetch_bundle,
 ) -> Manifest | None:
-    """Return the release manifest a deploy of `fleet` uses, checked against `spec.release`.
-
-    `path` is `--release-manifest`, a file for an air-gapped or pre-release deploy. `version` is
-    `--release`. Without either, the function fetches the fleet's pinned version. A fleet with no
-    `spec.release` uses no manifest. It refuses one given on the command line, because nothing
-    pins it. With `signed`, `verify` checks the pinned bytes with the bundle beside `path`, or
-    the release's bundle.
-    """
+    """Return the release manifest a deploy of `fleet` uses, checked against `spec.release`."""
     pinned = pin(fleet)
     if pinned is None:
         if path is None and version is None:
@@ -424,11 +386,7 @@ def resolve(
 
 
 def image_defaults(manifest: Manifest | None) -> dict[str, str]:
-    """Return the default image of each `spec.images` field.
-
-    The default is the manifest's, else this build's own pin. `host` has no default without a
-    manifest, since only a release builds it.
-    """
+    """Return the default image of each `spec.images` field."""
     if manifest is None:
         return {"haproxy": HAPROXY_IMAGE}
     return {"haproxy": manifest.reference("haproxy"), "host": manifest.reference(HOST)}

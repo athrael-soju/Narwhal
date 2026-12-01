@@ -1,5 +1,3 @@
-"""Check router address selection before fleet loading, and the status of a failed start."""
-
 import contextlib
 import io
 import unittest

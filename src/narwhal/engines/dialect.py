@@ -26,7 +26,6 @@ class EngineDialect(ABC):
     context_limit_flag: ClassVar[str | None] = None
     # None means the engine exposes no HTTP cache-reset capability.
     cache_reset_path: ClassVar[str | None] = None
-    # These client fields conflict with the forced one-token prefill request.
     prefill_incompatible: ClassVar[tuple[str, ...]] = (
         "stream_options",
         "min_tokens",
@@ -48,18 +47,14 @@ class EngineDialect(ABC):
     # Below the engine server's own idle close, so a reused connection is never closing.
     keepalive_expiry_s: ClassVar[float] = 4.0
     engine_output_fields: ClassVar[tuple[str, ...]] = ("token_ids", "prompt_token_ids")
-    # Engine choice fields that a reassembled non-streaming choice carries from the stream.
     choice_fields: ClassVar[tuple[str, ...]] = ()
-    # Dotted client fields that would override Narwhal's engine controls.
     reserved_fields: ClassVar[tuple[str, ...]] = ()
-    # Chat template fields the tokenize route needs to count the engine's render.
     tokenize_passthrough: ClassVar[tuple[str, ...]] = ()
     # KV tokens the engine holds free for each running decode request beyond its prompt, when
     # that exceeds the request's output length.
     decode_reserved_tokens: ClassVar[int] = 0
     # Cache blocks the engine's reported KV capacity includes but never gives to a request.
     kv_reserved_blocks: ClassVar[int] = 0
-    # Chat template fields the render route takes.
     render_passthrough: ClassVar[tuple[str, ...]] = ()
     # Request headers that make an engine without a KV transfer counter report a decode leg's
     # transfer in the leg's own reply, after its [DONE] terminator.
@@ -72,11 +67,7 @@ class EngineDialect(ABC):
     def token_id_fields(self) -> dict[str, Any]: ...
 
     def leg_transfer_seconds(self, payloads: list[dict[str, Any]]) -> float | None:
-        """Return the seconds a decode leg spent receiving its KV cache, or None.
-
-        The seconds come from the data payloads of a reply that `transfer_report_headers`
-        requested. None means the reply reports none.
-        """
+        """Return the seconds a decode leg spent receiving its KV cache, or None."""
         return None
 
     def stream_refused_fields(self, endpoint: str) -> tuple[str, ...]:
@@ -95,7 +86,6 @@ class EngineDialect(ABC):
                     payload[field_name] = body[field_name]
         else:
             payload["prompt"] = body.get("prompt", "")
-            # The completion's own setting decides whether the engine adds BOS and similar tokens.
             if "add_special_tokens" in body:
                 payload["add_special_tokens"] = body["add_special_tokens"]
         return payload
@@ -114,10 +104,7 @@ class EngineDialect(ABC):
     def rendered_tokenize_request(
         self, model: str | None, prompt: str, body: dict[str, Any]
     ) -> dict[str, Any]:
-        """Return the tokenize request that counts `prompt` as the engine counts `body`.
-
-        `prompt` is the render of the chat request `body`.
-        """
+        """Return the tokenize request that counts `prompt` as the engine counts `body`."""
         return {"model": model, "prompt": prompt, "add_special_tokens": False}
 
     def tokenize_response(self, payload: dict[str, Any]) -> int | None:
@@ -141,20 +128,14 @@ class EngineDialect(ABC):
         return tokens
 
     def stream_output_tokens(self, payload: dict[str, Any]) -> int | None:
-        """Return the reply's output token count that a stream chunk reports, or None.
-
-        This serves an engine whose chunks carry no token IDs. None means the chunk reports none.
-        """
+        """Return the reply's output token count that a stream chunk reports, or None."""
         return None
 
     def decode_probe_extras(self, tokens: int) -> dict[str, Any]:
         return {"min_tokens": tokens, "ignore_eos": True}
 
     def peerless_fields(self) -> dict[str, Any] | None:
-        """Fields that let a disaggregated engine serve a request in its role without a KV peer.
-
-        None when every request needs an engine of the other role.
-        """
+        """Fields that let a disaggregated engine serve a request in its role without a KV peer."""
         return None
 
     def cache_reset_params(self, wait_s: float) -> dict[str, Any]:

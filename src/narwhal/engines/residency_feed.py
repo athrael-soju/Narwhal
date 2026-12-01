@@ -66,7 +66,6 @@ class ResidencyFeed:
             dealer.send_multipart([b"", start.to_bytes(8, "big")])
             batches: list[tuple[int, bytes]] = []
             while True:
-                # A long history replays for as long as batches keep arriving.
                 if not dealer.poll(int(self.replay_timeout_s * 1000)):
                     return (batches, False) if batches else None
                 frames = dealer.recv_multipart()
@@ -103,7 +102,6 @@ class ResidencyFeed:
                     return None
                 return applied
             if batches[0][0] != expected:
-                # The buffer no longer holds `expected`. The index records the loss.
                 for sequence, payload in batches:
                     self.index.apply(sequence, self._decoded(payload))
                 return True
@@ -126,7 +124,6 @@ class ResidencyFeed:
         last = self.index.sequence
         start = 0 if last is None else last + 1
         if sequence > start:
-            # The pre-gap state is stale until the missed batches are applied.
             current = self.index.current
             self.index.set_current(False)
             try:
@@ -142,11 +139,9 @@ class ResidencyFeed:
         subscriber.setsockopt(zmq.SUBSCRIBE, b"")
         try:
             subscriber.connect(self.endpoint)
-            # Live batches can arrive during replay. The index ignores repeats.
             self.index.set_current(False)
             history = self._catch_up(0)
             if history is False and not subscriber.poll(0):
-                # An empty replay buffer means the engine has published no batch.
                 self.index.mark_empty()
             elif history is None:
                 self.index.lose("cache-event replay is unavailable")
@@ -158,7 +153,6 @@ class ResidencyFeed:
                 _, raw, payload = _frames(subscriber.recv_multipart())
                 self._receive(int.from_bytes(raw, "big"), payload)
         except Exception as exc:
-            # A dead feed must not leave a stale known state behind it.
             if not self._stop.is_set():
                 log.exception("cache-event subscription failed")
                 self.index.lose(f"cache-event subscription failed: {type(exc).__name__}")

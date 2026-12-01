@@ -1,13 +1,4 @@
-"""The Envoy external processing service of the Gateway API Inference Extension's endpoint picker.
-
-The gateway opens one `ExternalProcessor/Process` stream for each request. On the request
-headers, the picker answers with the `ip:port` of the Lease holder in the
-`x-gateway-destination-endpoint` header, which replaces any client value, and in the dynamic
-metadata. When no router may take the request, it answers with an immediate 503 that carries
-`retry-after: 1` and a JSON error. When the gateway sends `envoy.lb.subset_hint/...-subset`,
-the holder must be in it. The picker sends every body chunk back unchanged, streamed in
-`FULL_DUPLEX_STREAMED` mode and empty in the other modes, and never reads a body or logs a header.
-"""
+"""The Envoy external processing service of the Gateway API Inference Extension picker."""
 
 from __future__ import annotations
 
@@ -37,7 +28,6 @@ SUBSET_NAMESPACE = "envoy.lb.subset_hint"
 SUBSET = "x-gateway-destination-endpoint-subset"
 LIVENESS = "liveness"
 READINESS = "readiness"
-# The services whose health follows the picker's readiness.
 READY_SERVICES = ("", READINESS, SERVICE)
 STREAMED = processing_mode_pb2.ProcessingMode.FULL_DUPLEX_STREAMED
 NO_ROUTER = "no_router"
@@ -101,7 +91,6 @@ def refused(reason: str) -> Any:
 
 
 def _body(field: str, chunk: Any, streamed: bool) -> Any:
-    """Return the chunk back unchanged, in the mode the gateway sends it in."""
     common = pb.CommonResponse()
     if streamed:
         common.body_mutation.streamed_response.body = chunk.body
@@ -110,13 +99,7 @@ def _body(field: str, chunk: Any, streamed: bool) -> Any:
 
 
 class Processor(pb_grpc.ExternalProcessorServicer):
-    """The `Process` stream, one for each request through the gateway.
-
-    While no ready router holds the Lease, the picker holds the headers response of the request
-    and looks again every `interval_s`, for up to `hold_s`. A takeover finishes inside that
-    window, as HAProxy holds a request for it. A request that still has no router then gets the
-    503.
-    """
+    """The `Process` stream, one for each request through the gateway."""
 
     def __init__(self, picker: Picker, hold_s: float = 0.0, interval_s: float = 0.05) -> None:
         self.picker = picker

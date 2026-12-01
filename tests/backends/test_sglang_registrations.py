@@ -75,7 +75,6 @@ class DecodeTransferQueue:
         return bool(self.pending)
 """
 
-# Runs in a process that multiprocessing spawns, as SGLang starts its scheduler.
 PROBE = """
 def run(queue):
     from sglang.srt.disaggregation.mooncake import conn
@@ -243,11 +242,7 @@ class MooncakeRegistrationTests(unittest.TestCase):
         self.assertEqual(set(runs), {"ran"})
 
     def serve(self, environ):
-        """Run `serve` with `environ`.
-
-        Return SGLang's argv, the environment it ran with, and the argument lists of any process it
-        started.
-        """
+        """Run `serve` with `environ`."""
         seen = {}
 
         def run_module(name, run_name, alter_sys):
@@ -284,8 +279,6 @@ class MooncakeRegistrationTests(unittest.TestCase):
         self.assertEqual((Path(site) / "sitecustomize.py").read_text(), runtime.SITE_HOOK)
 
     def test_the_engine_key_reaches_no_process_argument_list(self):
-        # Any local user reads a process's arguments in ps or /proc/<pid>/cmdline. The key therefore
-        # goes only into SGLang's argv in this process and leaves the inherited environment.
         key = "engine-key-" + "9" * 32
         environ = {runtime.BOOTSTRAP_PORT_ENV: "5600", runtime.API_KEY_ENV: key}
         before = list(sys.orig_argv)
@@ -298,8 +291,6 @@ class MooncakeRegistrationTests(unittest.TestCase):
         self.assertNotIn(key, json.dumps(started))
 
 
-# Logs its server arguments as SGLang does. The paths are logging after basicConfig(force=True),
-# print, uvicorn's dictConfig handlers, the unwrapped stream, and a key split across two writes.
 LAUNCH_SERVER = """
 import logging
 import logging.config
@@ -356,7 +347,6 @@ sys.stdout.write("served")
 
 class OutputRedactionTests(unittest.TestCase):
     def test_the_engine_key_reaches_no_log_line(self):
-        # The container's stdout and stderr reach `docker logs` and `kubectl logs`.
         root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, root)
         hook, sglang = root / "hook", root / "sglang"
@@ -387,7 +377,6 @@ class OutputRedactionTests(unittest.TestCase):
         self.assertIn("split [REDACTED] joined\n", result.stderr)
         self.assertIn("INFO rejected Bearer [REDACTED]", result.stderr)
         self.assertIn('"GET /?key=[REDACTED]" 401', result.stdout)
-        # A held tail that turns out not to be the key is written, and so is the last one.
         self.assertIn("engi-is-no-key\n", result.stdout)
         self.assertTrue(result.stdout.endswith("served"))
 

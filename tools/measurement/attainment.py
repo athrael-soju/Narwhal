@@ -76,8 +76,7 @@ def within_slo(row: Mapping[str, Any], ttft_s: float, tpot_s: float) -> bool:
 def score(path: Path, offered: int, ttft_s: float, tpot_s: float, share: float) -> dict[str, Any]:
     """Score the AIPerf records of one replay of a trace with `offered` requests.
 
-    The attainment rate counts requests within both SLOs over every offered request,
-    so a request without a record counts as a miss.
+    A request without a record counts as a miss.
     """
     recorded = passed = completed = timed = 0
     with path.open(encoding="utf-8") as stream:
@@ -119,18 +118,12 @@ def score(path: Path, offered: int, ttft_s: float, tpot_s: float, share: float) 
 
 
 def highest_rates(points: Iterable[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
-    """Return, for each trace, the scored points by rate and the highest rate that met the share.
-
-    Each point holds `id`, `trace` and the `attainment` that `score` returned with the
-    trace's `offered_rps`. The highest rate is the highest passing rate below the lowest
-    failing rate, and `monotone` is false when a higher rate passes again.
-    """
+    """Return, for each trace, the scored points by rate and the highest rate that met the share."""
     traces: dict[str, list[Mapping[str, Any]]] = {}
     for point in points:
         traces.setdefault(point["trace"], []).append(point)
     report = {}
     for name, scored in traces.items():
-        # A miss sorts before a pass at the same rate.
         ordered = sorted(
             scored,
             key=lambda point: (point["attainment"]["offered_rps"], point["attainment"]["met"]),

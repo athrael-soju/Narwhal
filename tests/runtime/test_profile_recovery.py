@@ -1,5 +1,3 @@
-"""Recovery probes must keep engines excluded when loaded measurements are stale."""
-
 import tempfile
 import unittest
 from dataclasses import replace
@@ -22,8 +20,6 @@ from tests.fixtures import bind_identity_profiles, fleet
 
 
 class ProfileRecoveryTests(unittest.IsolatedAsyncioTestCase):
-    """Use actual identity responses and scheduler state for contract-free recovery."""
-
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -149,7 +145,6 @@ class ProfileRecoveryTests(unittest.IsolatedAsyncioTestCase):
         read.assert_not_awaited()
 
     async def test_ejection_during_identity_fetch_preserves_the_new_wave_hold(self):
-        """The synchronous request-failure callback can install a hold while a probe awaits."""
         self.cfg.engine_restart_policy = "whole_wave"
         self.router.scheduler.on_eject = lambda iid: self.router.lifecycle.require_restart_wave(
             "engine excluded during recovery probe"

@@ -4,11 +4,11 @@ description: Run vLLM, SGLang or TensorRT-LLM engines in Narwhal dev on one NVID
 
 # vLLM, SGLang and TensorRT-LLM engines in Narwhal dev
 
-Narwhal dev runs two to eight independent engines and a router on one workstation, on Ubuntu natively or under WSL2. The [quick start](dev/Quick-Start.md) runs llama.cpp engines on a GPU or the CPU. This page runs vLLM, SGLang or TensorRT-LLM engines on one NVIDIA CUDA GPU, or [each on its own GPU](#running-each-engine-on-its-own-gpu). It adds engine attestation, measured profiles and KV transfer evidence. The [`narwhal dev` reference](cli/Dev.md) lists every command, option and fleet file field.
+Narwhal dev runs two to eight independent engines and a router on one workstation, on Ubuntu natively or under WSL2. The [quick start](dev/Quick-Start.md) runs llama.cpp engines on a GPU or the CPU. This page runs vLLM, SGLang or TensorRT-LLM engines on one NVIDIA CUDA GPU, or [each on its own GPU](#running-each-engine-on-its-own-gpu). It adds engine attestation, measured profiles and KV transfer evidence. The [`narwhal dev` reference](cli/Dev.md) lists every command and option.
 
-A run directory, `runs/dev` by default, holds the fleet file `fleet.yaml`. It also holds the instance that `narwhal deploy run --target local` writes from the fleet file. The instance records the model choice, runtime, GPU allocation, ports, profiles, and process identities. Model files come from the Hugging Face cache, from the downloads of `init` and `run`, or from paths in the fleet file's `spec.local`.
+The run directory, `runs/dev` by default, holds the fleet file `fleet.yaml` and the instance that `narwhal deploy run --target local` writes from it. Model files come from the Hugging Face cache, from the downloads of `init` and `run`, or from paths in the fleet file's `spec.local`.
 
-A template selects the backend, model, runtime pins, engine count, and memory budget. Narwhal installs four for vLLM, SGLang and TensorRT-LLM, and two for [llama.cpp engines](dev/Llama-Cpp-Engines.md#templates):
+Narwhal installs four for vLLM, SGLang and TensorRT-LLM, and two for [llama.cpp engines](dev/Llama-Cpp-Engines.md#templates):
 
 | Template | Backend and KV transfer | Model | Engines |
 | --- | --- | --- | --- |
@@ -17,7 +17,7 @@ A template selects the backend, model, runtime pins, engine count, and memory bu
 | `small-cuda-trtllm-v1.json` | TensorRT-LLM 1.4.0rc3 with UCX over TCP | Qwen3.5-0.8B checkpoint in bfloat16 | 2 |
 | `reference-v1.json` | vLLM 0.30.0 with NIXL over UCX | Qwen3.5-0.8B Q4_K_M GGUF | 4 |
 
-The three small templates start one prefill and one decode engine on an NVIDIA GPU. The [four-engine reference template](dev/RTX-5090-Reference.md) pins the RTX 5090.
+The three small templates start one prefill and one decode engine. The [four-engine reference template](dev/RTX-5090-Reference.md) pins the RTX 5090.
 
 ## Preparing Ubuntu or WSL2
 
@@ -26,9 +26,8 @@ The three small templates start one prefill and one decode engine on an NVIDIA G
     - On native Ubuntu, install a driver compatible with the CUDA runtime you plan to use.
     - On WSL2, install the Windows driver from [NVIDIA's CUDA on WSL guide](https://docs.nvidia.com/cuda/wsl-user-guide/).
 
-2. Keep the checkout, the model, the virtual environment, and the run directory on the Linux filesystem.
-3. Run every command from an Ubuntu shell, inside WSL2 on a Windows host.
-4. Show the GPU and the IPv4 interfaces:
+2. Keep the checkout, the model, the virtual environment, and the run directory on the Linux filesystem, and run every command from an Ubuntu shell.
+3. Show the GPU and the IPv4 interfaces:
 
     ```bash
     nvidia_smi=$(command -v nvidia-smi || printf '%s' /usr/lib/wsl/lib/nvidia-smi)
@@ -36,7 +35,7 @@ The three small templates start one prefill and one decode engine on an NVIDIA G
     ip -brief -4 address
     ```
 
-5. Record the name of the interface for KV transfer, `eth0` by default. Pick one with exactly one IPv4 address that is not a bridge such as `docker0`. On a bridge, vLLM engines fail to start with `NIXL_ERR_BACKEND`.
+4. Record the name of the interface for KV transfer, `eth0` by default. Pick one with exactly one IPv4 address that is not a bridge such as `docker0`. On a bridge, vLLM engines fail to start with `NIXL_ERR_BACKEND`.
 
 ## Installing the runtime and model
 
@@ -44,31 +43,27 @@ For the small vLLM template, install the pinned vLLM, Torch, NIXL, Transformers,
 
 ## Template and GPU allocation
 
-A template states the GPU memory of its engines in MiB or as fractions of the GPU.
+The three small templates state the GPU memory in MiB. In the vLLM and SGLang templates, `allocation.engine_memory_mib` is `2867` for each engine. `allocation.device_memory_mib` bounds all engines together and the whole-device memory growth during startup. It is `7168` in the vLLM template and `9728` in the SGLang template. The TensorRT-LLM template sets `engine_memory_mib` to `6144` and `device_memory_mib` to `13312`.
 
-The three small templates state the memory in MiB. In the vLLM and SGLang templates, `allocation.engine_memory_mib` is `2867` for each engine. `allocation.device_memory_mib` bounds all engines together and the whole-device memory growth during startup. It is `7168` in the vLLM template and `9728` in the SGLang template. The TensorRT-LLM template sets `engine_memory_mib` to `6144` and `device_memory_mib` to `13312`.
-
-`run` converts both values to fractions of the GPU it finds, rounded up to four places. It writes them beside the MiB values in the run directory's `template.json`, as `gpu_memory_utilization` for each engine and `device_allowance` for all of them. The allowance is at least the engine fraction times the engine count. For the vLLM template the fractions are `0.35` and `0.875` on a GPU of 8 GiB, and `0.0875` and `0.2188` on a GPU of 32 GiB.
+`run` converts both values to fractions of the GPU it finds, rounded up to four places, and writes them beside the MiB values in the run directory's `template.json`, as `gpu_memory_utilization` for each engine and `device_allowance` for all of them. The allowance is at least the engine fraction times the engine count.
 
 `engineMiB` and `deviceMiB` under `spec.local.memory` in the fleet file override the two values. The device memory must cover the memory of every engine together.
 
-The reference template states fractions: `allocation.gpu_memory_utilization` for each engine and `allocation.device_allowance` for all of them. `engineFraction` and `deviceFraction` under `spec.local.memory` set them. On a template that states MiB, set both fraction fields to size the engines as fractions. On the reference template, set both MiB fields to size them in MiB.
+The reference template states fractions: `allocation.gpu_memory_utilization` for each engine and `allocation.device_allowance` for all of them. `engineFraction` and `deviceFraction` under `spec.local.memory` set them. To size a template in the other unit, set both fields of that unit.
 
 Each backend receives the fraction as a different option:
 
-- A vLLM engine receives `--gpu-memory-utilization`, the share of total VRAM for the process. It covers model weights, runtime overhead and KV cache.
-- An SGLang engine receives `--mem-fraction-static`. SGLang applies it to the VRAM that is free when the engine starts. An engine on a GPU with other memory in use receives less than its MiB value. The second engine receives a smaller budget than the first.
+- A vLLM engine receives `--gpu-memory-utilization`, the share of total VRAM for the process.
+- An SGLang engine receives `--mem-fraction-static`, which SGLang applies to the VRAM that is free when the engine starts. The second engine receives a smaller budget than the first.
 - A TensorRT-LLM engine receives `--free_gpu_memory_fraction`. The launcher bounds its KV cache as [Launch settings for every backend](configuration/05-Engine-Launch.md#launch-settings-for-every-backend) describes.
 
-The template sets `runtime.memory_reserve_mib` to `3072`.
-
-Under WSL2, every SGLang engine receives the first engine's budget, so the engines can overcommit the GPU. Stop the fleet. Set `engineMiB` and `deviceMiB` together in `spec.local.memory`, and lower `engineMiB` until every engine starts.
+Under WSL2, every SGLang engine receives the first engine's budget, so the engines can overcommit the GPU. Stop the fleet, set `engineMiB` and `deviceMiB` together in `spec.local.memory`, and lower `engineMiB` until every engine starts.
 
 `run` requires free VRAM equal to the fleet's allowance plus the template's `gpu.reserve_mib`. That is about 7,680 MiB for the small vLLM template. It is about 10,240 MiB for the small SGLang template and about 13,824 MiB for the small TensorRT-LLM template. Each engine starts only when free VRAM covers its fraction of total VRAM. Startup fails when whole-device memory use grows by more than the device allowance times total VRAM.
 
-The small templates set development SLO targets. `slo.ttft_s` is 5 seconds for time to first token (TTFT). `slo.tpot_s` is 500 ms for time per output token (TPOT). Replace these placeholder targets with values measured on your card.
+The small templates set placeholder SLO targets: `slo.ttft_s` is 5 seconds and `slo.tpot_s` is 500 ms. Replace them with values measured on your card.
 
-A custom template sets the model, runtime, context length, profiling sweep, and reserve. Its `gpu.product` field pins the GPU product name, and `gpu.minimum_total_mib` pins the minimum total VRAM. An SGLang template with the `mooncake` connector also sets `runtime.decode_cuda_graph_memory_gb`, the memory a prefill-launched engine reserves when it switches to decode. `runtime.ready_seconds` sets how long `run` waits for each engine to answer `/health`, `180` seconds by default.
+A custom template's `gpu.product` field pins the GPU product name, and `gpu.minimum_total_mib` pins the minimum total VRAM. An SGLang template with the `mooncake` connector also sets `runtime.decode_cuda_graph_memory_gb`, the memory a prefill-launched engine reserves when it switches to decode. `runtime.ready_seconds` sets how long `run` waits for each engine to answer `/health`, `180` seconds by default.
 
 `runtime.max_num_seqs` caps each engine's running requests. An SGLang template accepts 1 to 256 and defaults to 256. If `run` stops at attestation with `The engine serves at most <n> running requests`:
 
@@ -109,8 +104,6 @@ narwhal deploy run --target local
 narwhal deploy status --target local
 ```
 
-[`narwhal dev`](cli/Dev.md#running-the-fleet) lists what `run` checks, starts and profiles.
-
 `run` ends with the [`verify` stage](cli/Dev.md#verifying-the-fleet), which:
 
 1. Runs preflight over every eligible directed KV path.
@@ -118,11 +111,7 @@ narwhal deploy status --target local
 3. Saves the router and engine metrics.
 4. Checks router readiness. `run` then reports `ready`.
 
-Run every later command in the Python environment that ran `run` first.
-
-`run` prints the router's address and the `run-*` directory when the fleet is ready, and preparation, profiling, and error diagnostics to stderr.
-
-For scripts, `--format json` returns [versioned command results and automation exit codes](Command-Results.md).
+`run` prints the router's address and the `run-*` directory when the fleet is ready, and preparation, profiling, and error diagnostics to stderr. For scripts, `--format json` returns [versioned command results](Command-Results.md).
 
 Read the router's state and metrics at its default address:
 
@@ -137,7 +126,7 @@ The [WSL2 monitoring setup](observability/04-WSL2.md) forwards these metrics to 
 
 ## Running SGLang engines
 
-The installed `small-cuda-sglang-v1.json` template runs one prefill and one decode SGLang engine with the Qwen3.5-0.8B checkpoint, each running at most 4 requests at once. The engines transfer KV through Mooncake over TCP. The template launches the engines with `--decode-attention-backend flashinfer`, as discovery does for SGLang 0.5.23 in [SGLang runtime fields](configuration/05-Engine-Launch.md#sglang-runtime-fields).
+The `small-cuda-sglang-v1.json` template runs one prefill and one decode SGLang engine, each running at most 4 requests at once, with KV transfer through Mooncake over TCP. It launches the engines with `--decode-attention-backend flashinfer`, as discovery does for SGLang 0.5.23 in [SGLang runtime fields](configuration/05-Engine-Launch.md#sglang-runtime-fields).
 
 1. Install the system libraries that Mooncake needs:
 
@@ -192,7 +181,7 @@ The installed `small-cuda-sglang-v1.json` template runs one prefill and one deco
 
 ## Running TensorRT-LLM engines
 
-The installed `small-cuda-trtllm-v1.json` template runs one prefill and one decode TensorRT-LLM engine with the Qwen3.5-0.8B checkpoint, each running at most 4 requests at once. The engines transfer KV through UCX over TCP. Narwhal and the engines run inside the TensorRT-LLM release container, which provides TensorRT-LLM 1.4.0rc3 and its CUDA libraries.
+The `small-cuda-trtllm-v1.json` template runs one prefill and one decode TensorRT-LLM engine, each running at most 4 requests at once, with KV transfer through UCX over TCP. Narwhal and the engines run inside the TensorRT-LLM release container.
 
 1. Download the checkpoint into the Hugging Face cache on the host:
 
@@ -240,7 +229,7 @@ The installed `small-cuda-trtllm-v1.json` template runs one prefill and one deco
 
 ## Running each engine on its own GPU
 
-On a host with several NVIDIA GPUs, several UUIDs in `spec.local.gpus` run each engine on its own GPU, as [One GPU per engine](cli/Dev.md#one-gpu-per-engine) describes. The engines form no `shared_device` group, so an engine can leave the router and rejoin it while the fleet runs.
+On a host with several NVIDIA GPUs, several UUIDs in `spec.local.gpus` run each engine on its own GPU, as [One GPU per engine](cli/Dev.md#one-gpu-per-engine) describes. An engine can then leave the router and rejoin it while the fleet runs.
 
 1. Install the runtime and model for your template, as the sections above describe.
 2. List the GPUs:
@@ -286,7 +275,7 @@ The router refuses a removal that would leave fewer than `controller.min_prefill
 
 ### Removing and rejoining an engine
 
-The engines of a fleet are `n1` to `n<count>`, and the router listens at `http://127.0.0.1:18000` with the installed ports.
+The engines are `n1` to `n<count>`, and the router listens at `http://127.0.0.1:18000`.
 
 1. Read the `run-*` directory from `lifecycle.json`, and choose the engine:
 
@@ -299,9 +288,7 @@ The engines of a fleet are `n1` to `n<count>`, and the router listens at `http:/
     NARWHAL_ROUTER_TOKEN=$(cat "$FLEET_DIR/router-token")
     ```
 
-    The fleet's router takes its [control token](HTTP-API.md#control-token) from `NARWHAL_ROUTER_TOKEN` when `run` runs with one set. Otherwise it takes the token from `router-token` in the run directory, which `run` writes once at mode 0600. `run` refuses a `NARWHAL_ROUTER_TOKEN` that is not a valid token.
-
-If you exported your own token when `run` ran, keep it and leave out the `NARWHAL_ROUTER_TOKEN=` line. The `router-token` file is then missing or holds another token.
+    The router takes its [control token](HTTP-API.md#control-token) from `NARWHAL_ROUTER_TOKEN` when `run` ran with one set, otherwise from `router-token` in the run directory, written once at mode 0600. If you exported your own token, leave out the `NARWHAL_ROUTER_TOKEN=` line.
 
 2. Save the engine's entry from the run's fleet file:
 
@@ -323,7 +310,7 @@ If you exported your own token when `run` ran, keep it and leave out the `NARWHA
       -o "$RUN_DIR/leave-response.json" -w '%{http_code}\n'
     ```
 
-    HTTP 200 means the engine left at once, and HTTP 202 that it is draining. To wait for a draining engine or read a refusal, follow [Drain and remove the engine](operate/08-Joining-and-Removing-Engines.md#drain-and-remove-the-engine). The engine keeps running, and the router sends it no requests. Keep it running to rejoin it. `narwhal deploy down --target local` stops it with the fleet.
+    HTTP 200 means the engine left at once, and HTTP 202 that it is draining. To wait for a draining engine or read a refusal, follow [Drain and remove the engine](operate/08-Joining-and-Removing-Engines.md#drain-and-remove-the-engine). The engine keeps running, and the router sends it no requests.
 
 4. Rejoin the engine with its saved entry:
 
@@ -334,7 +321,7 @@ If you exported your own token when `run` ran, keep it and leave out the `NARWHA
       -o "$RUN_DIR/join-response.json" -w '%{http_code}\n'
     ```
 
-    HTTP 200 means the engine joined. The run's profile store still holds the engine's profile for the same process, so the rejoin needs no profiling, store merge or fleet file change. On HTTP 409, `error` in the response names the refusal or the failed checks, as [Request the join](operate/08-Joining-and-Removing-Engines.md#request-the-join) describes.
+    HTTP 200 means the engine joined. The rejoin needs no profiling, store merge or fleet file change. On HTTP 409, `error` in the response names the refusal or the failed checks, as [Request the join](operate/08-Joining-and-Removing-Engines.md#request-the-join) describes.
 
 5. Check that `GET /narwhal/engines` lists the engine again:
 
@@ -358,26 +345,20 @@ The `run-*` directory that `run` prints holds:
 | Probe and fit outcomes | `launch/stages/profile/attempt-*/profile-*.log` |
 | Runtime, profile, and transfer checks | `launch/stages/verify/attempt-*/preflight.log` |
 
-Stop the fleet. For a fleet in another run directory, such as `runs/dev-sglang` or `runs/dev-trtllm`, pass its `--run` to both commands:
+Stop the fleet. For another run directory, pass its `--run` to both commands:
 
 ```bash
 narwhal deploy down --target local
 narwhal deploy status --target local
 ```
 
-`down` reports `stopped` for the recorded process groups.
-
-The next `run` writes a new `run-*` directory. A `run` that failed or stopped [resumes](cli/Dev.md#resuming-an-interrupted-run) in its `run-*` directory.
-
-For a runtime change or engine restart, run `down` and then `run`.
+The next `run` writes a new `run-*` directory. A `run` that failed or stopped [resumes](cli/Dev.md#resuming-an-interrupted-run) in its own. For a runtime change or engine restart, run `down` and then `run`.
 
 ## Stage deadlines and recovery
 
 The [stages](cli/Dev.md#stages-and-recovery) of `narwhal deploy run --target local` run helper commands with time budgets. `NARWHAL_STAGE_TIMEOUT_SECONDS` sets the budget for every helper.
 
 `NARWHAL_STAGE_<NAME>_TIMEOUT_SECONDS` sets the budget for one helper. `<NAME>` is the helper's name in uppercase, with hyphens replaced by underscores.
-
-Helpers and default budgets:
 
 | Helper | Work | Default budget |
 | --- | --- | --- |
@@ -396,9 +377,7 @@ NARWHAL_STAGE_NATIVE_START_SHARED_TIMEOUT_SECONDS=900 \
   NARWHAL_STAGE_PREFLIGHT_TIMEOUT_SECONDS=120 narwhal deploy run --target local
 ```
 
-A budget covers the helper's work, its imports, and subprocess startup. Each profiled role split gets a fresh budget.
-
-Each HTTP health request times out after 2 seconds, and the routed verification request times out after 30 seconds.
+Each profiled role split gets a fresh budget. Each HTTP health request times out after 2 seconds, and the routed verification request times out after 30 seconds.
 
 `run` stops the helper's supervised processes, and the processes that its current stage started, when:
 
@@ -413,7 +392,7 @@ Cleanup runs in two steps:
 
 Both grace periods add to the execution budget.
 
-Files next to each helper log:
+Next to each helper log:
 
 | File | Content |
 | --- | --- |

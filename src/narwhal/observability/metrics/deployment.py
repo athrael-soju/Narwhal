@@ -1,9 +1,4 @@
-"""Render the deployment status document and this process's restart count on `/metrics`.
-
-`narwhal deploy run` writes the document, `narwhal.deployment-status`, to each router host.
-Every router of a pair exports the same document, so the dashboard counts each of its series
-once for each fleet.
-"""
+"""Render the deployment status document and this process's restart count on `/metrics`."""
 
 from __future__ import annotations
 
@@ -15,7 +10,6 @@ from typing import Any, TypeGuard
 from ...contracts import DEPLOYMENT_STATUS, validate_document
 from .exposition import metric_lines
 
-# The run record statuses a stage instance can export.
 STATES = ("passed", "failed", "running", "cancelled", "timeout", "invalidated", "interrupted")
 
 
@@ -34,11 +28,7 @@ def _time(value: Any) -> TypeGuard[int | float]:
 
 
 def render_deployment(status: dict[str, Any] | None) -> list[str]:
-    """Render the run's stage states, evidence origins, times, fabric edges and attested engines.
-
-    Evidence origins are the stages whose evidence came from an earlier run. On Kubernetes the
-    output also holds the readiness of each engine's node.
-    """
+    """Render the run's stage states, evidence origins, times, fabric edges and attested engines."""
     if status is None:
         return []
     out = metric_lines(
@@ -121,7 +111,6 @@ def render_deployment(status: dict[str, Any] | None) -> list[str]:
         "gauge",
         [({"iid": str(e["iid"])}, e["attested_at"]) for e in engines if _time(e["attested_at"])],
     )
-    # Only a Kubernetes run's status names the nodes its engines run on.
     nodes = [
         row
         for row in status.get("engine_nodes", [])

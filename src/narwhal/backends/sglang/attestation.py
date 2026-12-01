@@ -21,9 +21,7 @@ from ...deployment.attestation_contract.evidence import (
 from ...deployment.launch_engine.plan import launch_headers, option
 from .identity import SERVER_INFO_PATH, server_version
 
-# /server_info fields that hold credentials.
 SECRET_FIELDS = ("api_key", "admin_api_key")
-# /server_info fields kept in the server evidence.
 SERVER_FIELDS = (
     "version",
     "dtype",
@@ -35,7 +33,6 @@ SERVER_FIELDS = (
     "speculative_algorithm",
     "max_running_requests",
 )
-# Flags whose values change per launch.
 LAUNCH_VARYING_FLAGS = frozenset(
     ("--host", "--port", "--served-model-name", "--kv-events-config", "--model-path")
 )

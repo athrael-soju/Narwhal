@@ -1,5 +1,3 @@
-"""Exercise installed CLI semantics with local files and substituted engine responses."""
-
 import io
 import json
 import os
@@ -114,7 +112,6 @@ class CommandResultTests(unittest.TestCase):
         document, stderr = self.local_run(KeyboardInterrupt())
         self.assertEqual(document["status"], "interrupted")
         self.assertEqual(document["exit_code"], 130)
-        # As text, Ctrl+C ends the command with the next step, not a traceback.
         stderr = io.StringIO()
         with (
             patch.object(local_target, "load", return_value=object()),

@@ -1,10 +1,3 @@
-{{- /*
-The routers accept connections only from HAProxy, the gate Jobs, the other router and
-monitoring, and with gateway.mode inferencePool from gateway.peers, the Gateway's pods. HAProxy
-and the Gateway's HTTPRoute forward only the serving routes, so a client that reaches either
-reaches no control route. The engine pods run on the host network, where a NetworkPolicy does
-not apply.
-*/ -}}
 {{- if .Values.networkPolicy.enabled }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

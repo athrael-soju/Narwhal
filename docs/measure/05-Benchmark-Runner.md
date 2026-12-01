@@ -33,7 +33,7 @@ The drain checks and the evidence collector read `/narwhal/state`. The collector
 
 Only the router that holds the lease answers the state read. A standby answers it with 503. The load balancer of a router pair answers both reads with 404. A run through the load balancer alone therefore ends its first point with `initial_drain_state_error`.
 
-`--base` takes the URL that the client offers load to and the runner probes. It can be the load balancer. `--state-base` takes the lease holder's own URL for the state reads, and defaults to `--base`. The lease holder is the router whose `/narwhal/lifecycle` reports `router.controls_fleet: true`. If a takeover moves the lease to the other router during the run, the reads at `--state-base` fail too.
+`--base` takes the URL that the client offers load to and the runner probes, which can be the load balancer. `--state-base` takes the lease holder's own URL for the state reads, and defaults to `--base`. If a takeover moves the lease to the other router during the run, the reads at `--state-base` fail too.
 
 ## Running a plan
 

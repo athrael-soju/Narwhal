@@ -1,14 +1,4 @@
-"""`narwhal deploy init`: write a complete, commented NarwhalFleet file for SSH hosts.
-
-It reads the release manifest of the installed Narwhal. It pulls the release's `narwhal-host` image
-on each host and inspects the host from it: the GPUs, interfaces and HCAs, the model's `config.json`
-and the checkpoint's tree digest, which every host must share. A model to fetch is fetched once into
-the workstation cache that the `model` stage reads, which gives its digest. Every other value is a
-documented starting value. `fleet-limits` derives the SLO targets from the measured fleet, so init
-leaves them out. It generates the credentials into the secrets file that `spec.ssh.secretsFile`
-names, beside the fleet. A Kubernetes fleet needs no init: the controller derives its nodes,
-defaults its images and generates its Secrets.
-"""
+"""`narwhal deploy init`: write a complete, commented NarwhalFleet file for SSH hosts."""
 
 from __future__ import annotations
 
@@ -53,27 +43,17 @@ from .topology import PROBE, RDMA, SERVING_ENGINES, TCP, Engine, Machine, host_m
 
 DOCS = "https://athrael-soju.github.io/Narwhal/"
 FLEET_PAGE = DOCS + "deploy/NarwhalFleet/"
-# The sources `--model` may name for the model stage to fetch.
 FETCHED = ("hf://", "s3://")
-# The starting values of Getting started.
 PREFILL_LENS = (1024, 1300, 2300, 4096, 4300, 8192, 8300, 12300)
 DECODE_INPUT_LENS = (512, 4096, 8192)
 SHORT_CALIBRATION = 256
-# Over ucx_tcp the KV of each prompt crosses TCP before its first token, so the first-token deadline
-# grows with the longest calibration length. A fleet over ucx_tcp starts here.
 TCP_CONTEXT = 8192
 ROUTER_PORT = 8000
-# HAProxy's port in front of a router pair, and the hosts a pair takes: the primary, the
-# standby, and the witness and HAProxy on a third.
 BALANCER_PORT = 8080
 PAIR_HOSTS = 3
 FLEET_NAME = "first-fleet"
-# A fleet name: the fleet label of its series, and its run directory's name.
 FLEET_LABEL = re.compile(r"[a-z0-9][a-z0-9_.-]{0,62}")
-# The fleet file init writes, and plan and run read, by default.
 FLEET_FILE = "narwhal-fleet.yaml"
-# Below each host's home: the engines' run directory, which init creates, and the parent of a
-# fetched model's directory, which the model stage creates.
 HOST_ROOT = "narwhal"
 RUNS, MODELS = "runs", "models"
 
@@ -101,11 +81,8 @@ class Written:
     values: list[Value]
     notes: list[str]
     next_steps: list[str]
-    # The fleet in a few labelled lines, for a terminal: hosts, engines, model and router.
     facts: list[tuple[str, str]] = field(default_factory=list)
-    # The notes that `facts` already state.
     covered: list[str] = field(default_factory=list)
-    # What the operator should act on before deploying, such as a router on a public address.
     warnings: list[str] = field(default_factory=list)
 
     def data(self) -> dict[str, Any]:
@@ -119,16 +96,9 @@ class Written:
         }
 
 
-# The model.
-
-
 @dataclass(frozen=True)
 class Model:
-    """The `--model` argument: a checkpoint directory or a source to fetch.
-
-    A directory is one every engine host holds, at one absolute path. A source is the `hf://` or
-    `s3://` source the model stage fetches.
-    """
+    """The `--model` argument: a checkpoint directory or a source to fetch."""
 
     directory: str | None
     fetch: str | None = None
@@ -141,7 +111,6 @@ class Model:
                 "or s3:// source to fetch"
             )
         if argument.startswith(FETCHED):
-            # init pins the revision itself, so a stand-in checks only the source.
             env = {model_fetch.SOURCE_ENV: argument}
             if argument.startswith("hf://"):
                 env[model_fetch.REVISION_ENV] = "0" * 40
@@ -161,10 +130,7 @@ class Model:
 
     @property
     def name(self) -> str:
-        """Return the served model name.
-
-        The name is the model directory's own name, or the last segment of the source to fetch.
-        """
+        """Return the served model name."""
         if self.fetch is not None:
             return self.fetch.split("://", 1)[1].rstrip("/").rsplit("/", 1)[-1]
         return PurePosixPath(str(self.directory)).name
@@ -173,11 +139,7 @@ class Model:
 def context_length(
     config: Mapping[str, Any] | None, source: str, transport: str
 ) -> tuple[int, str]:
-    """Return the engines' context and where it came from.
-
-    The context is the model's declared context, at most the launch cap, and at most TCP_CONTEXT
-    over ucx_tcp.
-    """
+    """Return the engines' context and where it came from."""
     if config is not None:
         declared = model_context_length(dict(config))
         context = min(declared, MAX_DISCOVERED_CONTEXT)
@@ -197,11 +159,7 @@ def context_length(
 
 
 def calibration_lengths(context: int, shortfall: int = 0) -> list[int]:
-    """Return the short, middle and longest calibration inputs.
-
-    Each input leaves two output tokens within the engines' live context, `shortfall` tokens below
-    `context`.
-    """
+    """Return the short, middle and longest calibration inputs."""
     live = context - shortfall
     longest = live - MIN_OUTPUT_TOKENS
     return sorted({length for length in (SHORT_CALIBRATION, context // 2, longest) if length > 0})
@@ -210,9 +168,6 @@ def calibration_lengths(context: int, shortfall: int = 0) -> list[int]:
 def fitting(lengths: Sequence[int], context: int) -> list[int]:
     """Return the lengths below `context`, or half of it where none is."""
     return [length for length in lengths if length < context] or [max(1, context // 2)]
-
-
-# The release.
 
 
 @dataclass(frozen=True)
@@ -232,12 +187,7 @@ def resolve_release(
     signed: bool = False,
     bundle_fetcher: Callable[[str], bytes] = release_manifest.fetch_bundle,
 ) -> Release:
-    """Return the manifest of release `version`, from its GitHub release or from `path`.
-
-    `version` is the installed Narwhal's by default. The function refuses any other release, because
-    the workstation and the hosts run one release. With `signed`, `release_manifest.verify` checks
-    the bytes with the bundle beside `path`, or the release's bundle.
-    """
+    """Return the manifest of release `version`, from its GitHub release or from `path`."""
     installed = narwhal.__version__
     if path is not None:
         data, source = path.read_bytes(), f"--release-manifest {path}"
@@ -258,32 +208,20 @@ def resolve_release(
     return Release(manifest, release_manifest.sha256(data), source)
 
 
-# The hosts.
-
-
 @dataclass(frozen=True)
 class Inspected:
-    """What init found on one host.
-
-    It holds the probe's observations, the SSH user's home, and the checkpoint manifest of
-    `--model`'s directory when the host holds its config.json.
-    """
+    """What init found on one host."""
 
     observed: dict[str, Any]
     home: str
     checkpoint: dict[str, Any] | None
 
 
-# Each host's home, after its run directory exists.
 _HOME = "narwhal-home "
 
 
 def prepare_script(release: Release) -> str:
-    """Return the host script that prepares a host for inspection.
-
-    The script pulls the release's host image and checks its ID, creates the engines' run directory,
-    and prints the SSH user's home.
-    """
+    """Return the host script that prepares a host for inspection."""
     wanted = {release_manifest.HOST: release.manifest.images[release_manifest.HOST]}
     runs = shlex.quote(f"{HOST_ROOT}/{RUNS}")
     return (
@@ -300,11 +238,7 @@ def inspect_hosts(
     release: Release,
     step: Callable[[str], None] = lambda _: None,
 ) -> dict[str, Inspected]:
-    """Inspect each host from the release's host image, and return the findings by host ID.
-
-    Each host first pulls the image. A host that holds the config.json of `model_dir` also has its
-    checkpoint hashed. `step` hears what is under way.
-    """
+    """Inspect each host from the release's host image, and return the findings by host ID."""
     ssh = SSH(env, logs)
     names = ", ".join(host.id for host in hosts)
     wanted = {release_manifest.HOST: release.manifest.images[release_manifest.HOST]}
@@ -356,9 +290,6 @@ def inspect_hosts(
     return {host.id: found for host, found in parallel(shell, probe, list(hosts), 6)}
 
 
-# The derivation: what the machines and the model give, apart from any file format.
-
-
 @dataclass
 class Derivation:
     """Every value init derives for a fleet, with its source, before any emitter writes it."""
@@ -372,34 +303,20 @@ class Derivation:
     backend: str
     model: Model
     notes: list[str] = field(default_factory=list)
-    # Where the checkpoint's dtype came from, when the engines do not load it and the fleet
-    # names DEFAULT_MODEL_DTYPE in its place.
     dtype_source: str = ""
-    # Each machine's SSH destination and its SSH user's home.
     destinations: list[str] = field(default_factory=list)
     homes: list[str] = field(default_factory=list)
-    # Why the engines use `transport`: --transport, or the rule discover derives it by.
     transport_source: str = ""
-    # The option that placed the engines, when the fleet names each one in spec.engines.nodes
-    # in place of the engines discover derives.
     placed: str = ""
-    # The note that says where the engines run and how they send KV.
     layout_note: str = ""
     release: Release | None = None
-    # The checkpoint's tree digest and where it came from, and for a hf:// source the commit.
     tree: str = ""
     tree_source: str = ""
     revision: str | None = None
-    # The secrets init writes besides the credentials it generates, such as the model token.
     secrets: dict[str, str] = field(default_factory=dict)
-    # The fleet's name: its series' fleet label and its run directory's name.
     name: str = ""
-    # Whether the fleet runs a router pair, from --router-pair.
     router_pair: bool = False
-    # Each host of --hosts in order, as (machine, SSH destination, whether it runs engines).
-    # A host whose inspection found no GPU runs none, only a router, HAProxy or the witness.
     hosts: list[tuple[Machine, str, bool]] = field(default_factory=list)
-    # The interface that --interface names, where the routers, engines and sidecars serve.
     interface: str = ""
 
     @property
@@ -426,12 +343,7 @@ def _derive(
     lacking: Callable[[Machine], str] = topology.no_hca,
     gpus_per_engine: int | None = None,
 ) -> Derivation:
-    """Return the layout `discover` derives from `machines`, and the context the transport allows.
-
-    `transport` comes from --transport, else discover derives one, and `lacking` says which machine
-    cannot send KV over ucx_rdma. With `gpus_per_engine`, from --gpus-per-engine, the engines are
-    placed so that each takes that many GPUs, and the fleet names each one.
-    """
+    """Return the layout `discover` derives from `machines`, and the context it allows."""
     if gpus_per_engine is None:
         engines, why = layout(machines, node_loss=False)
     else:
@@ -507,7 +419,7 @@ def fetch_model(
     """Fetch `model`'s source into the workstation cache that the model stage reads.
 
     Return the tree digest, the commit of a hf:// source, and the tree's config.json when it holds
-    one. The commit is `main`'s unless `revision` names one.
+    one.
     """
     assert model.fetch is not None
     location = model.fetch.split("://", 1)[1].rstrip("/")
@@ -543,14 +455,7 @@ def derive_ssh(
     interface: str | None = None,
     step: Callable[[str], None] = lambda _: None,
 ) -> Derivation:
-    """Derive a fleet from the SSH hosts.
-
-    The hosts are reached through the known-hosts file and the optional jump host, as the stages do,
-    and inspected from the release's host image. `transport`, from --transport, replaces the
-    transport that discover derives from the hosts' HCAs. `gpus_per_engine`, from --gpus-per-engine,
-    replaces the engines that discover derives from the hosts. `interface`, from --interface,
-    replaces the default route's interface as the one every host serves on.
-    """
+    """Derive a fleet from the SSH hosts."""
     destinations = _split(hosts)
     if not destinations:
         raise ValueError("--hosts: name each engine host's SSH destination, such as deploy@host-a")
@@ -562,7 +467,6 @@ def derive_ssh(
     inventory = discovery.derive_hosts(probe_env)
     found = inspect_hosts(probe_env, inventory, model.directory, logs, release, step)
     every = inventory
-    # A host with no GPU runs no engine. A host whose GPUs the probe failed to read is refused.
     inventory = [host for host in every if not topology.without_gpus(found[host.id].observed)]
     if not inventory:
         raise ValueError(
@@ -642,12 +546,7 @@ def derive_ssh(
 
 
 def _serve_on(derived: Derivation, interface: str) -> None:
-    """Give each host of `derived` the address of `interface` to serve on, from --interface.
-
-    Each host must hold one global address on it, of its default route's IP version where it
-    holds both. Over ucx_rdma an engine host's KV takes the interface's HCA port, so the interface
-    needs an ACTIVE one with a verbs device.
-    """
+    """Give each host of `derived` the address of `interface` to serve on, from --interface."""
     problems = []
     for machine, _, engines in derived.hosts:
         names = {found.get("ifname") for found in machine.observed.get("interfaces") or []}
@@ -683,9 +582,6 @@ def _split(hosts: Sequence[str]) -> list[str]:
     if len(set(found)) != len(found):
         raise ValueError("--hosts names a host more than once")
     return found
-
-
-# The emitter: a NarwhalFleet, with a comment on each field init set.
 
 
 class _Tree:
@@ -748,10 +644,7 @@ def _flat(value: Any) -> bool:
 def yaml_lines(
     node: Mapping[str, Any], comments: Mapping[tuple[Any, ...], list[str]], path: tuple = ()
 ) -> list[str]:
-    """Return `node` as block YAML, with the comment lines of each path above it.
-
-    Each scalar is in its JSON form, which YAML reads unchanged.
-    """
+    """Return `node` as block YAML, with the comment lines of each path above it."""
     lines: list[str] = []
     for key, value in node.items():
         here = (*path, key)
@@ -781,12 +674,7 @@ STARTING = "documented starting value"
 
 
 def fleet_spec(derived: Derivation) -> _Tree:
-    """Return the fleet spec of `derived`.
-
-    The spec holds every derived value with its source and each starting value Getting started
-    gives. The engines take the default ports, and the `ssh` section, which `ssh_section` writes,
-    holds the hosts and credentials.
-    """
+    """Return the fleet spec of `derived`."""
     tree = _Tree(("spec",))
     release = derived.release
     assert release is not None
@@ -822,7 +710,6 @@ def fleet_spec(derived: Derivation) -> _Tree:
             )
     if derived.placed:
         tree.put(("engines", "gpusPerEngine"), len(derived.engines[0].gpu_ids), derived.placed)
-        # Each engine by name, in role order, in place of the engines discover derives.
         for index, engine in enumerate(derived.engines):
             host = derived.machines[engine.machine]
             share = len(engine.gpu_ids)
@@ -867,11 +754,7 @@ def ssh_section(
     jump: str | None,
     secrets_file: Path,
 ) -> None:
-    """Return `spec.ssh`, the section that describes the SSH deployment.
-
-    It holds the hosts and their destinations, the router on engine 1's host, the release and the
-    directories on the hosts.
-    """
+    """Return `spec.ssh`, the section that describes the SSH deployment."""
     machines = derived.machines
     here = ("ssh",)
     tree.put((*here, "knownHosts"), known_hosts, "--known-hosts, which init checked keys against")
@@ -960,14 +843,7 @@ def _router_pair(
     hosts: Sequence[tuple[Machine, str, bool]],
     engines: Mapping[str, int],
 ) -> set[str]:
-    """Place the router pair, with `--router-pair`, and return the names of the two hosts it uses.
-
-    The pair is a standby router on another host than the primary's, and HAProxy and the witness
-    that grants the pair's lease on a third, so the routers survive the loss of either router host.
-    HAProxy and the witness take the first host without engines where one is listed, else the
-    third host. The standby takes the first host left. `engines` counts the engines of each host
-    by name, which the note of the host losses the fleet survives reads.
-    """
+    """Place the router pair, with `--router-pair`, and return the two hosts' names."""
     _pair_hosts(len(hosts))
     others = [machine for machine, _, _ in hosts if machine.name != router.name]
     spare = [machine for machine, _, engines in hosts if not engines]
@@ -1014,11 +890,7 @@ def _router_pair(
 
 
 def _survival(hosts: Sequence[Machine], balancer: Machine, engines: Mapping[str, int]) -> str:
-    """Return which single host losses a router pair's fleet survives.
-
-    The fleet serves while HAProxy and the witness on `balancer`, a router and SERVING_ENGINES
-    engines remain. The two routers run on two other hosts, so either router host's loss leaves one.
-    """
+    """Return which single host losses a router pair's fleet survives."""
     total = sum(engines.values())
     short = [
         machine.label
@@ -1037,11 +909,7 @@ def _survival(hosts: Sequence[Machine], balancer: Machine, engines: Mapping[str,
 
 
 def _host_directories(tree: _Tree, derived: Derivation) -> None:
-    """Return the model and run directories.
-
-    They are one path for every host when the SSH users share a home, else one for each engine,
-    below its host's home.
-    """
+    """Return the model and run directories."""
     model = derived.model
 
     def paths(home: str) -> dict[str, str]:
@@ -1075,10 +943,7 @@ def _url_host(address: str) -> str:
 
 
 def _run_settings(tree: _Tree, derived: Derivation) -> None:
-    """Return the SLO, profiling, calibration and fabric settings.
-
-    The SLO targets are left out, so fleet-limits derives them from preflight's own figures.
-    """
+    """Return the SLO, profiling, calibration and fabric settings."""
     context = derived.context
     tree.note(
         ("slo",),
@@ -1134,15 +999,8 @@ def fleet_text(tree: _Tree, namespace: str, header: Sequence[str]) -> str:
     return "\n".join(lines) + "\n"
 
 
-# The secrets.
-
-
 def next_plan(out: Path, release_file: Path | None = None, unsigned: bool = False) -> str:
-    """Return the plan command that checks the file init wrote.
-
-    `plan` alone reads the default fleet file, and a release that is not on GitHub needs its
-    manifest again, with `--skip-signature-check` when init skipped the check (`unsigned`).
-    """
+    """Return the plan command that checks the file init wrote."""
     command = "narwhal deploy plan"
     if out != Path(FLEET_FILE):
         command += f" --fleet {shlex.quote(str(out))}"
@@ -1166,7 +1024,6 @@ def _check_out(*paths: Path) -> None:
             raise ValueError(f"{path}: create the directory {path.parent} first")
 
 
-# The SSH target's secrets file: the keys `fleet_spec.SECRET_KEYS` reads.
 ROUTER_TOKEN_KEY, ENGINE_KEY_KEY, MODEL_TOKEN_KEY = "routerToken", "engineKey", "modelToken"
 
 
@@ -1204,12 +1061,7 @@ def ssh_init(
     signed: bool = False,
     step: Callable[[str], None] = lambda _: None,
 ) -> Written:
-    """Derive a fleet from the SSH hosts and write it at `out`, with the secrets file beside it.
-
-    The fleet holds `spec.ssh` and every value plan needs. Both files have mode 0600. With
-    `signed`, the manifest's signature is checked before any host is reached. `step` hears what is
-    under way, for a terminal that shows it.
-    """
+    """Derive a fleet from the SSH hosts and write it at `out`, with the secrets file beside it."""
     secrets_file = secrets_path(out)
     _check_out(out, secrets_file)
     if name is not None and not FLEET_LABEL.fullmatch(name):
@@ -1218,7 +1070,6 @@ def ssh_init(
             "starting with a letter or digit"
         )
     if router_pair and len(given := _split(hosts)) < PAIR_HOSTS:
-        # Refused before any host is reached.
         _pair_hosts(len(given))
     if not Path(known_hosts).is_file():
         raise ValueError(
@@ -1282,11 +1133,7 @@ def _valued(written: Written, name: str) -> str:
 
 
 def _facts(derived: Derivation, written: Written) -> list[tuple[str, str]]:
-    """Return the fleet `written` holds in a few labelled lines.
-
-    The lines cover its hosts and their GPUs, the engines and how they send KV, the model, the
-    engine image, the router and the release.
-    """
+    """Return the fleet `written` holds in a few labelled lines."""
     hosts = ", ".join(
         f"{machine.name} ({len(machine.gpus)} {'GPU' if len(machine.gpus) == 1 else 'GPUs'})"
         if engines
@@ -1311,11 +1158,7 @@ def _facts(derived: Derivation, written: Written) -> list[tuple[str, str]]:
 
 
 def _exposure(derived: Derivation, written: Written) -> list[str]:
-    """Return a warning when the router's address is a public one.
-
-    Init takes the address from the interface that --interface names, else from the default route
-    of engine 1's host.
-    """
+    """Return a warning when the router's address is a public one."""
     url = _valued(written, "spec.ssh.router.url")
     try:
         address = ipaddress.ip_address(urlsplit(url).hostname or "")

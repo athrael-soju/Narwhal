@@ -1,5 +1,3 @@
-"""The live identity of a Kubernetes engine container, and its attestation sidecar's checks."""
-
 import contextlib
 import hashlib
 import io
@@ -67,16 +65,11 @@ def pod_object(**changes) -> dict:
 
 
 class ProcFixture:
-    """A /proc of a pod that shares its process namespace."""
-
     def __init__(self, root: Path) -> None:
         self.root = root
 
     def process(self, pid: int, cgroup: str, *, parent: int = 0, ticks: int, state="S") -> None:
-        """Add a process.
-
-        `cgroup` is a cgroup v2 path, or a whole cgroup file when it holds a colon.
-        """
+        """`cgroup` is a cgroup v2 path, or a whole cgroup file when it holds a colon."""
         directory = self.root / str(pid)
         directory.mkdir()
         fields = [state, str(parent), *["0"] * 17, str(ticks), "0"]
@@ -103,7 +96,6 @@ class PodIdentityTests(unittest.TestCase):
         sysconf = patch("os.sysconf", return_value=TICKS_PER_S)
         sysconf.start()
         self.addCleanup(sysconf.stop)
-        # The engine's first process, a worker it started, and the sidecar's own process.
         self.proc.process(7, scope(ENGINE_ID), ticks=ENGINE_TICKS)
         self.proc.process(9, scope(ENGINE_ID), parent=7, ticks=ENGINE_TICKS + 5)
         self.proc.process(12, scope(SIDECAR_ID), ticks=ENGINE_TICKS + 50)
@@ -170,8 +162,6 @@ class PodIdentityTests(unittest.TestCase):
             pod_identity.container_process(ENGINE_ID)
 
     def test_a_process_left_by_kubectl_exec_does_not_stand_in_for_an_ended_engine(self):
-        # The engine's first process has ended. A process `kubectl exec` started 3 seconds after the
-        # container remains in its cgroup.
         for path in (self.proc.root / "7").iterdir():
             path.unlink()
         (self.proc.root / "7").rmdir()
@@ -213,7 +203,6 @@ class PodIdentityTests(unittest.TestCase):
                 self.assertEqual(pod_identity.cgroup_container(number), ENGINE_ID)
         self.proc.process(40, "/system.slice/kubelet.service", ticks=1)
         self.assertIsNone(pod_identity.cgroup_container(40))
-        # A process in a cgroup it created below the container names no container.
         self.proc.process(41, f"/../cri-containerd-{ENGINE_ID}.scope/worker", ticks=1)
         self.assertIsNone(pod_identity.cgroup_container(41))
 
@@ -392,7 +381,6 @@ class SidecarPodTests(unittest.TestCase):
         sleep = patch.object(sidecar.time, "sleep")
         self.sleep = sleep.start()
         self.addCleanup(sleep.stop)
-        # A sidecar that keeps waiting fails the test instead of hanging it.
         self.sleep.side_effect = self.waited
 
     def waited(self, _: float) -> None:
@@ -400,7 +388,6 @@ class SidecarPodTests(unittest.TestCase):
             raise AssertionError("the sidecar kept waiting")
 
     def publish(self, container: str, **changes) -> Path:
-        """Publish an attestation of `container` with its identity record, as capture does."""
         home = pod_engine.engine_home(self.evidence, container)
         attempt = capture_module.new_attempt(home)
         record = identity(container_id=container, **changes).record()
@@ -414,7 +401,6 @@ class SidecarPodTests(unittest.TestCase):
             return sidecar.pod_verification(self.evidence, {"pod_uid": POD_UID})
 
     def test_the_sidecar_waits_for_the_check_in_its_pods_annotation(self):
-        # The launch ConfigMap gives the plan and environment file. The check comes later.
         run = self.root / "launch"
         run.mkdir()
         (run / "launch.json").write_text('{"backend": "kubernetes"}')
@@ -501,7 +487,6 @@ class SidecarPodTests(unittest.TestCase):
         self.assertEqual(
             pod_evidence.files(answer.json()), {pod_steps.CHECKPOINT_RECORD: b'{"a": 1}'}
         )
-        # The port is free again for the attestation app.
         with socket.socket() as again:
             again.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             again.bind(("127.0.0.1", port))
@@ -557,8 +542,6 @@ class SidecarPodTests(unittest.TestCase):
 
 
 class ServedEvidenceTests(unittest.TestCase):
-    """What a pod's sidecar serves the gate Jobs, and how a gate copies it."""
-
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -572,11 +555,9 @@ class ServedEvidenceTests(unittest.TestCase):
         published = capture_module.new_attempt(home)
         (published / "engine-attestation.json").write_text("{}")
         capture_module.publish(home, published)
-        # A failed attempt stays private, and a refusal is served for the gate to report.
         failed = capture_module.new_attempt(home)
         (failed / "startup.log").write_text("key")
         (home / capture_module.REFUSED).write_text('{"error": "why"}')
-        # The sidecar's own launch copy is not evidence.
         (self.pod / sidecar.POD_LAUNCH).mkdir()
         (self.pod / sidecar.POD_LAUNCH / "checked.json").write_text("{}")
         found = pod_evidence.files(pod_evidence.document(self.pod))
@@ -740,7 +721,6 @@ class ProcessWatchTests(unittest.TestCase):
                         ENGINE_ID,
                     ]
                 )
-        # The document fails to load before the sidecar reads the pod.
         self.assertEqual(code, 2)
         clock.assert_not_called()
 

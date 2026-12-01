@@ -15,7 +15,6 @@ from pathlib import Path
 from .cpus import pinned
 from .files import write_private
 
-# Repository root holding `tools` and `src`.
 ROOT = Path(__file__).resolve().parents[3]
 
 

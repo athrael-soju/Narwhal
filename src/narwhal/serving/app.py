@@ -78,7 +78,6 @@ class Unauthenticated(Exception):
 
 
 async def _unauthenticated(request: HTTPRequest, exc: Exception) -> Response:
-    # The answer names the token's setting and says nothing of the route or the token.
     return JSONResponse(
         UNAUTHENTICATED_ERROR, status_code=401, headers={"WWW-Authenticate": "Bearer"}
     )
@@ -109,11 +108,7 @@ def create_app(
 ) -> FastAPI:
     """Build the router application.
 
-    With `standby_of`, the router shadows that peer and takes over its lease. `claim_first` makes it
-    claim the lease at start instead. The lease is a file at `lease_path`, the Kubernetes Lease
-    named `kubernetes_lease`, or the lease `narwhal-witness` holds at `lease_url`. `control_token`,
-    by default `NARWHAL_ROUTER_TOKEN`, is the bearer token that membership, trust and lifecycle
-    routes require. The router refuses to start without one.
+    `control_token` defaults to `NARWHAL_ROUTER_TOKEN`; the router refuses to start without one.
     """
     if control_token is None:
         control_token = read_token()
@@ -212,7 +207,6 @@ def create_app(
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        # A resumed handoff that carries membership sets the engine set the checks cover.
         adopted = False
         if cfg.resume and not standby_of:
             saved = handoff_state.load(cfg.state_path)
@@ -235,8 +229,7 @@ def create_app(
         else:
             log.info("%s", calibration.summary(cfg.first_token_timeout_s))
         router.first_token_calibration = calibration
-        # A resumed engine set keeps the profiles of engines that left it. A standby's store may
-        # already hold an engine that joined on the primary; its takeover checks the set it serves.
+        # A standby's store may already hold an engine that joined on the primary.
         exact = not adopted and not standby_of
         if problem := engine_set_problem(
             router.profiles, router.membership.ids, "configured", exact=exact
@@ -295,7 +288,6 @@ def create_app(
                 )
                 await asyncio.sleep(delay)
         if standby_of and not claimed:
-            # A polled handoff is fresher than the local resume file.
             if lease is None:
                 raise ValueError("automatic standby takeover requires a shared lease")
             router.standby = True
@@ -365,11 +357,7 @@ def create_app(
             journal.close()
 
     async def yield_control() -> None:
-        """Release a held lease as shutdown starts, before in-flight requests drain.
-
-        The standby takes over while this process finishes its open streams. Without a lease,
-        the router keeps control until the drain ends and writes its final handoff then.
-        """
+        """Release a held lease as shutdown starts, before in-flight requests drain."""
         if lease is None or not controls_fleet(router):
             return
         router.standby = True
@@ -396,17 +384,14 @@ def create_app(
         if not authorized(request.headers.get("authorization"), control_token):
             raise Unauthenticated
 
-    # Routes that change membership, trust or lifecycle need the control token.
     authenticated: dict[str, Any] = {
         "dependencies": [Depends(require_token)],
         "responses": UNAUTHENTICATED,
     }
-    # Routes that describe the fleet answer only from the router that holds the lease.
     controlled: dict[str, Any] = {
         "dependencies": [Depends(require_control)],
         "responses": CONTROLLED_READ,
     }
-    # Diagnostic bundles keep a standby's state and lifecycle documents as evidence.
     diagnosable: dict[str, Any] = {
         "dependencies": [Depends(require_control_or_diagnostic)],
         "responses": CONTROLLED_READ,
@@ -450,8 +435,7 @@ def create_app(
 
     @app.get("/ready", summary="Active-router readiness for external load balancers")
     async def readiness() -> Response:
-        # A stopping router refuses at once, so the load balancer and the standby stop
-        # counting on it while it still serves its open connections.
+        # A stopping router refuses at once, so the load balancer and standby stop counting on it.
         serving = ready(router) and not router.stopping
         content = {
             "status": "ready" if serving else "not_ready",
@@ -537,7 +521,6 @@ def create_app(
             return _lifecycle_error(router, 503, "this router does not control the fleet")
         engines = action.engines or (sorted(router.membership.ids) if action.wave else [])
         async with router.lifecycle.lock:
-            # The router can lose control while it waits for the lock.
             if not controls_fleet(router):
                 return _lifecycle_error(router, 503, "this router does not control the fleet")
             try:
