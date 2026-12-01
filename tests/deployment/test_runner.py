@@ -96,6 +96,23 @@ SERVING = ("preflight", "router-start", "trial")
 ROWS = {
     "access": {"all": ("access",)},
     "destinations": {"all": ORDER},
+    "router_hosts": {
+        "all": (
+            "access",
+            "images",
+            "discover",
+            "roles",
+            "fleet-inventory",
+            "finalize-fleet",
+            "fleet-limits",
+            "preflight",
+            "witness-start",
+            "router-start",
+            "load-balancer",
+            "monitoring",
+            "trial",
+        )
+    },
     "discovery": {"all": ORDER[3:]},
     "model": {"all": ("model",)},
     "staged_model": {"all": ("model", *ORDER[3:])},

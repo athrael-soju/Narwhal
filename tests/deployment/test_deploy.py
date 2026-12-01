@@ -725,6 +725,29 @@ class DeployTests(unittest.TestCase):
             self.assertIsNone(engine_fact("engine-3", {"host": "node-9"}))
         self.assertEqual(seen, ["engine-b", "engine-2", "engine-1"])
 
+    def test_adding_a_router_pair_reruns_only_the_stages_that_read_the_routers(self):
+        pair = {name: os.environ.pop(name) for name in PAIR_INPUTS}
+        self.assertEqual(self.deploy("run")[0], 0)
+        engine_stages = {"cache-groups", "fabric-budget[engine-1]", "profile", "calibrate"}
+        engine_stages |= {f"fabric-edge[{edge}]" for edge in EDGES}
+        engine_stages |= {name for name in every_stage() if "[engine-" in name}
+        os.environ.update(pair)
+        code, result = self.deploy("run")
+        self.assertEqual((code, result["status"]), (0, "success"), result)
+        self.assertEqual(self.ran(result) & engine_stages, set())
+        self.assertLessEqual(
+            {"discover", "roles[node-1]", "fleet-limits", "router-start[node-2]", "load-balancer"},
+            self.ran(result),
+        )
+        # An engine that moves to another host reruns the engine stages.
+        os.environ["NARWHAL_NODE_2_SSH"] = os.environ["NARWHAL_NODE_1_SSH"]
+        os.environ.update(SECOND_ENGINE_PORTS)
+        code, result = self.deploy("run")
+        self.assertEqual(code, 0, result)
+        self.assertLessEqual(
+            {f"{stage}[engine-2]" for stage in ("engine-inspect", "engine-start")}, self.ran(result)
+        )
+
     def test_an_engine_moved_to_another_host_rediscovers_before_the_role_files(self):
         # The stages read the inventory that discover wrote, not one derived again.
         with patch.object(deploy, "load_hosts", hosts.load_hosts):
@@ -2865,8 +2888,12 @@ class InputTests(unittest.TestCase):
         self.assertEqual(
             self.changed(NARWHAL_TARGETS_URL="http://192.0.2.9:8080"), {"role_settings"}
         )
-        self.assertEqual(self.changed(NARWHAL_LOAD_BALANCER_SSH="deploy@h2"), {"destinations"})
-        self.assertEqual(self.changed(NARWHAL_NODE_2_SSH="deploy@h3"), {"destinations"})
+        self.assertEqual(self.changed(NARWHAL_LOAD_BALANCER_SSH="deploy@h2"), {"router_hosts"})
+        self.assertEqual(self.changed(NARWHAL_STANDBY_ROUTER_SSH="deploy@h3"), {"router_hosts"})
+        # Node 2 runs engine 2 and the standby router.
+        self.assertEqual(
+            self.changed(NARWHAL_NODE_2_SSH="deploy@h3"), {"destinations", "router_hosts"}
+        )
         self.assertEqual(self.changed(NARWHAL_MODEL_DIR="/models/other"), {"discovery"})
         self.assertEqual(self.changed(NARWHAL_STAGE_TIMEOUT_SECONDS="60"), set())
 

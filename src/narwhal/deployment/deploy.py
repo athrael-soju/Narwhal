@@ -782,8 +782,11 @@ def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> di
         "jump": env.get("NARWHAL_SSH_JUMP", ""),
         "known_hosts_sha256": hashlib.sha256(known.read_bytes()).hexdigest(),
     }
-    # A role that moves between hosts changes the role files each host holds.
-    destinations = {h.id: {"ssh": env[h.ssh_env], "roles": list(h.roles)} for h in hosts}
+    # A role that moves between hosts changes the role files each host holds. The engine hosts
+    # decide what discovery inspects and where each engine stage runs. The hosts of the routers,
+    # the load balancer and the witness decide only the stages that start or check those.
+    destinations = _placed(env, hosts, engines=True)
+    router_hosts = _placed(env, hosts, engines=False)
     discovered = {
         name: value
         for name, value in env.items()
@@ -793,6 +796,7 @@ def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> di
     return {
         "access": Input.value(access, "NARWHAL_SSH_KNOWN_HOSTS and the password variables"),
         "destinations": Input.value(destinations, "the SSH destination variables"),
+        "router_hosts": Input.value(router_hosts, "the SSH destination variables"),
         "discovery": Input.value(discovered, source),
         "model": Input.value(model, source if model else "no NARWHAL_MODEL_SOURCE"),
         "release": Input.value(_values(env, RELEASE), "spec.release"),
@@ -817,6 +821,16 @@ def inputs(env: Mapping[str, str], trial: capacity.Snapshot | None = None) -> di
             else Input.value(None, "no --trial")
         ),
     }
+
+
+def _placed(env: Mapping[str, str], hosts: Sequence[Host], *, engines: bool) -> dict[str, Any]:
+    """Return the SSH destination and the engine roles, or the other roles, of each host."""
+    found: dict[str, Any] = {}
+    for host in hosts:
+        roles = [role for role in host.roles if role.startswith("engine-") == engines]
+        if roles:
+            found[host.id] = {"ssh": env[host.ssh_env], "roles": roles}
+    return found
 
 
 def _claimed() -> dict[str, tuple[str, ...]]:
