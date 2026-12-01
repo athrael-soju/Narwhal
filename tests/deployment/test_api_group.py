@@ -68,7 +68,8 @@ PROSE = (
     CHART / "README.md",
 )
 PROSE_TREES = ((ROOT / "docs", "*.md"), (ROOT / "config", "*.y*ml"), (ROOT / "deploy/layouts", "*"))
-# A DNS subdomain of two or more labels, and one of three or more, as `<product>.<domain>` is.
+# A DNS subdomain of two or more labels, and one of three or more. After a prefix such as
+# `controller.`, two labels alone also match dotted names that are no group.
 LABEL = r"[a-z0-9](?:[-a-z0-9]*[a-z0-9])?"
 DNS = rf"{LABEL}(?:\.{LABEL})+"
 SUBDOMAIN = rf"{LABEL}(?:\.{LABEL}){{2,}}(?![\w.-])"
@@ -122,7 +123,8 @@ def contexts() -> re.Pattern[str]:
     forms = (
         rf"(?<![\w.-])(?P<a>{DNS}){kind}",
         rf"(?<![\w.-])(?P<b>{DNS})/(?:{names})(?![\w-])",
-        rf"(?<![\w.-])(?:{'|'.join(map(re.escape, sorted(prefixes)))})(?P<c>{SUBDOMAIN})",
+        rf"(?<![\w.-])(?:{'|'.join(map(re.escape, sorted(prefixes)))})"
+        rf"(?P<c>{SUBDOMAIN}|{re.escape(GROUP)}(?![\w.-]))",
         rf"API group `(?P<d>{DNS})`",
     )
     return re.compile("|".join(forms))

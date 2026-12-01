@@ -1,14 +1,14 @@
 {{- /* Generated from src/narwhal/deployment/fleet_resource.py by tools/maintenance/crd_schema.py. Edit the schema, then run the tool. */}}
 {{/* The fleet resource's names, and the rules the admission policy shares with the controller. */}}
-{{- define "narwhal.fleet.apiVersion" -}}narwhal.example.com/v1alpha1{{- end -}}
+{{- define "narwhal.fleet.apiVersion" -}}narwhal-inference.com/v1alpha1{{- end -}}
 {{- define "narwhal.fleet.kind" -}}NarwhalFleet{{- end -}}
 {{- define "narwhal.fleet.name" -}}fleet{{- end -}}
 {{- define "narwhal.fleet.plural" -}}narwhalfleets{{- end -}}
-{{- define "narwhal.fleet.crdName" -}}narwhalfleets.narwhal.example.com{{- end -}}
-{{- define "narwhal.fleet.controllerLease" -}}controller.narwhal.example.com{{- end -}}
-{{- define "narwhal.fleet.gateLabel" -}}narwhal.example.com/gate{{- end -}}
-{{- define "narwhal.fleet.checkedAnnotation" -}}narwhal.example.com/checked-launch{{- end -}}
-{{- define "narwhal.fleet.attestationPortAnnotation" -}}narwhal.example.com/attestation-port{{- end -}}
+{{- define "narwhal.fleet.crdName" -}}narwhalfleets.narwhal-inference.com{{- end -}}
+{{- define "narwhal.fleet.controllerLease" -}}controller.narwhal-inference.com{{- end -}}
+{{- define "narwhal.fleet.gateLabel" -}}narwhal-inference.com/gate{{- end -}}
+{{- define "narwhal.fleet.checkedAnnotation" -}}narwhal-inference.com/checked-launch{{- end -}}
+{{- define "narwhal.fleet.attestationPortAnnotation" -}}narwhal-inference.com/attestation-port{{- end -}}
 {{- define "narwhal.fleet.sidecarTargets" -}}sidecar-targets{{- end -}}
 {{- define "narwhal.fleet.sidecarTargetsKey" -}}sidecars.json{{- end -}}
 {{- define "narwhal.fleet.modelVolume" -}}model{{- end -}}

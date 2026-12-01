@@ -30,10 +30,9 @@ TRIAL = "trial"
 RELEASE_MANIFEST = "release_manifest"
 
 # The API group of the `NarwhalFleet` resource, and of every Kubernetes label, annotation,
-# condition type, scheduling gate and Lease name that Narwhal writes. It is a placeholder under
-# `example.com`, which RFC 2606 reserves. It becomes a registered project domain before the
-# resource reaches `v1beta1`. docs/deploy/API-Group.md gives the steps to change it.
-API_GROUP = "narwhal.example.com"
+# condition type, scheduling gate and Lease name that Narwhal writes. The project holds the
+# domain. docs/deploy/API-Group.md gives the steps to change it.
+API_GROUP = "narwhal-inference.com"
 
 
 @dataclass(frozen=True)

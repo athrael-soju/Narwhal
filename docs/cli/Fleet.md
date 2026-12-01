@@ -34,7 +34,7 @@ NARWHAL_ROUTER_TOKEN=... narwhal fleet drain n2 --router http://127.0.0.1:18000
 
 ## On a Kubernetes cluster
 
-With `--target kubernetes`, the workstation never reaches a router. It sets the fleet's `narwhal.example.com/fleet-request` annotation to a nonce, the verb, the engines and the drain deadline. It then waits for the controller's answer under that nonce in `status.fleetRequests`.
+With `--target kubernetes`, the workstation never reaches a router. It sets the fleet's `narwhal-inference.com/fleet-request` annotation to a nonce, the verb, the engines and the drain deadline. It then waits for the controller's answer under that nonce in `status.fleetRequests`.
 
 The controller runs the request in a router-check Job. The Job carries the control token from `spec.controlTokenSecret`. For `status` and `reset`, the controller compares with the fleet file that its own `fleet-limits` stage wrote.
 

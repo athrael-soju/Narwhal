@@ -36,7 +36,7 @@ helm upgrade narwhal oci://ghcr.io/athrael-soju/charts/narwhal --version <versio
   --namespace narwhal --reset-then-reuse-values
 ```
 
-`--reset-then-reuse-values` keeps the values you set and takes the new chart's image digests, which `--reuse-values` would leave at the old release's. `--force-conflicts` takes the CRD's fields from Helm, which applied them at install. Until the CRD matches the controller's schema, the fleet is `Stalled` with reason `SchemaStale` and the controller starts nothing. The CRD is cluster-wide, so every namespace's controller needs the release whose CRD is installed. `helm uninstall` leaves the CRD and every fleet in place. `kubectl delete crd narwhalfleets.narwhal.example.com` deletes the CRD and every fleet of every namespace.
+`--reset-then-reuse-values` keeps the values you set and takes the new chart's image digests, which `--reuse-values` would leave at the old release's. `--force-conflicts` takes the CRD's fields from Helm, which applied them at install. Until the CRD matches the controller's schema, the fleet is `Stalled` with reason `SchemaStale` and the controller starts nothing. The CRD is cluster-wide, so every namespace's controller needs the release whose CRD is installed. `helm uninstall` leaves the CRD and every fleet in place. `kubectl delete crd narwhalfleets.narwhal-inference.com` deletes the CRD and every fleet of every namespace.
 
 ## Controller
 
@@ -53,12 +53,12 @@ Its Role in the namespace grants:
 | `pods/log` | get |
 | `configmaps`, `services`, `statefulsets`, `deployments` | get, list, watch, create, patch, delete |
 | `leases` | create |
-| `leases` named `controller.narwhal.example.com` only | get, update |
+| `leases` named `controller.narwhal-inference.com` only | get, update |
 | `leases` named `narwhal-router` only, the routers' | get |
 | `secrets` | create |
 | `secrets` named `narwhal-router-token` and `narwhal-engine-key` only | get |
 
-The ClusterRole `<namespace>-<release>-narwhal-nodes` grants get and list on nodes. It also grants get by name on the CRD `narwhalfleets.narwhal.example.com` and on the namespace's admission policy and its binding. The controller has no verb on RBAC objects or `pods/exec`. It copies the fleet's `apiKeySecret` and `controlTokenSecret` references into the pods that need the key or the routers' control token. It never reads a Secret the fleet names.
+The ClusterRole `<namespace>-<release>-narwhal-nodes` grants get and list on nodes. It also grants get by name on the CRD `narwhalfleets.narwhal-inference.com` and on the namespace's admission policy and its binding. The controller has no verb on RBAC objects or `pods/exec`. It copies the fleet's `apiKeySecret` and `controlTokenSecret` references into the pods that need the key or the routers' control token. It never reads a Secret the fleet names.
 
 The controller generates two kinds of Secret. For a fleet that names neither reference, it creates `narwhal-router-token` and `narwhal-engine-key`, owned by the fleet. Without `monitoring.grafana.admin`, it creates `grafana-admin` before its first pass, and again within a minute whenever the Secret is missing, as after someone deletes it or the Deployment `grafana`. That Secret holds the user `admin` under the key `user` and a random password under `password`. The Deployment `grafana` owns it, so it goes with Grafana. A Secret of that name that exists stays as it is.
 
@@ -227,7 +227,7 @@ With `monitoring.serviceMonitors.enabled`, the chart runs no Prometheus. It rend
 | Object | What it scrapes or holds |
 | --- | --- |
 | `ServiceMonitor` `<release>-routers` | Both routers, through the Service `routers` on its port `http` |
-| `PodMonitor` `<release>-sidecars` | The container `attestation` of each engine pod, at `engine-<n>.engines.<namespace>.svc:<attestation port>`. The controller sets the port in the pod's `narwhal.example.com/attestation-port` annotation as it pins the pod to its node, and a pod without it gives no target. The admission policy lets only the controller set the annotation |
+| `PodMonitor` `<release>-sidecars` | The container `attestation` of each engine pod, at `engine-<n>.engines.<namespace>.svc:<attestation port>`. The controller sets the port in the pod's `narwhal-inference.com/attestation-port` annotation as it pins the pod to its node, and a pod without it gives no target. The admission policy lets only the controller set the annotation |
 | `ScrapeConfig` `<release>-engines` | The engines that `/narwhal/targets` lists, read through the Service `haproxy` on port 8000 |
 | `PrometheusRule` `<release>-alerts` | The rules of `prometheus-alerts.yml`, unchanged |
 
