@@ -10,7 +10,7 @@ Most fields hold on both targets. `spec.ssh` holds what only SSH hosts need: the
 
 `spec.controller`, `spec.serving` and `spec.recovery` hold the router fleet file's sections of the same names, with its keys in camelCase, on both targets. A key left out keeps the router's default, which the table states, and `fleet-limits` writes the keys set into the router's fleet file. A change to them reruns `fleet-limits`, `preflight`, `router-start` and `trial`. [Choosing admission, queue and retry settings](../operate/07-Admission-Queue-and-Retry-Settings.md) explains the serving and recovery settings.
 
-The API group `narwhal.example.com` is a placeholder. `example.com` is reserved by RFC 2606, so nobody else can own the name, but the group and the version `v1alpha1` will change before the resource reaches `v1beta1`, once the project owns a domain. Every label, annotation, condition type, scheduling gate and Lease name derives from the group, so all of them change with it, and each fleet will need moving to the new group.
+The API group `narwhal.example.com` is a placeholder. `example.com` is reserved by RFC 2606, so nobody else can own the name, but the group and the version `v1alpha1` will change before the resource reaches `v1beta1`, once the project owns a domain. Every label, annotation, condition type, scheduling gate and Lease name derives from the group, so all of them change with it, and each fleet will need moving to the new group. [Choosing the API group](API-Group.md) covers the choice, the change in this repository and the move of each fleet.
 
 The narwhal chart installs the schema below from its `crds/` directory, `deploy/helm/narwhal/crds`. `kubectl explain narwhalfleet.spec` prints the same descriptions from a cluster.
 

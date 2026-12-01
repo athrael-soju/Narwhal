@@ -218,7 +218,7 @@ Each area of the Python package lives in one package or module:
 | Engine backend registry and backend implementations                                 | `backends/`, `backends/<name>/`                       |
 | The Gateway API Inference Extension endpoint picker                                 | `gateway/`                                            |
 | Command results, CLI error rendering, and shared command options                    | `command_results.py`, `cli_errors.py`, `cli_support.py` |
-| Serving entry point, versioned document contracts, build identity, and shared types | `cli.py`, `contracts.py`, `provenance.py`, `types.py` |
+| Serving entry point, versioned document contracts, the Kubernetes API group, build identity, and shared types | `cli.py`, `contracts.py`, `provenance.py`, `types.py` |
 
 Paths are relative to `src/narwhal/`. Put each change in the package that implements the operation or holds the state.
 
@@ -317,7 +317,7 @@ Import each name from the subpackage module that defines it.
 | `deployment/launch_engine/engine_set.py`                                     | The engine StatefulSet's values, from every engine's Kubernetes launch plan |
 | `deployment/direct_engine_set.py`                                            | The Helm chart's direct engine values, from a backend's direct start         |
 | `deployment/launch_engine/cli.py`                                            | `narwhal-engine`                                                         |
-| `deployment/fleet_resource.py`                                               | The `NarwhalFleet` API group, CRD schema and printer columns, and the variables a fleet's spec gives |
+| `deployment/fleet_resource.py`                                               | The `NarwhalFleet` names derived from the API group, CRD schema and printer columns, and the variables a fleet's spec gives |
 | `deployment/kubernetes_graph.py`                                             | The Kubernetes stage graph                                               |
 | `deployment/kubernetes_target.py`                                            | The Kubernetes stages' actions, live checks, Job adoption and stop       |
 | `deployment/kubernetes_objects.py`                                           | The engine, gate Job, router and HAProxy objects the controller derives, and their pruning |
