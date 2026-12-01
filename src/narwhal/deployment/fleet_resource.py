@@ -780,7 +780,8 @@ _ENGINES = _object(
             ],
         },
         "apiKeySecret": _object(
-            "The Secret that holds the engines' API key. Name a new Secret to rotate the key. "
+            "The Secret that holds the engines' API key. The key check refuses a key under 32 "
+            "random bytes before any engine starts. Name a new Secret to rotate the key. "
             f"Without it, the controller generates the Secret {ENGINE_KEY_SECRET['name']}, "
             f"key {ENGINE_KEY_SECRET['key']}, which the fleet owns",
             {

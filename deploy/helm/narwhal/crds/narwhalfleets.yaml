@@ -7,7 +7,7 @@ metadata:
     "app.kubernetes.io/name": "narwhal"
     "app.kubernetes.io/part-of": "narwhal"
   annotations:
-    "narwhal.example.com/schema-sha256": "bf1a18168997e898f784aa915a777ff6f9ead77283f23582b9fb707a4ca9c20d"
+    "narwhal.example.com/schema-sha256": "5f4e116780fd81a0f4cec6608239fe5a87fc065123801bc0b073a25617f744b8"
 spec:
   group: "narwhal.example.com"
   names:
@@ -436,7 +436,7 @@ spec:
                           message: "a label key holds at most 317 characters"
                     apiKeySecret:
                       type: "object"
-                      description: "The Secret that holds the engines' API key. Name a new Secret to rotate the key. Without it, the controller generates the Secret narwhal-engine-key, key key, which the fleet owns"
+                      description: "The Secret that holds the engines' API key. The key check refuses a key under 32 random bytes before any engine starts. Name a new Secret to rotate the key. Without it, the controller generates the Secret narwhal-engine-key, key key, which the fleet owns"
                       properties:
                         name:
                           type: "string"

@@ -256,7 +256,7 @@ Target names which target reads a field: SSH hosts, Kubernetes, or both. A field
 | `spec.engines.nodes[].ports.ucxTcpPortRange` | string | Both |  | LOW-HIGH, the ports UCX TCP listeners take. At most 11 characters. |
 | `spec.engines.nodeCount` | integer | Kubernetes |  | How many nodes the engines run on: the first, by name, of the Ready, schedulable nodes that offer the GPU resource and match nodeSelector. Every such node by default. From 1 to 64. |
 | `spec.engines.nodeSelector` | map of strings | Kubernetes |  | The labels a node must carry for the engines to run on it. At most 16 entries. API server rule: a label key holds at most 317 characters. |
-| `spec.engines.apiKeySecret` | object | Kubernetes |  | The Secret that holds the engines' API key. Name a new Secret to rotate the key. Without it, the controller generates the Secret narwhal-engine-key, key key, which the fleet owns. |
+| `spec.engines.apiKeySecret` | object | Kubernetes |  | The Secret that holds the engines' API key. The key check refuses a key under 32 random bytes before any engine starts. Name a new Secret to rotate the key. Without it, the controller generates the Secret narwhal-engine-key, key key, which the fleet owns. |
 | `spec.engines.apiKeySecret.name` | string | Kubernetes | Yes | The Secret's name. At most 253 characters. |
 | `spec.engines.apiKeySecret.key` | string | Kubernetes | Yes | The key in the Secret. At most 253 characters. |
 | `spec.engines.launch` | list of objects | Both |  | More launch inputs of the engine backend, as the variables discovery reads, such as NARWHAL_ENGINE_BACKEND or NARWHAL_TRANSFER_NET_DEVICES. A name another field of the fleet sets, or that names a credential, is refused. At most 64 items. Each item's `name` is unique. |

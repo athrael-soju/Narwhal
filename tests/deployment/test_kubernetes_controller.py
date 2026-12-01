@@ -2386,6 +2386,30 @@ class KeyCheckTests(ControllerTest):
         self.assertEqual(self.rig.live_jobs(), [])
 
 
+class WeakKeyTests(ControllerTest):
+    def test_a_weak_key_stalls_the_fleet_until_a_request_after_the_fix(self):
+        self.rig.set_key("short-key")
+        controller = self.leader()
+        self.work(controller)
+        stalled = self.condition(fleet_resource.STALLED)
+        self.assertEqual((stalled["status"], stalled["reason"]), ("True", "InputRefused"))
+        self.assertIn(
+            f"the key {kubernetes_cluster.SECRET_KEY} of the Secret "
+            f"{kubernetes_cluster.SECRET_NAME} holds fewer than 32 random bytes",
+            stalled["message"],
+        )
+        self.assertNotIn("short-key", json.dumps(self.status()))
+        self.assertEqual(self.rig.kinds, ["key-check"])
+        # A resync starts no other key check while the stall holds.
+        self.store.clock.advance(self.settings.key_check_period)
+        controller.informer.resync()
+        self.work(controller)
+        self.assertEqual(self.rig.kinds, ["key-check"])
+        self.rig.set_key("ab" * 32)
+        self.annotate({fleet_resource.REQUESTED_AT: "2026-11-28T11:00:00Z"})
+        self.ready(controller)
+
+
 class ReplayTests(ControllerTest):
     def test_every_write_whose_reply_is_lost_is_replayed_safely(self):
         faults = [

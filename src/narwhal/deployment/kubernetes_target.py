@@ -61,7 +61,7 @@ from narwhal.runtime.kubernetes_api import (
 )
 
 from ..command_results import redact_secrets
-from ..serving.control_token import ROUTER_TOKEN_ENV
+from ..serving.control_token import BASE64URL_CHARACTERS, GENERATE, HEX_DIGITS, ROUTER_TOKEN_ENV
 from . import (
     cache_groups,
     deployment_status,
@@ -322,8 +322,11 @@ KEY_CHECK = "key-check"
 CREDENTIAL_FILE = "credential.json"
 HEX64 = re.compile(r"[0-9a-f]{64}")
 # The key check reports the HMAC of each credential its Job holds: the engine API key and the
-# routers' control token. Each HMAC goes in its own field.
+# routers' control token. Each HMAC goes in its own field. It also reports whether the engine API
+# key holds fewer than 32 random bytes, by the rule `plan` applies on SSH hosts, never the key.
+ENGINE_KEY_WEAK = "engine_key_weak"
 _KEY_HMAC = f"""import hashlib, hmac, json, os
+from narwhal.serving.control_token import token_problem
 salt = bytes.fromhex(open('/tmp/narwhal-in/salt').read().strip())
 names = {{"hmac_sha256": {API_KEY_ENV!r}, "control_hmac_sha256": {ROUTER_TOKEN_ENV!r}}}
 digests = {{
@@ -331,6 +334,8 @@ digests = {{
     for field, name in names.items()
     if name in os.environ
 }}
+if {API_KEY_ENV!r} in os.environ:
+    digests[{ENGINE_KEY_WEAK!r}] = token_problem(os.environ[{API_KEY_ENV!r}]) is not None
 with open('/tmp/narwhal-key.json', 'w') as out:
     json.dump(digests, out)
 """
@@ -367,6 +372,13 @@ class JobReplaced(ValueError):
     """A Job under a gate's name is not the one its attempt created.
 
     Another client deleted that Job and made this one, so its log is no evidence of the gate.
+    """
+
+
+class KeyRefused(InputError):
+    """The Secret that spec.engines.apiKeySecret names holds an engine API key too weak to use.
+
+    The key check finds it before any engine starts. The message names the Secret, never the key.
     """
 
 
@@ -2636,6 +2648,20 @@ class KubernetesDeployment:
             kept = self.state_root / keep
             if kept.is_dir() and not kept.is_symlink():
                 shutil.rmtree(kept, ignore_errors=True)
+        if (secret := api_key_secret(self.env)) is not None:
+            weak = reported.get(ENGINE_KEY_WEAK)
+            if not isinstance(weak, bool):
+                raise GateOutputError(f"Job {name} reported no check of the engine API key")
+            if weak:
+                raise KeyRefused(
+                    [
+                        f"spec.engines.apiKeySecret: the key {secret['key']} of the Secret "
+                        f"{secret['name']} holds fewer than 32 random bytes. Put {HEX_DIGITS} hex "
+                        f"digits or {BASE64URL_CHARACTERS} base64url characters, such as "
+                        f"{GENERATE} prints, in a new Secret and name it in "
+                        "spec.engines.apiKeySecret"
+                    ]
+                )
         return digests
 
     def owner(self) -> Owner:

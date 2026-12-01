@@ -47,6 +47,8 @@ from tests.deployment.kubernetes_cluster import (
     NODES,
     POD,
     SECRET,
+    SECRET_KEY,
+    SECRET_NAME,
     SERVICE,
     STATEFUL_SET,
     TREE,
@@ -1073,7 +1075,7 @@ class RolloutTests(KubernetesTest):
                 "apiVersion": "v1",
                 "kind": "Secret",
                 "metadata": {"name": "engine-key-v2", "namespace": NAMESPACE},
-                "data": {"api-key": "c2Vjb25k"},
+                "data": {"api-key": base64.b64encode(b"second-" + b"s" * 40).decode()},
             }
         )
         self.rig.secret = {"name": "engine-key-v2", "key": "api-key"}
@@ -2009,7 +2011,7 @@ class ReviewTests(KubernetesTest):
         self.assertEqual(self.deploy("run")[0], 0)
         kept = json.loads((self.run / kubernetes_target.CREDENTIAL_FILE).read_text())
         self.assertEqual(set(kept), {"salt", "hmac", "control_hmac"})
-        self.rig.set_key("rotated-in-place")
+        self.rig.set_key("rotated-in-place-" + "r" * 30)
         code, result = self.deploy("plan")
         # Plan reads no key, so it cannot see the edit; run can.
         self.assertNotIn(
@@ -2027,7 +2029,7 @@ class ReviewTests(KubernetesTest):
         self.assertEqual(now["salt"], kept["salt"])
         self.assertNotEqual(now["hmac"], kept["hmac"])
         stored = (self.run / kubernetes_target.CREDENTIAL_FILE).read_text()
-        for key in (SECRET, "rotated-in-place"):
+        for key in (SECRET, "rotated-in-place-" + "r" * 30):
             self.assertNotIn(key, stored)
             self.assertNotIn(hashlib.sha256(key.encode()).hexdigest(), stored)
         self.assertEqual(stat.S_IMODE((self.run / "credential.json").stat().st_mode), 0o600)
@@ -2422,6 +2424,40 @@ class CredentialTests(KubernetesTest):
         env = kubernetes_target.settings_env(fleet, self.rig.settings)
         self.assertEqual(env[kubernetes_target.SIDECAR_IMAGE_ENV], NARWHAL_IMAGE)
 
+    def test_a_weak_key_in_the_named_secret_is_refused_before_any_stage(self):
+        self.rig.set_key("short-key")
+        code, result = self.deploy("run")
+        self.assertEqual(code, 2, result)
+        message = json.dumps(result)
+        self.assertIn(
+            f"the key {SECRET_KEY} of the Secret {SECRET_NAME} holds fewer than 32 random bytes",
+            message,
+        )
+        self.assertNotIn("short-key", message)
+        self.assertEqual(self.rig.kinds, ["key-check"])
+        # A key of 32 random bytes passes.
+        self.rig.set_key("ab" * 32)
+        self.assertEqual(self.deploy("run")[0], 0)
+
+    def test_the_key_check_reports_a_weak_key_by_the_rule_plan_applies_on_ssh_hosts(self):
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        (folder / "salt").write_text("00" * 32)
+        script = kubernetes_target._KEY_HMAC.replace(
+            "/tmp/narwhal-in/salt", str(folder / "salt")
+        ).replace("/tmp/narwhal-key.json", str(folder / "key.json"))
+        source = str(Path(kubernetes_target.__file__).resolve().parents[2])
+        for key, weak in (("ab" * 32, False), ("x" * 43, False), ("ab" * 31, True), ("", True)):
+            with self.subTest(key=key):
+                subprocess.run(
+                    [sys.executable, "-c", script],
+                    env={"PYTHONPATH": source, launch_kubernetes.API_KEY_ENV: key},
+                    check=True,
+                )
+                reported = json.loads((folder / "key.json").read_text())
+                self.assertIs(reported[kubernetes_target.ENGINE_KEY_WEAK], weak)
+                self.assertNotIn(key or "-", json.dumps(reported))
+
     def test_an_environment_that_holds_the_key_is_refused(self):
         with patch.dict(os.environ, {"NARWHAL_ENGINE_KEY": SECRET}):
             code, result = self.deploy("plan")
@@ -2437,7 +2473,7 @@ class CredentialTests(KubernetesTest):
                 "apiVersion": "v1",
                 "kind": "Secret",
                 "metadata": {"name": "engine-key-v2", "namespace": NAMESPACE},
-                "data": {"api-key": "c2Vjb25k"},
+                "data": {"api-key": base64.b64encode(b"second-" + b"s" * 40).decode()},
             }
         )
         rotated = {"NARWHAL_KUBERNETES_API_KEY_SECRET": "engine-key-v2/api-key"}

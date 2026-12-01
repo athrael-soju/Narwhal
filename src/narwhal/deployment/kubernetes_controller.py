@@ -1047,6 +1047,9 @@ class Controller:
         self._previous: dict[str, list[str]] = {}
         # The engine nodes each fleet's last reconcile read, by fleet uid.
         self._nodes: dict[str, EngineNodes] = {}
+        # The generation and requested-at whose key check refused the engine API key, and why,
+        # by fleet uid.
+        self._key_refused: dict[str, tuple[int, str, str]] = {}
         # The engines the routers' Lease holder kept out of placement at the last reconcile,
         # by why, by fleet uid.
         self._held: dict[str, dict[str, str]] = {}
@@ -1169,6 +1172,7 @@ class Controller:
             self._ready.pop(old, None)
             self._previous.pop(old, None)
             self._nodes.pop(old, None)
+            self._key_refused.pop(old, None)
             self._exports.pop(old, None)
             self._export_last.pop(old, None)
             self._fleet_answers.pop(old, None)
@@ -2066,6 +2070,9 @@ class Controller:
         env = self._env(fleet)
         if (held := self._generate_secrets(fleet, env)) is not None:
             return held
+        refused = self._key_refused.get(uid)
+        if refused is not None and refused[:2] == (generation, _requested(fleet)):
+            return _Outcome(stalled=(INPUT_REFUSED, refused[2]))
         stall = None
         if directory.exists():
             check_directory(directory)
@@ -2202,6 +2209,11 @@ class Controller:
             return _Outcome(retrying=str(exc))
         except RunLocked as exc:
             return _Outcome(retrying=str(exc))
+        except kubernetes_target.KeyRefused as exc:
+            # Kept, so no pass runs another key check until an edit or a new requested-at.
+            message = "; ".join(exc.problems)
+            self._key_refused[uid] = (generation, _requested(fleet), message)
+            return _Outcome(stalled=(INPUT_REFUSED, message))
         except InputError as exc:
             return _Outcome(stalled=(INPUT_REFUSED, "; ".join(exc.problems)))
         finally:
