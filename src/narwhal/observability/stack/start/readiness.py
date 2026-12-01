@@ -7,7 +7,8 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from typing import Protocol
 
 from narwhal.observability.stack.make_targets import TargetContract
 
@@ -18,12 +19,21 @@ DASHBOARDS = "/apis/dashboard.grafana.app/v2beta1/namespaces/default/dashboards"
 DASHBOARD_PATH = f"{DASHBOARDS}/narwhal-router"
 DEFAULT_READY_TIMEOUT_S = 60.0
 
-HttpGet = Callable[[str, float], tuple[int, str]]
+
+class HttpGet(Protocol):
+    """Fetch one document and return its HTTP status and body."""
+
+    def __call__(
+        self, url: str, timeout_s: float, *, headers: Mapping[str, str] | None = None
+    ) -> tuple[int, str]: ...
 
 
-def http_get(url: str, timeout_s: float) -> tuple[int, str]:
-    """Fetch one local health document."""
-    request = urllib.request.Request(url, headers={"User-Agent": "narwhal-observe/1"})
+def http_get(
+    url: str, timeout_s: float, *, headers: Mapping[str, str] | None = None
+) -> tuple[int, str]:
+    """Fetch one local document, sending `headers` with the request."""
+    sent = {"User-Agent": "narwhal-observe/1", **(headers or {})}
+    request = urllib.request.Request(url, headers=sent)
     with urllib.request.urlopen(request, timeout=timeout_s) as response:
         return response.status, response.read().decode("utf-8", errors="replace")
 
@@ -79,7 +89,7 @@ def verify_dashboard_contract(document: dict[str, object]) -> None:
         raise StartupError("Grafana dashboard contains zero router-scoped panel queries")
 
 
-def _verify_http(service: Service, get: HttpGet, prometheus_url: str) -> None:
+def _verify_http(service: Service, get: HttpGet) -> None:
     base = service.listener.url
     if service.name == "prometheus":
         status, ready = get(f"{base}/-/ready", 2.0)
@@ -100,20 +110,26 @@ def _verify_http(service: Service, get: HttpGet, prometheus_url: str) -> None:
         raise StartupError(
             f"{service.label} reported version {version!r}; expected {service.version}"
         )
-    if service.name == "grafana":
-        status, body = get(f"{base}/api/datasources/name/Prometheus", 2.0)
-        datasource = json.loads(body)
-        if status != 200 or datasource.get("type") != "prometheus":
-            raise StartupError("Grafana Prometheus datasource is unavailable")
-        if datasource.get("url") != prometheus_url:
-            raise StartupError(
-                f"Grafana datasource uses {datasource.get('url')!r}; expected {prometheus_url}"
-            )
-        status, body = get(f"{base}{DASHBOARD_PATH}", 2.0)
-        dashboard = json.loads(body)
-        if status != 200:
-            raise StartupError(f"Grafana dashboard returned HTTP {status}")
-        verify_dashboard_contract(dashboard)
+
+
+def _verify_grafana(
+    service: Service, get: HttpGet, prometheus_url: str, headers: Mapping[str, str]
+) -> None:
+    """Check Grafana's datasource and dashboard, signed in with `headers`."""
+    base = service.listener.url
+    status, body = get(f"{base}/api/datasources/name/Prometheus", 2.0, headers=headers)
+    datasource = json.loads(body)
+    if status != 200 or datasource.get("type") != "prometheus":
+        raise StartupError("Grafana Prometheus datasource is unavailable")
+    if datasource.get("url") != prometheus_url:
+        raise StartupError(
+            f"Grafana datasource uses {datasource.get('url')!r}; expected {prometheus_url}"
+        )
+    status, body = get(f"{base}{DASHBOARD_PATH}", 2.0, headers=headers)
+    dashboard = json.loads(body)
+    if status != 200:
+        raise StartupError(f"Grafana dashboard returned HTTP {status}")
+    verify_dashboard_contract(dashboard)
 
 
 def _verify_targets(
@@ -280,7 +296,11 @@ def wait_ready(
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Container]:
-    """Wait for the launched containers and their versioned HTTP contracts."""
+    """Wait for the launched containers and their versioned HTTP contracts.
+
+    Once Grafana answers its health check, the stack sets its admin password, and the
+    datasource and dashboard checks sign in with it.
+    """
     prometheus = next(service for service in services if service.name == "prometheus")
     prometheus_url = prometheus.listener.url
     launched: dict[str, Container] = {}
@@ -296,6 +316,7 @@ def wait_ready(
 
     deadline = clock() + timeout_s
     last_error = "readiness has not started"
+    protected = False
     while clock() < deadline:
         all_ready = True
         for service in services:
@@ -317,7 +338,12 @@ def wait_ready(
                 last_error = f"{service.label} container state is {current.status}"
                 continue
             try:
-                _verify_http(service, get, prometheus_url)
+                _verify_http(service, get)
+                if service.name == "grafana":
+                    if not protected:
+                        stack.protect_grafana()
+                        protected = True
+                    _verify_grafana(service, get, prometheus_url, stack.grafana_headers())
             except (StartupError, json.JSONDecodeError, urllib.error.URLError, OSError) as exc:
                 all_ready = False
                 last_error = f"{service.label}: {exc}"
