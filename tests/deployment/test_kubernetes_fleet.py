@@ -280,6 +280,24 @@ class WorkstationTests(FleetRequestTest):
         self.assertIn("no router controls the fleet", self.answers()[-1]["error"])
         self.assertIn("no router controls the fleet", result["errors"][0]["message"])
 
+    def test_the_workstation_asks_again_once_another_request_replaces_its_own(self):
+        # Another workstation sets the annotation before the controller takes this one's request.
+        pump = self.acting.pump
+        replaced: list[str] = []
+
+        def replacing_pump() -> None:
+            if not replaced:
+                replaced.append(self.request("status"))
+            pump()
+
+        started = self.store.clock()
+        with patch.object(self.acting, "pump", replacing_pump):
+            code, result, _ = self.fleet_command("status")
+        self.assertEqual(code, 0, result)
+        self.assertLess(self.store.clock() - started, 2 * kubernetes_cli.REPLACED_SECONDS)
+        nonces = [a["nonce"] for a in self.answers()]
+        self.assertEqual(nonces, [replaced[0], result["data"]["nonce"]])
+
     def test_no_answer_within_the_timeout_is_a_follow_timeout(self):
         with patch.object(self.acting, "fleet_once", lambda: 0):
             code, result, _ = self.fleet_command("status", "--timeout", "30")

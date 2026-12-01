@@ -104,6 +104,12 @@ _PLACEHOLDER_UID = "00000000-0000-4000-8000-000000000000"
 EXPORT_LOG_BYTES = kubernetes_export.EXPORT_LOG_BYTES
 EXPORT_RESERVE = kubernetes_export.EXPORT_RESERVE
 EXPORT_SECONDS = kubernetes_export.EXPORT_SECONDS
+# How long the workstation waits for the answer to one export request.
+EXPORT_WAIT_SECONDS = EXPORT_SECONDS + 2 * target.GRACE_SECONDS
+# A request that the status does not name, while the annotation holds another nonce for this long,
+# was replaced before the controller took it. The workstation then asks again.
+REPLACED_SECONDS = 30.0
+REPLACED = "another request replaced this one before the controller took it"
 # The most export Jobs one export asks for. The next export carries on.
 EXPORT_ROUNDS = 32
 SUMMARY = kubernetes_export.SUMMARY
@@ -775,7 +781,7 @@ class Session:
             request = kubernetes_fleet.Request(uuid.uuid4().hex, verb, tuple(engines), deadline_s)
             self.ws.annotate(FLEET, NAME, {kubernetes_fleet.FLEET_REQUEST: request.value()})
             answer = self._fleet_answer(request.nonce, deadline)
-            if answer.get("error") != kubernetes_fleet.RUNNING:
+            if answer.get("error") not in (kubernetes_fleet.RUNNING, REPLACED):
                 break
             if self.clock() >= deadline:
                 raise FleetRequestError(
@@ -796,15 +802,23 @@ class Session:
     def _fleet_answer(self, nonce: str, deadline: float) -> dict[str, Any]:
         """Return the controller's answer to fleet request `nonce`.
 
-        The answer is returned once it holds a result or an error.
+        The answer is returned once it holds a result or an error. A request another replaced
+        before the controller took it is answered `REPLACED`.
         """
+        replaced = None
         while True:
             live = self.live()
             if live is None:
                 raise FleetRequestError(f"the {KIND} is gone")
-            for entry in (live.get("status") or {}).get("fleetRequests") or []:
+            entries = (live.get("status") or {}).get("fleetRequests") or []
+            for entry in entries:
                 if entry.get("nonce") == nonce and not kubernetes_fleet.in_flight(entry):
                     return dict(entry)
+            replaced = self._replaced(
+                live, kubernetes_fleet.FLEET_REQUEST, nonce, entries, replaced
+            )
+            if replaced is not None and self.clock() - replaced >= REPLACED_SECONDS:
+                return {"nonce": nonce, "error": REPLACED}
             if self.clock() >= deadline:
                 raise FleetRequestError(
                     "the controller did not answer the request in time; it may still run it, "
@@ -889,7 +903,7 @@ class Session:
         While another export Job of the fleet runs, ask again under a new nonce, for as long as one
         export Job may run.
         """
-        deadline = self.clock() + EXPORT_SECONDS + 2 * target.GRACE_SECONDS
+        deadline = self.clock() + EXPORT_WAIT_SECONDS
         while True:
             try:
                 value = request.value()
@@ -903,7 +917,7 @@ class Session:
                 if self.clock() >= deadline:
                     raise ExportError(
                         f"another export Job of the {KIND} ran for longer than "
-                        f"{EXPORT_SECONDS} s; try again later"
+                        f"{EXPORT_WAIT_SECONDS} s; try again later"
                     ) from None
             self.sleep(kubernetes_export.EXPORT_INTERVAL_SECONDS)
             request = dataclasses.replace(request, nonce=uuid.uuid4().hex)
@@ -943,12 +957,14 @@ class Session:
 
         The answer is returned once it names the pod that ran the Job and its log's digest.
         """
-        deadline = self.clock() + EXPORT_SECONDS + 2 * target.GRACE_SECONDS
+        deadline = self.clock() + EXPORT_WAIT_SECONDS
+        replaced = None
         while True:
             live = self.live()
             if live is None:
                 raise ExportError(f"the {KIND} is gone")
-            for entry in (live.get("status") or {}).get("exports") or []:
+            entries = (live.get("status") or {}).get("exports") or []
+            for entry in entries:
                 if entry.get("nonce") != nonce:
                     continue
                 if entry.get("error") == kubernetes_export.RUNNING:
@@ -957,11 +973,38 @@ class Session:
                     raise ExportError(f"the controller exported nothing: {entry['error']}")
                 if all(entry.get(key) for key in ("job", "uid", "pod", "sha256")):
                     return dict(entry)
+            replaced = self._replaced(
+                live, kubernetes_export.EXPORT_REQUEST, nonce, entries, replaced
+            )
+            if replaced is not None and self.clock() - replaced >= REPLACED_SECONDS:
+                raise ExportBusy(REPLACED)
             if self.clock() >= deadline:
                 raise ExportError(
-                    f"the controller finished no export in {EXPORT_SECONDS} s; see its log"
+                    f"the controller finished no export in {EXPORT_WAIT_SECONDS} s; see its log"
                 )
             self.sleep(JOB_POLL_SECONDS)
+
+    def _replaced(
+        self,
+        live: Mapping[str, Any],
+        annotation: str,
+        nonce: str,
+        entries: Sequence[Mapping[str, Any]],
+        since: float | None,
+    ) -> float | None:
+        """Return since when another request has replaced request `nonce`, or None.
+
+        A request is replaced while the status names no answer to it and `annotation` holds
+        another nonce.
+        """
+        value = ((live.get("metadata") or {}).get("annotations") or {}).get(annotation)
+        try:
+            held = json.loads(value).get("nonce") if isinstance(value, str) else None
+        except (ValueError, AttributeError):
+            held = None
+        if held == nonce or any(entry.get("nonce") == nonce for entry in entries):
+            return None
+        return self.clock() if since is None else since
 
     def _job_log(self, answer: Mapping[str, Any]) -> bytes:
         """Return the log of the pod the controller read, when it is the log the controller read.

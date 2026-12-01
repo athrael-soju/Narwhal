@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import uuid
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -1268,6 +1269,30 @@ class ExportTests(WorkstationTest):
         busy = [a for a in self.live()["status"]["exports"] if a.get("error")]
         self.assertTrue(busy)
         self.assertTrue(all(a["error"] == kubernetes_export.RUNNING for a in busy))
+
+    def test_the_workstation_asks_again_once_another_request_replaces_its_own(self):
+        # Another workstation sets the annotation before the controller takes this one's request.
+        name = self.late_attempt()
+        controller = self.controllers[0]
+        pump = controller.pump
+        replaced: list[str] = []
+
+        def replacing_pump() -> None:
+            if not replaced:
+                replaced.append(uuid.uuid4().hex)
+                self.request_export(replaced[0])
+            pump()
+
+        controller.pump = replacing_pump  # type: ignore[method-assign]
+        started = self.store.clock()
+        self.session().export()
+        self.assertTrue((self.run_dir / name).exists())
+        self.assertLess(
+            self.store.clock() - started,
+            kubernetes_cli.REPLACED_SECONDS + kubernetes_export.EXPORT_SECONDS,
+        )
+        nonces = [a["nonce"] for a in self.live()["status"]["exports"]]
+        self.assertIn(replaced[0], nonces)
 
     def test_no_export_job_mounts_a_run_directory_the_controller_has_not_made(self):
         self.store.remove(self.fleet_kind, NAMESPACE, fleet_resource.NAME)
