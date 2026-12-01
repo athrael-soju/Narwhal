@@ -7,7 +7,7 @@
 # docs/deploy/NarwhalFleet.md lists every field, the target that reads it and its default.
 # A field left out takes that default. Relative paths are relative to the directory
 # narwhal deploy runs in.
-apiVersion: narwhal.example.com/v1alpha1
+apiVersion: narwhal-inference.com/v1alpha1
 kind: NarwhalFleet
 metadata:
   name: fleet

@@ -5,7 +5,7 @@
 # value here from them and the release.
 # Every field: https://athrael-soju.github.io/Narwhal/deploy/NarwhalFleet/
 
-apiVersion: "narwhal.example.com/v1alpha1"
+apiVersion: "narwhal-inference.com/v1alpha1"
 kind: "NarwhalFleet"
 metadata:
   name: "fleet"

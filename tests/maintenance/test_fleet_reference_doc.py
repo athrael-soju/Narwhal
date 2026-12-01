@@ -36,9 +36,9 @@ class FleetReferenceDocTests(unittest.TestCase):
         finally:
             description["description"] = original
 
-    def test_the_page_states_the_group_is_a_placeholder(self):
+    def test_the_page_states_the_group_and_that_the_version_will_change(self):
         text = fleet_reference_doc.PAGE.read_text()
-        self.assertIn(f"The API group `{fleet_resource.GROUP}` is a placeholder", text)
+        self.assertIn(f"The API group `{fleet_resource.GROUP}` is a domain the project holds", text)
         self.assertIn(f"`{fleet_resource.VERSION}` will change before", text)
         self.assertIn(f"apiVersion: {fleet_resource.API_VERSION}", text)
 
