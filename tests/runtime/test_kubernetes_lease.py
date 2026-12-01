@@ -1135,7 +1135,7 @@ class RouterAppTests(FleetCase):
         self.assertEqual(built, [(NAME, "router-1", 6, 1.5)])
         self.assertIsInstance(app.state.router.lease, KubernetesLease)
         with self.assertRaisesRegex(
-            ValueError, "one of lease, lease_path, kubernetes_lease and lease_url"
+            ValueError, "give one of lease_path, kubernetes_lease and lease_url"
         ):
             create_app(self.cfg, kubernetes_lease=NAME, lease_path=self.root / "lease.json")
 

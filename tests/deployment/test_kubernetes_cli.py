@@ -50,9 +50,10 @@ from tests.deployment.kubernetes_cluster import (
     Wait,
     _rbac,
 )
-from tests.deployment.test_helm_chart import CHART, HELM, rules
+from tests.deployment.test_helm_chart import CHART, rules
 from tests.deployment.test_kubernetes_controller import ControllerTest, Exited
 from tests.deployment.test_kubernetes_objects import policy_refusals
+from tests.tools import HELM, needs_helm
 
 WORKSTATION_ONLY = (
     kubernetes_target.FLEET_UID,
@@ -1505,7 +1506,7 @@ class RbacTests(WorkstationTest):
         resources = {r for rule in kubernetes_cli.WORKSTATION_RULES for r in rule["resources"]}
         self.assertFalse({"services", "pods/portforward"} & resources)
 
-    @unittest.skipUnless(HELM, "helm is not installed")
+    @needs_helm
     def test_the_fleet_rules_lie_within_the_charts_fleet_editor_role(self):
         rendered = subprocess.run(
             [HELM, "template", "fleet", str(CHART), "--namespace", NAMESPACE, "-f", "-"],
