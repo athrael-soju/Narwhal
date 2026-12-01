@@ -23,6 +23,7 @@ from ..config.serialization import engine_row
 from ..contracts import CONTRACTS, HANDOFF, current, validate_document, versioned
 from ..profiling.membership import engine_set_problem
 from ..profiling.store import ProfileStore
+from ..serving.control_token import signature_matches
 from ..types import Role
 
 if TYPE_CHECKING:
@@ -160,7 +161,7 @@ def verified(body: bytes, signature: str | None, token: str) -> dict[str, Any]:
         raise HandoffRefused("handoff is not an object")
     if problem := incompatibility(doc):
         raise HandoffIncompatible(problem)
-    if not signature or not hmac.compare_digest(signature, sign(doc, body, token)):
+    if not signature_matches(signature, sign(doc, body, token)):
         raise HandoffRefused("handoff signature does not match the control token")
     return validate(doc)
 

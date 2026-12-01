@@ -36,7 +36,7 @@ from typing import Any
 
 from ..cli_support import add_version_argument
 from ..contracts import WITNESS, ContractVersionError, validate_document, versioned
-from ..serving.control_token import read_token
+from ..serving.control_token import read_token, signature_matches
 from .lease import FENCE_CLOCK
 
 log = logging.getLogger("narwhal.witness")
@@ -120,7 +120,7 @@ class Gate:
         if not (_TIME.fullmatch(at) and _NONCE.fullmatch(nonce) and signature):
             return "sign the request with the router control token"
         expected = request_signature(self.token, method, path, body, at, nonce)
-        if not hmac.compare_digest(signature, expected):
+        if not signature_matches(signature, expected):
             return "the request's signature does not match the router control token"
         now = self._wall_clock()
         if abs(now - float(at)) > SIGNATURE_WINDOW_S:

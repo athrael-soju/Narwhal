@@ -646,6 +646,35 @@ class WitnessLeaseTests(unittest.TestCase):
             broken.claim()
         self.assertFalse(broken.owned)
 
+    def test_an_answer_signature_outside_ascii_is_a_lease_error(self):
+        # The client reads a header byte outside ASCII as Latin-1.
+        forged = WitnessLease(
+            URL,
+            "c:1",
+            TTL,
+            CONTROL_TOKEN,
+            transport=httpx.MockTransport(
+                lambda request: httpx.Response(
+                    200, json={"epoch": 1}, headers={SIGNATURE_HEADER: b"sha256=\xff"}
+                )
+            ),
+        )
+        for request in (forged.read, forged.claim):
+            with self.subTest(request=request.__name__), self.assertRaises(LeaseError):
+                request()
+        self.assertFalse(forged.owned)
+        forged._owned, forged._valid_until, forged.epoch = True, float("inf"), 1
+        self.assertTrue(forged.renew())
+
+    def test_a_request_signature_outside_ascii_is_refused_with_an_answer(self):
+        assert self.pair.witness is not None
+        headers = signed_headers(CONTROL_TOKEN, "GET", "/lease", b"", at=self.pair.gate_clock())
+        headers[SIGNATURE_HEADER] = "sha256=\xff"
+        witness, gate = self.pair.witness, self.pair.gate
+        status, payload, _ = respond(witness, gate, "GET", "/lease", headers, b"")
+        self.assertEqual(status, 401)
+        self.assertIn(b"does not match the router control token", payload)
+
     def test_requests_time_out_well_inside_the_deadline(self):
         lease = WitnessLease(URL, "c:1", 3.0, CONTROL_TOKEN, safety_margin_s=1.0)
         self.assertEqual(lease._client.timeout.read, 0.5)

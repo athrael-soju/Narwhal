@@ -64,6 +64,16 @@ def headers(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
+def signature_matches(given: str | None, expected: str) -> bool:
+    """Return whether the signature header value `given` equals `expected`, in constant time.
+
+    A missing value, or one with a character outside ASCII, never matches.
+    """
+    if not given or not given.isascii():
+        return False
+    return hmac.compare_digest(given, expected)
+
+
 def authorized(header: str | None, token: str) -> bool:
     """Whether an `Authorization` header value carries `token`, compared in constant time."""
     scheme, _, given = (header or "").partition(" ")

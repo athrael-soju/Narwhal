@@ -179,6 +179,55 @@ class LeaseLostTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((lease.claimed, lease.released), (0, []))
                 self.assertEqual(stops, [standby.LEASE_LOST_EXIT])
 
+    async def test_a_renewal_that_raises_fences_the_router_like_a_failed_one(self):
+        lease = LostLease(unreachable=0, claims=3, record=LeaseRecord(3, LostLease.holder, 9e9, 0))
+        raised = []
+
+        def renew() -> bool:
+            if not raised:
+                raised.append(True)
+                raise TypeError("comparing strings with non-ASCII characters is not supported")
+            return True
+
+        lease.renew = renew  # type: ignore[method-assign]
+        router = fenced_router(lease)
+        with self.assertLogs("narwhal.standby", "WARNING") as logged:
+            task = asyncio.create_task(standby.lease_renew_loop(router, 0.01))  # type: ignore[arg-type]
+            async with asyncio.timeout(5):
+                while "serves again" not in "\n".join(logged.output):
+                    await asyncio.sleep(0.01)
+            self.assertFalse(task.done())
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+        output = "\n".join(logged.output)
+        self.assertIn("lease renewal raised an error", output)
+        self.assertIn("lease renewal failed for epoch 3", output)
+        self.assertEqual((router.standby, router.lease_epoch), (False, 3))
+
+    async def test_a_renewal_loop_that_stops_on_an_error_fences_and_asks_to_exit(self):
+        lease = LostLease(unreachable=0)
+
+        def read() -> None:
+            raise RuntimeError("store client bug")
+
+        lease.read = read  # type: ignore[method-assign]
+        router = fenced_router(lease)
+        stops: list[int] = []
+        with self.assertLogs("narwhal.standby", "ERROR") as logged:
+            await asyncio.wait_for(
+                standby.lease_renew_loop(
+                    router,  # type: ignore[arg-type]
+                    0.01,
+                    on_lost=lambda: stops.append(router.exit_status),
+                ),
+                timeout=5,
+            )
+        self.assertEqual((router.standby, router.lease_lost), (True, True))
+        self.assertEqual(router.failover_blocked, "lease renewal failed")
+        self.assertEqual(stops, [standby.LEASE_LOST_EXIT])
+        self.assertIn("lease renewal stopped", logged.output[-1])
+
     async def test_a_claim_that_finds_another_epoch_after_the_read_is_released(self):
         # Another router claimed and released the lease between the read and the claim.
         lease = LostLease(unreachable=0, claims=5, record=own_record())

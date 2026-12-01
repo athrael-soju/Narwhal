@@ -58,9 +58,11 @@ On a Kubernetes Lease or a witness lease, a standby with no fresh handoff starts
 
 The claim is the same conditional update as a takeover. Only one router wins, and the other shadows it.
 
+A standby whose polling stops on an error never takes over. It logs the error and reports `fenced` from `/health` and `standby polling stopped: <error>` from `/ready`, until you restart it.
+
 A lease file never starts cold this way, because over NFS two routers can both miss a file the other just wrote. Start the pair with `--first-start-primary` on one router instead. A standby on a lease file that never received a valid handoff does not serve when the primary stops, even when the lease is free. An example is a standby behind a primary of an earlier release. It reports `no fresh handoff` from `/ready` and `/narwhal/state` until you restart the pair.
 
-A holder whose renewal fails, on any lease, fences itself at once. It reports `fenced` from `/health` with HTTP 503 and `lease renewal failed` from `/ready`. It reads the lease again every `--lease-renew-interval` for one `--lease-ttl`, then every 5 seconds at most.
+A holder whose renewal fails, on any lease, fences itself at once. A renewal that raises an error fails too. It reports `fenced` from `/health` with HTTP 503 and `lease renewal failed` from `/ready`. If the renewal task itself stops on an error, the holder fences the same way and exits with status `3` at once. It reads the lease again every `--lease-renew-interval` for one `--lease-ttl`, then every 5 seconds at most.
 
 When a read succeeds, the lease store is reachable again, and the read decides what the holder does:
 

@@ -85,18 +85,42 @@ async def lease_renew_loop(
     *,
     on_lost: Callable[[], None] | None = None,
 ) -> None:
-    """Renew owned epochs and fence the router on any renewal failure.
-
-    A renewal runs in a worker thread, so a slow lease store never stalls serving.
+    """Renew owned epochs in a worker thread, and fence the router on any renewal failure.
 
     After a fence, the router reads the lease once the store answers. If no other router claimed it
     since this router's epoch, the router claims it again and serves at the epoch the claim holds.
-    Otherwise the router leaves the lease alone, sets `exit_status` to `LEASE_LOST_EXIT` and calls
-    `on_lost`, which stops the server.
+    Otherwise, or when the loop stops on an error, the router stays fenced, sets `exit_status` to
+    `LEASE_LOST_EXIT` and calls `on_lost`, which stops the server.
     """
     lease = router.lease
     if lease is None:
         raise ValueError("lease renewal requires a configured lease")
+    try:
+        await _renew_until_lost(router, lease, interval_s)
+        why = "the lease store answers again"
+    except Exception:
+        log.exception("router fenced: lease renewal stopped on an error")
+        router.standby = True
+        router.lease_lost = True
+        router.failover_blocked = "lease renewal failed"
+        why = "lease renewal stopped"
+    router.exit_status = LEASE_LOST_EXIT
+    log.error(
+        "router fenced at epoch %d: %s; exiting with status %d so that its supervisor starts it "
+        "again as the standby",
+        lease.epoch,
+        why,
+        LEASE_LOST_EXIT,
+    )
+    if on_lost is not None:
+        on_lost()
+
+
+async def _renew_until_lost(router: NarwhalRouter, lease: RouterLease, interval_s: float) -> None:
+    """Renew the lease, and return once a fence finds that another router claimed it since.
+
+    A renewal that raises counts as a failed renewal.
+    """
     while True:
         await asyncio.sleep(interval_s)
         if not lease.owned:
@@ -105,7 +129,12 @@ async def lease_renew_loop(
             # A Kubernetes Lease carries the engines the holder keeps out of placement, so
             # the fleet controller counts only the engines that serve.
             lease.held = router.lifecycle.held_out() if not router.standby else {}
-        if await asyncio.to_thread(lease.renew):
+        try:
+            renewed = await asyncio.to_thread(lease.renew)
+        except Exception:
+            log.exception("lease renewal raised an error")
+            renewed = False
+        if renewed:
             router.lease_epoch = lease.epoch
             router.lease_holder = lease.holder
             continue
@@ -118,29 +147,19 @@ async def lease_renew_loop(
         while kept is None:
             record = await _lease_store_answers(lease, interval_s)
             kept = await _kept(lease, epoch, record)
-        if kept:
-            router.lease_epoch = lease.epoch
-            router.lease_holder = lease.holder
-            router.lease_lost = False
-            router.failover_blocked = ""
-            router.standby = False
-            log.warning(
-                "router fenced at epoch %d serves again at epoch %d: the lease store answers "
-                "again, and no other router claimed the lease meanwhile",
-                epoch,
-                lease.epoch,
-            )
-            continue
-        router.exit_status = LEASE_LOST_EXIT
-        log.error(
-            "router fenced at epoch %d: the lease store answers again; exiting with status %d "
-            "so that its supervisor starts it again as the standby",
+        if not kept:
+            return
+        router.lease_epoch = lease.epoch
+        router.lease_holder = lease.holder
+        router.lease_lost = False
+        router.failover_blocked = ""
+        router.standby = False
+        log.warning(
+            "router fenced at epoch %d serves again at epoch %d: the lease store answers "
+            "again, and no other router claimed the lease meanwhile",
             epoch,
-            LEASE_LOST_EXIT,
+            lease.epoch,
         )
-        if on_lost is not None:
-            on_lost()
-        return
 
 
 async def _kept(lease: RouterLease, epoch: int, record: LeaseRecord | None) -> bool | None:
@@ -257,11 +276,11 @@ async def standby_loop(
 ) -> None:
     """Shadow an active primary and claim its expired lease before takeover.
 
-    A valid primary lease blocks takeover even when the primary HTTP path is lost. Once the loop
-    ends, for any reason, no probe vouches for the primary, so the router counts its refusals as
-    client outcomes again. The standby accepts only a handoff signed under the control `token` the
-    pair shares. It rejects a handoff older than the last one it accepted or older than
-    `max_handoff_age_s`.
+    A valid primary lease blocks takeover even when the primary HTTP path is lost. The standby
+    accepts only a handoff signed under the pair's control `token`, and no older than the last one
+    it accepted or than `max_handoff_age_s`. Once the loop ends, no probe vouches for the primary,
+    so the router counts its refusals as client outcomes again. A loop that stops on an error sets
+    `failover_blocked` to name it.
     """
     try:
         await _shadow(
@@ -274,6 +293,10 @@ async def standby_loop(
             transport=transport,
             token=token,
         )
+    except Exception as exc:
+        # No other task takes over for this standby, so the block names why it stopped.
+        log.exception("standby polling stopped on an error")
+        router.failover_blocked = f"standby polling stopped: {type(exc).__name__}: {exc}"
     finally:
         router.primary_seen = False
 

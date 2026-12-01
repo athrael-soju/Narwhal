@@ -10,7 +10,6 @@ here. A claim raises `LeaseError`, and a renewal keeps the lease while its deadl
 
 from __future__ import annotations
 
-import hmac
 import json
 import logging
 import math
@@ -22,6 +21,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from ..serving.control_token import signature_matches
 from .lease import DEFAULT_SAFETY_MARGIN_S, FENCE_CLOCK, LeaseError, LeaseRecord
 from .witness import (
     NONCE_HEADER,
@@ -273,7 +273,7 @@ class WitnessLease:
         expected = answer_signature(
             self._token, response.status_code, response.content, signed[NONCE_HEADER]
         )
-        if not hmac.compare_digest(response.headers.get(SIGNATURE_HEADER, ""), expected):
+        if not signature_matches(response.headers.get(SIGNATURE_HEADER), expected):
             # Not the witness's answer to this request: a forgery, a replay or another token.
             raise LeaseError(
                 f"the answer from {self.url} carries no signature of this request under the "
