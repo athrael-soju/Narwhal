@@ -204,7 +204,7 @@ Target names which target reads a field: SSH hosts, Kubernetes, or both. A field
 | `spec.engines.image` | string | Both | SSH | The engine image: on SSH hosts its image ID, sha256:<hex>, or a registry digest, and required there; on Kubernetes a registry digest, <repository>@sha256:<hex>, by default the image the manifest of spec.release names for the engines' backend, else the narwhal chart's. At most 512 characters. |
 | `spec.engines.model` | object | Both | Yes | The checkpoint the engines serve. API server rule: set file and fileSha256 together. API server rule: set treeSha256 with fetch: the model stage checks the fetched tree against it. |
 | `spec.engines.model.name` | string | Both | Yes | The served model name. 1 to 256 characters. |
-| `spec.engines.model.treeSha256` | string | Both | SSH | The checkpoint's model_tree_sha256, required on SSH hosts and with fetch. Without it on Kubernetes, the first discover pins the tree every engine node holds, reports it in status.model.treeSha256, and every later discover of the fleet refuses another tree. At most 64 characters. |
+| `spec.engines.model.treeSha256` | string | Both | SSH | The checkpoint's model_tree_sha256, required on SSH hosts and with fetch. Without it on Kubernetes, the first discover that passes pins the tree every engine node holds, reports it in status.model.treeSha256, and every later discover of the fleet refuses another tree. At most 64 characters. |
 | `spec.engines.model.file` | string | Both |  | For an engine that serves one model file, its path below spec.ssh.modelDir on SSH hosts, or in the model volume on Kubernetes. At most 1024 characters. API server rule: must not hold a . or .. segment. |
 | `spec.engines.model.fileSha256` | string | Both |  | The model file's SHA-256. At most 64 characters. |
 | `spec.engines.model.fetch` | object | Both |  | Where the model stage fetches the checkpoint from, before discovery. The stage writes the tree into the model volume, and runs again when a field here or treeSha256 changes. Leave it out to stage the checkpoint by hand. API server rule: set revision for an hf:// source, and only for one. API server rule: set region only for an s3:// source. |
@@ -507,7 +507,7 @@ The controller writes the status; nothing else may.
 | `status.stages.router-start.total` | integer | Instances the stage runs. From 0 to 1000000. |
 | `status.stages.router-start.lastPassedTime` | string | When an instance last passed. At most 64 characters. |
 | `status.model` | object | The checkpoint discover pinned. |
-| `status.model.treeSha256` | string | The tree the first discover found on every engine node, for a fleet that sets no spec.engines.model.treeSha256. Every later discover of this fleet refuses another tree. At most 64 characters. |
+| `status.model.treeSha256` | string | The tree the first discover that passed found on every engine node, for a fleet that sets no spec.engines.model.treeSha256. Every later discover of this fleet refuses another tree. At most 64 characters. |
 | `status.previousRuns` | list of strings | The fleet UIDs of the run directories an earlier fleet of this name left. At most 16 items. |
 | `status.exports` | list of objects | The export Jobs the controller made for the latest narwhal.example.com/export-request values. At most 4 items. Each item's `nonce` is unique. |
 | `status.exports[].nonce` | string | The request's nonce. At most 32 characters. |

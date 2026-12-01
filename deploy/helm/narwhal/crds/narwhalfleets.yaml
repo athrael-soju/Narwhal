@@ -7,7 +7,7 @@ metadata:
     "app.kubernetes.io/name": "narwhal"
     "app.kubernetes.io/part-of": "narwhal"
   annotations:
-    "narwhal.example.com/schema-sha256": "826abb944f14f33801cc9d176c4e9882e552ba04967232c5f53a965060f54250"
+    "narwhal.example.com/schema-sha256": "615e203b785545bed2d0b558d4f47cbd295c7bbfc06d25ea88e773a3b76366f6"
 spec:
   group: "narwhal.example.com"
   names:
@@ -94,7 +94,7 @@ spec:
                           pattern: "^[^\\x00-\\x1f\\x7f-\\x9f]*$"
                         treeSha256:
                           type: "string"
-                          description: "The checkpoint's model_tree_sha256, required on SSH hosts and with fetch. Without it on Kubernetes, the first discover pins the tree every engine node holds, reports it in status.model.treeSha256, and every later discover of the fleet refuses another tree"
+                          description: "The checkpoint's model_tree_sha256, required on SSH hosts and with fetch. Without it on Kubernetes, the first discover that passes pins the tree every engine node holds, reports it in status.model.treeSha256, and every later discover of the fleet refuses another tree"
                           maxLength: 64
                           pattern: "^[0-9a-f]{64}$"
                         file:
@@ -1963,7 +1963,7 @@ spec:
                   properties:
                     treeSha256:
                       type: "string"
-                      description: "The tree the first discover found on every engine node, for a fleet that sets no spec.engines.model.treeSha256. Every later discover of this fleet refuses another tree"
+                      description: "The tree the first discover that passed found on every engine node, for a fleet that sets no spec.engines.model.treeSha256. Every later discover of this fleet refuses another tree"
                       maxLength: 64
                       pattern: "^[0-9a-f]{64}$"
                 previousRuns:

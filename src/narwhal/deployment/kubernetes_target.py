@@ -3801,7 +3801,7 @@ class KubernetesDeployment:
                 )
                 for role in unpinned
             }
-            tree = self.pin_tree(trees)
+            tree = self.tree_to_pin(trees)
             for role in unpinned:
                 derived.put(self.env, _node(role), "MODEL_TREE_SHA256", tree, PINNED_TREE)
         self._topology = derived.written()
@@ -3893,6 +3893,9 @@ class KubernetesDeployment:
             # The resource the nodes offered, which the engine pods then request.
             values[GPU_RESOURCE] = self.gpu_resource()
         write_environment(context.directory / "config" / TOPOLOGY_ENV, values)
+        if unpinned:
+            # Pinned last, once every check holds: a discover that fails leaves no pin.
+            self.pin_tree(tree)
         return Outcome({"topology": derived.product()})
 
     def pinned_tree(self) -> str | None:
@@ -3906,12 +3909,12 @@ class KubernetesDeployment:
             raise ValueError(f"{self.directory / TREE_PIN_FILE} holds no tree digest")
         return tree
 
-    def pin_tree(self, trees: Mapping[str, str]) -> str:
-        """Return the tree the engines of `trees` must hold, pinning it on first use.
+    def tree_to_pin(self, trees: Mapping[str, str]) -> str:
+        """Return the tree the engines of `trees` must hold.
 
         `trees` maps each engine to its checkpoint tree digest. The tree is the one pinned already,
-        else the one they all hold, which this call pins. A later discover of the fleet then refuses
-        a tree that changed. Raises `ValueError` when the engines hold different trees.
+        else the one they all hold, which `pin_tree` pins once `discover` passes. Raises
+        `ValueError` when the engines hold different trees.
         """
         pinned = self.pinned_tree()
         if pinned is not None:
@@ -3923,10 +3926,17 @@ class KubernetesDeployment:
                 "the engine nodes hold different checkpoint trees, so discover pins none: "
                 f"{listed}; stage one tree on every node, or set spec.engines.model.treeSha256"
             )
-        tree = found.pop()
+        return found.pop()
+
+    def pin_tree(self, tree: str) -> None:
+        """Pin `tree` in the run directory unless a tree is pinned already.
+
+        A later discover of the fleet then refuses a tree that changed.
+        """
+        if self.pinned_tree() is not None:
+            return
         _private(self.directory / TREE_PIN_FILE, {"tree_sha256": tree, "at": self.clock()})
         self.announce(f"discover: pinned the checkpoint tree {tree}")
-        return tree
 
     def _discovery_jobs(
         self,

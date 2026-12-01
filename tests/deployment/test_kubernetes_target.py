@@ -3092,6 +3092,28 @@ class DerivedTopologyTests(KubernetesTest):
         self.assertIn("the engine nodes hold different checkpoint trees", json.dumps(result))
         self.assertFalse((self.run / kubernetes_target.TREE_PIN_FILE).exists())
 
+    def test_a_discover_that_fails_after_inspecting_the_tree_pins_none(self):
+        self.without_nodes(nodeCount=2)
+        fleet = copy.deepcopy(self.rig.fleet)
+        fleet["spec"]["engines"]["model"].pop("treeSha256")
+        self.rig.fleet = self.rig.store.put(fleet)
+        self.rig.env = kubernetes_target.settings_env(self.rig.fleet, self.rig.settings)
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(patch.dict(os.environ, self.rig.env, clear=True))
+        # Every node holds the same tree, and another workload holds gpu-b's engine ports.
+        self.rig.listening["gpu-b"] = tuple(range(8000, 8010))
+        code, result = self.deploy("run", "--until", "discover")
+        self.assertNotEqual(code, 0)
+        self.assertIn("already in use on node gpu-b", json.dumps(result))
+        self.assertFalse((self.run / kubernetes_target.TREE_PIN_FILE).exists())
+        # The next discover takes the tree the nodes hold then, and pins it once it passes.
+        self.rig.listening.clear()
+        self.trees({"gpu-a": "1" * 64, "gpu-b": "1" * 64})
+        code, result = self.deploy("run", "--until", "discover")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(self.deployment().pinned_tree(), "1" * 64)
+
 
 class StageTimeoutTests(KubernetesTest):
     """spec.timeouts limits each stage attempt, and each Job it runs, as on SSH hosts."""

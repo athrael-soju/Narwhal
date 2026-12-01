@@ -671,9 +671,9 @@ _ENGINES = _object(
                 "name": _string("The served model name", 256, min_length=1, pattern=_PRINTABLE),
                 "treeSha256": _string(
                     "The checkpoint's model_tree_sha256, required on SSH hosts and with fetch. "
-                    "Without it on Kubernetes, the first discover pins the tree every engine "
-                    "node holds, reports it in status.model.treeSha256, and every later "
-                    "discover of the fleet refuses another tree",
+                    "Without it on Kubernetes, the first discover that passes pins the tree "
+                    "every engine node holds, reports it in status.model.treeSha256, and every "
+                    "later discover of the fleet refuses another tree",
                     64,
                     pattern=_SHA256,
                 ),
@@ -1442,9 +1442,9 @@ _STATUS = _object(
             "The checkpoint discover pinned",
             {
                 "treeSha256": _string(
-                    "The tree the first discover found on every engine node, for a fleet that "
-                    "sets no spec.engines.model.treeSha256. Every later discover of this fleet "
-                    "refuses another tree",
+                    "The tree the first discover that passed found on every engine node, for a "
+                    "fleet that sets no spec.engines.model.treeSha256. Every later discover of "
+                    "this fleet refuses another tree",
                     64,
                     pattern=_SHA256,
                 )
