@@ -6,7 +6,7 @@ description: Run a development fleet on one workstation with narwhal deploy --ta
 
 A development fleet runs on one workstation, on Linux natively or under WSL2. It uses the same `narwhal deploy` commands as a deployed fleet, with `--target local`. Three `narwhal dev` commands exercise it: `ask`, `watch` and `demo`. To get a fleet running in one command, run `narwhal dev demo`.
 
-A dev template pins the model, the runtime, the memory budget and the ports. The llama.cpp templates start their engines directly, on a GPU or on the CPU. [The quick start](../dev/Quick-Start.md) covers that path. The other templates launch native vLLM, SGLang or TensorRT-LLM engines with their attestation sidecars, on one NVIDIA CUDA GPU or [one GPU per engine](#one-gpu-per-engine). To set up the host for those, follow [vLLM, SGLang and TensorRT-LLM engines](../Dev-Runtime.md).
+A dev template pins the model, the runtime, the memory budget and the ports. The llama.cpp templates start their engines directly, on a GPU or on the CPU, as [the quick start](../dev/Quick-Start.md) describes. The other templates launch native vLLM, SGLang or TensorRT-LLM engines with their attestation sidecars, on one NVIDIA CUDA GPU or [one GPU per engine](#one-gpu-per-engine). [vLLM, SGLang and TensorRT-LLM engines](../Dev-Runtime.md) sets up the host for those.
 
 | Template | Engine | Engines | Model input |
 | --- | --- | --- | --- |
@@ -36,9 +36,9 @@ On the local target, `--run` defaults to `runs/dev` and `--fleet` to `fleet.yaml
 | --- | --- |
 | `init` | Writes `fleet.yaml` into the run directory with `spec.local.template` and the template's SHA-256. It then downloads what the template pins into `assets` and checks each file's SHA-256. For a llama.cpp template that is the llama.cpp build and the GGUF file. For the other templates it is the model and tokenizer files that the Hugging Face cache does not hold. `--template` names another installed template, by file name, or a template file. `--engine-count`, `--port-base`, `--accelerator` and `--model` write the matching `spec.local` field. `init` keeps a fleet file that is already there when it is the same. When it differs, `init` refuses and names each field that differs. |
 | `plan` | Checks the fleet file and prints each stage, whether `run` would run or skip it, and why. It refuses a fleet file whose settings differ from the fleet that is up, because `run` would write the instance again. |
-| `run` | Writes the instance from the fleet file when its settings changed, and downloads what is missing. It checks the host against the template. The checks cover model and tokenizer checksums, runtime packages and the GGUF plugin hashes that a vLLM template pins. They also cover the GPU, the network interface and free ports. Then it runs the [stages](#stages-and-recovery) up to `verify`. It skips each stage whose recorded result still holds, so a run on a fleet that is up and ready changes nothing. While another local fleet is up, `run` starts nothing and names that fleet. `--alongside` starts this fleet beside it. The fleet ends `ready`. |
+| `run` | Writes the instance from the fleet file when its settings changed, and downloads what is missing. It checks the host against the template. The checks cover model and tokenizer checksums, runtime packages and the GGUF plugin hashes that a vLLM template pins. They also cover the GPU, the network interface and free ports. Then it runs the [stages](#stages-and-recovery) up to `verify`. It skips each stage whose recorded result still holds. While another local fleet is up, `run` starts nothing and names that fleet. `--alongside` starts this fleet beside it. |
 | `status` | Reports the fleet's state from the next table, each stage of the run record and each live check. |
-| `down` | Sends SIGTERM to each recorded process group and SIGKILL to members still running 10 seconds later. The router gets its stop timeout instead: `serving.graceful_timeout_s` from the run's `fleet.json`, 30 seconds by default, plus 10 seconds. A `run` that starts the router again stops the earlier router the same way. With `--delete`, then deletes the run directory with its downloads and logs. |
+| `down` | Sends SIGTERM to each recorded process group and SIGKILL to members still running 10 seconds later. The router gets its stop timeout instead: `serving.graceful_timeout_s` from the run's `fleet.json`, 30 seconds by default, plus 10 seconds. With `--delete`, then deletes the run directory with its downloads and logs. |
 
 | State | Condition |
 | --- | --- |
@@ -103,7 +103,7 @@ After a change to the fleet file, the next `run` writes the instance again and r
 
 `engineMiB` is each engine's GPU memory. `run` converts it to a fraction of the GPU it finds. On SGLang it is an upper bound, because the engine applies the fraction to the memory that is free at its start.
 
-`deviceMiB` bounds the sum of the engines' memory and the memory growth during startup. It is at least `engineCount` times `engineMiB`, and at most the GPU's total. `engineFraction` and `deviceFraction` give the same budget as fractions of total GPU memory, as the reference template does with `0.1` and `0.5`.
+`deviceMiB` bounds the sum of the engines' memory and the memory growth during startup. It is at least `engineCount` times `engineMiB`, and at most the GPU's total. `engineFraction` and `deviceFraction` give the same budget as fractions of total GPU memory.
 
 `run` checks the GPU:
 
@@ -125,8 +125,6 @@ The memory fields then apply to each GPU, which holds one engine:
 - The engines start with [`narwhal-engine start-native`](Engine.md#own-gpu-startup). It starts each engine when its GPU's free memory covers its fraction. It records the engine's memory growth on that GPU in `native-start.json`.
 - Each engine is profiled after it serves warm-up requests, through [`narwhal-profile --warmup-requests 8`](Profile.md#prefill-and-decode-sweeps). Each engine serves 8 before its prefill sweep and 8 before its decode sweep. An SGLang engine serves each 8 in the role of the sweep that follows. A vLLM or TensorRT-LLM engine serves all 16 in its configured role.
 
-An engine of this fleet can [leave the router and rejoin it](../Dev-Runtime.md#removing-and-rejoining-an-engine) while the fleet runs, on vLLM, SGLang and TensorRT-LLM.
-
 To serve another model or runtime, write a [custom template](../Dev-Runtime.md#template-and-gpu-allocation) and name its file in `spec.local.template`.
 
 ## Exercising the fleet
@@ -136,8 +134,8 @@ To serve another model or runtime, write a [custom template](../Dev-Runtime.md#t
 | Subcommand | Operation | Reports |
 | --- | --- | --- |
 | `ask` | Takes one prompt as its argument, after `--` when the prompt starts with a hyphen. It sends the prompt through the router with temperature 0, so the same prompt gets the same reply. A temperature in the template's request settings overrides this. It prints the reply, its time to first token, its tokens per second and the engine that served each leg. With `--repeat`, it sends that many requests, of the given prompt or of the built-in prompts when none is given. It then prints the time to first token and the time per output token at the median and the 95th percentile. It also prints the throughput and the count of failed requests. | `answered`, or `completed` |
-| `watch` | Redraws a view from the router's `/narwhal/state` and `/metrics`. The view shows each engine's role and requests in flight. It shows the time to first token and the time per output token at the median and the 95th percentile, and the throughput. It also shows each engine's role history, the role switches and the role controller's last decision. The router measures both times. Time to first token runs from the request's arrival to the end of prefill. Time per output token is the mean interval between output tokens after prefill. They differ from the client's view that `ask` reports. The router counts output tokens when a request completes. `watch` runs until interrupted and prints the view in place of a result document. With `--once` or `--format json` it takes two readings one interval apart and prints that frame as its result. | `observed` |
-| `demo` | Writes `fleet.yaml` as `init` does when the run directory holds none, with `--model-name`, `--accelerator`, `--engine-count` and `--port-base`. It runs the fleet as `run` does when the fleet is not up. Then it sends long replies (built-in prompts with 200 output tokens) for `--phase-seconds`. It then sends long prompts of about 450 words with 2 output tokens for as long again. It keeps `--concurrency` requests in flight. In a terminal, the live view of `watch` runs meanwhile, with a line that names the phase, and closes a few seconds after the load ends. `demo` prints the requests each phase sent and failed, the role switches and the final split, and leaves the fleet running. When a fleet file is already there, `demo` refuses the four setup options. Edit the file instead. | `completed`, or `interrupted` after Ctrl+C |
+| `watch` | Redraws a view from the router's `/narwhal/state` and `/metrics`. The view shows each engine's role and requests in flight. It shows the time to first token and the time per output token at the median and the 95th percentile, and the throughput. It also shows each engine's role history, the role switches and the role controller's last decision. The router measures both times: time to first token runs from the request's arrival to the end of prefill, and time per output token is the mean interval between output tokens after prefill. They differ from the client's view that `ask` reports. `watch` runs until interrupted and prints the view in place of a result document. With `--once` or `--format json` it takes two readings one interval apart and prints that frame as its result. | `observed` |
+| `demo` | Writes `fleet.yaml` as `init` does when the run directory holds none, with `--model-name`, `--accelerator`, `--engine-count` and `--port-base`. It runs the fleet as `run` does when the fleet is not up. Then it sends long replies (built-in prompts with 200 output tokens) for `--phase-seconds`. It then sends long prompts of about 450 words with 2 output tokens for as long again. It keeps `--concurrency` requests in flight. In a terminal, the live view of `watch` runs meanwhile and closes a few seconds after the load ends. `demo` prints the requests each phase sent and failed, the role switches and the final split, and leaves the fleet running. When a fleet file is already there, `demo` refuses the four setup options. Edit the file instead. | `completed`, or `interrupted` after Ctrl+C |
 
 | Option | Default | Description | Valid values |
 | --- | --- | --- | --- |
@@ -196,7 +194,7 @@ The command exits with code `0` when the replay passes and `2` when it fails.
 
 ## Stages and recovery
 
-The run directory holds these items:
+The run directory holds:
 
 - `fleet.yaml`, `lifecycle.json` and `router-token`
 - the downloads in `assets`
@@ -210,9 +208,9 @@ The `run-*` directory holds:
 - whole-device VRAM samples in `up-memory.jsonl`, with one row per GPU and its `gpu_uuid` when each engine has its own GPU
 - `launch`, the stage runner's directory, with the [run record](../telemetry/06-Deployment-Runs.md) in `run.json`
 
-Each stage attempt writes its command lines, logs and outputs to its own directory: `launch/stages/<stage>/attempt-<n>`, or `launch/stages/<stage>/engine-<n>/attempt-<n>` for a stage that runs once for each engine. Engine `n`'s launch directory is `engine-<n>` in its `engine-prepare` attempt directory. On vLLM it also holds the engine's `cache-layout.json`. The profiles are in the `profile` attempt directory.
+Each stage attempt writes to its own directory: `launch/stages/<stage>/attempt-<n>`, or `launch/stages/<stage>/engine-<n>/attempt-<n>` for a stage that runs once for each engine. Engine `n`'s launch directory is `engine-<n>` in its `engine-prepare` attempt directory. On vLLM it also holds the engine's `cache-layout.json`. The profiles are in the `profile` attempt directory.
 
-Some templates set neighbour traffic in `profile`, as the vLLM templates do. When the engines also share a GPU, `profile` measures every role split from 1 prefill engine to one less than the engine count, with [`--colocated`](Profile.md#shared-gpu-neighbour-traffic). It merges the splits when there are several. Otherwise it measures only the opening split. This applies to the SGLang template and to engines on their own GPUs. On SGLang, the [SGLang pair sweep](Profile.md#sglang-pairs) measures both roles of each engine.
+Where a template sets neighbour traffic, as the vLLM templates do, and the engines share a GPU, `profile` measures every role split from 1 prefill engine to one less than the engine count with [`--colocated`](Profile.md#shared-gpu-neighbour-traffic) and merges them. Otherwise it measures only the opening split, as for the SGLang template and engines on their own GPUs. On SGLang, the [pair sweep](Profile.md#sglang-pairs) measures both roles of each engine.
 
 ### Writing the run's files
 
@@ -235,13 +233,7 @@ The evidence stays in the stage's attempt directory. Its live check holds while 
 
 When a stage fails, or SIGINT or SIGTERM interrupts it, the stage stops the processes it started and `run` exits. The stages that passed keep their engines, sidecars and router running. `lifecycle.json` records the failure with the phase `failed`. The next `run` resumes in the same run directory and prints `resuming <run directory> at <stage>` to stderr before the first stage it runs. It skips a stage when all of these hold. The last attempt passed. The recorded inputs match. The output files match their recorded digests. The processes still run. A `run` that was killed outright resumes the same way.
 
-To recover:
-
-1. Read the log of the stage that the error names.
-2. Repair the cause.
-3. Run `narwhal deploy run --target local`.
-
-To start afresh instead, run `narwhal deploy down --target local` first. It stops every process of the run, and the next `run` writes a new run directory.
+To recover, repair the cause that the stage's log names and run `narwhal deploy run --target local` again. To start afresh, run `narwhal deploy down --target local` first: the next `run` writes a new run directory.
 
 A change reruns the stages that its row lists. A changed output file reruns its stage and every stage after it. A launch directory starts its engine once. When an engine of the fleet has stopped, every engine is prepared, checked and started again in fresh launch directories. `engine-start` stops the engines that still run and their attestation sidecars before it starts the new engines. For launched engines:
 
@@ -297,7 +289,5 @@ For llama.cpp engines:
 | Verified router restarted or no longer ready | The router's process identity at verification, and its evidence: one routed completion that returned text, checked live on every run | `verify` |
 
 <!-- End of the generated stage tables. -->
-
-The gate sections describe the stage of the same name in [a fleet deployment](../Deploy.md#rerunning-after-a-change).
 
 To find a stage's time budget or handle processes that survive `down`, follow [Stage deadlines and recovery](../Dev-Runtime.md#stage-deadlines-and-recovery).

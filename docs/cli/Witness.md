@@ -4,7 +4,7 @@ description: narwhal-witness holds the lease a router pair on SSH hosts elects i
 
 # `narwhal-witness`
 
-`narwhal-witness` holds one lease for a router pair: the holder, the epoch that fences it, and the expiry. Run it on a third host, such as the load balancer host. Start both routers with `--lease-url` pointing at it, as [Electing the primary through a witness](../operate/01-Start-Routers.md#electing-the-primary-through-a-witness) describes. It needs no shared storage.
+`narwhal-witness` holds one lease for a router pair: the holder, the epoch that fences it, and the expiry. Run it on a third host, such as the load balancer host. Start both routers with `--lease-url` pointing at it, as [Electing the primary through a witness](../operate/01-Start-Routers.md#electing-the-primary-through-a-witness) describes.
 
 ```bash
 export NARWHAL_ROUTER_TOKEN="$(cat <token-file>)"
@@ -44,15 +44,15 @@ The witness refuses a request with HTTP 401 in three cases:
 
 Every answer to a lease route, a refusal too, carries `X-Narwhal-Witness-Signature` over `narwhal.witness-answer`, the status, the SHA-256 of the body and the request's nonce. The router ignores an answer without that signature, so a forged or replayed grant cannot make it serve.
 
-The witness reads a wall clock in two places only: the 30-second window and its start time. They decide only whether a request is heard. A router whose clock drifts past the window cannot renew, so it fences, and it cannot claim. Keep the hosts' clocks synchronised, such as with chrony or systemd-timesyncd.
+The witness reads a wall clock only for the 30-second window and its start time, which decide whether a request is heard. A router whose clock drifts past the window cannot renew, so it fences, and it cannot claim. Keep the hosts' clocks synchronised, such as with chrony or systemd-timesyncd.
 
 The witness forgets the nonces it saw when it restarts. It therefore refuses with HTTP 401 an acquire, renew or release signed before it started. That signed refusal gives the witness's start as `started_at`, in Unix seconds. A router whose clock runs behind the witness's signs its requests with that time, rounded up to the microsecond, until its own clock passes it. It then renews at once instead of fencing.
 
-A request captured before a restart can be replayed after it only when the signing router's clock runs ahead of the witness's clock. The lead must exceed the time the witness was down. Even then, a replay can only repeat what a router asked for. It can delay a takeover by one TTL, but it cannot grant the lease to a router that did not ask for it. Reads stay open, because a replayed read changes nothing.
+A request captured before a restart can be replayed after it only when the signing router's clock runs ahead of the witness's by more than the time the witness was down. A replay can only repeat what a router asked for: it can delay a takeover by one TTL, but it cannot grant the lease to a router that did not ask for it.
 
 ## State and restarts
 
-The witness writes the lease to `--state` before it answers a grant to a new holder or a release. It writes a temporary file beside it, runs `fsync`, renames the file, and runs `fsync` on the directory. It does not write renewals, which change neither the holder nor the epoch. When the write fails, the request gets HTTP 503 and nothing changes.
+The witness writes the lease to `--state` before it answers a grant to a new holder or a release, through a temporary file, `fsync` and a rename. It does not write renewals, which change neither the holder nor the epoch. When the write fails, the request gets HTTP 503 and nothing changes.
 
 After a restart, a state file that names an unreleased holder keeps that lease for its TTL from the restart. Its holder may renew it at once with a request signed after the start. A primary therefore keeps serving through a witness restart that ends inside its deadline, `--lease-ttl` less `--lease-safety-margin` after its last renewal. A released lease is free at once.
 
