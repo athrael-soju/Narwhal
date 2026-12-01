@@ -523,6 +523,11 @@ def create_app(
         async with router.lifecycle.lock:
             if not controls_fleet(router):
                 return _lifecycle_error(router, 503, "this router does not control the fleet")
+            if cfg.engine_contract is None or cfg.contract_missing():
+                # Readmission needs the contract, so a drain without one could never end.
+                return _lifecycle_error(
+                    router, 409, "draining an engine requires a complete engine_contract"
+                )
             try:
                 router.lifecycle.begin(
                     engines,

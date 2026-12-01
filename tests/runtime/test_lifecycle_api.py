@@ -77,6 +77,20 @@ class LifecycleApiTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(response.status_code, 409, response.text)
                 self.assertEqual(self.router.scheduler.draining, set())
 
+    async def test_a_fleet_without_a_complete_engine_contract_refuses_a_drain_and_holds_nothing(
+        self,
+    ):
+        with (
+            patch.object(self.router.cfg, "contract_missing", return_value=["kv_connector"]),
+            patch.object(serving_app, "capture_process_identities", new=AsyncMock()) as capture,
+        ):
+            response = await self.client.post("/narwhal/lifecycle/drain", json={"engines": ["e0"]})
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertIn("requires a complete engine_contract", response.json()["error"])
+        capture.assert_not_awaited()
+        self.assertEqual(self.router.lifecycle.records, {})
+        self.assertEqual(self.router.scheduler.draining, set())
+
     async def test_capture_failure_retains_drain_and_reports_engine_error(self):
         with patch.object(
             serving_app,
