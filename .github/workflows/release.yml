@@ -557,9 +557,6 @@ jobs:
         with:
           ref: main
           persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.12'
       - id: first_release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -579,7 +576,9 @@ jobs:
   # A workflow that GITHUB_TOKEN dispatches is the only way CI runs on a PR that the token opened.
   release-pr-ci:
     needs: release-pr
-    if: needs.release-pr.outputs.published == 'true'
+    if: >-
+      always() && needs.release-pr.result == 'success' &&
+      needs.release-pr.outputs.published == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

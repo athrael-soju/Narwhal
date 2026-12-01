@@ -369,7 +369,12 @@ class ReleasePermissionTests(unittest.TestCase):
         self.assertEqual(dispatching, {"release-pr-ci"})
         job = self.jobs["release-pr-ci"]
         self.assertEqual(job["needs"], "release-pr")
-        self.assertEqual(job["if"], "needs.release-pr.outputs.published == 'true'")
+        # A plain condition implies success(), which the jobs skipped upstream of release-pr fail.
+        self.assertEqual(
+            job["if"],
+            "always() && needs.release-pr.result == 'success' && "
+            "needs.release-pr.outputs.published == 'true'",
+        )
         self.assertNotIn("uses", yaml.safe_dump(job["steps"]))
         self.assertEqual(
             self.jobs["release-pr"]["outputs"]["published"],
