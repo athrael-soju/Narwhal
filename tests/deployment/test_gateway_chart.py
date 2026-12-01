@@ -17,6 +17,7 @@ CONTROL_ROUTES = (
     ("DELETE", "/narwhal/engines/e0"),
     ("POST", "/narwhal/lifecycle/drain"),
     ("POST", "/narwhal/lifecycle/readmit"),
+    ("GET", "/narwhal/targets"),
     ("POST", "/narwhal/targets"),
     ("GET", "/metrics"),
     ("GET", "/openapi.json"),
@@ -60,11 +61,14 @@ class GatewayChartTests(Rendering, unittest.TestCase):
         [found] = [d for d in documents if d["kind"] == kind and d["metadata"]["name"] == name]
         return found
 
-    def test_the_route_forwards_exactly_what_haproxy_forwards(self):
+    def test_the_route_forwards_what_haproxy_forwards_less_the_engine_targets(self):
         self.assertEqual(haproxy_routes(), set(balancer.SERVING_ROUTES))
+        self.assertIn(("GET", "/narwhal/targets"), haproxy_routes())
         for documents in (self.route, self.pool):
             route = self.of(documents, "HTTPRoute")
-            self.assertEqual(matched(route), set(balancer.SERVING_ROUTES))
+            self.assertEqual(
+                matched(route), set(balancer.SERVING_ROUTES) - {("GET", "/narwhal/targets")}
+            )
             self.assertEqual(route["spec"]["parentRefs"], [chart_fixtures.GATEWAY])
             # The source distribution holds a copy, as the archive stores links as files.
             chart_routes = CHART / "files" / balancer.ROUTES
@@ -82,8 +86,7 @@ class GatewayChartTests(Rendering, unittest.TestCase):
             found = matched(self.of(documents, "HTTPRoute"))
             for route in CONTROL_ROUTES:
                 self.assertNotIn(route, found)
-            narwhal = {path for _, path in found if path.startswith("/narwhal/")}
-            self.assertEqual(narwhal, {"/narwhal/targets"})
+            self.assertFalse({path for _, path in found if path.startswith("/narwhal/")})
 
     def test_the_route_mode_sends_requests_to_haproxy(self):
         [rule] = self.of(self.route, "HTTPRoute")["spec"]["rules"]

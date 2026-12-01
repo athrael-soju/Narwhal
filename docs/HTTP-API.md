@@ -26,6 +26,8 @@ The `/metrics` response includes `narwhal_contract_info{contract="metrics",versi
 !!! warning
     Keep `/narwhal/state`, `/narwhal/targets`, `/narwhal/handoff`, `/narwhal/lifecycle`, `/narwhal/engines`, and the lifecycle action routes on your trusted control network.
 
+    Of the serving endpoints in front of a router pair, the HAProxy load balancer answers `GET /narwhal/targets` and the chart's Gateway `HTTPRoute` answers it with HTTP `404`. On SSH hosts, the monitoring stack that `narwhal deploy` starts reads the engine targets through that HAProxy. On Kubernetes, the chart's Prometheus reads them through the Service `haproxy`. Any client that reaches HAProxy can read the engines' addresses.
+
 ## Control token
 
 The routes that change membership, trust or lifecycle need the router's control token in an `Authorization: Bearer <token>` header:

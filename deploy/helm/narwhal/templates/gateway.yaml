@@ -32,6 +32,7 @@ spec:
   rules:
     - matches:
         {{- range $routes }}
+        {{- if dig "gateway" true . }}
         - path:
             type: Exact
             value: {{ .path | quote }}
@@ -40,6 +41,7 @@ spec:
           headers:
             {{- toYaml . | nindent 12 }}
           {{- end }}
+        {{- end }}
         {{- end }}
       backendRefs:
         {{- if $pool }}

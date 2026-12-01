@@ -11,7 +11,8 @@ from importlib import resources
 
 CONFIG = "haproxy.cfg"
 CONTAINER_CONFIG = "/usr/local/etc/haproxy/haproxy.cfg"
-# Lists SERVING_ROUTES; the chart renders the Gateway API HTTPRoute's matches from it.
+# Lists SERVING_ROUTES. The chart renders the Gateway API HTTPRoute's matches from it, without
+# the routes marked "gateway": false, which HAProxy forwards for monitoring.
 ROUTES = "serving-routes.json"
 
 

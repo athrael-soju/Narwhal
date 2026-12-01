@@ -2012,7 +2012,7 @@ ROUTE_STATUSES = {
     "models": 200,
     "health": 200,
     "ready": 200,
-    "targets": 200,
+    "targets": 404,
     "state": 404,
     "handoff": 404,
     "engines": 404,

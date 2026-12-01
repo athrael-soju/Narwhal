@@ -34,6 +34,8 @@ gh release download v<version> --repo athrael-soju/Narwhal \
 
 `init`, `plan` and `run` refuse with exit code `2`, before `init` reaches a host and before the first stage, when cosign is not on PATH, when the bundle is missing or when cosign refuses the signature. `plan` and `run` also refuse a manifest whose SHA-256 differs from the pin. The error names what is missing or what cosign said, and the command or page that fixes it. [The release manifest](../Kubernetes.md#the-release-manifest) describes the file.
 
+A deploy on SSH hosts installs no chart and does not check the images' build provenance. To check it, run `gh attestation verify` on each image digest in the manifest, as [Verifying a release](../Kubernetes.md#verifying-a-release) shows.
+
 ## Deploying in one command
 
 ```bash
