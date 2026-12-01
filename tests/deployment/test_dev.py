@@ -967,6 +967,88 @@ class DevTests(unittest.TestCase):
             self.assertEqual(lifecycle.native_engine.group_members(identity), {})
             self.assertEqual(lifecycle.read(run / "teardown.json")["stopped"], ["router"])
 
+    def test_down_gives_the_router_its_stop_timeout_and_other_processes_the_stop_grace(self):
+        self.initialize()
+        run = self.root / "run-test"
+        run.mkdir()
+        fleet = lifecycle.read(self.root / "fleet.json")
+        fleet.setdefault("serving", {})["graceful_timeout_s"] = 45
+        lifecycle.write(run / "fleet.json", fleet)
+        router, sidecar = self.child(), self.child()
+        identity = lifecycle.native_engine.process_identity
+        lifecycle.write(
+            self.root / "lifecycle.json",
+            {
+                "phase": "launched",
+                "run": str(run),
+                "processes": [
+                    {"name": "sidecar-1", "identity": identity(sidecar.pid)},
+                    {"name": "router", "identity": identity(router.pid)},
+                ],
+            },
+        )
+        graces = {}
+        terminate = lifecycle.native_engine.terminate
+
+        def recorded(owned, grace):
+            graces[owned["pid"]] = grace
+            terminate(owned, grace_seconds=0.05)
+
+        with patch.object(lifecycle.native_engine, "terminate", side_effect=recorded):
+            self.assertEqual(lifecycle.down(self.root)["status"], "stopped")
+        self.assertEqual(
+            graces,
+            {router.pid: 45 + supervision.STOP_GRACE_SECONDS, sidecar.pid: 10},
+        )
+
+    def test_a_router_without_a_readable_fleet_file_stops_with_the_default_drain(self):
+        run = self.root / "run-test"
+        run.mkdir(parents=True)
+        default = supervision.stop_timeout(FleetConfig.graceful_timeout_s)
+        self.assertEqual(launch.supervisor(run, "router").grace_seconds, default)
+        (run / "fleet.json").write_text("{")
+        self.assertEqual(launch.supervisor(run, "router").grace_seconds, default)
+        self.assertIs(launch.supervisor(run, "sidecar-1"), launch.SUPERVISOR)
+
+    def test_router_start_stops_the_earlier_router_under_the_fleet_file_it_ran_with(self):
+        self.initialize()
+        run = self.root / "run-test"
+        outputs = run / "outputs"
+        outputs.mkdir(parents=True)
+        lifecycle.write(run / "fleet.json", {"serving": {"graceful_timeout_s": 45}})
+        lifecycle.write(
+            outputs / "fleet.json", {"serving": {"graceful_timeout_s": 5}, "profiles": {}}
+        )
+        state = {
+            "schema_version": 1,
+            "run": str(run),
+            "phase": "starting",
+            "processes": [{"name": "router", "identity": synthetic_identity()}],
+        }
+        starter = launch._Launch(
+            self.root,
+            run,
+            lifecycle.instance(self.root),
+            lifecycle.read(self.root / "template.json"),
+            state,
+            True,
+        )
+        context = SimpleNamespace(outputs=lambda name: outputs, directory=outputs)
+        graces = []
+        with (
+            patch.object(
+                supervision.ProcessGroups,
+                "stop",
+                autospec=True,
+                side_effect=lambda supervisor, group: graces.append(supervisor.grace_seconds),
+            ),
+            patch.object(launch, "_free", side_effect=RuntimeError("port check")),
+            self.assertRaisesRegex(RuntimeError, "port check"),
+        ):
+            starter.start_router(context)
+        self.assertEqual(graces, [45 + supervision.STOP_GRACE_SECONDS])
+        self.assertEqual(state["processes"], [])
+
     def test_exited_leader_keeps_surviving_workers_visible_in_status_and_down(self):
         self.initialize()
         with process_group_with_worker() as (leader, worker):

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -138,3 +139,93 @@ class WitnessPanelTests(unittest.TestCase):
         ]
         [key] = [k for k, v in shipped["spec"]["elements"].items() if v is panel]
         self.assertIn(key, names)
+
+
+def witness_panel() -> dict:
+    shipped = json.loads((artifacts.BASE / "grafana-narwhal.json").read_text())
+    [panel] = [
+        element["spec"]
+        for element in shipped["spec"]["elements"].values()
+        if element["spec"]["title"] == "Lease witness"
+    ]
+    return panel
+
+
+class NoWitnessLaneTests(unittest.TestCase):
+    """A fleet whose witness Prometheus does not scrape gets one lane that says so."""
+
+    def lane(self) -> tuple[str, dict]:
+        panel = witness_panel()
+        label = "No witness is scraped for this fleet"
+        [query] = [
+            query["spec"]
+            for query in panel["data"]["spec"]["queries"]
+            if query["spec"]["query"]["spec"]["legendFormat"] == label
+        ]
+        [override] = [
+            override
+            for override in panel["vizConfig"]["spec"]["fieldConfig"]["overrides"]
+            if override["matcher"] == {"id": "byFrameRefID", "options": query["refId"]}
+        ]
+        return query["query"]["spec"]["expr"], override
+
+    def test_the_lane_shows_no_witness_without_a_colour(self):
+        _, override = self.lane()
+        self.assertEqual(
+            override["properties"],
+            [
+                {
+                    "id": "mappings",
+                    "value": [
+                        {
+                            "type": "value",
+                            "options": {"0": {"text": "No witness", "color": "transparent"}},
+                        }
+                    ],
+                }
+            ],
+        )
+
+    def test_the_lane_appears_only_when_no_witness_was_scraped_in_the_window(self):
+        from .test_engine_state_promql import RUN_TIMEOUT_S, UNAVAILABLE, promtool
+
+        expression, _ = self.lane()
+        router = ('up{job="narwhal-router",instance="r:8000"}', "1x24")
+        witness = 'up{job="narwhal-witness",instance="w:8470"}'
+        cases = {
+            "no witness": ([router], "0"),
+            "witness up": ([router, (witness, "1x24")], None),
+            # A witness whose scrape fails shows Down in its own lane instead.
+            "witness down": ([router, (witness, "0x24")], None),
+        }
+        for name, (inputs, expected) in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as folder:
+                command = promtool(Path(folder))
+                if command is None:
+                    self.skipTest(UNAVAILABLE)
+                lines = ["rule_files: []", "tests:", "  - interval: 5s", "    input_series:"]
+                for series, values in inputs:
+                    lines += [
+                        f"      - series: {json.dumps(series)}",
+                        f"        values: '{values}'",
+                    ]
+                lines += [
+                    "    promql_expr_test:",
+                    f"      - expr: {json.dumps(expression.replace('$__range', '2m'))}",
+                    "        eval_time: 2m",
+                    "        exp_samples:",
+                ]
+                if expected is None:
+                    lines[-1] += " []"
+                else:
+                    lines += ["          - labels: '{}'", f"            value: {expected}"]
+                path = Path(folder) / "lane_test.yml"
+                path.write_text("\n".join(lines) + "\n")
+                result = subprocess.run(
+                    [*command, "test", "rules", str(path)],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=RUN_TIMEOUT_S,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

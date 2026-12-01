@@ -250,7 +250,8 @@ def _stop(root: Path, state: dict) -> None:
             errors.append(f"{helper['stage']}: {error}")
     for record in reversed(records):
         try:
-            if launch.SUPERVISOR.stop(launch.process_group(record["identity"])):
+            group = launch.process_group(record["identity"])
+            if launch.supervisor(run, record["name"]).stop(group):
                 stopped.append(record["name"])
         except (OSError, ValueError) as exc:
             errors.append(f"{record['name']}: {exc}")

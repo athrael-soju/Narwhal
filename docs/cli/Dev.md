@@ -38,7 +38,7 @@ On the local target, `--run` defaults to `runs/dev` and `--fleet` to `fleet.yaml
 | `plan` | Checks the fleet file and prints each stage, whether `run` would run or skip it, and why. It refuses a fleet file whose settings differ from the fleet that is up, because `run` would write the instance again. |
 | `run` | Writes the instance from the fleet file when its settings changed, and downloads what is missing. It checks the host against the template. The checks cover model and tokenizer checksums, runtime packages and the GGUF plugin hashes that a vLLM template pins. They also cover the GPU, the network interface and free ports. Then it runs the [stages](#stages-and-recovery) up to `verify`. It skips each stage whose recorded result still holds, so a run on a fleet that is up and ready changes nothing. While another local fleet is up, `run` starts nothing and names that fleet. `--alongside` starts this fleet beside it. The fleet ends `ready`. |
 | `status` | Reports the fleet's state from the next table, each stage of the run record and each live check. |
-| `down` | Sends SIGTERM to each recorded process group and SIGKILL to members still running 10 seconds later. With `--delete`, then deletes the run directory with its downloads and logs. |
+| `down` | Sends SIGTERM to each recorded process group and SIGKILL to members still running 10 seconds later. The router gets its stop timeout instead: `serving.graceful_timeout_s` from the run's `fleet.json`, 30 seconds by default, plus 10 seconds. A `run` that starts the router again stops the earlier router the same way. With `--delete`, then deletes the run directory with its downloads and logs. |
 
 | State | Condition |
 | --- | --- |

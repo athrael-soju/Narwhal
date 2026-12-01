@@ -27,7 +27,7 @@ from narwhal import provenance
 from narwhal.backends import DEFAULT_BACKEND
 from narwhal.backends import load as load_backend
 from narwhal.config import FleetConfig
-from narwhal.deployment import native_engine
+from narwhal.deployment import native_engine, router_settings
 from narwhal.deployment.attestation_contract.capture import PUBLISHED, published_attempt
 from narwhal.deployment.attestation_contract.fleet import finalize_fleet
 from narwhal.deployment.dev_graph import DIRECT_GRAPH, ENGINE, LAUNCHED_GRAPH
@@ -54,7 +54,7 @@ from narwhal.deployment.runner import (
     StaticTopology,
     stale_notice,
 )
-from narwhal.deployment.supervision import ProcessGroup, ProcessGroups, ProcessSpec
+from narwhal.deployment.supervision import ProcessGroup, ProcessGroups, ProcessSpec, stop_timeout
 from narwhal.engines.attestation import AttestationDocument, launch_digest
 from narwhal.profiling.model import nominal_profile
 from narwhal.profiling.store import ProfileStore
@@ -90,6 +90,22 @@ def launches(run: Path) -> dict[str, list[Path]]:
         engine: [attempt / engine for _, attempt in sorted(attempts)]
         for engine, attempts in sorted(found.items())
     }
+
+
+def supervisor(run: Path, name: str) -> ProcessGroups:
+    """Return the supervisor that stops the process `name` of the run directory `run`.
+
+    The router gets its stop timeout: the drain that the run's fleet file allows its requests in
+    flight, plus the stop grace. Without a readable fleet file it gets the default drain.
+    """
+    if name != "router":
+        return SUPERVISOR
+    try:
+        return ProcessGroups(
+            stop_timeout(router_settings.drain_seconds(lifecycle.read(run / "fleet.json")))
+        )
+    except (OSError, ValueError):
+        return ProcessGroups(stop_timeout(router_settings.drain_seconds({})))
 
 
 def process_group(identity: Mapping[str, Any]) -> ProcessGroup:
@@ -384,7 +400,7 @@ class _Launch:
     def _forget(self, name: str) -> None:
         """Stop the recorded process `name`, from an earlier attempt, and drop its record."""
         for record in [r for r in self.state["processes"] if r["name"] == name]:
-            SUPERVISOR.stop(process_group(record["identity"]))
+            supervisor(self.run, name).stop(process_group(record["identity"]))
             self.state["processes"].remove(record)
             lifecycle.write(self.root / "lifecycle.json", self.state)
 
@@ -421,7 +437,7 @@ class _Launch:
         except BaseException as error:
             with _undisturbed():
                 try:
-                    SUPERVISOR.stop(group)
+                    supervisor(self.run, name).stop(group)
                 except (OSError, ValueError) as cleanup:
                     error.add_note(f"{name} cleanup: {cleanup}")
             raise
@@ -475,6 +491,8 @@ class _Launch:
 
     def start_router(self, context: StageContext) -> Outcome:
         """Start the router with the control token `router_token` gives."""
+        # An earlier router stops under the stop timeout of the fleet file it runs with.
+        self._forget("router")
         source = "package" if self.direct else "finalize-fleet"
         fleet = lifecycle.read(context.outputs(source) / "fleet.json")
         fleet["profiles"]["path"] = str(context.outputs("profile") / "profiles.json")
