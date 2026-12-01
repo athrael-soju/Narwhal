@@ -265,7 +265,6 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
                     json.dumps({"engines": {"e0": {"profile": saved}}})
                 )
             self.assertEqual(merge_profiles(sources, root / "merged.json", {"e0"}), 0)
-            # Evidence from another measurement stops the merge.
             stale = {**asdict(rows[0]), "ttft_c": rows[0].ttft_c + 1.0}
             sources[0].with_suffix(".samples.json").write_text(
                 json.dumps({"engines": {"e0": {"profile": stale}}})
@@ -643,7 +642,6 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
                 await decode_probe._one_decode_stream(
                     client, "http://e", "stub", "prompt", 10, state, [], DIALECT, tokens=4
                 )
-        # The window starts after the first token and ends with the stream.
         self.assertEqual(state["left_delivered"] - state["join_delivered"], 3)
         self.assertEqual(state["bundles"], 1)
 
@@ -698,10 +696,8 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(decode_probe.decode_cells(512, cohorts, 64, 600_000), cohorts)
         # 256 streams of 4,160 tokens exceed 600,000. 115 streams fill 80% of it.
         self.assertEqual(decode_probe.decode_cells(4096, cohorts, 64, 600_000), (1, 4, 16, 48, 115))
-        # The largest cohort that fits is measured only when it exceeds every cohort that fits.
         self.assertEqual(decode_probe.decode_cells(4096, (1, 4, 64, 256), 64, 70_000), (1, 4, 13))
         self.assertEqual(decode_probe.decode_cells(4096, (1, 16, 256), 64, 70_000), (1, 16))
-        # Fewer than two cohorts that fit skip the input length.
         self.assertEqual(decode_probe.decode_cells(8192, cohorts, 64, 10_000), ())
 
     async def sweep_calls(
@@ -715,7 +711,6 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
         block_tokens=None,
         input_lens=(512, 4096, 8192),
     ):
-        """Run a three-length decode sweep and return each cohort's (input, size, tokens)."""
         calls: list[tuple[int, int, int]] = []
 
         async def cohort(client, url, model, prompt, input_len, size, tokens, dialect):
@@ -749,10 +744,7 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
         return calls, samples
 
     async def test_engine_error_reruns_the_cohort_and_keeps_its_intervals(self):
-        """A lost KV transfer fails one cohort.
-
-        Its rerun supplies the cell, and a third consecutive engine error stops the sweep.
-        """
+        """A lost KV transfer fails one cohort."""
         errors = (
             decode_probe.DecodeEngineError("decode probe returned an error"),
             httpx.ReadTimeout("timed out"),
@@ -811,10 +803,7 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(out.getvalue().count("rerun after engine error"), failures)
 
     async def test_decode_sweep_measures_the_same_cells_when_every_cohort_fits(self):
-        """A 64-sequence engine with a large KV cache fits every cohort.
-
-        The KV bound changes no cell.
-        """
+        """A 64-sequence engine with a large KV cache fits every cohort."""
         cohorts = (1, 4, 16, 48, 64)
         warmup = [(512, c, 64) for c in cohorts]
         cells = [(n, c, 64) for n in (512, 4096, 8192) for c in cohorts]
@@ -833,8 +822,6 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(calls, warmup + cells)
                 self.assertEqual(len(samples), 15)
                 self.assertEqual(skipped, [])
-        # Overlap retries that reached about 1,500 tokens on a lagged 8,192-token cohort size
-        # their streams the same way.
         lagged = [
             await self.sweep_calls(
                 cohorts, capacity, overlap_tokens=1500, dialect=dialect, block_tokens=block
@@ -848,8 +835,7 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
     async def test_decode_sweep_skips_cohorts_that_exceed_the_kv_cache(self):
         skipped: list[dict[str, object]] = []
         calls, samples = await self.sweep_calls((1, 4, 16, 48, 256), 600_000, skipped=skipped)
-        # 115 and 58 streams fill 80% of the cache at 4,096 and 8,192 input tokens, and each is
-        # warmed before it is measured.
+        # 115 and 58 streams fill 80% of the cache at 4,096 and 8,192 input tokens.
         self.assertEqual(
             [(n, c) for n, c, _ in calls],
             [(512, c) for c in (1, 4, 16, 48, 256)] * 2
@@ -875,7 +861,6 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
             await self.sweep_calls((1, 4, 16, 48, 256), 10_000)
 
     async def test_a_default_limit_engine_measures_what_its_kv_cache_holds(self):
-        """An SGLang engine at its default limit of 256 measures its KV-bound cohort per length."""
         for capacity, largest, covered in (
             (967_728, {512: 256, 4096: 168, 8192: 88}, 88),
             (470_000, {512: 256, 4096: 81, 8192: 48}, 48),
@@ -897,16 +882,13 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
                     [(cell["input_tokens"], cell["concurrency"]) for cell in skipped],
                     [(4096, 256), (8192, 256)],
                 )
-                # Decode seats stop at the cohort of the cell that held the most KV tokens.
                 self.assertEqual(instance_probe.covered_decode_requests(samples), covered)
 
     async def test_a_kv_bound_cohort_that_cannot_complete_is_dropped(self):
-        """The sweep keeps the cells it measured when its KV-bound cohort cannot overlap."""
         calls: list[tuple[int, int]] = []
 
         async def cohort(client, url, model, prompt, input_len, size, tokens, dialect):
             calls.append((input_len, size))
-            # The 115-stream cohort's second repeat never overlaps, and nothing can lengthen it.
             if (input_len, size) == (4096, 115) and calls.count((4096, 115)) == 3:
                 return [], {"cohort": size}
             return [(float(size), float(size * input_len), 0.01)] * (2 * size), {"cohort": size}
@@ -950,10 +932,7 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(skipped[1]["kv_tokens"], 115 * (4096 + 64))
 
     async def test_a_length_left_with_one_cohort_by_a_dropped_cohort_is_dropped(self):
-        """A dropped KV-bound cohort that leaves one cohort at its length drops the length."""
-
         async def cohort(client, url, model, prompt, input_len, size, tokens, dialect):
-            # Only the requested cohorts complete. The 2-stream KV-bound cohort never overlaps.
             if size not in (1, 4):
                 return [], {"cohort": size}
             return [(float(size), float(size * input_len), 0.01 + size * 1e-4)] * (2 * size), {
@@ -998,7 +977,6 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
                     samples = await sweep
                 self.assertEqual(sorted({sample[1] / sample[0] for sample in samples}), [*measured])
                 self.assertEqual(sorted({row["input_tokens"] for row in evidence}), [*measured])
-                # The sidecar records the requested cohort measured at the dropped length.
                 self.assertEqual(
                     [(cell["input_tokens"], cell["concurrency"]) for cell in skipped],
                     [(8192, 4), (8192, 2), (8192, 1)],
@@ -1010,13 +988,10 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(skipped[2]["kv_tokens"], 8192 + 64)
 
     async def test_a_length_where_one_cohort_fits_records_why_that_cohort_is_skipped(self):
-        """The cohort that fits at a skipped length records the reason, apart from the others."""
-
         async def cohort(client, url, model, prompt, input_len, size, tokens, dialect):
             return [(float(size), float(size * input_len), 0.01)] * (2 * size), {"cohort": size}
 
-        # One 8,256-token stream fits 12,000 KV tokens and four exceed it. Without a requested
-        # cohort that fits, the one stream that fills at most 80% of the cache is that cohort.
+        # One 8,256-token stream fits 12,000 KV tokens and four exceed it.
         for concurrency in ((1, 4, 16), (4, 16)):
             with self.subTest(concurrency=concurrency):
                 skipped: list[dict[str, object]] = []
@@ -1089,10 +1064,7 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_decode_retry_keeps_lagged_streams_within_whole_kv_blocks(self):
-        """A lagged cohort retries only with streams whose blocks still fit in the KV cache."""
-
         async def cohort(client, url, model, prompt, input_len, size, tokens, dialect):
-            # The four-stream cohort at 100 tokens joins late and needs 192 tokens to overlap.
             state = {"cohort": size, "first_at": 0.0, "last_join_at": 10.0, "left_at": 5.0}
             if size == 4 and input_len == 100 and tokens < 192:
                 return [], state
@@ -1137,8 +1109,6 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(samples), 10)
 
     async def test_decode_sweep_rechecks_input_lengths_after_tokenizing(self):
-        """A prompt that tokenizes past a KV boundary drops its length, and the sweep says so."""
-
         async def cohort(client, url, model, prompt, input_len, size, tokens, dialect):
             state = {"cohort": size}
             return [(float(size), float(input_len), 0.01)] * (2 * size), state
@@ -1166,7 +1136,6 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
             )
 
     async def test_decode_sweep_fills_a_cohort_of_its_engine_limit_through_the_pool(self):
-        """The profiler's pool holds every stream of a cohort at the engine's sequence limit."""
         cohorts = bounded_sweep(Sweep(decode_concurrency=(1, 16)), 131072, 64).decode_concurrency
         self.assertEqual(cohorts, (1, 16, 64))
         connections = fleet_probe._pool_size(
@@ -1235,7 +1204,6 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
                 evidence=evidence,
                 max_model_len=4096,
             )
-        # One unmeasured warmup cohort at each concurrency precedes the sweep.
         self.assertEqual(calls, [64] * 4 + [64] * 4 + [192] * 4)
         self.assertEqual([row["tokens"] for row in evidence], [192])
         calls.clear()
@@ -1357,11 +1325,7 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
             self.assertAlmostEqual(median, n / 10_000)
 
     async def test_a_step_in_the_engines_pace_stays_out_of_the_decode_cells(self):
-        """Each repeat is a pass over every cell.
-
-        A cell over its pass's level does not carry a step that holds from the middle of a pass to
-        the end of the sweep.
-        """
+        """Each repeat is a pass over every cell."""
         calls: list[tuple[int, int]] = []
 
         def base(input_len, size):
@@ -1392,7 +1356,6 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
                 repeats=3,
                 evidence=evidence,
             )
-        # Every pass visits every cell before the next pass starts.
         self.assertEqual(calls[3:12], calls[12:21])
         self.assertEqual(calls[12:21], calls[21:30])
         ratios = [gap / base(int(kv / requests), int(requests)) for requests, kv, gap in samples]
@@ -1407,7 +1370,6 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
         gaps = {
             (512, 1): [0.010, 0.0108, 0.010],
             (512, 4): [0.011, 0.01188, 0.011],
-            # One slowed cohort moves its cell's pass and not the level.
             (4096, 1): [0.010, 0.0108, 0.015],
         }
         levels = decode_probe.pass_levels(gaps)
@@ -1416,7 +1378,6 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(decode_probe.pass_levels({}), [])
 
     async def test_decode_sweep_measures_a_repeated_length_or_cohort_once(self):
-        """A repeated input length, cohort or tokenized length is one cell in each pass."""
         calls: list[tuple[int, int]] = []
 
         async def cohort(client, url, model, prompt, input_len, size, tokens, dialect):
@@ -1505,7 +1466,6 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
             )
         self.assertEqual(len(cohorts), 4)
         self.assertAlmostEqual(samples[0][2], 0.01)
-        # Each replicate keeps its mean. Only the one the cell takes keeps its raw intervals.
         self.assertEqual(
             [(row["repeat"], round(row["mean_interval_s"], 3)) for row in evidence],
             [(0, 0.01), (1, 0.03), (2, 0.01)],
@@ -1541,10 +1501,7 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
             decode_probe.share_cohort(replace(row, decode_min_kv_tokens=1, decode_max_kv_tokens=40))
 
     async def test_prefill_share_step_measures_resident_intervals_beside_poisson_legs(self):
-        """A run's stall counts the legs that completed in the full cohort's window.
-
-        Its interval is the window over each stream's delivered tokens, bundled ones included.
-        """
+        """A run's stall counts the legs that completed in the full cohort's window."""
         row = profile(ttft_a=0.0, ttft_b=0.001, ttft_c=0.0, decode_max_requests=4)
         legs, active = [], []
 
@@ -1554,7 +1511,6 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
                 legs.append(self)
 
             async def __aenter__(self):
-                # One leg completes before the window and one after it.
                 inside = [i / self.rate for i in range(round(10 * self.rate))]
                 self.sent = [-2.0, *inside]
                 self.done = [-1.0, *inside, 1000.0]
@@ -1592,7 +1548,6 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
             measured = await decode_probe.probe_prefill_share(
                 None, "http://e", "stub", DIALECT, row, 500, evidence=evidence
             )
-        # A warm cohort runs first, then share 0 without legs.
         self.assertEqual(runs, [(2, 12_500, 12_500)] * 4)
         self.assertEqual([leg.rate for leg in legs], [0.5, 1.0])
         for (stall, window, interval), expected in zip(
@@ -1605,7 +1560,6 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual({row["bundles"] for row in evidence}, {3})
         slowdown, largest = fit_prefill_slowdown(measured)
         self.assertAlmostEqual(slowdown, 0.8)
-        # Five seconds of stall beside ten seconds of decode at the base interval.
         self.assertAlmostEqual(largest, 1 / 3)
 
     async def test_prefill_legs_raise_a_failed_leg_only_after_a_complete_cohort(self):
@@ -1629,7 +1583,6 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
         decode = [
             (r, k, 0.001 * r + 0.000001 * k + 0.01) for r in (1, 4, 16) for k in (100, 1000, 10000)
         ]
-        # Ten seconds of decode at a 20 ms base, stalled for 2 s and then for 5 s.
         shares = [(0.0, 10.0, 0.02), (2.0, 11.2, 0.0224), (5.0, 13.0, 0.026)]
         for enabled in (False, True):
             evidence = {}
@@ -1655,7 +1608,6 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
                     self.assertIsNone(row.decode_prefill_slowdown)
                     self.assertNotIn("prefill_share", evidence)
                     continue
-                # The legs take the longest measured prompt.
                 self.assertEqual(probe.await_args.args[5], 100)
                 self.assertAlmostEqual(row.decode_prefill_slowdown, 0.6)
                 self.assertAlmostEqual(row.decode_prefill_max_share, 1 / 3)
@@ -1732,7 +1684,6 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(evidence["decode_skipped"], [cell])
 
     async def test_profile_bounds_decode_requests_by_the_cell_with_the_most_kv(self):
-        """With cohorts skipped for KV, the request and KV bounds meet at a measured cell."""
         prefill = [(x, 0.001 * x + 0.01) for x in (1, 10, 100)]
         rows = [(512, c) for c in (1, 4, 16, 48, 256)] + [(8192, c) for c in (1, 4, 16, 48, 58)]
         decode = [(float(c), float(c * n), 0.001 * c + 0.000001 * c * n + 0.01) for n, c in rows]
@@ -1743,7 +1694,6 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(instance_probe.probe_decode.await_args.kwargs["block_tokens"], 16)
         self.assertEqual(row.decode_max_requests, 58)
         self.assertEqual(row.decode_max_kv_tokens, 58 * 8192)
-        # The cell with the most KV tokens need not sit at the longest input length.
         cells = [(4096, 115), (8192, 48), (512, 256)]
         decode = [(float(c), float(c * n), 0.01) for n, c in cells]
         self.assertEqual(instance_probe.covered_decode_requests(decode), 115)
@@ -1775,7 +1725,6 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
                             evidence=evidence,
                         )
                     self.assertEqual(evidence["prefix_cache_hit_tokens"], 64)
-                    # Cached prefill fails before the decode sweep runs.
                     instance_probe.probe_decode.assert_not_awaited()
                 else:
                     await profile_instance(
@@ -1893,7 +1842,6 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
                 patch.object(fleet_probe, "profile_instance", side_effect=measured),
                 redirect_stdout(io.StringIO()),
             ):
-                # The sidecar names the limits file from any working directory.
                 relative = Path(os.path.relpath(limits_path))
                 self.assertEqual(await fleet_probe.run(cfg, {"e0"}, limits_path=relative), 0)
             self.assertEqual(len(ProfileStore(cfg.profiles_path)), 1)
@@ -1908,7 +1856,6 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(saved["engines"]["e0"]["max_num_seqs"], 8)
             self.assertEqual(saved["engines"]["e0"]["limits_path"], str(limits_path.resolve()))
             self.assertEqual(max(saved["engines"]["e0"]["sweep"]["prefill_lens"]), 16300)
-            # A run without warm-up writes no warmup_requests field to the sidecar.
             self.assertNotIn("warmup_requests", saved["sweep"])
             self.assertNotIn("warmup_requests", saved["engines"]["e0"]["sweep"])
 
@@ -2220,7 +2167,6 @@ class ProfileProbeTests(unittest.IsolatedAsyncioTestCase):
             }
             (root / "saved.samples.json").write_text(json.dumps(record))
             refit_saved_prefill(root / "saved.samples.json", root / "first.json", {"e0"})
-            # The new prefill coefficients drop the share fit priced with the old ones.
             self.assertIsNone(ProfileStore(root / "first.json").get("e0").decode_prefill_slowdown)
             again = json.loads((root / "first.samples.json").read_text())
             again["engines"]["e0"]["profile"].update(share)
@@ -2321,7 +2267,6 @@ class PoolSizeTests(unittest.TestCase):
         self.assertEqual(fleet_probe._pool_size(sweep, 1, 8, paired=True), 104)
 
     def test_a_colocated_run_holds_one_cohort_at_a_time(self):
-        """Engines that share a GPU take turns, so the pool holds one cohort at the top limit."""
         sweep = Sweep(decode_concurrency=(1, 4, 16, 48))
         engines = [SimpleNamespace(iid=f"e{i}") for i in range(4)]
         lanes = fleet_probe._profile_lanes(engines, colocated=True)
@@ -2344,9 +2289,7 @@ class PoolSizeTests(unittest.TestCase):
         for limits, paired, lanes, expected in (
             ({"e0": 64, "e1": 64}, False, 1, 64 + 8),
             ({"e0": 64, "e1": 64}, False, 8, 64 * 8 + 8),
-            # A paired SGLang lane at the default request cap.
             ({"e0": 256, "e1": 256}, True, 1, 256 * 2 + 8),
-            # An engine limit below the sweep keeps the sweep's largest cohort.
             ({"e0": 32, "e1": 32}, False, 1, 48 + 8),
             ({"e0": 16, "e1": 128}, False, 1, 128 + 8),
         ):
@@ -2357,7 +2300,6 @@ class PoolSizeTests(unittest.TestCase):
                     ),
                     expected,
                 )
-        # Only the engines this run profiles size the pool.
         self.assertEqual(
             fleet_probe._pool_size(
                 sweep, 1, 8, paired=False, limits={"e0": 32, "e1": 128}, targets=engines[:1]

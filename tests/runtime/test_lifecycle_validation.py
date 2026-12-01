@@ -185,11 +185,9 @@ class LifecycleValidationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.manager.start_recovery_validation(["e0"]))
         self.manager.validation_failed(ValidationOutcome(failures={"e0": ["sidecar down"]}))
         self.assertEqual(self.manager.records["e0"].state, "blocked")
-        # Its own automatic retry runs again, and fails the same way here.
         self.assertTrue(self.manager.start_recovery_validation(["e0"]))
         self.manager.validation_failed(ValidationOutcome(failures={"e0": ["sidecar down"]}))
         self.assertEqual(self.manager.records["e0"].state, "blocked")
-        # A whole wave still waits for it.
         self.assertFalse(self.manager.recovery_held("e3"))
         self.router.scheduler.eject("e3", "liveness")
         self.assertTrue(self.manager.start_recovery_validation(["e3"]))
@@ -327,7 +325,6 @@ class LifecycleValidationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("model identity", outcome.checks["e3"])
         self.serve_model("e3", "c" * 64)
         outcome = await self.validate(wave=True, engines=["e0", "e3"])
-        # Each member gets the same failure, naming every value and the engines that attest it.
         self.assertEqual(outcome.failures["e0"], outcome.failures["e3"])
         self.assertEqual(
             outcome.failures["e0"],
@@ -357,7 +354,6 @@ class LifecycleValidationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(outcome.passed, outcome.failures)
         generation = [iid for iid, route in self.requests if route == "/v1/completions"]
         self.assertEqual(generation, ["e0"])
-        # The generation check counts on its engine; each fabric pair counts on both ends.
         self.assertEqual(calls.count(("e0",)), 1)
         pairs = [call for call in calls if len(call) == 2]
         self.assertEqual(len(pairs), self.router.engines.prefill.await_count)
@@ -558,7 +554,6 @@ class LifecycleValidationTests(unittest.IsolatedAsyncioTestCase):
         self.router.engines.prefill.assert_not_awaited()
 
     def bind_roles(self):
-        # An engine-side switcher binds each engine to its router role.
         self.router.scheduler.availability.roles_bound = True
         self.router.role_switch = Mock(spec=RoleSwitcher)
         instances = self.router.monitor.instances
@@ -572,7 +567,6 @@ class LifecycleValidationTests(unittest.IsolatedAsyncioTestCase):
         ) as switch:
             outcome = await self.validate()
         self.assertTrue(outcome.passed, outcome.failures)
-        # The replacement gets its router role back once, and the peer keeps its role.
         switch.assert_awaited_once_with("e0", Role.DECODE)
         url = self.router.monitor.instances["e0"].url
         switcher.switch.assert_awaited_once_with(ANY, url, Role.DECODE, ANY)
@@ -606,7 +600,6 @@ class LifecycleValidationTests(unittest.IsolatedAsyncioTestCase):
         outcome = await self.validate()
         self.assertEqual(set(outcome.failures), {"e0", "e3"})
         self.assertIn("no tokens", " ".join(outcome.failures["e0"]))
-        # Every gate before the fabric passed, so only a new process can clear it.
         self.assertTrue(outcome.fabric_only("e0"))
         self.router.engines.prefill.side_effect = httpx.ReadTimeout("fabric")
         outcome = await self.validate()
@@ -689,7 +682,6 @@ class LifecycleValidationTests(unittest.IsolatedAsyncioTestCase):
             switched = {call.args[0] for call in switch.await_args_list}
             switch.reset_mock()
             await identity.check_process_identities(self.router)
-        # A known process keeps its role, so a repeat sweep leaves it in placement.
         self.assertIn("e0", switched)
         switch.assert_not_awaited()
 

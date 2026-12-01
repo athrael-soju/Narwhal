@@ -1,5 +1,3 @@
-"""Preserve primary handoffs when a non-owning router shuts down."""
-
 import asyncio
 import contextlib
 import json
@@ -69,10 +67,7 @@ class FleetCase(unittest.IsolatedAsyncioTestCase):
 
 class StandbyRoleTests(FleetCase):
     async def test_a_standby_reports_standby_again_once_shadowing_resumes(self):
-        """A takeover attempt without a fresh handoff fences the standby until the primary answers.
-
-        The fence lasts no longer than that.
-        """
+        """A takeover attempt without a fresh handoff fences the standby."""
         owner = FileLease(self.root / "lease.json", "primary", 30)
         self.assertTrue(owner.claim())
         self.addCleanup(owner.release)
@@ -119,8 +114,6 @@ class StandbyRoleTests(FleetCase):
             await until(lambda: router.failover_blocked == "")
             self.assertEqual(lease_role(router), "standby")
             self.assertTrue(router.standby)
-            # A probe that finds the primary controlling the fleet marks it live, and the next
-            # probe that does not, such as after the primary is killed, clears the mark.
             self.assertTrue(router.primary_seen)
             answering = False
             await until(lambda: not router.primary_seen)
@@ -131,8 +124,6 @@ class StandbyRoleTests(FleetCase):
 
 
 class ShadowCase(FleetCase):
-    """A standby on a lease file whose primary answers with `answer`."""
-
     async def asyncSetUp(self):
         await super().asyncSetUp()
         self.owner = FileLease(self.root / "lease.json", "primary", 30)
@@ -147,7 +138,6 @@ class ShadowCase(FleetCase):
         self.router.standby = True
         self.router.lease = FileLease(self.root / "lease.json", "standby", 30)
         self.probes = 0
-        # The primary's handoff answer, or None once it has stopped.
         self.answer = None
 
     def transport(self, request):
@@ -217,10 +207,7 @@ class MalformedAnswerTests(ShadowCase):
 
 
 class IncompatibleReleaseTests(ShadowCase):
-    """A standby behind a primary of another handoff version says so once and keeps shadowing.
-
-    On a lease file it never serves.
-    """
+    """A standby behind a primary of another handoff version says so once and keeps shadowing."""
 
     async def test_a_standby_behind_an_earlier_release_names_it_once_and_never_serves(self):
         # An earlier release writes handoff version 1 and signs none.
@@ -281,10 +268,7 @@ class IncompatibleReleaseTests(ShadowCase):
 
 
 class SignedHandoffTests(FleetCase):
-    """A standby shadows only a handoff the primary signed under the pair's control token.
-
-    The handoff is at or after the newest one it accepted and within the handoff age.
-    """
+    """A standby shadows only a handoff the primary signed under the pair's control token."""
 
     async def asyncSetUp(self):
         await super().asyncSetUp()
@@ -304,19 +288,14 @@ class SignedHandoffTests(FleetCase):
         return {**state.snapshot(self.primary), "at": time.time() - age_s}
 
     async def shadow(self, answers):
-        """Serve each of `answers` to one handoff read in turn, the last one from then on.
-
-        Return whether the standby vouched for the primary after each, and the handoff it saved.
-        """
+        """Serve each of `answers` to one handoff read in turn, the last one from then on."""
         reads, seen = [], []
 
         def transport(request):
             if request.url.path == "/ready":
-                # Each probe follows the standby's verdict on the read before it.
                 if reads:
                     seen.append(self.standby.primary_seen)
                 return httpx.Response(200, json={"ready": True})
-            # The standby reads the handoff without the token: only the primary signs.
             self.assertNotIn("authorization", request.headers)
             reads.append(None)
             return answers[min(len(reads), len(answers)) - 1]
@@ -537,11 +516,9 @@ class YieldControlTests(FleetCase):
             self.assertTrue(router.standby)
             self.assertEqual(router.failover_blocked, "shutting down")
             self.assertEqual(state.load(self.cfg.state_path)["counters"]["served"], 5)
-            # The standby claims the lease while this process still drains.
             standby = FileLease(self.root / "lease.json", "standby", 30)
             self.assertTrue(standby.claim())
             self.addCleanup(standby.release)
-            # Requests that finish during the drain do not overwrite the handoff.
             router.served = 6
         self.assertEqual(state.load(self.cfg.state_path)["counters"]["served"], 5)
 
@@ -590,15 +567,11 @@ class YieldingServerTests(unittest.IsolatedAsyncioTestCase):
         server.lifespan = type("Lifespan", (), {"shutdown": lifespan})()
         with self.assertLogs("uvicorn.error", "INFO") as logs:
             await server.shutdown()
-        # Requests that reach the router before the yield are admitted under the lease, and
-        # each shutdown step runs once.
         self.assertEqual(order, ["begin", "close", "shutdown", "yield", "lifespan"])
         self.assertEqual(logs.output[0], "INFO:uvicorn.error:Shutting down")
 
 
 class ShutdownDrainTests(unittest.IsolatedAsyncioTestCase):
-    """A load balancer that reuses a keep-alive connection after SIGTERM gets a response."""
-
     async def start(self, drain_s: float):
         import uvicorn
 
@@ -647,14 +620,11 @@ class ShutdownDrainTests(unittest.IsolatedAsyncioTestCase):
         server.should_exit = True
         # uvicorn checks `should_exit` every 0.1 s, so shutdown has begun by now.
         await asyncio.sleep(0.2)
-        # Readiness refuses, but the reused connection and a new one are still served.
         self.assertEqual(events, ["begin"])
         self.assertIn(b"200 OK", await self.request(reader, writer))
         new_reader, new_writer = await asyncio.open_connection("127.0.0.1", port)
         self.assertIn(b"200 OK", await self.request(new_reader, new_writer))
         new_writer.close()
-        # Once the drain ends, the router stops listening, closes the idle connection, then
-        # yields control.
         self.assertEqual(await asyncio.wait_for(reader.read(), timeout=2), b"")
         with self.assertRaises(OSError):
             await asyncio.open_connection("127.0.0.1", port)
