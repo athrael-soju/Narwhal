@@ -46,6 +46,7 @@ from .host_process import process_clock
 from .pod_identity import pod_clock, read_pod
 from .residency import ResidencyIndex
 from .residency_feed import ResidencyFeed
+from .trust import connection_hooks
 
 ATTESTATION_PATH = "/v1/attestation"
 PROCESS_PATH = "/v1/process"
@@ -218,6 +219,7 @@ async def fetch_engine_identity(
     reader: EngineIdentityReader | None = None,
     attestation_url: str | None = None,
     process: Callable[[], float] | None = None,
+    event_hooks: Mapping[str, list[Callable[[httpx.Request], Awaitable[None]]]] | None = None,
 ) -> EngineIdentity:
     if reader is None:
         reader = load_backend(DEFAULT_BACKEND).identity
@@ -232,7 +234,9 @@ async def fetch_engine_identity(
             )
         else:
             raise ValueError("the engine publishes no process start; read it through its sidecar")
-    async with httpx.AsyncClient(timeout=timeout_s, transport=transport, headers=headers) as client:
+    async with httpx.AsyncClient(
+        timeout=timeout_s, transport=transport, headers=headers, event_hooks=event_hooks
+    ) as client:
         return await reader.read(client, engine_base, process_start=start)
 
 
@@ -688,31 +692,38 @@ def build_app(
 ) -> FastAPI:
     """Return the sidecar app.
 
-    `headers` is the engine's authorization header. It goes to the engine only on a read that
-    needs it, after the sidecar found the engine's process start to be the bound one, and never
-    to a sidecar. With `evidence`, a pod's sidecar serves the evidence of the pod on EVIDENCE_PATH
-    to a caller that sends `headers` when the engine has a key.
+    `headers` is the engine's authorization header. It goes only to an engine that guards its
+    routes, on a connection whose engine process start the sidecar found to be the bound one.
+    With `evidence`, a pod's sidecar serves the pod's evidence on EVIDENCE_PATH to a caller that
+    sends `headers` when the engine has a key.
     """
     app = FastAPI(title="narwhal-engine-attestation")
     # Each sidecar process serves its own epoch.
     epoch = uuid4().hex
     identity_reader = reader or load_backend(DEFAULT_BACKEND).identity
+    guarded = identity_reader.identity_needs_key and bool(headers)
 
     def changed() -> HTTPException:
         return HTTPException(
             status_code=503, detail="engine process changed; restart the attestation sidecar"
         )
 
+    async def bound_process() -> None:
+        if process is None:
+            raise ValueError("an engine that guards its routes needs a process clock")
+        if await asyncio.to_thread(process) != bound_identity.process_start_time_seconds:
+            raise changed()
+
+    # Each connection that carries the key opens to the bound process.
+    keyed_hooks = connection_hooks(bound_process)
+
     async def current_identity() -> EngineIdentity:
-        keyed, clock = None, process
+        keyed, clock, hooks = None, process, None
         try:
-            if identity_reader.identity_needs_key and headers:
-                if process is None:
-                    raise ValueError("an engine that guards its version needs a process clock")
-                start = await asyncio.to_thread(process)
-                if start != bound_identity.process_start_time_seconds:
-                    raise changed()
-                keyed, clock = headers, lambda: start
+            if guarded:
+                await bound_process()
+                start = bound_identity.process_start_time_seconds
+                keyed, clock, hooks = headers, lambda: start, keyed_hooks
             current = await fetch_engine_identity(
                 engine_base,
                 timeout_s=timeout_s,
@@ -720,6 +731,7 @@ def build_app(
                 headers=keyed,
                 reader=identity_reader,
                 process=clock,
+                event_hooks=hooks,
             )
         except (httpx.HTTPError, OSError, ValueError, subprocess.SubprocessError) as exc:
             raise HTTPException(

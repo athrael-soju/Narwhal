@@ -30,7 +30,7 @@ from .connector import HandoffPhase, HandoffStepError, KvHandoff, PrefillResult
 from .dialect import EngineDialect
 from .handoff import HandoffLegs, prefill_leg
 from .stream import SseEvent, sse_batches, sse_error, sse_events, sse_token_bearing
-from .trust import EngineTrust, endpoint
+from .trust import EngineTrust, Trace, endpoint, on_connect
 from .wire import Dial, Vouch, WireClient, WireResponse, dial_tcp
 
 if TYPE_CHECKING:
@@ -39,9 +39,6 @@ if TYPE_CHECKING:
 T = TypeVar("T")
 # Reads the live process start of the engine at a base URL, with no credential.
 ProcessRead = Callable[[str], Awaitable[float]]
-Trace = Callable[[str, dict[str, Any]], Awaitable[None]]
-# The trace event that follows a new TCP connection, before the request goes on it.
-CONNECTED = "connection.connect_tcp.complete"
 
 
 class EngineError(RuntimeError):
@@ -339,17 +336,7 @@ class EngineClient:
         if not gate[0].allows(url):
             headers["connection"] = "close"
             return {}
-
-        async def trace(event: str, info: dict[str, Any]) -> None:
-            if event != CONNECTED:
-                return
-            try:
-                await self._vouch(url, asyncio.get_running_loop().time())
-            except BaseException:
-                await info["return_value"].aclose()
-                raise
-
-        return {"trace": trace}
+        return {"trace": on_connect(lambda: self._vouch(url, asyncio.get_running_loop().time()))}
 
     def request_hook(self, url: str) -> Callable[[httpx.Request], Awaitable[None]]:
         """Return an `httpx` request hook that applies `guard` to each request to `url`."""

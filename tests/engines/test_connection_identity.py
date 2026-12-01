@@ -7,7 +7,7 @@ import unittest
 import httpx
 
 from narwhal.engines.client import EngineClient, EngineError
-from narwhal.engines.trust import EngineTrust
+from narwhal.engines.trust import EngineTrust, connection_hooks
 from tests.wire import EngineWire, vllm_engine
 
 KEY = "synthetic-engine-key"
@@ -164,3 +164,19 @@ class ConnectionIdentityTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(httpx.ConnectError, "not the attested one"):
                 await lifecycle.post(f"{url}/switch", json={})
         self.assertEqual(self.seen, [])
+
+    async def test_a_client_under_connection_hooks_sends_nothing_on_a_connection_that_fails(self):
+        url = await self.listen()
+        passed = []
+
+        async def check():
+            if not passed:
+                raise httpx.ConnectError("another engine process")
+
+        async with httpx.AsyncClient(event_hooks=connection_hooks(check)) as client:
+            with self.assertRaisesRegex(httpx.ConnectError, "another engine process"):
+                await client.get(f"{url}/metrics", headers={"authorization": f"Bearer {KEY}"})
+            self.assertEqual(self.seen, [])
+            passed.append(True)
+            await client.get(f"{url}/metrics", headers={"authorization": f"Bearer {KEY}"})
+        self.assertEqual([(path, keyed) for path, keyed, _ in self.seen], [("/metrics", True)])

@@ -2,7 +2,44 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Awaitable, Callable, Iterable
+from typing import Any
+
+import httpx
+
+Trace = Callable[[str, dict[str, Any]], Awaitable[None]]
+# The `httpx` trace event that follows a new TCP connection, before a request goes on it.
+CONNECTED = "connection.connect_tcp.complete"
+
+
+def on_connect(check: Callable[[], Awaitable[None]]) -> Trace:
+    """Return an `httpx` trace that runs `check` on each new connection before its request.
+
+    An error of `check` closes the connection and fails the request.
+    """
+
+    async def trace(event: str, info: dict[str, Any]) -> None:
+        if event != CONNECTED:
+            return
+        try:
+            await check()
+        except BaseException:
+            await info["return_value"].aclose()
+            raise
+
+    return trace
+
+
+def connection_hooks(
+    check: Callable[[], Awaitable[None]],
+) -> dict[str, list[Callable[[httpx.Request], Awaitable[None]]]]:
+    """Return `httpx` client event hooks under which each new connection passes `check` first."""
+    trace = on_connect(check)
+
+    async def hook(request: httpx.Request) -> None:
+        request.extensions["trace"] = trace
+
+    return {"request": [hook]}
 
 
 def endpoint(url: str) -> str:
