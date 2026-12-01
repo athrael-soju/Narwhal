@@ -518,6 +518,10 @@ def _watch(args: argparse.Namespace) -> int:
     try:
         _check(args)
         shown = _follow(args, once)
+    except KeyboardInterrupt:
+        if results.json_mode():
+            raise
+        return 130
     except Unreachable as error:
         return _failed("operation_failed", error)
     except httpx.HTTPError as error:

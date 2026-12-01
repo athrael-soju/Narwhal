@@ -112,6 +112,17 @@ class ReaderTests(PairReads):
         self.assertEqual((shown["served"], shown["window_s"]), (500, None))
 
 
+class ReaderInterruptTests(unittest.TestCase):
+    def test_closing_the_reader_cancels_the_read_that_ctrl_c_left_pending(self):
+        client = RouterClient(
+            [ROUTER_A], timeout_s=5, transport=httpx.MockTransport(lambda r: httpx.Response(200))
+        )
+        reader = Reader(client)
+        with reader:
+            pending = reader._loop.create_task(asyncio.sleep(3600))
+        self.assertTrue(pending.cancelled())
+
+
 class RecordedRouterTests(unittest.TestCase):
     def test_the_view_shows_a_real_router_pairs_engines_and_latency_from_the_holder(self):
         folder = tempfile.TemporaryDirectory()
@@ -184,6 +195,12 @@ class WatchCommandTests(FleetCommandTest):
         self.assertEqual(code, 0)
         self.assertTrue(out.startswith(f"narwhal fleet watch  {ROUTER_B}\n1 prefill, 2 decode"))
         self.assertEqual(len(self.reached), 1)
+
+    def test_ctrl_c_before_the_first_frame_exits_130_without_a_traceback(self):
+        with patch("narwhal.fleet.cli._follow", side_effect=KeyboardInterrupt):
+            code, out, err = self.text("watch", "--router", ROUTER_A, "--interval", "0.01")
+        self.assertEqual((code, out), (130, ""))
+        self.assertNotIn("Traceback", err)
 
     def test_no_router_that_controls_the_fleet_is_an_error(self):
         for router in self.pair.routers.values():

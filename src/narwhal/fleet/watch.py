@@ -47,9 +47,20 @@ class Reader:
         traceback: TracebackType | None,
     ) -> None:
         try:
+            self._cancel_pending()
             self._loop.run_until_complete(self.client.__aexit__(kind, error, traceback))
+            self._cancel_pending()
         finally:
             self._loop.close()
+
+    def _cancel_pending(self) -> None:
+        # Ctrl+C stops run_until_complete mid-read and leaves the read's task pending. Closing the
+        # loop with it pending makes asyncio log an InvalidStateError traceback.
+        pending = [task for task in asyncio.all_tasks(self._loop) if not task.done()]
+        for task in pending:
+            task.cancel()
+        if pending:
+            self._loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
 
     @property
     def url(self) -> str:
