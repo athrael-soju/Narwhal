@@ -796,7 +796,7 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
             item["spec"]["element"]["name"]: item["spec"]["width"]
             for item in spec["layout"]["spec"]["rows"][0]["spec"]["layout"]["spec"]["items"]
         }
-        self.assertEqual([widths[name] for _, name in row], [12, 6, 4])
+        self.assertEqual([widths[name] for _, name in row], [13, 5, 4])
         self.assertEqual(sum(widths.values()), 24)
         router = elements[row[2][1]]["spec"]["vizConfig"]["spec"]["options"]
         self.assertEqual(
@@ -830,7 +830,7 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
             [
                 "Within SLO",
                 "Offered",
-                "Completed",
+                "Served",
                 "Cancelled",
                 "Dropped",
                 "Refused",
@@ -853,7 +853,7 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("narwhal_offered_total", total)
         counts = {
             "Offered": "offered",
-            "Completed": "served",
+            "Served": "served",
             "Cancelled": "cancelled",
             "Refused": "refused",
             "Rejected": "rejected",
@@ -878,6 +878,8 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("sum by (slo, le)", share)
             self.assertIn("/ on(slo)", share)
             self.assertIn("max_over_time(narwhal_slo_seconds{", share)
+        # A fixed width fits the Cancelled header at 1600 px. The other columns share the rest.
+        self.assertEqual(request_styles["Cancelled"]["custom.width"], 78)
         for styles, name in (
             (request_styles, "Within SLO"),
             (request_styles, "Dropped"),

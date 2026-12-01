@@ -117,7 +117,7 @@ The Narwhal logo opens the row and links to the project repository. The **Reques
 | Requests column                    | Shows                                                                          |
 | ---------------------------------- | ------------------------------------------------------------------------------ |
 | Within SLO                         | Share of ended requests that met both the TTFT and TPOT SLOs                   |
-| Offered, Completed, Cancelled      | Requests clients sent, requests completed and requests their clients abandoned |
+| Offered, Served, Cancelled         | Requests clients sent, requests completed and requests their clients abandoned |
 | Dropped                            | Share of ended requests with outcome refused, rejected, failed or expired         |
 | Refused, Rejected, Failed, Expired | The count of each dropped outcome                                              |
 

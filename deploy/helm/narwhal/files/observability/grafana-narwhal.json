@@ -2705,7 +2705,7 @@
         "spec": {
           "id": 105,
           "title": "Requests",
-          "description": "Requests that ended in the displayed interval. Within SLO is the share of ended requests that met both the TTFT and TPOT SLOs. Dropped is the share that was refused, rejected, failed or expired. Ended requests are completed, failed, refused, rejected, expired and cancelled requests.",
+          "description": "Requests that ended in the displayed interval. Served counts completed requests. Within SLO is the share of ended requests that met both the TTFT and TPOT SLOs. Dropped is the share that was refused, rejected, failed or expired. Ended requests are completed, failed, refused, rejected, expired and cancelled requests.",
           "data": {
             "kind": "QueryGroup",
             "spec": {
@@ -2912,7 +2912,7 @@
                       "renameByName": {
                         "Value #A": "Within SLO",
                         "Value #B": "Offered",
-                        "Value #C": "Completed",
+                        "Value #C": "Served",
                         "Value #D": "Cancelled",
                         "Value #E": "Dropped",
                         "Value #F": "Refused",
@@ -2958,6 +2958,18 @@
                   }
                 },
                 "overrides": [
+                  {
+                    "matcher": {
+                      "id": "byName",
+                      "options": "Cancelled"
+                    },
+                    "properties": [
+                      {
+                        "id": "custom.width",
+                        "value": 78
+                      }
+                    ]
+                  },
                   {
                     "matcher": {
                       "id": "byName",
@@ -5082,7 +5094,7 @@
                       "spec": {
                         "x": 2,
                         "y": 0,
-                        "width": 12,
+                        "width": 13,
                         "height": 5,
                         "element": {
                           "kind": "ElementReference",
@@ -5093,9 +5105,9 @@
                     {
                       "kind": "GridLayoutItem",
                       "spec": {
-                        "x": 14,
+                        "x": 15,
                         "y": 0,
-                        "width": 6,
+                        "width": 5,
                         "height": 5,
                         "element": {
                           "kind": "ElementReference",
