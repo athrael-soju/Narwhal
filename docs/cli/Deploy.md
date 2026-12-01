@@ -440,7 +440,8 @@ Each remote command runs under the time limit of its stage:
 | `transfer-measure` | Each engine's handoff measurement | 900 s |
 | `fabric-budget` | Copying each representative's budget sources | 300 s |
 | `fabric-edge` | Each tool, route, GID and port check, and each server start, client run and server stop | 300 s |
-| `engine-inspect`, `engine-prepare`, `engine-probe`, `fleet-limits`, `sidecar-start`, `sidecar-verify`, `finalize-fleet`, `load-balancer`, `down` | Each host step of the stage | 300 s |
+| `engine-inspect`, `engine-prepare`, `engine-probe`, `fleet-limits`, `sidecar-start`, `sidecar-verify`, `finalize-fleet`, `load-balancer` | Each host step of the stage | 300 s |
+| `down` | Each host step, except the stops below | 300 s |
 | `engine-check`, `engine-start` | The image and checkpoint check, or the start and its wait for `/health` | 1,800 s |
 | `cache-capture`, `router-start`, `monitoring` | The cache layout capture, the router start and its checks, or the monitoring start | 600 s |
 | `fleet-inventory` | Reading the copied fleet and role environment | 60 s |
@@ -448,6 +449,8 @@ Each remote command runs under the time limit of its stage:
 | `preflight` | `narwhal-check` | 3,600 s |
 | `profile`, `calibrate` | `narwhal-profile`, or the first-token calibration | 7,200 s |
 | `trial` | Each load client run, router journal read and the KV ring | 3,600 s |
+
+`down` stops each router, the witness and each sidecar under the limit of the stage that starts it. It stops a container that a start left without a record the same way, HAProxy included. A router's stop waits for its stop timeout, `spec.serving.gracefulTimeoutS` plus 10 seconds, in `down` and when `router-start` replaces the router. `plan` and `run` refuse a fleet whose router stop timeout leaves less than 15 seconds of the `router-start` limit, and name the limit that fits.
 
 `spec.timeouts.stages.<stage>` sets the limit of one stage, by its name, as in `fabric-edge`, and `spec.timeouts.defaultSeconds` sets the limit of every stage, in seconds. For example, a checkpoint that takes longer than an hour to hash on an engine host needs:
 
