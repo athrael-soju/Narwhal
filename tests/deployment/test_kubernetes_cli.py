@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import uuid
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -41,7 +42,7 @@ from narwhal.deployment.deploy import InputError
 from narwhal.deployment.fleet_resource import CLI_MANAGER, VolumePolicy
 from narwhal.deployment.kubernetes_target import FLEET, ApiCluster
 from narwhal.dev import cli
-from narwhal.runtime.kubernetes_api import ApiClient, Connection, Kind, Listing
+from narwhal.runtime.kubernetes_api import ApiClient, Connection, Kind, KubernetesError, Listing
 from tests.deployment import chart_fixtures, env_fleets, fleet_files, fleet_fixtures
 from tests.deployment.kubernetes_cluster import (
     JOB,
@@ -655,6 +656,33 @@ class PlanResultTests(WorkstationTest):
             {"manager": "kubectl-edit", "field": ".spec.slo.ttftS"}, error["context"]["fields"]
         )
 
+    def test_an_apply_that_meets_several_of_another_managers_fields_names_each(self):
+        self.assertEqual(self.deploy("run")[0], 0)
+        self.env["NARWHAL_TTFT_S"] = "3"
+        handled = self.rig._handle
+
+        def race(request: httpx2.Request) -> httpx2.Response:
+            if request.headers.get("content-type", "").startswith("application/apply-patch"):
+                self.store.patch(
+                    self.fleet_kind,
+                    NAMESPACE,
+                    fleet_resource.NAME,
+                    {"spec": {"slo": {"ttftS": "5", "tpotS": "0.9"}}},
+                    patch_type="merge",
+                    field_manager="kubectl-edit",
+                )
+            return handled(request)
+
+        with patch.object(self.rig, "_handle", race), patch.dict(os.environ, self.env):
+            code, result, _ = self.deploy("plan")
+        self.assertEqual((code, result["status"]), (4, "error"), result)
+        [error] = result["errors"]
+        self.assertEqual(error["code"], "apply_conflict")
+        self.assertEqual(
+            sorted(item["field"] for item in error["context"]["fields"]),
+            [".spec.slo.tpotS", ".spec.slo.ttftS"],
+        )
+
     def test_each_plan_into_a_run_directory_logs_apart_from_the_last(self):
         self.assertEqual(self.deploy("run")[0], 0)
         seen: list[Path] = []
@@ -799,6 +827,27 @@ class ExportTests(WorkstationTest):
         # The rest of the run directory travelled no second time.
         carried = set().union(*(self.exported(i) for i in range(before, len(self.exports))))
         self.assertLessEqual(carried, {"run.json", *parts, f"{attempt}/access.json"})
+
+    def test_a_file_that_fits_no_log_beside_the_run_record_is_named_too_large(self):
+        def cost(name: str, data: bytes) -> int:
+            packed = gzip.compress(data, compresslevel=6, mtime=0)
+            return 2 * len(name) + 4 * ((len(packed) + 2) // 3) + 160
+
+        attempt = "stages/access/attempt-1"
+        name = f"{attempt}/edge.bin"
+        data = os.urandom(48 * 1024)
+        (self.directory() / name).write_bytes(data)
+        record = cost("run.json", (self.directory() / "run.json").read_bytes())
+        # The file fits a log on its own, but not after the run record that each log starts with.
+        budget = kubernetes_export.EXPORT_RESERVE + cost(name, data) + record // 2
+        self.forget(attempt)
+        with patch.object(kubernetes_export, "EXPORT_LOG_BYTES", budget):
+            done = self.session().export()
+        self.assertEqual(done.large, [name])
+        self.assertTrue(done.data()["complete"])
+        self.assertLessEqual(done.rounds, 2)
+        self.assertFalse((self.run_dir / name).exists())
+        self.assertTrue((self.run_dir / attempt / "access.json").exists())
 
     def test_an_export_job_mounts_at_most_its_attempts_and_the_next_carries_on(self):
         controller = {n: d for n, d in self.controller_files().items() if n.startswith("stages/")}
@@ -952,6 +1001,25 @@ class ExportTests(WorkstationTest):
         self.assertIn(job["metadata"]["uid"], refusal["error"])
         self.assertEqual(self.mirrored(), before)
         self.assertFalse((self.run_dir / name).exists())
+
+    def test_an_export_job_the_api_server_refuses_is_answered_with_why(self):
+        self.late_attempt()
+        controller = self.controllers[0]
+        create = controller.writer.create
+
+        def refused(kind: Any, obj: Any) -> Any:
+            labels = obj["metadata"].get("labels") or {}
+            if kind.kind == "Job" and labels.get(fleet_resource.GATE_LABEL) == "export":
+                raise KubernetesError(403, "Forbidden", "exceeded quota: jobs")
+            return create(kind, obj)
+
+        controller.writer.create = refused  # type: ignore[method-assign]
+        started = self.store.clock()
+        with self.assertRaisesRegex(kubernetes_cli.ExportError, "exceeded quota: jobs"):
+            self.session().export()
+        self.assertLess(self.store.clock() - started, kubernetes_export.EXPORT_SECONDS)
+        [answer] = self.live()["status"]["exports"][-1:]
+        self.assertIn("was not created", answer["error"])
 
     def test_a_second_pod_that_claims_the_export_job_writes_nothing(self):
         name = self.late_attempt()
@@ -1228,6 +1296,30 @@ class ExportTests(WorkstationTest):
         busy = [a for a in self.live()["status"]["exports"] if a.get("error")]
         self.assertTrue(busy)
         self.assertTrue(all(a["error"] == kubernetes_export.RUNNING for a in busy))
+
+    def test_the_workstation_asks_again_once_another_request_replaces_its_own(self):
+        # Another workstation sets the annotation before the controller takes this one's request.
+        name = self.late_attempt()
+        controller = self.controllers[0]
+        pump = controller.pump
+        replaced: list[str] = []
+
+        def replacing_pump() -> None:
+            if not replaced:
+                replaced.append(uuid.uuid4().hex)
+                self.request_export(replaced[0])
+            pump()
+
+        controller.pump = replacing_pump  # type: ignore[method-assign]
+        started = self.store.clock()
+        self.session().export()
+        self.assertTrue((self.run_dir / name).exists())
+        self.assertLess(
+            self.store.clock() - started,
+            kubernetes_cli.REPLACED_SECONDS + kubernetes_export.EXPORT_SECONDS,
+        )
+        nonces = [a["nonce"] for a in self.live()["status"]["exports"]]
+        self.assertIn(replaced[0], nonces)
 
     def test_no_export_job_mounts_a_run_directory_the_controller_has_not_made(self):
         self.store.remove(self.fleet_kind, NAMESPACE, fleet_resource.NAME)
@@ -1585,10 +1677,12 @@ class KubectlWorkstationTests(unittest.TestCase):
         ws = self.workstation()
         self.answer(
             "",
-            'error: Apply failed with 2 conflicts: conflict with "helm" using '
-            f'{fleet_resource.API_VERSION}: .spec.slo.ttftS\nconflict with "argocd-controller" '
-            f"using {fleet_resource.API_VERSION}: .spec.routers.size\nPlease review the fields "
-            "above--they currently have other managers.\n",
+            'error: Apply failed with 3 conflicts: conflicts with "argocd-controller" using '
+            f'{fleet_resource.API_VERSION}:\n- .spec.routers.size\nconflicts with "helm" using '
+            f"{fleet_resource.API_VERSION}:\n- .spec.slo.ttftS\n- .spec.slo.tpotS\nPlease review "
+            "the fields above--they currently have other managers. Here are the ways you can "
+            "resolve this warning:\n* If you intend to manage all of these fields, please re-run "
+            "the apply\n  command with the `--force-conflicts` flag.\n",
             1,
         )
         session = kubernetes_cli.Session(self.root / "run", {}, announce=lambda line: None)
@@ -1597,7 +1691,11 @@ class KubectlWorkstationTests(unittest.TestCase):
             session.apply({"kind": "NarwhalFleet"})
         self.assertEqual(
             caught.exception.fields,
-            [("helm", ".spec.slo.ttftS"), ("argocd-controller", ".spec.routers.size")],
+            [
+                ("argocd-controller", ".spec.routers.size"),
+                ("helm", ".spec.slo.ttftS"),
+                ("helm", ".spec.slo.tpotS"),
+            ],
         )
         self.answer("", 'The NarwhalFleet "fleet" is invalid: spec.until: Unsupported value', 1)
         with self.assertRaises(kubernetes_target.ClusterError) as refused:

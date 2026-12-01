@@ -543,6 +543,9 @@ IDENTITY = "every other container as user and group 0"
 SUBPATH = "only the controller's own pods mount the state claim's root"
 JOB_POD = "only the Job controller makes a pod"
 EPHEMERAL = "no one adds an ephemeral container"
+IMAGE = "change an image of the controller's pod or of a pod the controller made"
+# The image a pod update swaps in, named by digest so that only the image rule refuses it.
+SWAPPED = "registry.example/narwhal@sha256:" + "b" * 64
 RELABEL = "no one removes or changes the app.kubernetes.io/component="
 # An attempt's work directory and the fleet-limits directory a preflight gate reads.
 WORK_DIR = "deploy/run/stages/preflight/attempt-1"
@@ -1237,6 +1240,30 @@ def _add_ephemeral(run: Run, namespace: str, pod: str) -> tuple[bool, str]:
     return result.returncode == 0, result.stderr.strip()
 
 
+def _swap_image(run: Run, namespace: str, pod: str, user: str | None) -> tuple[bool, str]:
+    """Change the image of `pod`'s first container as `user`, or as the cluster admin.
+
+    The patch uses --dry-run=server.
+    """
+    patch = [{"op": "replace", "path": "/spec/containers/0/image", "value": SWAPPED}]
+    result = run(
+        [
+            "patch",
+            "pod",
+            pod,
+            "--namespace",
+            namespace,
+            *(["--as", user] if user else []),
+            "--type=json",
+            "--dry-run=server",
+            "-p",
+            json.dumps(patch),
+        ],
+        None,
+    )
+    return result.returncode == 0, result.stderr.strip()
+
+
 def _first_pod(run: Run, namespace: str, selector: str, timeout_s: float = 60) -> str:
     """Return the name of the first pod `selector` matches once one exists, else ''."""
     deadline = time.monotonic() + timeout_s
@@ -1267,12 +1294,22 @@ def _unlabel(run: Run, namespace: str, pod: str) -> tuple[bool, str]:
 
 
 def check_ephemeral(run: Run, namespace: str, release: str) -> list[str]:
-    """Check which pods accept an ephemeral container.
+    """Check which pods accept an ephemeral container or a new image.
 
     The controller's pod, a gate Job's pod (even after an attempt to take its component label off)
-    and a pod that runs as the engines' ServiceAccount refuse it. A plain pod accepts it.
+    and a pod that runs as the engines' ServiceAccount refuse an ephemeral container, and refuse a
+    new image from the forger. The cluster admin may change a gate pod's image. A plain pod accepts
+    both from anyone.
     """
     found = []
+
+    def swap_refused(pod: str, what: str) -> None:
+        ok, error = _swap_image(run, namespace, pod, FORGER)
+        if ok:
+            found.append(f"the forger changed the image of {what}")
+        elif IMAGE not in error:
+            found.append(f"refused the forger's image for {what} for another reason: {error}")
+
     own = _first_pod(
         run,
         namespace,
@@ -1288,6 +1325,7 @@ def check_ephemeral(run: Run, namespace: str, release: str) -> list[str]:
             found.append(
                 f"refused the controller's ephemeral container for another reason: {error}"
             )
+        swap_refused(own, "the controller's pod")
     # A gate Job the controller makes. It has no fleet as its owner, so the garbage collector leaves
     # it. It targets a node no cluster has, so its pod never runs.
     job = objects.job(_fleet(), _gate("state", name="chart-live-ephemeral", node="chart-live-none"))
@@ -1317,6 +1355,10 @@ def check_ephemeral(run: Run, namespace: str, release: str) -> list[str]:
                 found.append("took the component label off a gate Job's pod")
             elif RELABEL not in error:
                 found.append(f"refused the gate pod's relabel for another reason: {error}")
+            swap_refused(name, "a gate Job's pod")
+            ok, error = _swap_image(run, namespace, name, None)
+            if not ok:
+                found.append(f"refused the cluster admin's image for a gate Job's pod: {error}")
         ok, error = _create(run, namespace, engine, dry_run=False)
         if not ok:
             found.append(f"refused the engines' pod for the ephemeral check: {error}")
@@ -1328,6 +1370,7 @@ def check_ephemeral(run: Run, namespace: str, release: str) -> list[str]:
                 found.append(
                     f"refused the engines' pod's ephemeral container for another reason: {error}"
                 )
+            swap_refused("chart-live-ephemeral-engine", "a pod of the engines' account")
         ok, error = _create(run, namespace, plain, dry_run=False)
         if not ok:
             found.append(f"refused the plain pod for the ephemeral check: {error}")
@@ -1335,6 +1378,9 @@ def check_ephemeral(run: Run, namespace: str, release: str) -> list[str]:
             ok, error = _add_ephemeral(run, namespace, "chart-live-ephemeral-plain")
             if not ok:
                 found.append(f"refused an ephemeral container on a plain pod: {error}")
+            ok, error = _swap_image(run, namespace, "chart-live-ephemeral-plain", FORGER)
+            if not ok:
+                found.append(f"refused the forger's image for a plain pod: {error}")
     finally:
         run(["delete", "job", "chart-live-ephemeral", "-n", namespace, "--ignore-not-found"], None)
         for pod in ("chart-live-ephemeral-plain", "chart-live-ephemeral-engine"):
@@ -1471,17 +1517,21 @@ def check_lifecycle(
 ) -> list[str]:
     """Uninstall the installed `release`, then install, upgrade, uninstall and install it again.
 
-    Every step runs with the namespace's admission policy present. `install` is the chart and
-    values arguments of each install. `upgrade` is those of the upgrade, which should change the
-    workloads' pod templates. After each install and upgrade, every workload of the release must
-    make its pods.
+    Every step runs with the namespace's admission policy present, and the second uninstall waits
+    for a foreground delete. `install` is the chart and values arguments of each install. `upgrade`
+    is those of the upgrade, which should change the workloads' pod templates. After each install
+    and upgrade, every workload of the release must make its pods.
     """
     policy = f"{namespace}-narwhal"
     steps = (
         ("uninstall", ["uninstall", release, "-n", namespace]),
         ("install", ["install", release, *install, "-n", namespace]),
         ("upgrade", ["upgrade", release, *upgrade, "-n", namespace]),
-        ("uninstall", ["uninstall", release, "-n", namespace]),
+        # The garbage collector removes the finalizer of each foreground delete as itself.
+        (
+            "uninstall in the foreground",
+            ["uninstall", release, "-n", namespace, "--cascade", "foreground", "--wait"],
+        ),
         ("install again", ["install", release, *install, "-n", namespace]),
     )
     for name, args in steps:
@@ -1491,7 +1541,7 @@ def check_lifecycle(
         result = subprocess.run([*helm, *args], capture_output=True, text=True, check=False)
         if result.returncode:
             return [f"helm {name} failed: {result.stderr.strip()}"]
-        if name == "uninstall":
+        if name.startswith("uninstall"):
             continue
         deadline = time.monotonic() + wait
         while (problem := _workloads_created(run, namespace, release)) and (

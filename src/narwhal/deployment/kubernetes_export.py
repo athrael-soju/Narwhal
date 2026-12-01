@@ -115,6 +115,8 @@ if record is not None:
     else:
         used = cost({run_record.RECORD!r}, packed)
         send({run_record.RECORD!r}, record, packed)
+# Every log carries the run record first, so a file that does not fit beside it fits in no log.
+room = budget - used
 paths = sorted(owner)
 unsent = set()
 for index, rel in enumerate(paths):
@@ -127,7 +129,7 @@ for index, rel in enumerate(paths):
     if data is None:
         continue
     packed = pack(data)
-    if cost(rel, packed) > budget:
+    if cost(rel, packed) > room:
         large.append(rel)
         continue
     if used + cost(rel, packed) > budget:

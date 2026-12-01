@@ -1063,7 +1063,8 @@ class Controller:
         self._fleet_running: str | None = None
         # The answers `status.fleetRequests` holds, by fleet uid.
         self._fleet_answers: dict[str, list[dict[str, Any]]] = {}
-        # One status write at a time: a pass's, an export's or a fleet request's.
+        # One status write at a time: a pass's, an export's or a fleet request's. The informer's
+        # handler takes it under the informer's lock, so no holder of it takes the informer's lock.
         self._status_lock = threading.RLock()
         # Whether the Grafana admin Secret the settings name exists, and the last reason it
         # could not be made.
@@ -1386,7 +1387,20 @@ class Controller:
             return False
         status = fleet.get("status") if isinstance(fleet.get("status"), dict) else {}
         answered = self._fleet_answers.get(uid, (status or {}).get("fleetRequests") or [])
-        if any(entry.get("nonce") == request.nonce for entry in answered):
+        found = [entry for entry in answered if entry.get("nonce") == request.nonce]
+        if found and kubernetes_fleet.in_flight(found[0]):
+            # No request runs now, so the controller before this one took it and never answered.
+            message = "the controller restarted while the request ran"
+            if request.verb != "status":
+                message += (
+                    f"; whether the router ran the {request.verb} is unknown, so check with "
+                    "narwhal fleet status before you repeat it"
+                )
+            self._fleet_answer(
+                fleet, kubernetes_fleet.refused(request.nonce, request.verb, _message(message))
+            )
+            return True
+        if found:
             return False
         directory = run_directory(self.state, self.namespace, uid)
         with self._lock:
@@ -1616,6 +1630,12 @@ class Controller:
             )
             log.warning("export request %s refused: %s", request.nonce, message)
             self._answer(fleet, {"nonce": request.nonce, "error": message[:1024]})
+            return True
+        except KubernetesError as exc:
+            # A Job whose create landed unanswered names no answer, so the next request deletes it.
+            message = f"export Job {name} was not created: {exc}"
+            log.warning("export request %s refused: %s", request.nonce, message)
+            self._answer(fleet, {"nonce": request.nonce, "error": _message(message)[:1024]})
             return True
         log.info("export Job %s for request %s: %d attempts", name, request.nonce, len(attempts))
         self._answer(
@@ -2161,19 +2181,22 @@ class Controller:
         A failed write is made again on the next change or reconcile, since its outcome may be
         unknown.
         """
+        # The informer's handler takes the status lock under the informer's lock, so the cached
+        # fleet is read before the status lock is taken.
+        cached = self.informer.get(kubernetes_api.key(fleet))
         with self._status_lock:
-            self._publish_now(fleet, outcome, directory=directory, started=started)
+            self._publish_now(fleet, cached, outcome, directory=directory, started=started)
 
     def _publish_now(
         self,
         fleet: Mapping[str, Any],
+        cached: Mapping[str, Any] | None,
         outcome: _Outcome,
         *,
         directory: Path | None,
         started: int | None,
     ) -> None:
         uid, generation = _uid(fleet), _generation(fleet)
-        cached = self.informer.get(kubernetes_api.key(fleet))
         if cached is None or _uid(cached) != uid:
             # Deleted, or made again under the name: this fleet has no status to write.
             return

@@ -1370,11 +1370,12 @@ def policy_refusals(
             for c in containers
             for m in c.get("volumeMounts", [])
         ),
-        # A workload's create sets no pod's annotation, adds no ephemeral container and makes
-        # no pod; `chart_live` sends these rules their cases.
+        # A workload's create sets no pod's annotation, adds no ephemeral container, changes no
+        # pod's image and makes no pod; `chart_live` sends these rules their cases.
         "checked launch": True,
         "attestation port": True,
         "ephemeral containers": True,
+        "pod images": True,
         "Job pods": True,
         "engine identities": not engine
         or (
@@ -2046,7 +2047,7 @@ class RouterTests(unittest.TestCase):
     def test_the_router_pair_passes_the_charts_admission_policy(self):
         validations = POLICY.read_text().split("  validations:\n", 1)[1].split("\n---", 1)[0]
         # The mirror holds every validation of the policy.
-        self.assertEqual(validations.count("\n    - expression:") + 1, 30)
+        self.assertEqual(validations.count("\n    - expression:") + 1, 31)
         statefulset = router_set()
         self.assertEqual(policy_refusals(statefulset), [])
         # The router labels are reserved: only the controller may apply them.

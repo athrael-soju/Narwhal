@@ -655,6 +655,7 @@ The namespace's admission policy bounds the rest:
 - Only the router StatefulSet the controller applies and its pods run as the routers' ServiceAccount, whose token renews the router Lease.
 - Only the controller's workloads and its Deployment mount the state claim, and of those only the controller's own pods mount its root.
 - No one adds an ephemeral container to the controller's pod or to a pod the controller made. Removing the pod's component label does not change this.
+- Only the controller and someone who may update the policy change an image of those pods.
 - Only the Job controller makes a pod that names a Job as its controller or carries its `job-name` labels.
 
 The [chart's README](https://github.com/athrael-soju/Narwhal/blob/main/deploy/helm/narwhal/README.md#who-may-write-the-fleet) lists every rule.

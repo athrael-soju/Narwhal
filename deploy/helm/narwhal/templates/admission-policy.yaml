@@ -32,7 +32,9 @@ and IPC_LOCK.
   salts and the key check's HMACs. No engine, router or HAProxy pod mounts it, so none of those can
   hang its node's shutdown on a lost NFS server. Of the pods that mount it, only the controller's
   own pods mount its root. Every other container mounts it by subPath: a directory under deploy/ or,
-  read-only, a run record or a stage's attempts under runs/.
+  read-only, a run record or a stage's attempts under runs/. An update that leaves a workload's pod
+  template as it was passes these rules, so the garbage collector can finish a foreground or orphan
+  delete of the controller's Deployment.
 - Only the controller sets an engine pod's checked-launch annotation, the check of the pod's records
   that its attestation sidecar waits for. No pod is created with one.
 - No one adds an ephemeral container to the controller's pod, or to a pod the controller made, when
@@ -49,7 +51,9 @@ and IPC_LOCK.
   Windows host process or a RuntimeClass outside runtimeClassNames. Every pod but an engine pod that
   requests an amd.com GPU resource runs the RuntimeDefault or a Localhost seccomp profile. That
   engine pod may run unconfined, as the ROCm launch does.
-- Every image is named by registry digest.
+- Every image is named by registry digest. An update may change a pod's images, so only the
+  controller and a requester who may update this policy change an image of a pod that the ephemeral
+  container rule closes. The controller replaces a pod by deleting it.
 - An engine pod's containers run as the users the controller gives them, whatever the engine image
   sets. The attestation sidecar runs as sidecarUser in controller.runAsGroup, and every other
   container runs as root, user and group 0. The pod sets no supplementary group and no fsGroup. An
@@ -222,6 +226,10 @@ spec:
       expression: |-
         request.operation == 'UPDATE'
           && (object.kind == 'Pod' || object.spec.template == oldObject.spec.template)
+    # An update of a workload that leaves its pod template as it was, as the garbage collector
+    # makes when it removes a finalizer or an owner reference.
+    - name: workloadKept
+      expression: variables.templateKept && object.kind != 'Pod'
     # The workload kinds each controller-owned component comes from.
     - name: kinds
       expression: |-
@@ -293,6 +301,29 @@ spec:
           ? variables.spec.volumes.filter(v, has(v.persistentVolumeClaim)
               && v.persistentVolumeClaim.claimName == '{{ include "narwhal.stateClaim" . }}')
               .map(v, v.name)
+          : []
+    # The controller's pod and the pods the controller made, by what no update changes: the
+    # component label the pod had, its ServiceAccount, the host network and the state claim.
+    - name: guarded
+      expression: |-
+        variables.oldComponent in variables.kinds
+          || variables.serviceAccount in ['{{ $controllerName }}', '{{ $routerName }}', '{{ $engineAccount }}']
+          || (has(variables.spec.hostNetwork) && variables.spec.hostNetwork)
+          || size(variables.stateVolumes) > 0
+    # The images of a pod's containers and init containers, in order, which an update may change.
+    - name: images
+      expression: |-
+        variables.podUpdate
+          ? object.spec.containers.map(c, has(c.image) ? c.image : '')
+            + (has(object.spec.initContainers)
+                ? object.spec.initContainers.map(c, has(c.image) ? c.image : '') : [])
+          : []
+    - name: oldImages
+      expression: |-
+        variables.podUpdate
+          ? oldObject.spec.containers.map(c, has(c.image) ? c.image : '')
+            + (has(oldObject.spec.initContainers)
+                ? oldObject.spec.initContainers.map(c, has(c.image) ? c.image : '') : [])
           : []
     - name: ephemeralChanged
       expression: |-
@@ -484,17 +515,19 @@ spec:
       message: only the controller's router StatefulSet and its pods run as the routers' ServiceAccount
       reason: Forbidden
     - expression: |-
-        !variables.volumes.exists(v, has(v.persistentVolumeClaim)
-            && v.persistentVolumeClaim.claimName == '{{ include "narwhal.stateClaim" . }}')
+        variables.workloadKept
+          || !variables.volumes.exists(v, has(v.persistentVolumeClaim)
+              && v.persistentVolumeClaim.claimName == '{{ include "narwhal.stateClaim" . }}')
           || (variables.component == 'gate' && variables.controlled) || variables.controllerPath
       message: only the fleet controller's gate Jobs and its own Deployment mount the state claim
       reason: Forbidden
     - expression: |-
-        variables.controllerPath || variables.containers.all(c, !has(c.volumeMounts)
-          || c.volumeMounts.all(m, !(m.name in variables.stateVolumes)
-            || (has(m.subPath) && (m.subPath.startsWith('deploy/')
-                || (has(m.readOnly) && m.readOnly
-                    && m.subPath.matches('^runs/[^/]+/[^/]+/(run[.]json|stages/.+)$'))))))
+        variables.workloadKept || variables.controllerPath
+          || variables.containers.all(c, !has(c.volumeMounts)
+            || c.volumeMounts.all(m, !(m.name in variables.stateVolumes)
+              || (has(m.subPath) && (m.subPath.startsWith('deploy/')
+                  || (has(m.readOnly) && m.readOnly
+                      && m.subPath.matches('^runs/[^/]+/[^/]+/(run[.]json|stages/.+)$'))))))
       message: only the controller's own pods mount the state claim's root; every other container mounts a directory under deploy/, or a run record or attempts under runs/ read-only
       reason: Forbidden
     - expression: |-
@@ -507,13 +540,13 @@ spec:
           || variables.attestationPort == variables.oldAttestationPort
       message: only the fleet controller sets an engine pod's {{ include "narwhal.fleet.attestationPortAnnotation" . }} annotation
       reason: Forbidden
-    - expression: |-
-        !variables.ephemeralChanged
-          || !(variables.oldComponent in variables.kinds
-               || variables.serviceAccount in ['{{ $controllerName }}', '{{ $routerName }}', '{{ $engineAccount }}']
-               || (has(variables.spec.hostNetwork) && variables.spec.hostNetwork)
-               || size(variables.stateVolumes) > 0)
+    - expression: "!variables.ephemeralChanged || !variables.guarded"
       message: no one adds an ephemeral container to the controller's pod or to a pod the controller made
+      reason: Forbidden
+    - expression: |-
+        !variables.podUpdate || !variables.guarded || variables.images == variables.oldImages
+          || variables.requester == '{{ $controller }}' || variables.installer
+      message: only the fleet controller and the chart's installer change an image of the controller's pod or of a pod the controller made
       reason: Forbidden
     - expression: |-
         object.kind != 'Pod'

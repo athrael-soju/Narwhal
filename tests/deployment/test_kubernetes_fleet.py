@@ -13,6 +13,8 @@ import json
 import os
 import shlex
 import stat
+import threading
+import time
 import uuid
 from typing import Any
 from unittest.mock import patch
@@ -33,7 +35,7 @@ from narwhal.deployment.host_http import fleet as host_fleet
 from narwhal.dev import cli
 from narwhal.fleet import record
 from narwhal.fleet import routers as fleet_routers
-from narwhal.runtime.kubernetes_api import ApiClient, Connection
+from narwhal.runtime.kubernetes_api import ApiClient, Connection, WatchEvent
 from tests.deployment.kubernetes_cluster import (
     CONTROL_SECRET,
     NAMESPACE,
@@ -278,6 +280,24 @@ class WorkstationTests(FleetRequestTest):
         self.assertIn("no router controls the fleet", self.answers()[-1]["error"])
         self.assertIn("no router controls the fleet", result["errors"][0]["message"])
 
+    def test_the_workstation_asks_again_once_another_request_replaces_its_own(self):
+        # Another workstation sets the annotation before the controller takes this one's request.
+        pump = self.acting.pump
+        replaced: list[str] = []
+
+        def replacing_pump() -> None:
+            if not replaced:
+                replaced.append(self.request("status"))
+            pump()
+
+        started = self.store.clock()
+        with patch.object(self.acting, "pump", replacing_pump):
+            code, result, _ = self.fleet_command("status")
+        self.assertEqual(code, 0, result)
+        self.assertLess(self.store.clock() - started, 2 * kubernetes_cli.REPLACED_SECONDS)
+        nonces = [a["nonce"] for a in self.answers()]
+        self.assertEqual(nonces, [replaced[0], result["data"]["nonce"]])
+
     def test_no_answer_within_the_timeout_is_a_follow_timeout(self):
         with patch.object(self.acting, "fleet_once", lambda: 0):
             code, result, _ = self.fleet_command("status", "--timeout", "30")
@@ -308,6 +328,55 @@ class ControllerTests(FleetRequestTest):
             answer, {"nonce": nonce, "verb": "status", "error": kubernetes_fleet.RUNNING}
         )
         self.assertEqual(self.commands, [])
+
+    def test_a_status_write_and_a_running_answer_take_the_locks_in_one_order(self):
+        # The informer's handler answers a request that arrives while another runs, under the
+        # informer's lock. A pass's status write holds the status lock meanwhile. Both finish.
+        controller = self.acting
+        controller._fleet_running = uuid.uuid4().hex
+        nonce = self.request("status")
+        fleet = self.fleet()
+        status_lock = controller._status_lock
+        worker = threading.current_thread()
+        waiting = threading.Event()
+
+        class Watched:
+            """The status lock, which lets the handler queue on it while the worker holds it."""
+
+            def __enter__(self) -> None:
+                if threading.current_thread() is not worker:
+                    waiting.set()
+                    status_lock.acquire()
+                    return
+                status_lock.acquire()
+                handler = threading.Thread(
+                    target=controller.informer._apply,
+                    args=(WatchEvent("MODIFIED", fleet),),
+                    daemon=True,
+                )
+                handler.start()
+                waiting.wait(5)
+                time.sleep(0.1)
+
+            def __exit__(self, *exc: object) -> None:
+                status_lock.release()
+
+        def publish() -> None:
+            nonlocal worker
+            worker = threading.current_thread()
+            controller._publish(fleet, kubernetes_controller._Outcome())
+
+        controller._status_lock = Watched()  # type: ignore[assignment]
+        thread = threading.Thread(target=publish, daemon=True)
+        thread.start()
+        thread.join(5)
+        self.assertFalse(thread.is_alive(), "the status write waits on the informer")
+        deadline = time.monotonic() + 5
+        while nonce not in [a["nonce"] for a in self.answers()] and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertIn(
+            {"nonce": nonce, "verb": "status", "error": kubernetes_fleet.RUNNING}, self.answers()
+        )
 
     def test_the_workstation_asks_again_after_a_running_answer(self):
         calls = []
@@ -382,6 +451,31 @@ class ControllerTests(FleetRequestTest):
                 self.assertIn("router-check Job was interrupted", answer["error"])
                 self.assertIn(str(error), answer["error"])
                 self.assertEqual("whether the router ran" in answer["error"], verb == "drain")
+
+    def test_a_request_a_restarted_controller_finds_in_flight_is_answered_with_why(self):
+        # The controller before this one took the request, named it in the status and ended.
+        for verb, engines in (("drain", ["n1"]), ("status", [])):
+            with self.subTest(verb=verb):
+                self.store.clock.advance(kubernetes_fleet.REQUEST_INTERVAL_SECONDS)
+                nonce = uuid.uuid4().hex
+                self.acting._fleet_answer(self.fleet(), {"nonce": nonce, "verb": verb})
+                restarted = kubernetes_controller.Controller(
+                    self.acting.client,
+                    writer=self.acting.writer,
+                    settings=self.acting.settings,
+                    lease=self.acting.lease,
+                    state=self.acting.state,
+                    clock=self.store.clock,
+                    monotonic=self.store.clock,
+                )
+                self.request(verb, engines, nonce=nonce)
+                self.work(restarted)
+                restarted.fleet_once()
+                [answer] = [a for a in self.answers() if a["nonce"] == nonce]
+                self.assertEqual(answer["verb"], verb)
+                self.assertIn("the controller restarted while the request ran", answer["error"])
+                self.assertEqual("whether the router ran" in answer["error"], verb == "drain")
+                self.assertEqual(self.commands, [])
 
     def test_a_request_on_a_fleet_with_a_lost_node_is_answered(self):
         # A node loss stalls the controller's passes. A fleet request must not wait on the lost node
