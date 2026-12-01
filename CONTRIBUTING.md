@@ -213,25 +213,33 @@ Type injected HTTP transports as `httpx.AsyncBaseTransport`. Each wire contract 
 
 ### Subpackages
 
-Import each name from the module that defines it.
+Import each name from the subpackage module that defines it.
 
 | Module                                                                       | Contents                                                                 |
 | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
 | `profiling/probe/engine.py`                                                  | Engine metric scrapes, tokenization, prompt sizing and completion bodies |
 | `profiling/probe/sweep.py`                                                   | Sweep grids and their bounds from live engine limits                     |
 | `profiling/probe/prefill.py`, `decode.py`, `warm.py`                         | Cold prefill, decode token-gap and warm prefill probes                   |
+| `profiling/probe/instance.py`                                                | One engine's profile from its sweeps                                     |
 | `profiling/probe/neighbours.py`                                              | Paced load on engines that share a GPU group                             |
+| `profiling/probe/fleet.py`                                                   | Fleet profiling run                                                      |
 | `profiling/probe/drain.py`                                                   | Router drain check of the engines a role-switching sweep uses            |
+| `profiling/probe/offline.py`                                                 | TTFT refit and profile merge                                             |
+| `profiling/probe/cli.py`                                                     | `narwhal-profile`                                                        |
 | `profiling/membership.py`                                                    | Profile and calibration checks of an engine set                          |
+| `runtime/lifecycle/records.py`                                               | Lifecycle errors, drain records and readmission outcomes                 |
 | `runtime/lifecycle/manager.py`                                               | `LifecycleManager` drain and hold state                                  |
 | `runtime/lifecycle/identity.py`                                              | Process identity binding, capture and profile recovery checks            |
 | `runtime/lifecycle/readmission.py`                                           | Readmission validation                                                   |
+| `runtime/lifecycle/join.py`                                                  | Join validation and the generation that adds an engine                   |
+| `runtime/lifecycle/leave.py`                                                 | Leave drains and the generation that removes an engine                   |
 | `diagnostics/check/report.py`                                                | Gate outcomes                                                            |
 | `diagnostics/check/engines.py`                                               | Reach, calibration, contract, model, pace and tokenize gates             |
 | `diagnostics/check/profiles.py`                                              | Profile, profile generation and SLO gates                                |
 | `diagnostics/check/transfer.py`                                              | KV handoff production and directed transfer gates                        |
 | `diagnostics/check/evidence.py`                                              | Directed KV evidence snapshots, writing and verification                 |
 | `diagnostics/check/preflight.py`                                             | Gate order for one preflight run                                         |
+| `diagnostics/check/cli.py`                                                   | `narwhal-check`                                                          |
 | `serving/router/routing.py`                                                  | `NarwhalRouter` construction, request admission and live state           |
 | `serving/router/membership.py`                                               | `Membership` engine membership snapshot and its generation               |
 | `serving/router/sizing.py`                                                   | `RequestSizer` input counts and prefix-cache evidence                    |
@@ -239,23 +247,36 @@ Import each name from the module that defines it.
 | `scheduling/scheduler/placement.py`                                          | `GlobalScheduler` placement, pricing, availability and engine health     |
 | `scheduling/scheduler/occupancy.py`                                          | Decode occupancy projection and decode admission                         |
 | `scheduling/scheduler/roles.py`                                              | `RoleChanges` role changes and controller decisions                      |
+| `observability/metrics/exposition.py`                                        | Prometheus text lines and SLO-scaled histograms                          |
+| `observability/metrics/traffic.py`, `runtime.py`, `engines.py`, `control.py` | Metric section renderers                                                 |
+| `observability/metrics/render.py`                                            | Section order of the metrics document                                    |
 | `deployment/graph.py`                                                        | Stage graphs: stages, facts and rerun rules                              |
+| `deployment/deploy_graph.py`                                                 | The fleet deployment stage graph                                         |
+| `deployment/dev_graph.py`                                                    | The `narwhal deploy --target local` stage graphs                         |
 | `deployment/run_record.py`                                                   | Run record contract and the run directory lock                           |
 | `deployment/runner.py`                                                       | Stage runner: skips, reruns, attempts and cancellation                   |
 | `deployment/hosts.py`                                                        | Host inventory, SSH with pinned host keys, and remote command time limits |
 | `deployment/listen_ports.py`                                                 | The ports a fleet listens on by host, and `plan`'s check of what holds them |
 | `deployment/discovery.py`                                                    | Host discovery and the generated deployment configuration                |
+| `deployment/role_env.py`                                                     | Role environments and the helper snapshots of each backend               |
+| `deployment/images.py`                                                       | The `images` stage: release images and role files on SSH hosts           |
 | `deployment/cache_groups.py`                                                 | Cache-equivalence groups of the engine roles                             |
 | `deployment/fabric_budget.py`                                                | Fabric workload budgets, link records and edge evidence                  |
 | `deployment/fabric.py`                                                       | Fabric qualification: transfer measurement, budgets and directed edges   |
+| `deployment/cli.py`                                                          | `narwhal deploy`                                                         |
 | `deployment/trial.py`                                                        | The capacity trial's definition, prerequisites and Prometheus series checks |
 | `deployment/load_trial.py`                                                   | Synthetic load client of the capacity trial and the measurement tools    |
 | `deployment/reconcile.py`                                                    | Join of client offers to router journals and counters                    |
+| `deployment/launch_engine/runtime.py`                                        | File digests and private file writes                                     |
+| `deployment/launch_engine/checkpoint.py`                                     | Checkpoint file digests and status, also run by discovery on engine hosts |
 | `deployment/launch_engine/accelerators.py`                                   | GPU inventory, also run by discovery on engine hosts                     |
+| `deployment/launch_engine/plan.py`                                           | Launch plan building and loading                                         |
 | `deployment/launch_engine/settings.py`                                       | Runtime fields that become engine launch flags                           |
 | `deployment/launch_engine/docker.py`                                         | Docker commands and interrupted-command reconciliation                   |
+| `deployment/launch_engine/check.py`                                          | Runtime check                                                            |
 | `deployment/launch_engine/verdict.py`                                        | Verdict on runtime probe output, also run in a Kubernetes engine pod     |
 | `deployment/launch_engine/inspection.py`                                     | Engine host inspection before launch                                     |
+| `deployment/launch_engine/probe.py`                                          | Live HTTP probe of a started engine                                      |
 | `deployment/launch_engine/evidence.py`                                       | Evidence and failed checks of `inspect-host` and `probe`                 |
 | `deployment/launch_engine/validation.py`                                     | `narwhal-engine inspect-host` and `probe`                                |
 | `deployment/launch_engine/backend.py`                                        | Launcher, live probe, cache capture, transfer measurement and model dimension interfaces for backends |
@@ -264,6 +285,9 @@ Import each name from the module that defines it.
 | `deployment/launch_engine/pod.py`                                            | Engine pod steps, run with the engine image's Python                       |
 | `deployment/launch_engine/engine_set.py`                                     | The engine StatefulSet's values, from every engine's Kubernetes launch plan |
 | `deployment/direct_engine_set.py`                                            | The Helm chart's direct engine values, from a backend's direct start         |
+| `deployment/launch_engine/cli.py`                                            | `narwhal-engine`                                                         |
+| `deployment/fleet_resource.py`                                               | The `NarwhalFleet` names derived from the API group, CRD schema and printer columns, and the variables a fleet's spec gives |
+| `deployment/kubernetes_graph.py`                                             | The Kubernetes stage graph                                               |
 | `deployment/kubernetes_target.py`                                            | The Kubernetes stages' actions, live checks, Job adoption and stop       |
 | `deployment/kubernetes_objects.py`                                           | The engine, gate Job, router and HAProxy objects the controller derives, and their pruning |
 | `deployment/kubernetes_gate.py`                                              | What a gate Job runs around its command, and the files its log returns   |
@@ -278,6 +302,43 @@ Import each name from the module that defines it.
 | `deployment/attestation_contract/capture.py`                                 | One engine's attestation captures, in attempts, and the published one    |
 | `deployment/attestation_contract/sidecar.py`                                 | Attestation sidecar serving and verification                             |
 | `deployment/attestation_contract/fleet.py`                                   | Router engine contract finalization                                      |
+| `deployment/attestation_contract/cli.py`                                     | Contract tool command                                                    |
+
+`make observe` runs `src/narwhal/observability/stack/start/cli.py`:
+
+| Module                                      | Contents                                         |
+| ------------------------------------------- | ------------------------------------------------ |
+| `src/narwhal/observability/stack/make_targets.py`       | Router origin validation and the Prometheus router targets |
+| `src/narwhal/observability/stack/start/services.py`     | Listener and service contracts                   |
+| `src/narwhal/observability/stack/start/stack.py`        | Docker Compose control                           |
+| `src/narwhal/observability/stack/start/listeners.py`    | Listener occupancy and owner diagnostics         |
+| `src/narwhal/observability/stack/start/readiness.py`    | Service, dashboard and target readiness          |
+| `src/narwhal/observability/stack/start/cli.py`          | Startup sequence and command                     |
+
+The [router benchmark](docs/measure/09-Router-Benchmark.md) runs `tools/measurement/router_benchmark/cli.py`:
+
+| Module                                             | Contents                                                      |
+| -------------------------------------------------- | ------------------------------------------------------------- |
+| `tools/measurement/router_benchmark/cpus.py`       | CPU lists, SMT siblings, CPU allocation, pinning and CPU time |
+| `tools/measurement/router_benchmark/fleet.py`      | Simulated fleet, engine roles and profiles                    |
+| `tools/measurement/router_benchmark/processes.py`  | Child environment, readiness, process records and shutdown    |
+| `tools/measurement/router_benchmark/files.py`      | Private output files                                          |
+| `tools/measurement/router_benchmark/client.py`     | Load client process                                           |
+| `tools/measurement/router_benchmark/sampling.py`   | Router, client, engine and core samples                       |
+| `tools/measurement/router_benchmark/report.py`     | Rate rows, stop conditions and the benchmark point            |
+| `tools/measurement/router_benchmark/comparison.py` | Alternating runs and the comparison document                  |
+| `tools/measurement/router_benchmark/render.py`     | Report and comparison text                                    |
+| `tools/measurement/router_benchmark/run.py`        | One run: engines, router, rate sweep and report               |
+| `tools/measurement/router_benchmark/cli.py`        | Options and command                                           |
+
+[`narwhal fleet`](docs/cli/Fleet.md) runs `src/narwhal/fleet/cli.py`:
+
+| Module                          | Contents                                                                 |
+| ------------------------------- | ------------------------------------------------------------------------ |
+| `src/narwhal/fleet/routers.py`  | The router pair client: reads from either router, acts at the lease holder only |
+| `src/narwhal/fleet/actions.py`  | `status`, `drain`, `readmit` and `reset`, and their result documents     |
+| `src/narwhal/fleet/record.py`   | The action log, `<run>/fleet/actions.jsonl`                              |
+| `src/narwhal/fleet/cli.py`      | Options, the SSH and Kubernetes paths, and the command                  |
 
 The chart holds a rendered copy of the dashboard at `deploy/helm/narwhal/files/observability/grafana-narwhal.json`. After you change `grafana-narwhal.json` or a backend's queries, run `.venv/bin/python tools/maintenance/crd_schema.py`. The unit suite fails while the copy differs.
 
