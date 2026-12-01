@@ -1961,7 +1961,7 @@ def _status(args: argparse.Namespace, env: dict[str, str]) -> int:
     if checking is not None:
         checking.finish(live, ("holds", "restarted and checked"))
     slo = _slo_row(record, directory)
-    left = _strays(deployment)
+    left = _strays(deployment) if args.target == "ssh" else (None, [])
     if console is not None:
         for line in said:
             console.print(line, style="dim", soft_wrap=True, markup=False)
@@ -1978,7 +1978,7 @@ def _status(args: argparse.Namespace, env: dict[str, str]) -> int:
             "stages": rows,
             "slo": slo,
             "live": live,
-            "unrecorded": left[0],
+            **({"unrecorded": left[0]} if args.target == "ssh" else {}),
         }
     )
     # A run that stopped at a failed stage leaves the fleet incomplete, whatever else holds.
