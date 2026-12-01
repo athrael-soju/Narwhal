@@ -150,11 +150,7 @@ def profiling_limits(launches: dict[str, dict], fleet: dict) -> dict:
 
 
 def check_hardware(fleet: dict, launches: dict[str, dict]) -> None:
-    """Refuse a fleet whose `hardware` fields differ from an engine's launch record.
-
-    `narwhal-engine inspect-host` checks each launch record against its host's GPUs, so the
-    two checks together tie the fleet's hardware to the hosts.
-    """
+    """Refuse a fleet whose `hardware` fields differ from an engine's launch record."""
     hardware = fleet.get("hardware") or {}
     for role, record in launches.items():
         declared = {

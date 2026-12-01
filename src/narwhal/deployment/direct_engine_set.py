@@ -1,16 +1,4 @@
-"""Turn a backend's direct start into the Helm chart's `directEngines` values.
-
-`narwhal dev` starts these engines as plain host processes. The chart runs them as its `engine`
-StatefulSet, one pod per engine named for its engine role, from the command the backend's
-direct start renders here. Each pod binds its own IP on one port, mounts the model read-only and
-shares one directory with every other engine for the backend's KV handoff files.
-
-The engines take no launch plan and no attestation, so the fleet that routes over them has no
-`engine_contract`. The router admits them as it admits the engines of `narwhal dev`. Every
-production fleet runs attested engines, which the fleet controller builds from
-`engine_set.statefulset_values`. `tools/maintenance/chart_e2e.py` runs the direct engines
-because kind has no GPUs.
-"""
+"""Turn a backend's direct start into the Helm chart's `directEngines` values."""
 
 from __future__ import annotations
 
@@ -29,7 +17,6 @@ SCHEMA_VERSION = 1
 PORT = 8080
 MODEL_MOUNT = "/model"
 SHARED_MOUNT = "/narwhal-shared"
-# The pod's IP, which the chart sets in each engine container.
 POD_IP = "$(NARWHAL_POD_IP)"
 _CPUS = re.compile(r"([1-9][0-9]*)")
 
@@ -58,13 +45,7 @@ def direct_values(
     service: str = "engines",
     state_claim: str = "narwhal-state",
 ) -> dict[str, Any]:
-    """Return the `directEngines` values of `count` engines of `backend`.
-
-    `binary` is the engine server's path in `image`. `model_file` is the model's path inside the
-    model volume. `runtime` is the backend's runtime section, as a `narwhal dev` template holds
-    it. `resources` gives each engine's CPU and memory requests and limits. The environment that
-    the direct start adds replaces the image's variables of the same name.
-    """
+    """Return the `directEngines` values of `count` engines of `backend`."""
     if count < 2:
         raise ValueError("a disaggregated fleet needs at least two engines")
     start = load_backend(backend).direct_start()
@@ -82,7 +63,6 @@ def direct_values(
         POD_IP if part == engine.host else escape(part)
         for part in start.command(Path(binary), engine)
     ]
-    # The pod's variables replace the image's variables of the same name.
     environment = start.environment(Path(binary), {})
     return {
         "schema": SCHEMA,
@@ -105,10 +85,7 @@ def direct_values(
 
 
 def fleet_engines(values: Mapping[str, Any], cluster_domain: str = "cluster.local") -> list[dict]:
-    """Return the fleet file's engine entries for direct engines, with the first half prefill.
-
-    Dev splits the engines the same way.
-    """
+    """Return the fleet file's engine entries for direct engines, with the first half prefill."""
     count = values["count"]
     domain = f"{values['serviceName']}.{values['namespace']}.svc.{cluster_domain}"
     return [
