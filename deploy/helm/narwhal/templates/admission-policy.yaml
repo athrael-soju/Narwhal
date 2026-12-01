@@ -62,7 +62,6 @@ spec:
           && variables.oldLabels['app.kubernetes.io/name'] == 'narwhal'
           && 'app.kubernetes.io/component' in variables.oldLabels
           ? variables.oldLabels['app.kubernetes.io/component'] : ''
-    # The kind of the object's controlling owner.
     - name: owner
       expression: |-
         has(object.metadata.ownerReferences)
@@ -77,7 +76,6 @@ spec:
           : ''
     - name: requester
       expression: request.userInfo.username
-    # The check of an engine pod's records, which its attestation sidecar waits for.
     - name: checkedLaunch
       expression: |-
         has(object.metadata.annotations)
@@ -88,9 +86,7 @@ spec:
         request.operation == 'UPDATE' && has(oldObject.metadata.annotations)
           && '{{ include "narwhal.fleet.checkedAnnotation" . }}' in oldObject.metadata.annotations
           ? oldObject.metadata.annotations['{{ include "narwhal.fleet.checkedAnnotation" . }}'] : ''
-    # The port of an engine pod's attestation sidecar, which the cluster's Prometheus scrapes
-    # on the pod's node. Engine pods run on the host network, so another value would point the
-    # scrape at any port of the node.
+    # Engine pods run on the host network, so another port would point the scrape at any port of the node.
     - name: attestationPort
       expression: |-
         has(object.metadata.annotations)
@@ -101,8 +97,7 @@ spec:
         request.operation == 'UPDATE' && has(oldObject.metadata.annotations)
           && '{{ include "narwhal.fleet.attestationPortAnnotation" . }}' in oldObject.metadata.annotations
           ? oldObject.metadata.annotations['{{ include "narwhal.fleet.attestationPortAnnotation" . }}'] : ''
-    # The Kubernetes controller that makes an object of each owner kind, by its ServiceAccount
-    # or, where the controller manager runs without one per controller, as itself.
+    # A controller manager without a ServiceAccount for each controller acts as itself.
     - name: makers
       expression: |-
         {'StatefulSet': 'statefulset-controller', 'Job': 'job-controller',
@@ -112,10 +107,6 @@ spec:
         variables.owner in variables.makers
           && (variables.requester == 'system:serviceaccount:kube-system:' + variables.makers[variables.owner]
               || variables.requester == 'system:kube-controller-manager')
-    # The kind of workload a trusted requester makes the object for, or '' when the policy trusts no
-    # label on it. The fleet controller makes a workload it applies, or one whose pod template an
-    # update leaves as it was. The Deployment controller makes a ReplicaSet. The controller of a
-    # pod's owner makes the pod.
     - name: trusted
       expression: |-
         object.kind == 'Pod'
@@ -124,10 +115,6 @@ spec:
               || (request.operation == 'UPDATE' && object.spec.template == oldObject.spec.template)
               || (object.kind == 'ReplicaSet' && variables.madeByOwner && variables.owner == 'Deployment')
             ? object.kind : ''
-    # The controller's own Deployment as its installer applies it, the ReplicaSets the Deployment
-    # controller makes for it, and their pods.
-    # A requester who may update this policy, as the chart's installer may, could lift every rule
-    # anyway.
     - name: installer
       expression: |-
         authorizer.group('admissionregistration.k8s.io').resource('validatingadmissionpolicies')
@@ -140,8 +127,6 @@ spec:
               && variables.owner == 'Deployment' && variables.ownerName == '{{ $controllerName }}')
           || (object.kind == 'Pod' && variables.madeByOwner && variables.owner == 'ReplicaSet'
               && variables.ownerName.startsWith('{{ $controllerName }}-'))
-    # A StatefulSet the fleet controller applies, and the pods the StatefulSet controller
-    # makes for the router StatefulSet.
     - name: routerPath
       expression: |-
         (object.kind == 'StatefulSet' && variables.requester == '{{ $controller }}')
@@ -155,11 +140,9 @@ spec:
       expression: |-
         request.operation == 'UPDATE'
           && (object.kind == 'Pod' || object.spec.template == oldObject.spec.template)
-    # An update of a workload that leaves its pod template as it was, as the garbage collector
-    # makes when it removes a finalizer or an owner reference.
+    # The garbage collector makes such an update when it removes a finalizer or an owner reference.
     - name: workloadKept
       expression: variables.templateKept && object.kind != 'Pod'
-    # The workload kinds each controller-owned component comes from.
     - name: kinds
       expression: |-
         {'engine': ['StatefulSet'], 'router': ['StatefulSet'], 'gate': ['Job'],
@@ -170,8 +153,7 @@ spec:
           && variables.trusted in variables.kinds[variables.component]
     - name: engine
       expression: variables.component == 'engine' && variables.controlled
-    # An engine pod that requests an AMD GPU, the one engine that runs without a seccomp filter, as
-    # Docker's ROCm launch does (launch_engine.kubernetes.ROCM_RESOURCE_PREFIX).
+    # Matches launch_engine.kubernetes.ROCM_RESOURCE_PREFIX. That engine runs without a seccomp filter.
     - name: rocmEngine
       expression: |-
         variables.engine && variables.spec.containers.exists(c, has(c.resources)
@@ -183,21 +165,16 @@ spec:
           && variables.labels['{{ include "narwhal.fleet.gateLabel" . }}'] in {{ include "narwhal.fleet.hostNetworkGates" . }}
     - name: hostNetworkAllowed
       expression: variables.engine || variables.hostNetworkGate
-    # The model stage's Job, the one workload that writes the model volume.
     - name: modelWriter
       expression: |-
         variables.component == 'gate' && variables.controlled
           && '{{ include "narwhal.fleet.gateLabel" . }}' in variables.labels
           && variables.labels['{{ include "narwhal.fleet.gateLabel" . }}'] in {{ include "narwhal.fleet.modelWriteGates" . }}
-    # The engine pod's checkpoint step, which hands the pod's evidence directory to the
-    # attestation sidecar's user. Container names are unique across a pod's init, regular and
-    # ephemeral containers, so the container of that name is the init container.
+    # Container names are unique across a pod's init, regular and ephemeral containers.
     - name: checkpoint
       expression: |-
         variables.engine && has(variables.spec.initContainers)
           && variables.spec.initContainers.exists(c, c.name == 'checkpoint')
-    # The containers a request can change: every container of a new object, and the
-    # ephemeral containers of an existing pod.
     - name: allContainers
       expression: |-
         variables.spec.containers
@@ -223,7 +200,6 @@ spec:
     - name: volumes
       expression: |-
         !variables.podUpdate && has(variables.spec.volumes) ? variables.spec.volumes : []
-    # The names of the pod's volumes of the state claim, which an ephemeral container may mount.
     - name: stateVolumes
       expression: |-
         has(variables.spec.volumes)
@@ -231,15 +207,12 @@ spec:
               && v.persistentVolumeClaim.claimName == '{{ include "narwhal.stateClaim" . }}')
               .map(v, v.name)
           : []
-    # The controller's pod and the pods the controller made, by what no update changes: the
-    # component label the pod had, its ServiceAccount, the host network and the state claim.
     - name: guarded
       expression: |-
         variables.oldComponent in variables.kinds
           || variables.serviceAccount in ['{{ $controllerName }}', '{{ $routerName }}', '{{ $engineAccount }}']
           || (has(variables.spec.hostNetwork) && variables.spec.hostNetwork)
           || size(variables.stateVolumes) > 0
-    # The images of a pod's containers and init containers, in order, which an update may change.
     - name: images
       expression: |-
         variables.podUpdate
@@ -259,8 +232,6 @@ spec:
         variables.podUpdate
           && (has(object.spec.ephemeralContainers) ? object.spec.ephemeralContainers : [])
             != (has(oldObject.spec.ephemeralContainers) ? oldObject.spec.ephemeralContainers : [])
-    # What makes a pod a Job's to its readers: a controlling Job owner, or the Job controller's
-    # job-name labels.
     - name: jobLabels
       expression: "['job-name', 'batch.kubernetes.io/job-name']"
     - name: jobOwners
@@ -275,7 +246,6 @@ spec:
           ? oldObject.metadata.ownerReferences.filter(r, r.kind == 'Job'
               && has(r.controller) && r.controller)
           : []
-    # The cluster admin's allow-lists, from the chart's values.
     - name: sources
       expression: {{ .Values.modelVolumeSources | toJson | toJson }}
     - name: hostPathPrefixes
