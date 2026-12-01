@@ -336,7 +336,7 @@ class ViewTests(unittest.TestCase):
         for found in STAGES:
             replay.run(found)
         frame = replay.frame()
-        self.assertEqual(len(frame.splitlines()), 8)
+        self.assertEqual(len([line for line in frame.splitlines() if line.strip()]), 8)
         self.assert_fits(frame, 140)
 
     def test_a_terminal_without_unicode_gets_ascii_marks_and_boxes(self):
@@ -399,14 +399,15 @@ class ViewTests(unittest.TestCase):
         self.assertRegex(out, rf"engine-inspect +▇[▄▅]{waiting} 1/{len(ENGINES)} +{ENGINES[1]}")
         self.assertIn("▸ node-1: inspect GPU devices (engine-inspect)", out)
 
-    def test_a_short_terminal_gets_the_small_logo_and_a_shorter_one_none(self):
-        for height, mark in ((32, "⠑⢦⡄"), (24, None)):
+    def test_the_logo_is_the_largest_with_which_the_view_fits_under_the_command_line(self):
+        for height, mark in ((30, "⠙⢦⣄"), (29, "⠑⢦⡄"), (25, None)):
             console, view = self.animated(width=100, height=height)
             console.print(view.frame())
             out = console.export_text()
-            self.assertNotIn("⠙⢦⣄", out)
-            self.assertEqual("⠑⢦⡄" in out, mark is not None)
+            self.assertEqual("⠙⢦⣄" in out, mark == "⠙⢦⣄")
+            self.assertEqual("⠑⢦⡄" in out, mark == "⠑⢦⡄")
             self.assertIn("Narwhal  deploy  fleet-a", out)
+            self.assertLess(len(out.splitlines()), height)
 
     def test_what_a_stage_prints_shows_as_the_latest_line_and_not_above_the_view(self):
         _, view = self.animated()
@@ -417,6 +418,75 @@ class ViewTests(unittest.TestCase):
         self.assertEqual((sys.stdout, sys.stderr), streams)
         self.assertEqual(view.latest, "engine-1: checkpoint files hashed")
         self.assertIn("narwhal: deploy run: warning: a warning", [f[0] for f in view.findings])
+
+    def test_an_animated_view_keeps_one_height_from_the_first_stage_to_the_last(self):
+        console, view = self.animated()
+        heights = []
+
+        def drawn() -> str:
+            with console.capture() as captured:
+                console.print(view.frame())
+            heights.append(len(captured.get().splitlines()))
+            return captured.get()
+
+        view.command("node-1", "access: read the release's host image")
+        for found in STAGES:
+            view.stage(found.name, instances(found))
+            for instance in instances(found):
+                view.started(found.name, instance, 1)
+                drawn()
+                view.passed(found.name, instance)
+            view.note(f"{found.name}: a line the stage reported")
+            open_gate = drawn()
+        self.assertEqual(len(set(heights)), 1, heights)
+        self.assertIn("monitoring: a line the stage reported", open_gate)
+
+    def test_findings_take_the_lines_the_open_gate_leaves_free(self):
+        console, view = self.animated()
+
+        def drawn() -> str:
+            with console.capture() as captured:
+                console.print(view.frame())
+            return captured.get()
+
+        for found in STAGES:
+            view.stage(found.name, instances(found))
+            for instance in instances(found):
+                view.started(found.name, instance, 1)
+                if found.name == "engine-inspect":
+                    view.note("images: node-1 holds the release's images")
+                    self.assertNotIn("images: node-1", drawn())
+                if found.name == "attest-capture":
+                    self.assertIn("images: node-1 holds the release's images", drawn())
+                    return
+                view.passed(found.name, instance)
+
+    def test_notes_print_under_the_summary_and_not_above_the_view(self):
+        console, view = self.animated()
+        view.notes = ["spec.ssh.standby is unset, so the fleet runs one router"]
+        with console.capture() as captured:
+            console.print(view.frame())
+        self.assertNotIn("Note:", captured.get())
+        view.succeeded(
+            "fleet-a is serving", [("Router", "http://192.0.2.10:8000")], ["narwhal fleet status"]
+        )
+        lines = console.export_text().splitlines()
+        self.assertEqual(lines[-1], "Note: spec.ssh.standby is unset, so the fleet runs one router")
+        self.assertTrue(lines[-2].startswith("Next  narwhal fleet status"))
+
+    def test_the_host_checks_head_the_view(self):
+        console = Console(
+            file=io.StringIO(), force_terminal=True, width=110, height=44, record=True,
+            highlight=False, markup=False, color_system=None,
+        )  # fmt: skip
+        heading = progress.Heading(fleet="fleet-a", lines=[progress.checked(["node-1", "node-2"])])
+        view = progress.View(console, refresh_per_second=0, animated=True, heading=heading)
+        view.begin(STAGES, {"run_id": "0123456789abcdef"}, known())
+        console.print(view.frame())
+        self.assertIn(
+            "checked node-1, node-2: Docker answers, and the fleet's ports are free",
+            console.export_text(),
+        )
 
     def test_status_shows_each_kind_of_check_as_it_answers(self):
         console = recording(100)

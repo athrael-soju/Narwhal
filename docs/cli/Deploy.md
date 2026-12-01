@@ -199,10 +199,10 @@ On SSH hosts, when standard output is a terminal, `run` draws the run as one vie
   ⠙⢿⢰⣄                            release 0.50.0  ·  node-1
     ⠘⢿⡼⣶⡀⡀     ⢀⣀⣀⣀⣀               8 engines   ucx_tcp
        ⢿⡇⣿⣆⣄ ⣴⣿⠿⠛⠛⠛⠻⢿⣷⣤⡀          served-model · context 8192
-        ⠁⠻⣿⣿⣷⣌⢀⡀     ⠈⠻⣿⣆         router  not started
-          ⠈⠘⣿⣿⣿⣿  ⣿⡷   ⠘⣿⣧⣄⡀
-     ⢀⡀     ⠈⡙⠋⠁        ⢹⣿⣿⣿⣦⡀    ━━━━━━━━━━╸              7 of up to 24 stages  3:20
-  ⢀⣀⣀⣿⣿⡆     ⢸⣆         ⢸⣿⣿⣿⣿⣷
+        ⠁⠻⣿⣿⣷⣌⢀⡀     ⠈⠻⣿⣆         checked node-1: Docker answers, and the fleet's ports are free
+          ⠈⠘⣿⣿⣿⣿  ⣿⡷   ⠘⣿⣧⣄⡀      router  not started
+     ⢀⡀     ⠈⡙⠋⠁        ⢹⣿⣿⣿⣦⡀
+  ⢀⣀⣀⣿⣿⡆     ⢸⣆         ⢸⣿⣿⣿⣿⣷    ━━━━━━━━━━╸              7 of up to 24 stages  3:20
   ⠹⣿⣿⣿⣿⠇     ⣼⡟      ⢠⣷⡀⣸⣿⠇
     ⠉⠙⣷⣀ ⠠⠤⠴⠟⠋     ⢀⣰⣿⣿⣷⣿⠏
       ⠈⠻⣷⣤⣀⣀   ⢀⣀⣤⣴⣿⣿⣿⣿⠟⠁
@@ -222,20 +222,19 @@ On SSH hosts, when standard output is a terminal, `run` draws the run as one vie
 · 5 Attest
 · 6 Profile and preflight
 · 7 Serve and measure
-images: node-1 holds engine-vllm, grafana, grafana-image-renderer, narwhal-host, prometheus …
 
 ▸ node-1: wait for the engine's health endpoint (engine-start)
 ```
 
-The heading names the fleet, its release, hosts, engines, model and context. It names the router's address once `router-start` has passed. The bar under it covers every stage of the run. A running stage counts by the share of its instances that are settled. A stage that runs for no instance on this fleet, such as `model` without a model source, is not counted. The cache groups and the fabric edges come from the outputs of earlier stages, so the count reads `up to` until the run reaches `fabric-budget` and `fabric-edge`. The logo needs 38 rows and 96 columns. A shorter or narrower terminal gets a smaller one. A terminal under 30 rows or 80 columns gets the heading's text alone.
+The heading names the fleet, its release, hosts, engines, model and context, and the hosts that passed the Docker and port checks before the first stage. It names the router's address once `router-start` has passed. The bar under it covers every stage of the run. A running stage counts by the share of its instances that are settled. A stage that runs for no instance on this fleet, such as `model` without a model source, is not counted. The cache groups and the fabric edges come from the outputs of earlier stages, so the count reads `up to` until the run reaches `fabric-budget` and `fabric-edge`. The logo needs 96 columns and the rows of the whole view under the command line, 30 for most fleets. A shorter or narrower terminal gets a smaller logo, which needs 26 rows and 80 columns for most fleets, or the heading's text alone.
 
 Each of the seven gates takes one line. It shows `holds` while its recorded results hold, or how many of its stages and instances ran and how long they took. It counts the stages the same way as the bar, as in `1 of up to 2 stages` for Qualify fabric once `fabric-budget` has passed. The gate that is running lists its stages. The stages of some gates interleave in the stage graph, as `access` and `discover` of Discover do with `images` and `roles` of Install. Between two such stages a gate is marked `·` with how many of its stages are done and the stage it waits for, such as `1 of 2 stages, waits for discover`.
 
 A stage that runs once for each engine or host shows a block for each instance. The block is low while the instance waits, pulsing while it runs, full once it holds or has passed, and red where it stopped. A stage of more than 16 instances shows a bar. The line also counts the settled instances and names those running now. It gives its time so far, with `of ~1:15` when the run record holds earlier attempts to estimate from. A stage that waits to run again gives the reason, such as `sidecar_identity[*] is gone` after `down`. An instance that runs again after a failed or interrupted attempt shows its attempt, as `engine-4 retry 3`.
 
-What a stage reports, such as the measured router overhead, appears below the table. Lines that differ only in their numbers, as each engine's do, appear once with a count. The last line is the host command that just started.
+What a stage reports, such as the measured router overhead, appears below the table, in the lines that the open gate leaves free. The table and those lines keep the height of the table with its largest gate open, so the view keeps one height while it runs. Lines that differ only in their numbers, as each engine's do, appear once with a count. The last line is the host command that just started.
 
-When the run ends, a summary replaces the table and stays in the scrollback. It holds the gates, what the stages reported, and a panel. The panel shows the router's address, the monitoring addresses, the SLO targets, how many stage instances ran and how many held, and the run directory. The commands that come next follow it, such as `narwhal deploy status`, `narwhal fleet status` and `narwhal deploy tunnel`.
+When the run ends, a summary replaces the table and stays in the scrollback. It holds the gates, what the stages reported, and a panel. The panel shows the router's address, the monitoring addresses, the SLO targets, how many stage instances ran and how many held, and the run directory. The commands that come next follow it, such as `narwhal deploy status`, `narwhal fleet status` and `narwhal deploy tunnel`. The notes from before the first stage print last, each as a `Note:` line, such as the first-token budget estimate and a fleet that runs one router with no standby.
 
 A run that stops at a stage opens that stage's gate and puts the cause in a panel, with any other instance that failed. The host log, the evidence directory, the recovery section and the command that resumes follow, each on its own line. After a first run that wrote the fleet file, that command leaves out the options that wrote it, which `run` refuses once the file exists. Ctrl+C ends the table the same way, with the cancelled instances and the command that resumes.
 
