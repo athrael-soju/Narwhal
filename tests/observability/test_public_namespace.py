@@ -505,10 +505,57 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual([grid["x"] for grid in row], [0, 8, 16])
         self.assertEqual(waiting_grid["y"], pressure_grid["y"] + pressure_grid["height"])
 
-    def test_router_event_loop_stays_the_last_row(self):
+    def test_rows_run_from_the_headline_to_a_collapsed_router_pair_row(self):
         spec = dashboard()["spec"]
-        _, loop = titled("Router event loop")
-        self.assertEqual(loop["y"], max(item["spec"]["y"] for item in layout_items(spec)))
+        rows = [row["spec"] for row in spec["layout"]["spec"]["rows"]]
+        self.assertEqual(
+            [row["title"] for row in rows],
+            [
+                "Headline",
+                "Latency and token throughput",
+                "Engines",
+                "Request outcomes and fleet events",
+                "Pool assignments",
+                "Pool pressure, admission and queue depth",
+                "Request waiting time and retries",
+                "Deployment",
+                "Router event loop",
+                "Router pair",
+            ],
+        )
+        self.assertEqual([row["collapse"] for row in rows], [False] * 9 + [True])
+        self.assertTrue(rows[0]["hideHeader"])
+
+        def titles(row):
+            return [
+                spec["elements"][item["spec"]["element"]["name"]]["spec"]["title"]
+                for item in sorted(
+                    row["layout"]["spec"]["items"],
+                    key=lambda item: (item["spec"]["y"], item["spec"]["x"]),
+                )
+            ]
+
+        self.assertEqual(
+            titles(rows[1]), ["Time to first token", "Time per output token", "Token throughput"]
+        )
+        self.assertEqual(titles(rows[-1]), ["Router roles", "Lease witness"])
+        for row in rows:
+            for item in row["layout"]["spec"]["items"]:
+                with self.subTest(row=row["title"], panel=item["spec"]["element"]["name"]):
+                    self.assertLessEqual(item["spec"]["x"] + item["spec"]["width"], 24)
+
+    def test_the_logo_tile_opens_the_headline_row(self):
+        spec = dashboard()["spec"]
+        [logo] = [
+            item["spec"]
+            for item in spec["layout"]["spec"]["rows"][0]["spec"]["layout"]["spec"]["items"]
+            if item["spec"]["x"] == 0
+        ]
+        panel = spec["elements"][logo["element"]["name"]]["spec"]
+        self.assertEqual((logo["width"], panel["vizConfig"]["kind"]), (2, "text"))
+        content = panel["vizConfig"]["spec"]["options"]["content"]
+        self.assertEqual(content.count("<img "), 1)
+        self.assertIn('alt="Narwhal"', content)
 
     def test_target_down_alerts_leave_the_tool_job_out(self):
         selectors = [
@@ -668,7 +715,7 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
             override["matcher"]["options"]: override["properties"]
             for override in table["vizConfig"]["spec"]["fieldConfig"]["overrides"]
         }
-        for column in ("Resident", "Engine running"):
+        for column in ("Resident", "Running"):
             self.assertIn({"id": "fieldMinMax", "value": True}, overrides[column])
         mappings = next(
             override["properties"][0]["value"][0]["options"]
@@ -741,10 +788,20 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
         row = sorted(
             (item["spec"]["x"], item["spec"]["element"]["name"])
             for item in layout_items(spec)
-            if item["spec"]["y"] == 4
+            if item["spec"]["y"] == 0 and elements[item["spec"]["element"]["name"]]["spec"]["title"]
         )
         titles = [elements[name]["spec"]["title"] for _, name in row]
         self.assertEqual(titles, ["Requests", "Latency", "Router"])
+        widths = {
+            item["spec"]["element"]["name"]: item["spec"]["width"]
+            for item in spec["layout"]["spec"]["rows"][0]["spec"]["layout"]["spec"]["items"]
+        }
+        self.assertEqual([widths[name] for _, name in row], [12, 6, 4])
+        self.assertEqual(sum(widths.values()), 24)
+        router = elements[row[2][1]]["spec"]["vizConfig"]["spec"]["options"]
+        self.assertEqual(
+            (router["orientation"], router["textMode"]), ("horizontal", "value_and_name")
+        )
 
         def columns(name):
             panel = elements[name]["spec"]
@@ -782,7 +839,9 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
                 "Expired",
             ],
         )
-        self.assertEqual(latency_columns, ["TTFT / SLO", "TPOT / SLO", "TTFT p95", "TPOT p95"])
+        self.assertEqual(
+            latency_columns, ["TTFT SLO used", "TPOT SLO used", "TTFT p95", "TPOT p95"]
+        )
         met, ended = requests["Within SLO"].split(" / ", 1)
         self.assertIn("narwhal_slo_met_total", met)
         missed, dropped_ended = requests["Dropped"].split(" / ", 1)
@@ -810,23 +869,33 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("[$__range]", expr)
             self.assertNotIn("$__rate_interval", expr)
         for metric in ("ttft", "tpot"):
-            share = latency[f"{metric.upper()} / SLO"]
+            share = latency[f"{metric.upper()} SLO used"]
             self.assertIn(f"narwhal_{metric}_seconds_bucket", share)
             self.assertIn(f'metric="{metric}"', share)
         self.assertTrue(latency["TPOT p95"].endswith(" * 1000"))
         for metric in ("ttft", "tpot"):
-            share = latency[f"{metric.upper()} / SLO"]
+            share = latency[f"{metric.upper()} SLO used"]
             self.assertIn("sum by (slo, le)", share)
             self.assertIn("/ on(slo)", share)
             self.assertIn("max_over_time(narwhal_slo_seconds{", share)
         for styles, name in (
             (request_styles, "Within SLO"),
             (request_styles, "Dropped"),
-            (latency_styles, "TTFT / SLO"),
-            (latency_styles, "TPOT / SLO"),
+            (latency_styles, "TTFT SLO used"),
+            (latency_styles, "TPOT SLO used"),
         ):
             self.assertEqual(styles[name]["unit"], "percentunit")
             self.assertEqual(styles[name]["custom.cellOptions"]["type"], "color-background")
+        for name in ("TTFT SLO used", "TPOT SLO used"):
+            steps = latency_styles[name]["thresholds"]["steps"]
+            self.assertEqual(
+                [(step["color"], step["value"]) for step in steps],
+                [
+                    (DASHBOARD_PALETTE["good"], None),
+                    (DASHBOARD_PALETTE["warning"], 0.8),
+                    (DASHBOARD_PALETTE["critical"], 1.0),
+                ],
+            )
         self.assertEqual(
             (latency_styles["TTFT p95"]["unit"], latency_styles["TTFT p95"]["decimals"]),
             ("suffix: s", 1),
@@ -890,6 +959,22 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(markers[name]["filter"], {"exclude": False, "ids": [outcomes]})
             self.assertIn(f'severity="{severity}"', expr)
             self.assertIn("unless", expr)
+
+    def test_pool_assignments_name_each_line_and_show_its_last_value(self):
+        pool, _ = titled("Pool assignments")
+        self.assertEqual(set(legend_queries(pool)), {"{{role}} engines", "ejected engines"})
+        legend = pool["vizConfig"]["spec"]["options"]["legend"]
+        self.assertTrue(legend["showLegend"])
+        self.assertEqual(legend["calcs"], ["lastNotNull"])
+        self.assertEqual(pool["vizConfig"]["spec"]["fieldConfig"]["defaults"]["decimals"], 0)
+
+    def test_fleet_events_label_the_empty_state_in_a_short_lane_name(self):
+        events, _ = titled("Fleet events")
+        labels = {
+            query["spec"]["refId"]: query["spec"]["query"]["spec"]["legendFormat"]
+            for query in events["data"]["spec"]["queries"]
+        }
+        self.assertEqual(labels["B"], "No alerts fired")
 
     def test_request_outcomes_plot_every_terminal_counter_from_zero(self):
         panel = dashboard()["spec"]["elements"]["panel-11"]["spec"]
@@ -970,8 +1055,10 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
             literal = {legend for legend in legends if "{{" not in legend}
             with self.subTest(panel=panel["title"]):
                 self.assertLessEqual(literal, colored)
-                if "{{role}}" in legends:
-                    self.assertLessEqual({"prefill", "decode"}, colored)
+                for legend in legends:
+                    if "{{role}}" in legend:
+                        roles = {legend.replace("{{role}}", role) for role in ("prefill", "decode")}
+                        self.assertLessEqual(roles, colored)
 
     async def test_flip_metrics_outlive_history_and_reset_with_scheduler(self):
         scheduler = self.router.scheduler

@@ -8,11 +8,13 @@ Use the **Narwhal Orchestrator** dashboard to find where a problem starts. The h
 
 Open the dashboard through the tunnel in [Accessing the dashboard from a workstation](02-Access.md#accessing-the-dashboard-from-a-workstation).
 
-The dashboard is about 3,900 pixels tall with every row open. Grafana's image renderer caps a render at 3,000 pixels, its `BROWSER_MAX_HEIGHT` default. A render of `/render/d/narwhal-router/narwhal-orchestrator` with a larger `height` stops at the **Deployment** row. To render the rows below it, use one of these:
+The dashboard loads with the **Router pair** row collapsed and is then about 3,800 pixels tall at a width of 1,600 pixels. Opening that row adds about 400 pixels. Grafana's image renderer caps a render at 3,000 pixels, its `BROWSER_MAX_HEIGHT` default. A render of `/render/d/narwhal-router/narwhal-orchestrator` with a larger `height` stops inside the **Deployment** row. To render the rows below it, use one of these:
 
 - `height=-1`, a full-page capture that the cap does not apply to
 - a higher `BROWSER_MAX_HEIGHT` on the renderer
 - single-panel renders of those rows
+
+A dashboard render keeps the **Router pair** row collapsed. Render **Router roles** and **Lease witness** as single panels.
 
 [Needs verification: a full-page render with `height=-1` through Grafana 13]
 
@@ -108,9 +110,9 @@ The charts and the headline row colour request outcomes, alerts, status values a
 
 ## Headline row
 
-The **Requests** and **Latency** tables summarise the selected time range.
+The Narwhal logo opens the row and links to the project repository. The **Requests** and **Latency** tables beside it summarise the selected time range.
 
-**Router** shows two things. It shows whether the active router admits traffic, named by its instance. It also shows how many Narwhal page and warning alerts are firing now, so a healthy fleet shows 0. The count leaves out `NarwhalWatchdog`, which always fires, as [Monitor](../operate/02-Monitor.md) describes. When no selected router answered its scrape in the last 15 seconds, **Router** shows each one as Offline.
+**Router** gives each value its own line, with its name on the left. A line for each selected router, named by its instance, shows whether the router admits traffic. The **Alerts** line counts the Narwhal page and warning alerts firing now, so a healthy fleet shows 0. The count leaves out `NarwhalWatchdog`, which always fires, as [Monitor](../operate/02-Monitor.md) describes. When no selected router answered its scrape in the last 15 seconds, **Router** shows each one as Offline.
 
 | Requests column                    | Shows                                                                          |
 | ---------------------------------- | ------------------------------------------------------------------------------ |
@@ -121,26 +123,30 @@ The **Requests** and **Latency** tables summarise the selected time range.
 
 Ended requests are those with outcome completed, failed, refused, rejected, expired or cancelled.
 
-| Latency column         | Shows                                                                                                   |
-| ---------------------- | ------------------------------------------------------------------------------------------------------- |
-| TTFT / SLO, TPOT / SLO | 95th-percentile time to first token and time per output token as a share of the SLO the router ran with |
-| TTFT p95, TPOT p95     | The same percentiles as times                                                                           |
+| Latency column               | Shows                                                                                                                       |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| TTFT SLO used, TPOT SLO used | Share of the SLO that the 95th-percentile time to first token and time per output token use. 100% is the SLO the router ran with |
+| TTFT p95, TPOT p95           | The same percentiles as times                                                                                               |
+
+A **TPOT SLO used** of 99% means p95 TPOT sits just inside the SLO. The cell turns yellow from 80%, close to a breach, and red from 100%, where 5% or more of the requests missed the SLO.
 
 The router's time to first token runs from request arrival to the end of prefill, as in [Latency and token throughput](#latency-and-token-throughput). A client's first token also waits for the KV handoff and the first decode step, so a client measures a longer time.
 
 Status colours:
 
-| Value                     | Green       | Yellow      | Red                  |
-| ------------------------- | ----------- | ----------- | -------------------- |
-| Within SLO                | 95% or more | 90% to 95%  | below 90%            |
-| Dropped                   | below 1%    | 1% to 5%    | 5% or more           |
-| TTFT / SLO and TPOT / SLO | below 80%   | 80% to 100% | 100% or more         |
-| Admission                 | Ready       |             | Not ready or Offline |
-| Alerts                    | 0           |             | 1 or more            |
+| Value                           | Green       | Yellow      | Red                  |
+| ------------------------------- | ----------- | ----------- | -------------------- |
+| Within SLO                      | 95% or more | 90% to 95%  | below 90%            |
+| Dropped                         | below 1%    | 1% to 5%    | 5% or more           |
+| TTFT SLO used and TPOT SLO used | below 80%   | 80% to 100% | 100% or more         |
+| Admission                       | Ready       |             | Not ready or Offline |
+| Alerts                          | 0           |             | 1 or more            |
 
-**Router roles**, below the tables, gives each selected router a lane. The lane shows the router's lease role over the selected time range, from [`narwhal_router_role`](../telemetry/03-Metrics-and-Control.md#reading-router-lease-gauges). The lane colours are green for Active, grey for Standby, maroon for Fenced, and red for Down while the router's scrape fails. A second lane for each router shows its `narwhal_router_lease_epoch`.
+## Latency and token throughput
 
-**Lease witness**, below it, shows the [`narwhal-witness`](../telemetry/03-Metrics-and-Control.md#reading-the-lease-witness) of a pair started with `--lease-url`. Each router gets a green lane while the witness counts its lease unexpired, and the Witness lane turns red while the witness's scrape fails. The lanes below give the lease epoch, the claims the witness refused in the last minute and the seconds left of a start hold. When Prometheus scraped no witness for the fleet in the selected time range, the panel shows one lane labelled **No witness is scraped for this fleet**. A fleet with a single router shows it because it has no witness. A router pair shows it when the monitoring stack was started without `--witness-url`.
+**Time to first token** plots the p50, p95 and p99 time from router arrival to the end of prefill. **Time per output token** plots the same percentiles of each ended request's average time between output tokens after prefill. Each panel draws the selected router's SLO as a dashed red line. When p95 is above that line, more than 5% of requests in the window missed the SLO.
+
+**Token throughput** plots two rates: prompt tokens the engines prefill (**Prefill/s**) and output tokens the router observes (**Decode/s**). Prefill/s leaves out engines in the decode role, which count each prompt they receive or already hold. On vLLM, it counts the `local_compute` and `local_cache_hit` prompt tokens, or `vllm:prompt_tokens_total` on engines that report only the total. On SGLang and TensorRT-LLM, it counts `sglang:prompt_tokens_total` or `trtllm_prompt_tokens_total`.
 
 ## Engines and engine role history
 
@@ -154,7 +160,7 @@ Each panel has its own page controls. Page *n* of one panel lists the same engin
 
 Engines that left during the selected time range follow the current engines. Each carries its ID and `(left)` as its label, and its lane ends at the engine's last sample.
 
-The **Resident** and **Engine running** bars scale to the busiest engine.
+The **Resident** and **Running** bars scale to the busiest engine.
 
 | Column         | Shows                                                                                                                                                                                                  |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -163,7 +169,7 @@ The **Resident** and **Engine running** bars scale to the busiest engine.
 | Role           | Current pool assignment: Prefill, Decode or Colocated                                                                                                                                                  |
 | State          | The most serious [engine state](#engine-states)                                                                                                                                                        |
 | Resident       | Narwhal requests currently on the engine                                                                                                                                                               |
-| Engine running | Requests the engine reports as running in `vllm:num_requests_running`, `sglang:num_running_reqs` or `trtllm_num_requests_running`                                                                                                     |
+| Running        | Requests the engine reports as running in `vllm:num_requests_running`, `sglang:num_running_reqs` or `trtllm_num_requests_running`                                                                                                     |
 | KV cache       | KV cache use from `vllm:kv_cache_usage_perc`, `sglang:token_usage` or `trtllm_kv_cache_utilization`, amber from 80% and red from 95%                                                                                                  |
 | Prefix hits    | Share of prompt tokens served from the engine's prefix cache: `vllm:prefix_cache_hits_total` over `vllm:prefix_cache_queries_total`, `sglang:cached_tokens_total` over `sglang:prompt_tokens_total`, or `trtllm_prompt_cached_tokens_total` over `trtllm_prompt_tokens_total` |
 | Tokens/s       | Prompt tokens prefilled per second on prefill engines, and output tokens per second on decode and colocated engines                                                                                    |
@@ -194,7 +200,7 @@ When a Narwhal alert starts firing, a red (page) or yellow (warning) dashed mark
 
 **Fleet events** gives each alert its own row. `NarwhalEngineDown` gets one row per engine. A red or yellow bar marks the time the alert fires.
 
-When no alert fired in the selected time range, **Fleet events** shows one empty row labelled **No alerts in this window**.
+When no alert fired in the selected time range, **Fleet events** shows one empty row labelled **No alerts fired**.
 
 A cyan marker on every chart marks a membership change. The dashboard compares each router's [membership generation](../telemetry/03-Metrics-and-Control.md#reading-membership-changes) at each point of the chart with the point before. It marks a change only on a router that reported ready at the earlier point and reports ready at this one.
 
@@ -214,13 +220,7 @@ A light green marker on every chart marks a router takeover. A takeover is a rou
 
 ## Pool assignments
 
-The teal line counts prefill engines, the blue line counts decode engines and the red line counts engines the breaker ejected. Mirrored steps in the teal and blue lines mark a role flip.
-
-## Latency and token throughput
-
-**Time to first token** plots the p50, p95 and p99 time from router arrival to the end of prefill. **Time per output token** plots the same percentiles of each ended request's average time between output tokens after prefill. Each panel draws the selected router's SLO as a dashed red line. When p95 is above that line, more than 5% of requests in the window missed the SLO.
-
-**Token throughput** plots two rates: prompt tokens the engines prefill (**Prefill/s**) and output tokens the router observes (**Decode/s**). Prefill/s leaves out engines in the decode role, which count each prompt they receive or already hold. On vLLM, it counts the `local_compute` and `local_cache_hit` prompt tokens, or `vllm:prompt_tokens_total` on engines that report only the total. On SGLang and TensorRT-LLM, it counts `sglang:prompt_tokens_total` or `trtllm_prompt_tokens_total`.
+The teal **prefill engines** line counts prefill engines, the blue **decode engines** line counts decode engines and the red **ejected engines** line counts engines the breaker ejected. The legend beside the chart gives each line's last value. With as many prefill as decode engines, the teal line covers the blue one. Mirrored steps in the teal and blue lines mark a role flip.
 
 ## Pool pressure, admission and queue depth
 
@@ -277,6 +277,14 @@ On Kubernetes the controller hands the status to the routers through a ConfigMap
 | ------ | ---------------------------------------------------------------------------------------------------------------------------- |
 | busy   | Share of wall time the event-loop thread spends on CPU, from `rate(narwhal_event_loop_busy_seconds_total)`, on the left axis |
 | lag    | `narwhal_event_loop_lag_seconds`, the delay beyond the latest scheduled monitoring deadline, on the right axis               |
+
+## Router pair
+
+The **Router pair** row comes last and loads collapsed. Click its title to open it.
+
+**Router roles** gives each selected router a lane. The lane shows the router's lease role over the selected time range, from [`narwhal_router_role`](../telemetry/03-Metrics-and-Control.md#reading-router-lease-gauges). The lane colours are green for Active, grey for Standby, maroon for Fenced, and red for Down while the router's scrape fails. A second lane for each router shows its `narwhal_router_lease_epoch`.
+
+**Lease witness**, below **Router roles**, shows the [`narwhal-witness`](../telemetry/03-Metrics-and-Control.md#reading-the-lease-witness) of a pair started with `--lease-url`. Each router gets a green lane while the witness counts its lease unexpired, and the Witness lane turns red while the witness's scrape fails. The lanes below give the lease epoch, the claims the witness refused in the last minute and the seconds left of a start hold. When Prometheus scraped no witness for the fleet in the selected time range, the panel shows one lane labelled **No witness is scraped for this fleet**. A fleet with a single router shows it because it has no witness. A router pair shows it when the monitoring stack was started without `--witness-url`.
 
 ## Engine states
 
