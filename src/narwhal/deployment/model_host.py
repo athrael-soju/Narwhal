@@ -1,17 +1,6 @@
 """Stage a checkpoint tree in a model directory, with the Python standard library only.
 
-The `model` stage runs this module's source on each engine host with `python3 -c`, before
-Narwhal is installed there. The workstation first sends one JSON line on standard input: the
-action, the model directory, the expected tree digest and the source of `checkpoint.py`, which
-hashes the tree as discovery does. The action `receive` then reads a tar stream of the tree
-from the rest of standard input. The action `copy` copies a directory on the host.
-
-Either action builds the tree in a hidden directory beside the model directory, hashes it, and
-renames it into place only when its digest is the expected one. The next stage of the directory
-removes a hidden directory that an interrupted stage left. A lock beside the model directory
-keeps hosts that share it through a network mount from staging it at once.
-
-The Kubernetes model Job imports the same functions from the installed package.
+The `model` stage runs this source on each host with `python3 -c`, before Narwhal is installed.
 """
 
 from __future__ import annotations
@@ -31,11 +20,9 @@ from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from typing import IO, Any
 
-# The record of a staged tree, inside the directory the tree digest leaves out.
 MARKER = ".cache/huggingface/narwhal-staged.json"
 # The prefix of a failure line, as every host script of `narwhal deploy` writes it.
 FAILURE = "narwhal-host: "
-# Hidden siblings of a model directory: the tree being built, the tree being replaced, the lock.
 _PART = re.compile(r"\.(?P<name>.+)\.narwhal-(?:old-)?[0-9a-f]{32}")
 _CHUNK = 8 * 1024 * 1024
 
@@ -67,12 +54,7 @@ def safe_name(name: str) -> PurePosixPath:
 
 
 def staged(checkpoint: Any, root: Path, expected: str) -> str | None:
-    """Return the file status fingerprint of `root` when it holds the tree with digest `expected`.
-
-    The marker a stage wrote names the digest and the status of the tree it staged, and a
-    matching status shows that no file changed since, without reading one. A directory with no
-    marker, such as one staged by hand, is hashed once and marked when it matches.
-    """
+    """Return the file status fingerprint of `root` if it holds the tree with digest `expected`."""
     if root.is_symlink() or not (root / "config.json").is_file():
         return None
     try:
@@ -211,8 +193,7 @@ def stage(
 ) -> dict[str, str]:
     """Stage the tree from `stream`, a tar, or from directory `source` at `target`.
 
-    Returns the tree digest, its status fingerprint and whether the stage `kept` a tree that
-    already matched or `staged` a new one. A tree whose digest differs is removed and refused.
+    A tree whose digest differs is removed and refused.
     """
     _check_target(target)
     with locked(target):
@@ -246,11 +227,7 @@ def stage(
 def promote(checkpoint: Any, tree: Path, manifest: dict[str, Any], root: Path) -> str:
     """Make `root` hold exactly the files of `tree`, whose `manifest` matched, and mark it.
 
-    `root` is a mount point, as a Kubernetes model volume is, so it cannot be renamed. The
-    function hard-links each file beside its place and renames the link over the old file, or
-    copies the file where the volume refuses links. It then removes every file the tree lacks
-    and writes the marker last. Until then, the tree at `root` is the old one, a mix that fails
-    the digest check, or the new one. An interrupted stage links the same files again.
+    `root` is a mount point, so the function links or copies files in place instead of renaming.
     """
     wanted = [str(row["path"]) for row in manifest["files"]]
     scratch = root / ".cache" / "huggingface"
@@ -289,7 +266,6 @@ def promote(checkpoint: Any, tree: Path, manifest: dict[str, Any], root: Path) -
             path.unlink()
     os.sync()
     if linked and all(os.path.samefile(tree / name, root / name) for name in wanted):
-        # Every file is the very file whose digest matched, and no other file is left.
         status_sha256 = str(checkpoint.checkpoint_status(root))
     else:
         found = checkpoint.inspect_checkpoint(root)
