@@ -15,7 +15,8 @@ Start a router with `narwhal-serve --fleet PATH`, with the router's [control tok
 | The fleet configuration fails to load | `2` |
 | The router configuration fails validation | `2` |
 | `NARWHAL_ROUTER_TOKEN` is unset or holds fewer than 32 random bytes | `2` |
-| A renewal of the lease the router held failed, and the lease store answered a read again | `3` |
+| A startup check fails, such as a rejected first-token calibration, a profile set that does not match the fleet or a failed engine generation check. The log above the exit names the check | `1` |
+| A renewal of the lease the router held failed, and the lease store answered a read again. No other failure exits with `3` | `3` |
 
 ## Serving options
 
