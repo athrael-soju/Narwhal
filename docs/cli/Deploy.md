@@ -91,7 +91,7 @@ It writes `narwhal-fleet.yaml` and its secrets file as [`init`](#writing-the-fle
 
 With a fleet file present, `run` deploys it as written and refuses these options with exit code `2`. A later `narwhal deploy run` with no options resumes or redeploys the fleet.
 
-`init` and `run` warn when the router's address is a public one, which `init` takes from the default route of engine 1's host. Set `spec.ssh.router.url` to an address of another interface to serve there. `plan` and later runs note it too.
+`init` and `run` warn when the router's address is a public one, which `init` takes from the default route of engine 1's host, or from the interface that `--interface` names. To serve on another interface, remove the fleet and secrets files and write them again with `--interface <name>`. `plan` and later runs note it too.
 
 Before its first stage, `run` makes [the checks `plan` makes on each host](#what-plan-checks-on-each-host), the first-token estimate and the check of the model's dtype. It stops there with exit code `1` on a problem, so a run that skipped `plan` does not fail minutes in.
 
@@ -321,7 +321,7 @@ On each host, over SSH, `init` pulls the release's `narwhal-host` image, checks 
 
 `init` fetches a `--model` of `hf://<owner>/<name>` or `s3://<bucket>/<prefix>` once, on the workstation, into `runs/models`, the cache that the `model` stage reads. The fetch gives the tree digest and `config.json`. A Hub source is pinned to the commit that `main` names. `--model-token-env NAME` names the workstation variable that holds a private source's token.
 
-`init` writes no engine topology. `discover` derives the engines, their GPUs, ports, fabric interface, HCA port and transport from the hosts on every run, as [Engine topology](../configuration/04-Deployment-Inputs.md#engine-topology) describes. `init` applies the same derivation to check the hosts, and prints the topology that `discover` will derive. It refuses a host with too few GPUs for its engines. With `--transport ucx_rdma` it also refuses a host with no ACTIVE HCA port that has a verbs device. It derives:
+`init` writes no engine topology, except `spec.engines.fabricInterface` with `--interface`. `discover` derives the engines, their GPUs, ports, fabric interface, HCA port and transport from the hosts on every run, as [Engine topology](../configuration/04-Deployment-Inputs.md#engine-topology) describes. `init` applies the same derivation to check the hosts, and prints the topology that `discover` will derive. It refuses a host with too few GPUs for its engines. With `--transport ucx_rdma` it also refuses a host with no ACTIVE HCA port that has a verbs device. It derives:
 
 | Value | From |
 | --- | --- |
@@ -331,8 +331,9 @@ On each host, over SSH, `init` pulls the release's `narwhal-host` image, checks 
 | `engines.model.treeSha256` | The tree digest every host's checkpoint shares, or that of the fetched tree |
 | `engines.model.fetch` | A `--model` source, with a Hub source's commit in `revision` |
 | `spec.ssh.hosts` | Each `--hosts` destination, named `node-1`, `node-2` and so on as discovery names them. A host whose inspection finds no GPU device node gets `engines: false`. `init` refuses hosts that all lack one, a host whose GPUs it cannot read, and a host without GPUs that takes no role. Leave such a host out of `--hosts` |
-| `spec.ssh.router.url` | Port 8000 at the address of the default route's interface on engine 1's host. The fleet runs one router there |
-| `spec.ssh.standby`, `spec.ssh.loadBalancer`, `spec.ssh.lease.witnessHost` | With `--router-pair`, a standby router at port 8000 on a host besides the primary's. HAProxy at port 8080 and the witness go on a third host, the first host without GPUs where one is listed. Each is at its default route's address. Without it, none: the fleet runs one router, with no failover |
+| `spec.ssh.router.url` | Port 8000 at the address of the default route's interface on engine 1's host, or of the interface that `--interface` names. The fleet runs one router there |
+| `engines.fabricInterface` | `--interface` only. `discover` gives each engine and its sidecar the address of this interface on its host |
+| `spec.ssh.standby`, `spec.ssh.loadBalancer`, `spec.ssh.lease.witnessHost` | With `--router-pair`, a standby router at port 8000 on a host besides the primary's. HAProxy at port 8080 and the witness go on a third host, the first host without GPUs where one is listed. Each is at its default route's address, or at the address of the interface that `--interface` names. Without it, none: the fleet runs one router, with no failover |
 | `spec.ssh.modelDir`, `spec.ssh.runDir` | The `--model` directory, or `~/narwhal/models/<name>` for a source, and `~/narwhal/runs`, below the SSH user's home. When the homes differ, `spec.ssh.engines` gives each engine its own host's |
 | `spec.ssh.monitoring.fleetName` | `--name`, `first-fleet` by default, which also names the run directory |
 | `NARWHAL_TRANSFER_TRANSPORT` in `engines.launch` | `--transport` only |
@@ -555,7 +556,7 @@ Each option applies to these subcommands:
 - `--config`: every subcommand except `init`, `plan`, `run`, `status` and `down`.
 - `--target`: `init`, `plan`, `run`, `status` and `down`.
 - `--model`: `init` and `plan`.
-- `--engine-key`, `--backend`, `--transport`, `--known-hosts`, `--jump`, `--name`, `--router-pair` and `--model-token-env`: `init`.
+- `--engine-key`, `--backend`, `--transport`, `--known-hosts`, `--jump`, `--name`, `--router-pair`, `--model-token-env` and `--interface`: `init`.
 - `--release` and `--release-manifest`: `init`, `plan` and `run`.
 - `--skip-signature-check`: `init`, `plan` and `run` on SSH hosts, with `--release-manifest`.
 - `--namespace`: `status` and `down` with `--target kubernetes`.
@@ -589,6 +590,7 @@ Each option applies to these subcommands:
 | `--backend` | The launch policy's own | For `init` and a first `run`, the engine backend, such as `sglang`. `init` writes it as the launch entry `NARWHAL_ENGINE_BACKEND` and derives the context and calibration lengths for it. | A backend name |
 | `--transport` | None written: `discover` derives the transport | For `init` and a first `run`, how the engines send KV. `init` writes it as the launch entry `NARWHAL_TRANSFER_TRANSPORT`. `ucx_tcp` caps the context at 8,192 tokens. | `ucx_tcp` or `ucx_rdma` |
 | `--gpus-per-engine` | `discover` derives the engines: two on one host, one on each of several, each with an equal share of its host's GPUs | For `init --target ssh` and a first `run`, how many GPUs each engine takes. Every host then runs as many engines as its GPUs hold. The fleet names each engine in `spec.engines.nodes`, the first engine of every host before any second one. `init` refuses a value that does not divide a host's GPUs, because the engines of a host share its GPUs equally. It also refuses a value that leaves the fleet fewer than two engines. | A whole number of at least 1 |
+| `--interface` | The default route's interface | For `init --target ssh` and a first `run`, the network interface every host serves on. The routers and HAProxy listen at its address on their host, and `init` writes it as `spec.engines.fabricInterface`, so the engines and their sidecars serve there too. `init` refuses a host that lacks the interface or holds no single global address on it. On an interface with both an IPv4 and an IPv6 global address, the address is the one of the default route's IP version. Over `ucx_rdma`, `init` also refuses an engine host where the interface has no ACTIVE HCA port with a verbs device. | An interface name, such as `eth1` |
 | `--namespace` | The namespace the run directory follows | For `status` and `down` with `--target kubernetes` and no `--fleet`, the namespace whose fleet to follow. | A DNS label |
 | `--out` | `narwhal-fleet.yaml` for `init --target ssh`. Required for `discover`, `transfer-measure`, `fabric` and `cache-groups` | For `init`, the fleet file to write, with its secrets file beside it. For `discover`, `transfer-measure` and `fabric`, a new directory for the discovery output, the handoff measurements or the fabric evidence, created at mode 0700. For `cache-groups`, the directory for `cache-groups.json`, created at mode 0700 when absent. | For `cache-groups`, a directory without `cache-groups.json`. Otherwise, a path that does not exist |
 | `--cache-layout` | None | `ROLE=PATH`: the `cache-layout.json` that `narwhal-engine capture-cache` wrote for the role. Repeatable, once for each engine that captures its cache layout. | An `engine-<n>` role of the launch records |
