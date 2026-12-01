@@ -148,7 +148,11 @@ SECRET = Kind("", "v1", "Secret", "secrets")
 # The user of the Grafana admin login the controller generates, and the bytes of its password.
 GRAFANA_ADMIN_USER = "admin"
 GRAFANA_PASSWORD_BYTES = 24
+# How often the Lease holder makes the Grafana admin Secret again, should someone delete it.
+GRAFANA_ADMIN_SECONDS = 60.0
 _SECRET_KEY = re.compile(r"[-._a-zA-Z0-9]{1,253}")
+# What the log last said of a Grafana admin Secret that exists.
+_EXISTS = "exists"
 # The labels the Secret takes from the Deployment that owns it.
 _GRAFANA_LABELS = (
     "app.kubernetes.io/name",
@@ -1066,9 +1070,9 @@ class Controller:
         # One status write at a time: a pass's, an export's or a fleet request's. The informer's
         # handler takes it under the informer's lock, so no holder of it takes the informer's lock.
         self._status_lock = threading.RLock()
-        # Whether the Grafana admin Secret the settings name exists, and the last reason it
-        # could not be made.
-        self._grafana_admin = settings.grafana_admin is None
+        # When the Grafana admin Secret the settings name is next made if it is missing, on
+        # `monotonic`, and what the log last said of it.
+        self._grafana_admin_due = -math.inf
         self._grafana_admin_said = ""
 
     # Leadership.
@@ -1231,8 +1235,9 @@ class Controller:
         """
         if not self.lease.valid():
             return False
-        if not self._grafana_admin:
-            self._grafana_admin = self.make_grafana_admin()
+        if self._monotonic() >= self._grafana_admin_due:
+            made = self.make_grafana_admin()
+            self._grafana_admin_due = self._monotonic() + (GRAFANA_ADMIN_SECONDS if made else 0.0)
         object_key = self.queue.get(timeout_s)
         if object_key is None:
             return False
@@ -1248,7 +1253,8 @@ class Controller:
     def make_grafana_admin(self) -> bool:
         """Create the Grafana admin Secret the settings name, owned by its Deployment.
 
-        Nothing is created when a Secret of that name exists. Return whether it exists now.
+        Nothing is created when a Secret of that name exists. The controller cannot read the
+        Secret, so the create's answer says whether it exists. Return whether it exists now.
         """
         admin = self.settings.grafana_admin
         if admin is None:
@@ -1295,11 +1301,16 @@ class Controller:
                 },
             )
         except Conflict:
-            log.info("the Grafana admin Secret %s exists; leaving it as it is", admin["secretName"])
+            if self._grafana_admin_said != _EXISTS:
+                log.info(
+                    "the Grafana admin Secret %s exists; leaving it as it is", admin["secretName"]
+                )
+                self._grafana_admin_said = _EXISTS
             return True
         except KubernetesError as exc:
             return self._grafana_admin_waits(str(exc))
         log.info("created the Grafana admin Secret %s", admin["secretName"])
+        self._grafana_admin_said = _EXISTS
         return True
 
     def _grafana_admin_waits(self, reason: str) -> bool:

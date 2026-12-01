@@ -1223,8 +1223,8 @@ class EditTests(ControllerTest):
 class GrafanaAdminTests(ControllerTest):
     """The Grafana admin Secret the chart's settings name.
 
-    The Lease holder creates it once. Grafana's Deployment owns it, and the controller never
-    replaces or reads it.
+    The Lease holder creates it whenever it is missing. Grafana's Deployment owns it, and the
+    controller never replaces or reads it.
     """
 
     ADMIN: ClassVar[dict[str, str]] = {
@@ -1319,6 +1319,30 @@ class GrafanaAdminTests(ControllerTest):
         self.store.delete(SECRET_KIND, NAMESPACE, "grafana-admin")
         self.assertTrue(first.make_grafana_admin())
         self.assertNotEqual(self.login()["password"], password)
+
+    def test_a_login_deleted_while_the_fleet_runs_is_made_again_within_a_minute(self):
+        self.grafana()
+        controller = self.leader()
+        self.work(controller)
+        password = self.login()["password"]
+        self.store.delete(SECRET_KIND, NAMESPACE, "grafana-admin")
+        controller.work_once()
+        self.assertIsNone(self.secret())
+        self.store.clock.advance(kubernetes_controller.GRAFANA_ADMIN_SECONDS)
+        controller.work_once()
+        self.assertNotEqual(self.login()["password"], password)
+        # A Deployment made again takes its Secret with the old one, and owns the next login.
+        self.store.delete(DEPLOYMENT, NAMESPACE, "grafana")
+        self.store.settle()
+        self.assertIsNone(self.secret())
+        grafana = self.grafana()
+        self.store.clock.advance(kubernetes_controller.GRAFANA_ADMIN_SECONDS)
+        controller.work_once()
+        secret = self.secret()
+        assert secret is not None
+        self.assertEqual(
+            [r["uid"] for r in secret["metadata"]["ownerReferences"]], [grafana["metadata"]["uid"]]
+        )
 
     def test_a_secret_someone_made_stays_as_it_is(self):
         self.grafana()
