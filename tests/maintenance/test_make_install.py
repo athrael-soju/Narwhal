@@ -54,18 +54,22 @@ class VenvInstallTests(unittest.TestCase):
                     self.make(target, pip=False),
                     [
                         "python -m pip --version",
-                        f"uv pip install --python {python} -e .[{extra}] -c constraints-dev.txt",
+                        f"uv pip install --python {python} -e .[{extra}] -c constraints-dev.txt"
+                        " --build-constraint constraints-dev.txt",
                     ],
                 )
 
-    def test_a_venv_with_pip_installs_with_its_pip(self):
-        self.assertEqual(
-            self.make("docs-setup", pip=True),
-            [
-                "python -m pip --version",
-                "python -m pip install -e .[docs] -c constraints-dev.txt",
-            ],
-        )
+    def test_a_venv_with_pip_installs_only_the_hashed_pins(self):
+        for target, extra in (("docs-setup", "docs"), ("sync", "dev")):
+            with self.subTest(target=target):
+                self.assertEqual(
+                    self.make(target, pip=True),
+                    [
+                        "python -m pip --version",
+                        "python tools/maintenance/install_pinned.py --project ."
+                        f" --extras {extra} --editable",
+                    ],
+                )
 
 
 @unittest.skipUnless(shutil.which("make"), "needs make")

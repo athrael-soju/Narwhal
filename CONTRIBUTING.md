@@ -14,7 +14,7 @@ git switch -c describe-your-change upstream/main
 
 Run all `make` commands from the repository root. `make help` lists them.
 
-`make setup` creates `.venv` if missing and installs the package with its development dependencies, pinned by `constraints-dev.txt`:
+`make setup` creates `.venv` if missing and installs the package with its development dependencies, pinned by `constraints-dev.txt`. Each pin carries the SHA-256 of every file PyPI holds for it, and `tools/maintenance/install_pinned.py` installs only the resolved pins in pip's hash-checking mode, then the package without its dependencies:
 
 ```bash
 make setup
@@ -32,7 +32,7 @@ Run the local checks:
 make check
 ```
 
-After any change to `pyproject.toml` or `constraints-dev.txt`, reinstall against the pins with:
+To add or change a pin, write it as a bare `name==version` line, with an optional `; marker`, and write its hashes with `python tools/maintenance/hash_constraints.py`. An install fails when it needs a package that the file does not pin. After any change to `pyproject.toml` or `constraints-dev.txt`, reinstall against the pins with:
 
 ```bash
 make sync
@@ -44,7 +44,7 @@ To use an existing virtual environment, set `VENV_PYTHON`. It applies to `make s
 make sync VENV_PYTHON=/path/to/venv/bin/python
 ```
 
-A venv made with `uv venv` has no pip. `make sync` and `make docs-setup` install into it with `uv pip install`, which needs `uv` on `PATH`.
+A venv made with `uv venv` has no pip. `make sync` and `make docs-setup` install into it with `uv pip install`, which needs `uv` on `PATH` and checks the same hashes.
 
 These targets run the checks:
 
@@ -59,7 +59,7 @@ These targets run the checks:
 | `make links`               | Checks links and HTML targets in unfenced Markdown, heading anchors, and canonical Narwhal URLs                                                |
 | `make docs-build`          | Builds the public site in strict mode and reports navigation, asset, and rendering errors                                                      |
 | `make test`                | Runs the unit suite                                                                                                                            |
-| `make chart-check`         | Installs the pinned helm and kubeconform into `local/bin`, then lints the Helm chart, validates its manifests and runs the chart tests          |
+| `make chart-check`         | Installs the pinned helm and kubeconform into `local/bin`, then lints the Helm chart, validates its manifests against pinned schemas and runs the chart tests |
 | `make chart-e2e`           | Installs the pinned kind and kubectl too, then runs the chart and the fleet controller on kind and fails over its router pair                   |
 
 Stage new files with `git add` before running `make publication`.
@@ -80,7 +80,7 @@ make test TEST_ARGS='-k failover -v'
 
 `make unit` and `make check` always run the full unit suite and ignore `TEST_ARGS`, including one set in the environment. `tools/maintenance/run_unit.py` splits the modules into one process per CPU, at most 4, balanced by the seconds in `tools/maintenance/unit_weights.py`. `make unit UNIT_JOBS=1` runs one process. After adding a slow test module, run `python tools/maintenance/run_unit.py --weigh --jobs 1` to record its weight.
 
-To run the remote CI on a pull request, tick **Run CI** in its description. It runs again on each push while the box stays ticked. You can also start it from GitHub Actions or with `gh workflow run ci.yml --ref <branch>`.
+To run the remote CI on a pull request, tick **Run CI** in its description. It runs again on each push while the box stays ticked. A Dependabot pull request runs it on each push without the box. You can also start it from GitHub Actions or with `gh workflow run ci.yml --ref <branch>`.
 
 On the GitHub-hosted runners, the suite covers:
 
@@ -463,7 +463,9 @@ Before the `publish` job creates the GitHub release, the same workflow publishes
 
 The jobs use no secret. GHCR makes a new package private. On the first publish, while `pypi` waits for approval, set `narwhal`, `narwhal-host` and `charts/narwhal` to public in the package settings. Connect each to this repository if GHCR has not.
 
-To bump an upstream image, change its pin in `release_manifest.py`, and the narwhal chart's default in `values.yaml`. For the monitoring images, change the pin in `src/narwhal/observability/stack/start/services.py` and `compose.yml`. The unit suite fails while they differ.
+Every Monday, `.github/workflows/digests.yml` runs `tools/maintenance/refresh_digests.py`. The script moves each image that a tracked file pins by tag and digest to the digest its tag names that day, in every file that holds the old digest, and keeps the tag. When a digest moved, the workflow force-pushes the change to `automation/image-digests`, opens or updates its pull request to `main`, and runs CI on it. An image pinned by digest alone keeps its digest. Dependabot proposes the action pins and the Python pins weekly.
+
+To bump an upstream image to a new tag, change its pin in `release_manifest.py`, and the narwhal chart's default in `values.yaml`. For the monitoring images, change the pin in `src/narwhal/observability/stack/start/services.py` and `compose.yml`. The unit suite fails while they differ.
 
 Before a release that changes the publishing, rehearse it:
 

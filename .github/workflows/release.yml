@@ -58,7 +58,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-      - run: pip install -e '.[dev]' -c constraints-dev.txt
+      - run: python tools/maintenance/install_pinned.py --project . --extras dev --editable
       - run: make check VENV_PYTHON=python
       - run: python tools/maintenance/release.py check --release
       - run: python -m build
@@ -235,7 +235,7 @@ jobs:
           python-version: '3.12'
       # Needs the installed package: the release tool reads engine images from its registered backends.
       - name: Install the package
-        run: pip install . -c constraints-dev.txt
+        run: python tools/maintenance/install_pinned.py --project .
       - name: Install the pinned helm
         run: |
           python3 tools/maintenance/chart_tools.py "$RUNNER_TEMP/tools"
@@ -317,7 +317,7 @@ jobs:
           python-version: '3.12'
       # Needs the installed package: the release tool reads engine images from its registered backends.
       - name: Install the package
-        run: pip install . -c constraints-dev.txt
+        run: python tools/maintenance/install_pinned.py --project .
       - name: Write the release manifest
         env:
           GH_TOKEN: ${{ github.token }}

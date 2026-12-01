@@ -1,18 +1,19 @@
 name: ci
 on:
   workflow_dispatch: {}
-  # A pull request runs the suite only while its description ticks "Run CI".
+  # A pull request runs the suite only while its description ticks "Run CI". A Dependabot pull
+  # request cannot tick it, so it runs the suite on each push.
   pull_request:
     types: [opened, edited, synchronize, reopened]
 concurrency:
   # A run that skips the suite must not share the suite's group, or it cancels the running suite.
-  group: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.body, '- [x] Run CI') && (github.event.action != 'edited' || (github.event.changes.body != null && !contains(github.event.changes.body.from, '- [x] Run CI'))))) && format('ci-{0}', github.ref) || format('ci-skip-{0}', github.run_id) }}
+  group: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.user.login == 'dependabot[bot]' && github.event.action != 'edited') || (contains(github.event.pull_request.body, '- [x] Run CI') && (github.event.action != 'edited' || (github.event.changes.body != null && !contains(github.event.changes.body.from, '- [x] Run CI'))))) && format('ci-{0}', github.ref) || format('ci-skip-{0}', github.run_id) }}
   cancel-in-progress: true
 permissions:
   contents: read
 jobs:
   checks:
-    if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.body, '- [x] Run CI') && (github.event.action != 'edited' || (github.event.changes.body != null && !contains(github.event.changes.body.from, '- [x] Run CI'))))) }}
+    if: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.user.login == 'dependabot[bot]' && github.event.action != 'edited') || (contains(github.event.pull_request.body, '- [x] Run CI') && (github.event.action != 'edited' || (github.event.changes.body != null && !contains(github.event.changes.body.from, '- [x] Run CI'))))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -24,7 +25,7 @@ jobs:
         with:
           python-version: '3.12'
           cache: pip
-      - run: pip install -e '.[dev]' -c constraints-dev.txt
+      - run: python tools/maintenance/install_pinned.py --project . --extras dev --editable
       - name: Pull the pinned Prometheus image for the State query tests
         run: |
           docker pull "$(sed -n 's/^ *image: *\(prom\/prometheus:.*\)$/\1/p' src/narwhal/observability/stack/compose.yml)"
@@ -36,7 +37,7 @@ jobs:
         run: python tools/maintenance/release.py check --release
 
   unit:
-    if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.body, '- [x] Run CI') && (github.event.action != 'edited' || (github.event.changes.body != null && !contains(github.event.changes.body.from, '- [x] Run CI'))))) }}
+    if: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.user.login == 'dependabot[bot]' && github.event.action != 'edited') || (contains(github.event.pull_request.body, '- [x] Run CI') && (github.event.action != 'edited' || (github.event.changes.body != null && !contains(github.event.changes.body.from, '- [x] Run CI'))))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 8
     strategy:
@@ -51,11 +52,11 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
           cache: pip
-      - run: pip install -e '.[dev]' -c constraints-dev.txt
+      - run: python tools/maintenance/install_pinned.py --project . --extras dev --editable
       - run: make unit VENV_PYTHON=python
 
   package:
-    if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.body, '- [x] Run CI') && (github.event.action != 'edited' || (github.event.changes.body != null && !contains(github.event.changes.body.from, '- [x] Run CI'))))) }}
+    if: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.user.login == 'dependabot[bot]' && github.event.action != 'edited') || (contains(github.event.pull_request.body, '- [x] Run CI') && (github.event.action != 'edited' || (github.event.changes.body != null && !contains(github.event.changes.body.from, '- [x] Run CI'))))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 8
     strategy:
@@ -68,7 +69,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
-      - run: python -m pip install build twine
+      - run: python tools/maintenance/install_pinned.py build twine
       - run: python -m build
       - run: twine check dist/*
       - name: Smoke-test the installed wheel outside the checkout
@@ -90,12 +91,12 @@ jobs:
           git init -q
           git add -A
           git -c user.name='Narwhal CI' -c user.email='ci@narwhal.invalid' commit -qm 'test: stage source archive for deployment bundle checks'
-          python -m pip install '.[dev,docs]' -c constraints-dev.txt
+          python tools/maintenance/install_pinned.py --project . --extras dev,docs
           make docs-build VENV_PYTHON=python
           make unit VENV_PYTHON=python
 
   image:
-    if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.body, '- [x] Run CI') && (github.event.action != 'edited' || (github.event.changes.body != null && !contains(github.event.changes.body.from, '- [x] Run CI'))))) }}
+    if: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.user.login == 'dependabot[bot]' && github.event.action != 'edited') || (contains(github.event.pull_request.body, '- [x] Run CI') && (github.event.action != 'edited' || (github.event.changes.body != null && !contains(github.event.changes.body.from, '- [x] Run CI'))))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -110,7 +111,7 @@ jobs:
           done
 
   gates:
-    if: ${{ always() && (github.event_name != 'pull_request' || (contains(github.event.pull_request.body, '- [x] Run CI') && (github.event.action != 'edited' || (github.event.changes.body != null && !contains(github.event.changes.body.from, '- [x] Run CI'))))) }}
+    if: ${{ always() && (github.event_name != 'pull_request' || (github.event.pull_request.user.login == 'dependabot[bot]' && github.event.action != 'edited') || (contains(github.event.pull_request.body, '- [x] Run CI') && (github.event.action != 'edited' || (github.event.changes.body != null && !contains(github.event.changes.body.from, '- [x] Run CI'))))) }}
     needs: [checks, unit, package, image]
     runs-on: ubuntu-latest
     timeout-minutes: 1

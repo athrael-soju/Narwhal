@@ -206,7 +206,8 @@ class ReleaseTriggerTests(unittest.TestCase):
             installed = [
                 index
                 for index, step in enumerate(before)
-                if step.get("run", "").strip() == "pip install . -c constraints-dev.txt"
+                if step.get("run", "").strip()
+                == "python tools/maintenance/install_pinned.py --project ."
             ]
             self.assertTrue(installed, name)
             self.assertLess(python[0], installed[0], name)
