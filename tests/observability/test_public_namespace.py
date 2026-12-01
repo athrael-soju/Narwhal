@@ -512,8 +512,8 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
             [row["title"] for row in rows],
             [
                 "Headline",
-                "Latency and token throughput",
                 "Engines",
+                "Latency and token throughput",
                 "Request outcomes and fleet events",
                 "Pool assignments",
                 "Pool pressure, admission and queue depth",
@@ -535,8 +535,9 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
                 )
             ]
 
+        self.assertEqual(titles(rows[1]), ["", "Engine role history"])
         self.assertEqual(
-            titles(rows[1]), ["Time to first token", "Time per output token", "Token throughput"]
+            titles(rows[2]), ["Time to first token", "Time per output token", "Token throughput"]
         )
         self.assertEqual(titles(rows[-1]), ["Router roles", "Lease witness"])
         for row in rows:
@@ -544,18 +545,21 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
                 with self.subTest(row=row["title"], panel=item["spec"]["element"]["name"]):
                     self.assertLessEqual(item["spec"]["x"] + item["spec"]["width"], 24)
 
-    def test_the_logo_tile_opens_the_headline_row(self):
+    def test_the_logo_block_opens_the_headline_row_at_the_tiles_height(self):
         spec = dashboard()["spec"]
-        [logo] = [
+        items = [
             item["spec"]
             for item in spec["layout"]["spec"]["rows"][0]["spec"]["layout"]["spec"]["items"]
-            if item["spec"]["x"] == 0
         ]
+        [logo] = [item for item in items if item["x"] == 0]
         panel = spec["elements"][logo["element"]["name"]]["spec"]
-        self.assertEqual((logo["width"], panel["vizConfig"]["kind"]), (2, "text"))
+        self.assertEqual((logo["width"], panel["vizConfig"]["kind"]), (3, "text"))
+        self.assertEqual({(item["y"], item["height"]) for item in items}, {(0, 5)})
+        self.assertNotIn("transparent", panel)
         content = panel["vizConfig"]["spec"]["options"]["content"]
         self.assertEqual(content.count("<img "), 1)
         self.assertIn('alt="Narwhal"', content)
+        self.assertIn("border-left:4px solid #43C9C5", content)
 
     def test_target_down_alerts_leave_the_tool_job_out(self):
         selectors = [
@@ -796,12 +800,15 @@ class PublicNamespaceTests(unittest.IsolatedAsyncioTestCase):
             item["spec"]["element"]["name"]: item["spec"]["width"]
             for item in spec["layout"]["spec"]["rows"][0]["spec"]["layout"]["spec"]["items"]
         }
-        self.assertEqual([widths[name] for _, name in row], [13, 5, 4])
+        self.assertEqual([widths[name] for _, name in row], [13, 5, 3])
         self.assertEqual(sum(widths.values()), 24)
         router = elements[row[2][1]]["spec"]["vizConfig"]["spec"]["options"]
+        # Each value gets its own box, with its name in small text on the line above it.
         self.assertEqual(
-            (router["orientation"], router["textMode"]), ("horizontal", "value_and_name")
+            (router["orientation"], router["textMode"], router["wideLayout"]),
+            ("horizontal", "value_and_name", False),
         )
+        self.assertLess(router["text"]["titleSize"], router["text"]["valueSize"])
 
         def columns(name):
             panel = elements[name]["spec"]

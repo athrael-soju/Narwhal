@@ -112,7 +112,7 @@ The charts and the headline row colour request outcomes, alerts, status values a
 
 The Narwhal logo opens the row and links to the project repository. The **Requests** and **Latency** tables beside it summarise the selected time range.
 
-**Router** gives each value its own line, with its name on the left. A line for each selected router, named by its instance, shows whether the router admits traffic. The **Alerts** line counts the Narwhal page and warning alerts firing now, so a healthy fleet shows 0. The count leaves out `NarwhalWatchdog`, which always fires, as [Monitor](../operate/02-Monitor.md) describes. When no selected router answered its scrape in the last 15 seconds, **Router** shows each one as Offline.
+**Router** gives each value its own box, with its name in small text above it. A box for each selected router, named by its instance, shows whether the router admits traffic. The **Alerts** box counts the Narwhal page and warning alerts firing now, so a healthy fleet shows 0. The count leaves out `NarwhalWatchdog`, which always fires, as [Monitor](../operate/02-Monitor.md) describes. When no selected router answered its scrape in the last 15 seconds, **Router** shows each one as Offline.
 
 | Requests column                    | Shows                                                                          |
 | ---------------------------------- | ------------------------------------------------------------------------------ |
@@ -142,12 +142,6 @@ Status colours:
 | Admission                       | Ready       |             | Not ready or Offline |
 | Alerts                          | 0           |             | 1 or more            |
 
-## Latency and token throughput
-
-**Time to first token** plots the p50, p95 and p99 time from router arrival to the end of prefill. **Time per output token** plots the same percentiles of each ended request's average time between output tokens after prefill. Each panel draws the selected router's SLO as a dashed red line. When p95 is above that line, more than 5% of requests in the window missed the SLO.
-
-**Token throughput** plots two rates: prompt tokens the engines prefill (**Prefill/s**) and output tokens the router observes (**Decode/s**). Prefill/s leaves out engines in the decode role, which count each prompt they receive or already hold. On vLLM, it counts the `local_compute` and `local_cache_hit` prompt tokens, or `vllm:prompt_tokens_total` on engines that report only the total. On SGLang and TensorRT-LLM, it counts `sglang:prompt_tokens_total` or `trtllm_prompt_tokens_total`.
-
 ## Engines and engine role history
 
 The engine table shows each engine the active router lists, 8 engines per page. A row gives the engine's backend, current role, state and load.
@@ -175,6 +169,12 @@ The **Resident** and **Running** bars scale to the busiest engine.
 | Tokens/s       | Prompt tokens prefilled per second on prefill engines, and output tokens per second on decode and colocated engines                                                                                    |
 
 In **Engine role history**, teal means Prefill, blue means Decode and violet means Colocated. A change between roles is a role flip. While an engine is out of service, its row takes the colour of its **State** cell in the engine table.
+
+## Latency and token throughput
+
+**Time to first token** plots the p50, p95 and p99 time from router arrival to the end of prefill. **Time per output token** plots the same percentiles of each ended request's average time between output tokens after prefill. Each panel draws the selected router's SLO as a dashed red line. When p95 is above that line, more than 5% of requests in the window missed the SLO.
+
+**Token throughput** plots two rates: prompt tokens the engines prefill (**Prefill/s**) and output tokens the router observes (**Decode/s**). Prefill/s leaves out engines in the decode role, which count each prompt they receive or already hold. On vLLM, it counts the `local_compute` and `local_cache_hit` prompt tokens, or `vllm:prompt_tokens_total` on engines that report only the total. On SGLang and TensorRT-LLM, it counts `sglang:prompt_tokens_total` or `trtllm_prompt_tokens_total`.
 
 ## Request outcomes and fleet events
 
