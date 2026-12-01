@@ -295,6 +295,14 @@ class InitTests(LocalFleet):
         self.assertEqual(code, 2)
         self.assertIn("--template applies to --target local only", result["errors"][0]["message"])
 
+    def test_an_input_refusal_names_the_subcommand_on_stderr(self):
+        _, result = run_cli(
+            "deploy", "init", "--target", "local", "--run", str(self.run_dir), "--jump", "j"
+        )
+        self.assertIn("narwhal: deploy init: --jump does not apply", result["stderr"])
+        _, result = run_cli("deploy", "init", "--target", "ssh", "--template", INSTALLED)
+        self.assertIn("narwhal: deploy init: --template applies to", result["stderr"])
+
 
 class LocalRunTests(LocalFleet):
     def test_plan_run_status_and_down_run_the_fleet_on_the_dev_stages(self):

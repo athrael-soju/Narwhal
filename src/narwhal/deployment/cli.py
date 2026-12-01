@@ -714,7 +714,8 @@ def _init(args: argparse.Namespace, env: dict[str, str]) -> int:
     ]
     if local:
         _invalid(
-            [f"--{option.replace('_', '-')} applies to --target local only" for option in local]
+            args.action,
+            [f"--{option.replace('_', '-')} applies to --target local only" for option in local],
         )
         return 2
     console = progress.terminal(results.json_mode())
@@ -748,7 +749,7 @@ def _write_fleet(
     if args.skip_signature_check and args.release_manifest is None:
         refused.append(_NEEDS_FILE)
     if refused:
-        _invalid(refused)
+        _invalid(args.action, refused)
         return None
     if args.skip_signature_check:
         print(f"Note: {_unsigned(args)}")
@@ -799,15 +800,19 @@ def _first_run(args: argparse.Namespace) -> int | None:
         return None
     names = ", ".join("--" + option.replace("_", "-") for option in given)
     if args.target != "ssh":
-        _invalid([f"{names}: these write the fleet file of SSH hosts; use them with --target ssh"])
+        _invalid(
+            args.action,
+            [f"{names}: these write the fleet file of SSH hosts; use them with --target ssh"],
+        )
         return 2
     out = args.fleet or Path(deploy_init.FLEET_FILE)
     if out.exists():
         _invalid(
+            args.action,
             [
                 f"{names}: {out} exists, and run deploys it as written; leave these options "
                 "out, or move the file aside to write a new one"
-            ]
+            ],
         )
         return 2
     written = _write_fleet(args, out, progress.terminal(results.json_mode()))
@@ -1033,15 +1038,15 @@ def _inputs(args: argparse.Namespace, env: dict[str, str]) -> dict[str, Any] | N
         return inputs
     except stage_run.InputError as error:
         terms = fleet_spec.terms if args.target == "ssh" else fleet_resource.fleet_terms
-        _invalid([terms(problem) for problem in error.problems])
+        _invalid(args.action, [terms(problem) for problem in error.problems])
         return None
 
 
-def _invalid(problems: Sequence[str]) -> None:
-    """Report each problem of the inputs as invalid input."""
+def _invalid(action: str, problems: Sequence[str]) -> None:
+    """Report each problem of the inputs of `action` as invalid input."""
     for problem in problems:
         results.record_error("invalid_input", problem, stage="inputs")
-        print(f"narwhal: deploy: {problem}", file=sys.stderr)
+        print(f"narwhal: deploy {action}: {problem}", file=sys.stderr)
     results.set_status("invalid_input")
 
 
@@ -2029,7 +2034,7 @@ def _local(args: argparse.Namespace) -> int:
             return _local_status(directory)
         return _local_down(args, directory)
     except stage_run.InputError as error:
-        _invalid(error.problems)
+        _invalid(args.action, error.problems)
         return 2
     except metadata.PackageNotFoundError as error:
         results.record_error("runtime_package_missing", str(error), stage="runtime-package")
@@ -2060,7 +2065,7 @@ def _local_init(args: argparse.Namespace, directory: Path) -> int:
         if getattr(args, option)
     ]
     if refused:
-        _invalid(refused)
+        _invalid(args.action, refused)
         return 2
     fields: dict[str, Any] = {}
     for option, field in (
@@ -2232,7 +2237,7 @@ def _cluster_fleet(args: argparse.Namespace, env: dict[str, str]) -> Any:
             reuse_from=getattr(args, "reuse_from", None),
         )
     except stage_run.InputError as error:
-        _invalid([fleet_resource.fleet_terms(problem) for problem in error.problems])
+        _invalid(args.action, [fleet_resource.fleet_terms(problem) for problem in error.problems])
         return None
     if built.dropped:
         print(f"Note: the controller ignores {', '.join(built.dropped)}, which SSH hosts read")
@@ -2867,25 +2872,30 @@ def _environment(args: argparse.Namespace, environ: Mapping[str, str]) -> dict[s
     env = fleet_spec.workstation(environ)
     if args.action in ("plan", "run") and (problems := fleet_spec.retired(environ)):
         _invalid(
+            args.action,
             [
                 "the environment sets deployment variables, which narwhal deploy no longer "
                 "reads; unset them and set their fields in the fleet file",
                 *problems,
-            ]
+            ],
         )
         return None
     target = getattr(args, "target", "ssh")
     if args.action in ATTACH_ACTIONS and args.fleet is None:
         if target != "kubernetes":
-            _invalid([f"--fleet: on SSH hosts, {args.action} reads the hosts from the fleet file"])
+            _invalid(
+                args.action,
+                [f"--fleet: on SSH hosts, {args.action} reads the hosts from the fleet file"],
+            )
             return None
         namespace = args.namespace or _followed_namespace(args.run)
         if not namespace:
             _invalid(
+                args.action,
                 [
                     f"--namespace: name the namespace whose fleet {args.action} follows, or "
                     "give --fleet, since the run directory follows no fleet yet"
-                ]
+                ],
             )
             return None
         env[kubernetes_target.NAMESPACE] = namespace
@@ -2897,10 +2907,11 @@ def _environment(args: argparse.Namespace, environ: Mapping[str, str]) -> dict[s
             args.fleet = Path(deploy_init.FLEET_FILE)
             if not args.fleet.is_file():
                 _invalid(
+                    args.action,
                     [
                         f"--fleet: {args.action} reads the fleet from {args.fleet}, which does "
                         "not exist; write it with narwhal deploy init, or name the fleet file"
-                    ]
+                    ],
                 )
                 return None
         try:
@@ -2922,19 +2933,20 @@ def _environment(args: argparse.Namespace, environ: Mapping[str, str]) -> dict[s
             if skipped and not written:
                 print(f"Note: {_unsigned(args)}")
         except fleet_spec.EnvFileRefused as error:
-            _invalid(error.problems)
+            _invalid(args.action, error.problems)
             return None
         except (stage_run.InputError, ValueError) as error:
             problems = getattr(error, "problems", None) or [str(error)]
-            _invalid([fleet_spec.terms(problem) for problem in problems])
+            _invalid(args.action, [fleet_spec.terms(problem) for problem in problems])
             return None
     attached = args.action in ATTACH_ACTIONS and args.namespace
     if attached and args.namespace != env.get(kubernetes_target.NAMESPACE):
         _invalid(
+            args.action,
             [
                 f"--namespace {args.namespace} differs from the fleet file's "
                 f"metadata.namespace; give one of them"
-            ]
+            ],
         )
         return None
     if args.action not in (*STAGE_COMMANDS, "init"):
@@ -2952,7 +2964,7 @@ def _dispatch(args: argparse.Namespace, environ: Mapping[str, str]) -> int:
         try:
             _check_options(args)
         except ValueError as error:
-            _invalid([str(error)])
+            _invalid(args.action, [str(error)])
             return 2
     if getattr(args, "target", None) == "local" and args.action in (*STAGE_COMMANDS, "init"):
         return _local(args)
