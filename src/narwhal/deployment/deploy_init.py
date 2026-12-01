@@ -318,6 +318,7 @@ class Derivation:
     router_pair: bool = False
     hosts: list[tuple[Machine, str, bool]] = field(default_factory=list)
     interface: str = ""
+    bridged: list[str] = field(default_factory=list)
 
     @property
     def calibration(self) -> list[int]:
@@ -568,6 +569,25 @@ def _serve_on(derived: Derivation, interface: str) -> None:
     if problems:
         raise ValueError(f"--interface {interface}: " + "; ".join(problems))
     derived.interface = interface
+    # UCX's TCP transport skips a bridge device unless UCX_TCP_BRIDGE_ENABLE is set.
+    if not derived.rdma:
+        derived.bridged = [
+            machine.label
+            for machine, _, engines in derived.hosts
+            if engines and interface in (machine.observed.get("bridges") or [])
+        ]
+    if derived.bridged:
+        derived.notes.append(_bridged(derived))
+
+
+def _bridged(derived: Derivation) -> str:
+    """Return why init writes no fabric interface for the bridge that --interface names."""
+    return (
+        f"--interface {derived.interface}: {derived.interface} is a bridge on "
+        f"{', '.join(derived.bridged)}, which UCX does not list as a {TCP} device, so init "
+        "writes no spec.engines.fabricInterface and discover gives each engine and its sidecar "
+        "the default route's interface"
+    )
 
 
 def _address_source(derived: Derivation, machine: Machine, port: int) -> str:
@@ -719,7 +739,9 @@ def fleet_spec(derived: Derivation) -> _Tree:
                 f"{derived.placed}: engine-{engine.n} takes {share} of the "
                 f"{len(host.gpus)} GPUs of {host.label}",
             )
-    if derived.interface:
+    if derived.bridged:
+        tree.note(("engines",), _bridged(derived))
+    elif derived.interface:
         tree.put(
             ("engines", "fabricInterface"),
             derived.interface,

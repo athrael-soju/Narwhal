@@ -324,6 +324,17 @@ class DerivationTests(unittest.TestCase):
 
 
 class NodeProbeTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("ip") and Path("/sys/class/net").is_dir(), "needs Linux ip")
+    def test_the_ssh_probe_lists_the_hosts_bridge_interfaces(self):
+        result = subprocess.run(
+            ["python3", "-c", topology.PROBE, '{"model_dir": ""}'],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        bridges = sorted(path.parent.name for path in Path("/sys/class/net").glob("*/bridge"))
+        self.assertEqual(json.loads(result.stdout)["bridges"], bridges)
+
     def test_the_probe_output_reads_as_the_ssh_inspection(self):
         output = "\n".join(
             [

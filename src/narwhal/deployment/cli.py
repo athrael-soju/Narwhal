@@ -619,7 +619,8 @@ def _init_options(action: argparse.ArgumentParser) -> None:
         metavar="NAME",
         help="with --target ssh, the network interface every host serves on, written as "
         "spec.engines.fabricInterface. The routers, HAProxy, the engines and their sidecars "
-        "take its address on their host. Each host must hold one address on it (default: the "
+        "take its address on their host. Over ucx_tcp, init writes no fabricInterface for a "
+        "bridge, which UCX does not list. Each host must hold one address on it (default: the "
         "default route's interface)",
     )
     action.add_argument(
