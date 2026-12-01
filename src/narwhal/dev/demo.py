@@ -20,11 +20,9 @@ PHASE_SECONDS = 30.0
 CONCURRENCY = 8
 REPLY_TOKENS = 200
 PROMPT_TOKENS = 2
-# Seconds the live view stays after the load ends, so the last switches show.
 SETTLE_S = 4.0
 # A refused request returns at once; the pause keeps a worker from spinning on refusals.
 RETRY_PAUSE_S = 0.2
-# About 450 words: prefill outweighs decode, and an engine on a CPU still answers in seconds.
 LONG_PROMPT = "Summarise these notes in one word. " + " ".join(
     [
         "The quarterly report covers revenue, costs, hiring, product launches and regional "
@@ -70,7 +68,6 @@ class Load:
         self.done = threading.Event()
         self.ended: float | None = None
         self.error: BaseException | None = None
-        # The running phase's task and its loop, which `cancel` stops from another thread.
         self._running: tuple[asyncio.AbstractEventLoop, asyncio.Task[Any]] | None = None
 
     def note(self) -> str | None:
@@ -90,7 +87,6 @@ class Load:
         self.cancelled.set()
         if (running := self._running) is not None:
             loop, task = running
-            # The loop closes once its phase ends, and then nothing is in flight.
             with contextlib.suppress(RuntimeError):
                 loop.call_soon_threadsafe(task.cancel)
 
@@ -133,7 +129,7 @@ class Load:
                 asyncio.run(self._phase(phase))
         except asyncio.CancelledError:
             pass
-        except Exception as exc:  # reported in the result
+        except Exception as exc:
             self.error = exc
         finally:
             self.current = None
@@ -155,8 +151,7 @@ def run(
 ) -> dict:
     """Send long replies, then long prompts, to a launched instance.
 
-    In a terminal, show the live view until the load ends. Return what the load sent and the
-    roles it left.
+    Return what the load sent and the roles it left.
     """
     if not seconds > 0 or concurrency < 1:
         raise ValueError("--phase-seconds and --concurrency must be positive")

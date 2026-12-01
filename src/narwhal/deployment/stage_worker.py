@@ -14,10 +14,7 @@ from pathlib import Path
 
 
 def _descendants() -> dict[int, int]:
-    """Return this worker's live descendants by start tick.
-
-    As a subreaper, the worker adopts their orphans.
-    """
+    """Return this worker's live descendants by start tick."""
     rows = {}
     for path in Path("/proc").iterdir():
         if path.name.isdecimal():
@@ -60,15 +57,11 @@ def _signal(processes: dict[int, int], sig: signal.Signals) -> None:
 
 
 def _stop(grace: float, kill: float) -> None:
-    """Send SIGTERM to every descendant, then SIGKILL to those alive after `grace`.
-
-    It returns once none is left, or `kill` seconds after the SIGKILL.
-    """
+    """Send SIGTERM to every descendant, then SIGKILL to those alive after `grace`."""
     for sig, budget in ((signal.SIGTERM, grace), (signal.SIGKILL, kill)):
         deadline = time.monotonic() + budget
         signalled: set[int] = set()
         while (live := _descendants()) and time.monotonic() < deadline:
-            # A process adopted after the first pass gets the signal too.
             _signal({pid: ticks for pid, ticks in live.items() if pid not in signalled}, sig)
             signalled.update(live)
             _reap()
@@ -77,14 +70,7 @@ def _stop(grace: float, kill: float) -> None:
 
 
 def main() -> None:
-    """Run the helper while keeping forked workers attached after their leader exits.
-
-    The helper starts only after the controller records this worker in the stage's evidence and
-    writes the start file. A worker whose controller is gone before then exits. SIGTERM or the
-    removal of the stage's directory stops the helper and every descendant within the cleanup
-    and kill budgets, and the worker then dies by SIGTERM. A helper whose controller dies keeps
-    running. Once the helper exits, the worker stops what it left and exits.
-    """
+    """Run the helper while keeping forked workers attached after their leader exits."""
     result = Path(sys.argv[1])
     release = Path(sys.argv[2])
     start = Path(sys.argv[3])
@@ -129,7 +115,6 @@ def main() -> None:
     except FileNotFoundError:
         finish(1)
     while not release.exists():
-        # Adopted workers are reaped until the controller writes the release file.
         _reap()
         if stopped() or os.getppid() != controller:
             finish(1)
